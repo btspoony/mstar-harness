@@ -194,8 +194,15 @@ export function ensureSymlink(target: string, linkPath: string, dryRun: boolean)
     }
     const expected = fs.realpathSync(target);
     if (actual !== expected) {
-      const managedRoot = path.dirname(path.dirname(expected));
-      const installerManaged = actual === null || actual === managedRoot || actual.startsWith(managedRoot + path.sep);
+      let installerManaged = actual === null;
+      if (actual !== null && fs.existsSync(HARNESS_REPO_PATH)) {
+        try {
+          const harnessRoot = fs.realpathSync(HARNESS_REPO_PATH);
+          installerManaged = actual === harnessRoot || actual.startsWith(harnessRoot + path.sep);
+        } catch {
+          installerManaged = false;
+        }
+      }
       if (!installerManaged) {
         throw new Error(
           `Symlink ${linkPath} points to ${actual}, which this installer does not manage. ` +
