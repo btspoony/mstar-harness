@@ -1,39 +1,4 @@
-/**
- * Agent-flow event projection for actual Dsh dispatch, settle, workflow-event,
- * and subagent-link activity. SQLite execution authority owns event identity,
- * append ordering, cursor advancement, and concurrent-write serialization.
- *
- * Selection-bound writes receive the exact `{ storeId, epoch }` selected by
- * their asynchronous caller. They never probe for a replacement generation
- * at commit time. `recordWorkflowEvent` accepts one verified native event in
- * a single store transaction that appends the display row, records its stable
- * identity/digest, and advances the matching stream-incarnation scan bound.
- * Live tool-call rows use native ledger append with the same selected store
- * generation. A stale selection, identity conflict, or unavailable store is
- * reported as the original engine refusal; logging remains advisory and does
- * not block dispatch.
- *
- * `readAgentFlow` reads the latest native ledger window and returns `null`
- * when the authoritative store cannot be read. Malformed rows remain skipped
- * at the projection boundary. No JSONL, cursor, index, archive, compaction,
- * file-lock, or runtime file-fallback state participates in event processing.
- *
- * Real settle pairing is apply-scoped. `tools/post-execute` pairs a dispatch
- * only to its verified completion result; the installed dsh `subagent` /
- * `subagent_fork` activation (which returns `{ kind: 'activation', name }` —
- * started, not settled) is paired to the child that name resolves to and
- * settles only on that child's `subagent/end`. Both rc.3 delegation tools
- * return `activation` only, so no other success shape reaches this seam from
- * them: unpaired calls and malformed results are never fabricated as
- * settlements.
- * The job-settle pairing and the call-window catalog join are retained with
- * their entry wiring (`jobs.events`, `session/event`) but are unreachable
- * from rc.3's delegation tools — no background or continuable result ever
- * authorizes them.
- *
- * Module boundary: the entry and adapter import this module explicitly; its
- * public event APIs are re-exported by the entry.
- */
+/** see docs/knowledge/architecture-patterns/dsh-agent-flow-ledger.md */
 import { createHash } from 'node:crypto'
 import { dirname } from 'node:path'
 import { type Context } from '@deepseek-ai/cordis'
@@ -58,13 +23,6 @@ import {
   type SubagentSurface,
   type TeamServiceContext,
 } from './team-identity.ts'
-// The SHARED ASCII-control-char strip : the ralph
-// `objective` — model-controlled display text, like the workflow name —
-// is routed through the same normalization at the verdict-row WRITE
-// boundary (parity with the W-B2 name/label/phase discipline), so a
-// hostile objective (ESC/ANSI/NEL embedded) never reaches the ledger view.
-// workflow-policy's own back-references are `import type` only
-// (dispatch-workflow.ts `WorkflowGateInput`) — this value import closes no cycle.
 import { normalizeWorkflowName } from './workflow-policy.ts'
 
 /** Default native-ledger read window. */
@@ -774,7 +732,6 @@ function callPairingKey(exec: unknown): string | undefined {
 }
 
 
-/* ---------------------------------- record identity ---------------------------------- */
 
 /**
  * The durable source position of one workflow event: the carrying native
@@ -975,11 +932,6 @@ export function recordDispatch(input: {
   pairingTools?: readonly string[]
 }): void {
   try {
-    // v3 write path: the ACTIVE workflow dir BOUND to this session (root v2
-    // `workflows[]`). No bound lifecycle → the record is SKIPPED with a
-    // one-time warn — never a root v1 write, never a terminal snapshot
-    // write, never a sibling session's lifecycle (compass v3.0.0 § Catalog
-    // selection rule).
     const workflowDir = input.resolvedWorkflowDir
     if (workflowDir === undefined || workflowDir === null) {
       log('warn', 'agent-flow dispatch record refused — the ACTIVE workflow target was omitted; resolve it from the ACTIVE execution workflow source before recording')
@@ -987,9 +939,6 @@ export function recordDispatch(input: {
     }
     const toolName = input.exec !== undefined ? execToolName(input.exec) : undefined
     const teamTool = toolName !== undefined && isTeamDispatchToolName(toolName)
-    // Team channel absent → the team tools record nothing: the board and the
-    // inbox are that service's surface, so a composition without it has no
-    // team call to attribute.
     if (teamTool && input.teamPresent !== true) return
     // compass D14 — the ledger reads the RESOLVED assignment document, exactly
     // as the gate did: the dispatch's ONE resolution passed in, or (direct
@@ -1011,14 +960,8 @@ export function recordDispatch(input: {
     const planId = input.planId ?? planIdOfEntries(entries)
     const taskId = taskIdOf(assignmentText)
     const taskCategory = fields.taskCategory
-    // ONE canonical role for every row this dispatch produces: the row itself
-    // and its pairing ref (which the settle / link boundaries then agree
-    // with). `@explore` and `explore` are one actor, not two roles.
     const role = normalizeRoleId(fields.executeAs ?? '')
     const agent = input.exec !== undefined ? agentOfExec(input.exec) : undefined
-    // Live tool-call identity: the carrying session namespaces the call id, so
-    // two sessions running the SAME call id stay distinct records. A call
-    // without an id has no stable identity — none is fabricated.
     const callId = input.exec !== undefined ? callIdOf(input.exec) : undefined
     const event: AgentFlowEvent = {
       v: 1,
@@ -1031,9 +974,6 @@ export function recordDispatch(input: {
       ...(taskCategory !== undefined && taskCategory.trim() !== '' ? { taskCategory } : {}),
       verdict: verdictOf(input.violations, input.hard),
       hard: input.hard,
-      // The call-scoped pairing identity rides the DURABLE row: a reader can
-      // pair a settle/continuation onto THIS dispatch (not merely the most
-      // recent same-identity one) even across concurrent same-identity calls.
       ...(callId !== undefined && callId.trim() !== '' ? { callId } : {}),
     }
     if (!appendEvent(input.workflowId, event, callIdentity('dispatch', agent, callId), input.harnessDir, input.selectedGeneration)) return
@@ -1042,12 +982,6 @@ export function recordDispatch(input: {
     } catch (error) {
       log('error', `catalog invalidation failed (contained): ${errorMessage(error)}`)
     }
-    // callId pairing — only for exec-bound records after a successful database append,
-    // and only for a tool name the settle seam can actually resolve. A name the
-    // seam declines (an unknown/custom name) records its dispatch row but
-    // registers NO pairing entry — holding a ref nothing will ever consume would
-    // leak the map for the apply lifetime (and a later same-id call could
-    // mis-settle it).
     try {
       const pairingTools = input.pairingTools ?? [...DEFAULT_DISPATCH_TOOLS, ...Object.keys(TEAM_DISPATCH_TOOLS)]
       const pairEligible = toolName !== undefined && pairingTools.includes(toolName)
@@ -1066,14 +1000,6 @@ export function recordDispatch(input: {
             ...(callId !== undefined ? { callId } : {}),
           }
           input.pairing.dispatchByCallId.set(key, ref)
-          // Call-window catalog candidate (step 1): the dispatch is recorded
-          // and paired, so the ref exists to own the slot. Own catch scope —
-          // a candidate-admission throw must not claim the (already
-          // successful) pairing registration failed, and a missing live
-          // Session / label simply admits no candidate. TEAM carriers are
-          // excluded: their post-execute branch never marks a call-window
-          // candidate (they start no child), so a reservation would sit inert
-          // and permanently consume a slot.
           if (!teamTool) {
             try {
               reserveCatalogCandidate(input.pairing, ref, input.exec)
@@ -1084,9 +1010,6 @@ export function recordDispatch(input: {
         }
       }
     } catch (error) {
-      // Own catch scope : a
-      // pairing-registration throw must not claim the DISPATCH record failed
-      // — the event was already appended successfully above.
       log('error', `pairing registration failed (contained — the dispatch record succeeded): ${errorMessage(error)}`)
     }
   } catch (error) {
@@ -1139,8 +1062,6 @@ export function recordSettle(input: {
       ...(input.taskId !== undefined && input.taskId !== '' ? { taskId: input.taskId } : {}),
       ...(childId !== undefined ? { childId } : {}),
       ...(taskRef !== undefined ? { taskRef } : {}),
-      // The call-scoped pairing identity rides the DURABLE row (the same id
-      // the paired dispatch row carries) — exact pairing, not most-recent.
       ...(callId !== undefined ? { callId } : {}),
     }
     if (appendEvent(input.workflowId, event, callIdentity('settle', input.agent, input.callId), input.harnessDir, input.selectedGeneration)) {
@@ -1242,7 +1163,6 @@ export interface WorkflowVerdictInput {
  */
 export function recordWorkflowVerdict(input: WorkflowVerdictInput): void {
   try {
-    // The async gate's selected workflow target and generation are required.
     const workflowDir = input.resolvedWorkflowDir
     if (workflowDir === '') {
       log('warn', 'workflow verdict record refused — empty gate-resolved workflow directory')
@@ -1291,9 +1211,6 @@ function eventFromUnknown(value: unknown): AgentFlowLedgerEvent | undefined {
     kind !== 'workflow-run' &&
     kind !== 'workflow-agent' &&
     kind !== 'workflow-run-end' &&
-    // The projected unresolved-continuation marker (previously a
-    // durable-only row the reader dropped, which left its dispatch as a
-    // phantom running entity).
     kind !== 'continuation'
   ) {
     return undefined
@@ -1315,20 +1232,12 @@ function eventFromUnknown(value: unknown): AgentFlowLedgerEvent | undefined {
       ...(typeof rec.taskCategory === 'string' && rec.taskCategory !== '' ? { taskCategory: rec.taskCategory } : {}),
       verdict,
       hard: rec.hard,
-      // The call-scoped pairing identity follows the OMIT discipline (a
-      // malformed/empty value drops, the row stays readable).
       ...(callId !== undefined ? { callId } : {}),
     }
   }
   if (kind === 'settle') {
     const outcome = rec.outcome
     if (outcome !== 'ok' && outcome !== 'error' && outcome !== 'denied') return undefined
-    // Paired-dispatch identity:
-    // `role` presence marks a PAIRED settle (kept even when '' — an
-    // empty-role identity is still an identity); planId/taskId omit when empty.
-    // The optional child identity (`childId` / `taskRef`) follows the OMIT
-    // discipline — a malformed, empty, or oversized value is dropped while the
-    // settle row itself stays readable (the row is defined by its outcome).
     const childId = optionalLedgerId(rec.childId)
     const taskRef = optionalLedgerId(rec.taskRef)
     const callId = optionalLedgerId(rec.callId)
@@ -1348,12 +1257,6 @@ function eventFromUnknown(value: unknown): AgentFlowLedgerEvent | undefined {
     }
   }
   if (kind === 'subagent-link') {
-    // The link row's REQUIRED identity: a valid bounded `childId`, plus the
-    // required `role` / `label` the writer always emits. A missing, empty, or
-    // oversized identity SKIPS this row (never a truncated or fabricated id);
-    // the optional identity fields (`agent` / `planId` / `taskId` /
-    // `taskRef`) omit when absent. Evaluated BEFORE the workflow-required
-    // `runId` narrowing below — a link carries no `runId`.
     const childId = optionalLedgerId(rec.childId)
     if (childId === undefined) return undefined
     if (typeof rec.role !== 'string') return undefined
@@ -1373,14 +1276,6 @@ function eventFromUnknown(value: unknown): AgentFlowLedgerEvent | undefined {
     }
   }
   if (kind === 'continuation') {
-    // The projected unresolved-continuation marker: the required
-    // identity grammar is `role` ('' allowed — the dispatch row's grammar),
-    // the SINGLE state value `unresolved`, and a non-empty display `reason`
-    // (the writer always emits one — a hostile row lacking them is SKIPPED,
-    // never guessed). Optional identity fields (`agent` / `planId` /
-    // `taskId`) omit when absent; `reason` is re-capped at this read
-    // boundary (same discipline as the link label). Evaluated BEFORE the
-    // workflow narrowing below — a continuation carries no `runId`.
     if (rec.state !== 'unresolved') return undefined
     if (typeof rec.role !== 'string') return undefined
     if (typeof rec.reason !== 'string' || rec.reason === '') return undefined
@@ -1395,20 +1290,10 @@ function eventFromUnknown(value: unknown): AgentFlowLedgerEvent | undefined {
       ...(typeof rec.taskId === 'string' && rec.taskId !== '' ? { taskId: rec.taskId } : {}),
       state: 'unresolved',
       reason: truncateLedgerField(normalizeWorkflowName(rec.reason), WORKFLOW_LEDGER_MAX_LABEL_LENGTH),
-      // The paired dispatch's call-scoped identity follows the OMIT discipline.
       ...(callId !== undefined ? { callId } : {}),
     }
   }
   if (kind === 'workflow-verdict') {
-    // Gate verdict rows: the
-    // tool / mode / verdict are vocabulary-validated; the per-tool identity
-    // (`workflow` for workflow calls, `objective` for ralph) must be a
-    // non-empty string (the producer's invariant — the gate records a row
-    // only for shape-valid inputs); `agent` / `code` omit when absent.
-    // Display identity fields (`workflow` / `objective`) are capped
-    // deterministically (same W-B2 discipline — a hostile multi-MB
-    // `objective` must not defeat the line-count truncation or reach the
-    // panel unbounded).
     if (rec.tool !== 'workflow' && rec.tool !== 'ralph') return undefined
     const mode = rec.mode
     if (mode !== 'off' && mode !== 'warn' && mode !== 'ask' && mode !== 'hard') return undefined
@@ -1436,20 +1321,6 @@ function eventFromUnknown(value: unknown): AgentFlowLedgerEvent | undefined {
       ...(typeof rec.code === 'string' && rec.code !== '' ? { code: rec.code } : {}),
     }
   }
-  // Workflow kinds. `runId` is
-  // REQUIRED non-empty on all three (upstream stringId — `tool-workflow`'s
-  // invariant contract); `agent` (workflow-run only) and `phase`
-  // (workflow-agent only) omit when absent — lossless at the read boundary
-  // too. Positional invariants (post-end updates, duplicate member seq) are
-  // the CONSUMER's job — the ledger persists what it sees.
-  //
-  // Length caps : id-sized fields (`runId`, `childId`)
-  // SKIP the row when oversized (never truncated into collisions); display
-  // fields (`name`, `label`, `phase`) are capped deterministically — a
-  // multi-MB line written by an older producer must not defeat the
-  // line-count truncation or reach the panel unbounded. Member `seq` must
-  // be an integer in [1, 2^31) (— upstream `memberSeq` positive
-  // safe integer; fractional values corrupt consumer cursor math).
   if (typeof rec.runId !== 'string' || rec.runId === '' || rec.runId.length > WORKFLOW_LEDGER_MAX_ID_LENGTH) return undefined
   if (kind === 'workflow-run') {
     if (typeof rec.name !== 'string' || rec.name === '') return undefined
@@ -1571,11 +1442,6 @@ function eventView(event: AgentFlowLedgerEvent): AgentFlowEventView | AgentFlowC
     }
   }
   if (event.kind === 'subagent-link') {
-    // Explicit branch BEFORE the settle fallback: a link is NOT a completion,
-    // so it keeps its own identity fields and carries none of the settle
-    // markers (`outcome` / `durationMs` / the `paired` presence flag). Its
-    // `taskCategory` is null — the link's identity is the DISPATCH's
-    // (role/planId/taskId), and no new pairing algorithm is introduced.
     return {
       ts: event.ts,
       kind: 'subagent-link',
@@ -1590,11 +1456,6 @@ function eventView(event: AgentFlowLedgerEvent): AgentFlowEventView | AgentFlowC
     }
   }
   if (event.kind === 'continuation') {
-    // Explicit branch BEFORE the settle fallback (the unresolved-continuation
-    // projection): a continuation
-    // is NOT a completion — it keeps the paired dispatch identity (the same
-    // fields a dispatch row rides) and carries its own facts (`state` +
-    // `reason`); no outcome, no verdict, no settle markers.
     return {
       ts: event.ts,
       kind: 'continuation',
@@ -1616,13 +1477,9 @@ function eventView(event: AgentFlowLedgerEvent): AgentFlowEventView | AgentFlowC
     planId: event.planId ?? null,
     taskId: event.taskId ?? null,
     taskCategory: null,
-    // Presence marker: a PAIRED settle (carries the dispatch identity) — the
-    // client pairs on it (legacy unpaired settles stay unpaired, honest).
     ...(event.role !== undefined ? { paired: true } : {}),
     ...(event.outcome !== undefined ? { outcome: event.outcome } : {}),
     ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
-    // Optional child identity — omitted (never undefined-valued) when the
-    // completion carried none.
     ...(event.childId !== undefined ? { childId: event.childId } : {}),
     ...(event.taskRef !== undefined ? { taskRef: event.taskRef } : {}),
     ...(event.callId !== undefined ? { callId: event.callId } : {}),
@@ -1633,25 +1490,6 @@ function eventView(event: AgentFlowLedgerEvent): AgentFlowEventView | AgentFlowC
 function summaryOf(events: readonly AgentFlowLedgerEvent[]): AgentFlowSummaryRow[] {
   const counts = new Map<string, number>()
   for (const event of events) {
-    // Workflow kinds count as a DISTINCT bucket — a
-    // dedicated `workflow` pseudo-role, never folded into the
-    // dispatch-role counts (replaces the Task-2 stopgap role=''
-    // kind-bucket). The outcome is the STABLE kind name for run / member /
-    // run-end rows (so they stay distinguishable in the summary) and the
-    // VERDICT for the gate's `workflow-verdict` rows (`ok`/`advisory`/
-    // `denied`/`ask` — the model-visible gate surface); every event lands
-    // in exactly one bucket (the role×outcome sum = the window's event
-    // count).
-    // `subagent-link` rows keep the DISPATCH's role and bucket under the
-    // literal `subagent-link` outcome — an identity signal that is neither a
-    // dispatch nor a settle (no overlap with the dispatch-verdict or
-    // settle-outcome buckets).
-    // A `continuation` row is neither a dispatch nor a settlement activity:
-    // it lands in its own literal outcome bucket under the EMPTY role — the
-    // model line folds the role×outcome summary only over dispatch/settle
-    // ACTIVITY (the `role === ''` rows are excluded there), while the
-    // structured summary keeps the row count honest (the role×outcome sum =
-    // the window's event count invariant holds).
     const role =
       event.kind === 'dispatch' || event.kind === 'subagent-link' ? event.role
       : event.kind === 'workflow-run' || event.kind === 'workflow-agent' || event.kind === 'workflow-run-end' || event.kind === 'workflow-verdict'
@@ -1670,8 +1508,6 @@ function summaryOf(events: readonly AgentFlowLedgerEvent[]): AgentFlowSummaryRow
       const [role, outcome] = key.split('\u0000')
       return { role: role!, outcome: outcome!, count }
     })
-    // count desc; ties break deterministically (role, then outcome) so the
-    // summary is stable for consumers (the model line / panel).
     .sort((a, b) => b.count - a.count || a.role.localeCompare(b.role) || a.outcome.localeCompare(b.outcome))
 }
 
@@ -1689,15 +1525,9 @@ export function readAgentFlow(workflowDir: string, workflowId: string, limit?: n
       continue
     }
   }
-  // The continuation view (the unresolved-continuation projection) is a member
-  // of the exported union: `AgentFlowView.events` carries the full projected
-  // element union (dispatch/settle/workflow/link AND `continuation`), so this
-  // return type-checks WITHOUT a cast — the compiler itself pins the contract
-  // that the runtime emission never outruns the exported shape.
   return { events: events.map(eventView), summary: summaryOf(events) }
 }
 
-/* ---------------------------------- settle (real completion pairing) ---------------------------------- */
 
 /**
  * Record a settle carrying a PAIRED dispatch's identity (plan
@@ -1765,9 +1595,6 @@ function recordContinuationUnresolved(ref: AgentFlowDispatchRef, reason: string)
       ...(ref.taskId !== undefined && ref.taskId !== '' ? { taskId: ref.taskId } : {}),
       state: 'unresolved',
       reason: displayReason,
-      // The paired dispatch's call id rides the durable row — the call-scoped
-      // pairing identity a reader attributes this row with (a continuation of
-      // an EARLIER same-identity dispatch is never attributed to the later one).
       ...(ref.callId !== undefined && ref.callId.trim() !== '' ? { callId: ref.callId } : {}),
     }
     if (appendEvent(ref.workflowId, event, callIdentity('continuation', ref.agent, ref.callId), ref.harnessDir, ref.selectedGeneration)) {
@@ -1865,25 +1692,9 @@ function sweepUnclaimableChildEnds(pairing: AgentFlowPairing): void {
 function bufferActivationChildEnd(pairing: AgentFlowPairing, parentSessionId: string | undefined, childId: string, stopReason: unknown): void {
   try {
     const ends = (pairing.endsAwaitingActivation ??= new Map<string, ActivationChildEndRecord>())
-    // The FIRST end belongs to this activation: it is the turn the creating
-    // dispatch started. A later end comes from a `send_message` that woke the
-    // same child, and settling the creating dispatch from that later turn would
-    // report another turn's outcome (e.g. `error` for an `ok` first turn). An
-    // eviction marker is the one record a real end may replace — it carries no
-    // outcome of its own.
-    // The FIRST record belongs to this activation: it is the turn the creating
-    // dispatch started. A later end comes from a `send_message` that woke the
-    // same child, and settling the creating dispatch from that later turn would
-    // report another turn's outcome (e.g. `error` for an `ok` first turn). An
-    // eviction marker stays authoritative for the same reason: once the record
-    // is gone the dispatch has no settlement to reconcile, and letting a later
-    // turn fill the slot would settle it from the wrong turn instead.
     if (ends.has(childId)) return
     sweepUnclaimableChildEnds(pairing)
-    // No dispatch of this scope in flight → no ref can ever claim the record.
     if (claimableDispatchesOf(pairing, parentSessionId) === 0) return
-    // Capacity is per scope and counts only live records (an eviction marker
-    // holds no slot); the OLDEST live record is the one evicted.
     let owned = 0
     let oldest: string | undefined
     for (const [id, record] of ends) {
@@ -1950,8 +1761,6 @@ function pairActivationChildRef(pairing: AgentFlowPairing, childId: string, ref:
   }
   const map = teamChildPairs(pairing)
   if (map.has(childId)) {
-    // First pairing wins; the second dispatch gets the explicit marker instead
-    // of a silence no later event can repair (the child's end already fired).
     recordContinuationUnresolved(
       ref,
       `the activation child ${childId} is already paired with another dispatch — this dispatch's continuation cannot be paired (first pairing wins)`,
@@ -2041,16 +1850,10 @@ function pairActivationChild(input: {
   const execRec = asRecord(input.exec)
   const signal = execRec?.signal instanceof AbortSignal ? execRec.signal : undefined
   const surface = subagentSurfaceOf(ctx)
-  // Enter the window BEFORE the async reads: a child end that lands while the
-  // name resolves and the resolved id is confirmed is admitted against this ref
-  // and reconciled below.
   const resolutions = (pairing.activationResolutions ??= new Set<AgentFlowDispatchRef>())
   resolutions.add(ref)
   void resolveMemberId(surface, execRec?.agent, name, signal)
     .then(async (resolved) => {
-      // A buffered end for this id is stronger evidence than the catalog read:
-      // the child already ended inside this window, so a tree that no longer
-      // lists it must not turn a real settle into an unresolved continuation.
       const buffered = resolved !== undefined ? pairing.endsAwaitingActivation?.get(resolved) : undefined
       const childId = resolved !== undefined
         && (buffered !== undefined || await isDirectChildOf(surface, parentSessionId, resolved, signal))
@@ -2113,7 +1916,6 @@ function handleTeamPostExecute(input: {
       return
     }
     if (resultRec.isError === true || resultRec.error !== undefined) {
-      // The call itself failed: a REAL terminal, not a fabricated `ok`.
       recordSettleWithRef(dispatchRef, 'error', undefined)
       return
     }
@@ -2122,9 +1924,6 @@ function handleTeamPostExecute(input: {
       `the ${name} carrier returned without a delegation completion — a task-board write and an inbox acceptance are not delegation completions`,
     )
   } finally {
-    // The call is CONSUMED on every team path — never leave a team ref in the
-    // call map (unbounded growth / false cross-call settle). Closing the window
-    // also retires any child end that was only waiting for THIS ref.
     pairing.dispatchByCallId.delete(key)
     sweepUnclaimableChildEnds(pairing)
   }
@@ -2154,8 +1953,6 @@ function handleActivationChildSettled(pairing: AgentFlowPairing, info: unknown):
   const map = pairing.teamDispatchByChildId
   const ref = map?.get(childId)
   if (map === undefined || ref === undefined) {
-    // A payload without a parent id is NOT a reason to drop the end: it is
-    // admitted unscoped and lifetime-tested against the whole pairing.
     const parentSessionId = rec?.parentSessionId
     bufferActivationChildEnd(
       pairing,
@@ -2165,8 +1962,6 @@ function handleActivationChildSettled(pairing: AgentFlowPairing, info: unknown):
     )
     return
   }
-  // Consumed once: the child's initial turn is the dispatch's continuation; a
-  // later re-woken turn of the same child is a new (unrecorded) message.
   map.delete(childId)
   const outcome = settleOutcomeOfStopReason(rec?.stopReason)
   if (outcome === undefined) {
@@ -2174,8 +1969,6 @@ function handleActivationChildSettled(pairing: AgentFlowPairing, info: unknown):
   } else {
     recordSettleWithRef(ref, outcome, undefined, childId)
   }
-  // The pairing this window could claim is consumed: retire any end still
-  // waiting on a dispatch that will never arrive.
   sweepUnclaimableChildEnds(pairing)
 }
 
@@ -2256,22 +2049,12 @@ export function registerSettleListener(ctx: Context, config: Config, pairing: Ag
       const execRec = asRecord(exec)
       const name = execRec === undefined ? undefined : execRec.name
       if (typeof name === 'string' && isTeamDispatchToolName(name)) {
-        // Team carrier: its tool return is NOT a completion (an inbox
-        // acceptance / a task-board write). The branch consumes the call key on
-        // every path and records the explicit unresolved continuation.
         handleTeamPostExecute({ pairing, exec, name, result })
       } else if (typeof name !== 'string' || !dispatchTools.includes(name)) {
-        // Non-dispatch tool call → no record (the waterfall still delegates below).
       } else {
-        // Agent-namespaced call key : a raw callId is not
-        // globally unique across sessions in one process — the session id in
-        // the key keeps this settle from pairing into ANOTHER session's
-        // dispatchRef. Same derivation as `recordDispatch` registration.
         const key = callPairingKey(exec)
         const dispatchRef = key !== undefined ? pairing.dispatchByCallId.get(key) : undefined
         if (dispatchRef === undefined) {
-          // Dispatch tool with no paired call key (HMR reset / host-hook /
-          // non-gate path) → honest no-settle; warned once per registration.
           if (!unpairedWarned) {
             unpairedWarned = true
             log('warn', `${SETTLE_SEAM} for dispatch tool "${name}" had no paired call key (${key ?? 'none'}) — no settle recorded (pairing window missed / HMR reset; honest degrade)`)
@@ -2280,39 +2063,19 @@ export function registerSettleListener(ctx: Context, config: Config, pairing: Ag
           const resultRec = asRecord(result)
           if (resultRec !== undefined) {
             const value = asRecord(resultRec.value)
-            // Fabrication guard : a failed
-            // result detected by EITHER the canonical `isError` flag OR an
-            // `error` payload settles `error` — a result carrying `error`
-            // without `isError: true` must NEVER settle a fabricated `ok`.
             if (resultRec.isError === true || resultRec.error !== undefined) {
-              // The dispatch call itself failed → settle error, and the
-              // call-window candidate is retired (a failed call authorizes
-              // no child identity).
               retireCatalogCandidate(pairing, dispatchRef)
               recordSettleWithRef(dispatchRef, 'error', undefined)
             } else if (value !== undefined && value.kind === 'background') {
               if (typeof value.jobId === 'string' && value.jobId !== '') {
-                // Background job started — the settled jobs event records completion.
                 pairing.dispatchByJobId.set(value.jobId, dispatchRef)
-                // Carry the registry job id onto the eventual settle. Bounded:
-                // an oversized id omits the FIELD only — the pairing still keys
-                // on the ORIGINAL id, so the real terminal still settles.
                 const taskRef = optionalLedgerId(value.jobId)
                 if (taskRef !== undefined) dispatchRef.taskRef = taskRef
-                // The catalog candidate is now eligible, expecting the job's
-                // ONE-SHOT catalog (this is the one-shot tool producer).
                 advanceCatalogCandidate(pairing, dispatchRef, { kind: 'background', jobId: value.jobId })
               } else {
-                // Background WITHOUT a valid jobId → nothing mappable
-                // background result) — never a fabricated ok settle, and no
-                // child identity to authorize.
                 retireCatalogCandidate(pairing, dispatchRef)
               }
             } else if (value !== undefined && value.kind === 'continuable') {
-              // Continuable child — no terminal signal this round → honest
-              // no-settle; its `subagentId` is never copied onto a settle.
-              // It DOES authorize the identity join, and only for the exact
-              // child the tool returned.
               const subagentId = optionalLedgerId(value.subagentId)
               if (subagentId !== undefined) {
                 advanceCatalogCandidate(pairing, dispatchRef, { kind: 'continuable', subagentId })
@@ -2320,14 +2083,6 @@ export function registerSettleListener(ctx: Context, config: Config, pairing: Ag
                 retireCatalogCandidate(pairing, dispatchRef)
               }
             } else if (value !== undefined && value.kind === 'activation') {
-              // Activation child (the installed dsh `subagent` shape
-              // `{ kind: 'activation', name }`): the tool return means
-              // STARTED, not settled — the child is still running. NO settle
-              // at tool return: the returned member name is resolved to the
-              // child `SessionId` through the subagent surface and paired, so
-              // the child's `subagent/end` settles the dispatch through the
-              // SAME keyed-by-child channel and outcome mapping. The catalog
-              // candidate is retired: the resolved id arrives after this seam.
               retireCatalogCandidate(pairing, dispatchRef)
               pairActivationChild({
                 ctx,
@@ -2337,9 +2092,6 @@ export function registerSettleListener(ctx: Context, config: Config, pairing: Ag
                 name: typeof value.name === 'string' && value.name !== '' ? value.name : undefined,
               })
             } else {
-              // Any other successful shape is not attributable to a child
-              // turn → the explicit unresolved continuation, never a
-              // fabricated settle.
               retireCatalogCandidate(pairing, dispatchRef)
               recordContinuationUnresolved(
                 dispatchRef,
@@ -2347,10 +2099,6 @@ export function registerSettleListener(ctx: Context, config: Config, pairing: Ag
               )
             }
           } else {
-            // The call returned something that is not a result record (a
-            // primitive, an array, null): no mappable shape, so the explicit
-            // continuation names the real cause instead of claiming the call
-            // returned nothing.
             retireCatalogCandidate(pairing, dispatchRef)
             recordContinuationUnresolved(
               dispatchRef,
@@ -2360,35 +2108,17 @@ export function registerSettleListener(ctx: Context, config: Config, pairing: Ag
             )
           }
         }
-        // The call is CONSUMED — each callId pairs exactly once (map pruning,
-        // map pruning): the dispatchByCallId
-        // entry is deleted after the post-execute branch resolves the call, so
-        // the map holds only in-flight calls (a no-op when the key was never
-        // registered or already consumed).
         if (key !== undefined) {
           pairing.dispatchByCallId.delete(key)
-          // The call window is CLOSED here: a child end buffered against this
-          // ref can no longer pair, so it stops occupying its parent's budget.
           sweepUnclaimableChildEnds(pairing)
         }
       }
     } catch (error) {
       log('error', `settle record failed (contained): ${errorMessage(error)}`)
     }
-    // Waterfall dispatch (real registry) hands a `next` — delegate on EVERY
-    // path (returning without calling next bails the waterfall and breaks
-    // every tool call); a direct host emission (plain `emit`) has no `next`
-    // and stays silent.
     return next === undefined ? undefined : next()
   }
   ctx.on(SETTLE_SEAM as never, listener as never)
-  // The child-turn settlement edge (verified `@deepseek-ai/dsh-subagent`
-  // event): an activation child is a continuable subagent, so its initial
-  // turn's terminal settlement carries the child id, its direct parent's
-  // session id and the stop reason — everything the pairing needs, read from
-  // the payload alone. A paired child is consumed here; an end that beat its
-  // activation pairing write is kept for that reconcile; every other child end
-  // is ignored.
   ctx.on('subagent/end' as never, ((info: unknown): void => {
     try {
       handleActivationChildSettled(pairing, info)
@@ -2396,8 +2126,6 @@ export function registerSettleListener(ctx: Context, config: Config, pairing: Ag
       log('error', `activation child settle failed (contained): ${errorMessage(error)}`)
     }
   }) as never)
-  // The pairing trace is emitted at most ONCE per logger binding (≈ once per
-  // apply): repeated registrations (tests, HMR) must not re-spam.
   if (!settleNoteLogged) {
     settleNoteLogged = true
     log('info', SETTLE_SEAM_PAIRING_NOTE)
@@ -2440,10 +2168,7 @@ export interface JobDoneSnapshot {
 export function recordJobSettle(snapshot: JobDoneSnapshot, pairing: AgentFlowPairing): void {
   try {
     const dispatchRef = pairing.dispatchByJobId.get(snapshot.id)
-    if (dispatchRef === undefined) return // unpaired job → no settle
-    // Terminal mapping (spec R1): completed → ok / killed → denied / failed →
-    // error. Anything ELSE (a contract-violating non-terminal snapshot) maps
-    // to NOTHING — never a guessed outcome.
+    if (dispatchRef === undefined) return
     let outcome: SettleOutcome
     if (snapshot.status === 'completed') outcome = 'ok'
     else if (snapshot.status === 'killed') outcome = 'denied'
@@ -2453,24 +2178,12 @@ export function recordJobSettle(snapshot: JobDoneSnapshot, pairing: AgentFlowPai
       ? snapshot.finishedAt - snapshot.startedAt
       : undefined
     recordSettleWithRef(dispatchRef, outcome, durationMs)
-    // Consumed — the map holds only in-flight jobs.
     pairing.dispatchByJobId.delete(snapshot.id)
   } catch (error) {
     log('error', `settle record failed (contained): ${errorMessage(error)}`)
   }
 }
 
-/* ---------------------------------- subagent catalog join (child session identity) ---------------------------------- */
-/*
- * NO rc.3 delegation tool feeds this join. Eligibility is set only by a
- * `{ kind: 'background' }` / `{ kind: 'continuable' }` tool result; both
- * rc.3 delegation tools return `activation`, whose resolved child id arrives
- * after the post-execute seam and is paired by the activation branch instead
- * (that seam retires the reserved candidate). The reservation and the live
- * `session/event` observer stay wired from the plugin entry for a deployment
- * that lists another `Config.dispatchTools` name, but no rc.3 delegation
- * call emits a `subagent-link` row.
- */
 
 /**
  * Reserve the FIRST raw-label call-window slot for one recorded dispatch
@@ -2518,11 +2231,6 @@ function reserveCatalogCandidate(pairing: AgentFlowPairing, ref: AgentFlowDispat
   }
   if (map.has(label)) return
   if (map.size >= AGENT_FLOW_CATALOG_SLOT_CAPACITY) {
-    // Saturation is a permanent per-Session degradation (slots are never
-    // deleted — tombstones are retained so a delayed duplicate cannot acquire
-    // a new owner), so it must announce itself. One bounded warn per apply,
-    // carrying the session identity and the cap: the refusal silently stops
-    // child-identity linking for that session.
     if (!catalogCapacityWarned) {
       catalogCapacityWarned = true
       log('warn', `catalog slot capacity reached on parent session ${view.id} (${String(AGENT_FLOW_CATALOG_SLOT_CAPACITY)} slots) — new delegation labels admit no call-window candidate, so no child identity is linked for the rest of this session (existing entries retained; honest degrade)`)
@@ -2562,11 +2270,6 @@ function matchCatalogEvent(
   if (typeof rec.time !== 'number' || !Number.isFinite(rec.time)) return undefined
   const seq = rec.seq
   if (typeof seq !== 'number' || !Number.isInteger(seq)) return undefined
-  // The call window — the load-bearing bound: a catalog below this dispatch's
-  // window start can never own it (a constructor-seeded or pre-apply catalog
-  // is unreachable, so replay never labels a new dispatch), and the LIVE
-  // `session.seq` is the exclusive upper bound (the catch-up walk reads it at
-  // eligibility, the live observer at delivery).
   if (seq < join.fromSeq || seq >= session.seq || seq >= WORKFLOW_LEDGER_MAX_SEQ) return undefined
   const childCreatedAt = data.childCreatedAt
   if (typeof childCreatedAt !== 'number' || !Number.isInteger(childCreatedAt) || childCreatedAt < 0) return undefined
@@ -2642,7 +2345,7 @@ function advanceCatalogCandidate(
             firstSkippedSeq = seq
             firstSkippedError = errorMessage(error)
           }
-          continue // an unreadable position never aborts the window walk
+          continue
         }
         const childId = matchCatalogEvent(catalog.session, catalog.label, join, envelope)
         if (childId === undefined) continue
@@ -2704,9 +2407,6 @@ function retireCatalogCandidate(pairing: AgentFlowPairing, ref: AgentFlowDispatc
  */
 export function recordSubagentLink(input: { ref: AgentFlowDispatchRef; childId: string; label: string }): void {
   try {
-    // The child id is REQUIRED identity: a missing, empty, or oversized value
-    // skips the ROW (unlike the settle's OPTIONAL identity, which omits only
-    // the field) — an id is never truncated and never re-keyed.
     const childId = optionalLedgerId(input.childId)
     if (childId === undefined) {
       log('warn', 'subagent-link row skipped — the observed catalog child id is missing, empty, or oversized (never truncated, never fabricated)')
@@ -2718,12 +2418,6 @@ export function recordSubagentLink(input: { ref: AgentFlowDispatchRef; childId: 
       return
     }
     const ref = input.ref
-    // `role` is a REQUIRED row field (present even when ''): a ref without
-    // one would write a row this module's own reader skips, so refuse it.
-    // The ref normally already carries the canonical role (its dispatch
-    // normalized it); normalizing here keeps an independently constructed
-    // ref — a direct caller with a raw Assignment value — in the same
-    // grammar as the dispatch and settle rows.
     if (typeof ref.role !== 'string') {
       log('warn', 'subagent-link row skipped — the dispatch ref carries no role identity')
       return
