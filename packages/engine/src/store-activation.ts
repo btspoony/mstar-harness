@@ -1614,6 +1614,7 @@ export async function backupPreCutoverStore(
 
   let execution: BackupReceipt;
   let linked = false;
+  let linkedIdentity: { dev: number; ino: number } | undefined;
   try {
     const before = await openStore(context, "read").then((handle) => {
       try {
@@ -1661,6 +1662,8 @@ export async function backupPreCutoverStore(
           `hard links.`,
       );
     }
+    const linkedStats = statSync(executionImagePath);
+    linkedIdentity = { dev: linkedStats.dev, ino: linkedStats.ino };
     linked = true;
   } catch (error) {
     throw error instanceof StoreError
@@ -1670,13 +1673,14 @@ export async function backupPreCutoverStore(
     discardPrivate();
   }
   if (cleanupFailure !== undefined) {
-    throw incompletePair(
-      `The pre-cutover image was published at ${executionImagePath} but this attempt's private copy could not be removed ` +
-        `(${messageOf(cleanupFailure)}); the manifest was NOT published, and an image without a manifest is an interrupted ` +
-        `attempt. Remove ${privateImage} and pass --out <path> naming a new destination.`,
+    throw new StoreError(
+      "collaboration.backup-incomplete",
+      `The verified pre-cutover image IS published at ${executionImagePath}, but this attempt's private copy could not be ` +
+        `removed (${messageOf(cleanupFailure)}) and NO manifest was published, so this destination is an interrupted attempt ` +
+        `rather than a recovery point. Remove ${privateImage} and pass --out <path> naming a new destination.`,
     );
   }
-  if (!linked) throw incompletePair(`The pre-cutover image was not published at ${executionImagePath}; nothing was written.`);
+  if (!linked) throw incompletePair(`The pre-cutover image was not published at ${executionImagePath}.`);
 
   const receipt: PreCutoverBackupReceipt = {
     version: 1,
@@ -1694,17 +1698,23 @@ export async function backupPreCutoverStore(
     );
   }
   if (outcome.state === "linked") return receipt;
-  rmSync(executionImagePath, { force: true });
   if (outcome.state === "occupied") {
-    throw incompletePair(
-      `The destination ${manifestPath} is occupied by another manifest, so this pre-cutover point was not published there; ` +
-        `that manifest and any image beside it belong to another attempt and were left exactly as they were found. Pass ` +
-        `--out <path> naming a new destination.`,
+    throw new StoreError(
+      "collaboration.backup-incomplete",
+      `The destination ${manifestPath} is occupied by another manifest, so this pre-cutover point was not published there. ` +
+        `That manifest and any image beside it belong to another attempt and were left exactly as they were found; this ` +
+        `attempt neither adopts nor deletes them. Pass --out <path> naming a new destination.`,
     );
   }
-  throw incompletePair(
-    `The pre-cutover manifest could not be published at ${manifestPath} (${messageOf(outcome.cause)}); nothing of this ` +
-      `attempt's was published there, so it never existed as a recovery point.`,
+  const removed = removeOwnedImage(executionImagePath, linkedIdentity);
+  throw new StoreError(
+    "collaboration.backup-incomplete",
+    `The pre-cutover manifest could not be published at ${manifestPath} (${messageOf(outcome.cause)}); ` +
+      (removed
+        ? `this attempt's own image was removed, so no image and no manifest exist at this destination.`
+        : `this attempt's own image could not be removed and remains at ${executionImagePath} with no manifest, which is an ` +
+          `interrupted attempt rather than a backup; remove it before reusing this destination.`) +
+      ` No manifest exists at this destination.`,
   );
 }
 
@@ -2003,6 +2013,24 @@ async function writeCollaborationImage(dbPath: string, out: string): Promise<voi
     throw incompletePair(`The collaboration image could not be written to ${out} (${messageOf(error)}).`);
   } finally {
     source.close();
+  }
+}
+
+function removeOwnedImage(path: string, owned: { dev: number; ino: number } | undefined): boolean {
+  if (owned === undefined) return false;
+  let current: { dev: number; ino: number };
+  try {
+    const stats = statSync(path);
+    current = { dev: stats.dev, ino: stats.ino };
+  } catch {
+    return false;
+  }
+  if (current.dev !== owned.dev || current.ino !== owned.ino) return false;
+  try {
+    rmSync(path, { force: true });
+    return true;
+  } catch {
+    return false;
   }
 }
 

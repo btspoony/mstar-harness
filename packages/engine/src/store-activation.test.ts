@@ -3147,7 +3147,7 @@ describe("pre-cutover backup", () => {
     expect(surviving.execution?.storeId).toBe("another-attempt");
   });
 
-  test("a manifest that appears during the copy refuses with the occupied destination and leaves no orphan image", async () => {
+  test("a manifest that appears during the copy refuses as occupied and deletes nothing of the other attempt's", async () => {
     const fixture = await combinedWorkspace("precutover-manifest-race-");
     const out = preCutoverManifestPath(fixture);
     const realInspect = storeActivationNamespace.inspectBackupCopy;
@@ -3172,7 +3172,7 @@ describe("pre-cutover backup", () => {
     const surviving = JSON.parse(readFileSync(out, "utf8")) as { kind?: unknown; execution?: { storeId?: unknown } };
     expect(surviving.kind).toBe("pre-cutover");
     expect(surviving.execution?.storeId).toBe("another-attempt");
-    expect(existsSync(`${out}.execution.db`)).toBe(false);
+    expect(existsSync(`${out}.execution.db`)).toBe(true);
     expect(readdirSync(dirname(out)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
@@ -3458,6 +3458,66 @@ describe("pre-cutover backup", () => {
     expect(existsSync(out)).toBe(false);
     expect(existsSync(occupied)).toBe(true);
     expect(statSync(occupied).size).toBe("the winner's image\n".length);
+  });
+
+  test("an image another attempt takes over between link and manifest failure is never deleted", async () => {
+    const fixture = await combinedWorkspace("precutover-image-takeover-");
+    const out = preCutoverManifestPath(fixture);
+    const occupied = `${out}.execution.db`;
+    const realWrite = nodeFs.writeFileSync;
+    const realRm = nodeFs.rmSync;
+    const takeover = spyOn(nodeFs, "writeFileSync").mockImplementation(((target: Parameters<typeof nodeFs.writeFileSync>[0], ...rest: unknown[]) => {
+      if (typeof target === "string" && target.includes(`${basename(out)}.`) && target.endsWith(".tmp")) {
+        (realRm as (...args: unknown[]) => unknown)(occupied, { force: true });
+        (realWrite as (...args: unknown[]) => unknown)(occupied, "a later attempt's image\n");
+        throw Object.assign(new Error("simulated manifest write failure"), { code: "ENOSPC" });
+      }
+      return (realWrite as (...args: unknown[]) => unknown)(target, ...rest);
+    }) as never);
+    let error: { code?: unknown; message: unknown } | undefined;
+    try {
+      error = await backupPreCutoverStore(fixture.context, { out }).then(
+        () => undefined,
+        (thrown: unknown) => thrown as { code?: unknown; message: unknown },
+      );
+    } finally {
+      takeover.mockRestore();
+    }
+    if (error === undefined) throw new Error("expected the failed manifest publish to refuse");
+    expect(error.code).toBe("collaboration.backup-incomplete");
+    expect(String(error.message)).toMatch(/No manifest exists at this destination/);
+    expect(existsSync(out)).toBe(false);
+    expect(existsSync(occupied)).toBe(true);
+    expect(statSync(occupied).size).toBe("a later attempt's image\n".length);
+  });
+
+  test("a published image whose private copy could not be removed is reported as published, not as nothing written", async () => {
+    const fixture = await combinedWorkspace("precutover-cleanup-claim-");
+    const out = preCutoverManifestPath(fixture);
+    const realRm = nodeFs.rmSync;
+    const cleanup = spyOn(nodeFs, "rmSync").mockImplementation(((target: Parameters<typeof nodeFs.rmSync>[0], ...rest: unknown[]) => {
+      if (typeof target === "string" && target.includes(".execution.db.") && target.endsWith(".tmp")) {
+        throw Object.assign(new Error("simulated private cleanup failure"), { code: "EACCES" });
+      }
+      return (realRm as (...args: unknown[]) => unknown)(target, ...rest);
+    }) as never);
+    let error: { code?: unknown; message: unknown } | undefined;
+    try {
+      error = await backupPreCutoverStore(fixture.context, { out }).then(
+        () => undefined,
+        (thrown: unknown) => thrown as { code?: unknown; message: unknown },
+      );
+    } finally {
+      cleanup.mockRestore();
+    }
+    if (error === undefined) throw new Error("expected the unclean private copy to refuse");
+    expect(error.code).toBe("collaboration.backup-incomplete");
+    const message = String(error.message);
+    expect(message).toMatch(/IS published at/);
+    expect(message).toMatch(/NO manifest was published/);
+    expect(message).not.toMatch(/Nothing was written/);
+    expect(existsSync(out)).toBe(false);
+    expect(existsSync(`${out}.execution.db`)).toBe(true);
   });
 
   test("a damaged image publishes nothing, and a prepared composite refuses the point", async () => {
