@@ -18,7 +18,7 @@ Read it when you are running Morning Star in your own repository or wiring it in
 | Skills | `skills/` — the `mstar-*` family plus the `pm` entry and the bundled `grill-me` skill. These are the semantic source of truth for lifecycle, gates, roles, dispatch, review, and knowledge; the engine checks a subset of what they state. |
 | Entry commands | `commands/*.md` — the slash entries (`/iteration-start`, `/iteration-drive`, `/iteration-loop`, `/codebase-audit`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`). Each boots `project-manager` in your current session; argument forms and routing → [`docs/commands.md`](commands.md). |
 | Role shells | `agents/*.md` — the role identities hosts surface as named subagents (for example `fullstack-dev`, `qc-specialist`). |
-| Host plugins | `@mstar-harness/dsh`, `@mstar-harness/omp`, `@mstar-harness/opencode`, plus Cursor, Codex, Kimi, and ZCode packaging. They add skill discovery, session context, and — where the host exposes a refusal channel — engine-backed write gates. |
+| Host plugins | `@mstar-harness/dsh`, `@mstar-harness/omp`, `@mstar-harness/opencode`, plus Cursor, Codex, Kimi, ZCode, and Antigravity CLI (`agy`) packaging. They add skill discovery, session context, and — where the host exposes a refusal channel — engine-backed write gates. |
 | Portable package | The repository root `plugin.json` plus `skills/` form an [Agent Plugins v1.0.0](https://agent-plugins.org) package. Validate it with `mstar-harness plugin validate --root <path>`. |
 
 You normally reach the engine through the CLI or a host plugin; it is also published as a library, so an integration can import the same validators directly. The CLI wraps engine functions as thin command handlers, and the MCP server registers the same commands as tools.
@@ -44,7 +44,7 @@ Where the rules live:
 
 - `mstar-roles` owns role prompts and the **load-selection decision** (its § Load Order). Selection is not repeated here; this page is not a load list.
 - `mstar-harness-core` is the global lifecycle and authorization entry: state machine, Done ownership, task categories, and the skill index.
-- `mstar-host` owns host detection and per-host entry details, with one reference per host (`dsh`, `omp`, `opencode`, `cursor`, `codex`, `kimi`, `zcode`).
+- `mstar-host` owns host detection and per-host entry details, with one reference per host (`dsh`, `omp`, `opencode`, `cursor`, `codex`, `kimi`, `zcode`, `agy`).
 
 PM Acceptance applies to features of every size, bug fixes, UI/residual-bearing work and report-only deliverables. It maps each required AC to evidence/result/applicability; QC approval is not a runtime log. PM may directly run only a named short bounded acceptance check; implementation, test authoring, long suites and ops stay with specialists. The procedure and report are owned by [`acceptance.md`](../skills/mstar-roles/references/project-manager/acceptance.md), not a dispatched role.
 
@@ -153,6 +153,7 @@ Every host ships a launch configuration for the same server command:
 | Codex | `.codex-plugin/mcp.json` (`mcpServers`, stdio) |
 | Kimi | `.kimi-plugin/mcp.json` (`mcpServers`) |
 | ZCode | `.zcode-plugin/mcp.json` (`mcpServers`, stdio) |
+| Antigravity CLI (`agy`) | Root `mcp_config.json` (`mcpServers`, active with plugin) or `~/.gemini/config/mcp_config.json` |
 | dsh | The shipped Cordis profile row `mstar-mcp` (server name `mstar`), which loads `npx -y @mstar-harness/cli mcp` through the `@deepseek-ai/dsh-mcp-client` bridge plugin. The row is inert unless that plugin is present in the profile's dependencies (`dsh plugin --profile web add @deepseek-ai/dsh-mcp-client`); `init` does not install it. |
 
 The JSON configs and OpenCode's hook launch the CLI with `npx @mstar-harness/cli mcp`, so they execute the published Node-shebang bin on the Node already on PATH and need **Node >=24.18.0** (the explicit `node <CLI bundle> mcp` form is equivalent). Install commands and per-host config details → [`INSTALL.md` — Installing the MCP tools](../INSTALL.md#installing-the-mcp-tools).

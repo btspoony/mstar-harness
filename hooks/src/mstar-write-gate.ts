@@ -251,13 +251,33 @@ async function readExecutionWriteRoute(harnessDir: string): Promise<
   }
 }
 
-/** Exit 2 with the contract's stderr shape: block header, violation lines,
- * and the authority line. `writeSync` on fd 2 keeps the reason intact across
- * `process.exit` (async buffering loses it on some platforms). */
-function blockAuthorityWrite(toolName: string, display: string, violations: ValidationResult[]): never {
-  writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}\n`);
-  for (const violation of violations) writeSync(2, `${violationLine(violation)} (${SKILL_POINTER})\n`);
-  writeSync(2, `${AUTHORITY_LINE}\n`);
+const isAgyHost = (() => {
+  const idx = process.argv.indexOf("--host");
+  return idx !== -1 && process.argv[idx + 1] === "agy";
+})();
+
+function exitPass(agy: boolean): never {
+  if (agy) writeSync(1, "{}");
+  process.exit(0);
+}
+
+/** Exit 2 with the contract's stderr shape for ZCode, or JSON deny for Antigravity. */
+function blockAuthorityWrite(
+  toolName: string,
+  display: string,
+  violations: ValidationResult[],
+  agy = false,
+): never {
+  const lines = [
+    `[Morning Star write gate] blocked ${toolName} to ${display}`,
+    ...violations.map((violation) => `${violationLine(violation)} (${SKILL_POINTER})`),
+    AUTHORITY_LINE,
+  ];
+  if (agy) {
+    writeSync(1, JSON.stringify({ decision: "deny", reason: lines.join("\n") }));
+    process.exit(0);
+  }
+  for (const line of lines) writeSync(2, `${line}\n`);
   process.exit(2);
 }
 
@@ -309,6 +329,7 @@ function writeTargetPaths(toolInput: Record<string, unknown>): string[] {
     if (typeof value === "string" && value.trim() !== "") paths.push(value);
   };
   push(toolInput.file_path);
+  push(toolInput.Path);
   push(toolInput.path);
   if (Array.isArray(toolInput.paths)) {
     for (const value of toolInput.paths) push(value);
@@ -330,11 +351,13 @@ function writeTargetPaths(toolInput: Record<string, unknown>): string[] {
  */
 function reconstructEditContent(tool: Record<string, unknown>, targetPath: string): string | undefined {
   try {
-    if (tool.content !== undefined) return undefined; // content-bearing payloads take the content path upstream
-    const oldString = tool.old_string;
-    const newString = tool.new_string;
+    if (tool.content !== undefined || tool.Content !== undefined) return undefined; // content-bearing payloads take the content path upstream
+    const isAgyEdit = typeof tool.Target === "string" || typeof tool.Replacement === "string";
+    const oldString = isAgyEdit ? tool.Target : tool.old_string;
+    const newString = isAgyEdit ? tool.Replacement : tool.new_string;
     if (typeof oldString !== "string" || oldString === "") return undefined;
-    if (typeof newString !== "string" || newString === "") return undefined;
+    if (typeof newString !== "string") return undefined;
+    if (!isAgyEdit && newString === "") return undefined;
     if (statSync(targetPath).size > MAX_STATUS_CONTENT_LENGTH) return undefined; // oversized: bounded fallback (violates there when opted in)
     const current = readFileSync(targetPath, "utf8");
     const first = current.indexOf(oldString);
@@ -348,17 +371,37 @@ function reconstructEditContent(tool: Record<string, unknown>, targetPath: strin
   }
 }
 
+function reconstructAppendContent(tool: Record<string, unknown>, targetPath: string): string | undefined {
+  if (tool.Append !== true || typeof tool.Content !== "string") return undefined;
+  try {
+    const stat = statSync(targetPath);
+    if (stat.size > MAX_STATUS_CONTENT_LENGTH) return undefined;
+    return readFileSync(targetPath, "utf8") + tool.Content;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return tool.Content;
+    return undefined;
+  }
+}
+
 const input = readStdinJson();
+const agyMode = isAgyHost || (typeof input.hookEventName === "string" && input.toolCall !== undefined);
 try {
-  if (process.env.MSTAR_WRITE_GATE === "off") process.exit(0);
+  if (process.env.MSTAR_WRITE_GATE === "off") exitPass(agyMode);
 
   // `hook_event_name` is intentionally unkeyed: the hooks.json matcher
   // already scopes the event to PreToolUse; this re-check is defense-in-depth.
-  const toolName = typeof input.tool_name === "string" ? input.tool_name : "";
-  if (toolName !== "Write" && toolName !== "Edit") process.exit(0);
+  const toolCall = agyMode && typeof input.toolCall === "object" && input.toolCall !== null
+    ? (input.toolCall as Record<string, unknown>)
+    : null;
+  const toolName = agyMode
+    ? (typeof toolCall?.name === "string" ? toolCall.name : "")
+    : (typeof input.tool_name === "string" ? input.tool_name : "");
+  if (agyMode ? (toolName !== "write_file" && toolName !== "edit_file") : (toolName !== "Write" && toolName !== "Edit")) {
+    exitPass(agyMode);
+  }
 
-  const toolInput = input.tool_input;
-  if (typeof toolInput !== "object" || toolInput === null) process.exit(0);
+  const toolInput = agyMode ? toolCall?.args : input.tool_input;
+  if (typeof toolInput !== "object" || toolInput === null) exitPass(agyMode);
   const tool = toolInput as Record<string, unknown>;
 
   // Relative targets resolve against the event cwd, falling back to the
@@ -403,7 +446,7 @@ try {
       if (error instanceof SymlinkResolutionError) {
         blockAuthorityWrite(toolName, displayTarget(targetPath, dirname(targetPath)), [
           authorityViolation(error.code, error.message),
-        ]);
+        ], agyMode);
       }
       throw error;
     }
@@ -411,7 +454,7 @@ try {
     if (storeTarget !== null) {
       blockAuthorityWrite(toolName, displayTarget(targetPath, dirname(storeTarget)), [
         storeDirectWriteRefusal(storeTarget),
-      ]);
+      ], agyMode);
     }
 
     const target = harnessDocKindOfTarget(targetPath);
@@ -442,12 +485,12 @@ try {
       if (executionRoute.kind === "active") {
         blockAuthorityWrite(toolName, displayTarget(targetPath, executionDir), [
           executionDirectWriteRefusal(targetPath),
-        ]);
+        ], agyMode);
       }
       if (executionRoute.kind === "unavailable") {
         blockAuthorityWrite(toolName, displayTarget(targetPath, executionDir), [
           authorityUnavailableRefusal(executionRoute, "the harness's execution authority", "coordination-document write"),
-        ]);
+        ], agyMode);
       }
       // `pre-activation`: no store, or a staged one — the compass-governed
       // document lint below decides (issue contract §7, mirrored from the
@@ -469,7 +512,7 @@ try {
       const route = await readAuthorityRoute(landedRegisterDirOf(targetPath, landed) ?? registerDir);
       blockAuthorityWrite(toolName, displayTarget(targetPath, registerDir), [
         route.kind === "retired" ? registerRetiredRefusal(route.storeRevision) : authorityUnavailableRefusal(route),
-      ]);
+      ], agyMode);
     }
     // A register target with no register route cannot occur (registerDir is
     // non-null for every register classification), so the document validator
@@ -483,7 +526,14 @@ try {
     // Deterministic edits (unique old_string match, or replace_all) validate
     // the RECONSTRUCTED post-edit content; ambiguous or erroring
     // reconstruction falls back to the pre-edit on-disk state.
-    const content = typeof tool.content === "string" ? tool.content : reconstructEditContent(tool, targetPath) ?? tool.content;
+    const rawContent = typeof tool.content === "string"
+      ? tool.content
+      : typeof tool.Content === "string" && tool.Append !== true
+        ? tool.Content
+        : undefined;
+    const content = rawContent !== undefined
+      ? rawContent
+      : reconstructAppendContent(tool, targetPath) ?? reconstructEditContent(tool, targetPath);
     // Oversized writes are a violation on this host (exit-2 under hard,
     // silent under soft) instead of a permission — omp keeps the default
     // silent pass.
@@ -497,15 +547,22 @@ try {
     if (!enforcement.hard) continue; // soft mode — silent pass (omp Gate-1 parity)
 
     const display = displayTarget(targetPath, gated.harnessDir);
+    const blockLines = [
+      `[Morning Star write gate] blocked ${toolName} to ${display}`,
+      formatStatusWriteBlockReason(violations, SKILL_POINTER),
+      ENFORCEMENT_LINE,
+    ];
+    if (agyMode) {
+      writeSync(1, JSON.stringify({ decision: "deny", reason: blockLines.join("\n") }));
+      process.exit(0);
+    }
     // writeSync on fd 2: the block reason MUST survive process.exit —
     // process.stderr.write buffers asynchronously on some platforms.
-    writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}\n`);
-    writeSync(2, `${formatStatusWriteBlockReason(violations, SKILL_POINTER)}\n`);
-    writeSync(2, `${ENFORCEMENT_LINE}\n`);
+    for (const line of blockLines) writeSync(2, `${line}\n`);
     process.exit(2);
   }
 } catch {
   // internal error — pass silently; the gate never manufactures a block
   // from data it could not read, and never wedges the session
 }
-process.exit(0);
+exitPass(agyMode);

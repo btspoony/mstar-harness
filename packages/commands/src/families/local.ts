@@ -46,6 +46,8 @@ import { z } from "zod";
 import { refusalEnvelope } from "../envelope.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import {
+  agyPluginInstallPath,
+  diagnoseAgyHost,
   diagnoseCodexHost,
   diagnoseCursorHost,
   diagnoseDshHost,
@@ -74,16 +76,17 @@ import {
 } from "../host-health/opencode-v2.js";
 import { compareSemver } from "../host-health/version-compare.js";
 
-const doctorTargets = ["opencode", "cursor", "codex", "zcode", "omp", "dsh", "kimi"] as const;
+const doctorTargets = ["opencode", "cursor", "codex", "zcode", "omp", "dsh", "kimi", "agy"] as const;
 const hostSignals = [
   "run_subagent", "read_subagent", "message_user", "devin_*",
+  "invoke_subagent", "define_subagent", "manage_subagents", "ask_question", "update_steps",
   "subagent_type", "question", "task_subagent", "task_agent_batch", "ask", "hub", "subagent",
   "team_task_create", "Agent", "AgentSwarm", "AskUserQuestion", "EnterPlanMode", "TodoWrite", "plan_slash", "goal",
   "functions.*", "tool_search",
 ] as const;
-const hostIds = ["opencode", "omp", "pi", "dsh", "cursor", "codex", "kimi", "zcode", "devin"] as const;
+const hostIds = ["opencode", "omp", "pi", "dsh", "cursor", "codex", "kimi", "zcode", "devin", "agy"] as const;
 const harnessRepoPath = path.join(os.homedir(), ".mstar", "harness");
-const harnessMarkers = [".codex-plugin/plugin.json", ".zcode-plugin/plugin.json", ".omp-plugin/plugin.json"];
+const harnessMarkers = [".codex-plugin/plugin.json", ".zcode-plugin/plugin.json", ".omp-plugin/plugin.json", ".antigravity-plugin/plugin.json"];
 const agentsTemplate = `# AGENTS.md — .agents/ (harness layer)
 
 - Path symbols. The values below are the **bootstrap default** layout — the paths
@@ -114,6 +117,34 @@ function runBin(bin: string): (args: string[]) => string {
       throw error;
     }
   };
+}
+
+function agyProjectCommandLinkErrors(projectRoot: string): string[] {
+  const commandsDir = path.join(harnessRepoPath, "commands");
+  let sources: string[];
+  try {
+    sources = fs.readdirSync(commandsDir).filter((name) => name.endsWith(".md"));
+  } catch {
+    return [];
+  }
+  const errors: string[] = [];
+  for (const sourceName of sources) {
+    const skillName = sourceName.slice(0, -3);
+    const linkPath = path.join(projectRoot, ".agents", "skills", skillName, "SKILL.md");
+    const sourcePath = path.join(commandsDir, sourceName);
+    if (!fs.existsSync(linkPath)) {
+      errors.push(`Missing Antigravity project command skill: ${linkPath} (run \`mstar init --target agy --scope project\`).`);
+      continue;
+    }
+    try {
+      if (fs.realpathSync(linkPath) !== fs.realpathSync(sourcePath)) {
+        errors.push(`Antigravity project command skill ${linkPath} does not point at ${sourcePath} (run \`mstar init --target agy --scope project\`).`);
+      }
+    } catch (error) {
+      errors.push(`Could not read Antigravity project command skill ${linkPath}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return errors;
 }
 
 function localHarnessErrors(): string[] {
@@ -247,6 +278,15 @@ async function diagnose(target: (typeof doctorTargets)[number], scope: "global" 
     return { location: result.location, errors: [...localHarnessErrors(), ...result.errors], notes: result.notes };
   }
   if (target === "dsh") return diagnoseDshHost(runBin("dsh"));
+  if (target === "agy") {
+    const result = diagnoseAgyHost(runBin("agy"));
+    if (scope === "global") return { location: result.location, errors: result.errors, notes: result.notes };
+    return {
+      location: result.location,
+      errors: [...localHarnessErrors(), ...result.errors, ...agyProjectCommandLinkErrors(projectRoot)],
+      notes: result.notes,
+    };
+  }
   if (target === "omp" && scope === "project") {
     // omp has one user-wide plugin root (its link/listing ignore --scope), so a
     // project-scoped omp setup cannot exist: report that instead of reporting a
@@ -508,15 +548,26 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
         const generationSuffix = input.generation ? ` --opencode-generation ${input.generation}` : "";
         const otherScopeDoctorCommand = `mstar doctor --target opencode --scope ${otherScope}${generationSuffix}`;
         const otherScopeInitCommand = `mstar init --target opencode --opencode-generation v2 --scope ${otherScope}`;
-        const mcpHealth = input.target === "dsh"
-          ? diagnoseMcpTarget("dsh", resolveDshProfileDir())
-          : diagnoseMcpTarget(input.target, os.homedir(), undefined, {
+        const mcpHealth = (() => {
+          if (input.target === "dsh") return diagnoseMcpTarget("dsh", resolveDshProfileDir());
+          const direct = diagnoseMcpTarget(input.target, os.homedir(), undefined, {
             ...(projectOpencodeMcpPath === undefined ? {} : { configFilePath: projectOpencodeMcpPath }),
             ...(v2AmongResolved ? { requireNestedV2Shape: true } : {}),
             ...(v1AmongResolved ? { requireFlatV1Shape: true } : {}),
             otherScopeDoctorCommand,
             otherScopeInitCommand,
           });
+          if (input.target === "agy" && direct.status !== "aligned") {
+            const pluginMcpPath = path.join(result.location, "mcp_config.json");
+            if (fs.existsSync(pluginMcpPath)) {
+              return {
+                ...diagnoseMcpTarget("agy", os.homedir(), undefined, { configFilePath: pluginMcpPath }),
+                notes: [...direct.errors.map((error) => `Host-level MCP config: ${error}`)],
+              };
+            }
+          }
+          return direct;
+        })();
         // The published V2 plugin runs in OpenCode's Node process and needs
         // node:sqlite (Node >= the floor this CLI declares) - INSTALL.md:70
         // promises doctor checks it. Probe the PATH node independently of the

@@ -5,7 +5,7 @@ import { compareSemver } from "./version-compare.js";
 import { resolveProjectRoot } from "./paths.js";
 
 
-export type HostTarget = "opencode" | "cursor" | "codex" | "zcode" | "omp" | "dsh" | "kimi";
+export type HostTarget = "opencode" | "cursor" | "codex" | "zcode" | "omp" | "dsh" | "kimi" | "agy";
 export type HostScope = "global" | "project";
 export const PLUGIN_VERSION_SHAPE_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const PLUGIN_NAME = "morning-star-harness";
@@ -147,6 +147,7 @@ const PLUGIN_UPDATE_HINTS: Record<HostTarget, string> = {
   omp: "update the Morning Star plugin: omp plugin install @mstar-harness/omp.",
   dsh: "update the Morning Star plugin: re-run mstar-harness init --target dsh (re-adds @mstar-harness/dsh in the web profile).",
   kimi: "update the Morning Star plugin via the Kimi TUI: /plugins install.",
+  agy: "update the Morning Star plugin: re-run mstar-harness init --target agy (or `agy plugin install https://github.com/btspoony/mstar-harness`).",
 };
 const NOT_INSTALLED_NOTES: Record<HostTarget, string> = {
   opencode: "No installed Morning Star plugin found under ~/.cache/opencode/packages/ (run mstar-harness init --target opencode to add @mstar-harness/opencode).",
@@ -156,6 +157,7 @@ const NOT_INSTALLED_NOTES: Record<HostTarget, string> = {
   omp: "No installed Morning Star plugin found in `omp plugin list` (install: omp plugin install @mstar-harness/omp).",
   dsh: "No installed Morning Star plugin found under ~/.dsh/profiles/ (run mstar-harness init --target dsh to add @mstar-harness/dsh).",
   kimi: "No installed Morning Star plugin found under $KIMI_CODE_HOME/plugins/managed (install via the Kimi TUI: /plugins install).",
+  agy: "No installed Morning Star plugin found under ~/.gemini/config/plugins/ (run mstar-harness init --target agy, or `agy plugin install https://github.com/btspoony/mstar-harness`).",
 };
 
 export function formatPluginVersionDoctorNote(target: HostTarget, cliVersion: string, installed: string | null): string {

@@ -15,6 +15,7 @@ import {
   globalInstallPath as cursorGlobalInstallPath,
   projectInstallPath as cursorProjectInstallPath,
 } from "@mstar-harness/commands";
+import { detectAgyPluginVersion } from "./adapters/agy";
 import { detectCodexPluginVersion } from "./adapters/codex";
 import { listInstalledPlugins } from "./adapters/omp";
 import { resolveProjectRoot } from "./utils";
@@ -93,6 +94,9 @@ export function detectInstalledPluginVersion(target: Target, scope: Scope = "pro
       break;
     case "kimi":
       discovered = detectKimiPluginVersion();
+      break;
+    case "agy":
+      discovered = detectAgyPluginVersion();
       break;
     default:
       discovered = null;

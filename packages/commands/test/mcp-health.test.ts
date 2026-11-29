@@ -5,7 +5,7 @@ import path from "node:path";
 import { diagnoseMcpTarget, probePathNodeRuntime, type McpRuntime } from "../src/host-health.js";
 import type { HostTarget } from "../src/host-health.js";
 
-const targets: readonly HostTarget[] = ["opencode", "cursor", "codex", "zcode", "omp", "kimi", "dsh"];
+const targets: readonly HostTarget[] = ["opencode", "cursor", "codex", "zcode", "omp", "kimi", "dsh", "agy"];
 const roots: string[] = [];
 type EngineManifest = { engines?: { node?: string } };
 // Repo-controlled manifest read at runtime: no test pins the floor, and
@@ -33,6 +33,7 @@ function configRelativePath(target: HostTarget): string {
     case "codex": return ".codex/config.toml";
     case "kimi": return ".kimi-code/mcp.json";
     case "zcode": return ".zcode/config.json";
+    case "agy": return path.join(".gemini", "config", "mcp_config.json");
   }
 }
 

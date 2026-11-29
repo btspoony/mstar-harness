@@ -14,6 +14,7 @@
   - [ZCode](https://zcode.z.ai) (for Plugin Management install)
   - [omp (Oh My Pi)](https://omp.sh) (for `omp plugin install` / `omp plugin link`)
   - [dsh (DeepSeek Harness)](https://www.npmjs.com/package/@deepseek-ai/dsh) (for the `dsh` plugin manager; e.g. `npm install -g @deepseek-ai/dsh`)
+  - [Antigravity CLI (`agy`)](https://antigravity.google) (for `agy plugin install` and `agy mcp`)
 
 ## Recommended: CLI install
 
@@ -259,12 +260,40 @@ dsh plugin --profile web add @mstar-harness/dsh
 
 The LLM-fallbacks row is optional and must carry the **pinned** version: an unpinned `dsh plugin --profile web add dsh-llm-fallbacks` follows dsh's own range and can boot-break the installed artifact. `init` adds the pinned spec, and `mstar-harness doctor --target dsh` names the pin whenever the profile's row drifts from it.
 
+- **Notes:**
+
+  - `--dry-run` previews the would-run commands without probing installed state or executing anything.
+  - dsh profiles are machine-global; `--scope` is accepted by the shared interface but has no dsh surface.
+  - `doctor --target dsh` reports each plugin row as `uninstalled` / `disabled` / `mounted` / `drifted` and exits non-zero when any row is uninstalled or disabled, or when the `dsh-llm-fallbacks` row is `drifted` (profile install ≠ the pinned version; the note names both versions and `init --target dsh` repairs it).
+  - Enter PM with the `pm` skill. Host adapter: **`mstar-host`** → `references/dsh.md` (`skill://mstar-host/references/dsh.md`).
+
+### Antigravity CLI (`agy`)
+
+Global (installs the plugin into `~/.gemini/config/plugins/morning-star-harness` via `agy plugin install`):
+
+```bash
+npx @mstar-harness/cli init --target agy --scope global
+npx @mstar-harness/cli doctor --target agy --scope global
+```
+
+Project (additionally symlinks the 9 `commands/*.md` entrypoints under `.agents/skills/<name>/SKILL.md`, untracked until you ignore them yourself):
+
+```bash
+npx @mstar-harness/cli init --target agy --scope project
+npx @mstar-harness/cli doctor --target agy --scope project
+```
+
+Or install directly via Antigravity CLI without the harness CLI:
+
+```bash
+agy plugin install https://github.com/btspoony/mstar-harness
+```
+
 **Notes:**
 
-- `--dry-run` previews the would-run commands without probing installed state or executing anything.
-- dsh profiles are machine-global; `--scope` is accepted by the shared interface but has no dsh surface.
-- `doctor --target dsh` reports each plugin row as `uninstalled` / `disabled` / `mounted` / `drifted` and exits non-zero when any row is uninstalled or disabled, or when the `dsh-llm-fallbacks` row is `drifted` (profile install ≠ the pinned version; the note names both versions and `init --target dsh` repairs it).
-- Enter PM with the `pm` skill. Host adapter: **`mstar-host`** → `references/dsh.md` (`skill://mstar-host/references/dsh.md`).
+- Antigravity native plugins load `.antigravity-plugin/plugin.json`, `skills/`, `agents/`, `mcp_config.json`, and root `hooks.json` (not `commands/`), so `--scope project` links `commands/*.md` into `.agents/skills/` for `/iteration-start`, `/iteration-drive`, `/iteration-loop`, `/codebase-audit`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/amazing-test-audit`, `/amazing-pr-review`, and `/amazing-e2e-check`.
+- Root `hooks.json` registers `SessionStart`, `PreToolUse(run_command)`, and `PreToolUse(write_file|edit_file)` via `node` (`MSTAR_BRANCH_GUARD=off` / `MSTAR_WRITE_GATE=off` opt-out).
+- Enter PM with `/pm`. Host adapter: **`mstar-host`** → `references/agy.md`.
 
 ## Install path layout
 
@@ -300,12 +329,13 @@ All supported hosts launch the CLI with `npx @mstar-harness/cli mcp`: host-nativ
 | Kimi | Kimi TUI: `/plugins install https://github.com/btspoony/mstar-harness`, then `/plugins reload`. | `.kimi-plugin/mcp.json` runs `command: "npx"` with args `["@mstar-harness/cli", "mcp"]`. |
 | Devin | Web Customize > Plugins: add `btspoony/mstar-harness`, or `devin plugins install btspoony/mstar-harness`. | `.devin-plugin/plugin.json` inline `mcpServers` runs `npx @mstar-harness/cli mcp`. |
 | ZCode | Install **morning-star-harness** from the `mstar-local` marketplace (see [ZCode](#zcode)). | `.zcode-plugin/mcp.json` runs `command: "npx"` with args `["@mstar-harness/cli", "mcp"]`. |
+| Antigravity CLI (`agy`) | `agy plugin install https://github.com/btspoony/mstar-harness` (or `npx @mstar-harness/cli init --target agy`). | Root `mcp_config.json` (active with plugin) or `agy mcp add morning-star npx @mstar-harness/cli mcp` (`~/.gemini/config/mcp_config.json`). |
 
 There is no separate MCP package, committed per-host stdio bundle, or native bridge.
 
 The MCP context contract is host-neutral: optional `host` selects context validated against existing supported-host definitions; it is not a role or authority grant. `sessionId` denotes the main conversation session. The interface neither requires nor provides per-call child-agent attribution; existing shared-handler workflow ownership, path, state-transition, and CAS checks remain authoritative.
 
-Use `npx @mstar-harness/cli doctor --target <opencode|cursor|codex|zcode|omp|dsh|kimi>` to inspect the selected target (Codex also supports `--scope <global|project>`). **Aligned** means the host's MCP config launches the CLI subcommand with the expected arguments; **mismatch** means those launch settings or the detected runtime (Node.js floor) differ; **unavailable** means the MCP config is missing or unreadable. Doctor does not spawn the MCP server, open `store.db`, refresh an installed plugin, or prove that the host loaded it.
+Use `npx @mstar-harness/cli doctor --target <opencode|cursor|codex|zcode|omp|dsh|kimi|agy>` to inspect the selected target (Codex and `agy` also support `--scope <global|project>`). **Aligned** means the host's MCP config launches the CLI subcommand with the expected arguments; **mismatch** means those launch settings or the detected runtime (Node.js floor) differ; **unavailable** means the MCP config is missing or unreadable. Doctor does not spawn the MCP server, open `store.db`, refresh an installed plugin, or prove that the host loaded it.
 OpenCode's package plugin injects the server definition at runtime; DSH's row ships in its bundle patch and loads through the `@deepseek-ai/dsh-mcp-client` bridge plugin. JSON-backed configs and the OpenCode dynamic hook use host-native shapes.
 
 Development evidence is the targeted unit/component/integration evidence for the CLI server and host config. Installed-host, browser, device, and live-service verification is a separate authorized activity, not a development acceptance gate; these instructions do not claim such a run.
@@ -314,7 +344,7 @@ Development evidence is the targeted unit/component/integration evidence for the
 
 Use when you cannot run the CLI or need to mirror the same layout by hand.
 
-Supported targets: `opencode`, `cursor`, `codex`, `zcode`, `omp`, `dsh` (via the two `dsh plugin --profile web add` commands — see [dsh](#dsh) above). Kimi uses Kimi TUI `/plugins install` (see [Kimi](#kimi) above). Devin uses native plugin installation only (see [Devin](#devin)); this CLI has no Devin init or doctor target.
+Supported targets: `opencode`, `cursor`, `codex`, `zcode`, `omp`, `dsh` (via the two `dsh plugin --profile web add` commands — see [dsh](#dsh) above), `agy`. Kimi uses Kimi TUI `/plugins install` (see [Kimi](#kimi) above). Devin uses native plugin installation only (see [Devin](#devin)); this CLI has no Devin init or doctor target.
 
 ### OpenCode
 
@@ -520,6 +550,7 @@ npx @mstar-harness/cli plugin validate --root ~/.mstar/harness
    - Devin: use `/morning-star-harness:pm`.
    - ZCode: use `/morning-star-harness:pm` or `/skill:pm` (no session auto-load).
    - omp: use `/skill:pm` (no session auto-load).
+   - Antigravity CLI (`agy`): use `/pm`.
 
 2. **Run an iteration** (see [README — Iteration](README.md#iteration))
    - **Deep / first iteration:** `/iteration-start` (Phase 1 grill-me → auto-continues through execute, close and the delivery chain to Workflow Close Out; `pause` to stop after Phase 1).
@@ -548,6 +579,7 @@ npx @mstar-harness/cli plugin validate --root ~/.mstar/harness
 | OpenCode | the config row `@mstar-harness/opencode@latest`, resolved by the host at load | re-run `npx @mstar-harness/cli init --target opencode`, then restart OpenCode |
 | dsh | the profile row installed at the 3.x version | re-run `npx @mstar-harness/cli init --target dsh`: the adapter now pins both rows to the version the run selected and re-adds a row whose installed version differs, so the 3.x row is realigned instead of reported `skipped-existing`. To do it by hand: `dsh plugin --profile web add @mstar-harness/dsh@<selected version>`, and the same for `dsh-llm-fallbacks@<pinned>` if that row has drifted |
 | Kimi | the managed copy under `$KIMI_CODE_HOME/plugins/managed/` | in the Kimi TUI: `/plugins install https://github.com/btspoony/mstar-harness`, then `/plugins reload` |
+| Antigravity CLI (`agy`) | `~/.gemini/config/plugins/morning-star-harness` | `npx @mstar-harness/cli init --target agy --scope <global\|project>` (or `agy plugin install https://github.com/btspoony/mstar-harness`), then start a new `agy` session |
 
 Check the result with `npx @mstar-harness/cli doctor --target <host>` (per-host scope flags in the sections above), then restart or reload the host — a running host keeps the code it loaded.
 

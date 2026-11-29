@@ -56,6 +56,7 @@
   { "file": "skills/mstar-host/references/_shared/host-role-binding-core.md", "maxLines": 60 },
   { "file": "skills/mstar-host/references/_shared/host-runtime-contract.md", "maxLines": 30 },
   { "file": "skills/mstar-host/references/_shared/plan-mode-bridge-core.md", "maxLines": 100 },
+  { "file": "skills/mstar-host/references/agy.md", "maxLines": 100 },
   { "file": "skills/mstar-host/references/codex.md", "maxLines": 80 },
   { "file": "skills/mstar-host/references/cursor-plan-mode-bridge.md", "maxLines": 150 },
   { "file": "skills/mstar-host/references/cursor.md", "maxLines": 200 },

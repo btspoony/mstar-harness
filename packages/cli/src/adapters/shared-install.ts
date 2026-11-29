@@ -1,7 +1,9 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runCliCommand } from "../exec";
+import { resolveProjectRoot } from "../utils";
 
 export const REPO_URL = "https://github.com/btspoony/mstar-harness.git";
 export const PLUGIN_NAME = "morning-star-harness";
@@ -11,7 +13,20 @@ const HARNESS_MARKERS = [
   ".codex-plugin/plugin.json",
   ".zcode-plugin/plugin.json",
   ".omp-plugin/plugin.json",
+  ".antigravity-plugin/plugin.json",
 ];
+
+export const PROJECT_COMMAND_NAMES = [
+  "iteration-start",
+  "iteration-drive",
+  "iteration-loop",
+  "codebase-audit",
+  "codebase-comment-cleanup",
+  "codebase-arch-governance",
+  "amazing-test-audit",
+  "amazing-pr-review",
+  "amazing-e2e-check",
+] as const;
 
 function harnessMarkerPath() {
   for (const marker of HARNESS_MARKERS) {
@@ -105,7 +120,6 @@ export function validateLocalHarnessRepo(dryRun = false) {
   return errors;
 }
 
-
 /** Cursor cannot load symlinked plugin roots — use a materialized git checkout. */
 export function ensureGitCheckout(repoUrl: string, checkoutPath: string, dryRun: boolean) {
   const notes: string[] = [];
@@ -172,10 +186,33 @@ export function ensureSymlink(target: string, linkPath: string, dryRun: boolean)
     if (!fs.existsSync(target)) {
       throw new Error(`Symlink target is missing: ${target}`);
     }
-    const actual = fs.realpathSync(linkPath);
+    let actual: string | null = null;
+    try {
+      actual = fs.realpathSync(linkPath);
+    } catch {
+      actual = null;
+    }
     const expected = fs.realpathSync(target);
     if (actual !== expected) {
-      throw new Error(`Symlink ${linkPath} points to ${actual}, expected ${expected}`);
+      let installerManaged = actual === null;
+      if (actual !== null && fs.existsSync(HARNESS_REPO_PATH)) {
+        try {
+          const harnessRoot = fs.realpathSync(HARNESS_REPO_PATH);
+          installerManaged = actual === harnessRoot || actual.startsWith(harnessRoot + path.sep);
+        } catch {
+          installerManaged = false;
+        }
+      }
+      if (!installerManaged) {
+        throw new Error(
+          `Symlink ${linkPath} points to ${actual}, which this installer does not manage. ` +
+            `Remove it (\`rm -- ${quotePath(linkPath)}\`) and re-run init to link the harness command, or keep your link and skip project command skills.`,
+        );
+      }
+      if (dryRun) return `Would replace symlink ${linkPath} -> ${target}`;
+      fs.unlinkSync(linkPath);
+      fs.symlinkSync(target, linkPath);
+      return `Replaced symlink ${linkPath} -> ${target}`;
     }
     return `Symlink already exists: ${linkPath} -> ${target}`;
   }
@@ -204,6 +241,67 @@ export function validateSymlink(target: string, linkPath: string) {
   const expected = fs.realpathSync(target);
   if (actual !== expected) {
     errors.push(`Symlink ${linkPath} points to ${actual}, expected ${expected}`);
+  }
+  return errors;
+}
+
+function projectCommandSourcePath(skillName: string) {
+  return path.join(HARNESS_REPO_PATH, "commands", `${skillName}.md`);
+}
+
+function projectCommandSkillLinkPath(skillName: string) {
+  return path.join(resolveProjectRoot(), ".agents", "skills", skillName, "SKILL.md");
+}
+
+function quotePath(value: string) {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+function commandTrackedInHead(skillName: string) {
+  try {
+    execFileSync("git", ["-C", HARNESS_REPO_PATH, "cat-file", "-e", `HEAD:commands/${skillName}.md`], { stdio: "pipe" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function assertProjectCommandSources(targetId: string, targetLabel: string, dryRun: boolean): string[] {
+  if (!fs.existsSync(HARNESS_REPO_PATH)) return [];
+  const missing = PROJECT_COMMAND_NAMES.filter((name) => !fs.existsSync(projectCommandSourcePath(name)));
+  if (!missing.length) return [];
+  const repo = quotePath(HARNESS_REPO_PATH);
+  const absent = missing.filter((name) => !commandTrackedInHead(name)).map((name) => quotePath(projectCommandSourcePath(name)));
+  const deleted = missing.filter(commandTrackedInHead).map((name) => `commands/${name}.md`);
+  const recovery = [
+    absent.length ? `The checkout at ${repo} does not have ${absent.join(", ")} in HEAD; refresh it with \`git -C ${repo} pull --ff-only\`.` : "",
+    deleted.length ? `The checkout at ${repo} has ${deleted.map(quotePath).join(", ")} in HEAD but not in the working tree; run \`git -C ${repo} restore -- ${deleted.map(quotePath).join(" ")}\`.` : "",
+  ].filter(Boolean).join(" ");
+  const refusal =
+    `Missing ${targetLabel} project command sources: ${missing.map((name) => quotePath(projectCommandSourcePath(name))).join(", ")}. ` +
+    `${recovery} Then retry: init --target ${targetId} --scope project.`;
+  if (!dryRun) throw new Error(refusal);
+  return [`Would refuse: ${refusal}`];
+}
+
+/** Symlink harness `commands/*.md` into project `.agents/skills/<name>/SKILL.md`. */
+export function ensureProjectCommandSkillLinks(targetId: string, targetLabel: string, dryRun: boolean): string[] {
+  const notes = assertProjectCommandSources(targetId, targetLabel, dryRun);
+  if (notes.length) return notes;
+  for (const skillName of PROJECT_COMMAND_NAMES) {
+    notes.push(ensureSymlink(projectCommandSourcePath(skillName), projectCommandSkillLinkPath(skillName), dryRun));
+  }
+  notes.push(
+    `Installed ${targetLabel} project-scoped command skills under .agents/skills/ (${PROJECT_COMMAND_NAMES.join(", ")}) \u2014 symlinked to harness commands/*.md.`,
+  );
+  return notes;
+}
+
+/** Validate project `.agents/skills/<name>/SKILL.md` symlinks against harness `commands/*.md`. */
+export function validateProjectCommandSkillLinks(): string[] {
+  const errors: string[] = [];
+  for (const skillName of PROJECT_COMMAND_NAMES) {
+    errors.push(...validateSymlink(projectCommandSourcePath(skillName), projectCommandSkillLinkPath(skillName)));
   }
   return errors;
 }

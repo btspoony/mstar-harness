@@ -45,6 +45,11 @@ import type { GateResult, ValidationResult } from "../src/core.js";
 describe("detectHost", () => {
   test("single-signal matrix maps every tool shape to its host", () => {
     const matrix: Array<[ToolSignal, DetectResult]> = [
+      ["invoke_subagent", "agy"],
+      ["define_subagent", "agy"],
+      ["manage_subagents", "agy"],
+      ["ask_question", "agy"],
+      ["update_steps", "agy"],
       ["subagent_type", "cursor"],
       ["question", "opencode"],
       ["task_subagent", "opencode"],
@@ -194,7 +199,7 @@ describe("resolveSkillRoot", () => {
 
 describe("HostAdapter", () => {
   test("adapter host ids resolve skill assets or explicitly defer", () => {
-    const ids: HostId[] = ["opencode", "omp", "pi", "dsh", "cursor", "codex", "kimi", "zcode", "devin"];
+    const ids: HostId[] = ["opencode", "omp", "pi", "dsh", "cursor", "codex", "kimi", "zcode", "devin", "agy"];
     for (const host of ids) {
       const adapter: HostAdapter = { host, log: () => {} };
       const skill = "sample-skill";

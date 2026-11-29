@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { CODEX_INSTALL_HINT, DSH_INSTALL_HINT, OPENCODE_VERSION_TIMEOUT_MS } from "@mstar-harness/commands";
+import { AGY_INSTALL_HINT, CODEX_INSTALL_HINT, DSH_INSTALL_HINT, OPENCODE_VERSION_TIMEOUT_MS } from "@mstar-harness/commands";
 import type { Target, ProbeCommandRunner } from "../types";
 import { withProbeAbort } from "./probe-timeout";
 
@@ -25,6 +25,7 @@ export const HOST_PRESENCE_BINARIES: Partial<Record<Target, string>> = {
  codex: "codex", // CODEX_BIN (packages/commands/src/host-health/codex.ts)
  cursor: "cursor-agent",
  kimi: "kimi",
+ agy: "agy", // AGY_BIN (packages/commands/src/host-health/agy.ts)
 };
 
 /** Share the version-probe deadline while bounding PATH lookup independently. */
@@ -42,6 +43,7 @@ const HOST_PRESENCE_INSTALL_HINTS: Partial<Record<Target, string>> = {
  dsh: DSH_INSTALL_HINT,
  cursor: "Install the Cursor CLI with `curl https://cursor.com/install -fsS | bash`, confirm `cursor-agent` is available on PATH, then re-run init.",
  kimi: "Install the Kimi Code CLI (https://www.kimi.com/code/docs/kimi-code-cli/), then re-run: npx @mstar-harness/cli init --target kimi --scope <global|project>",
+ agy: AGY_INSTALL_HINT,
 };
 
 export class HostPresenceRefusal extends Error {

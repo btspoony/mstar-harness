@@ -24,7 +24,7 @@ English / [中文](README_CN.md)
 
 </div>
 
-Morning Star brings a delivery process to the AI coding tools you already use — dsh, omp, OpenCode, Cursor, Kimi Code, Devin, ZCode, and Codex. You describe what you want; a `project-manager` agent clarifies the request, keeps a plan, and carries the work from requirements through implementation, review, and acceptance to a pull request. Requirements, architecture, implementation, review, acceptance, and audits each go to a role that owns that part.
+Morning Star brings a delivery process to the AI coding tools you already use — dsh, omp, OpenCode, Cursor, Kimi Code, Devin, ZCode, Codex, and Antigravity CLI (`agy`). You describe what you want; a `project-manager` agent clarifies the request, keeps a plan, and carries the work from requirements through implementation, review, and acceptance to a pull request. Requirements, architecture, implementation, review, acceptance, and audits each go to a role that owns that part.
 
 **Why use it**
 
@@ -60,6 +60,9 @@ Install through the host's native plugin manager, or this CLI's `init` flow wher
 - **Codex** — needs the `codex` CLI
   - CLI: `npx @mstar-harness/cli init --target codex`
   - Native: `codex plugin marketplace add btspoony/mstar-harness --ref main`, then `codex plugin add morning-star-harness@mstar-repo`
+- **Antigravity CLI (`agy`)** — needs the `agy` CLI
+  - CLI: `npx @mstar-harness/cli init --target agy --scope project`
+  - Native: `agy plugin install https://github.com/btspoony/mstar-harness`
 
 Upgrading an existing 4.x install is a reviewed cutover, not an installer step; follow [`docs/migration-5.0.md`](docs/migration-5.0.md).
 
@@ -77,6 +80,7 @@ Enter the PM once per session, then describe the work in your own words; the PM 
 | Devin | `/morning-star-harness:pm` |
 | ZCode | `/morning-star-harness:pm` |
 | Codex | `/pm` |
+| Antigravity CLI (`agy`) | `/pm` |
 
 ### Single task (no iteration)
 

@@ -67,6 +67,7 @@ describe("shared host-presence probe (injectable runner)", () => {
       ["dsh", "dsh", "Install the DeepSeek Harness CLI"],
       ["cursor", "cursor-agent", "https://cursor.com"],
       ["kimi", "kimi", "https://www.kimi.com/code/docs/kimi-code-cli/"],
+      ["agy", "agy", "https://antigravity.google"],
     ] as const;
     const runner: ProbeCommandRunner = async () => {
       throw Object.assign(new Error("missing"), { code: "ENOENT" });
@@ -95,11 +96,11 @@ describe("shared host-presence probe (injectable runner)", () => {
       calls.push([...command]);
       return "version";
     };
-    const targets = ["omp", "cursor", "kimi"] as const;
+    const targets = ["omp", "cursor", "kimi", "agy"] as const;
     for (const target of targets) {
       await expect(ensureHostPresent(target, runner)).resolves.toBe(HOST_PRESENCE_BINARIES[target]);
     }
-    expect(calls.map((command) => command[command.length - 1])).toEqual(["omp", "cursor-agent", "kimi"]);
+    expect(calls.map((command) => command[command.length - 1])).toEqual(["omp", "cursor-agent", "kimi", "agy"]);
   });
 
   test("a never-settling runner is cut off by the presence timeout", async () => {
@@ -225,6 +226,8 @@ exit 0`,
 exit 0`,
       kimi: `if [ "$1" = "--version" ]; then echo "kimi test"; fi
 exit 0`,
+      agy: `if [ "$1" = "--version" ]; then echo "agy test"; elif [ "$1" = "plugin" ] && [ "$2" = "list" ]; then echo "[]"; fi
+exit 0`,
       git: "exit 0",
     };
     for (const [name, script] of Object.entries(commands)) {
@@ -266,6 +269,7 @@ describe("repo-built CLI host-presence smoke", () => {
       dsh: "pnpm add -g @deepseek-ai/dsh",
       cursor: "curl https://cursor.com/install -fsS | bash",
       kimi: "https://www.kimi.com/code/docs/kimi-code-cli/",
+      agy: "https://antigravity.google",
     };
     const previewLine = {
       omp: "Would run: omp plugin link",
@@ -273,8 +277,9 @@ describe("repo-built CLI host-presence smoke", () => {
       dsh: "Would run: dsh plugin",
       cursor: "Would clone",
       kimi: "Install via Kimi TUI: /plugins install",
+      agy: "Would run: agy plugin install",
     };
-    for (const target of ["omp", "codex", "dsh", "cursor", "kimi"] as const) {
+    for (const target of ["omp", "codex", "dsh", "cursor", "kimi", "agy"] as const) {
       const refused = smokeCli(target, "missing");
       expect(refused.result.exitCode).not.toBe(0);
       expect(refused.output).toContain(installLine[target]);

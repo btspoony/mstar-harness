@@ -54,3 +54,25 @@ describe("detectHost -- the other rows keep their order", () => {
     expect(detectHost(["subagent_type", "team_task_create"])).toBe("cursor");
   });
 });
+
+describe("Antigravity CLI (agy) host capabilities", () => {
+  for (const signal of ["invoke_subagent", "define_subagent", "manage_subagents", "ask_question", "update_steps"] as const) {
+    test(`${signal} identifies agy before cursor/opencode/codex`, () => {
+      expect(detectHost([signal])).toBe("agy");
+      expect(detectHost([signal, "subagent_type", "plan_slash"])).toBe("agy");
+    });
+  }
+
+  test("devin still takes precedence over agy", () => {
+    expect(detectHost(["run_subagent", "invoke_subagent"])).toBe("devin");
+  });
+
+  test("resolveSkillRoot resolves agy global plugin skill path", () => {
+    expect(resolveSkillRoot("agy", { skill: "mstar-host" })).toBe(
+      "~/.gemini/config/plugins/morning-star-harness/skills/mstar-host",
+    );
+    expect(resolveSkillRoot("agy", { skill: "mstar-host", rel: "references/agy.md" })).toBe(
+      "~/.gemini/config/plugins/morning-star-harness/skills/mstar-host/references/agy.md",
+    );
+  });
+});
