@@ -1690,6 +1690,44 @@ describe("remote issue reads", () => {
     const second = await listIssues(context, { limit: 2, offset: 1 });
     expect(second.providerIssues?.map((issue) => issue.title)).toEqual(["Whole second", "Earlier"]);
   });
+
+  test("provider-only pages order sub-millisecond instants and tie equal instants by identity", async () => {
+    const fixture = createRemoteScope(ROOT, "issue-remote-page-submillis");
+    const commit = fixture.publish();
+    const context = fixture.context();
+    await bindRemoteAuthority(context, fixture.batch(commit));
+    const check = positiveCheck();
+    const base = completeSnapshot(check);
+    const native = (issueId: string, title: string, providerUpdatedAt: string) => ({
+      identity: { ...check.scope, issueId },
+      nativeTitle: title,
+      nativeStatus: "Todo",
+      providerUpdatedAt,
+      mstar: null,
+    });
+    const snapshot: RemoteSnapshot = {
+      ...base,
+      issues: [
+        ...base.issues.filter((issue) => issue.mstar !== null),
+        native("aaaaaaaa-0000-4000-8000-000000000001", "Sub-millisecond earlier", "2026-11-20T00:00:00.000100Z"),
+        native("aaaaaaaa-0000-4000-8000-000000000002", "Sub-millisecond later", "2026-11-20T00:00:00.000900Z"),
+        native("aaaaaaaa-0000-4000-8000-000000000003", "Half second", "2026-11-20T00:00:00.5Z"),
+        native("aaaaaaaa-0000-4000-8000-000000000004", "Half second padded", "2026-11-20T00:00:00.500Z"),
+      ],
+    };
+    await ingestRemoteObservation(context, submission(commit, check, snapshot, 0));
+
+    const full = await listIssues(context, { limit: 4 });
+    expect(full.total).toBe(1);
+    expect(full.providerIssues?.map((issue) => issue.title)).toEqual([
+      "Half second",
+      "Half second padded",
+      "Sub-millisecond later",
+      "Sub-millisecond earlier",
+    ]);
+    const paged = await listIssues(context, { limit: 1, offset: 2 });
+    expect(paged.providerIssues?.map((issue) => issue.title)).toEqual(["Sub-millisecond later"]);
+  });
 });
 
 describe("cross-authority relations", () => {
