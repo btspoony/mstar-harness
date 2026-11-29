@@ -209,7 +209,7 @@
         "@oh-my-pi/pi-coding-agent": "19.2.1",
       },
       "peerDependencies": {
-        "@oh-my-pi/pi-coding-agent": "^18.3.0",
+        "@oh-my-pi/pi-coding-agent": "^19.2.1",
       },
       "optionalPeers": [
         "@oh-my-pi/pi-coding-agent",
