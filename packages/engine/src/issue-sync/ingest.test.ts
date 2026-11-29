@@ -391,6 +391,25 @@ describe("ingestRecords", () => {
     }
   });
 
+  test("a human label differing from the owned one only by case is not drift", async () => {
+    // see packages/engine/src/issue-sync/ingest.ts: ownership is compared
+    // exactly, so a human `BUG` beside mstar's `bug` stays a human label instead
+    // of being folded into the owned one and reading as a changed payload.
+    const { db, close } = await openedStore("owned-labels-case");
+    try {
+      addIssue(db, "I-000883");
+      const pushed = pushAndRecord(db, "I-000883", "LIN-73");
+      expect(pushed.labels).toEqual(["bug"]);
+      const report = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: ["bug", "BUG"], updatedAt: "2026-11-19T13:00:00.000Z" },
+      ]);
+      expect(report.drift).toEqual([]);
+      expect(report.associated.map((entry) => entry.localId)).toEqual(["I-000883"]);
+    } finally {
+      close();
+    }
+  });
+
   test("records are independent: one unmanaged issue does not stop the association of the next", async () => {
     const { db, close } = await openedStore("mixed");
     try {

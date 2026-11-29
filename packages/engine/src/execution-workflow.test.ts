@@ -24,7 +24,7 @@
  *   old reference, binds the caller, and replays idempotently.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -5190,13 +5190,39 @@ describe("execution-workflow: iteration layer publication on complete", () => {
     if (process.platform === "win32") return;
     const { fixture, complete } = await iterationCompletion("layer-fifo-compass", ["p-earlier"]);
     rmSync(fixture.compassPath);
-    // A FIFO with no writer blocks a plain read forever: only the descriptor's
-    // O_NONBLOCK + non-regular check lets this completion finish.
-    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
     execFileSync("mkfifo", [fixture.compassPath]);
-    const completed = await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete);
-    expect(completed.data.plan.status).toBe("Done");
-  });
+    // A FIFO with no writer blocks a plain read forever, so the completion runs
+    // in a CHILD with a hard kill: a regression fails in seconds instead of
+    // hanging this process. The fixture is a real Git harness, so the child
+    // re-enters the same public transport rather than a stub.
+    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+    const engineModule = new URL("./execution-coordination.ts", import.meta.url).href;
+    const child = spawnSync(
+      process.execPath,
+      ["-e", [
+        `import { mutateExecutionPlan } from ${JSON.stringify(engineModule)};`,
+        "const request = JSON.parse(process.env.MSTAR_FIFO_REQUEST);",
+        "const result = await mutateExecutionPlan(JSON.parse(process.env.MSTAR_FIFO_CONTEXT), request);",
+        "console.log(result.data.plan.status);",
+      ].join(" ")],
+      {
+        cwd: fixture.repoRoot,
+        encoding: "utf8",
+        // Shorter than this test's own timeout, so a regression reports the
+        // child's kill instead of bun killing the test around it.
+        // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+        timeout: 10_000,
+        killSignal: "SIGKILL",
+        env: {
+          ...process.env,
+          MSTAR_FIFO_REQUEST: JSON.stringify(complete),
+          MSTAR_FIFO_CONTEXT: JSON.stringify(domainContext(fixture.context, fixture.coordinatorCaller)),
+        },
+      },
+    );
+    expect({ signal: child.signal, status: child.status }).toEqual({ signal: null, status: 0 });
+    expect(child.stdout.trim()).toBe("Done");
+  }, 30_000);
 
   test("a report-only workflow completion is unaffected by the compass layer table", async () => {
     const { fixture, harness } = await claimFixture("layer-report-only-unaffected");

@@ -89,13 +89,16 @@ export type IngestContext = {
 function remoteHash(record: ProviderItem, mapping?: LinearFacetMapping): string {
   // see packages/engine/src/issue-sync/push.ts planOf: the payload carries exactly
   // one label, the kind facet's, so any other remote label belongs to a human.
-  const owned = new Set(ISSUE_KINDS.map((kind) => labelOfKind(kind, mapping).trim().toLowerCase()));
+  // The comparison is EXACT: a human `BUG` beside the owned `bug` is a different
+  // label, and case folding here would read it as the owned one and report drift.
+  // see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md
+  const owned = new Set(ISSUE_KINDS.map((kind) => labelOfKind(kind, mapping)));
   const payload: ProviderWritePayload = {
     title: record.title,
     description: record.description,
     priority: priorityOfSeverity(severityOfPriority(record.priority, mapping), mapping),
     state: record.state,
-    labels: (record.labels ?? []).filter((label) => owned.has(label.trim().toLowerCase())),
+    labels: (record.labels ?? []).filter((label) => owned.has(label)),
   };
   return requestHash(payload);
 }
