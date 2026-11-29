@@ -1614,7 +1614,6 @@ export async function backupPreCutoverStore(
 
   let execution: BackupReceipt;
   let linked = false;
-  let linkedIdentity: { dev: number; ino: number } | undefined;
   try {
     const before = await openStore(context, "read").then((handle) => {
       try {
@@ -1662,8 +1661,6 @@ export async function backupPreCutoverStore(
           `hard links.`,
       );
     }
-    const linkedStats = statSync(executionImagePath);
-    linkedIdentity = { dev: linkedStats.dev, ino: linkedStats.ino };
     linked = true;
   } catch (error) {
     throw error instanceof StoreError
@@ -1675,12 +1672,12 @@ export async function backupPreCutoverStore(
   if (cleanupFailure !== undefined) {
     throw new StoreError(
       "collaboration.backup-incomplete",
-      `The verified pre-cutover image IS published at ${executionImagePath}, but this attempt's private copy could not be ` +
-        `removed (${messageOf(cleanupFailure)}) and NO manifest was published, so this destination is an interrupted attempt ` +
-        `rather than a recovery point. Remove ${privateImage} and pass --out <path> naming a new destination.`,
+      `The verified pre-cutover image exists at ${executionImagePath}, but this attempt's private copy could not be removed ` +
+        `(${messageOf(cleanupFailure)}) and NO manifest was published. An image without a manifest is an interrupted attempt ` +
+        `and never a recovery point; nothing at a public path was removed. Pass --out <path> naming a new destination.`,
     );
   }
-  if (!linked) throw incompletePair(`The pre-cutover image was not published at ${executionImagePath}.`);
+  if (!linked) throw new StoreError("collaboration.backup-incomplete", `No pre-cutover image exists at ${executionImagePath}.`);
 
   const receipt: PreCutoverBackupReceipt = {
     version: 1,
@@ -1706,15 +1703,11 @@ export async function backupPreCutoverStore(
         `attempt neither adopts nor deletes them. Pass --out <path> naming a new destination.`,
     );
   }
-  const removed = removeOwnedImage(executionImagePath, linkedIdentity);
   throw new StoreError(
     "collaboration.backup-incomplete",
-    `The pre-cutover manifest could not be published at ${manifestPath} (${messageOf(outcome.cause)}); ` +
-      (removed
-        ? `this attempt's own image was removed, so no image and no manifest exist at this destination.`
-        : `this attempt's own image could not be removed and remains at ${executionImagePath} with no manifest, which is an ` +
-          `interrupted attempt rather than a backup; remove it before reusing this destination.`) +
-      ` No manifest exists at this destination.`,
+    `The pre-cutover manifest could not be published at ${manifestPath} (${messageOf(outcome.cause)}). This attempt's ` +
+      `verified image exists at ${executionImagePath} and NO manifest was published, so the destination is an interrupted ` +
+      `attempt and never a recovery point; nothing at a public path was removed. Pass --out <path> naming a new destination.`,
   );
 }
 
@@ -2016,23 +2009,6 @@ async function writeCollaborationImage(dbPath: string, out: string): Promise<voi
   }
 }
 
-function removeOwnedImage(path: string, owned: { dev: number; ino: number } | undefined): boolean {
-  if (owned === undefined) return false;
-  let current: { dev: number; ino: number };
-  try {
-    const stats = statSync(path);
-    current = { dev: stats.dev, ino: stats.ino };
-  } catch {
-    return false;
-  }
-  if (current.dev !== owned.dev || current.ino !== owned.ino) return false;
-  try {
-    rmSync(path, { force: true });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 type PublishOutcome =
   | Readonly<{ state: "occupied" }>

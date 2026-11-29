@@ -3203,8 +3203,10 @@ describe("pre-cutover backup", () => {
     expect(String(error.message)).toMatch(/simulated no space left on device/);
     expect(String(error.message)).not.toMatch(/occupied by another manifest/);
     expect(String(error.message)).not.toMatch(/UNCERTAIN durability/);
+    expect(String(error.message)).toMatch(/interrupted attempt and never a recovery point/);
+    expect(String(error.message)).not.toMatch(/Nothing was written/);
     expect(existsSync(blockedOut)).toBe(false);
-    expect(existsSync(`${blockedOut}.execution.db`)).toBe(false);
+    expect(existsSync(`${blockedOut}.execution.db`)).toBe(true);
     expect(readdirSync(dirname(blockedOut)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
@@ -3460,16 +3462,13 @@ describe("pre-cutover backup", () => {
     expect(statSync(occupied).size).toBe("the winner's image\n".length);
   });
 
-  test("an image another attempt takes over between link and manifest failure is never deleted", async () => {
-    const fixture = await combinedWorkspace("precutover-image-takeover-");
+  test("a failed manifest publish leaves both names untouched and describes the interrupted attempt truthfully", async () => {
+    const fixture = await combinedWorkspace("precutover-manifest-failure-claim-");
     const out = preCutoverManifestPath(fixture);
-    const occupied = `${out}.execution.db`;
+    const image = `${out}.execution.db`;
     const realWrite = nodeFs.writeFileSync;
-    const realRm = nodeFs.rmSync;
-    const takeover = spyOn(nodeFs, "writeFileSync").mockImplementation(((target: Parameters<typeof nodeFs.writeFileSync>[0], ...rest: unknown[]) => {
+    const blocking = spyOn(nodeFs, "writeFileSync").mockImplementation(((target: Parameters<typeof nodeFs.writeFileSync>[0], ...rest: unknown[]) => {
       if (typeof target === "string" && target.includes(`${basename(out)}.`) && target.endsWith(".tmp")) {
-        (realRm as (...args: unknown[]) => unknown)(occupied, { force: true });
-        (realWrite as (...args: unknown[]) => unknown)(occupied, "a later attempt's image\n");
         throw Object.assign(new Error("simulated manifest write failure"), { code: "ENOSPC" });
       }
       return (realWrite as (...args: unknown[]) => unknown)(target, ...rest);
@@ -3481,17 +3480,20 @@ describe("pre-cutover backup", () => {
         (thrown: unknown) => thrown as { code?: unknown; message: unknown },
       );
     } finally {
-      takeover.mockRestore();
+      blocking.mockRestore();
     }
     if (error === undefined) throw new Error("expected the failed manifest publish to refuse");
     expect(error.code).toBe("collaboration.backup-incomplete");
-    expect(String(error.message)).toMatch(/No manifest exists at this destination/);
+    const message = String(error.message);
+    expect(message).toMatch(/exists at .* NO manifest was published/);
+    expect(message).toMatch(/interrupted attempt and never a recovery point/);
+    expect(message).toMatch(/nothing at a public path was removed/);
+    expect(message).not.toMatch(/Nothing was written/);
     expect(existsSync(out)).toBe(false);
-    expect(existsSync(occupied)).toBe(true);
-    expect(statSync(occupied).size).toBe("a later attempt's image\n".length);
+    expect(existsSync(image)).toBe(true);
   });
 
-  test("a published image whose private copy could not be removed is reported as published, not as nothing written", async () => {
+  test("a private copy that cannot be removed leaves the public image and refuses without claiming success", async () => {
     const fixture = await combinedWorkspace("precutover-cleanup-claim-");
     const out = preCutoverManifestPath(fixture);
     const realRm = nodeFs.rmSync;
@@ -3513,8 +3515,8 @@ describe("pre-cutover backup", () => {
     if (error === undefined) throw new Error("expected the unclean private copy to refuse");
     expect(error.code).toBe("collaboration.backup-incomplete");
     const message = String(error.message);
-    expect(message).toMatch(/IS published at/);
-    expect(message).toMatch(/NO manifest was published/);
+    expect(message).toMatch(/exists at .* NO manifest was published/);
+    expect(message).toMatch(/interrupted attempt and never a recovery point/);
     expect(message).not.toMatch(/Nothing was written/);
     expect(existsSync(out)).toBe(false);
     expect(existsSync(`${out}.execution.db`)).toBe(true);
