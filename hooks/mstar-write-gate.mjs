@@ -13578,7 +13578,7 @@ function reconstructEditContent(tool, targetPath) {
     const first = current.indexOf(oldString);
     if (first === -1)
       return;
-    const replaceAll = isAgyEdit || tool.replace_all === true;
+    const replaceAll = tool.replace_all === true;
     if (!replaceAll && current.indexOf(oldString, first + 1) !== -1)
       return;
     if (replaceAll)

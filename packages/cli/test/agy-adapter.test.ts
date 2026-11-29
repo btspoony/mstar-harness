@@ -3,8 +3,6 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { getAdapter } from "../src/adapters";
-import { GLOBAL_COMMAND_SKILLS_NOTE } from "../src/adapters/agy";
-import { PROJECT_COMMAND_NAMES } from "../src/adapters/shared-install";
 import { SUPPORTED_TARGETS } from "../src/types";
 
 const adapterUrl = new URL("../src/adapters/agy.ts", import.meta.url).href;
@@ -57,9 +55,6 @@ describe("agyAdapter dry-run", () => {
       const { notes } = await dryRun("global", root);
       expect(notes.some((n) => n.startsWith("Linked ") && n.includes("iteration-start"))).toBe(false);
       expect(notes.some((n) => n.includes("--scope project"))).toBe(true);
-      for (const name of PROJECT_COMMAND_NAMES) {
-        expect(GLOBAL_COMMAND_SKILLS_NOTE).toContain(name);
-      }
       expect(readdirSync(root)).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });

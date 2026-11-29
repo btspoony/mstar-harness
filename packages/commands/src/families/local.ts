@@ -119,6 +119,34 @@ function runBin(bin: string): (args: string[]) => string {
   };
 }
 
+function agyProjectCommandLinkErrors(projectRoot: string): string[] {
+  const commandsDir = path.join(harnessRepoPath, "commands");
+  let sources: string[];
+  try {
+    sources = fs.readdirSync(commandsDir).filter((name) => name.endsWith(".md"));
+  } catch {
+    return [];
+  }
+  const errors: string[] = [];
+  for (const sourceName of sources) {
+    const skillName = sourceName.slice(0, -3);
+    const linkPath = path.join(projectRoot, ".agents", "skills", skillName, "SKILL.md");
+    const sourcePath = path.join(commandsDir, sourceName);
+    if (!fs.existsSync(linkPath)) {
+      errors.push(`Missing Antigravity project command skill: ${linkPath} (run \`mstar init --target agy --scope project\`).`);
+      continue;
+    }
+    try {
+      if (fs.realpathSync(linkPath) !== fs.realpathSync(sourcePath)) {
+        errors.push(`Antigravity project command skill ${linkPath} does not point at ${sourcePath} (run \`mstar init --target agy --scope project\`).`);
+      }
+    } catch (error) {
+      errors.push(`Could not read Antigravity project command skill ${linkPath}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return errors;
+}
+
 function localHarnessErrors(): string[] {
   if (!fs.existsSync(harnessRepoPath)) return [`Missing local harness repo: ${harnessRepoPath}`];
   const marker = harnessMarkers.map((entry) => path.join(harnessRepoPath, entry)).find((entry) => fs.existsSync(entry));
@@ -252,7 +280,12 @@ async function diagnose(target: (typeof doctorTargets)[number], scope: "global" 
   if (target === "dsh") return diagnoseDshHost(runBin("dsh"));
   if (target === "agy") {
     const result = diagnoseAgyHost(runBin("agy"));
-    return { location: result.location, errors: [...localHarnessErrors(), ...result.errors], notes: result.notes };
+    if (scope === "global") return { location: result.location, errors: result.errors, notes: result.notes };
+    return {
+      location: result.location,
+      errors: [...localHarnessErrors(), ...result.errors, ...agyProjectCommandLinkErrors(projectRoot)],
+      notes: result.notes,
+    };
   }
   if (target === "omp" && scope === "project") {
     // omp has one user-wide plugin root (its link/listing ignore --scope), so a
@@ -526,7 +559,15 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
           });
           if (input.target === "agy" && direct.status !== "aligned") {
             const pluginMcpPath = path.join(result.location, "mcp_config.json");
-            if (fs.existsSync(pluginMcpPath)) return diagnoseMcpTarget("agy", os.homedir(), undefined, { configFilePath: pluginMcpPath });
+            if (fs.existsSync(pluginMcpPath)) {
+              const plugin = diagnoseMcpTarget("agy", os.homedir(), undefined, { configFilePath: pluginMcpPath });
+              if (plugin.status === "aligned") {
+                return {
+                  ...plugin,
+                  notes: [...plugin.notes, ...direct.errors.map((error) => `Host-level MCP config: ${error}`)],
+                };
+              }
+            }
           }
           return direct;
         })();

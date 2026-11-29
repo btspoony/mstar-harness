@@ -9,7 +9,8 @@ import {
   diagnoseAgyHost,
 } from "@mstar-harness/commands";
 import { runCliCommand } from "../exec";
-import type { AgentAdapter, Scope } from "../types";
+import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
+import { readHarnessVersion } from "../utils";
 import { ensureHostPresent } from "./host-presence";
 import {
   HARNESS_REPO_PATH,
@@ -35,7 +36,16 @@ export function detectAgyPluginVersion(): string | null {
   return detectAgyPluginVersionFromHealth(os.homedir(), (args) => runAgy(args, false, AGY_LOCAL_TIMEOUT_MS));
 }
 
-async function runInit(scope: Scope, dryRun: boolean) {
+function readCheckoutVersion(): string | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(HARNESS_REPO_PATH, "package.json"), "utf8")) as { version?: unknown };
+    return typeof parsed.version === "string" && parsed.version.trim() !== "" ? parsed.version.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
   const notes: string[] = [];
   if (!dryRun) await ensureHostPresent("agy");
 
@@ -54,6 +64,21 @@ async function runInit(scope: Scope, dryRun: boolean) {
         const message = error instanceof Error ? error.message : String(error);
         notes.push(`Warning: could not ff-only pull ${HARNESS_REPO_PATH} (${message})`);
       }
+    }
+  }
+
+  const expectedVersion = initFlags?.pluginVersion ?? readHarnessVersion();
+  const checkoutVersion = readCheckoutVersion();
+  if (checkoutVersion !== null && checkoutVersion !== expectedVersion) {
+    const detail = `the local harness checkout at ${HARNESS_REPO_PATH} is at ${checkoutVersion}, while this run targets ${expectedVersion}`;
+    if (dryRun) {
+      notes.push(`Would refuse: ${detail}. Align it with \`git -C ${HARNESS_REPO_PATH} pull --ff-only\` and re-run.`);
+    } else {
+      throw new Error(
+        `${detail}. ` +
+          `Recovery: align the checkout (\`git -C ${HARNESS_REPO_PATH} pull --ff-only\`) and re-run init, ` +
+          `or install the published plugin (\`${AGY_BIN} plugin install https://github.com/btspoony/mstar-harness\`).`,
+      );
     }
   }
 
@@ -92,7 +117,7 @@ async function runInit(scope: Scope, dryRun: boolean) {
 
 function runDoctor(scope: Scope) {
   const diagnostic = diagnoseAgyHost((args) => runAgy(args, false, AGY_LOCAL_TIMEOUT_MS));
-  const errors = [...validateLocalHarnessRepo(), ...diagnostic.errors];
+  const errors = [...(scope === "project" ? validateLocalHarnessRepo() : []), ...diagnostic.errors];
   if (scope === "project") {
     errors.push(...validateProjectCommandSkillLinks());
   }
@@ -103,6 +128,6 @@ export const agyAdapter: AgentAdapter = {
   target: "agy",
   mode: "install",
   installsPlugin: true,
-  runInstallInit: (scope, dryRun) => runInit(scope, dryRun),
+  runInstallInit: (scope, dryRun, initFlags) => runInit(scope, dryRun, initFlags),
   runInstallDoctor: (scope) => runDoctor(scope),
 };

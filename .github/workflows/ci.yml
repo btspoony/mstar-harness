@@ -1059,7 +1059,7 @@ jobs:
 
       # Bundled artifacts and hand-written ZCode hook behavior/parse checks.
       - name: Test hooks
-        run: bun test hooks/git-guard.test.mjs hooks/session-context.test.mjs hooks/src && for hook in hooks/*.mjs; do node --check "$hook"; done
+        run: bun test hooks/git-guard.test.mjs hooks/session-context.test.mjs hooks/agy-hooks.test.mjs hooks/src && for hook in hooks/*.mjs; do node --check "$hook"; done
 
       # spec §7.4: src code literals must stay pure ASCII — bun 1.2.17
       # misdecodes raw multi-byte UTF-8 in literals of the 366KB CLI bundle.

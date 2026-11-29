@@ -362,7 +362,7 @@ function reconstructEditContent(tool: Record<string, unknown>, targetPath: strin
     const current = readFileSync(targetPath, "utf8");
     const first = current.indexOf(oldString);
     if (first === -1) return undefined; // 0 matches — not deterministic
-    const replaceAll = isAgyEdit || tool.replace_all === true;
+    const replaceAll = tool.replace_all === true;
     if (!replaceAll && current.indexOf(oldString, first + 1) !== -1) return undefined; // ambiguous
     if (replaceAll) return current.split(oldString).join(newString);
     return current.slice(0, first) + newString + current.slice(first + oldString.length);

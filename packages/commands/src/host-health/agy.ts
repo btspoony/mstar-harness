@@ -42,9 +42,7 @@ function readAgyManifestVersion(pluginRoot: string): string | null {
       if (typeof parsed.version === "string" && PLUGIN_VERSION_SHAPE_RE.test(parsed.version.trim())) {
         return parsed.version.trim();
       }
-    } catch {
-      // Malformed manifest is an absent version candidate.
-    }
+    } catch {}
   }
   return null;
 }
@@ -66,9 +64,7 @@ export function detectAgyPluginVersion(
           if (fromPath !== null) return fromPath;
         }
       }
-    } catch {
-      // Fall back to the standard plugin directory below.
-    }
+    } catch {}
   }
   return readAgyManifestVersion(agyPluginInstallPath(home));
 }
