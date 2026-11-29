@@ -2016,7 +2016,6 @@ type PublishOutcome =
   | Readonly<{ state: "linked"; syncFailure: unknown }>;
 
 function publishPreCutoverManifest(path: string, text: string): PublishOutcome {
-  mkdirSync(dirname(path), { recursive: true });
   const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
   try {
     writeFileSync(tmp, text, "utf8");

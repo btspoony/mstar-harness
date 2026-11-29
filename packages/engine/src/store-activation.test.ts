@@ -3522,6 +3522,38 @@ describe("pre-cutover backup", () => {
     expect(existsSync(`${out}.execution.db`)).toBe(true);
   });
 
+  test("the manifest publish needs no directory creation because the image link already created it", async () => {
+    const fixture = await combinedWorkspace("precutover-no-mkdir-");
+    const out = preCutoverManifestPath(fixture);
+    const image = `${out}.execution.db`;
+    const realMkdir = nodeFs.mkdirSync;
+    let denied = 0;
+    const mkdir = spyOn(nodeFs, "mkdirSync").mockImplementation(((target: Parameters<typeof nodeFs.mkdirSync>[0], ...rest: unknown[]) => {
+      if (typeof target === "string" && target === dirname(out) && existsSync(image)) {
+        denied += 1;
+        throw Object.assign(new Error("simulated directory permission failure"), { code: "EACCES" });
+      }
+      return (realMkdir as (...args: unknown[]) => unknown)(target, ...rest);
+    }) as never);
+    let receipt: { kind?: unknown } | undefined;
+    let error: { code?: unknown; message: unknown } | undefined;
+    try {
+      receipt = await backupPreCutoverStore(fixture.context, { out }).then(
+        (value) => value as { kind?: unknown },
+        (thrown: unknown) => {
+          error = thrown as { code?: unknown; message: unknown };
+          return undefined;
+        },
+      );
+    } finally {
+      mkdir.mockRestore();
+    }
+    expect(error).toBeUndefined();
+    expect(receipt?.kind).toBe("pre-cutover");
+    expect(denied).toBe(0);
+    expect(existsSync(out)).toBe(true);
+  });
+
   test("a damaged image publishes nothing, and a prepared composite refuses the point", async () => {
     const damaged = await combinedWorkspace("precutover-damaged-");
     const damagedOut = preCutoverManifestPath(damaged);
