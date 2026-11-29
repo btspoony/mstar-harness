@@ -4194,18 +4194,14 @@ function settledRepair(chain: ReadonlyMap<string, ResolutionLink>, operationId: 
 
 /**
  * note: Whether a recorded conflict reopens admission: its live `resolved_by` chain reaches a
- * confirmed terminal repair AND the observation proves that repair reached the provider. The proof
- * depends on what the observed head can express.
+ * confirmed terminal repair AND the observed head set carries that repair event's own digest. One
+ * rule for every change kind - an issue head is that issue's event digests, a project head is the
+ * provider journal's head set - so the proof is the same wherever the snapshot can express it.
  *
- * For an issue change the head is that issue's own event digest, so identity is exact: only the
- * repair event's digest proves it, and the snapshot's lack of ancestry means the fork's old common
- * ancestor, a surviving fork head and a later write on top of the repair all stay blocked.
- *
- * For a project change the head is the provider journal's head set, not the one digest of our
- * replacement event, so identity can never hold there. The repair is still proved by a nonempty
- * single current head that is not one of the heads the conflict recorded: the journal has moved to
- * a head the fork never produced. That is weaker than identity, so it is confined to the project
- * branch and does not relax the issue guarantee.
+ * Membership, not equality, is what makes this honest: a head set that still holds a surviving fork
+ * head, or that has moved somewhere the repair never reached, does not contain the repair digest and
+ * stays blocked. A set that carries the repair digest proves the repair is on the provider chain;
+ * the snapshot never claims the repair is the only head.
  */
 export function conflictMerged(
   db: StoreDb,
@@ -4216,21 +4212,13 @@ export function conflictMerged(
   const terminal = settledRepair(chain, operationId);
   if (terminal === null || snapshot === null) return false;
   let repair: StoredRequest;
-  let fork: Extract<RemoteReceiptOutcome, { kind: "conflict" }> | null;
   try {
     repair = storedRequest(intentRow(db, terminal));
-    fork = recordedFork(db, operationId);
   } catch {
     return false;
   }
-  const heads = observedHeads(snapshot, repair.request.event, repair.request.target);
-  if (repair.request.event.change.kind !== "project-replace") {
-    return heads.length === 1 && heads[0] === remoteEventHead(repair.request.event);
-  }
-  const [head, ...rest] = heads;
-  if (head === undefined || rest.length !== 0) return false;
-  if (fork === null) return false;
-  return !fork.observedHeads.includes(head);
+  const repairHead = remoteEventHead(repair.request.event);
+  return observedHeads(snapshot, repair.request.event, repair.request.target).includes(repairHead);
 }
 
 function storedSnapshot(db: StoreDb, generation: number, projectKey: string): RemoteSnapshot | null {

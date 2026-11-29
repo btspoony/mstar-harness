@@ -52,6 +52,8 @@ import {
   ingestRemoteObservation,
   prepareRemoteResolution,
   readRemoteIntent,
+  remoteEventHead,
+  type RemoteEvent,
 } from "./collaboration-remote.js";
 import { initializeCollaborationStore, writeCollaborationBinding } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
@@ -2067,6 +2069,20 @@ function outboxRows(context: StoreContext): Array<Record<string, unknown>> {
   }
 }
 
+/**
+ * see packages/engine/src/execution-registration.test.ts - The frozen event a confirmed resolution
+ * actually wrote, so a fixture can observe the provider head that event produces.
+ */
+function readRemoteResolutionEvent(context: StoreContext, operationId: string): RemoteEvent {
+  const row = outboxRows(context).find((entry) => entry.operation_id === operationId);
+  if (typeof row?.request_json !== "string") throw new Error(`fixture: operation ${operationId} is not recorded`);
+  const request = JSON.parse(row.request_json) as { event?: unknown };
+  if (request.event === null || typeof request.event !== "object") {
+    throw new Error(`fixture: operation ${operationId} froze no event`);
+  }
+  return request.event as RemoteEvent;
+}
+
 function observedRevision(context: StoreContext): number {
   const db = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
   try {
@@ -2359,6 +2375,22 @@ describe("remotely bound shipped registration", () => {
       },
     });
     await confirmFrozenIntent(fixture.context, resolutionId);
+    // see packages/engine/src/execution-registration.test.ts - A provider that applied the repair
+    // reports a journal head set containing that repair event's own digest, which is what
+    // `conflictMerged` admits. Every observation in this scene keeps that head; replaying the stale
+    // pre-repair head would model a provider that never applied the resolution.
+    const repairedHead = remoteEventHead(readRemoteResolutionEvent(fixture.context, resolutionId));
+    const settledCheck = positiveCheck();
+    const settledBase = completeSnapshot(settledCheck);
+    await ingestRemoteObservation(
+      fixture.context,
+      submission(
+        fixture.commit,
+        settledCheck,
+        { ...settledBase, project: { ...settledBase.project, ...settledJournal, head: [repairedHead] } },
+        observedRevision(fixture.context),
+      ),
+    );
 
     const refused = await registerShippedCatalogExecution(context, {
       actor: "project-manager",
@@ -2387,18 +2419,6 @@ describe("remotely bound shipped registration", () => {
       cause_code: "remote.effect-mismatch",
     });
 
-    const settledCheck = positiveCheck();
-    const settledBase = completeSnapshot(settledCheck);
-    await ingestRemoteObservation(
-      fixture.context,
-      submission(
-        fixture.commit,
-        settledCheck,
-        { ...settledBase, project: { ...settledBase.project, ...settledJournal } },
-        observedRevision(fixture.context),
-      ),
-    );
-
     const updateId = "00000000-0000-4000-8000-0000000008c4";
     const pendingUpdate = await updateCatalogEntity(
       fixture.context,
@@ -2426,7 +2446,7 @@ describe("remotely bound shipped registration", () => {
       submission(
         fixture.commit,
         correctedCheck,
-        { ...correctedBase, project: { ...correctedBase.project, ...updatedJournal } },
+        { ...correctedBase, project: { ...correctedBase.project, ...updatedJournal, head: [repairedHead] } },
         observedRevision(fixture.context),
       ),
     );
