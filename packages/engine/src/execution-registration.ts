@@ -752,11 +752,18 @@ function remoteRegistrationFacts(
           `--expect <observed-revision> --operation-id <uuid> --actor <role>\` plus the reviewed ` +
           `--title/--description/--document-kind/--lifecycle; dispatch and confirm that write with ` +
           `\`mstar store collaboration remote outbox-dispatch\` and \`outbox-receipt\`; re-observe the confirmed journal ` +
-          `again. That correction writes a new provider head, so an intent prepared before it is no longer ` +
-          `dispatched on this binding: advance the lane with the reviewed ` +
-          `\`mstar store collaboration remote bind --harness <abs> --input <file|->\`, re-prepare this registration ` +
-          `under the new generation, then dispatch it. Finally reissue this SAME registration for the SAME workflow ` +
-          `under a NEW operation id: the settled row is adopted identically and is never rewritten.`,
+          `again. That write leaves the provider on a new head, so this binding can no longer dispatch the ` +
+          `registration, and the supported order from here is: (1) an authorized lane owner publishes the reviewed ` +
+          `fenced successor for the selector - no lane verb performs that publication, so it happens outside this CLI; ` +
+          `(2) run \`mstar store collaboration remote bind --harness <abs> --input <file|->\` against that successor, ` +
+          `which is the only step that advances this checkout's lane: binding the selector this checkout already ` +
+          `records replays that binding and does not advance the generation; (3) record a complete observation of the ` +
+          `new generation with \`mstar store collaboration remote observe --harness <abs> --input <file|->\`; (4) prepare ` +
+          `this registration ONCE under a NEW registration id - the old id stays declined and is never reused; ` +
+          `(5) \`mstar store collaboration remote outbox-dispatch\` then \`outbox-receipt\` that registration under the ` +
+          `new generation; (6) replay the same verb with that SAME new registration id until it reports the terminal ` +
+          `outcome. Finally reissue this SAME registration for the SAME workflow under a NEW operation id: the settled ` +
+          `row is adopted identically and is never rewritten.`,
       );
     }
   }
