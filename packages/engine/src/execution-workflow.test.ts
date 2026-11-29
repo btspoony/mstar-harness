@@ -5161,6 +5161,28 @@ describe("execution-workflow: iteration layer publication on complete", () => {
     expect(completed.data.plan.status).toBe("Done");
   });
 
+  test("a non-regular compass path skips the layer reminder instead of refusing", async () => {
+    const { fixture, complete } = await iterationCompletion("layer-non-regular-ref", ["p-earlier"]);
+    // A directory where the compass document is expected cannot be read as one;
+    // like an absent file it belongs to the registration checks, not a refusal.
+    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+    rmSync(fixture.compassPath);
+    mkdirSync(fixture.compassPath, { recursive: true });
+    const completed = await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete);
+    expect(completed.data.plan.status).toBe("Done");
+  });
+
+  test("a compass above the read ceiling skips the layer reminder instead of allocating it", async () => {
+    const { fixture, complete } = await iterationCompletion("layer-oversized-compass", ["p-earlier"]);
+    writeLayerCompass(fixture, [["p-earlier", "Done"], [PLAN_ID, "InProgress"]], []);
+    // This body WOULD refuse (an earlier Done plan has no row) and is only padded
+    // past the 1 MiB ceiling, so a bounded read leaves it unreadable here.
+    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+    writeFileSync(fixture.compassPath, readFileSync(fixture.compassPath, "utf8") + "\0".repeat(1 << 20));
+    const completed = await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete);
+    expect(completed.data.plan.status).toBe("Done");
+  });
+
   test("a report-only workflow completion is unaffected by the compass layer table", async () => {
     const { fixture, harness } = await claimFixture("layer-report-only-unaffected");
     // A standalone report-only row publishes no PR at all: the layer reminder
