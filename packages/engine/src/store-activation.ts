@@ -1601,9 +1601,14 @@ export async function backupPreCutoverStore(
 
   const attempt = `${process.pid}-${randomUUID()}`;
   const privateImage = join(dirname(executionImagePath), `.${basename(executionImagePath)}.${attempt}.tmp`);
+  let cleanupFailure: unknown;
   const discardPrivate = (): void => {
     for (const path of [privateImage, `${privateImage}-wal`, `${privateImage}-shm`, `${privateImage}-journal`]) {
-      rmSync(path, { force: true });
+      try {
+        rmSync(path, { force: true });
+      } catch (error) {
+        cleanupFailure = error;
+      }
     }
   };
 
@@ -1613,7 +1618,7 @@ export async function backupPreCutoverStore(
     const before = await openStore(context, "read").then((handle) => {
       try {
         assertNoOutstandingComposite(handle);
-        assertStillCombined(handle, `${manifestPath}`);
+        assertStillCombined(handle, storeDbPath(context));
         return { meta: readMetaRow(handle.db), schemaVersion: handle.schemaVersion };
       } finally {
         handle.close();
@@ -1622,6 +1627,7 @@ export async function backupPreCutoverStore(
     execution = await backupStore(context, { out: privateImage });
     const after = await openStore(context, "read").then((handle) => {
       try {
+        assertStillCombined(handle, storeDbPath(context));
         return readMetaRow(handle.db);
       } finally {
         handle.close();
@@ -1635,36 +1641,42 @@ export async function backupPreCutoverStore(
     ) {
       throw incompletePair(
         `The execution authority advanced while the pre-cutover image was copied (revision ${before.meta.revision} -> ` +
-          `${after.revision}); a recovery point is only published against one stable generation. Stop the writers and retry.`,
+          `${after.revision}); this point was NOT published. Stop the writers and retry.`,
       );
     }
     assertNoPreparedCompositeOnImage(privateImage, { ledgerRequired: before.schemaVersion >= COMPOSITE_LEDGER_SCHEMA });
     try {
       linkSync(privateImage, executionImagePath);
     } catch (error) {
-      rmSync(executionImagePath, { force: true });
       if (error !== null && typeof error === "object" && "code" in error && error.code === "EEXIST") {
         throw incompletePair(
-          `The image name ${executionImagePath} was taken while this attempt was copying, so this attempt published no image ` +
-            `there and removed its own copy. An image without a manifest is an interrupted attempt, never a backup. Pass ` +
+          `The image name ${executionImagePath} is already taken, so this attempt published no image there and left that ` +
+            `file exactly as it found it. An image without a manifest is an interrupted attempt, never a backup. Pass ` +
             `--out <path> naming a new destination.`,
         );
       }
       throw incompletePair(
         `The verified pre-cutover image could not be published at ${executionImagePath} (${messageOf(error)}); this attempt ` +
-          `removed its own copy and published neither name, so nothing here is a recovery point. Choose a destination on a ` +
-          `filesystem that supports hard links.`,
+          `published neither name, so nothing here is a recovery point. Choose a destination on a filesystem that supports ` +
+          `hard links.`,
       );
     }
     linked = true;
   } catch (error) {
-    if (linked) rmSync(executionImagePath, { force: true });
     throw error instanceof StoreError
       ? new StoreError("collaboration.backup-incomplete", messageOf(error).replace(/^\[[^\]]+\]\s*/, ""))
       : incompletePair(`The pre-cutover image could not be published (${messageOf(error)}).`);
   } finally {
     discardPrivate();
   }
+  if (cleanupFailure !== undefined) {
+    throw incompletePair(
+      `The pre-cutover image was published at ${executionImagePath} but this attempt's private copy could not be removed ` +
+        `(${messageOf(cleanupFailure)}); the manifest was NOT published, and an image without a manifest is an interrupted ` +
+        `attempt. Remove ${privateImage} and pass --out <path> naming a new destination.`,
+    );
+  }
+  if (!linked) throw incompletePair(`The pre-cutover image was not published at ${executionImagePath}; nothing was written.`);
 
   const receipt: PreCutoverBackupReceipt = {
     version: 1,
@@ -1672,35 +1684,30 @@ export async function backupPreCutoverStore(
     manifestPath,
     execution: { ...execution, backupPath: basename(executionImagePath) },
   };
-  const manifestText = `${JSON.stringify(receipt, null, 2)}\n`;
-  try {
-    publishTextCreateOnly(manifestPath, manifestText);
-  } catch (error) {
-    const outcome = publishOutcomeOf(error);
-    if (outcome === "linked") {
-      throw new StoreError(
-        "collaboration.backup-incomplete",
-        `The pre-cutover point was published at ${manifestPath} but its directory entry could not be synchronized ` +
-          `(${messageOf(error)}); the manifest and its image are RETAINED with UNCERTAIN durability. Verify them from a second ` +
-          `process before relying on this point for recovery.`,
-      );
-    }
-    if (outcome === "occupied") {
-      rmSync(executionImagePath, { force: true });
-      throw incompletePair(
-        `The destination ${manifestPath} is occupied by another manifest, so this pre-cutover point was not published there; ` +
-          `that manifest and any image beside it belong to another attempt and are never adopted as this one's, and this ` +
-          `attempt's image was removed. Pass --out <path> naming a new destination.`,
-      );
-    }
-    rmSync(executionImagePath, { force: true });
-    throw incompletePair(
-      `The pre-cutover manifest could not be published at ${manifestPath} (${messageOf(error)}); nothing of this attempt's was ` +
-        `published there and its verified image was removed, so it never existed as a recovery point.`,
+  const outcome = publishPreCutoverManifest(manifestPath, `${JSON.stringify(receipt, null, 2)}\n`);
+  if (outcome.state === "linked" && outcome.syncFailure !== undefined) {
+    throw new StoreError(
+      "collaboration.backup-incomplete",
+      `The pre-cutover point was published at ${manifestPath} but its directory entry could not be synchronized ` +
+        `(${messageOf(outcome.syncFailure)}); the manifest and its image are RETAINED with UNCERTAIN durability. Verify ` +
+        `them from a second process before relying on this point for recovery.`,
     );
   }
-  return receipt;
+  if (outcome.state === "linked") return receipt;
+  rmSync(executionImagePath, { force: true });
+  if (outcome.state === "occupied") {
+    throw incompletePair(
+      `The destination ${manifestPath} is occupied by another manifest, so this pre-cutover point was not published there; ` +
+        `that manifest and any image beside it belong to another attempt and were left exactly as they were found. Pass ` +
+        `--out <path> naming a new destination.`,
+    );
+  }
+  throw incompletePair(
+    `The pre-cutover manifest could not be published at ${manifestPath} (${messageOf(outcome.cause)}); nothing of this ` +
+      `attempt's was published there, so it never existed as a recovery point.`,
+  );
 }
+
 
 async function resumeInterruptedPair(
   context: StoreContext,
@@ -1999,47 +2006,49 @@ async function writeCollaborationImage(dbPath: string, out: string): Promise<voi
   }
 }
 
-type PublishOutcome = "occupied" | "unpublished" | "linked";
+type PublishOutcome =
+  | Readonly<{ state: "occupied" }>
+  | Readonly<{ state: "unpublished"; cause: unknown }>
+  | Readonly<{ state: "linked"; syncFailure: unknown }>;
 
-const PUBLISH_OUTCOME = Symbol("publishOutcome");
-
-function publishFailure(error: unknown, outcome: PublishOutcome): Error {
-  const failure = error instanceof Error ? error : new Error(messageOf(error));
-  Object.defineProperty(failure, PUBLISH_OUTCOME, { value: outcome, enumerable: false });
-  return failure;
-}
-
-function publishOutcomeOf(error: unknown): PublishOutcome | undefined;
-function publishOutcomeOf(error: unknown): PublishOutcome | undefined {
-  if (error === null || typeof error !== "object") return undefined;
-  const outcome: unknown = (error as Record<symbol, unknown>)[PUBLISH_OUTCOME];
-  return outcome === "occupied" || outcome === "unpublished" || outcome === "linked" ? outcome : undefined;
-}
-
-function publishTextCreateOnly(path: string, text: string): void {
+function publishPreCutoverManifest(path: string, text: string): PublishOutcome {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
   try {
-    try {
-      writeFileSync(tmp, text, "utf8");
-      linkSync(tmp, path);
-    } catch (error) {
-      if (error !== null && typeof error === "object" && "code" in error && error.code === "EEXIST") {
-        throw publishFailure(incompletePair(`A repository backup manifest already exists at ${path}.`), "occupied");
-      }
-      throw publishFailure(error, "unpublished");
-    }
-    try {
-      syncDirectoryEntry(dirname(path));
-    } catch (error) {
-      throw publishFailure(error, "linked");
-    }
+    writeFileSync(tmp, text, "utf8");
+    linkSync(tmp, path);
+  } catch (error) {
+    const taken = error !== null && typeof error === "object" && "code" in error && error.code === "EEXIST";
+    return taken ? { state: "occupied" } : { state: "unpublished", cause: error };
   } finally {
     try {
       rmSync(tmp, { force: true });
     } catch {
     }
   }
+  try {
+    syncDirectoryEntry(dirname(path));
+    return { state: "linked", syncFailure: undefined };
+  } catch (error) {
+    return { state: "linked", syncFailure: error };
+  }
+}
+
+function publishTextCreateOnly(path: string, text: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
+  try {
+    writeFileSync(tmp, text, "utf8");
+    linkSync(tmp, path);
+  } catch (error) {
+    if (error !== null && typeof error === "object" && "code" in error && error.code === "EEXIST") {
+      throw incompletePair(`A repository backup manifest already exists at ${path}.`);
+    }
+    throw error;
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+  syncDirectoryEntry(dirname(path));
 }
 
 /**

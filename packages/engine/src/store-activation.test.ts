@@ -3120,6 +3120,7 @@ describe("pre-cutover backup", () => {
     const occupied = `${out}.execution.db`;
     writeFileSync(occupied, "a competing attempt's image\n");
 
+    const before = statSync(occupied);
     const imageRefusal = await backupPreCutoverStore(fixture.context, { out }).then(
       () => undefined,
       (thrown: unknown) => thrown as { code?: unknown; message: unknown },
@@ -3128,8 +3129,10 @@ describe("pre-cutover backup", () => {
     expect(imageRefusal.code).toBe("collaboration.backup-incomplete");
     expect(String(imageRefusal.message)).toMatch(/interrupted attempt, never a backup/);
     expect(existsSync(out)).toBe(false);
-    expect(readFileSync(occupied, "utf8")).toBe("a competing attempt's image\n");
-    expect(existsSync(occupied)).toBe(true);
+    const after = statSync(occupied);
+    expect(after.ino).toBe(before.ino);
+    expect(after.size).toBe(before.size);
+    await expect(inspectBackupCopy(occupied)).rejects.toBeTruthy();
 
     writeFileSync(out, `${JSON.stringify({ kind: "pre-cutover", execution: { storeId: "another-attempt" } })}\n`);
     const manifestRefusal = await backupPreCutoverStore(fixture.context, { out }).then(
@@ -3320,6 +3323,141 @@ describe("pre-cutover backup", () => {
     expect(String(error.message)).toMatch(/PRE-CUTOVER single image/);
     expect(String(error.message)).not.toMatch(/mode-unavailable/);
     expect(existsSync(manifestPath)).toBe(false);
+  });
+
+  test("a competing image that appears during the copy is left untouched by the loser", async () => {
+    const fixture = await combinedWorkspace("precutover-image-race-");
+    const out = preCutoverManifestPath(fixture);
+    const occupied = `${out}.execution.db`;
+    const realInspect = storeActivationNamespace.inspectBackupCopy;
+    const race = spyOn(storeActivationNamespace, "inspectBackupCopy").mockImplementation(async (path) => {
+      const verified = await realInspect(path);
+      mkdirSync(dirname(out), { recursive: true });
+      writeFileSync(occupied, "the winner's image\n");
+      return verified;
+    });
+    try {
+      const error = await backupPreCutoverStore(fixture.context, { out }).then(
+        () => undefined,
+        (thrown: unknown) => thrown as { code?: unknown; message: unknown },
+      );
+      if (error === undefined) throw new Error("expected the competing image to refuse the pre-cutover point");
+      expect(error.code).toBe("collaboration.backup-incomplete");
+      expect(String(error.message)).toMatch(/is already taken/);
+    } finally {
+      race.mockRestore();
+    }
+    expect(existsSync(occupied)).toBe(true);
+    expect(statSync(occupied).size).toBe("the winner's image\n".length);
+    expect(existsSync(out)).toBe(false);
+    expect(readdirSync(dirname(out)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  test("a cutover that fences the source inside the copy window refuses and publishes nothing", async () => {
+    const fixture = await combinedWorkspace("precutover-fenced-midcopy-");
+    const out = preCutoverManifestPath(fixture);
+    const handle = await openStore(fixture.context, "write");
+    const meta = (() => {
+      try {
+        return handle.db.prepare("select store_id, authority_epoch from store_meta where id = 1").get() as {
+          store_id: string;
+          authority_epoch: number;
+        };
+      } finally {
+        handle.close();
+      }
+    })();
+
+    const realInspect = storeActivationNamespace.inspectBackupCopy;
+    const fence = spyOn(storeActivationNamespace, "inspectBackupCopy").mockImplementation(async (path) => {
+      const verified = await realInspect(path);
+      const writer = await openStore(fixture.context, "write");
+      try {
+        writer.db
+          .prepare(
+            "insert into collaboration_cutover(id, manifest_id, manifest_digest, source_store_id, source_epoch, " +
+              "source_schema_version, source_revision, source_catalog_revision, target_store_id, target_epoch, backup_path, " +
+              "fenced_at) values (1, 'manifest-midcopy', 'digest', ?, ?, 23, 1, 1, 'target-store', 1, 'pre-fence.db', ?)",
+          )
+          .run(meta.store_id, meta.authority_epoch, "2026-11-21T00:00:00.000Z");
+      } finally {
+        writer.close();
+      }
+      return verified;
+    });
+    try {
+      const error = await backupPreCutoverStore(fixture.context, { out }).then(
+        () => undefined,
+        (thrown: unknown) => thrown as { code?: unknown; message: unknown },
+      );
+      if (error === undefined) throw new Error("expected the mid-window fence to refuse the pre-cutover point");
+      expect(error.code).toBe("collaboration.backup-incomplete");
+      expect(String(error.message)).toMatch(/records the cutover fence/);
+    } finally {
+      fence.mockRestore();
+    }
+    expect(existsSync(out)).toBe(false);
+    expect(existsSync(`${out}.execution.db`)).toBe(false);
+    expect(readdirSync(dirname(out)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  test("a pair publication still propagates a temp-cleanup failure, and a pre-cutover refusal keeps its own code", async () => {
+    const fixture = await pairedWorkspace("precutover-pair-parity-");
+    const out = join(fixture.harness, "archived", "recovery", "pair.json");
+    const realRm = nodeFs.rmSync;
+    const cleanup = spyOn(nodeFs, "rmSync").mockImplementation(((target: Parameters<typeof nodeFs.rmSync>[0], ...rest: unknown[]) => {
+      if (typeof target === "string" && target.includes(".pair.json.") && target.endsWith(".tmp")) {
+        throw Object.assign(new Error("simulated cleanup failure"), { code: "EACCES" });
+      }
+      return (realRm as (...args: unknown[]) => unknown)(target, ...rest);
+    }) as never);
+    let pairError: { code?: unknown; message: unknown } | undefined;
+    try {
+      pairError = await backupRepositoryStores(fixture.context, { out }).then(
+        () => undefined,
+        (thrown: unknown) => thrown as { code?: unknown; message: unknown },
+      );
+    } finally {
+      cleanup.mockRestore();
+    }
+    if (pairError === undefined) throw new Error("expected the pair route to propagate the cleanup failure");
+    expect(String(pairError.message)).toMatch(/simulated cleanup failure/);
+  });
+
+  test("a private-image cleanup failure cannot replace the refusal the operator receives", async () => {
+    const fixture = await combinedWorkspace("precutover-cleanup-");
+    const out = preCutoverManifestPath(fixture);
+    const occupied = `${out}.execution.db`;
+    const realInspect = storeActivationNamespace.inspectBackupCopy;
+    const realRm = nodeFs.rmSync;
+    const race = spyOn(storeActivationNamespace, "inspectBackupCopy").mockImplementation(async (path) => {
+      const verified = await realInspect(path);
+      mkdirSync(dirname(out), { recursive: true });
+      writeFileSync(occupied, "the winner's image\n");
+      return verified;
+    });
+    const cleanup = spyOn(nodeFs, "rmSync").mockImplementation(((target: Parameters<typeof nodeFs.rmSync>[0], ...rest: unknown[]) => {
+      if (typeof target === "string" && target.includes(".execution.db.") && target.endsWith(".tmp")) {
+        throw Object.assign(new Error("simulated private cleanup failure"), { code: "EACCES" });
+      }
+      return (realRm as (...args: unknown[]) => unknown)(target, ...rest);
+    }) as never);
+    let error: { code?: unknown; message: unknown } | undefined;
+    try {
+      error = await backupPreCutoverStore(fixture.context, { out }).then(
+        () => undefined,
+        (thrown: unknown) => thrown as { code?: unknown; message: unknown },
+      );
+    } finally {
+      cleanup.mockRestore();
+      race.mockRestore();
+    }
+    if (error === undefined) throw new Error("expected a refusal even when cleanup fails");
+    expect(error.code).toBe("collaboration.backup-incomplete");
+    expect(String(error.message)).toMatch(/is already taken/);
+    expect(existsSync(out)).toBe(false);
+    expect(existsSync(occupied)).toBe(true);
+    expect(statSync(occupied).size).toBe("the winner's image\n".length);
   });
 
   test("a damaged image publishes nothing, and a prepared composite refuses the point", async () => {
