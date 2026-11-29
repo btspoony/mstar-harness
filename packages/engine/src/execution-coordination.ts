@@ -16,7 +16,7 @@
  * Nothing here is a public surface: the package index publishes only
  * `mutateExecutionPlan`.
  */
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import {
   assertCatalogExecutionCommittedOn,
@@ -1662,17 +1662,37 @@ const COMPASS_READ_LIMIT_BYTES = 1 << 20;
 /**
  * The compass text a bounded read may hand the layer reminder, or `undefined`
  * for every path the reminder treats as unreadable: absent, not a regular file,
- * above `COMPASS_READ_LIMIT_BYTES`, or unreadable. The size is inspected BEFORE
- * the read so a FIFO is refused instead of blocking the completion.
+ * above `COMPASS_READ_LIMIT_BYTES`, or unreadable. The descriptor is opened
+ * `O_NONBLOCK` and the type/size are read from THAT descriptor, so a FIFO or a
+ * path swapped after the check can neither block the completion nor be read
+ * past the ceiling, and only the bytes the check covered are returned.
  * see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
  */
 function readCompassBounded(path: string): string | undefined {
+  let fd: number;
   try {
-    const info = statSync(path);
-    if (!info.isFile() || info.size > COMPASS_READ_LIMIT_BYTES) return undefined;
-    return readFileSync(path, "utf8");
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
   } catch {
     return undefined;
+  }
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.size > COMPASS_READ_LIMIT_BYTES) return undefined;
+    const bytes = Buffer.alloc(info.size + 1);
+    let filled = 0;
+    while (filled < bytes.length) {
+      const read = readSync(fd, bytes, filled, bytes.length - filled, null);
+      if (read === 0) break;
+      filled += read;
+    }
+    // A document that changed under the check is not the checked document.
+    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+    if (filled !== info.size) return undefined;
+    return bytes.toString("utf8", 0, filled);
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
   }
 }
 

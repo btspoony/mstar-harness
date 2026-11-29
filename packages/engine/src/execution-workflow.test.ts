@@ -5183,6 +5183,21 @@ describe("execution-workflow: iteration layer publication on complete", () => {
     expect(completed.data.plan.status).toBe("Done");
   });
 
+  test("a FIFO compass is skipped instead of blocking the completion", async () => {
+    // `mkfifo` is POSIX-only, so this case is skipped on Windows; the directory
+    // case above stays the portable non-regular proof.
+    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+    if (process.platform === "win32") return;
+    const { fixture, complete } = await iterationCompletion("layer-fifo-compass", ["p-earlier"]);
+    rmSync(fixture.compassPath);
+    // A FIFO with no writer blocks a plain read forever: only the descriptor's
+    // O_NONBLOCK + non-regular check lets this completion finish.
+    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+    execFileSync("mkfifo", [fixture.compassPath]);
+    const completed = await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete);
+    expect(completed.data.plan.status).toBe("Done");
+  });
+
   test("a report-only workflow completion is unaffected by the compass layer table", async () => {
     const { fixture, harness } = await claimFixture("layer-report-only-unaffected");
     // A standalone report-only row publishes no PR at all: the layer reminder
