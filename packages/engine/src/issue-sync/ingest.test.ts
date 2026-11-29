@@ -348,6 +348,49 @@ describe("ingestRecords", () => {
     }
   });
 
+  test("a human label added to an otherwise unchanged remote record is not drift", async () => {
+    // see packages/engine/src/issue-sync/ingest.ts: remoteHash hashes only the
+    // kind-facet labels, so a label a human added in Linear no longer reads as
+    // mstar's payload having changed (the drift this test pins).
+    const { db, close } = await openedStore("owned-labels-human");
+    try {
+      addIssue(db, "I-000881");
+      const pushed = pushAndRecord(db, "I-000881", "LIN-71");
+      const report = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: [...pushed.labels, "needs-triage"], updatedAt: "2026-11-19T13:00:00.000Z" },
+      ]);
+      expect(report.drift).toEqual([]);
+      expect(report.associated.map((entry) => entry.localId)).toEqual(["I-000881"]);
+      expect(pushRow(db, "I-000881")).toMatchObject({ itemState: "applied", externalId: "LIN-71" });
+    } finally {
+      close();
+    }
+  });
+
+  test("a changed or removed own kind label is still drift", async () => {
+    const { db, close } = await openedStore("owned-labels-kind");
+    try {
+      addIssue(db, "I-000882");
+      const pushed = pushAndRecord(db, "I-000882", "LIN-72");
+      const changed = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: ["risk"], updatedAt: "2026-11-19T13:00:00.000Z" },
+      ]);
+      expect(changed.associated).toEqual([]);
+      expect(changed.drift.map((entry) => entry.localId)).toEqual(["I-000882"]);
+      expect(changed.drift[0]!.cause).toContain("no longer matches");
+
+      // see packages/engine/src/issue-sync/ingest.ts: the own label disappearing
+      // is the same defect as it changing.
+      const removed = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: ["needs-triage"], updatedAt: "2026-11-19T14:00:00.000Z" },
+      ]);
+      expect(removed.associated).toEqual([]);
+      expect(removed.drift.map((entry) => entry.localId)).toEqual(["I-000882"]);
+    } finally {
+      close();
+    }
+  });
+
   test("records are independent: one unmanaged issue does not stop the association of the next", async () => {
     const { db, close } = await openedStore("mixed");
     try {

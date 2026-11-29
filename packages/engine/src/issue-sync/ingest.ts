@@ -39,7 +39,8 @@ import {
   PUSH_DIRECTION,
   requestHash,
 } from "./push.js";
-import { priorityOfSeverity, severityOfPriority } from "./field-mapping.js";
+import { priorityOfSeverity, severityOfPriority, labelOfKind } from "./field-mapping.js";
+import { ISSUE_KINDS } from "../issue.js";
 import { decodeMarker } from "./marker.js";
 import type { ProviderItem, ProviderWritePayload } from "./provider.js";
 import { isNewerInstant, SyncError, markApplied, planItem as openLedgerCycle, readItem } from "../issue-sync.js";
@@ -86,12 +87,15 @@ export type IngestContext = {
  * remote starts omitting it.
  */
 function remoteHash(record: ProviderItem, mapping?: LinearFacetMapping): string {
+  // see packages/engine/src/issue-sync/push.ts planOf: the payload carries exactly
+  // one label, the kind facet's, so any other remote label belongs to a human.
+  const owned = new Set(ISSUE_KINDS.map((kind) => labelOfKind(kind, mapping).trim().toLowerCase()));
   const payload: ProviderWritePayload = {
     title: record.title,
     description: record.description,
     priority: priorityOfSeverity(severityOfPriority(record.priority, mapping), mapping),
     state: record.state,
-    labels: [...(record.labels ?? [])],
+    labels: (record.labels ?? []).filter((label) => owned.has(label.trim().toLowerCase())),
   };
   return requestHash(payload);
 }
