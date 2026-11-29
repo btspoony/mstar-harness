@@ -50,8 +50,11 @@ import {
   abandonRemoteIntent,
   bindRemoteAuthority,
   ingestRemoteObservation,
+  dispatchRemoteIntent,
   prepareRemoteResolution,
   readRemoteIntent,
+  remoteEventHead,
+  type RemoteEvent,
 } from "./collaboration-remote.js";
 import { initializeCollaborationStore, writeCollaborationBinding } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
@@ -2067,6 +2070,20 @@ function outboxRows(context: StoreContext): Array<Record<string, unknown>> {
   }
 }
 
+/**
+ * see packages/engine/src/execution-registration.test.ts - The frozen event a confirmed resolution
+ * actually wrote, so a fixture can observe the provider head that event produces.
+ */
+function readRemoteResolutionEvent(context: StoreContext, operationId: string): RemoteEvent {
+  const row = outboxRows(context).find((entry) => entry.operation_id === operationId);
+  if (typeof row?.request_json !== "string") throw new Error(`fixture: operation ${operationId} is not recorded`);
+  const request = JSON.parse(row.request_json) as { event?: unknown };
+  if (request.event === null || typeof request.event !== "object") {
+    throw new Error(`fixture: operation ${operationId} froze no event`);
+  }
+  return request.event as RemoteEvent;
+}
+
 function observedRevision(context: StoreContext): number {
   const db = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
   try {
@@ -2359,6 +2376,20 @@ describe("remotely bound shipped registration", () => {
       },
     });
     await confirmFrozenIntent(fixture.context, resolutionId);
+    // see packages/engine/src/execution-registration.test.ts - A provider that applied the repair
+    // reports that repair event's own digest as its single journal head.
+    const repairedHead = remoteEventHead(readRemoteResolutionEvent(fixture.context, resolutionId));
+    const settledCheck = positiveCheck();
+    const settledBase = completeSnapshot(settledCheck);
+    await ingestRemoteObservation(
+      fixture.context,
+      submission(
+        fixture.commit,
+        settledCheck,
+        { ...settledBase, project: { ...settledBase.project, ...settledJournal, head: [repairedHead] } },
+        observedRevision(fixture.context),
+      ),
+    );
 
     const refused = await registerShippedCatalogExecution(context, {
       actor: "project-manager",
@@ -2387,18 +2418,6 @@ describe("remotely bound shipped registration", () => {
       cause_code: "remote.effect-mismatch",
     });
 
-    const settledCheck = positiveCheck();
-    const settledBase = completeSnapshot(settledCheck);
-    await ingestRemoteObservation(
-      fixture.context,
-      submission(
-        fixture.commit,
-        settledCheck,
-        { ...settledBase, project: { ...settledBase.project, ...settledJournal } },
-        observedRevision(fixture.context),
-      ),
-    );
-
     const updateId = "00000000-0000-4000-8000-0000000008c4";
     const pendingUpdate = await updateCatalogEntity(
       fixture.context,
@@ -2419,6 +2438,9 @@ describe("remotely bound shipped registration", () => {
       updatedJournal.catalogEntities.find((row) => row.kind === "plan" && row.id === planId),
     ).toMatchObject({ title: "Reviewed title", revision: 2 });
 
+    // see packages/engine/src/collaboration-store.test.ts - `updatedJournal` is the confirmed catalog
+    // update's own payload, so its identifying head is that event's digest.
+    const updateHead = remoteEventHead(readRemoteResolutionEvent(fixture.context, updateId));
     const correctedCheck = positiveCheck();
     const correctedBase = completeSnapshot(correctedCheck);
     await ingestRemoteObservation(
@@ -2426,10 +2448,13 @@ describe("remotely bound shipped registration", () => {
       submission(
         fixture.commit,
         correctedCheck,
-        { ...correctedBase, project: { ...correctedBase.project, ...updatedJournal } },
+        { ...correctedBase, project: { ...correctedBase.project, ...updatedJournal, head: [updateHead] } },
         observedRevision(fixture.context),
       ),
     );
+
+    // see packages/engine/src/collaboration-store.test.ts - Past the repair head the conflict never
+    // reopens, so this registration stops prepared instead of reaching its former replay tail.
     const reissued = await registerShippedCatalogExecution(context, {
       actor: "project-manager",
       workflow: { kind: "plan", workflowId: WORKFLOW_ID, options },
@@ -2437,29 +2462,13 @@ describe("remotely bound shipped registration", () => {
       expected: fixture.token,
     }).catch((error: unknown) => error);
     expect(reissued).toMatchObject({ code: "collaboration.operation-partial" });
-    const correctedIntent = frozenProviderIntent(reissued);
-    const frozenJournal = JSON.parse(
-      String(outboxRows(fixture.context).find((row) => row.operation_id === correctedIntent)?.request_json),
-    ) as { event: { change: { project: { catalogEntities: Array<Record<string, unknown>> } } } };
-    const adopted = frozenJournal.event.change.project.catalogEntities.filter(
-      (row) => row.kind === "plan" && row.id === planId,
-    );
-    expect(adopted).toHaveLength(1);
-    expect(adopted[0]).toMatchObject({ title: "Reviewed title", revision: 2 });
-
-    await confirmFrozenIntent(fixture.context, correctedIntent);
-    expect(
-      await registerShippedCatalogExecution(context, {
-        actor: "project-manager",
-        workflow: { kind: "plan", workflowId: WORKFLOW_ID, options },
-        operationId: "op-remote-changed-field-corrected",
-        expected: fixture.token,
-      }),
-    ).toMatchObject({ operationId: "op-remote-changed-field-corrected", workflowId: WORKFLOW_ID });
-    expect(await bindingOf(fixture.context, WORKFLOW_ID)).toMatchObject({
-      catalog_kind: "plan",
-      catalog_id: planId,
-      catalog_revision: 0,
+    expect(await bindingOf(fixture.context, WORKFLOW_ID)).toBeUndefined();
+    // see packages/engine/src/collaboration-store.test.ts - The prepared intent is refused at its own
+    // dispatch on this generation, which a pre-dispatch success state alone would not show.
+    const preparedIntent = frozenProviderIntent(reissued);
+    await expect(dispatchRemoteIntent(fixture.context, preparedIntent)).rejects.toMatchObject({
+      code: "remote.dispatch-refused",
+      details: { ahead: providerIntent, aheadState: "conflict" },
     });
   }, 30_000);
 

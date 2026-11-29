@@ -4194,10 +4194,14 @@ function settledRepair(chain: ReadonlyMap<string, ResolutionLink>, operationId: 
 
 /**
  * note: Whether a recorded conflict reopens admission: its live `resolved_by` chain reaches a
- * confirmed terminal repair AND the observation shows exactly one current head that is that
- * repair event's own digest. The snapshot carries head digests and no ancestry, so any other head
- * - the fork's old common ancestor, a surviving fork head, or a later write on top of the repair -
- * is indistinguishable from a fork that never merged and stays blocked.
+ * confirmed terminal repair AND the observation carries exactly that repair event as its single
+ * current head. One rule for every change kind - an issue head is that issue's event digests, a
+ * project head is the provider journal's head set - so no record kind gets a weaker proof.
+ *
+ * The snapshot carries digests and no ancestry, so the fork's old common ancestor, a surviving fork
+ * head and a later write on top of the repair are all indistinguishable from a fork that never
+ * merged, and stay blocked. A provider journal that reports several heads after a repair is the one
+ * shape this cannot express; it stays blocked too, and a fresh `remote bind` is its recovery.
  */
 export function conflictMerged(
   db: StoreDb,
