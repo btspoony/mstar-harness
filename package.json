@@ -49,7 +49,7 @@
     "@oh-my-pi/pi-coding-agent": "^18.19.0",
     "@types/hast": "^3.0.0",
     "@types/mdast": "^4.0.0",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "github-slugger": "^2.0.0",
     "hast-util-from-html": "^2.1.0",
     "mdast-util-from-markdown": "^2.0.3",
