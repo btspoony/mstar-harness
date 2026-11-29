@@ -43,6 +43,7 @@ import {
   activationReceiptFor,
   appliedReceiptFor,
   assertAuthorityCurrent,
+  backupPreCutoverStore,
   backupRepositoryStores,
   backupStore,
   currentAuthorityHandle,
@@ -56,6 +57,8 @@ import {
   type RepositoryBackupReceipt,
   type StoreActivationErrorCode,
 } from "./store-activation.js";
+import * as storeDb from "./store-db.js";
+import * as storeActivationNamespace from "./store-activation.js";
 import { initializeStore, MIGRATION_1_SQL, MIGRATIONS, migrationChecksum, openStore, SCHEMA_VERSION_TABLE_SQL, type StoreContext } from "./store-db.js";
 import { readHarnessVersion } from "./core.js";
 import { validateActivationAttestation } from "./store-activation.js";
@@ -2142,15 +2145,21 @@ describe("collaboration lifecycle", () => {
   });
 });
 
-describe("repository backup pair", () => {
-  async function pairedWorkspace(name: string): Promise<Fixture & { checkout: string }> {
-    const fixture = repoWorkspace(name);
-    (await initializeStore(fixture.context)).close();
-    await ensureCollaborationAuthority(fixture.context);
-    await captureOne(fixture, `op-${name}`);
-    return fixture;
-  }
+async function pairedWorkspace(name: string): Promise<Fixture & { checkout: string }> {
+  const fixture = repoWorkspace(name);
+  (await initializeStore(fixture.context)).close();
+  await ensureCollaborationAuthority(fixture.context);
+  await captureOne(fixture, `op-${name}`);
+  return fixture;
+}
 
+async function combinedWorkspace(name: string): Promise<Fixture> {
+  const fixture = repoWorkspace(name);
+  (await initializeStore(fixture.context)).close();
+  return fixture;
+}
+
+describe("repository backup pair", () => {
   test("publishes both verified images and one manifest only after verification", async () => {
     const fixture = await pairedWorkspace("pair-publish-");
     const out = join(fixture.harness, "archived", "recovery", "pair.json");
@@ -2972,6 +2981,192 @@ describe("repository backup pair", () => {
     } finally {
       handle.close();
     }
+  });
+});
+
+function preCutoverImage(receipt: { manifestPath: string; execution: { backupPath: string } }): string {
+  return join(dirname(receipt.manifestPath), receipt.execution.backupPath);
+}
+
+function preCutoverManifestPath(fixture: Fixture): string {
+  return join(fixture.harness, "archived", "recovery", "pre-cutover.json");
+}
+
+describe("pre-cutover backup", () => {
+  test("publishes one verified image and a pre-cutover manifest for a combined store", async () => {
+    const fixture = await combinedWorkspace("precutover-publish-");
+    const out = preCutoverManifestPath(fixture);
+    const receipt = await backupPreCutoverStore(fixture.context, { out });
+
+    expect(receipt.version).toBe(1);
+    expect(receipt.kind).toBe("pre-cutover");
+    expect(receipt.manifestPath).toBe(out);
+    expect(receipt.execution.backupPath).toBe(`${basename(out)}.execution.db`);
+    expect(receipt.execution.storeId).toBeTruthy();
+    expect(existsSync(out)).toBe(true);
+    expect(existsSync(preCutoverImage(receipt))).toBe(true);
+    const verified = await inspectBackupCopy(preCutoverImage(receipt));
+    expect(verified.storeId).toBe(receipt.execution.storeId);
+    expect(verified.epoch).toBe(receipt.execution.epoch);
+    expect(verified.revision).toBe(receipt.execution.revision);
+    expect(verified.counts).toEqual(receipt.execution.counts);
+    const written = JSON.parse(readFileSync(out, "utf8")) as Record<string, unknown>;
+    expect(written).toEqual(JSON.parse(JSON.stringify(receipt)));
+    expect(written.collaboration).toBeUndefined();
+    expect(readdirSync(dirname(out)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    expect(existsSync(`${out}.pair-attempt.json`)).toBe(false);
+  });
+
+  test("an active collaboration authority refuses the pre-cutover route and keeps the pair as the verb", async () => {
+    const fixture = await pairedWorkspace("precutover-active-authority-");
+    const out = preCutoverManifestPath(fixture);
+
+    await expect(backupPreCutoverStore(fixture.context, { out })).rejects.toMatchObject({
+      code: "collaboration.backup-incomplete",
+    });
+    expect(existsSync(out)).toBe(false);
+    expect(existsSync(`${out}.execution.db`)).toBe(false);
+    const pair = await backupRepositoryStores(fixture.context, { out: join(fixture.harness, "archived", "recovery", "pair.json") });
+    expect(pair.collaboration.authority.state).toBe("active");
+  });
+
+  test("a generation that moves across the snapshot window refuses and publishes nothing", async () => {
+    const fixture = await combinedWorkspace("precutover-moved-");
+    const out = preCutoverManifestPath(fixture);
+    const destDir = dirname(out);
+    const privateImagePrefix = `.${basename(out)}.execution.db.`;
+    const dbPath = storeDb.storeDbPath(fixture.context);
+    const realReadAuthority = storeDb.readStoreAuthority;
+    let committed = false;
+    const spy = spyOn(storeDb, "readStoreAuthority").mockImplementation((db) => {
+      if (!committed && existsSync(destDir) && readdirSync(destDir).some((name) => name.startsWith(privateImagePrefix))) {
+        committed = true;
+        const writer = new DatabaseSync(dbPath);
+        try {
+          writer.exec("pragma busy_timeout = 5000");
+          writer.exec("update store_meta set revision = revision + 1 where id = 1");
+        } finally {
+          writer.close();
+        }
+      }
+      return realReadAuthority(db);
+    });
+    try {
+      const error = await backupPreCutoverStore(fixture.context, { out }).then(
+        () => undefined,
+        (thrown: unknown) => thrown as { code?: unknown; message: unknown },
+      );
+      if (error === undefined) throw new Error("expected the moved generation to refuse the pre-cutover point");
+      expect(committed).toBe(true);
+      expect(error.code).toBe("collaboration.backup-incomplete");
+      expect(String(error.message)).toMatch(/advanced while the pre-cutover image was copied/);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(existsSync(out)).toBe(false);
+    expect(existsSync(`${out}.execution.db`)).toBe(false);
+    expect(readdirSync(destDir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  test("without the flag a combined store still refuses as today", async () => {
+    const fixture = await combinedWorkspace("precutover-default-refusal-");
+    const out = join(fixture.harness, "archived", "recovery", "pair.json");
+    await expect(backupRepositoryStores(fixture.context, { out })).rejects.toMatchObject({
+      code: "collaboration.not-initialized",
+    });
+    expect(existsSync(out)).toBe(false);
+    expect(existsSync(`${out}.execution.db`)).toBe(false);
+  });
+
+  test("an occupied manifest or image destination refuses and overwrites nothing", async () => {
+    const fixture = await combinedWorkspace("precutover-occupied-");
+    const out = preCutoverManifestPath(fixture);
+    mkdirSync(dirname(out), { recursive: true });
+    const occupied = `${out}.execution.db`;
+    writeFileSync(occupied, "not a database\n");
+
+    await expect(backupPreCutoverStore(fixture.context, { out })).rejects.toMatchObject({
+      code: "collaboration.backup-incomplete",
+    });
+    expect(existsSync(out)).toBe(false);
+    expect(readFileSync(occupied, "utf8")).toBe("not a database\n");
+
+    writeFileSync(out, "an earlier pre-cutover manifest\n");
+    await expect(backupPreCutoverStore(fixture.context, { out })).rejects.toMatchObject({
+      code: "collaboration.backup-incomplete",
+    });
+    expect(readFileSync(out, "utf8")).toBe("an earlier pre-cutover manifest\n");
+    expect(readFileSync(occupied, "utf8")).toBe("not a database\n");
+  });
+
+  test("a damaged image publishes nothing, and a prepared composite refuses the point", async () => {
+    const damaged = await combinedWorkspace("precutover-damaged-");
+    const damagedOut = preCutoverManifestPath(damaged);
+    const realInspect = storeActivationNamespace.inspectBackupCopy;
+    let inspections = 0;
+    const brokenInspection = spyOn(storeActivationNamespace, "inspectBackupCopy").mockImplementation(async (path) => {
+      inspections += 1;
+      if (inspections === 1) throw new Error("the image does not describe this store");
+      return realInspect(path);
+    });
+    try {
+      await expect(backupPreCutoverStore(damaged.context, { out: damagedOut })).rejects.toMatchObject({
+        code: "collaboration.backup-incomplete",
+      });
+    } finally {
+      brokenInspection.mockRestore();
+    }
+    expect(inspections).toBeGreaterThan(0);
+    expect(existsSync(damagedOut)).toBe(false);
+    expect(existsSync(`${damagedOut}.execution.db`)).toBe(false);
+    expect(readdirSync(dirname(damagedOut)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+
+    const pending = await combinedWorkspace("precutover-pending-");
+    const pendingOut = preCutoverManifestPath(pending);
+    const handle = await openStore(pending.context, "write");
+    try {
+      handle.db
+        .prepare(
+          "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, " +
+            "actor, expected_token, reserved_revision, target_json, frozen_payload, phase, created_at, updated_at) " +
+            "values (?, 1, 'op-pending-precutover', 'residual-add', 'hash', 'project-manager', 'token', 1, '{}', '{}', 'prepared', ?, ?)",
+        )
+        .run(
+          (handle.db.prepare("select store_id from store_meta where id = 1").get() as { store_id: string }).store_id,
+          "2026-11-21T00:00:00.000Z",
+          "2026-11-21T00:00:00.000Z",
+        );
+    } finally {
+      handle.close();
+    }
+    await expect(backupPreCutoverStore(pending.context, { out: pendingOut })).rejects.toMatchObject({
+      code: "collaboration.backup-incomplete",
+    });
+    expect(existsSync(pendingOut)).toBe(false);
+    expect(existsSync(`${pendingOut}.execution.db`)).toBe(false);
+  });
+
+  test("store collaboration restore refuses a pre-cutover manifest and restores nothing", async () => {
+    const fixture = await combinedWorkspace("precutover-restore-refusal-");
+    const out = preCutoverManifestPath(fixture);
+    const receipt = await backupPreCutoverStore(fixture.context, { out });
+    const location = resolveCollaborationLocation(fixture.context);
+
+    let refusal: { code?: unknown; message: unknown } | undefined;
+    try {
+      await restoreCollaborationBackup(fixture.context, receipt as unknown as RepositoryBackupReceipt, {
+        operator: "ops-engineer",
+        attestation: attestation(),
+      });
+    } catch (error) {
+      refusal = error as { code?: unknown; message: unknown };
+    }
+    if (refusal === undefined) throw new Error("expected the pre-cutover restore to be refused");
+    expect(refusal.code).toBe("collaboration.backup-incomplete");
+    expect(String(refusal.message)).toMatch(/pre-cutover/i);
+    expect(existsSync(location.dbPath)).toBe(false);
+    expect(existsSync(out)).toBe(true);
+    expect(existsSync(preCutoverImage(receipt))).toBe(true);
   });
 });
 
