@@ -915,6 +915,24 @@ export type RepositoryBackupReceipt = Readonly<{
   collaboration: CollaborationBackupImage;
 }>;
 
+/**
+ * One verified image of a COMBINED store, published before the cutover.
+ *
+ * A combined store has one domain: the execution `store.db` still holds the
+ * collaboration rows, so there is no second image to take and no pair to
+ * verify. `kind` is what marks the difference for every reader of a manifest:
+ * `store collaboration restore` refuses it by name instead of reading an
+ * execution image as a collaboration one, and a pair manifest never carries
+ * this member. `execution.backupPath` is the same safe sibling basename a pair
+ * records, resolved against the manifest the operator supplied.
+ */
+export type PreCutoverBackupReceipt = Readonly<{
+  version: 1;
+  kind: "pre-cutover";
+  manifestPath: string;
+  execution: BackupReceipt;
+}>;
+
 type CollaborationCounts = Readonly<Record<string, number>>;
 
 type CollaborationImageInspection = Readonly<{
@@ -1475,6 +1493,146 @@ export async function backupRepositoryStores(
   publishPairManifest(manifestPath, receipt);
   rmSync(claimPath, { force: true });
   for (const path of privatePaths) rmSync(path, { force: true });
+  return receipt;
+}
+
+/**
+ * `backupPreCutoverStore` — the verified recovery point of a COMBINED store.
+ *
+ * A combined store has ONE database: the execution `store.db` still owns the
+ * collaboration rows, so there is no second image and no pair to verify. This
+ * verb takes the same single-image proof the pair takes of its execution half —
+ * `backupStore` snapshots the store with `VACUUM INTO` into a private, uniquely
+ * owned file and reopens it against its own bytes and row counts — and then
+ * proves the generation it describes is still the live one: store id, epoch,
+ * revision and catalog revision read before and after the copy must agree, and
+ * the root must hold no prepared composite before it and its image none after
+ * it. Only then is the private file linked to `<manifest>.execution.db` and the
+ * manifest published last, create-only.
+ *
+ * The gate is the INVERSE of the pair's: the lane must be absent. An `ACTIVE`
+ * authority means this store is not combined, and the pair is its verb; any
+ * other lane state means the collaboration rows may already have moved, so the
+ * point is not taken. Every refusal is `collaboration.backup-incomplete`.
+ */
+export async function backupPreCutoverStore(
+  context: StoreContext,
+  options: { out: string },
+): Promise<PreCutoverBackupReceipt> {
+  if (typeof options?.out !== "string" || options.out.trim() === "") {
+    throw incompletePair("A pre-cutover backup needs the absolute manifest path it publishes (--out <abs-manifest>).");
+  }
+  const manifestPath = resolve(options.out);
+  const executionImagePath = `${manifestPath}.execution.db`;
+
+  let active: CollaborationAuthority | undefined;
+  let laneError: unknown;
+  try {
+    active = await liveCollaborationAuthority(context);
+  } catch (error) {
+    laneError = error;
+  }
+  if (active !== undefined) {
+    throw incompletePair(
+      `The collaboration authority for this scope is ACTIVE (store ${active.storeId}, epoch ${String(active.epoch)}), so this ` +
+        `store is not a combined one and its recovery point is the verified pair. Take it with ` +
+        `\`mstar store backup --out <abs-manifest>\`, without --pre-cutover.`,
+    );
+  }
+  if (!(laneError instanceof StoreError && laneError.code === "collaboration.not-initialized")) {
+    throw incompletePair(
+      `The collaboration lane cannot be proven absent (${messageOf(laneError)}), so this store cannot be shown to still own ` +
+        `its collaboration rows. Settle the named condition, then retry the same command with --pre-cutover.`,
+    );
+  }
+
+  if (existsSync(manifestPath)) {
+    throw incompletePair(
+      `A manifest already exists at ${manifestPath}; pass --out <path> naming a new destination instead of overwriting a ` +
+        `recorded recovery point.`,
+    );
+  }
+  if (existsSync(executionImagePath)) {
+    throw incompletePair(
+      `An image already exists at ${executionImagePath} without a manifest, so it is an interrupted attempt, never a backup. ` +
+        `Remove it or pass --out <path> naming a new destination; nothing was overwritten.`,
+    );
+  }
+
+  const attempt = `${process.pid}-${randomUUID()}`;
+  const privateImage = join(dirname(executionImagePath), `.${basename(executionImagePath)}.${attempt}.tmp`);
+  const discardPrivate = (): void => {
+    for (const path of [privateImage, `${privateImage}-wal`, `${privateImage}-shm`, `${privateImage}-journal`]) {
+      rmSync(path, { force: true });
+    }
+  };
+
+  let execution: BackupReceipt;
+  let linked = false;
+  try {
+    const before = await openStore(context, "read").then((handle) => {
+      try {
+        assertNoOutstandingComposite(handle);
+        return readMetaRow(handle.db);
+      } finally {
+        handle.close();
+      }
+    });
+    execution = await backupStore(context, { out: privateImage });
+    const after = await openStore(context, "read").then((handle) => {
+      try {
+        return readMetaRow(handle.db);
+      } finally {
+        handle.close();
+      }
+    });
+    if (
+      before.storeId !== after.storeId ||
+      before.epoch !== after.epoch ||
+      before.revision !== after.revision ||
+      before.catalogRevision !== after.catalogRevision
+    ) {
+      throw incompletePair(
+        `The execution authority advanced while the pre-cutover image was copied (revision ${before.revision} -> ` +
+          `${after.revision}); a recovery point is only published against one stable generation. Stop the writers and retry.`,
+      );
+    }
+    assertNoPreparedCompositeOnImage(privateImage);
+    try {
+      linkSync(privateImage, executionImagePath);
+    } catch (error) {
+      throw incompletePair(
+        `The image name ${executionImagePath} was taken while this attempt was copying (${messageOf(error)}); an image without ` +
+          `a manifest is an interrupted attempt, never a backup. Pass --out <path> naming a new destination; nothing was published.`,
+      );
+    }
+    linked = true;
+  } catch (error) {
+    if (linked) rmSync(executionImagePath, { force: true });
+    throw error instanceof StoreError ? error : incompletePair(`The pre-cutover image could not be published (${messageOf(error)}).`);
+  } finally {
+    discardPrivate();
+  }
+
+  const receipt: PreCutoverBackupReceipt = {
+    version: 1,
+    kind: "pre-cutover",
+    manifestPath,
+    execution: { ...execution, backupPath: basename(executionImagePath) },
+  };
+  try {
+    publishTextCreateOnly(manifestPath, `${JSON.stringify(receipt, null, 2)}\n`);
+  } catch (error) {
+    if (!existsSync(manifestPath)) {
+      rmSync(executionImagePath, { force: true });
+      throw error instanceof StoreError ? error : incompletePair(`The pre-cutover manifest could not be published at ${manifestPath} (${messageOf(error)}).`);
+    }
+    throw incompletePair(
+      `The pre-cutover point was published at ${manifestPath} but its directory entry could not be synchronized ` +
+        `(${messageOf(error)}); the manifest and its image are retained with UNCERTAIN durability. Verify them from a second ` +
+        `process before relying on this point for recovery.`,
+    );
+  }
   return receipt;
 }
 
@@ -2067,6 +2225,14 @@ function requireRepositoryBackupReceipt(value: unknown): RepositoryBackupReceipt
   };
   if (value === null || typeof value !== "object" || Array.isArray(value)) bad("it is not an object");
   const receipt = value as Record<string, unknown>;
+  if (receipt.kind === "pre-cutover") {
+    throw incompletePair(
+      `The manifest at ${String(receipt.manifestPath)} is a PRE-CUTOVER single image of a combined store, not a verified pair; ` +
+        `it holds no collaboration image, so there is nothing for this restore to rebuild and nothing was written. Recover that ` +
+        `image as the operator's own store copy, or take a verified pair after the cutover with ` +
+        `\`mstar store backup --out <abs-manifest>\`.`,
+    );
+  }
   if (receipt.version !== 1) bad(`its version is ${JSON.stringify(receipt.version)}, not this build's 1`);
   const manifestPath = receipt.manifestPath;
   if (typeof manifestPath !== "string" || manifestPath.trim() === "") bad("it names no manifest path");
