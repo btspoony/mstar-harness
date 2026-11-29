@@ -33,7 +33,7 @@
   },
   "dependencies": {
     "@opencode/plugin": "2.2.7",
-    "@opencode/schema": "2.2.5",
+    "@opencode/schema": "2.4.2",
     "effect": "4.1.4"
   },
   "publishConfig": {
