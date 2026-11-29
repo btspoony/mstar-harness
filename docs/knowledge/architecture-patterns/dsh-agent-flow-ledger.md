@@ -86,10 +86,10 @@ A `subagent-link` row is an IDENTITY record, NOT a completion: it carries no `ou
 **Write/read invariants (seams beyond the rules above)**:
 
 - The write target is the ACTIVE workflow dir bound to the session (root v2 `workflows[]`); no bound lifecycle skips the record with one warn per binding, and never writes a root v1, terminal-snapshot or sibling-session lifecycle.
-- Without the team channel the team tools record nothing. A team carrier's return (inbox acceptance, board write) is never a completion: its call key is consumed on every path with an explicit unresolved continuation.
+- Without the team channel the team tools record nothing. A successful team carrier's return (inbox acceptance, board write) is never a completion. Its call key is consumed on every path: failed calls settle with outcome `error`; all other results record an explicit unresolved continuation.
 - `callId` pairing is registered only after a successful durable append, and only for a tool name the settle seam resolves; a declined name records its dispatch but registers no ref (a held ref would leak for the apply lifetime).
 - The call-window candidate is reserved only after the dispatch is recorded and paired, in its own catch scope, and team carriers are excluded. A candidate-admission throw never claims the dispatch or pairing failed.
-- The first child end owns the activation; a later `send_message`-woken turn is a new message and never re-settles the creating dispatch. An eviction marker is the one record a real end may replace.
+- The first child end owns the activation; a later `send_message`-woken turn is a new message and never re-settles the creating dispatch. An eviction marker cannot be replaced by a later end; the dispatch that claims it records an explicit unresolved continuation.
 - Early-end capacity is per accounting scope and counts live records only; overflow evicts the OLDEST live record. First pairing wins: a second dispatch of the same scope gets an explicit unresolved continuation once the child's end already fired.
 - A buffered end for the resolved child outranks the catalog read: a tree that no longer lists it must not turn a real settle into an unresolved continuation. An end without a parent id is admitted unscoped and lifetime-tested against the whole pairing.
 - Pairing traces and no-pairing warnings are emitted at most once per logger binding (≈ once per apply).
