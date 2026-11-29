@@ -1,7 +1,8 @@
 /**
- * Task 6 — HMR-safety disposal test (dsh packages/AGENTS.md: "Registry
- * contributions prove disposal through the HMR-safety test ... dispose the
- * fiber and observe removal"; docs/testing.md unit tier: "Every registry gets
+ * Task 6 — HMR-safety disposal test — see
+ * docs/knowledge/architecture-patterns/cordis-inject-child-effect-ownership.md
+ * ("Registry contributions prove disposal through the HMR-safety test ... dispose the
+ * fiber and observe removal"; testing-docs unit tier: "Every registry gets
  * an HMR-safety test (dispose the contributing fiber, assert cleanup)").
  *
  * The dsh function plugin registers every contribution on the apply fiber's

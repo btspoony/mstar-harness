@@ -3,7 +3,7 @@
  * MessageSource the plugin appends to every composed step at
  * `agent/pre-step`, so the model-visible engine-status row is
  * reconstructable from the session log without re-parsing its prose
- * (model-visible ⟺ logged — dsh packages/AGENTS.md), plus the NON-persisted
+ * (model-visible ⟺ logged — see docs/knowledge/conventions/dsh-plugin-authoring.md), plus the NON-persisted
  * payload that row is rendered from.
  *
  * The source is the plugin's PRODUCER-OWNED kind, not the retired

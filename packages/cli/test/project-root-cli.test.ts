@@ -19,7 +19,7 @@ describe("project-root path resolution — relative dev-command args (audit-002)
       // cwd is nested below the fixture root: the relative arg must resolve
       // against MSTAR_CLI_PROJECT_ROOT, not the process cwd (the bug class
       // this regression guards: `bun run cli:dev skill lint skills/mstar-audit`
-      // used to look under packages/cli/skills/...).
+      // used to look under the package-local skills dir).
       const result = runCli(["skill", "lint", "skills/mstar-audit"], {
         cwd: join(dir, "skills"),
         env: { MSTAR_CLI_PROJECT_ROOT: dir },

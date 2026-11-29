@@ -1,9 +1,9 @@
 /**
  * omp hook Gate 1 / Gate 2 smoke + regression. The standalone validator tools
  * moved to the CLI MCP server; their arms in this file were deleted together
- * with `packages/omp/src/tools/`. Covers the omp `hooks/pre/mstar-gates`
+ * with the former omp tools module. Covers the omp `hooks/pre/mstar-gates`
  * Gate 1 hard paths and the Gate 2 caller-scoped anti-recursion contract.
- * Fixture: a committed minimal v2 harness tree (`test/fixtures/tools-v2-smoke/`)
+ * Fixture: a committed minimal v2 harness tree (`packages/cli/test/fixtures/tools-v2-smoke/`)
  * copied into temp git repos (default `plans/` root, `.mstar/` root,
  * double-harness, `.mstarc` custom layout), so the gate's harness-root
  * resolution runs against real layouts.

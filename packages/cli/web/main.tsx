@@ -1,5 +1,5 @@
 /**
- * Dashboard browser entry — bundled by `scripts/build-web.ts` into an offline
+ * Dashboard browser entry — bundled by `packages/cli/scripts/build-web.ts` into an offline
  * string served from `/assets/app.js`.
  *
  * This file is the **bootstrapping** layer and nothing else: it mounts one React
