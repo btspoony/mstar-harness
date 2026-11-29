@@ -4194,14 +4194,14 @@ function settledRepair(chain: ReadonlyMap<string, ResolutionLink>, operationId: 
 
 /**
  * note: Whether a recorded conflict reopens admission: its live `resolved_by` chain reaches a
- * confirmed terminal repair AND the observed head set carries that repair event's own digest. One
- * rule for every change kind - an issue head is that issue's event digests, a project head is the
- * provider journal's head set - so the proof is the same wherever the snapshot can express it.
+ * confirmed terminal repair AND the observation carries exactly that repair event as its single
+ * current head. One rule for every change kind - an issue head is that issue's event digests, a
+ * project head is the provider journal's head set - so no record kind gets a weaker proof.
  *
- * Membership, not equality, is what makes this honest: a head set that still holds a surviving fork
- * head, or that has moved somewhere the repair never reached, does not contain the repair digest and
- * stays blocked. A set that carries the repair digest proves the repair is on the provider chain;
- * the snapshot never claims the repair is the only head.
+ * The snapshot carries digests and no ancestry, so the fork's old common ancestor, a surviving fork
+ * head and a later write on top of the repair are all indistinguishable from a fork that never
+ * merged, and stay blocked. A provider journal that reports several heads after a repair is the one
+ * shape this cannot express; it stays blocked too, and a fresh `remote bind` is its recovery.
  */
 export function conflictMerged(
   db: StoreDb,
@@ -4217,8 +4217,8 @@ export function conflictMerged(
   } catch {
     return false;
   }
-  const repairHead = remoteEventHead(repair.request.event);
-  return observedHeads(snapshot, repair.request.event, repair.request.target).includes(repairHead);
+  const heads = observedHeads(snapshot, repair.request.event, repair.request.target);
+  return heads.length === 1 && heads[0] === remoteEventHead(repair.request.event);
 }
 
 function storedSnapshot(db: StoreDb, generation: number, projectKey: string): RemoteSnapshot | null {

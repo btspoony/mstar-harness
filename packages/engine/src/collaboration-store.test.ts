@@ -8133,7 +8133,7 @@ describe("remote outbox re-review", () => {
     });
   }, 30_000);
 
-  test("a repaired project journal is admitted only once its head set carries the repair digest", async () => {
+  test("a repaired project journal is admitted only on the repair head itself", async () => {
     const cache = await outboxCache("outbox-fork-project-headset");
     const conflictedId = "00000000-0000-4000-8000-000000000e41";
     const ordinaryId = "00000000-0000-4000-8000-000000000e43";
@@ -8159,12 +8159,27 @@ describe("remote outbox re-review", () => {
       }),
     );
     await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, ordinaryId));
+    // see packages/engine/src/collaboration-store.test.ts - Both project fork heads descend from this
+    // digest, so it is their genuine common ancestor; the pre-change predicate admitted it.
+    await observeHead(cache, ["8".repeat(64)]);
+    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
+      code: "remote.dispatch-refused",
+      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
+    });
     await observeHead(cache, [fork.heads[0]!]);
     await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
       code: "remote.dispatch-refused",
       details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
     });
     await observeHead(cache, fork.heads);
+    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
+      code: "remote.dispatch-refused",
+      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
+    });
+    // see packages/engine/src/collaboration-store.test.ts - A journal that reports the repair digest
+    // beside any other head is a multi-head shape a single digest cannot prove, so it stays blocked
+    // even though the repair digest is present.
+    await observeHead(cache, [remoteEventHead(repairEvent), "7".repeat(64)].sort());
     await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
       code: "remote.dispatch-refused",
       details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
