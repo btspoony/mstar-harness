@@ -4194,9 +4194,10 @@ function settledRepair(chain: ReadonlyMap<string, ResolutionLink>, operationId: 
 
 /**
  * note: Whether a recorded conflict reopens admission: its live `resolved_by` chain reaches a
- * confirmed terminal repair AND the observation shows that fork merged — exactly one current head
- * on the repaired record, and not one of the competing heads the conflict recorded. A complete
- * snapshot still carrying the fork proves the rows, never the merge.
+ * confirmed terminal repair AND the observation shows exactly one current head that is that
+ * repair event's own digest. The snapshot carries head digests and no ancestry, so any other head
+ * - the fork's old common ancestor, a surviving fork head, or a later write on top of the repair -
+ * is indistinguishable from a fork that never merged and stays blocked.
  */
 export function conflictMerged(
   db: StoreDb,
@@ -4207,16 +4208,13 @@ export function conflictMerged(
   const terminal = settledRepair(chain, operationId);
   if (terminal === null || snapshot === null) return false;
   let repair: StoredRequest;
-  let fork: Extract<RemoteReceiptOutcome, { kind: "conflict" }>;
   try {
     repair = storedRequest(intentRow(db, terminal));
-    fork = recordedFork(db, operationId);
   } catch {
     return false;
   }
   const heads = observedHeads(snapshot, repair.request.event, repair.request.target);
-  const [head, ...rest] = heads;
-  return head !== undefined && rest.length === 0 && !fork.observedHeads.includes(head);
+  return heads.length === 1 && heads[0] === remoteEventHead(repair.request.event);
 }
 
 function storedSnapshot(db: StoreDb, generation: number, projectKey: string): RemoteSnapshot | null {
