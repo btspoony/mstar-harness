@@ -13498,13 +13498,28 @@ async function readExecutionWriteRoute(harnessDir) {
     return PRE_ACTIVATION_CODES.includes(refusal.code) ? { kind: "pre-activation" } : { kind: "unavailable", ...refusal };
   }
 }
-function blockAuthorityWrite(toolName, display, violations) {
-  writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}
-`);
-  for (const violation of violations)
-    writeSync(2, `${violationLine(violation)} (${SKILL_POINTER})
-`);
-  writeSync(2, `${AUTHORITY_LINE}
+var isAgyHost = (() => {
+  const idx = process.argv.indexOf("--host");
+  return idx !== -1 && process.argv[idx + 1] === "agy";
+})();
+function exitPass(agy) {
+  if (agy)
+    writeSync(1, "{}");
+  process.exit(0);
+}
+function blockAuthorityWrite(toolName, display, violations, agy = false) {
+  const lines = [
+    `[Morning Star write gate] blocked ${toolName} to ${display}`,
+    ...violations.map((violation) => `${violationLine(violation)} (${SKILL_POINTER})`),
+    AUTHORITY_LINE
+  ];
+  if (agy) {
+    writeSync(1, JSON.stringify({ decision: "deny", reason: lines.join(`
+`) }));
+    process.exit(0);
+  }
+  for (const line of lines)
+    writeSync(2, `${line}
 `);
   process.exit(2);
 }
@@ -13536,6 +13551,7 @@ function writeTargetPaths(toolInput) {
       paths.push(value);
   };
   push(toolInput.file_path);
+  push(toolInput.Path);
   push(toolInput.path);
   if (Array.isArray(toolInput.paths)) {
     for (const value of toolInput.paths)
@@ -13545,13 +13561,16 @@ function writeTargetPaths(toolInput) {
 }
 function reconstructEditContent(tool, targetPath) {
   try {
-    if (tool.content !== undefined)
+    if (tool.content !== undefined || tool.Content !== undefined)
       return;
-    const oldString = tool.old_string;
-    const newString = tool.new_string;
+    const isAgyEdit = typeof tool.Target === "string" || typeof tool.Replacement === "string";
+    const oldString = isAgyEdit ? tool.Target : tool.old_string;
+    const newString = isAgyEdit ? tool.Replacement : tool.new_string;
     if (typeof oldString !== "string" || oldString === "")
       return;
-    if (typeof newString !== "string" || newString === "")
+    if (typeof newString !== "string")
+      return;
+    if (!isAgyEdit && newString === "")
       return;
     if (statSync2(targetPath).size > MAX_STATUS_CONTENT_LENGTH)
       return;
@@ -13559,7 +13578,7 @@ function reconstructEditContent(tool, targetPath) {
     const first = current.indexOf(oldString);
     if (first === -1)
       return;
-    const replaceAll = tool.replace_all === true;
+    const replaceAll = isAgyEdit || tool.replace_all === true;
     if (!replaceAll && current.indexOf(oldString, first + 1) !== -1)
       return;
     if (replaceAll)
@@ -13569,16 +13588,33 @@ function reconstructEditContent(tool, targetPath) {
     return;
   }
 }
+function reconstructAppendContent(tool, targetPath) {
+  if (tool.Append !== true || typeof tool.Content !== "string")
+    return;
+  try {
+    const stat = statSync2(targetPath);
+    if (stat.size > MAX_STATUS_CONTENT_LENGTH)
+      return;
+    return readFileSync4(targetPath, "utf8") + tool.Content;
+  } catch (error) {
+    if (error?.code === "ENOENT")
+      return tool.Content;
+    return;
+  }
+}
 var input = readStdinJson();
+var agyMode = isAgyHost || typeof input.hookEventName === "string" && input.toolCall !== undefined;
 try {
   if (process.env.MSTAR_WRITE_GATE === "off")
-    process.exit(0);
-  const toolName = typeof input.tool_name === "string" ? input.tool_name : "";
-  if (toolName !== "Write" && toolName !== "Edit")
-    process.exit(0);
-  const toolInput = input.tool_input;
+    exitPass(agyMode);
+  const toolCall = agyMode && typeof input.toolCall === "object" && input.toolCall !== null ? input.toolCall : null;
+  const toolName = agyMode ? typeof toolCall?.name === "string" ? toolCall.name : "" : typeof input.tool_name === "string" ? input.tool_name : "";
+  if (agyMode ? toolName !== "write_file" && toolName !== "edit_file" : toolName !== "Write" && toolName !== "Edit") {
+    exitPass(agyMode);
+  }
+  const toolInput = agyMode ? toolCall?.args : input.tool_input;
   if (typeof toolInput !== "object" || toolInput === null)
-    process.exit(0);
+    exitPass(agyMode);
   const tool = toolInput;
   const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
   for (const rawPath of writeTargetPaths(tool)) {
@@ -13590,7 +13626,7 @@ try {
       if (error instanceof SymlinkResolutionError) {
         blockAuthorityWrite(toolName, displayTarget(targetPath, dirname6(targetPath)), [
           authorityViolation(error.code, error.message)
-        ]);
+        ], agyMode);
       }
       throw error;
     }
@@ -13598,7 +13634,7 @@ try {
     if (storeTarget !== null) {
       blockAuthorityWrite(toolName, displayTarget(targetPath, dirname6(storeTarget)), [
         storeDirectWriteRefusal(storeTarget)
-      ]);
+      ], agyMode);
     }
     const target = harnessDocKindOfTarget(targetPath);
     const landedTarget = landed === targetPath ? null : harnessDocKindOfTarget(landed);
@@ -13613,12 +13649,12 @@ try {
       if (executionRoute.kind === "active") {
         blockAuthorityWrite(toolName, displayTarget(targetPath, executionDir), [
           executionDirectWriteRefusal(targetPath)
-        ]);
+        ], agyMode);
       }
       if (executionRoute.kind === "unavailable") {
         blockAuthorityWrite(toolName, displayTarget(targetPath, executionDir), [
           authorityUnavailableRefusal(executionRoute, "the harness's execution authority", "coordination-document write")
-        ]);
+        ], agyMode);
       }
     }
     const registerDir = target?.kind === "register" ? target.harnessDir : landedTarget?.kind === "register" ? landedTarget.harnessDir : aliasedRegisterDir(targetPath, landed) ?? caseFoldedRegisterRoot(targetPath) ?? (landed !== targetPath ? caseFoldedRegisterRoot(landed) : null);
@@ -13628,12 +13664,13 @@ try {
       const route = await readAuthorityRoute(landedRegisterDirOf(targetPath, landed) ?? registerDir);
       blockAuthorityWrite(toolName, displayTarget(targetPath, registerDir), [
         route.kind === "retired" ? registerRetiredRefusal(route.storeRevision) : authorityUnavailableRefusal(route)
-      ]);
+      ], agyMode);
     }
     const gated = target;
     if (gated === null)
       continue;
-    const content = typeof tool.content === "string" ? tool.content : reconstructEditContent(tool, targetPath) ?? tool.content;
+    const rawContent = typeof tool.content === "string" ? tool.content : typeof tool.Content === "string" && tool.Append !== true ? tool.Content : undefined;
+    const content = rawContent !== undefined ? rawContent : reconstructAppendContent(tool, targetPath) ?? reconstructEditContent(tool, targetPath);
     const violations = validateStatusWriteDoc(content, targetPath, gated.kind, { oversized: "violate" });
     if (violations.length === 0)
       continue;
@@ -13641,16 +13678,23 @@ try {
     if (!enforcement.hard)
       continue;
     const display = displayTarget(targetPath, gated.harnessDir);
-    writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}
-`);
-    writeSync(2, `${formatStatusWriteBlockReason(violations, SKILL_POINTER)}
-`);
-    writeSync(2, `${ENFORCEMENT_LINE}
+    const blockLines = [
+      `[Morning Star write gate] blocked ${toolName} to ${display}`,
+      formatStatusWriteBlockReason(violations, SKILL_POINTER),
+      ENFORCEMENT_LINE
+    ];
+    if (agyMode) {
+      writeSync(1, JSON.stringify({ decision: "deny", reason: blockLines.join(`
+`) }));
+      process.exit(0);
+    }
+    for (const line of blockLines)
+      writeSync(2, `${line}
 `);
     process.exit(2);
   }
 } catch {}
-process.exit(0);
+exitPass(agyMode);
 export {
   storeRuntimeProbe
 };

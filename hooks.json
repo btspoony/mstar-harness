@@ -1,0 +1,39 @@
+{
+  "mstar-session-context": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./hooks/session-context.mjs --host agy",
+        "timeout": 10
+      }
+    ]
+  },
+  "mstar-git-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/git-guard.mjs --host agy",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "mstar-write-gate": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/mstar-write-gate.mjs --host agy",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

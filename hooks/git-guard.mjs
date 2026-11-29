@@ -37,15 +37,29 @@ function gitOut(args, cwd) {
   }).trim();
 }
 
-function deny(reason) {
+const isAgyHost = (() => {
+  const idx = process.argv.indexOf("--host");
+  return idx !== -1 && process.argv[idx + 1] === "agy";
+})();
+
+function exitPass(agy) {
+  if (agy) process.stdout.write("{}");
+  process.exit(0);
+}
+
+function deny(reason, agy) {
   process.stdout.write(
-    JSON.stringify({
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "deny",
-        permissionDecisionReason: reason,
-      },
-    }),
+    JSON.stringify(
+      agy
+        ? { decision: "deny", reason }
+        : {
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "deny",
+              permissionDecisionReason: reason,
+            },
+          },
+    ),
   );
   process.exit(0);
 }
@@ -192,19 +206,26 @@ function inspectPush(invocation) {
 const COMMIT_ESCAPE_IN_COMMAND = /MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1(\s|$)/;
 
 const input = await readStdinJson();
+const agyMode = isAgyHost || (typeof input?.hookEventName === "string" && input?.toolCall !== undefined);
 try {
-  if (process.env.MSTAR_BRANCH_GUARD === "off") process.exit(0);
-  if (input?.tool_name && input.tool_name !== "Bash") process.exit(0);
+  if (process.env.MSTAR_BRANCH_GUARD === "off") exitPass(agyMode);
+  if (agyMode) {
+    if (input?.toolCall?.name && input.toolCall.name !== "run_command") exitPass(true);
+  } else if (input?.tool_name && input.tool_name !== "Bash") {
+    exitPass(false);
+  }
 
-  const command = String(input?.tool_input?.command ?? "");
-  if (!command) process.exit(0);
+  const command = agyMode
+    ? String(input?.toolCall?.args?.CommandLine ?? "")
+    : String(input?.tool_input?.command ?? "");
+  if (!command) exitPass(agyMode);
 
   const cwd = typeof input?.cwd === "string" && input.cwd ? input.cwd : process.cwd();
 
   const invocations = analyzeGitInvocations(command);
   const isCommit = invocations.some((inv) => inv.sub === "commit");
   const pushInvocations = invocations.filter((inv) => inv.sub === "push");
-  if (!isCommit && pushInvocations.length === 0) process.exit(0);
+  if (!isCommit && pushInvocations.length === 0) exitPass(agyMode);
 
   const gated = invocations.find((inv) => inv.sub === "commit" || inv.sub === "push");
   const workCwd = gated.dirHint
@@ -217,7 +238,7 @@ try {
   try {
     root = gitOut(["rev-parse", "--show-toplevel"], workCwd);
   } catch {
-    process.exit(0); // not a git repo
+    exitPass(agyMode); // not a git repo
   }
 
   if (isCommit && process.env.MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT !== "1" && !COMMIT_ESCAPE_IN_COMMAND.test(command)) {
@@ -225,7 +246,7 @@ try {
     try {
       branch = gitOut(["rev-parse", "--abbrev-ref", "HEAD"], root);
     } catch {
-      process.exit(0);
+      exitPass(agyMode);
     }
     if (branch && branch !== "HEAD") {
       // symbolic-ref prints the fully qualified ref (refs/remotes/origin/main)
@@ -244,6 +265,7 @@ try {
             `Work on a feature/working branch (e.g. \`git checkout -b feature/<slug>\`), or — only with an explicit ` +
             `\`Branch policy: direct on ${branch}\` decision — re-run with MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1 ` +
             `(set it in the session environment, or prefix the command: \`MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1 <command>\`).`,
+          agyMode,
         );
       }
     }
@@ -255,6 +277,7 @@ try {
     deny(
       `Morning Star push gate (mstar-branch-worktree): cannot classify unknown git push option ${JSON.stringify(unknownPushOption.unknown)}. ` +
         "Re-run with recognized git push options; unknown option forms fail closed.",
+      agyMode,
     );
   }
   if (pushResults.some((result) => result.force)) {
@@ -262,9 +285,10 @@ try {
       "Morning Star push gate (mstar-branch-worktree): bare `git push --force` is blocked — history rewrites on pushed branches " +
         "must publish with `--force-with-lease=<branch>:<observed-oid>` after fetching the remote OID first " +
         "(disable the whole guard with MSTAR_BRANCH_GUARD=off only as a deliberate exception).",
+      agyMode,
     );
   }
 } catch {
   // internal error — pass silently; the hook must never wedge a session
 }
-process.exit(0);
+exitPass(agyMode);

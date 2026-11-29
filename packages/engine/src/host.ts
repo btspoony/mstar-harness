@@ -5,8 +5,8 @@
  *
  * invariant: detection order and skill-root resolution mirror the source
  * skills' deterministic rules, never redefine them (roadmap §8.5 C2):
- * - `mstar-host` SKILL.md § Detect active host — the ordered table
- *   devin → cursor → opencode → omp → dsh → kimi → zcode → codex ("Order matters").
+ * - `skills/mstar-host/SKILL.md` § Detect active host — the ordered table
+ *   devin → agy → cursor → opencode → omp → dsh → kimi → zcode → codex ("Order matters").
  * - `mstar-host` SKILL.md § Resolve loaded skill root — per-host skill-root
  *   resolution.
  * - roadmap §8.4 — the
@@ -27,7 +27,7 @@ import type { IntegrationMergeLease } from "./workflow.js";
  * plugin API in v1 — it appears in the union (and in `HostAdapter.host`) but
  * is never detected and gets no adapter. `dsh` is detected and resolved
  * (roadmap §4 D5, this iteration); its adapter ships in the dsh plugin. */
-export type HostId = "opencode" | "omp" | "pi" | "dsh" | "cursor" | "codex" | "kimi" | "zcode" | "devin";
+export type HostId = "opencode" | "omp" | "pi" | "dsh" | "cursor" | "codex" | "kimi" | "zcode" | "devin" | "agy";
 
 /** Result of `detectHost`: a detectable host or `ambiguous`
  * (prompt judgment then applies per mstar-host). */
@@ -42,6 +42,11 @@ export type ToolSignal =
   | "read_subagent"
   | "message_user"
   | "devin_*"
+  | "invoke_subagent"
+  | "define_subagent"
+  | "manage_subagents"
+  | "ask_question"
+  | "update_steps"
   | "subagent_type"
   | "question"
   | "task_subagent"
@@ -72,6 +77,7 @@ export type ToolSignal =
  * | Signal | Host |
  * |--------|------|
  * | `run_subagent`, `read_subagent`, `message_user`, `devin_*` | devin |
+ * | `invoke_subagent`, `define_subagent`, `manage_subagents`, `ask_question`, `update_steps` | agy |
  * | `subagent_type` (Task param; plan mode + CreatePlan/SwitchMode) | cursor |
  * | `question`, or `task_subagent` (task tool, singular subagent, no batch) | opencode |
  * | `task_agent_batch` (task tool, agent/tasks[] batch), `ask`, `hub` | omp |
@@ -95,6 +101,7 @@ export type ToolSignal =
 export function detectHost(signals: readonly ToolSignal[]): DetectResult {
   const s = new Set(signals);
   if (s.has("run_subagent") || s.has("read_subagent") || s.has("message_user") || s.has("devin_*")) return "devin";
+  if (s.has("invoke_subagent") || s.has("define_subagent") || s.has("manage_subagents") || s.has("ask_question") || s.has("update_steps")) return "agy";
   if (s.has("subagent_type")) return "cursor";
   if (s.has("question") || s.has("task_subagent")) return "opencode";
   if (s.has("task_agent_batch") || s.has("ask") || s.has("hub")) return "omp";
@@ -119,6 +126,7 @@ export type SkillRootPaths = { skill: string; rel?: string };
  * |------|------------|
  * | omp | `skill://<name>[/<rel>]` (filesystem fallback: plugin package root `skills/<name>/` after install/link) |
  * | cursor | `~/.cursor/plugins/local/morning-star-harness/skills/<name>[/<rel>]` (global plugin fallback; prefer skill name via plugin skills) |
+ * | agy | `~/.gemini/config/plugins/morning-star-harness/skills/<name>[/<rel>]` (global plugin install; project command skills under `.agents/skills/<name>/`) |
  * | codex | `skills/<name>[/<rel>]` (plugin-mounted; project command skills under `.agents/skills/<name>/`) |
  * | opencode | `harness-skills/<name>[/<rel>]` (package-internal via `@mstar-harness/opencode` — never `process.cwd()/skills/`) |
  * | devin / kimi / zcode | `./skills/<name>[/<rel>]` (plugin mount from the installed plugin root) |
@@ -133,6 +141,8 @@ export function resolveSkillRoot(host: HostId, paths: SkillRootPaths): string {
       return `skill://${skill}${suffix}`;
     case "cursor":
       return `~/.cursor/plugins/local/morning-star-harness/skills/${skill}${suffix}`;
+    case "agy":
+      return `~/.gemini/config/plugins/morning-star-harness/skills/${skill}${suffix}`;
     case "codex":
       return `skills/${skill}${suffix}`;
     case "opencode":

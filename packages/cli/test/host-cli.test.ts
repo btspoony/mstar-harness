@@ -17,6 +17,7 @@ describe("mstar host detect — tool-shape host matrix", () => {
     { signals: "Agent,AgentSwarm", host: "kimi" },
     { signals: "Agent,EnterPlanMode,TodoWrite", host: "zcode" },
     { signals: "plan_slash,goal", host: "codex" },
+    { signals: "invoke_subagent,ask_question,update_steps", host: "agy" },
   ];
   for (const { signals, host } of cases) {
     test(`${signals} → ${host}, exit 0`, () => {
@@ -94,6 +95,14 @@ describe("mstar host skill-root — loaded skill-root resolution (audit-004)", (
     const result = runCli(["host", "skill-root", "--host", "dsh", "--skill", "mstar-roles"]);
     expect(result.exitCode).toBe(0);
     expect(cliEnvelope(result, "ok", "host.skill-root.ok").data?.root).toBe("$DSH_BUNDLED_SKILL_DIR/mstar-roles");
+  });
+
+  test("agy resolves to the Antigravity plugin skill path (exit 0)", () => {
+    const result = runCli(["host", "skill-root", "--host", "agy", "--skill", "mstar-roles", "--rel", "SKILL.md"]);
+    expect(result.exitCode).toBe(0);
+    expect(cliEnvelope(result, "ok", "host.skill-root.ok").data?.root).toBe(
+      "~/.gemini/config/plugins/morning-star-harness/skills/mstar-roles/SKILL.md",
+    );
   });
 
   test("empty --skill value is a usage error (exit 2)", () => {

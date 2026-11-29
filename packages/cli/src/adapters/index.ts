@@ -1,4 +1,5 @@
 import type { AgentAdapter, Target } from "../types";
+import { agyAdapter } from "./agy";
 import { codexAdapter } from "./codex";
 import { cursorAdapter } from "./cursor";
 import { dshAdapter } from "./dsh";
@@ -15,6 +16,7 @@ const adapters: Record<Target, AgentAdapter> = {
   omp: ompAdapter,
   dsh: dshAdapter,
   kimi: kimiAdapter,
+  agy: agyAdapter,
 };
 
 export function getAdapter(target: Target) {

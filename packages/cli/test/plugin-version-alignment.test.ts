@@ -502,7 +502,7 @@ describe("findInstalledPlugin + ompEntryVersion", () => {
 // note builder — four states, per-host hints
 // ---------------------------------------------------------------------------
 
-const ALL_TARGETS: readonly Target[] = ["opencode", "cursor", "codex", "zcode", "omp", "dsh", "kimi"];
+const ALL_TARGETS: readonly Target[] = ["opencode", "cursor", "codex", "zcode", "omp", "dsh", "kimi", "agy"];
 
 describe("formatPluginVersionDoctorNote", () => {
   test("aligned — same line for every target", () => {
@@ -546,6 +546,9 @@ describe("formatPluginVersionDoctorNote", () => {
     expect(formatPluginVersionDoctorNote("kimi", NEW, BASE)).toBe(
       `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin via the Kimi TUI: /plugins install.`,
     );
+    expect(formatPluginVersionDoctorNote("agy", NEW, BASE)).toBe(
+      `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin: re-run mstar-harness init --target agy (or \`agy plugin install https://github.com/btspoony/mstar-harness\`).`,
+    );
   });
 
   test("not installed: per-host install hints without a drift direction", () => {
@@ -569,6 +572,9 @@ describe("formatPluginVersionDoctorNote", () => {
     );
     expect(formatPluginVersionDoctorNote("kimi", BASE, null)).toBe(
       "No installed Morning Star plugin found under $KIMI_CODE_HOME/plugins/managed (install via the Kimi TUI: /plugins install).",
+    );
+    expect(formatPluginVersionDoctorNote("agy", BASE, null)).toBe(
+      "No installed Morning Star plugin found under ~/.gemini/config/plugins/ (run mstar-harness init --target agy, or `agy plugin install https://github.com/btspoony/mstar-harness`).",
     );
   });
 

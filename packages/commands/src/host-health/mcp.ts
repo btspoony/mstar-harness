@@ -92,6 +92,7 @@ const HOST_MCP_CONFIGS: Record<Exclude<HostTarget, "dsh">, { configFile: string;
   codex: { configFile: ".codex/config.toml", format: "toml" },
   kimi: { configFile: ".kimi-code/mcp.json", format: "mcpServers" },
   zcode: { configFile: ".zcode/config.json", format: "mcpServers" },
+  agy: { configFile: path.join(".gemini", "config", "mcp_config.json"), format: "mcpServers" },
 };
 
 /** True when a server entry launches `npx @mstar-harness/cli mcp`: the
