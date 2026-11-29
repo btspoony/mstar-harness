@@ -389,7 +389,7 @@ function sectionEnforcement(harnessDir: string | null): EnforcementFlag {
  * behaviour change.
  *
  * Both facts are otherwise reachable only through `mstar-host` →
- * `references/dsh.md`, which a coordinator that is mid-task on something else
+ * `skills/mstar-host/references/dsh.md`, which a coordinator that is mid-task on something else
  * does not open; a session that never reads it dispatches writable work
  * without a board row and hand-writes header-less `workflow agent()` prompts,
  * and neither the dispatch gate (no pre-start seam on `workflow`) nor the
@@ -403,7 +403,7 @@ const TEAM_DELEGATION_CONTRACT = [
 
 /**
  * Whether the optional Agent Teams service is mounted — the same structural
- * read the ledger uses (`references/dsh-agent-teams.md`). Read per assembly,
+ * read the ledger uses (`skills/mstar-host/references/dsh-agent-teams.md`). Read per assembly,
  * not at apply: the service may land after this plugin's apply on some
  * compositions. Never throws.
  */

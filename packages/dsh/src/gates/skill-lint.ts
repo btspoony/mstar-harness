@@ -85,7 +85,7 @@ export class SkillLintVetoError extends Error {
 
 /**
  * Ephemeral-citation violation codes (knowledge
- * conventions/skill-content-porting-discipline.md §3 — "No ephemeral
+ * docs/knowledge/conventions/skill-content-porting-discipline.md §3 — "No ephemeral
  * citations in durable skill text": concrete per-task artifacts and SDD
  * deeplinks survive nothing). Severity `medium` — the gate's warn/hard mode
  * mapping is inherited from the caller (see {@link lintSkillWrite}). */
