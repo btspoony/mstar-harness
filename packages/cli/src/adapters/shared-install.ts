@@ -194,6 +194,14 @@ export function ensureSymlink(target: string, linkPath: string, dryRun: boolean)
     }
     const expected = fs.realpathSync(target);
     if (actual !== expected) {
+      const harnessRoot = fs.realpathSync(HARNESS_REPO_PATH);
+      const installerManaged = actual === null || actual === harnessRoot || actual.startsWith(harnessRoot + path.sep);
+      if (!installerManaged) {
+        throw new Error(
+          `Symlink ${linkPath} points to ${actual}, which this installer does not manage. ` +
+            `Remove it (\`rm ${linkPath}\`) and re-run init to link the harness command, or keep your link and skip project command skills.`,
+        );
+      }
       if (dryRun) return `Would replace symlink ${linkPath} -> ${target}`;
       fs.unlinkSync(linkPath);
       fs.symlinkSync(target, linkPath);

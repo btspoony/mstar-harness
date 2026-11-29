@@ -372,6 +372,7 @@ export function diagnoseMcpTarget(
 
   const { configFile: relativeConfig, format } = HOST_MCP_CONFIGS[target];
   const configPath = options.configFilePath ?? path.join(configRoot, relativeConfig);
+  const configDisplay = options.configFilePath ?? relativeConfig;
 
   if (!fs.existsSync(configPath)) {
     return {
@@ -380,7 +381,7 @@ export function diagnoseMcpTarget(
       location: configPath,
       runtimeFloor,
       errors: [
-        `MCP configuration not found for ${target}; expected ${relativeConfig}.`,
+        `MCP configuration not found for ${target}; expected ${configDisplay}.`,
         ...(runtimeError === null ? [] : [runtimeError]),
       ],
       notes: [],
@@ -398,11 +399,11 @@ export function diagnoseMcpTarget(
     } catch (error) {
       parseFailed = true;
       parsed = null;
-      errors.push(`MCP config ${relativeConfig} is not valid JSON: ${error instanceof Error ? error.message : String(error)}.`);
+      errors.push(`MCP config ${configDisplay} is not valid JSON: ${error instanceof Error ? error.message : String(error)}.`);
     }
     // `JSON.parse("null")` succeeds but is not a config object — a bare null,
     // array or scalar must read as mismatch, never fall through to aligned.
-    if (!parseFailed && parsed === null) errors.push(`MCP config ${relativeConfig} is not a JSON object.`);
+    if (!parseFailed && parsed === null) errors.push(`MCP config ${configDisplay} is not a JSON object.`);
     if (parsed !== null) {
       const mcpConfig = format === "mcp" ? record(parsed.mcp) : null;
       const nestedServers = mcpConfig === null ? null : record(mcpConfig.servers);
@@ -424,7 +425,7 @@ export function diagnoseMcpTarget(
             if (mixedMcpShapes) {
         const flatRows = Object.keys(mcpConfig!).filter((key) => key !== "timeout" && key !== "servers");
         const flatList = flatRows.map((row) => `mcp.${row}`).join(", ");
-        errors.push(`MCP config ${relativeConfig} mixes legacy flat MCP rows (${flatList}) with the V2 ` + "`mcp.servers`" + ' shape; OpenCode V2 rejects the mixed config. Move the rows into one dialect (or separate the generations across scopes).');
+        errors.push(`MCP config ${configDisplay} mixes legacy flat MCP rows (${flatList}) with the V2 ` + "`mcp.servers`" + ' shape; OpenCode V2 rejects the mixed config. Move the rows into one dialect (or separate the generations across scopes).');
       }
       // A resolved V2 generation must see the nested V2 shape: OpenCode V2
       // decodes the server only from `mcp.servers`, so a legacy flat
@@ -448,22 +449,22 @@ export function diagnoseMcpTarget(
         && hasNestedV2Shape
         && !flatV1Rows(mcpConfig!);
       if (nestedOnlyBlocked) {
-        errors.push(`MCP config ${relativeConfig} carries only the nested \`mcp.servers\` shape; the OpenCode V1 host reads the server only from flat \`mcp.<server>\` rows. Supported recovery (CLI): run the V1 checks against the other scope's config file, or author the flat row in this file by hand (\`init --opencode-generation v1\` refuses to touch V2-nested configs).`);
+        errors.push(`MCP config ${configDisplay} carries only the nested \`mcp.servers\` shape; the OpenCode V1 host reads the server only from flat \`mcp.<server>\` rows. Supported recovery (CLI): run the V1 checks against the other scope's config file, or author the flat row in this file by hand (\`init --opencode-generation v1\` refuses to touch V2-nested configs).`);
       }
       if (legacyFlatBlocked) {
-        errors.push(`MCP config ${relativeConfig} uses the legacy flat \`mcp.<server>\` shape; OpenCode V2 reads the server only from \`mcp.servers\`. Supported recovery (CLI), executable as printed: run "${otherScopeDoctorCommand}" to validate the other scope's config file, or "${otherScopeInitCommand}" to init there (init refuses to write mixed configs in this file by design).`);
+        errors.push(`MCP config ${configDisplay} uses the legacy flat \`mcp.<server>\` shape; OpenCode V2 reads the server only from \`mcp.servers\`. Supported recovery (CLI), executable as printed: run "${otherScopeDoctorCommand}" to validate the other scope's config file, or "${otherScopeInitCommand}" to init there (init refuses to write mixed configs in this file by design).`);
       } else {
         const serverRecord = record(servers);
         if (serverRecord === null) {
-          errors.push(`MCP config ${relativeConfig} has no valid server entries.`);
+          errors.push(`MCP config ${configDisplay} has no valid server entries.`);
         } else {
           const hasMstar = Object.values(serverRecord).some((entry) => isNpxMstarLaunch(entry));
-          if (!hasMstar) errors.push(`MCP config ${relativeConfig} has no mstar server entry launching \`npx @mstar-harness/cli mcp\`.`);
+          if (!hasMstar) errors.push(`MCP config ${configDisplay} has no mstar server entry launching \`npx @mstar-harness/cli mcp\`.`);
         }
       }
     }
   } else if (format === "toml") {
-    if (!codexMstarServerPresent(content)) errors.push(`Codex config ${relativeConfig} has no \`[mcp_servers.mstar]\` entry launching \`npx @mstar-harness/cli mcp\`.`);
+    if (!codexMstarServerPresent(content)) errors.push(`Codex config ${configDisplay} has no \`[mcp_servers.mstar]\` entry launching \`npx @mstar-harness/cli mcp\`.`);
   }
 
   if (runtimeError !== null) errors.push(runtimeError);

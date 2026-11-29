@@ -5,17 +5,34 @@ import { join } from "node:path";
 import { ensureSymlink } from "../src/adapters/shared-install";
 
 describe("ensureSymlink", () => {
-  test("replaces a symlink that points at the wrong target", () => {
+  test("keeps a custom skill link instead of replacing it", () => {
     const root = mkdtempSync(join(tmpdir(), "mstar-symlink-"));
     try {
       const target = join(root, "commands", "iteration-start.md");
-      const wrong = join(root, "stale.md");
+      const custom = join(root, "onboarding.md");
       const link = join(root, ".agents", "skills", "iteration-start", "SKILL.md");
       mkdirSync(join(root, "commands"));
       mkdirSync(join(root, ".agents", "skills", "iteration-start"), { recursive: true });
       writeFileSync(target, "target");
-      writeFileSync(wrong, "wrong");
-      symlinkSync(wrong, link);
+      writeFileSync(custom, "custom");
+      symlinkSync(custom, link);
+
+      expect(() => ensureSymlink(target, link, false)).toThrow("which this installer does not manage");
+      expect(readlinkSync(link)).toBe(custom);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("replaces a dangling skill link", () => {
+    const root = mkdtempSync(join(tmpdir(), "mstar-symlink-"));
+    try {
+      const target = join(root, "commands", "iteration-start.md");
+      const link = join(root, ".agents", "skills", "iteration-start", "SKILL.md");
+      mkdirSync(join(root, "commands"));
+      mkdirSync(join(root, ".agents", "skills", "iteration-start"), { recursive: true });
+      writeFileSync(target, "target");
+      symlinkSync(join(root, "removed.md"), link);
 
       expect(ensureSymlink(target, link, false)).toStartWith("Replaced symlink");
       expect(readlinkSync(link)).toBe(target);
