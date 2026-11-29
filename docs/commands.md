@@ -34,14 +34,17 @@ Each object requires `workflow` and `deliveryKind`; `development` also requires 
 
 The six `store` verbs administer project harnesses, including the main worktree's canonical control root. `--harness <path>` selects that project explicitly; omitting it uses normal discovery from the working directory. CLI and MCP use the same domain operations. Native SQLite transactions/CAS, authorization, verified-backup checks and migration/activation guards remain; application file/directory mutexes do not.
 
-For an existing store, retain a verified recovery image before upgrading:
+For an existing store, retain a verified recovery point before upgrading. What that point is depends on whether the store still owns its collaboration rows:
 
 ```text
+# a combined store (no collaboration authority yet): one verified image under a manifest
+mstar store backup --harness {HARNESS_DIR} --pre-cutover --out <abs-manifest>
+# a store whose collaboration authority is ACTIVE: the verified pair
 mstar store backup --harness {HARNESS_DIR} --out <abs-manifest>
 mstar store upgrade --harness {HARNESS_DIR} --operator <name>
 ```
 
-`--out` names the manifest to publish, not a `.db` file: each copied domain is verified and published beside it as a safe sibling image, and the manifest is published last. A combined store — one that still owns its collaboration rows — has no pair to take, so its recovery point is `mstar store backup --pre-cutover --out <abs-manifest>`, which publishes one verified image of its own `store.db` as `<manifest>.execution.db` under a manifest whose `kind` is `pre-cutover`.
+`--out` names the manifest to publish, not a `.db` file: each copied domain is verified and published beside it as a safe sibling image, and the manifest is published last. The pre-cutover verb publishes one verified image of the store's own `store.db` as `<manifest>.execution.db` under a manifest whose `kind` is `pre-cutover`, and refuses once a collaboration authority is `ACTIVE` — that store's point is the pair instead.
 
 If a retired held claim requires the operator's full stop attestation, construct the document using `mstar schema --command store.upgrade` and retry the same upgrade with `--attestation <absolute-json>`. Do not hand-edit the store or replace the project target with a fixture to evade a refusal.
 

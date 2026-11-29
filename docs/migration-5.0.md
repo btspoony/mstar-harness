@@ -36,7 +36,7 @@ mstar roadmap export --harness <abs> --project <project-id>
 
 Its facts have other owners — open work in the issue store, goals as milestone records, the iteration position in the compass, planning order in the local, gitignored `{HARNESS_DIR}/planboard.md`, whose drift `mstar planboard check` reports. The board is never mirrored or sent to a provider, and dies with the control checkout.
 
-**There is no automatic rollback and no dual-write window.** After publication the source's collaboration rows survive only in the verified pre-fence image the fence recorded. Reverting to the old layout is a manual operator decision made from that image, not a verb.
+**There is no automatic rollback and no dual-write window.** After publication the source's collaboration rows survive only in the fence's recorded pre-fence image and in any verified pre-cutover point the operator took. Reverting to the old layout is a manual operator decision made from one of those, not a verb.
 
 ## Before you start
 
@@ -167,7 +167,7 @@ Field rules that the validator enforces, so a refused document is diagnosable wi
 
 The second is **target publication**, its own step. A crash between them leaves a durable intermediate state: the source is fenced and no target is active. The receipt moves `verified` → `source-fenced` → `active`.
 
-A crash before the fence leaves a restageable attempt. A crash after a committed fence is finished by re-running the same `activate`, which reuses the persisted fence and commits only the missing publication. There is no rollback to infer from the receipt: once the fence commits, the source no longer owns the collaboration rows, and the verified pre-fence image is their only copy.
+A crash before the fence leaves a restageable attempt. A crash after a committed fence is finished by re-running the same `activate`, which reuses the persisted fence and commits only the missing publication. There is no rollback to infer from the receipt: once the fence commits, the source no longer owns the collaboration rows, and they survive only in the verified pre-fence image and in any verified pre-cutover point the operator took.
 
 `collaboration.cutover-unconfirmed` means the fence outcome itself could not be proven — inspect the persisted fence record, the retained image, and the source's schema and tables; never retry blindly and never treat the source as unchanged.
 
@@ -179,7 +179,7 @@ After a successful activation the checkout is bound: `{HARNESS_DIR}/collaboratio
 
 - execution state is `{HARNESS_DIR}/store.db`;
 - collaboration state is the user-level `collaboration.db` printed by `mstar path resolve`;
-- the source's collaboration rows exist only in the pre-fence image under the harness `archived/` tree, and no runtime path reads them.
+- the source's collaboration rows live only in the pre-fence image under the harness `archived/` tree and in any verified pre-cutover point the operator took, and no runtime path reads them.
 
 A fresh clone or a replacement checkout may read the resolved authority before it is bound, but every write refuses until it is. Bind it deliberately:
 
@@ -387,14 +387,14 @@ A lane recorded at a version **older** than this build admits refuses `collabora
 
 ## Backup and restore
 
-**Before the cutover there is no pair to take.** `mstar store backup` proves it is copying one stable generation of both domains, and it refuses (`collaboration.backup-incomplete`) unless the collaboration authority is `ACTIVE` — a combined store is not. Its pre-cutover form takes the one image that store actually has, and `activate` retains a second one:
+**Before the cutover there is no pair to take.** `mstar store backup` proves it is copying one stable generation of both domains, so it needs both to exist: a combined store has no collaboration lane, and the unflagged verb refuses `collaboration.not-initialized` there, while a lane that exists but is not `active` refuses `collaboration.backup-incomplete`. Its pre-cutover form takes the one image that store actually has, and `activate` retains a second one:
 
 ```bash
 mstar store backup --harness <abs> --pre-cutover --out <abs-manifest>
 ```
 
 - the pre-cutover point the verb just published: one verified image of the combined `{HARNESS_DIR}/store.db`, proved against its own bytes and row counts and against a generation that held still across the copy, named beside the manifest as `<manifest>.execution.db` under a manifest whose `kind` is `pre-cutover`, taken with every handle stopped as described in [Before you start](#before-you-start). No `store collaboration restore` accepts that manifest — it is the operator's own copy of the combined store;
-- the image `activate` retains for you: before it fences, it takes or verifies a pre-fence image of the combined source under `{HARNESS_DIR}/archived/store-migration/backups/collaboration-cutover-<manifestId>.db`, verifies it against the frozen manifest's generation and rows, and records it on the fence. After the fence, the moved collaboration rows survive only in that image.
+- the image `activate` retains for you: before it fences, it takes or verifies a pre-fence image of the combined source under `{HARNESS_DIR}/archived/store-migration/backups/collaboration-cutover-<manifestId>.db`, verifies it against the frozen manifest's generation and rows, and records it on the fence. After the fence, the moved collaboration rows survive in that image and in the pre-cutover point above, which are independent copies — the fence's image is not the operator's only recovery path.
 
 **After activation, a repository backup is a verified pair**, never one image sold as a backup:
 
