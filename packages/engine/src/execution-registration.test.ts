@@ -50,6 +50,7 @@ import {
   abandonRemoteIntent,
   bindRemoteAuthority,
   ingestRemoteObservation,
+  dispatchRemoteIntent,
   prepareRemoteResolution,
   readRemoteIntent,
   remoteEventHead,
@@ -2462,6 +2463,13 @@ describe("remotely bound shipped registration", () => {
     }).catch((error: unknown) => error);
     expect(reissued).toMatchObject({ code: "collaboration.operation-partial" });
     expect(await bindingOf(fixture.context, WORKFLOW_ID)).toBeUndefined();
+    // see packages/engine/src/collaboration-store.test.ts - The prepared intent is refused at its own
+    // dispatch on this generation, which a pre-dispatch success state alone would not show.
+    const preparedIntent = frozenProviderIntent(reissued);
+    await expect(dispatchRemoteIntent(fixture.context, preparedIntent)).rejects.toMatchObject({
+      code: "remote.dispatch-refused",
+      details: { ahead: providerIntent, aheadState: "conflict" },
+    });
   }, 30_000);
 
   test("a confirmed repair that preserves every id but drops a required link writes no execution binding", async () => {

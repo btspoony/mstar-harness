@@ -752,8 +752,11 @@ function remoteRegistrationFacts(
           `--expect <observed-revision> --operation-id <uuid> --actor <role>\` plus the reviewed ` +
           `--title/--description/--document-kind/--lifecycle; dispatch and confirm that write with ` +
           `\`mstar store collaboration remote outbox-dispatch\` and \`outbox-receipt\`; re-observe the confirmed journal ` +
-          `again; then reissue this SAME registration for the SAME workflow under a NEW operation id: the settled row ` +
-          `is adopted identically and is never rewritten.`,
+          `again. That correction writes a new provider head, so an intent prepared before it is no longer ` +
+          `dispatched on this binding: advance the lane with the reviewed ` +
+          `\`mstar store collaboration remote bind --harness <abs> --input <file|->\`, re-prepare this registration ` +
+          `under the new generation, then dispatch it. Finally reissue this SAME registration for the SAME workflow ` +
+          `under a NEW operation id: the settled row is adopted identically and is never rewritten.`,
       );
     }
   }
