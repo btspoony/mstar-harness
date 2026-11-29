@@ -37,9 +37,11 @@ The six `store` verbs administer project harnesses, including the main worktree'
 For an existing store, retain a verified recovery image before upgrading:
 
 ```text
-mstar store backup --harness {HARNESS_DIR} --out <absolute-backup.db>
+mstar store backup --harness {HARNESS_DIR} --out <abs-manifest>
 mstar store upgrade --harness {HARNESS_DIR} --operator <name>
 ```
+
+`--out` names the manifest to publish, not a `.db` file: each copied domain is verified and published beside it as a safe sibling image, and the manifest is published last. A combined store — one that still owns its collaboration rows — has no pair to take, so its recovery point is `mstar store backup --pre-cutover --out <abs-manifest>`, which publishes one verified image of its own `store.db` as `<manifest>.execution.db` under a manifest whose `kind` is `pre-cutover`.
 
 If a retired held claim requires the operator's full stop attestation, construct the document using `mstar schema --command store.upgrade` and retry the same upgrade with `--attestation <absolute-json>`. Do not hand-edit the store or replace the project target with a fixture to evade a refusal.
 

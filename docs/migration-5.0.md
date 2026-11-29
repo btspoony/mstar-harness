@@ -14,7 +14,7 @@ Every step below is a command an operator runs; none needs source knowledge, and
 | 4.9.x access ends | The released 4.9.x build refuses the fenced store with `store.schema-unsupported`. | [What breaks in 5.0](#what-breaks-in-50) |
 | Milestone effort | `effort_sessions` replaces `target`; an existing date becomes unestimated and never comes back. | [What breaks in 5.0](#what-breaks-in-50) |
 | Roadmap removed | `mstar roadmap export` must run on 4.9.x, once per project; 5.0 drops the domain. | [What breaks in 5.0](#what-breaks-in-50) |
-| No rollback | Publication leaves no dual-write window; the retained pre-fence image is the only copy. | [Backup and restore](#backup-and-restore) |
+| No rollback | Publication leaves no dual-write window; recover from your own verified pre-cutover point or the fence's retained pre-fence image. | [Backup and restore](#backup-and-restore) |
 
 ## What breaks in 5.0
 
@@ -45,8 +45,8 @@ Every verb below that takes a target names it explicitly: pass an absolute `--ha
 - Node.js >= 24.18.0 must be the runtime (the CLI needs native `node:sqlite`).
 - Read access to the canonical Git origin is required: identity, mode, and — in `remote` mode — the protected selector ref `refs/heads/mstar-collaboration-authority` are resolved from the live remote.
 - Stop every writer before the reviewed cutover: other CLI invocations, host sessions, hooks, dashboards, and any editor plugin that opens the store. The fence asserts that you did.
-- Keep your own recovery point of the combined store. `mstar store backup` cannot do it yet: it publishes the verified pair only for an `ACTIVE` collaboration authority, and a combined store has none.
-- Take that point with every handle stopped, copying `{HARNESS_DIR}/store.db` with its `-wal` and `-shm` sidecars through a SQLite-safe copy (for example `sqlite3 {HARNESS_DIR}/store.db ".backup '<abs-copy>.db'"`, or `VACUUM INTO`). Keep it until the cutover is published; `activate` additionally retains its own verified pre-fence image ([Backup and restore](#backup-and-restore)).
+- Keep your own recovery point of the combined store. The verified pair belongs to a store whose collaboration authority is `ACTIVE`; a combined store has none, so its point is the pre-cutover one.
+- Take that point with every handle stopped: `mstar store backup --pre-cutover --out <abs-manifest>` snapshots `{HARNESS_DIR}/store.db`, re-opens the copy against its own bytes and row counts, proves the generation held still across the copy, and publishes the image beside the manifest as `<manifest>.execution.db`. A generation that moves during the copy refuses instead of publishing a point that describes another one. Keep it until the cutover is published; `activate` additionally retains its own verified pre-fence image ([Backup and restore](#backup-and-restore)).
 
 Confirm the resolved scope before doing anything irreversible:
 
@@ -387,9 +387,13 @@ A lane recorded at a version **older** than this build admits refuses `collabora
 
 ## Backup and restore
 
-**Before the cutover there is no pair to take.** `mstar store backup` proves it is copying one stable generation of both domains, and it refuses (`collaboration.backup-incomplete`) unless the collaboration authority is `ACTIVE` — a combined store is not. Two supported things are available instead:
+**Before the cutover there is no pair to take.** `mstar store backup` proves it is copying one stable generation of both domains, and it refuses (`collaboration.backup-incomplete`) unless the collaboration authority is `ACTIVE` — a combined store is not. Its pre-cutover form takes the one image that store actually has, and `activate` retains a second one:
 
-- your own SQLite-safe copy of the combined `{HARNESS_DIR}/store.db` (with its `-wal`/`-shm` sidecars), taken with every handle stopped, as described in [Before you start](#before-you-start);
+```bash
+mstar store backup --harness <abs> --pre-cutover --out <abs-manifest>
+```
+
+- the pre-cutover point the verb just published: one verified image of the combined `{HARNESS_DIR}/store.db`, proved against its own bytes and row counts and against a generation that held still across the copy, named beside the manifest as `<manifest>.execution.db` under a manifest whose `kind` is `pre-cutover`, taken with every handle stopped as described in [Before you start](#before-you-start). No `store collaboration restore` accepts that manifest — it is the operator's own copy of the combined store;
 - the image `activate` retains for you: before it fences, it takes or verifies a pre-fence image of the combined source under `{HARNESS_DIR}/archived/store-migration/backups/collaboration-cutover-<manifestId>.db`, verifies it against the frozen manifest's generation and rows, and records it on the fence. After the fence, the moved collaboration rows survive only in that image.
 
 **After activation, a repository backup is a verified pair**, never one image sold as a backup:
@@ -445,7 +449,7 @@ Exit 1 is a domain refusal with a code, a message naming the disagreed fact, and
 | `collaboration.acknowledgement-pending` (warning) | The effect committed but its acknowledgement never landed. | Replay the same operation id to repair the acknowledgement only. |
 | `collaboration.observation-incomplete` | The admitted snapshot does not cover the required scope, or a verified check carried no snapshot. | Complete the provider traversal and re-observe. |
 | `collaboration.observation-stale` | The access check or traversal start is outside the 60-second window, or dated in the future. | Recheck access with the host and re-observe from a fresh traversal. |
-| `collaboration.backup-incomplete` | The pair is not one verified snapshot window: a manifest exists at `--out`, images lack a pair claim, a generation moved during the copy, the authority is not active, or the supplied receipt is not the manifest. | Settle open work, confirm the collaboration authority is `ACTIVE`, then take a new pair with `store backup --out` naming a new path. A combined (pre-cutover) store has no pair to take — use the recovery point described in [Backup and restore](#backup-and-restore). |
+| `collaboration.backup-incomplete` | The pair is not one verified snapshot window: a manifest exists at `--out`, images lack a pair claim, a generation moved during the copy, the authority is not active, or the supplied receipt is not the manifest. The pre-cutover point shares the code: a combined store whose lane cannot be proven absent, a destination already holding a manifest or an image, or a generation that moved during the copy. | Settle open work, confirm the collaboration authority is `ACTIVE`, then take a new pair with `store backup --out` naming a new path. A combined (pre-cutover) store has no pair to take — take its point with `mstar store backup --pre-cutover --out <abs-manifest>` naming a new destination, as described in [Backup and restore](#backup-and-restore). |
 | `remote.selector-unavailable` | The origin could not be asked, or published no readable selector. | Restore Git access to the canonical origin and to the protected selector ref, then re-check `remote status` and continue with `bind`/`observe`. Read access alone does not create a ref the origin never published; that requires the authorized selector publication described above. |
 | `remote.unavailable` | No usable admitted observation for the required scope. | Establish the reviewed bind if missing, traverse the bound scope, and submit `remote observe`. |
 | `remote.scope-mismatch` | A verified scope disagrees with the binding, a check is missing or duplicated, or an adoption targets a marked issue or an already-bound reference. | Correct the scope, or use the exact observed unmarked identity and an unbound reference; never title-match. |
