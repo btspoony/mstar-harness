@@ -72,7 +72,7 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
   if (checkoutVersion !== null && checkoutVersion !== expectedVersion) {
     const detail = `the local harness checkout at ${HARNESS_REPO_PATH} is at ${checkoutVersion}, while this run targets ${expectedVersion}`;
     if (dryRun) {
-      notes.push(`Would refuse: ${detail}. Align it with \`git -C ${HARNESS_REPO_PATH} pull --ff-only\` and re-run.`);
+      notes.push(`Would check the checkout version after \`git -C ${HARNESS_REPO_PATH} pull --ff-only\` (currently ${checkoutVersion}; this run targets ${expectedVersion}) and refuse if they still differ.`);
     } else {
       throw new Error(
         `${detail}. ` +

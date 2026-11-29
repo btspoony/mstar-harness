@@ -186,10 +186,18 @@ export function ensureSymlink(target: string, linkPath: string, dryRun: boolean)
     if (!fs.existsSync(target)) {
       throw new Error(`Symlink target is missing: ${target}`);
     }
-    const actual = fs.realpathSync(linkPath);
+    let actual: string | null = null;
+    try {
+      actual = fs.realpathSync(linkPath);
+    } catch {
+      actual = null;
+    }
     const expected = fs.realpathSync(target);
     if (actual !== expected) {
-      throw new Error(`Symlink ${linkPath} points to ${actual}, expected ${expected}`);
+      if (dryRun) return `Would replace symlink ${linkPath} -> ${target}`;
+      fs.unlinkSync(linkPath);
+      fs.symlinkSync(target, linkPath);
+      return `Replaced symlink ${linkPath} -> ${target}`;
     }
     return `Symlink already exists: ${linkPath} -> ${target}`;
   }

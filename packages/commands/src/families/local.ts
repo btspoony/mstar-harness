@@ -560,13 +560,10 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
           if (input.target === "agy" && direct.status !== "aligned") {
             const pluginMcpPath = path.join(result.location, "mcp_config.json");
             if (fs.existsSync(pluginMcpPath)) {
-              const plugin = diagnoseMcpTarget("agy", os.homedir(), undefined, { configFilePath: pluginMcpPath });
-              if (plugin.status === "aligned") {
-                return {
-                  ...plugin,
-                  notes: [...plugin.notes, ...direct.errors.map((error) => `Host-level MCP config: ${error}`)],
-                };
-              }
+              return {
+                ...diagnoseMcpTarget("agy", os.homedir(), undefined, { configFilePath: pluginMcpPath }),
+                notes: [...direct.errors.map((error) => `Host-level MCP config: ${error}`)],
+              };
             }
           }
           return direct;
