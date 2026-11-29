@@ -8059,12 +8059,19 @@ describe("remote outbox re-review", () => {
     });
   }, 30_000);
 
-  test("a head that moved past the repair stays blocked, as a later provider write is an ancestor to the snapshot", async () => {
+  test("a head that moved past the repair stays blocked, because a later write is indistinguishable from an older head in the snapshot", async () => {
     const cache = await outboxCache("outbox-fork-moved-past");
     const conflictedId = "00000000-0000-4000-8000-000000000e31";
     const ordinaryId = "00000000-0000-4000-8000-000000000e33";
-    await settledFork(cache, conflictedId, "00000000-0000-4000-8000-000000000e32", ordinaryId, "bbbbbbbb-cccc-4ddd-8eee-ffffffffe004");
-    await observeHead(cache, ["9".repeat(64)]);
+    const settled = await settledFork(
+      cache,
+      conflictedId,
+      "00000000-0000-4000-8000-000000000e32",
+      ordinaryId,
+      "bbbbbbbb-cccc-4ddd-8eee-ffffffffe004",
+    );
+    const movedPast = remoteEventHead(journalEvent(cache.fixture, "00000000-0000-4000-8000-000000000e34", [settled.repaired]));
+    await observeHead(cache, [movedPast]);
     await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
       code: "remote.dispatch-refused",
       details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
