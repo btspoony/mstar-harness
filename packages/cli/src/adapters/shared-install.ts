@@ -206,7 +206,7 @@ export function ensureSymlink(target: string, linkPath: string, dryRun: boolean)
       if (!installerManaged) {
         throw new Error(
           `Symlink ${linkPath} points to ${actual}, which this installer does not manage. ` +
-            `Remove it (\`rm ${linkPath}\`) and re-run init to link the harness command, or keep your link and skip project command skills.`,
+            `Remove it (\`rm -- ${quotePath(linkPath)}\`) and re-run init to link the harness command, or keep your link and skip project command skills.`,
         );
       }
       if (dryRun) return `Would replace symlink ${linkPath} -> ${target}`;
