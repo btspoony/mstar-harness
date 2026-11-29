@@ -542,7 +542,8 @@ export function apply(ctx: Context, config: Config): void {
   // is async, so a burst of decision points inside its settle window must
   // not re-enter the pass (each re-entry would duplicate every warn).
   let advisoryPassInFlight = false
-  // Pass-generation guard (PR #97 finding 1 — advisory latch race after
+  // Pass-generation guard (PR #97 finding 1, see
+  // https://github.com/btspoony/mstar-harness/pull/97 — advisory latch race after
   // HMR): the async pass can outlive the `llm-fallbacks` inject teardown
   // (a fiber swap while the pass is in flight). The teardown bumps the
   // generation; a stale completion only arms the latch when its generation
@@ -683,7 +684,7 @@ export function apply(ctx: Context, config: Config): void {
   // promotes ONLY names the policy marked asked this apply (`markAsked` on
   // every ask verdict) — a run observed without a prior ask (P-b advisory
   // under ask mode, warn/off runs) never pre-authorizes the name. Bounded +
-  // contained (see workflow-ledger.ts).
+  // contained (see packages/dsh/src/gates/workflow-ledger.ts).
   setWorkflowLedgerLogger((level, message) => {
     const logger = ctx.logger(WORKFLOW_LEDGER_LOGGER)
     if (level === 'warn') logger.warn(message)
@@ -864,7 +865,7 @@ export function apply(ctx: Context, config: Config): void {
   // the upstream way to give a delegated child its role identity. The
   // underlying `SubagentRuntime` object is never mutated; the listener is
   // owned by this fiber (HMR-safe). Selection is capability-gated and
-  // fallbacks-independent — see `role-persona.ts`.
+  // fallbacks-independent — see `packages/dsh/src/gates/role-persona.ts`.
   registerRolePersonaChannel(ctx, config)
   // Seam probe (observation only, ONCE per apply — see `probeRolePersonaSeam`):
   // a cordis `internal/get` rename/removal would leave the channel registered
