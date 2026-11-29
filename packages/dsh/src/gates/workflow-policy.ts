@@ -43,10 +43,11 @@
  * identity axis (the ledger ROW display field is capped separately — the
  * cache key stays the full name, matching the gate).
  *
- * Answer-recording seam (`WorkflowAskCache.record` + W-1 `markAsked`): the
+ * Answer-recording seam (`WorkflowAskCache.record` + W-1 `markAsked`, see
+ * docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md): the
  * gate CANNOT observe the ask outcome directly — the tool registry's
  * `serviceAsk` consumes the approval result internally (`deepseek-harness
- * packages/core/tools/src/index.ts`, `prepareExecution`/`serviceAsk`) — so
+ * core/tools/src/index.ts`, `prepareExecution`/`serviceAsk`) — so
  * the ANSWER reaches the cache through the workflow-ledger consumer's
  * run-start observation : an ALLOWED ask executes the call, the
  * durable `tool-workflow/run-start` session event carries the run name, and

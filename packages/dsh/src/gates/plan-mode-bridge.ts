@@ -2,8 +2,8 @@
  * PlanMode bridge : the
  * Prepare-phase flag flip — a one-way mirror of the harness Prepare state
  * into the host plan-mode session state (`ctx.get('planMode')`, STRUCTURAL
- * view — no new peer dependency; upstream `packages/plan/plan-mode/src/
- * index.ts:403-445`).
+ * view — no new peer dependency; upstream `plan/plan-mode/src/index.ts:403-445`;
+ * see docs/knowledge/architecture-patterns/dsh-goal-planmode-bridges.md).
  *
  * The planMode service is agent-scoped and idempotent: `get(agent)` folds
  * the session `plan/mode` log into `{ active, pending? }`; `set(agent,
