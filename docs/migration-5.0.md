@@ -46,7 +46,7 @@ Every verb below that takes a target names it explicitly: pass an absolute `--ha
 - Read access to the canonical Git origin is required: identity, mode, and — in `remote` mode — the protected selector ref `refs/heads/mstar-collaboration-authority` are resolved from the live remote.
 - Stop every writer before the reviewed cutover: other CLI invocations, host sessions, hooks, dashboards, and any editor plugin that opens the store. The fence asserts that you did.
 - Keep your own recovery point of the combined store. The verified pair belongs to a store whose collaboration authority is `ACTIVE`; a combined store has none, so its point is the pre-cutover one.
-- Take that point with every handle stopped: `mstar store backup --pre-cutover --out <abs-manifest>` snapshots `{HARNESS_DIR}/store.db`, re-opens the copy against its own bytes and row counts, proves the generation held still across the copy, and publishes the image beside the manifest as `<manifest>.execution.db`. A generation that moves during the copy refuses instead of publishing a point that describes another one. Keep it until the cutover is published; `activate` additionally retains its own verified pre-fence image ([Backup and restore](#backup-and-restore)).
+- Take that point with every handle stopped: `mstar store backup --pre-cutover --out <abs-manifest>` snapshots `{HARNESS_DIR}/store.db`, re-opens the copy against its own bytes and row counts, proves the generation held still across the copy, and publishes the image beside the manifest as `<manifest>.execution.db`. A generation that moves during the copy refuses instead of publishing a point that describes another one. The point is a snapshot of the generation it copied, so it proves that generation only: writes after it are not in it, and further writes call for a new point. Keep it until the cutover is published; `activate` additionally retains its own verified pre-fence image ([Backup and restore](#backup-and-restore)).
 
 Confirm the resolved scope before doing anything irreversible:
 
@@ -395,6 +395,8 @@ mstar store backup --harness <abs> --pre-cutover --out <abs-manifest>
 
 - the pre-cutover point the verb just published: one verified image of the combined `{HARNESS_DIR}/store.db`, proved against its own bytes and row counts and against a generation that held still across the copy, named beside the manifest as `<manifest>.execution.db` under a manifest whose `kind` is `pre-cutover`, taken with every handle stopped as described in [Before you start](#before-you-start). No `store collaboration restore` accepts that manifest — it is the operator's own copy of the combined store;
 - the image `activate` retains for you: before it fences, it takes or verifies a pre-fence image of the combined source under `{HARNESS_DIR}/archived/store-migration/backups/collaboration-cutover-<manifestId>.db`, verifies it against the frozen manifest's generation and rows, and records it on the fence. After the fence, the moved collaboration rows survive in that image and in the pre-cutover point above, which are independent copies — the fence's image is not the operator's only recovery path.
+
+A pre-cutover point is a snapshot of the generation it copied: it proves that generation, later changes are not in it, and the operator takes a new point after further writes.
 
 **After activation, a repository backup is a verified pair**, never one image sold as a backup:
 
