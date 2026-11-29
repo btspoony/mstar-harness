@@ -57,6 +57,7 @@ import {
   type RepositoryBackupReceipt,
   type StoreActivationErrorCode,
 } from "./store-activation.js";
+import * as nodeFs from "node:fs";
 import * as storeDb from "./store-db.js";
 import * as storeActivationNamespace from "./store-activation.js";
 import { initializeStore, MIGRATION_1_SQL, MIGRATIONS, migrationChecksum, openStore, SCHEMA_VERSION_TABLE_SQL, type StoreContext } from "./store-db.js";
@@ -3125,6 +3126,65 @@ describe("pre-cutover backup", () => {
     expect(readFileSync(out, "utf8")).toBe(foreign);
     expect(existsSync(`${out}.execution.db`)).toBe(false);
     expect(readdirSync(dirname(out)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  test("a publish failure that is not a collision keeps the real cause and never claims occupancy", async () => {
+    const fixture = await combinedWorkspace("precutover-publish-failure-");
+    const out = preCutoverManifestPath(fixture);
+    const realWrite = nodeFs.writeFileSync;
+    const blocker = join(dirname(out), "blocked");
+    const blocking = spyOn(nodeFs, "writeFileSync").mockImplementation(((target: Parameters<typeof nodeFs.writeFileSync>[0], ...rest: unknown[]) => {
+      if (typeof target === "string" && target.startsWith(blocker)) {
+        throw Object.assign(new Error("simulated no space left on device"), { code: "ENOSPC" });
+      }
+      return (realWrite as (...args: unknown[]) => unknown)(target, ...rest);
+    }) as never);
+    let error: { code?: unknown; message: unknown } | undefined;
+    const blockedOut = `${dirname(out)}/blocked/manifest.json`;
+    try {
+      mkdirSync(dirname(blockedOut), { recursive: true });
+      error = await backupPreCutoverStore(fixture.context, { out: blockedOut }).then(
+        () => undefined,
+        (thrown: unknown) => thrown as { code?: unknown; message: unknown },
+      );
+    } finally {
+      blocking.mockRestore();
+    }
+    if (error === undefined) throw new Error("expected the publish failure to refuse the pre-cutover point");
+    expect(error.code).toBe("collaboration.backup-incomplete");
+    expect(String(error.message)).toMatch(/simulated no space left on device/);
+    expect(String(error.message)).not.toMatch(/occupied by another manifest/);
+    expect(String(error.message)).not.toMatch(/UNCERTAIN durability/);
+    expect(existsSync(blockedOut)).toBe(false);
+    expect(existsSync(`${blockedOut}.execution.db`)).toBe(false);
+    expect(readdirSync(dirname(blockedOut)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  test("a directory sync failure after the manifest landed retains both names and reports uncertain durability", async () => {
+    const fixture = await combinedWorkspace("precutover-barrier-");
+    const out = preCutoverManifestPath(fixture);
+    const realFsync = nodeFs.fsyncSync;
+    const barrier = spyOn(nodeFs, "fsyncSync").mockImplementation(((fd: number) => {
+      if (nodeFs.fstatSync(fd).isDirectory()) {
+        throw Object.assign(new Error("simulated directory fsync failure"), { code: "EIO" });
+      }
+      return realFsync(fd);
+    }) as never);
+    let error: { code?: unknown; message: unknown } | undefined;
+    try {
+      error = await backupPreCutoverStore(fixture.context, { out }).then(
+        () => undefined,
+        (thrown: unknown) => thrown as { code?: unknown; message: unknown },
+      );
+    } finally {
+      barrier.mockRestore();
+    }
+    if (error === undefined) throw new Error("expected the failed directory barrier to be reported");
+    expect(error.code).toBe("collaboration.backup-incomplete");
+    expect(String(error.message)).toMatch(/UNCERTAIN durability/);
+    expect(String(error.message)).not.toMatch(/occupied by another manifest/);
+    expect(existsSync(out)).toBe(true);
+    expect(existsSync(`${out}.execution.db`)).toBe(true);
   });
 
   test("a damaged image publishes nothing, and a prepared composite refuses the point", async () => {

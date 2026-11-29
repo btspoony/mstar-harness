@@ -1624,24 +1624,25 @@ export async function backupPreCutoverStore(
   try {
     publishTextCreateOnly(manifestPath, manifestText);
   } catch (error) {
-    let publishedByThisAttempt = false;
-    try {
-      publishedByThisAttempt = readFileSync(manifestPath, "utf8") === manifestText;
-    } catch {
-      publishedByThisAttempt = false;
+    const outcome = publishOutcomeOf(error);
+    if (outcome === "linked") {
+      throw incompletePair(
+        `The pre-cutover point was published at ${manifestPath} but its directory entry could not be synchronized ` +
+          `(${messageOf(error)}); the manifest and its image are retained with UNCERTAIN durability. Verify them from a second ` +
+          `process before relying on this point for recovery.`,
+      );
     }
-    if (!publishedByThisAttempt) {
-      rmSync(executionImagePath, { force: true });
+    rmSync(executionImagePath, { force: true });
+    if (outcome === "occupied") {
       throw incompletePair(
         `The destination ${manifestPath} is occupied by another manifest, so this pre-cutover point was not published there; ` +
-          `the image and manifest already at that destination belong to another attempt and are never adopted as this one's, ` +
-          `and this attempt's image was removed. Pass --out <path> naming a new destination.`,
+          `that manifest and any image beside it belong to another attempt and are never adopted as this one's, and this ` +
+          `attempt's image was removed. Pass --out <path> naming a new destination.`,
       );
     }
     throw incompletePair(
-      `The pre-cutover point was published at ${manifestPath} but its directory entry could not be synchronized ` +
-        `(${messageOf(error)}); the manifest and its image are retained with UNCERTAIN durability. Verify them from a second ` +
-        `process before relying on this point for recovery.`,
+      `The pre-cutover manifest could not be published at ${manifestPath} (${messageOf(error)}); nothing of this attempt's was ` +
+        `published there and its verified image was removed, so it never existed as a recovery point.`,
     );
   }
   return receipt;
@@ -1944,21 +1945,42 @@ async function writeCollaborationImage(dbPath: string, out: string): Promise<voi
   }
 }
 
+type PublishOutcome = "occupied" | "unpublished" | "linked";
+
+const PUBLISH_OUTCOME = Symbol("publishOutcome");
+
+function publishFailure(error: unknown, outcome: PublishOutcome): Error {
+  const failure = error instanceof Error ? error : new Error(messageOf(error));
+  Object.defineProperty(failure, PUBLISH_OUTCOME, { value: outcome, enumerable: false });
+  return failure;
+}
+
+function publishOutcomeOf(error: unknown): PublishOutcome | undefined;
+function publishOutcomeOf(error: unknown): PublishOutcome | undefined {
+  if (error === null || typeof error !== "object") return undefined;
+  const outcome: unknown = (error as Record<symbol, unknown>)[PUBLISH_OUTCOME];
+  return outcome === "occupied" || outcome === "unpublished" || outcome === "linked" ? outcome : undefined;
+}
+
 function publishTextCreateOnly(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
   try {
-    writeFileSync(tmp, text, "utf8");
-    linkSync(tmp, path);
-  } catch (error) {
-    if (error !== null && typeof error === "object" && "code" in error && error.code === "EEXIST") {
-      throw incompletePair(`A repository backup manifest already exists at ${path}.`);
+    try {
+      writeFileSync(tmp, text, "utf8");
+      linkSync(tmp, path);
+    } catch (error) {
+      if (error !== null && typeof error === "object" && "code" in error && error.code === "EEXIST") {
+        throw publishFailure(incompletePair(`A repository backup manifest already exists at ${path}.`), "occupied");
+      }
+      throw publishFailure(error, "unpublished");
+    } finally {
+      rmSync(tmp, { force: true });
     }
-    throw error;
-  } finally {
-    rmSync(tmp, { force: true });
+    syncDirectoryEntry(dirname(path));
+  } catch (error) {
+    throw publishOutcomeOf(error) === undefined ? publishFailure(error, "linked") : error;
   }
-  syncDirectoryEntry(dirname(path));
 }
 
 /**
