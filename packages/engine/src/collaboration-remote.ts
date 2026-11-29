@@ -4194,10 +4194,18 @@ function settledRepair(chain: ReadonlyMap<string, ResolutionLink>, operationId: 
 
 /**
  * note: Whether a recorded conflict reopens admission: its live `resolved_by` chain reaches a
- * confirmed terminal repair AND the observation shows exactly one current head that is that
- * repair event's own digest. The snapshot carries head digests and no ancestry, so any other head
- * - the fork's old common ancestor, a surviving fork head, or a later write on top of the repair -
- * is indistinguishable from a fork that never merged and stays blocked.
+ * confirmed terminal repair AND the observation proves that repair reached the provider. The proof
+ * depends on what the observed head can express.
+ *
+ * For an issue change the head is that issue's own event digest, so identity is exact: only the
+ * repair event's digest proves it, and the snapshot's lack of ancestry means the fork's old common
+ * ancestor, a surviving fork head and a later write on top of the repair all stay blocked.
+ *
+ * For a project change the head is the provider journal's head set, not the one digest of our
+ * replacement event, so identity can never hold there. The repair is still proved by a nonempty
+ * single current head that is not one of the heads the conflict recorded: the journal has moved to
+ * a head the fork never produced. That is weaker than identity, so it is confined to the project
+ * branch and does not relax the issue guarantee.
  */
 export function conflictMerged(
   db: StoreDb,
@@ -4208,13 +4216,21 @@ export function conflictMerged(
   const terminal = settledRepair(chain, operationId);
   if (terminal === null || snapshot === null) return false;
   let repair: StoredRequest;
+  let fork: Extract<RemoteReceiptOutcome, { kind: "conflict" }> | null;
   try {
     repair = storedRequest(intentRow(db, terminal));
+    fork = recordedFork(db, operationId);
   } catch {
     return false;
   }
   const heads = observedHeads(snapshot, repair.request.event, repair.request.target);
-  return heads.length === 1 && heads[0] === remoteEventHead(repair.request.event);
+  if (repair.request.event.change.kind !== "project-replace") {
+    return heads.length === 1 && heads[0] === remoteEventHead(repair.request.event);
+  }
+  const [head, ...rest] = heads;
+  if (head === undefined || rest.length !== 0) return false;
+  if (fork === null) return false;
+  return !fork.observedHeads.includes(head);
 }
 
 function storedSnapshot(db: StoreDb, generation: number, projectKey: string): RemoteSnapshot | null {
