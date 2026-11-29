@@ -1620,12 +1620,23 @@ export async function backupPreCutoverStore(
     manifestPath,
     execution: { ...execution, backupPath: basename(executionImagePath) },
   };
+  const manifestText = `${JSON.stringify(receipt, null, 2)}\n`;
   try {
-    publishTextCreateOnly(manifestPath, `${JSON.stringify(receipt, null, 2)}\n`);
+    publishTextCreateOnly(manifestPath, manifestText);
   } catch (error) {
-    if (!existsSync(manifestPath)) {
+    let publishedByThisAttempt = false;
+    try {
+      publishedByThisAttempt = readFileSync(manifestPath, "utf8") === manifestText;
+    } catch {
+      publishedByThisAttempt = false;
+    }
+    if (!publishedByThisAttempt) {
       rmSync(executionImagePath, { force: true });
-      throw error instanceof StoreError ? error : incompletePair(`The pre-cutover manifest could not be published at ${manifestPath} (${messageOf(error)}).`);
+      throw incompletePair(
+        `The destination ${manifestPath} is occupied by another manifest, so this pre-cutover point was not published there; ` +
+          `the image and manifest already at that destination belong to another attempt and are never adopted as this one's, ` +
+          `and this attempt's image was removed. Pass --out <path> naming a new destination.`,
+      );
     }
     throw incompletePair(
       `The pre-cutover point was published at ${manifestPath} but its directory entry could not be synchronized ` +

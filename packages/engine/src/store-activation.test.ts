@@ -3099,6 +3099,34 @@ describe("pre-cutover backup", () => {
     expect(readFileSync(occupied, "utf8")).toBe("not a database\n");
   });
 
+  test("a manifest that appears during the copy refuses with the occupied destination and leaves no orphan image", async () => {
+    const fixture = await combinedWorkspace("precutover-manifest-race-");
+    const out = preCutoverManifestPath(fixture);
+    const realInspect = storeActivationNamespace.inspectBackupCopy;
+    const foreign = `${JSON.stringify({ version: 1, kind: "pre-cutover", manifestPath: out, execution: { storeId: "another-attempt" } }, null, 2)}\n`;
+    const race = spyOn(storeActivationNamespace, "inspectBackupCopy").mockImplementation(async (path) => {
+      const verified = await realInspect(path);
+      mkdirSync(dirname(out), { recursive: true });
+      writeFileSync(out, foreign);
+      return verified;
+    });
+    try {
+      const error = await backupPreCutoverStore(fixture.context, { out }).then(
+        () => undefined,
+        (thrown: unknown) => thrown as { code?: unknown; message: unknown },
+      );
+      if (error === undefined) throw new Error("expected the occupied destination to refuse the pre-cutover point");
+      expect(error.code).toBe("collaboration.backup-incomplete");
+      expect(String(error.message)).toMatch(/occupied by another manifest/);
+      expect(String(error.message)).not.toMatch(/UNCERTAIN durability/);
+    } finally {
+      race.mockRestore();
+    }
+    expect(readFileSync(out, "utf8")).toBe(foreign);
+    expect(existsSync(`${out}.execution.db`)).toBe(false);
+    expect(readdirSync(dirname(out)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
   test("a damaged image publishes nothing, and a prepared composite refuses the point", async () => {
     const damaged = await combinedWorkspace("precutover-damaged-");
     const damagedOut = preCutoverManifestPath(damaged);
