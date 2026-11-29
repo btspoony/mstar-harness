@@ -1268,7 +1268,46 @@ async function repairOwnRestorePublication(
   }
 }
 
-function assertNoPreparedCompositeOnImage(path: string): void {
+const COMPOSITE_LEDGER_SCHEMA = 21;
+
+const COMBINED_OWNED_TABLES = [
+  "issues",
+  "occurrences",
+  "relations",
+  "provenance",
+  "issue_transitions",
+  "issue_project_moves",
+  "issue_sync_state",
+  "sync_cursor",
+  "sync_runs",
+  "project_bindings",
+  "catalog_entities",
+  "catalog_links",
+  "catalog_operations",
+] as const;
+
+function assertStillCombined(handle: { db: StoreDb }, where: string): void {
+  const fence = readCollaborationFence(handle.db);
+  if (fence !== null) {
+    throw incompletePair(
+      `The execution store at ${where} already records the cutover fence for manifest ${fence.manifestId} (fenced at ` +
+        `${fence.fencedAt}), so its collaboration rows have moved to the separate authority and this store is no longer ` +
+        `combined. A pre-cutover point of it would preserve nothing the collaboration domain owns. Take the recovery point ` +
+        `of the CUT OVER store with \`mstar store backup --out <abs-manifest>\`, or return to the retained pre-fence image the ` +
+        `fence records at ${fence.backupPath} for the combined generation.`,
+    );
+  }
+  const tables = tableNamesOn(handle.db);
+  if (!COMBINED_OWNED_TABLES.some((table) => tables.has(table))) {
+    throw incompletePair(
+      `The execution store at ${where} holds none of the collaboration tables (${COMBINED_OWNED_TABLES.join(", ")}), so it ` +
+        `cannot be shown to still own the rows a pre-cutover point claims to preserve. Take the recovery point of a combined ` +
+        `store, or of a cut over one with \`mstar store backup --out <abs-manifest>\`.`,
+    );
+  }
+}
+
+function assertNoPreparedCompositeOnImage(path: string, options: { ledgerRequired: boolean }): void {
   assertStoreRuntimeSupported();
   const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
     DatabaseSync: new (p: string, options?: { readOnly?: boolean }) => StoreDb;
@@ -1277,6 +1316,7 @@ function assertNoPreparedCompositeOnImage(path: string): void {
   try {
     db.exec("pragma query_only=ON");
     if (!tableNamesOn(db).has("execution_collaboration_intents")) {
+      if (!options.ledgerRequired) return;
       throw incompletePair(
         `The execution image ${path} records this build's schema but carries no composite reservation ledger, so a pending ` +
           `reservation cannot be ruled out; the pair is not taken from an unreadable authority.`,
@@ -1429,7 +1469,7 @@ export async function backupRepositoryStores(
     }
     assertLaneQuiescent(collaborationInspection.operations, `at ${privateCollaborationImage}`);
 
-    assertNoPreparedCompositeOnImage(privateExecutionImage);
+    assertNoPreparedCompositeOnImage(privateExecutionImage, { ledgerRequired: true });
     await assertNoPreparedCompositeLive(context);
 
     const claim: PairAttemptClaim = {
@@ -1573,7 +1613,8 @@ export async function backupPreCutoverStore(
     const before = await openStore(context, "read").then((handle) => {
       try {
         assertNoOutstandingComposite(handle);
-        return readMetaRow(handle.db);
+        assertStillCombined(handle, `${manifestPath}`);
+        return { meta: readMetaRow(handle.db), schemaVersion: handle.schemaVersion };
       } finally {
         handle.close();
       }
@@ -1587,29 +1628,40 @@ export async function backupPreCutoverStore(
       }
     });
     if (
-      before.storeId !== after.storeId ||
-      before.epoch !== after.epoch ||
-      before.revision !== after.revision ||
-      before.catalogRevision !== after.catalogRevision
+      before.meta.storeId !== after.storeId ||
+      before.meta.epoch !== after.epoch ||
+      before.meta.revision !== after.revision ||
+      before.meta.catalogRevision !== after.catalogRevision
     ) {
       throw incompletePair(
-        `The execution authority advanced while the pre-cutover image was copied (revision ${before.revision} -> ` +
+        `The execution authority advanced while the pre-cutover image was copied (revision ${before.meta.revision} -> ` +
           `${after.revision}); a recovery point is only published against one stable generation. Stop the writers and retry.`,
       );
     }
-    assertNoPreparedCompositeOnImage(privateImage);
+    assertNoPreparedCompositeOnImage(privateImage, { ledgerRequired: before.schemaVersion >= COMPOSITE_LEDGER_SCHEMA });
     try {
       linkSync(privateImage, executionImagePath);
     } catch (error) {
+      rmSync(executionImagePath, { force: true });
+      if (error !== null && typeof error === "object" && "code" in error && error.code === "EEXIST") {
+        throw incompletePair(
+          `The image name ${executionImagePath} was taken while this attempt was copying, so this attempt published no image ` +
+            `there and removed its own copy. An image without a manifest is an interrupted attempt, never a backup. Pass ` +
+            `--out <path> naming a new destination.`,
+        );
+      }
       throw incompletePair(
-        `The image name ${executionImagePath} was taken while this attempt was copying (${messageOf(error)}); an image without ` +
-          `a manifest is an interrupted attempt, never a backup. Pass --out <path> naming a new destination; nothing was published.`,
+        `The verified pre-cutover image could not be published at ${executionImagePath} (${messageOf(error)}); this attempt ` +
+          `removed its own copy and published neither name, so nothing here is a recovery point. Choose a destination on a ` +
+          `filesystem that supports hard links.`,
       );
     }
     linked = true;
   } catch (error) {
     if (linked) rmSync(executionImagePath, { force: true });
-    throw error instanceof StoreError ? error : incompletePair(`The pre-cutover image could not be published (${messageOf(error)}).`);
+    throw error instanceof StoreError
+      ? new StoreError("collaboration.backup-incomplete", messageOf(error).replace(/^\[[^\]]+\]\s*/, ""))
+      : incompletePair(`The pre-cutover image could not be published (${messageOf(error)}).`);
   } finally {
     discardPrivate();
   }
@@ -1626,20 +1678,22 @@ export async function backupPreCutoverStore(
   } catch (error) {
     const outcome = publishOutcomeOf(error);
     if (outcome === "linked") {
-      throw incompletePair(
+      throw new StoreError(
+        "collaboration.backup-incomplete",
         `The pre-cutover point was published at ${manifestPath} but its directory entry could not be synchronized ` +
-          `(${messageOf(error)}); the manifest and its image are retained with UNCERTAIN durability. Verify them from a second ` +
+          `(${messageOf(error)}); the manifest and its image are RETAINED with UNCERTAIN durability. Verify them from a second ` +
           `process before relying on this point for recovery.`,
       );
     }
-    rmSync(executionImagePath, { force: true });
     if (outcome === "occupied") {
+      rmSync(executionImagePath, { force: true });
       throw incompletePair(
         `The destination ${manifestPath} is occupied by another manifest, so this pre-cutover point was not published there; ` +
           `that manifest and any image beside it belong to another attempt and are never adopted as this one's, and this ` +
           `attempt's image was removed. Pass --out <path> naming a new destination.`,
       );
     }
+    rmSync(executionImagePath, { force: true });
     throw incompletePair(
       `The pre-cutover manifest could not be published at ${manifestPath} (${messageOf(error)}); nothing of this attempt's was ` +
         `published there and its verified image was removed, so it never existed as a recovery point.`,
@@ -1709,7 +1763,7 @@ async function resumeInterruptedPair(
   });
   const collaborationInspection = await inspectCollaborationImage(paths.collaborationImagePath, location);
   assertLaneQuiescent(collaborationInspection.operations, `at ${paths.collaborationImagePath}`);
-  assertNoPreparedCompositeOnImage(paths.executionImagePath);
+  assertNoPreparedCompositeOnImage(paths.executionImagePath, { ledgerRequired: true });
   assertCausalBoundary(
     {
       version: 1,
@@ -1974,12 +2028,17 @@ function publishTextCreateOnly(path: string, text: string): void {
         throw publishFailure(incompletePair(`A repository backup manifest already exists at ${path}.`), "occupied");
       }
       throw publishFailure(error, "unpublished");
-    } finally {
-      rmSync(tmp, { force: true });
     }
-    syncDirectoryEntry(dirname(path));
-  } catch (error) {
-    throw publishOutcomeOf(error) === undefined ? publishFailure(error, "linked") : error;
+    try {
+      syncDirectoryEntry(dirname(path));
+    } catch (error) {
+      throw publishFailure(error, "linked");
+    }
+  } finally {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+    }
   }
 }
 
@@ -2000,6 +2059,14 @@ export async function restoreCollaborationBackup(
   receipt: RepositoryBackupReceipt,
   options: { operator: string; attestation: ActivationAttestation; manifestPath?: string },
 ): Promise<CollaborationAuthority> {
+  if (receipt !== null && typeof receipt === "object" && (receipt as Record<string, unknown>).kind === "pre-cutover") {
+    throw incompletePair(
+      `The manifest at ${String((receipt as Record<string, unknown>).manifestPath)} is a PRE-CUTOVER single image of a single ` +
+        `store, not a verified pair; it holds no collaboration image, so there is nothing for this restore to rebuild and ` +
+        `nothing was written. Recover that image as the operator's own store copy, or take a verified pair after the cutover ` +
+        `with \`mstar store backup --out <abs-manifest>\`.`,
+    );
+  }
   const location = resolveCollaborationLocation(context);
   if (location.mode === "remote") {
     throw new StoreError(
@@ -2067,7 +2134,7 @@ export async function restoreCollaborationBackup(
       `The collaboration image at ${collaborationImagePath} does not describe the generation the manifest records.`,
     );
   }
-  assertNoPreparedCompositeOnImage(executionImagePath);
+  assertNoPreparedCompositeOnImage(executionImagePath, { ledgerRequired: true });
   assertCausalBoundary(supplied, collaborationInspection, executionCopy);
 
   const attestation = validateActivationAttestation(options?.attestation);
