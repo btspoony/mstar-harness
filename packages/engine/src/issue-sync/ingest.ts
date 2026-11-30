@@ -40,7 +40,7 @@ import {
   requestHash,
 } from "./push.js";
 import { priorityOfSeverity, severityOfPriority, labelOfKind } from "./field-mapping.js";
-import { ISSUE_KINDS } from "../issue.js";
+import { ISSUE_KINDS, type IssueKind } from "../issue.js";
 import { decodeMarker } from "./marker.js";
 import type { ProviderItem, ProviderWritePayload } from "./provider.js";
 import { isNewerInstant, SyncError, markApplied, planItem as openLedgerCycle, readItem } from "../issue-sync.js";
@@ -81,24 +81,27 @@ export type IngestContext = {
  * The payload hash a remote record describes, in the same shape `requestHash`
  * hashes, so it is comparable with the ledger's `last_request_hash`.
  *
+ * `push.ts` `planOf` writes exactly ONE label — the local issue's kind facet —
+ * so only that label is mstar's own. A human label naming ANOTHER kind (`risk`
+ * beside mstar's `bug`) is a different label even though both are in the kind
+ * vocabulary, and admitting the vocabulary would report drift for a field
+ * mstar never wrote. The owned label therefore comes from the LOCAL ROW's kind
+ * through the same `kind` facet the push used.
+ *
  * shortcut: the priority band is recovered through the severity round trip, so
  * an absent or unrecognized remote priority reads as the medium band (3) rather
  * than as "no priority". upgrade: carry the priority band explicitly when the
  * remote starts omitting it.
  */
-function remoteHash(record: ProviderItem, mapping?: LinearFacetMapping): string {
-  // see packages/engine/src/issue-sync/push.ts planOf: the payload carries exactly
-  // one label, the kind facet's, so any other remote label belongs to a human.
-  // The comparison is EXACT: a human `BUG` beside the owned `bug` is a different
-  // label, and case folding here would read it as the owned one and report drift.
+function remoteHash(record: ProviderItem, kind: IssueKind, mapping?: LinearFacetMapping): string {
   // see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md
-  const owned = new Set(ISSUE_KINDS.map((kind) => labelOfKind(kind, mapping)));
+  const owned = labelOfKind(kind, mapping);
   const payload: ProviderWritePayload = {
     title: record.title,
     description: record.description,
     priority: priorityOfSeverity(severityOfPriority(record.priority, mapping), mapping),
     state: record.state,
-    labels: (record.labels ?? []).filter((label) => owned.has(label)),
+    labels: (record.labels ?? []).filter((label) => label === owned),
   };
   return requestHash(payload);
 }
@@ -117,8 +120,21 @@ function localIssueExists(db: StoreDb, localId: string): boolean {
   return db.prepare("select id from issues where id = ?").get(localId) !== undefined;
 }
 
-function localIssueInProject(db: StoreDb, projectId: string, localId: string): boolean {
-  return db.prepare("select id from issues where id = ? and project_id = ?").get(localId, projectId) !== undefined;
+/**
+ * The local row's kind — the one field that decides which remote label mstar
+ * owns. `undefined` when this project has no such issue, which is the orphan
+ * case: no local row means no owned label, so no hash is compared at all.
+ * see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md
+ */
+function localKindInProject(db: StoreDb, projectId: string, localId: string): IssueKind | undefined {
+  const row = db.prepare("select kind from issues where id = ? and project_id = ?").get(localId, projectId) as
+    | { kind?: unknown }
+    | undefined;
+  // The column's CHECK constraint keeps this enum-valid; the guard keeps a store
+  // written before the constraint from reaching `labelOfKind` as an unknown kind.
+  // see packages/engine/src/store-db.ts
+  const kind = row?.kind;
+  return typeof kind === "string" && (ISSUE_KINDS as readonly string[]).includes(kind) ? (kind as IssueKind) : undefined;
 }
 
 function associate(db: StoreDb, context: IngestContext, localId: string, record: ProviderItem): void {
@@ -185,7 +201,8 @@ export function ingestRecords(
       continue;
     }
     const projectId = projectIdOf(context.bindingId);
-    if (!localIssueInProject(db, projectId, marker.localId)) {
+    const localKind = localKindInProject(db, projectId, marker.localId);
+    if (localKind === undefined) {
       const elsewhere = localIssueExists(db, marker.localId);
       report.orphan.push({
         ...entry,
@@ -227,7 +244,7 @@ export function ingestRecords(
         continue;
       }
       associate(db, context, marker.localId, record);
-      if (ledger?.lastRequestHash != null && remoteHash(record, context.mapping) !== ledger.lastRequestHash) {
+      if (ledger?.lastRequestHash != null && remoteHash(record, localKind, context.mapping) !== ledger.lastRequestHash) {
         report.drift.push({
           ...entry,
           localId: marker.localId,

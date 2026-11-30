@@ -5183,11 +5183,10 @@ describe("execution-workflow: iteration layer publication on complete", () => {
     expect(completed.data.plan.status).toBe("Done");
   });
 
-  test("a FIFO compass is skipped instead of blocking the completion", async () => {
-    // `mkfifo` is POSIX-only, so this case is skipped on Windows; the directory
-    // case above stays the portable non-regular proof.
-    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-    if (process.platform === "win32") return;
+  // `mkfifo` is POSIX-only, so Windows must report a SKIP, not a pass; the
+  // directory case above stays the portable non-regular proof.
+  // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+  test.skipIf(process.platform === "win32")("a FIFO compass is skipped instead of blocking the completion", async () => {
     const { fixture, complete } = await iterationCompletion("layer-fifo-compass", ["p-earlier"]);
     rmSync(fixture.compassPath);
     execFileSync("mkfifo", [fixture.compassPath]);

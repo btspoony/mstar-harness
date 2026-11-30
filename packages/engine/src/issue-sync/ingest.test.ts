@@ -10,6 +10,7 @@ import { initializeCollaborationStore } from "../collaboration-store.js";
 import { busyTimeoutMs, connect, type StoreDb } from "../store-db.js";
 import { readItem } from "../issue-sync.js";
 import { ingestRecords, type IngestContext } from "./ingest.js";
+import type { LinearFacetMapping as IngestMapping } from "../mstarc.js";
 import { encodeMarker } from "./marker.js";
 import type { ProviderItem } from "./provider.js";
 import { planItem, reconcileWith, recordResults, selectPushCandidates, type PushContext } from "./push.js";
@@ -118,8 +119,13 @@ function pushRow(db: StoreDb, localId: string) {
   return readItem(db, { bindingId: BINDING, direction: "push", localId });
 }
 
-function pushAndRecord(db: StoreDb, localId: string, externalId: string): ProviderItem {
-  const push = pushContext();
+function pushAndRecord(
+  db: StoreDb,
+  localId: string,
+  externalId: string,
+  mapping?: IngestMapping,
+): ProviderItem {
+  const push = { ...pushContext(), ...(mapping === undefined ? {} : { mapping }) };
   const candidate = selectPushCandidates(db, BINDING).find((entry) => entry.localId === localId)!;
   const outcome = planItem(db, push, candidate);
   if (outcome.outcome !== "planned") throw new Error("expected a plan for " + localId);
@@ -405,6 +411,55 @@ describe("ingestRecords", () => {
       ]);
       expect(report.drift).toEqual([]);
       expect(report.associated.map((entry) => entry.localId)).toEqual(["I-000883"]);
+    } finally {
+      close();
+    }
+  });
+
+  test("a human label naming ANOTHER kind is not drift, but mstar's own kind label still is", async () => {
+    // see packages/engine/src/issue-sync/ingest.ts remoteHash: `push.ts` writes
+    // exactly one label, the local row's kind facet, so a human `risk` beside
+    // mstar's `bug` is a label mstar never wrote - not a changed payload.
+    const { db, close } = await openedStore("owned-labels-other-kind");
+    try {
+      addIssue(db, "I-000884");
+      const pushed = pushAndRecord(db, "I-000884", "LIN-74");
+      expect(pushed.labels).toEqual(["bug"]);
+
+      const human = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: ["bug", "risk"], updatedAt: "2026-11-19T13:00:00.000Z" },
+      ]);
+      expect(human.drift).toEqual([]);
+      expect(human.associated.map((entry) => entry.localId)).toEqual(["I-000884"]);
+
+      // The owned label itself changing is still the drift this check exists for.
+      // see packages/engine/src/issue-sync/ingest.ts remoteHash
+      const changed = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: ["risk"], updatedAt: "2026-11-19T14:00:00.000Z" },
+      ]);
+      expect(changed.associated).toEqual([]);
+      expect(changed.drift.map((entry) => entry.localId)).toEqual(["I-000884"]);
+    } finally {
+      close();
+    }
+  });
+
+  test("a kind-facet remap reads mstar's own label by its mapped name", async () => {
+    // see packages/engine/src/issue-sync/ingest.ts remoteHash: the owned label is
+    // the row's kind through the mapping, so a remapped facet does not make an
+    // unchanged remote look like drift.
+    const { db, close } = await openedStore("owned-labels-remap");
+    try {
+      addIssue(db, "I-000885");
+      const mapping = { disposition: {}, kind: { bug: "Defect" }, severity: {} };
+      const pushed = pushAndRecord(db, "I-000885", "LIN-75", mapping);
+      expect(pushed.labels).toEqual(["Defect"]);
+
+      const report = ingestRecords(db, ingestContext({ mapping }), [
+        { ...pushed, labels: ["Defect", "risk"], updatedAt: "2026-11-19T13:00:00.000Z" },
+      ]);
+      expect(report.drift).toEqual([]);
+      expect(report.associated.map((entry) => entry.localId)).toEqual(["I-000885"]);
     } finally {
       close();
     }
