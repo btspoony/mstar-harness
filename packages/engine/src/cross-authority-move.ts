@@ -25,9 +25,6 @@ export type IssueMoveRole = "source" | "destination";
 
 export type IssueMovePhase = "staged" | "verified" | "switched" | "published" | "discarded";
 
-/** note: The phases in which the source record is frozen. The lane's triggers carry this set. */
-export const BLOCKING_MOVE_PHASES: readonly IssueMovePhase[] = ["staged", "verified", "switched"];
-
 /**
  * invariant: The route one move was staged under, recorded on every ledger row and carried on every
  * handoff: `local-local` is the one-checkout topology, `local-remote` a local source's exchange, and

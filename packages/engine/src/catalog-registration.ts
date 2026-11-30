@@ -1287,27 +1287,6 @@ function parseJournalWorkflowId(row: JournalRow): string | undefined {
   }
 }
 
-function receiptOfRow(row: JournalRow): CatalogExecutionReceipt {
-  if (row.result_json === null) {
-    failReconcile(`operation ${JSON.stringify(row.operation_id)} is ${row.phase} without a recorded receipt`);
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(row.result_json);
-  } catch (error) {
-    return failReconcile(`operation ${JSON.stringify(row.operation_id)} has an unparseable receipt: ${(error as Error).message}`);
-  }
-  if (!isPlainObject(parsed) || typeof parsed.workflowId !== "string" || typeof parsed.catalogRevision !== "number") {
-    return failReconcile(`operation ${JSON.stringify(row.operation_id)} does not carry a receipt`);
-  }
-  return {
-    operationId: row.operation_id,
-    workflowId: parsed.workflowId,
-    catalogRevision: parsed.catalogRevision,
-    recovered: parsed.recovered === true,
-  };
-}
-
 export type PurgeCatalogRegistrationReceipt = {
   workflowId: string;
   /** The historical producer failure digest recorded in the journal — never a

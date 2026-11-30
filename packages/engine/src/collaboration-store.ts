@@ -1962,48 +1962,6 @@ async function continueExisting(location: CollaborationLocation, timeout: number
   return authority;
 }
 
-type OutboxSettlementLink = Readonly<{ state: string; resolvedBy: string | null }>;
-
-function settlementReached(chain: ReadonlyMap<string, OutboxSettlementLink>, start: string): boolean {
-  const visited = new Set<string>();
-  let cursor: string | null = start;
-  while (cursor !== null && !visited.has(cursor)) {
-    visited.add(cursor);
-    const link = chain.get(cursor);
-    if (link === undefined) return false;
-    if (link.state === "confirmed") return true;
-    if (link.state !== "conflict") return false;
-    cursor = link.resolvedBy;
-  }
-  return false;
-}
-
-function countUnsettledOutboxIntents(db: StoreDb, dbPath: string): number {
-  const rows = db.prepare("select operation_id, state, resolved_by from remote_outbox").all() as Array<{
-    operation_id?: unknown;
-    state?: unknown;
-    resolved_by?: unknown;
-  }>;
-  const chain = new Map<string, OutboxSettlementLink>();
-  for (const row of rows) {
-    if (typeof row.operation_id !== "string" || typeof row.state !== "string") {
-      throw unreadable(dbPath, "its remote_outbox intent ledger cannot be read");
-    }
-    chain.set(row.operation_id, {
-      state: row.state,
-      resolvedBy: typeof row.resolved_by === "string" ? row.resolved_by : null,
-    });
-  }
-  let unsettled = 0;
-  for (const link of chain.values()) {
-    if (link.state === "enqueued" || link.state === "unconfirmed") unsettled += 1;
-    else if (link.state === "conflict" && (link.resolvedBy === null || !settlementReached(chain, link.resolvedBy))) {
-      unsettled += 1;
-    }
-  }
-  return unsettled;
-}
-
 type CarriedRow = ReadonlyArray<string | number | null>;
 
 type CarriedOutboxLedger = Readonly<{

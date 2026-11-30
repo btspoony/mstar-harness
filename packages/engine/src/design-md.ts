@@ -482,21 +482,6 @@ export type CompletenessResult = {
 const GRAY_STEPS = ["100", "200", "300", "400", "500", "600", "700", "800", "900", "1000"] as const;
 const ALPHA_STEPS = ["100", "200", "300", "400", "500", "600"] as const;
 const ACCENT_SCALES = ["blue", "red", "amber", "green", "teal", "purple", "pink"] as const;
-/** Body-only checklist items (verified by the caller via the checklist arg). */
-const BODY_ITEM_IDS = [
-  "breakpoints-2",
-  "breakpoints-4",
-  "components-button-states",
-  "components-input-states",
-  "spacing-rhythm",
-  "dark-exists",
-  "dark-parity",
-  "elevation-shadows",
-  "motion-easing",
-  "motion-durations",
-  "motion-reduced",
-  "voice-content",
-] as const;
 /** Level 3 body-only items — the Production gate cannot be certified from
  * frontmatter alone. */
 const L3_BODY_ITEM_IDS = [
