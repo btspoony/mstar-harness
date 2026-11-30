@@ -19,9 +19,11 @@ or a custom profile).
   loadable by **name** via `ctx.skills`; the canonical skill-root form is
   `$DSH_BUNDLED_SKILL_DIR/<name>[/<rel>]`.
 - Plugin commands: the plugin registers the bundled **`harness-commands/`** commands on `ctx.commands` — every shipped mstar slash command (full set: `docs/commands.md`), each steering its command body into the receiving agent as a USER-source message (the mstar workflow prompt — the model executes it as a task, not injected context) and returning a success result. The plugin registers **no duplicated** mstar command tools: the writable mstar command surface on this host is the **MCP** route (the dsh package README — `@mstar-harness/dsh/README.md` in an installed host, `packages/dsh/README.md` in this repo's checkout — § Native command surface), and the only native tools are the three the MCP route cannot replace.
-- **No `sessionStart.skill`** — enter PM manually via the `pm` skill (the
-  `mstar-roles` load path), then **Read next** → `mstar-harness-core` →
-  `project-manager.md`.
+- **No `sessionStart.skill`** — enter manually via a skill name through the
+  mstar provider: `pm` (lead) or `drt` (a direct entry); the direct commands
+  are `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`,
+  `/amazing-e2e-check`, `/codebase-comment-cleanup` and
+  `/codebase-arch-governance`.
 - Model-facing tools: the plugin registers exactly **three** tools on
   `ctx.tools` — **`mstar_plan_bind`** (the durable-slot producer),
   **`mstar_audit_validate`** (no MCP twin) and **`mstar_execution_clear`** (no
@@ -36,6 +38,15 @@ or a custom profile).
   `mstar_iteration`, `mstar_design_md`, `mstar_audit`, `mstar_compound`,
   `mstar_roles`, …) with an `action` argument selecting the member command.
 - Web client plugin (workflow panel) → the dsh package README — `@mstar-harness/dsh/README.md` in an installed host, `packages/dsh/README.md` in this repo's checkout — § Web client plugin (workflow panel).
+
+## Entry resolution
+
+Either entry form — skill-form (`pm` → lead, `drt` → a direct entry) or
+command-form (`harness-commands/`: `/iteration-*` lead, `/amazing-*` and
+`/codebase-*` direct) — follows the Boot chain in
+`mstar-harness-core/references/entry-contract.md`. Frontmatter (`agent`) is
+only a host default seat: it never changes the declared work mode, and a
+direct entry is not promoted to PM orchestration.
 
 ## Runtime and upgrade
 
@@ -53,10 +64,7 @@ or a custom profile).
 
 ## Skill loading
 
-1. On entry: invoke **`pm`** (skill name via the mstar provider) → **Read next** loads `mstar-harness-core`, then `mstar-roles` → `project-manager.md` when PM is active.
-2. Read `mstar-host` and this dsh reference.
-3. Load `mstar-roles` and the active role reference.
-4. Load topic skills on demand per the role reference (skill **names** — never app-cwd `skills/<name>/…`).
+Invoke the entry — **`pm`** (lead) or **`drt`** (a direct entry) by skill name via the mstar provider, or a `harness-commands/` slash command — then follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. Skill **names** only; never app-cwd `skills/<name>/…`.
 
 ## Pick the delegation channel before you delegate
 
@@ -364,7 +372,7 @@ Role binding on dsh is prompt-only (there is no `agent` field), and the same eng
 
 | Operator types | N | Tool | `meta.name` | Operator sees |
 |---|---|---|---|---|
-| `/codebase-audit` (large repo) | ≥3 | native `workflow` | `mstar-audit-fanout` | conversation `workflow-run` node |
+| `/amazing-audit` (large repo) | ≥3 | native `workflow` | `mstar-audit-fanout` | conversation `workflow-run` node |
 | `/amazing-pr-review deep` | ≥3 | native `workflow` | `mstar-pr-seats` | same |
 | `/amazing-pr-review` default tier | 2 | `subagent`; when the seats must stay off the durable teammate budget, § 3 `mstar-pr-seats` with the tier's two domain lenses | `mstar-pr-seats` | two subagent cards, else that one § 3 run node |
 | Plan QC tri (PM already in session, no extra slash) | 3 | native `workflow` | `mstar-qc-tri` | conversation `workflow-run` node |
@@ -384,8 +392,8 @@ through the agent-flow ledger (§ Agent-flow ledger).
 | Surface | Path / invocation |
 |---------|-------------------|
 | Plugin skills | Skill **name** via the mstar skill-local provider (`ctx.skills`); canonical `$DSH_BUNDLED_SKILL_DIR/<name>` |
-| Plugin commands | The nine bundled `harness-commands/` commands — `/iteration-start`, `/iteration-drive`, `/iteration-loop`, `/codebase-audit`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/amazing-pr-review`, `/amazing-e2e-check`, `/amazing-test-audit` |
-| Session entry | `pm` skill → `mstar-harness-core` via pm **Read next** |
+| Plugin commands | The nine bundled `harness-commands/` commands — lead `/iteration-start`, `/iteration-drive`, `/iteration-loop`; direct `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance` |
+| Session entry | `pm` skill (lead) or `drt` skill (direct entry) → Boot chain in `mstar-harness-core/references/entry-contract.md` |
 
 ## Command delivery (dsh host, updated 2026-08-11)
 

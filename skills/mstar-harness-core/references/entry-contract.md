@@ -1,0 +1,78 @@
+# Entry contract
+
+Every Morning Star entry — skill-form (`pm`, `drt`) or command-form (`/iteration-*`, `/amazing-*`, `/codebase-*`) — declares the same contract. `mstar-harness-core` is its single authority: this reference holds the contract itself, core's `## Entry contract` section points here, lifecycle and Done ownership stay in core, role selection stays with `mstar-roles`, and each procedure with the owning method skill the entry names.
+
+## Load order
+
+Follow the Boot chain below; resolve Mode, View, Authority and Exit before any work starts. `mstar-harness-core` is read first and stays the conflict authority.
+
+## Two work modes
+
+| Mode | Owner | Entries |
+|------|-------|---------|
+| `lead` | `project-manager` owns orchestration: state machine, QC, PM Acceptance, delivery chain, Done | `pm` skill, `/iteration-start`, `/iteration-drive`, `/iteration-loop` |
+| `direct` | no orchestrator — one View completes one bounded unit and ends | `drt` skill and the direct commands in the inventory below |
+
+Direct sub-kinds and their authority: **`direct · read-only`** writes no tracked file and no store/state row, so the report is the deliverable; **`direct · writable`** writes tracked files only inside the declared scope, publishing the AC list before the first edit and an `AC | Evidence | Result` table at the end; **`direct · verification`** runs only explicitly authorized environment checks and delivers their evidence report.
+
+A direct entry dispatches no second role seat: when the request needs multi-plan or iteration work, the delivery chain, merge authorization, or independent multi-seat review, the session stops and names the lead entry to use instead.
+
+## Entry contract fields
+
+| Field | Meaning |
+|-------|---------|
+| `Mode` | `lead` \| `direct · read-only` \| `direct · writable` \| `direct · verification` |
+| `View` | The session perspective (role id); it wins over any host default seat |
+| `Boot` | The canonical ordered chain below; every other field is read in that order |
+| `Authority` | What the unit may do: full lifecycle (lead) / tracked writes inside scope / authorized environment checks only |
+| `Exit` | Lifecycle completion for `lead`; a report, an AC evidence report, or a verification report for `direct` |
+| `Escalation` | The lead entry named instead when the request exceeds this entry |
+
+Every entry declares these fields once — skill-form `## Entry` block or command-form `## Entry` block — and does not restate this mode table, the naming rule, or the exit template.
+
+### Boot chain
+
+`Boot` is the canonical chain — direct: entry → `mstar-harness-core` → this reference → `mstar-roles` → View reference (`references/<role>.md`) → owning method skill; lead: entry → `mstar-harness-core` → this reference → `mstar-roles` → PM reference (`mstar-roles/references/project-manager.md`). `mstar-roles` is only the role-selection step: it receives the already-resolved View and owns role identity plus preset selection, never Mode/View/Boot.
+
+## Naming rule
+
+`amazing-*` is a direct entry without repository writes (read-only or verification); `codebase-*` is a direct entry with repository writes; `iteration-*` is the lead iteration lifecycle; `pm` is the lead skill entry and `drt` is the direct skill entry — a skill, never a slash command.
+
+## Host binding
+
+`agent:` frontmatter stays a host default seat; the entry's body `View` is the session perspective and wins. A host default seat must not enable lead orchestration for a direct entry.
+
+## Entry inventory
+
+| Entry | Mode | View |
+|-------|------|------|
+| `pm` skill | `lead` | `project-manager` |
+| `/iteration-start`, `/iteration-drive`, `/iteration-loop` | `lead` | `project-manager` |
+| `drt` skill | `direct`, routed by request shape | the View its routing table selects |
+| `/amazing-audit` | `direct · read-only` | `code-reviewer` |
+| `/amazing-test-audit` | `direct · read-only` | `code-reviewer` |
+| `/amazing-pr-review` | `direct · read-only` | `code-reviewer` |
+| `/amazing-e2e-check` | `direct · verification` | `ops-engineer` |
+| `/codebase-comment-cleanup` | `direct · writable` | `fullstack-dev` |
+| `/codebase-arch-governance` | `direct · writable` | `fullstack-dev` |
+
+## Procedure
+
+1. Resolve Mode and View from the entry's own `## Entry` block — for the routed direct skill entry, from the request shape its routing names — and load that block's Boot list in order.
+2. `lead` → hand over to the core delivery loop; nothing further here applies.
+3. `direct · writable` → publish the AC list (observable, checkable items) before the first edit, work inside the declared scope, then publish the `AC | Evidence | Result` table.
+4. `direct · read-only` and `direct · verification` → do the bounded unit and publish the report.
+
+A direct entry exits with that artifact and nothing else: no plan file, no workflow or plan row, no Done, no QC tri-review, no PM Acceptance, no PR delivery chain. Work outside the declared scope stops there and names the lead entry instead — `pm` for a single plan or hotfix under PM ownership, `/iteration-start` for multi-plan or iteration work.
+
+## Exit evidence
+
+The deliverable is the artifact the Mode names: the read-only report; the `AC | Evidence | Result` table where every row maps an AC to a check the session actually ran; or the verification evidence report stating the exact command, range and result of each authorized check. A direct unit never claims Done, and an AC row without its evidence is a failed row.
+
+## References
+
+| When | Open |
+|------|------|
+| Lifecycle, state machine, Done ownership or the delivery chain is at issue | **`mstar-harness-core`** |
+| Role identity, preset selection or a per-role reference file is needed | **`mstar-roles`** |
+| A `lead` entry is at a phase gate, or dispatch/seat ownership is in question | **`mstar-phase-gates`** · **`mstar-dispatch-gates`** |

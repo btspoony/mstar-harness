@@ -12,18 +12,18 @@
  * each with a `focus` and a `qc<index>` `report_suffix` landing at
  * `{SDD_DIR}/review/qc1.md`…`qc3.md`.
  * - `mstar-harness-core` SKILL.md § 与其它 `mstar-*` skill 的加载契约 —
- * core stays the lifecycle/authorization semantic authority; the LOAD
- * SELECTION authority is `mstar-roles` (Spec A2: single load-selection
- * authority, no second mandatory-role table). Direct topics declare core
- * first in their Load Order / First action section, except three
- * exemptions keyed on exact names, each of which skips both the section
- * and the core-first check: standalone `mstar-coding-behavior`, the
- * standalone `mstar-doc-corpus` corpus contract, and the inbound-only
- * `mstar-engine-legacy` archive. The `mstar-roles` hub keeps its section
- * and declares its identity→preset decision matrix there (identity-first,
- * `Skill presets:` none/standard arms, role-owned methods,
- * unknown-preset refusal) plus the conditional core conflict-authority
- * pointer, in place of core-first.
+ * core stays the lifecycle/authorization semantic authority and owns
+ * entry / Boot resolution; the role-selection authority is `mstar-roles`
+ * (Spec A2: single role-selection authority, no second mandatory-role
+ * table). Direct topics declare core first in their Load Order / First
+ * action section, except three exemptions keyed on exact names, each of
+ * which skips both the section and the core-first check: standalone
+ * `mstar-coding-behavior`, the standalone `mstar-doc-corpus` corpus
+ * contract, and the inbound-only `mstar-engine-legacy` archive. The
+ * `mstar-roles` hub keeps its section and declares its identity→preset
+ * decision matrix there (identity-first, `Skill presets:` none/standard
+ * arms, role-owned methods, unknown-preset refusal) plus the conditional
+ * core conflict-authority pointer, in place of core-first.
  * - `mstar-engine-legacy` SKILL.md § Decision Rules (inbound-only) — the
  * engine-absent condition archive never names another `mstar-*` topic:
  * runtime skills may point at the archive, the archive never points at
@@ -288,7 +288,7 @@ export function validateRoleMapping(rolesDir: string, options: RoleMappingOption
 const LOAD_ORDER_HEADING_RE = /^#{1,6}\s+[^\r\n]*\b(?:load[\s-]*order|first\s+action)\b[^\r\n]*$/i;
 
 /** Required bootstrap assertions of the `mstar-roles` hub Load Order
- * section (mstar-roles § Load Order = single load-selection authority;
+ * section (mstar-roles § Load Order = single role-selection authority;
  * Spec A2 "identity→none/standard/methods assertions"): the identity
  * boundary, the Assignment `Skill presets:` decision field with its
  * `none` and `standard` arms, role-owned methods that load regardless of
@@ -390,7 +390,7 @@ export function collectLegacyArchiveReferenceTexts(skillsRoot: string): string[]
 /**
  * Lint load-order declarations across skill texts (mstar-harness-core
  * § 与其它 `mstar-*` skill 的加载契约 + mstar-roles § Load Order; Spec A2 —
- * single load-selection authority).
+ * single role-selection authority).
  *
  * Input: `skillTexts` maps skill name → full SKILL.md text. `mstar-harness-
  * core` itself and non-`mstar-*` skills are exempt.
@@ -478,7 +478,7 @@ export function lintLoadOrder(skillTexts: Record<string, string>): GateResult {
             "roles.loadorder.hub.bootstrap.missing",
             `skill "${name}" Load Order section is missing the hub bootstrap decision matrix: ${missing
               .map((m) => `"${m.marker}" (${m.why})`)
-              .join("; ")} (mstar-roles \u00a7 Load Order = single load-selection authority)`,
+              .join("; ")} (mstar-roles \u00a7 Load Order = single role-selection authority)`,
             "declare identity-first, the Skill presets none/standard decision, role-owned methods, and the unknown-preset / missing-identity refusal in the Load Order section",
           ),
         );

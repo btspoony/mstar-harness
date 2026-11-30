@@ -2,7 +2,7 @@
  * scripts/skill-eval/closure.test.ts — skill load closure
  * (SP2). Task 1 captured the before-state pins (HEAD 5d7aab93, conflict
  * inventory C1–C3); Task 2 applied the A2 semantics and FLIPPED the pins to
- * the after-state (single load-selection authority in the roles hub, core
+ * the after-state (single role-selection authority in the roles hub, core
  * as pointer/lifecycle authority, none-coherent leaf boundary, narrow
  * roles-bootstrap exception in lintLoadOrder).
  *
@@ -447,7 +447,7 @@ describe("skill load closure", () => {
     const hubStyleBootstrap = [
       "## Load Order",
       "",
-      "This skill is the **single load-selection authority**.",
+      "This skill is the **single role-selection authority**.",
       "1. Read this skill — **identity-first**: identity before any skill list.",
       "2. Apply the Assignment **`Skill presets:`** decision — explicit `none` ⇒ identity only; omitted substantive ⇒ `standard`; **role-owned** methods always load.",
       "3. **Unknown preset** ⇒ Needs Context / Blocked.",

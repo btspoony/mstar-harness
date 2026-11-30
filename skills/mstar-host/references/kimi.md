@@ -11,11 +11,16 @@ Parallel PM dispatch: read **`parallel-dispatch.md`** when dispatching **N ≥ 2
 - Plugin manifest: **`.kimi-plugin/plugin.json`** (plugin root is the **repo root**; paths stay `./skills/` and `./commands/`).
 - Runtime skills: repo `skills/` mounted by the plugin (`"skills": "./skills/"`).
 - Plugin commands: repo `commands/` → `/morning-star-harness:<name>` (e.g. `/morning-star-harness:iteration-start`).
-- **`sessionStart.skill: pm`** auto-loads the PM entry shim on new sessions; `pm` → **Read next** → `mstar-harness-core` → `project-manager.md`.
+- **`sessionStart.skill: pm`** auto-loads the PM entry shim on new sessions. It is a default, not a promotion: a `drt` entry keeps its direct work mode.
 - **`/skill:pm`** or **`pm` skill**: same PM entry when invoked manually.
+- **`/skill:drt`** or **`drt` skill**: direct entry — one View completes one bounded unit and ends; the direct commands (`/morning-star-harness:amazing-*`, `/morning-star-harness:codebase-*`) are the command-form.
 - Install (user-scoped): in Kimi TUI `/plugins install https://github.com/btspoony/mstar-harness` then `/plugins reload` (or `/new`).
 - Plugins are **user-scoped** (all projects); managed copy lives under `$KIMI_CODE_HOME/plugins/managed/` after `/plugins install`.
 - Project `.agents/skills/` symlinks are **not** required when using the plugin — commands and skills come from the plugin mount.
+
+## Entry resolution
+
+An entry is **skill-form** (**`/skill:pm`** or **`pm` skill** → lead; **`/skill:drt`** or **`drt` skill** → a direct entry) or **command-form** (**`/morning-star-harness:<name>`**: `/iteration-*` are lead, `/amazing-*` and `/codebase-*` are direct); either way follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. Frontmatter (**`agent`**) is only this host's default seat — it never changes the declared work mode, and a direct entry is not promoted to PM orchestration, not even by the session auto-load.
 
 ## Runtime and upgrade
 
@@ -33,11 +38,7 @@ Mount shape on this host: skills, commands and agents mount as text — no nativ
 
 ## Skill loading
 
-1. On session start: `pm` (via `sessionStart.skill`) → **Read next** loads `mstar-harness-core`, then `mstar-roles` → `project-manager.md` when PM is active.
-2. Read `mstar-host` and this Kimi reference.
-3. If Plan mode is active, read `kimi-plan-mode-bridge.md`.
-4. Load `mstar-roles` and the active role reference.
-5. Load topic skills on demand per the role reference.
+Sessions auto-load `pm` via `sessionStart.skill`; invoke any other entry by skill name (`/skill:<name>`) or as a `/morning-star-harness:<command>`, then follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. If Plan mode is active, read `kimi-plan-mode-bridge.md`.
 
 Use skill names in prompts and references. Avoid absolute local paths unless maintaining this repository or skills are not installed. Skill-root resolve (plugin mount `./skills/<name>/`) → `mstar-host` § Resolve loaded skill root.
 
@@ -131,8 +132,8 @@ Cannot emit required **N** → **`Blocked`**.
 | Surface | Path / invocation |
 |---------|-------------------|
 | Plugin skills | `/skill:<skill-name>` or auto-load from `skills/` via plugin |
-| Plugin commands | `/morning-star-harness:iteration-start` etc. |
-| Session entry | `sessionStart.skill: pm` → `mstar-harness-core` via pm **Read next** |
+| Plugin commands | `/morning-star-harness:iteration-start` etc. (`/iteration-*` lead, `/amazing-*` and `/codebase-*` direct) |
+| Session entry | `sessionStart.skill: pm` auto-loads lead; a direct entry is `/skill:drt` or the `drt` skill — Boot chain in `mstar-harness-core/references/entry-contract.md` |
 
 ## Files, shell, and approvals
 

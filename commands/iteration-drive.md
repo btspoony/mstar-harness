@@ -7,15 +7,18 @@ input: "[no args]"
 
 # Drive Iteration
 
-Drive the selected iteration to completion with one primary coordinator. **Not Done until whole-chain proof and Workflow Close Out** — an iteration-close, an open layer PR, a merge-ready exit or a single merge is not delivery.
-
 ## Entry
 
+- Work mode: `lead`
+- View: `project-manager`
+- Boot: `mstar-harness-core` → `references/entry-contract.md` → `mstar-roles` → `references/project-manager.md` → `mstar-iteration` → `mstar-iteration/references/command-shared-invariants.md` (shared PM invariants for execute through close, assignment preflight, session todos, continuous-execution STOP list) → the current phase's detail reference only
+- Exit: lifecycle completion (Workflow Close Out)
+
+Drive the selected iteration to completion with one primary coordinator. **Not Done until whole-chain proof and Workflow Close Out** — an iteration-close, an open layer PR, a merge-ready exit or a single merge is not delivery.
+
+## Args
+
 Accepts no arguments: reject a nonempty invocation before boot and name the supported no-argument form instead of broadening its scope. A leaf executor that receives this command refuses it on role grounds (`mstar-dispatch-gates`) and never promotes itself to PM.
-
-## Boot
-
-`mstar-harness-core` → `mstar-roles` → `references/project-manager.md` → `mstar-iteration` → **`mstar-iteration/references/command-shared-invariants.md`** (the shared PM invariants for execute through close, assignment preflight, session todos, continuous-execution STOP list) → the current phase's detail reference only.
 
 ## Execute
 

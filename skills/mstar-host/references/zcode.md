@@ -12,12 +12,16 @@ Parallel PM dispatch: read **`parallel-dispatch.md`** when dispatching **N ≥ 2
 - Runtime skills: repo `skills/` mounted by the plugin (`"skills": "./skills/"`).
 - Plugin commands: repo `commands/` → `/morning-star-harness:<name>` (e.g. `/morning-star-harness:iteration-start`).
 - Plugin agents: repo `agents/*.md` (role frontmatter `name` + **single-line quoted English `description`** — ZCode's flat frontmatter parser cannot read `|-` block scalars and silently drops nested `tools`/`permission` maps). ZCode registers them as callable `subagent_type`s in both bare (`fullstack-dev`) and plugin-qualified (`morning-star-harness:fullstack-dev`) forms (see C5).
-- **No `sessionStart.skill`** (ZCode has no Kimi-style session auto-load) — enter PM manually via **`/morning-star-harness:pm`** or the **`pm`** skill, then **Read next** → `mstar-harness-core` → `project-manager.md`.
+- **No `sessionStart.skill`** (ZCode has no Kimi-style session auto-load) — enter manually via **`/morning-star-harness:pm`** or the **`pm`** skill (lead), or **`/skill:drt`** or the **`drt`** skill (a direct entry).
 - **Plugin hooks** (`hooks/hooks.json`, ZCode-only surface, **CLI sessions only**): process hooks launch from the CLI hook surface, and a desktop interface that does not launch plugin process hooks runs none of these gates — use the supported CLI session there. **SessionStart** injects harness-workspace context ({HARNESS_DIR} + `status.json` summary) when a harness workspace is detected — a partial substitute for the missing session auto-load; **PreToolUse (Bash)** enforces the `mstar-branch-worktree` gates deterministically (no direct commit on the default protected branch → `MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1` escape; no bare `git push --force` → use `--force-with-lease`; disable with `MSTAR_BRANCH_GUARD=off`); **PreToolUse (Write|Edit)** runs the engine-backed coordination-write gate: under opt-in `.mstarc`/compass hard enforcement it blocks writes to harness coordination documents (`status.json`, workflow snapshots), and it **unconditionally** refuses the two authority invariants in every mode — a direct write to the issue/catalog store (`{HARNESS_DIR}/store.db`, `-wal`, `-shm`) and a write to a retired project register while the store is the active authority — plus an unreadable authority (below-floor runtime, missing `node:sqlite`, corrupt or busy store), which fails closed with the engine's refusal code. Soft-enforced and unrelated writes still pass silently. Disable the whole hook with `MSTAR_WRITE_GATE=off`. Silent no-op outside git repos / harness workspaces. Skill text stays authoritative; these hooks only backstop it.
 - **Hook surface follow-up** (owner: host adapter maintainer; tracked as `I-000250`): re-check this boundary when ZCode exposes a supported hook launch path for desktop sessions, or when a user reports a gate or notice whose hook silently does not run there; the follow-up is a `hooks/` change, not a new host package.
 - Install (user-scoped, recommended): `npx the harness CLI init --target zcode --scope global`, then in ZCode **Settings → Plugin Management → Discover** install **morning-star-harness** from the **mstar-local** marketplace. Direct-add also works without the CLI: the repo ships `.claude-plugin/marketplace.json` (root `marketplace.json` fallback), which ZCode discovers when refreshing a `github`-source marketplace.
 - Plugins are **user-scoped** (all projects); managed copy lives under `~/.zcode/cli/plugins/` after install.
 - Project `.agents/skills/` symlinks are **not** required when using the plugin — commands and skills come from the plugin mount.
+
+## Entry resolution
+
+An entry is **skill-form** (**`/morning-star-harness:pm`** or `/skill:pm` → lead; **`/skill:drt`** or the **`drt`** skill → a direct entry) or **command-form** (**`/morning-star-harness:<name>`**: `/iteration-*` are lead, `/amazing-*` and `/codebase-*` are direct); either way follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. Frontmatter (**`agent`**) is only this host's default seat — it never changes the declared work mode, and a direct entry is not promoted to PM orchestration.
 
 ## Runtime and upgrade
 
@@ -35,11 +39,7 @@ Mount shape on this host: skills, commands and agents mount as text, plus the ZC
 
 ## Skill loading
 
-1. On entry: invoke **`pm`** (via `/morning-star-harness:pm` or `/skill:pm`) → **Read next** loads `mstar-harness-core`, then `mstar-roles` → `project-manager.md` when PM is active.
-2. Read `mstar-host` and this ZCode reference.
-3. If Plan mode is active, read `zcode-plan-mode-bridge.md`.
-4. Load `mstar-roles` and the active role reference.
-5. Load topic skills on demand per the role reference.
+Invoke the entry by skill name — **`pm`** via `/morning-star-harness:pm` or `/skill:pm`, **`drt`** via `/skill:drt` — or as a `/morning-star-harness:<command>`, then follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. If Plan mode is active, read `zcode-plan-mode-bridge.md`.
 
 Use skill names in prompts and references. Avoid absolute local paths unless maintaining this repository or skills are not installed. Skill-root resolve (plugin mount `./skills/<name>/`) → `mstar-host` § Resolve loaded skill root.
 
@@ -56,7 +56,7 @@ Use skill names in prompts and references. Avoid absolute local paths unless mai
 | **Edit** / **Write** | Edits |
 | **Glob** / **Grep** | Search (prefer over shell find/grep) |
 | **WebSearch** / **WebFetch** | External docs / facts |
-| **Skill** | Invoke bundled skills (`/morning-star-harness:pm`, `mstar-harness-core`, …) |
+| **Skill** | Invoke bundled skills (`/morning-star-harness:pm`, `/skill:drt`, `mstar-harness-core`, …) |
 | **TaskOutput** / **TaskStop** | Long-running task management when present |
 
 OpenCode-style `question`/`task`, Cursor **Task**, and Kimi **AgentSwarm** are **not** ZCode tools — do not assume them.
@@ -158,8 +158,8 @@ Cannot emit required **N** → **`Blocked`**.
 | Surface | Path / invocation |
 |---------|-------------------|
 | Plugin skills | `/skill:<skill-name>` or auto-load from `skills/` via plugin |
-| Plugin commands | `/morning-star-harness:iteration-start` etc. |
-| Session entry | `/morning-star-harness:pm` or `/skill:pm` → `mstar-harness-core` via pm **Read next** |
+| Plugin commands | `/morning-star-harness:iteration-start` etc. (`/iteration-*` lead, `/amazing-*` and `/codebase-*` direct) |
+| Session entry | `/morning-star-harness:pm` or `/skill:pm` (lead); `/skill:drt` or the `drt` skill (direct entry) — Boot chain in `mstar-harness-core/references/entry-contract.md` |
 
 ## Files, shell, and approvals
 
@@ -177,7 +177,7 @@ Cannot emit required **N** → **`Blocked`**.
 - Plugin install materializes source under `~/.zcode/cli/plugins/` — edit the harness checkout + reinstall to pick up harness changes.
 - Session todos (`TodoWrite`) are not durable SSOT unless mirrored to `{HARNESS_DIR}`.
 - Morning Star roles **are** registered as ZCode subagent types from `agents/*.md` — but the shells are thin, so role binding is **still always** prompt + skill load (C5b); prefer bare role ids, the qualified form can fall back to the default prompt.
-- ZCode has no `sessionStart.skill`; new sessions do **not** auto-load PM — invoke `/morning-star-harness:pm` or `/skill:pm` manually.
+- ZCode has no `sessionStart.skill`; new sessions do **not** auto-load PM — invoke `/morning-star-harness:pm` or `/skill:pm` manually (or `/skill:drt` for a direct entry).
 
 ## Plugin/CLI version alignment
 

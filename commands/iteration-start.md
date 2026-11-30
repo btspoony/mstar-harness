@@ -7,15 +7,18 @@ input: "[direction] [pause]"
 
 # Start Iteration
 
+## Entry
+
+- Work mode: `lead`
+- View: `project-manager`
+- Boot: `mstar-harness-core` → `references/entry-contract.md` → `mstar-roles` → `references/project-manager.md` → `mstar-iteration` (route map: **start** → `references/phase-1-prepare.md`) → `mstar-phase-gates` + `mstar-dispatch-gates` → `mstar-conventions` / `mstar-artifacts` → `mstar-host` → active host reference (a host Plan-mode session also loads that host's plan-mode bridge)
+- Exit: lifecycle completion (start locked, then execute → iteration-close → whole-chain proof → Workflow Close Out)
+
 Phase 1 of a new iteration. **Phase 1 is complete only when the current prototype design is approved, the selected Review & Edit roles have returned (writing-specialist last) and PM locks the package — not when the files are first written.**
 
 ## Args
 
 `/iteration-start [direction] [pause]` — a token exactly `pause` (case-insensitive) stops after Phase 1 (lock + integration worktree) so `/iteration-drive` can resume later; the remaining tokens join into `direction`, a free-text hint that narrows the candidates and seeds `grill-me` **without** locking the direction. Without `pause`, auto-continue through execute, iteration-close, whole-chain proof and Workflow Close Out.
-
-## Boot
-
-`mstar-harness-core` → `mstar-roles` → `references/project-manager.md` → `mstar-iteration` (route map: **start** → `references/phase-1-prepare.md`) → `mstar-phase-gates` + `mstar-dispatch-gates` → `mstar-conventions` / `mstar-artifacts` → `mstar-host` → active host reference. A host Plan-mode session also loads that host's plan-mode bridge.
 
 ## Execute
 

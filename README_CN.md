@@ -69,10 +69,10 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 
 ## 使用
 
-每个会话进入一次 PM，然后用你自己的话描述要做什么；PM 会在该会话中推进整个流程。
+两类入口对应两种工作模式。每个会话进入一次 **lead** 入口后描述工作，由 lead 推进生命周期；或者用一条 **direct** 入口，在接收它的会话里完成一个有界单元。
 
-| 宿主 | 进入 PM |
-|------|---------|
+| 宿主 | 进入 lead 入口 |
+|------|----------------|
 | dsh | `pm` skill |
 | omp | `/skill:pm` |
 | OpenCode | `Project Manager` agent，或 `/pm` |
@@ -83,32 +83,35 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 | Codex | `/pm` |
 | Antigravity CLI（`agy`） | `/pm` |
 
-### 单任务（不跑迭代）
+### lead 入口
 
-给 PM 一个具体的请求，例如：*“给公开 API 加上限流，并补上测试。”* PM 会补全模糊之处、写计划，然后在功能分支上走完 实现 → 独立 QC 审查 → 验收 → 完成。本轮没有修掉的已确认问题会被记录为 issue，而不是丢掉。最终结果由你检查并合并。
+`pm` 与 `/iteration-*` 命令负责跑生命周期：状态机、独立 QC、PM Acceptance、交付链与 Done。
 
-### 迭代
-
-| 命令 | 何时 |
+| 入口 | 何时 |
 |------|------|
+| `pm` skill / `/pm` | 一个具体请求或 hotfix —— 例如*“给公开 API 加上限流，并补上测试。”* PM 补全模糊之处、写计划，在功能分支上走完 实现 → 独立 QC 审查 → 验收 → 完成。本轮没有修掉的已确认问题会被记录为 issue，而不是丢掉。 |
 | `/iteration-start [direction] [pause]` | Phase 1：通过交互式方向锁定（grill-me）产出本次迭代的 compass 与计划，随后自动推进执行（含分层 PR）、iteration-close 直到 Workflow Close Out。`pause` 停在 Phase 1，稍后用 `/iteration-drive` 继续。 |
 | `/iteration-drive` | 恢复或继续推进已锁定的迭代，不接受参数。 |
 | `/iteration-loop [direction] [scale]` | 同样的生命周期全程自动，但没有交互阶段。`scale`（`S` / `M` / `L` / `XL`）限制本次迭代承接的 plan 数量。 |
 
 一次迭代只有走完 Workflow Close Out 才算结束：阶段关闭、PR 处于打开状态或 PR 已合并，单独都不算完成。各宿主的命令拼写不同 —— 有的需要插件前缀，Codex 只在 project scope 安装命令 skill；参数形式与各宿主差异见 [`docs/commands.md`](docs/commands.md)。
 
-### 审计、Review 与验证
+### direct 入口
+
+`drt` skill 入口 —— 像 `pm` 一样以 skill 方式调用（例如在支持 skill 调用的宿主上用 `/skill:drt`）—— 在接收它的会话里完成一个有界单元并停下：停在报告，写了代码则先公布验收标准、再在结束时停在 `AC | Evidence | Result` 表，验证请求则停在已授权环境检查的证据报告。它不登记 plan、不签署 Done、不跑交付链。direct 入口不派发第二个角色席位：需要多个 plan、迭代、交付链、合并授权或独立多席位评审时，改用 lead 入口。
+
+`/amazing-*` 与 `/codebase-*` 命令是同一个 direct 模式。`amazing-*` 表示**不写仓库**（只读或验证）；`codebase-*` 表示**会写仓库**。
 
 | 命令 | 何时 |
 |------|------|
-| `/codebase-audit [keywords]` | 只读盘点，产出按优先级排序、可直接执行的改进计划；按类别聚焦（`bug`、`security`、`perf`、`tech-debt`、…）可缩小范围。 |
-| `/codebase-comment-cleanup [path\|subsystem] [dry-run]` | 把每条代码注释归入 删除 / ADR / issue / 保留并定型 四类；按 PR 逐个收紧（ratchet）只读取本次 diff 触及的注释，因此闸门只判定本次变更新增或修改的注释，既有语料保持 advisory。 |
-| `/codebase-arch-governance [path\|subsystem] [dry-run] [rounds N]` | 把代码库分闭环批次收敛到其当前需求本应产出的形态：每批只做总复杂度最低的一项改动，迁移全部调用方、删除被替代的实现，并把已确立的规则固化为可执行检查。`dry-run` 只在回复中给出排序后的候选与已观测基线——不建审计运行目录、不写报告/证据文件、不捕获 issue、不写 ADR，也不改代码。`rounds N`（正整数，默认 1）限定一次调用可完成的闭环批次数。 |
+| `/amazing-audit [keywords]` | 只读盘点，产出按优先级排序、可直接执行的改进计划；按类别聚焦（`bug`、`security`、`perf`、`tech-debt`、…）可缩小范围。 |
 | `/amazing-pr-review [pr\|branch] [quick\|default\|deep]` | 合并前审查 PR 或分支，三档强度，最终给出唯一结论：settled（无中断完成、必需领域全部打开、已解析的 diff basis 可读且完整）的 run 按 finding tally 给出 `ship it`、`needs fixes` 或 `blocked`；仅在三种情况下给出唯一派生的 `incomplete`：run 在综合之前被中止，必需领域从未打开，或已解析的 diff basis 不可读。超过 wall clock 预算不属于这三种情况：完整覆盖的 run 即使超时，仍按 tally 给出结论，并把超时作为 note 声明。 |
 | `/amazing-test-audit [scope] [quick\|deep] [campaign]` | 对测试面做只读审计 → 产出删除、修复、合并或迁移测试的计划。 |
 | `/amazing-e2e-check [environment] [scenarios]` | 在独立 workflow 中运行你明确要求的浏览器、真机或安装部署场景。 |
+| `/codebase-comment-cleanup [path\|subsystem] [dry-run]` | 把每条代码注释归入 删除 / ADR / issue / 保留并定型 四类；按 PR 逐个收紧（ratchet）只读取本次 diff 触及的注释，因此闸门只判定本次变更新增或修改的注释，既有语料保持 advisory。 |
+| `/codebase-arch-governance [path\|subsystem] [dry-run] [rounds N]` | 把代码库分闭环批次收敛到其当前需求本应产出的形态：每批只做总复杂度最低的一项改动，迁移全部调用方、删除被替代的实现，并把已确立的规则固化为可执行检查。`dry-run` 只在回复中给出排序后的候选与已观测基线——不建审计运行目录、不写报告/证据文件、不捕获 issue、不写 ADR，也不改代码。`rounds N`（正整数，默认 1）限定一次调用可完成的闭环批次数。 |
 
-审计类入口只读取并报告，不改你的代码——`/codebase-arch-governance` 是例外：默认在常规 plan 门禁下执行闭环批次，`dry-run` 只报告。有两条边界要知道：`/amazing-pr-review` 在你给出 PR 编号时会把发现以 comment review 发布到 GitHub —— 它从不 approve、request changes 或 merge；`/amazing-e2e-check` 只在你主动要求时运行，其中触及真实环境的步骤需要明确授权。
+`amazing-*` 入口只读取并报告，从不改你的代码；`codebase-*` 会。有两条边界要知道：`/amazing-pr-review` 在你给出 PR 编号时会把发现以 comment review 发布到 GitHub —— 它从不 approve、request changes 或 merge；`/amazing-e2e-check` 只在你主动要求时运行，其中触及真实环境的步骤需要明确授权。参数、逐条细节与归属 skill 见 [`docs/commands.md`](docs/commands.md)。
 
 ## 工作流
 

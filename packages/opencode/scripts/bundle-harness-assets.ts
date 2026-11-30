@@ -42,7 +42,7 @@ export function mergeTree(label: string, from: string, to: string) {
 if (import.meta.main) {
   copyTree("skills", sourceSkills, destSkills);
   copyTree("agents", sourceAgents, destAgents);
-  // Primary seats (the `mode: primary` project-manager) are OpenCode-only —
+  // Primary seats (`mode: primary` project-manager and drt) are OpenCode-only —
   // repo-root agents/ is the cross-host subagent surface and must not carry them.
   mergeTree("opencode-agents", sourceOpenCodeAgents, destAgents);
   copyTree("commands", sourceCommands, destCommands);

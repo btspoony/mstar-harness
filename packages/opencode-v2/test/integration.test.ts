@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, resolve, join } from "node:path";
 import { describe, expect, test } from "bun:test";
@@ -133,7 +133,7 @@ describe("built OpenCode V2 package integration", () => {
   test("registers a bundled command with its template through the built entry", async () => {
     const fixture = hostFixture();
     await setup(fixture);
-    const command = fixture.commands["codebase-audit"];
+    const command = fixture.commands["amazing-audit"];
     expect(command).toBeDefined();
     if (!command) return;
     await Effect.runPromise(command.execute({
@@ -147,7 +147,7 @@ describe("built OpenCode V2 package integration", () => {
     const userPrompt = "audit this repository";
     expect(text.length).toBeGreaterThan(userPrompt.length);
     expect(text.endsWith(`\n\n${userPrompt}`)).toBe(true);
-    expect(fixture.prompts[0]?.agents).toEqual([{ name: "project-manager" }]);
+    expect(fixture.prompts[0]?.agents).toEqual([{ name: "drt" }]);
   });
 
   test("resolves and reads nested role references from the registered skill location", async () => {
@@ -158,7 +158,12 @@ describe("built OpenCode V2 package integration", () => {
     if (!skill) return;
 
     const skillSource = readFileSync(skill.path, "utf8");
-    const reference = skillSource.match(/references\/[\w./-]+\.md/)?.[0];
+    // Only a reference this skill owns: a path preceded by another skill's name
+    // (`mstar-harness-core/references/…`) is a cross-skill citation and does not
+    // resolve under this skill's directory.
+    const reference = [...skillSource.matchAll(/(?:^|[^/\w-])(references\/[\w./-]+\.md)/gm)]
+      .map((match) => match[1]!)
+      .find((candidate) => existsSync(resolve(dirname(skill.path), candidate)));
     expect(reference).toBeDefined();
     if (!reference) return;
 
@@ -232,7 +237,7 @@ describe("built OpenCode V2 package integration", () => {
       };
       await expect(Effect.runPromise(writeGate!(admittedEdit))).resolves.toBeUndefined();
 
-      const command = fixture.commands["codebase-audit"];
+      const command = fixture.commands["amazing-audit"];
       expect(command).toBeDefined();
       if (!command) return;
       await Effect.runPromise(command.execute({

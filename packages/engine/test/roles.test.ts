@@ -15,7 +15,7 @@
  * (`qc1.md`…`qc3.md` under `{SDD_DIR}/review/`).
  * - Load-order contract: `mstar-harness-core` SKILL.md § 与其它 `mstar-*`
  * skill 的加载契约 + `mstar-roles` SKILL.md § Load Order (Spec A2 —
- * single load-selection authority): direct topics declare core-first
+ * single role-selection authority): direct topics declare core-first
  * except exact standalone `mstar-coding-behavior` (no mandatory load
  * declaration) and the `mstar-roles` hub bootstrap (identity→preset
  * decision matrix: identity-first / Skill presets none+standard /
@@ -509,7 +509,7 @@ describe("lintLoadOrder", () => {
 
   const HUB_OK =
     "## Load Order\n\n" +
-    "This hub is the **single load-selection authority**.\n\n" +
+    "This hub is the **single role-selection authority**.\n\n" +
     "1. Read this skill — **identity-first**: mission, scope, NEVER rules before any skill list.\n" +
     "2. Apply the Assignment **`Skill presets:`** decision — explicit `none` ⇒ no optional topic preset; " +
     "omitted on a substantive round ⇒ `standard`; **role-owned** methods load regardless of preset.\n" +

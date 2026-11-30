@@ -8,7 +8,12 @@ Parallel PM dispatch: **`parallel-dispatch.md`** (Task tool uses same turn model
 
 - Skill root: load by skill **name**; filesystem fallback → `mstar-host` § Resolve loaded skill root (`~/.cursor/plugins/local/morning-star-harness/skills/<name>/` or project `.cursor/plugins/morning-star-harness/skills/<name>/`). Never app-cwd `skills/<name>/`.
 - Role prompts: `mstar-roles`; **`/pm`** or **`pm` skill** → general PM orchestration (per-plan dispatch, gates, QC) without an iteration command. Host **`commands/`** for formal iteration runs (start → execute with layer delivery alongside → close → close-delta layer if nonempty, then whole-chain proof; semantics → **`mstar-iteration`**).
+- **Direct entry**: **`drt` skill** → one View completes one bounded unit and ends; the direct commands (`/amazing-*`, `/codebase-*`) are the command-form.
 - Routing-eval: `.cursor/skills/mstar-routing-eval/` — regression tooling only; not runtime load order.
+
+## Entry resolution
+
+An entry is **skill-form** (**`/pm`** or **`pm` skill** → lead; **`drt` skill** → a direct entry) or **command-form** (host **`commands/<name>.md`**: `/iteration-*` are lead, `/amazing-*` and `/codebase-*` are direct); either way follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. Frontmatter (**`agent`**) is only this host's default seat — it never changes the declared work mode, and a direct entry is not promoted to PM orchestration.
 
 ## Runtime and upgrade
 

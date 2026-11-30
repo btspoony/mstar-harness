@@ -7,6 +7,10 @@ description: Spec-Driven 双阶段门禁：Prepare（specify→clarify→plan）
 
 **首次 Read 本 skill 前：必须先 Read `mstar-harness-core`（SKILL.md）。** `{PLAN_DIR}` / plan 文件落盘见 **`mstar-conventions`**。冲突时 **以 `mstar-harness-core` 为准**。
 
+## 适用范围：`lead` only
+
+本 skill 的阶段门禁属于 `lead` 生命周期。`direct` 单元不经过 Prepare/Execute 门禁、不写 plan 行、不签 Done；其 Mode / Authority / 退出产物由 **`mstar-harness-core/references/entry-contract.md`** 拥有，本 skill 不复述。
+
 ## Spec-Driven 双阶段门禁（非热修强制）
 
 ### A. Prepare：`specify → clarify → plan`

@@ -9,9 +9,9 @@ description: "Use when creating/rewriting a skill (`SKILL.md`), narrowing a desc
 
 ## Load Order
 
-在本 harness 仓库内工作时：先 Read **`mstar-harness-core`**（加载 / 冲突裁决），仓库维护另遵根目录 `AGENTS.md`；在其它仓库 / 宿主上按当地入口文档加载，本文件的原则与门控仍然适用。
+在本 harness 仓库内工作时：先 Read **`mstar-harness-core`**（加载 / 冲突裁决），仓库维护另遵根目录 `AGENTS.md`；在其它仓库 / 宿主上按当地入口文档加载，本文件的原则与门控仍然适用。改现有 skill 时：读完被改 skill 及其 SSOT 引用；禁止仅为文风重写相邻 skill。
 
-改现有 skill 时：读完被改 skill 及其 SSOT 引用；禁止仅为文风重写相邻 skill。
+**Load Order 契约**：skill 的 Load order 只声明 core-first 加该 skill 自身的前置资源，从不复制全局 entry Boot 链（唯一权威 → **`mstar-harness-core/references/entry-contract.md`**）。
 
 ## Workflow
 
@@ -85,9 +85,9 @@ description: Use when...
 - `description`：**触发契约**，不是流程摘要。写清症状、上下文、角色、产物与排除条件。
 - 第三人称；足够具体以避免无关加载（原则 3）。
 - 禁止在 description 里总结整条 workflow（否则 agent 可能只跟摘要、跳过 body）。
+- **Entry skills**（`pm`、`drt`）另须声明 `## Entry` 契约块（Mode / View / Boot / Authority / Exit / Escalation），字段内容只在 **`mstar-harness-core/references/entry-contract.md`**。
 
-Bad：`Explains how to write plans with steps, tests, commits, and review gates.`  
-Better：`Use when a non-trivial task has a spec or requirements and needs a written implementation plan before code changes.`
+Bad：`Explains how to write plans with steps, tests, commits, and review gates.`；Better：`Use when a non-trivial task has a spec or requirements and needs a written implementation plan before code changes.`
 
 ## 默认 Body 结构
 

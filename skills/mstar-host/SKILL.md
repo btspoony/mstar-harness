@@ -17,13 +17,13 @@ Read **`mstar-harness-core`** before this skill (even when the host injects proj
 
 ## Default path
 
-1. Read `mstar-harness-core`
-2. Read **`mstar-host`** (this skill) and detect host below
-3. Read **`references/<host>.md`** for the active host
-4. Load role via `mstar-roles`
-5. Execute with evidence-first completion checks
+This skill adapts **host detection, tools and invocation only** — it owns no load order. The Boot chain for every entry (skill-form or command-form) is owned by `mstar-harness-core/references/entry-contract.md`; each host reference states only its own entry spelling.
 
-Load topic skills **on demand** per `mstar-roles` (do not read every `mstar-*` skill by default). Cursor routing-eval (`.cursor/skills/mstar-routing-eval/`) is regression tooling only — not part of runtime load order.
+1. Read **`mstar-host`** (this skill) and detect host below
+2. Read **`references/<host>.md`** for the active host
+3. Follow the Boot chain in `mstar-harness-core/references/entry-contract.md`, then execute with evidence-first completion checks
+
+Cursor routing-eval (`.cursor/skills/mstar-routing-eval/`) is regression tooling only — not part of runtime load order.
 
 ## Detect active host
 
@@ -130,7 +130,7 @@ Authoring convention: **`mstar-skill-authoring`** § Skill-relative script and a
 
 ## Workflow
 
-按 `## Default path` 执行：Read `mstar-harness-core` → 读本 skill 并按 `## Detect active host` 检测宿主（`devin` → `agy` → `cursor` → `opencode` → `omp` → `dsh` → `kimi` → `zcode` → `codex`）→ 读 `references/<host>.md`（计划模式另读对应 plan-mode bridge）→ 经 `mstar-roles` 加载角色 → 执行并以证据收尾。topic skill 按需加载，不默认通读。
+按 `## Default path` 执行：读本 skill 并按 `## Detect active host` 检测宿主（`devin` → `agy` → `cursor` → `opencode` → `omp` → `dsh` → `kimi` → `zcode` → `codex`）→ 读 `references/<host>.md`（计划模式另读对应 plan-mode bridge）→ 按 `mstar-harness-core/references/entry-contract.md` 的 Boot 链加载 → 执行并以证据收尾。
 
 ## Evidence
 

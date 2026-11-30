@@ -33,7 +33,7 @@ return_shape: the result envelope; stop when the assigned scope is covered
 | Operator path | Script | Seats |
 |---|---|---|
 | Plan QC tri (`execution_mode: sdd`, conversation-only review) | § 1 `mstar-qc-tri` | 3 (`qc-specialist`, `qc-specialist-2`, `qc-specialist-3`) |
-| `/codebase-audit` large-repo category fan-out | § 2 `mstar-audit-fanout` | 9 (one per audit category) |
+| `/amazing-audit` large-repo category fan-out | § 2 `mstar-audit-fanout` | 9 (one per audit category) |
 | `/amazing-pr-review deep` | § 3 `mstar-pr-seats` | 3–4 (2–3 domain + optional cross-domain security) |
 | `/amazing-pr-review` default tier, seats kept off the durable teammate budget | § 3 `mstar-pr-seats` | 2 domain lenses the tier selected |
 | SDD task review that must not take a durable teammate seat | § 4 `mstar-review-single` | 1 |
@@ -58,11 +58,11 @@ return_shape: the result envelope; stop when the assigned scope is covered
 
 ## 2. `mstar-audit-fanout` — large-repo category fan-out
 
-**File** `@mstar-harness/dsh/workflows/mstar-audit-fanout.js` (this repo: `packages/dsh/workflows/mstar-audit-fanout.js`) · **Use** `/codebase-audit` on a repo large enough to need per-category read-only fan-out. Reconciling, vetting and the review report stay with the audit executor (main agent).
+**File** `@mstar-harness/dsh/workflows/mstar-audit-fanout.js` (this repo: `packages/dsh/workflows/mstar-audit-fanout.js`) · **Use** `/amazing-audit` on a repo large enough to need per-category read-only fan-out. Reconciling, vetting and the review report stay with the audit executor (main agent).
 
 **`meta`**
 ```json
-{ "name": "mstar-audit-fanout", "description": "Large-repo codebase audit: one read-only audit seat per category, each returning findings in the audit finding format.", "whenToUse": "dsh host, /codebase-audit on a repo large enough to need per-category parallel read-only fan-out (N >= 3).", "phases": [{ "title": "bug" }, { "title": "security" }, { "title": "perf" }, { "title": "tests" }, { "title": "tech-debt" }, { "title": "migration" }, { "title": "dx" }, { "title": "docs" }, { "title": "direction" }] }
+{ "name": "mstar-audit-fanout", "description": "Large-repo codebase audit: one read-only audit seat per category, each returning findings in the audit finding format.", "whenToUse": "dsh host, /amazing-audit on a repo large enough to need per-category parallel read-only fan-out (N >= 3).", "phases": [{ "title": "bug" }, { "title": "security" }, { "title": "perf" }, { "title": "tests" }, { "title": "tech-debt" }, { "title": "migration" }, { "title": "dx" }, { "title": "docs" }, { "title": "direction" }] }
 ```
 
 `args` — `repo`, `auditRef` and `recon` are required strings; `categories` is optional and omitted means all nine:

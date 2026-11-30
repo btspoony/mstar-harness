@@ -20,7 +20,7 @@ export const PROJECT_COMMAND_NAMES = [
   "iteration-start",
   "iteration-drive",
   "iteration-loop",
-  "codebase-audit",
+  "amazing-audit",
   "codebase-comment-cleanup",
   "codebase-arch-governance",
   "amazing-test-audit",

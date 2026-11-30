@@ -2,7 +2,7 @@
  * OpenCode agents overlay contract — `bundle-harness-assets` copies the
  * shared repo-root `agents/` (the cross-host subagent surface) into
  * `harness-agents/`, then overlays this package's OpenCode-only `agents/`
- * (the `mode: primary` project-manager seat) on top.
+ * (the `mode: primary` seats: `project-manager`, `drt`) on top.
  *
  * The overlay is the only mechanism that preserves PM for OpenCode, so the
  * real-mirror assertions below pin its presence in the generated
@@ -55,15 +55,19 @@ describe("mergeTree — overlay contract on a tiny fixture", () => {
       await writeFile(join(dest, "fullstack-dev.md"), "---\nmode: subagent\n---\nsource: shared-shell\n");
       await writeFile(join(dest, "project-manager.md"), "---\nmode: subagent\n---\nsource: stale-seat\n");
       await writeFile(join(src, "project-manager.md"), "---\nmode: primary\n---\nsource: opencode-overlay\n");
+      await writeFile(join(src, "drt.md"), "---\nmode: primary\npermission:\n  task:\n    \"*\": deny\n---\nsource: opencode-overlay\n");
 
       mergeTree("opencode-agents", src, dest);
 
-      expect(readdirSync(dest).sort()).toEqual(["fullstack-dev.md", "project-manager.md"]);
+      expect(readdirSync(dest).sort()).toEqual(["drt.md", "fullstack-dev.md", "project-manager.md"]);
       expect(readFileSync(join(dest, "fullstack-dev.md"), "utf8")).toContain("source: shared-shell");
       const primary = readFileSync(join(dest, "project-manager.md"), "utf8");
       expect(primary).toContain("mode: primary");
       expect(primary).toContain("source: opencode-overlay");
       expect(primary).not.toContain("source: stale-seat");
+      const direct = readFileSync(join(dest, "drt.md"), "utf8");
+      expect(direct).toContain("mode: primary");
+      expect(direct).toContain('"*": deny');
     } finally {
       await cleanup();
     }
@@ -98,11 +102,12 @@ describe("mergeTree — overlay contract on a tiny fixture", () => {
 // bundle-assets (the build runs it before the test suite in CI), so this
 // fails in CI if the overlay merge is ever dropped. Skips in bare checkouts
 // where bundle-assets has not run.
-test.skipIf(!existsSync(destAgents))("the bundled overlay exposes the primary PM and shared agents to OpenCode", async () => {
+test.skipIf(!existsSync(destAgents))("the bundled overlay exposes both primary seats and the shared agents to OpenCode", async () => {
   const hooks = await MorningStarHarnessPlugin();
   const config: Parameters<NonNullable<typeof hooks.config>>[0] = {};
   await hooks.config?.(config);
   expect(config.agent?.["project-manager"]?.mode).toBe("primary");
+  expect(config.agent?.["drt"]?.mode).toBe("primary");
   expect(config.agent?.["fullstack-dev"]?.mode).toBe("subagent");
 });
 
