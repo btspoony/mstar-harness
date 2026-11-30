@@ -8,6 +8,39 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [5.0.1] - 2026-11-30
+
+### Added
+
+- Added `mstar store backup --pre-cutover --out <abs-manifest>`: a verified recovery point for a **combined store**. It publishes one image of the store's own `store.db` as `<manifest>.execution.db`, reopened and verified against its own bytes and row counts, under a manifest whose `kind` is `pre-cutover`. The verb proves the execution generation did not move across the copy and refuses (`collaboration.backup-incomplete`) when a collaboration authority is `ACTIVE`, when the generation moved, or when the destination is occupied — an image without a manifest is an interrupted attempt, never a backup.
+- `mstar store collaboration restore` refuses a `pre-cutover` manifest by name: it is the operator's own copy of the combined store and is not restorable as a collaboration pair. A pair manifest published by an earlier build restores exactly as before.
+- Added **Antigravity CLI (`agy`)** host support: `.antigravity-plugin/plugin.json` manifest (registered in `VERSION_SURFACES`), root `mcp_config.json`, and root `hooks.json` (`SessionStart`, `PreToolUse(run_command)`, `PreToolUse(write_file|edit_file)` via `--host agy` in the shared hook bundles).
+- Added `agy` host detection (`invoke_subagent` / `define_subagent` / `manage_subagents` / `ask_question` / `update_steps`) and skill-root resolution in `@mstar-harness/engine`, health/MCP/version checks in `@mstar-harness/commands`, and `init --target agy` / `doctor --target agy` in `@mstar-harness/cli` (including project-scoped `.agents/skills/` command symlinks).
+- Added `mstar-host` reference `skills/mstar-host/references/agy.md` and updated `INSTALL.md`, `docs/runtime-reference.md`, `README.md`, and `README_CN.md`.
+- **Layout & interaction defaults for `DESIGN.md`.** Added spec §2.10 plus `mstar-design-md/references/layout-discipline.md`: no nested surface or explanatory copy, a roughly 90:10 neutral-to-accent area budget, spacing on the base grid, one icon frame, intent-reveal for secondary actions, and safe-triangle menus. Body-only; overrides record the replaced rule and reason.
+- Template `DESIGN.md.template` gains the matching body section; `scripts/skill-budgets.manifest.json` records the new reference.
+
+### Changed
+
+- **Two work modes replace the single PM-only entry model.** `lead` entries — `pm` and `/iteration-*` — keep the lifecycle: state machine, independent QC, PM Acceptance, delivery chain, Done. `direct` entries finish one bounded unit and end at a report, or at an `AC | Evidence | Result` table when they write code; they register no plan, sign no Done, and run no delivery chain.
+- **Command naming now states the write boundary.** `amazing-*` commands make no repository writes (read-only or verification); `codebase-*` commands write the repository.
+- Renamed `/codebase-audit` to `/amazing-audit`; no compatibility alias ships.
+- Added the `drt` skill entry — a skill entry like `pm`, not a slash command — for direct requests that have no dedicated command. The command count stays nine.
+- **One owner for the skill loading order.** The entry and Boot order is owned by `mstar-harness-core` → `references/entry-contract.md`; `mstar-roles` owns role identity and preset selection only.
+- Raised the omp host baseline to `@oh-my-pi/pi-coding-agent` **19.2.1** in the root and `@mstar-harness/omp` devDependencies, and moved the optional omp peer to `^19.2.1` so the packaged-plugin smoke test validates against the host range the package declares.
+
+### Fixed
+
+- Fixed a **conflict-fork merge proof** that admitted an old common ancestor of the fork: a recorded conflict now reopens admission only when the observation carries exactly one current head equal to the confirmed terminal repair event's own digest (`remoteEventHead`), the same rule for issue and project records. An ancestor, a surviving fork head, any later position, and a multi-head provider journal all stay blocked, and the blocked send is refused by the admission path with `remote.dispatch-refused`. A head that has moved past the repair does not recover by binding alone: the authorized owner publishes a successor generation, the lane is bound to it and re-observed, the registration is re-prepared under a new operation id, and only then dispatched.
+
+### Removed
+
+- **Dead project list columns.** Removed the unused `columns` / `meta` table definitions (and their imports) from the shared UI `Projects` screen, which renders its list without them, plus the now-unread `ProjectsCopy.columns` strings in both locales.
+
+### Version alignment
+
+- Bump monorepo root, `@mstar-harness/opencode`, `@mstar-harness/opencode-v2`, `@mstar-harness/cli`, `@mstar-harness/engine`, `@mstar-harness/dsh`, Cursor/Codex/Kimi/ZCode/omp/Claude plugin manifests, the portable Agent Plugins manifest, and both marketplace manifests: **→ 5.0.1**.
+
 ## [5.0.0] - 2026-11-28
 
 ### Breaking

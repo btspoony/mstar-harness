@@ -29,22 +29,22 @@ import { existsSync as existsSync13, mkdirSync as mkdirSync5, readdirSync as rea
 import { execFileSync as execFileSync5 } from "node:child_process";
 import { basename as basename8, dirname as dirname13, isAbsolute as isAbsolute6, join as join18, relative as relative4, resolve as resolve15 } from "node:path";
 import { basename as basename9, isAbsolute as isAbsolute8, join as join20, relative as relative5, resolve as resolve16, sep as sep8 } from "node:path";
-import { closeSync as closeSync2, existsSync as existsSync16, fstatSync as fstatSync2, openSync as openSync2, readFileSync as readFileSync17, readdirSync as readdirSync10, statSync as statSync7, unlinkSync as unlinkSync4 } from "node:fs";
+import { closeSync as closeSync3, existsSync as existsSync16, fstatSync as fstatSync2, openSync as openSync3, readFileSync as readFileSync17, readdirSync as readdirSync10, statSync as statSync7, unlinkSync as unlinkSync4 } from "node:fs";
 import { dirname as dirname14, isAbsolute as isAbsolute10, join as join22, resolve as resolve18, sep as sep10 } from "node:path";
 import { createRequire as createRequire2 } from "node:module";
 import { createHash as createHash16, randomUUID as randomUUID11 } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { closeSync as closeSync3, existsSync as existsSync17, fstatSync as fstatSync3, fsyncSync, linkSync as linkSync2, lstatSync as lstatSync8, openSync as openSync3, readSync, statSync as statSync8, unlinkSync as unlinkSync5 } from "node:fs";
+import { closeSync as closeSync4, existsSync as existsSync17, fstatSync as fstatSync3, fsyncSync as fsyncSync2, linkSync as linkSync2, lstatSync as lstatSync8, openSync as openSync4, readSync, statSync as statSync8, unlinkSync as unlinkSync5 } from "node:fs";
 import { basename as basename10, dirname as dirname15, join as join23, resolve as resolve19, sep as sep11 } from "node:path";
 import {
   accessSync,
-  closeSync as closeSync4,
+  closeSync as closeSync5,
   constants as constants2,
   existsSync as existsSync18,
   linkSync as linkSync3,
   lstatSync as lstatSync9,
   mkdirSync as mkdirSync7,
-  openSync as openSync4,
+  openSync as openSync5,
   readFileSync as readFileSync18,
   renameSync as renameSync4,
   rmdirSync as rmdirSync2,
@@ -2441,6 +2441,7 @@ var init_milestone_store = __esm(() => {
 var PROVIDER_ISSUE_ID;
 var SEVERITY_RANK;
 var TERMINAL;
+var INSTANT_SECONDS_END;
 var init_collaboration_remote_read = __esm(() => {
   init_collaboration_store();
   init_collaboration_identity();
@@ -2451,6 +2452,7 @@ var init_collaboration_remote_read = __esm(() => {
   PROVIDER_ISSUE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   SEVERITY_RANK = { critical: 5, high: 4, medium: 3, low: 2, nit: 1 };
   TERMINAL = new Set(["resolved", "waived", "duplicate", "superseded", "obsolete"]);
+  INSTANT_SECONDS_END = "YYYY-MM-DDTHH:MM:SS".length;
 });
 var ISSUE_MOVE_ROUTES;
 var PROVIDER_ISSUE_ID2;
@@ -3777,23 +3779,23 @@ function ensureJournalForRead(dbPath) {
     return;
   let journal;
   try {
-    journal = openSync3(`${dbPath}-wal`, "wx");
+    journal = openSync4(`${dbPath}-wal`, "wx");
   } catch {
     return;
   }
-  closeSync3(journal);
+  closeSync4(journal);
 }
 function walShapedStoreFile(dbPath) {
   const header = Buffer.alloc(DATABASE_HEADER_BYTES);
   try {
-    const source = openSync3(dbPath, "r");
+    const source = openSync4(dbPath, "r");
     try {
       const bytes = fstatSync3(source).size;
       if (readSync(source, header, 0, header.length, 0) < header.length)
         return false;
       return isWalFormatDatabase(header, bytes);
     } finally {
-      closeSync3(source);
+      closeSync4(source);
     }
   } catch {
     return false;
@@ -13364,6 +13366,7 @@ var moveHandoffDocumentSchema = object({
 init_collaboration_store();
 init_issue();
 init_git_probe();
+init_issue();
 init_catalog();
 init_collaboration_identity();
 init_collaboration_store();

@@ -6,6 +6,20 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.0.1] - 2026-11-30
+
+### Changed
+
+- Raised the omp host baseline to `@oh-my-pi/pi-coding-agent` **19.2.1** in the root and `@mstar-harness/omp` devDependencies, and moved the optional omp peer to `^19.2.1` so the packaged-plugin smoke test validates against the host range the package declares.
+
+### Removed
+
+- **Unused readiness constant.** Removed the never-read `NEXT_COORDINATOR_EVIDENCE` text from the model handoff readiness check; its refusals are unchanged.
+
+- Version alignment with harness **5.0.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.0.1**.
+
 ## [5.0.0] - 2026-11-28
 
 - Version alignment with harness **5.0.0**.
