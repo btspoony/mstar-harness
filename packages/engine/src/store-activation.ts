@@ -1565,7 +1565,7 @@ export async function backupPreCutoverStore(
       `The collaboration authority for this scope is STAGED, not yet published, so this store is neither a combined store ` +
         `nor a cut over one: a pre-cutover point of it would describe a state no verb can use. Publish the staged authority ` +
         `first with \`mstar store collaboration activate --harness <abs> --manifest <abs-manifest> --operator <name> ` +
-        `--attestation <abs-json>\`, then take the verified pair — a staged lane is never a combined store's recovery point.`,
+        `--attestation <abs-json>\`, then take the verified pair; a staged lane is never a combined store's recovery point.`,
     );
   }
   if (lane.kind === "unavailable") {
