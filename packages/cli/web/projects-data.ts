@@ -19,7 +19,6 @@ import {
   type Resolved,
 } from "@mstar-harness/ui";
 
-import { OVERVIEW_PATH } from "./overview-data";
 import { UNREACHABLE, asEnvelope, refusalMessage, requiredCollaborationRefusal } from "./read-envelope";
 
 /** Where the pair answers. */
@@ -52,11 +51,6 @@ export function milestoneWriteIds(): {
       pending = null;
     },
   };
-}
-
-/** The project-scoped aggregated read the milestone body answers from. */
-export function projectOverviewPath(projectId: string): string {
-  return `${OVERVIEW_PATH}?project=${encodeURIComponent(projectId)}`;
 }
 
 /**
