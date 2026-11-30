@@ -459,6 +459,18 @@ Copy is part of the design; keep it precise and free of filler.
 - Skip "please" and marketing superlatives
 -->
 
+## Layout & Interaction
+
+<!-- Body-only; not part of any completeness level. Accept the defaults in references/layout-discipline.md, or override one here with its replacement and reason. -->
+
+- No card in a card, no extra dividers, no taglines or explanatory subtitles; hierarchy comes from alignment and spacing.
+- Accent covers roughly 10% of the view; the rest stays neutral.
+- Every spacing value is a whole multiple of `spacing.base`.
+- Secondary actions appear on hover, focus, or near-scroll; the primary action stays visible.
+- The rendered page is the acceptance standard, not the code values.
+
+Override: [none, or default rule -> replacement -> reason]
+
 ## Do's and Don'ts
 
 <!-- Fill in with rules specific to this design system. Examples to customize: -->

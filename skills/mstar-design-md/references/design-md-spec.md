@@ -117,6 +117,13 @@ The design system's name, core aesthetic principles, primary audience, and a sta
 - In-progress states are a present participle plus the ellipsis character — `Deploying…`.
 - Use numerals, curly quotes and the ellipsis character.
 
+### 2.10 Layout & Interaction Discipline
+
+- Body-only, like Elevation and Voice: no frontmatter field, and no completeness level depends on it.
+- The section states how content is composed — surface nesting, explanatory copy, accent area, spacing multiples, icon framing, and reveal or menu behaviour.
+- A DESIGN.md either states its own rules here or accepts the default set in `references/layout-discipline.md`; accepting the default is the recommended minimum for any UI-bearing project.
+- Silence means the default applies, not that the project is unconstrained. An override names the default rule, its replacement, and the reason.
+
 ## 3. Token naming conventions
 
 - **Color:** `{namespace}-{step}`, where `namespace` is `background`, `gray`, `gray-alpha`, `blue`, `red`, `amber`, `green`, `teal`, `purple` or `pink`, and `step` is `100`–`1000` with the intent fixed in §2.2.
