@@ -70,6 +70,7 @@ import {
   assertControlCheckoutScope,
   initializeCollaborationStore,
   openCollaborationStore,
+  probeCollaborationAuthority,
   readCollaborationAuthority,
   readCollaborationBinding,
   readCollaborationStage,
@@ -1305,7 +1306,7 @@ function assertNoPreparedCompositeOnImage(path: string, options: { ledgerRequire
       if (!options.ledgerRequired) return;
       throw incompletePair(
         `The execution image ${path} records this build's schema but carries no composite reservation ledger, so a pending ` +
-          `reservation cannot be ruled out; the pair is not taken from an unreadable authority.`,
+          `reservation cannot be ruled out; no recovery point is taken from an unreadable authority.`,
       );
     }
     const prepared = db
@@ -1314,7 +1315,7 @@ function assertNoPreparedCompositeOnImage(path: string, options: { ledgerRequire
     if (prepared.length > 0) {
       throw incompletePair(
         `The execution image ${path} holds ${prepared.length} prepared composite operation(s) ` +
-          `(${prepared.map((row) => String(row.operation_id)).join(", ")}); a pair is only taken of a settled root.`,
+          `(${prepared.map((row) => String(row.operation_id)).join(", ")}); a recovery point is only taken of a settled root.`,
       );
     }
   } finally {
@@ -1551,24 +1552,26 @@ export async function backupPreCutoverStore(
   const manifestPath = resolve(options.out);
   const executionImagePath = `${manifestPath}.execution.db`;
 
-  let active: CollaborationAuthority | undefined;
-  let laneError: unknown;
-  try {
-    active = await liveCollaborationAuthority(context);
-  } catch (error) {
-    laneError = error;
-  }
-  if (active !== undefined) {
+  const lane = await probeCollaborationAuthority(context);
+  if (lane.kind === "active") {
     throw incompletePair(
-      `The collaboration authority for this scope is ACTIVE (store ${active.storeId}, epoch ${String(active.epoch)}), so this ` +
-        `store is not a combined one and its recovery point is the verified pair. Take it with ` +
-        `\`mstar store backup --out <abs-manifest>\`, without --pre-cutover.`,
+      `The collaboration authority for this scope is ACTIVE (store ${lane.authority.storeId}, epoch ` +
+        `${String(lane.authority.epoch)}), so this store is not a combined one and its recovery point is the verified pair. ` +
+        `Take it with \`mstar store backup --out <abs-manifest>\`, without --pre-cutover.`,
     );
   }
-  if (!(laneError instanceof StoreError && laneError.code === "collaboration.not-initialized")) {
+  if (lane.kind === "staged") {
     throw incompletePair(
-      `The collaboration lane cannot be proven absent (${messageOf(laneError)}), so this store cannot be shown to still own ` +
-        `its collaboration rows. Settle the named condition, then retry the same command with --pre-cutover.`,
+      `The collaboration authority for this scope is STAGED, not yet published, so this store is neither a combined store ` +
+        `nor a cut over one: a pre-cutover point of it would describe a state no verb can use. Publish the staged authority ` +
+        `first with \`mstar store collaboration activate --harness <abs> --manifest <abs-manifest> --operator <name> ` +
+        `--attestation <abs-json>\`, then take the verified pair — a staged lane is never a combined store's recovery point.`,
+    );
+  }
+  if (lane.kind === "unavailable") {
+    throw incompletePair(
+      `The collaboration lane cannot be proven absent (${lane.message}), so this store cannot be shown to still own its ` +
+        `collaboration rows. Settle the named condition, then retry the same command with --pre-cutover.`,
     );
   }
 
@@ -1650,7 +1653,11 @@ export async function backupPreCutoverStore(
     }
   } catch (error) {
     throw error instanceof StoreError
-      ? new StoreError("collaboration.backup-incomplete", messageOf(error).replace(/^\[[^\]]+\]\s*/, ""))
+      ? new StoreError(
+          "collaboration.backup-incomplete",
+          messageOf(error).replace(/^\[[^\]]+\]\s*/, ""),
+          error.details,
+        )
       : incompletePair(`The pre-cutover image could not be published (${messageOf(error)}).`);
   } finally {
     discardPrivate();
@@ -2002,6 +2009,11 @@ type PublishOutcome =
   | Readonly<{ state: "linked"; syncFailure: unknown }>;
 
 function publishPreCutoverManifest(path: string, text: string): PublishOutcome {
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+  } catch (error) {
+    return { state: "unpublished", cause: error };
+  }
   const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.${Date.now()}.tmp`);
   try {
     writeFileSync(tmp, text, "utf8");
@@ -2329,14 +2341,6 @@ function requireRepositoryBackupReceipt(value: unknown): RepositoryBackupReceipt
   };
   if (value === null || typeof value !== "object" || Array.isArray(value)) bad("it is not an object");
   const receipt = value as Record<string, unknown>;
-  if (receipt.kind === "pre-cutover") {
-    throw incompletePair(
-      `The manifest at ${String(receipt.manifestPath)} is a PRE-CUTOVER single image of a combined store, not a verified pair; ` +
-        `it holds no collaboration image, so there is nothing for this restore to rebuild and nothing was written. Recover that ` +
-        `image as the operator's own store copy, or take a verified pair after the cutover with ` +
-        `\`mstar store backup --out <abs-manifest>\`.`,
-    );
-  }
   if (receipt.version !== 1) bad(`its version is ${JSON.stringify(receipt.version)}, not this build's 1`);
   const manifestPath = receipt.manifestPath;
   if (typeof manifestPath !== "string" || manifestPath.trim() === "") bad("it names no manifest path");
