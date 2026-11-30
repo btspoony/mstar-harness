@@ -441,7 +441,6 @@ export const zh: Copy = {
     openIssuesMeta: (n: number): string => `${n} 个未关闭问题`,
     headNote: "项目拥有自己的里程碑、问题与迭代",
     tableCaption: "项目",
-    columns: { title: "标题", id: "编号", lifecycle: "生命周期", openIssues: "未关闭", description: "描述" },
     openIssues: (count) => `${count} 项未关闭`,
     noDescription: "—",
   },

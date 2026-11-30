@@ -473,7 +473,6 @@ export const en = {
     openIssuesMeta: (n: number): string => `${n} open ${n === 1 ? "issue" : "issues"}`,
     headNote: "a project owns its milestones, issues and iterations",
     tableCaption: "Projects",
-    columns: { title: "Title", id: "ID", lifecycle: "Lifecycle", openIssues: "Open", description: "Description" },
     openIssues: (count: number) => `${count} open`,
     noDescription: "—",
   },

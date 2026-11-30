@@ -35,7 +35,6 @@ export type ProjectsCopy = {
   lifecycleNote: string;
   /** Said instead of a lifecycle when the catalog records none. */
   noLifecycle: string;
-  columns: { title: string; id: string; lifecycle: string; openIssues: string; description: string };
   openIssues: (count: number) => string;
   noDescription: string;
   empty: { labelWord: string; heading: string; body: string; hint: string };
