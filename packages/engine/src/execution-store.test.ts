@@ -2282,17 +2282,6 @@ function sessionRows(context: StoreContext): Row[] {
   }
 }
 
-/** One plan row as the DB holds it: the row revision, and the state it stores. */
-function storedPlan(context: StoreContext, planId: string): { revision: number; state: Record<string, unknown> } {
-  const db = rawDb(storePath(context));
-  try {
-    const row = one(db, `select revision, state_json from execution_plans where workflow_id = 'wf-1' and plan_id = '${planId}'`);
-    return { revision: Number(row.revision), state: JSON.parse(String(row.state_json)) as Record<string, unknown> };
-  } finally {
-    db.close();
-  }
-}
-
 describe("execution-session: \u00A72.3 coordinator binding and the plan read", () => {
   test("binds the creating identity as coordinator, serves it any plan and creates no session file", async () => {
     const fixture = await createdWorkflow("session-coordinator");

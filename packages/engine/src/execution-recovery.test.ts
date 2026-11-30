@@ -69,7 +69,6 @@ const atOrAboveRuntime = (() => {
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-execution-recovery-"));
 const TS = "2026-09-02T00:00:00.000Z";
 const WF = "20260920-recovery-workflow";
-const PROJECT_ID = "proj-inventory";
 const WF2 = "20260920-recovery-workflow-2";
 const PLAN_1 = "20260920-recovery-plan-1";
 const PLAN_2 = "20260920-recovery-plan-2";

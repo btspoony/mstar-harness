@@ -166,25 +166,6 @@ function snapshotDoc(id: string, overrides: Record<string, unknown> = {}): strin
   );
 }
 
-/** A terminal snapshot: what a workflow leaves behind once it is unregistered. */
-function terminalSnapshotDoc(id: string): string {
-  return JSON.stringify(
-    {
-      schema_version: 1,
-      id,
-      type: "plan",
-      status: "completed",
-      started_at: STARTED_AT,
-      ended_at: "2026-09-18T02:00:00.000Z",
-      updated_at: "2026-09-18T02:00:00.000Z",
-      branch: { base: "main", source: `feature/${id}`, target: "main" },
-      plans: [{ id: `plan-${id}`, title: `Plan ${id}`, file: `/plans/${id}.md`, status: "Done" }],
-    },
-    null,
-    2,
-  );
-}
-
 function compassDoc(iterationId: string): string {
   return `---
 iteration_id: ${iterationId}
@@ -401,30 +382,6 @@ async function seedStandard(f: Fixture): Promise<void> {
   );
   write(join(f.iterationsDir, "iter-a/delivery-compass.md"), COMPASS);
   write(join(f.projectsDir, "proj-a/guide.md"), roadmap());
-}
-
-/**
- * A committed execution binding, exactly the row the registration journal
- * writes for a workflow. Every registered workflow has one, so a workflow the
- * root later unregisters stays a RETAINED source instead of vanishing.
- */
-async function seedBinding(f: Fixture, workflowId: string, planId: string): Promise<void> {
-  await registerCatalogEntity(
-    f.context,
-    { kind: "plan", id: planId, title: `Plan ${planId}`, rootKind: "plans", relativePath: `${planId}.md` },
-    op(`cat-${planId}`),
-  );
-  const handle = await openStore(f.context, "write");
-  try {
-    handle.db
-      .prepare(
-        "insert into catalog_execution_bindings(workflow_id, catalog_kind, catalog_id, workflow_root_kind, " +
-          "workflow_relative_path, catalog_revision, input_hash, pin_json, operation_id) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      )
-      .run(workflowId, "plan", planId, "harness", `workflows/${workflowId}`, 1, "0".repeat(64), "{}", `op-binding-${workflowId}`);
-  } finally {
-    handle.close();
-  }
 }
 
 type Projections = {

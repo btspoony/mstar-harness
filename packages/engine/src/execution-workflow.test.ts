@@ -454,8 +454,6 @@ async function refusalOf(
 const DELIVERY_TAIL = {
   compound: { outcome: "created" },
 } as const;
-/** A synthetic full commit id for the squash-merge shapes (never a real one). */
-const SQUASH_COMMIT = "1".repeat(40);
 
 
 /* ------------------------------------------------------------------------ *

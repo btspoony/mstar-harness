@@ -383,10 +383,6 @@ async function createStagedApplyFixture(name: string): Promise<Fixture & { manif
   return { ...fixture, manifest };
 }
 
-function sqlAll(handle: { db: import("./store-db.js").StoreDb }, sql: string): Record<string, unknown>[] {
-  return handle.db.prepare(sql).all() as Record<string, unknown>[];
-}
-
 describe("store-migrate apply", () => {
   test("apply stages the reviewed manifest in the collaboration lane and an identical rerun replays the same IDs", async () => {
     const { context, harness, manifest } = await createStagedApplyFixture("apply-replay-");
