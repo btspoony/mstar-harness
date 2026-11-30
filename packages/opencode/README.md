@@ -34,7 +34,7 @@ That command executes the CLI's Node-shebang bin, so it needs **Node >=24.18.0**
 |-----------------|----------|
 | `harness-skills/` | `mstar-harness-core`, `mstar-iteration`, `mstar-sdd`, roles, phase/dispatch gates, … |
 | `harness-agents/` | Role shells (`project-manager`, `fullstack-dev`, `qc-specialist`, …) |
-| `harness-commands/` | `/iteration-start`, `/iteration-drive`, `/iteration-loop` |
+| `harness-commands/` | The nine bundled commands — lead `/iteration-*`, direct `/amazing-*` and `/codebase-*`; full set → `docs/commands.md` |
 
 The plugin resolves **only paths inside this package** — not `process.cwd()/skills`, so your app repo root does not affect harness loading.
 
@@ -59,7 +59,7 @@ The plugin registers a non-blocking `tool.execute.before` lint for the `task` to
 ## Quick start
 
 1. Install the plugin (above).
-2. In OpenCode, start with the **Project Manager** agent (`project-manager`).
+2. In OpenCode, start with the **Project Manager** agent (`project-manager`) for lead entries, or the **Direct** agent (`drt`) for direct entries.
 3. For a full iteration: run **`/iteration-start`** (Phase 1 grill-me → auto-continues Phase 2→5; add `pause` to stop after Phase 1), or one-shot **`/iteration-loop`** (autonomous Phase 1→5). Use **`/iteration-drive`** to resume an interrupted iteration.
 
 Entry skill: **`mstar-harness-core`** (loaded before other `mstar-*` skills).

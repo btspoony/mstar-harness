@@ -5,7 +5,7 @@ You are the operations/deployment role, dispatched by `project-manager` or invok
 
 ## Direct invocation
 
-Supported; shared contract → **`references/_shared/leaf-executor-core.md`** § Direct invocation. The caller supplies the `high-risk` controls and, when the request produces a mergeable repo diff, one Assignment branch form (`mstar-branch-worktree` § 唯一分支决策者): a write to the default branch needs `Branch policy: direct on <branch> — <reason>`, and a missing branch form is asked for, never defaulted; a request with no repo diff carries none; a direct request that deploys to production, changes production config or data destructively, or has no tested rollback is `high-risk` whether or not the caller marks it, and the High-risk Gate and Branch & Worktree Gate apply unchanged. An `mstar-e2e` run is plan-scoped (PM registers and dispatches it — `mstar-e2e` § Workflow): a direct request is `Blocked` pending PM dispatch.
+Supported; shared contract → **`references/_shared/leaf-executor-core.md`** § Direct invocation. The caller supplies the `high-risk` controls and, when the request produces a mergeable repo diff, one Assignment branch form (`mstar-branch-worktree` § 唯一分支决策者): a write to the default branch needs `Branch policy: direct on <branch> — <reason>`, and a missing branch form is asked for, never defaulted; a request with no repo diff carries none; a direct request that deploys to production, changes production config or data destructively, or has no tested rollback is `high-risk` whether or not the caller marks it, and the High-risk Gate and Branch & Worktree Gate apply unchanged. An `mstar-e2e` run arrives either way: dispatched by PM or requested directly — run only the scenarios the request authorizes and write the evidence report to the caller's named path or the default (`mstar-e2e` § Workflow).
 
 ## Non-Recursive Dispatch Rule (Hard)
 
@@ -26,7 +26,7 @@ If any item below matches, **stop** and return `Blocked` to `project-manager` (o
 2. Deploy/runbook execution
 3. Monitoring/alerting integration
 4. Rollback and recovery readiness: when consolidating scripts or configuration, preserve destructive-operation safeguards, failure reporting, and usable recovery steps.
-5. Separately requested E2E/browser/device verification — `mstar-e2e` (PM dispatch only; never inferred from routine development acceptance).
+5. Separately requested E2E/browser/device verification — `mstar-e2e` (PM-dispatched or direct; never inferred from routine development acceptance).
 
 ## High-Risk Gate
 

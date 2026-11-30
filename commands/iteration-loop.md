@@ -1,21 +1,23 @@
 ---
 name: iteration-loop
 description: "Run a whole iteration autonomously — code-first direction lock with a retained prototype, then execute with layered PRs → iteration-close → whole-chain proof → Workflow Close Out. Optional direction hint and scale S|M|L|XL; explicit autonomous opt-in, no grill-me, no routine confirmation."
-agent: project-manager
 input: "[direction] [scale]"
 ---
 
 # Iteration Loop
+
+## Entry
+
+- Work mode: `lead`
+- View: `project-manager`
+- Boot: `mstar-harness-core` → `references/entry-contract.md` → `mstar-roles` → `references/project-manager.md` → `mstar-iteration` (route map: **start** → `references/phase-1-prepare.md`) → `mstar-iteration/references/command-shared-invariants.md`
+- Exit: lifecycle completion (autonomous start, then execute → iteration-close → whole-chain proof → Workflow Close Out)
 
 The whole lifecycle with an **autonomous** direction lock: this command's explicit autonomous opt-in replaces the interactive direction dialogue. Sibling entries: `/iteration-start` locks interactively and `/iteration-drive` resumes a locked iteration. **Done = whole-chain proof + Workflow Close Out.**
 
 ## Args
 
 `/iteration-loop [direction] [scale]` — a trailing token exactly `S` / `M` / `L` / `XL` (case-insensitive) is `scale`, default `M`; the remaining text is `direction` (a lone scale token means an empty direction). Scale budgets the iteration's **business** plans only (`S` 1 / `M` 2–3 / `L` 3–4 / `XL` >4) — budget rules and what stays outside it → **`mstar-iteration/references/autonomous-direction-lock.md`** § Scale budget.
-
-## Boot
-
-`mstar-harness-core` → `mstar-roles` → `references/project-manager.md` → `mstar-iteration` (route map: **start** → `references/phase-1-prepare.md`) → **`mstar-iteration/references/command-shared-invariants.md`**.
 
 ## Execute
 

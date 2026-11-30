@@ -43,8 +43,8 @@ See [`INSTALL.md`](./INSTALL.md) for the full setup flow and the installer's wri
 | Path in package | Contents |
 |-----------------|----------|
 | `harness-skills/` | `mstar-harness-core`, `mstar-iteration`, `mstar-sdd`, roles, phase/dispatch gates, … |
-| `harness-agents/` | Role shells (`project-manager`, `fullstack-dev`, `qc-specialist`, …); the OpenCode-only primary-seat `project-manager` overlay is merged in at build |
-| `harness-commands/` | `/iteration-start`, `/iteration-drive`, `/iteration-loop` |
+| `harness-agents/` | Role shells (`project-manager`, `fullstack-dev`, `qc-specialist`, …); the OpenCode-only primary-seat overlays (`project-manager`, `drt`) are merged in at build |
+| `harness-commands/` | The nine bundled commands — lead `/iteration-*`, direct `/amazing-*` and `/codebase-*`; full set → `docs/commands.md` |
 
 The plugin resolves **only paths inside this package** — never `process.cwd()/skills` — so your app repo root does not affect harness loading. On the first user message it prepends the harness bootstrap to the outgoing model call (guarded by the `<IMPORTANT_FOR_HARNESS>` marker, deduplicated across continuations); `system` content is never touched and persisted session history is unchanged.
 

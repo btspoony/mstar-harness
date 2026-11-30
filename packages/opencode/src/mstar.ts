@@ -107,6 +107,17 @@ const loadAgentsFromDir = (agentsDirPath: string): Record<string, JsonObject> =>
 
 const loadBundledAgents = (): Record<string, JsonObject> => loadAgentsFromDir(bundledAgentsDir);
 
+/** Seat a command runs as, read from its own `## Entry` block (`Work mode`);
+ * no Entry block means no seat.
+ * see skills/mstar-harness-core/references/entry-contract.md */
+const entrySeat = (body: string): string | undefined => {
+  const entry = body.split(/^## /m).find((part) => /^Entry\b/.test(part)) ?? "";
+  const workMode = entry.match(/^- Work mode: `([^`]+)`/m)?.[1];
+  if (workMode === "lead") return "project-manager";
+  if (workMode !== undefined && /^direct · (?:read-only|writable|verification)$/.test(workMode)) return "drt";
+  return undefined;
+};
+
 const loadBundledCommands = (): Record<string, JsonObject> => {
   if (!fs.existsSync(bundledCommandsDir)) return {};
 
@@ -129,8 +140,9 @@ const loadBundledCommands = (): Record<string, JsonObject> => {
     if (typeof parsed.description === "string") {
       commandDef.description = parsed.description;
     }
-    if (typeof parsed.agent === "string") {
-      commandDef.agent = parsed.agent;
+    const seat = typeof parsed.agent === "string" ? parsed.agent : entrySeat(body);
+    if (seat !== undefined) {
+      commandDef.agent = seat;
     }
     if (typeof parsed.model === "string") {
       commandDef.model = parsed.model;

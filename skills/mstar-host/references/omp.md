@@ -1,6 +1,6 @@
 # omp host reference
 
-Load when **`mstar-host`** detection resolves **omp** (Oh My Pi / `omp` session, **`task`** tool with **`agent`** / **`tasks[]`** batch shape, **`ask`** tool, **`hub`** tool, or `/skill:pm` / `/iteration-*` from this plugin).
+Load when **`mstar-host`** detection resolves **omp** (Oh My Pi / `omp` session, **`task`** tool with **`agent`** / **`tasks[]`** batch shape, **`ask`** tool, **`hub`** tool, or `/skill:pm` / `/skill:drt` / `/iteration-*` from this plugin).
 
 Plan mode: read **`omp-plan-mode-bridge.md`** when `/plan`, plan-yolo, or plan-model / read-only-with-resolve plan UX is active. Parallel PM dispatch: read **`parallel-dispatch.md`** when dispatching **N ≥ 2** concurrent `task` invocations.
 
@@ -8,8 +8,8 @@ Plan mode: read **`omp-plan-mode-bridge.md`** when `/plan`, plan-yolo, or plan-m
 
 - Plugin markers: **`.omp-plugin/plugin.json`** (Morning Star host marker) and **`.claude-plugin/plugin.json`** (Claude-compatible marketplace discovery). The **npm package** (`@mstar-harness/omp`) ships its own package-root `plugin.json` + `skills/` + `commands/` + `agents/` + `hooks/` + `tools/` mirrors; the **maintainer link path** is `<repo>/packages/omp` (built) — hooks/tools moved into the package, so linking the repo root provides skills/commands/agents only, with NO runtime gates.
 - Runtime skills: package `skills/` (or repo `skills/` on the link path) discovered after `omp plugin install` / `omp plugin link` (OMP extension-package sub-discovery) or Claude marketplace install. Plugin commands: `commands/<name>.md` → slash **`/<name>`** — the filename is the command name, with no `morning-star-harness:` prefix (`/iteration-start`, `/iteration-drive`, `/iteration-loop`).
-- Plugin agents: **`agents/*.md`** are discovered into the live **`task.agent`** list after install/link + reload. `project-manager` ships **no agent shell here** — the `mode: primary` seat is OpenCode-only (`packages/opencode/agents/`); PM enters via the `pm` skill and is never a `task` dispatch target.
-- **No Kimi-style `sessionStart.skill`** — enter PM manually via **`/skill:pm`** (or the `pm` skill), then **Read next** → `mstar-harness-core` → `project-manager.md`.
+- Plugin agents: **`agents/*.md`** are discovered into the live **`task.agent`** list after install/link + reload. `project-manager` and `drt` ship **no agent shell here** — their `mode: primary` seats are OpenCode-only (`packages/opencode/agents/`); PM enters via the `pm` skill, a direct entry via the `drt` skill, and neither is a `task` dispatch target.
+- **No Kimi-style `sessionStart.skill`** — enter manually: **`/skill:pm`** (or the `pm` skill) for lead, **`/skill:drt`** (or the `drt` skill) for a direct entry.
 - Install (user-scoped, recommended): `omp plugin install @mstar-harness/omp`, or `npx @mstar-harness/cli init --target omp --scope global` (links `~/.mstar/harness`). Project scope: `omp plugin install @mstar-harness/omp --scope project` or `npx @mstar-harness/cli init --target omp --scope project`. Afterwards `omp plugin list` shows package **`@mstar-harness/omp`** (npm) or **`morning-star`** (root `package.json` name, link path) — reload / new session to pick up skills, commands and agents.
 - Local maintainers: `omp plugin link /path/to/mstar-harness/packages/omp` (or the CLI-managed `~/.mstar/harness/packages/omp` checkout) — the linked package tree resolves the engine via the workspace member, so run `bun install && bun run engine:build && bun run --cwd packages/omp build` in the checkout first; the npm install stays the primary path.
 
@@ -26,9 +26,7 @@ Plan mode: read **`omp-plan-mode-bridge.md`** when `/plan`, plan-yolo, or plan-m
 
 ## Skill loading
 
-1. On entry: invoke **`pm`** via `/skill:pm` → **Read next** loads `mstar-harness-core`, then `mstar-roles` → `project-manager.md` when PM is active.
-2. Read `mstar-host` and this omp reference; if Plan mode is active, read `omp-plan-mode-bridge.md`.
-3. Load `mstar-roles` and the active role reference, then topic skills on demand per that reference. Name skills in prompts and references, and prefer `skill://<name>/…` / `/skill:<name>` over absolute local paths unless maintaining this repository. Full skill-root table → `mstar-host` § Resolve loaded skill root.
+An entry is skill-form (**`/skill:pm`** or the `pm` skill → lead; **`/skill:drt`** or the `drt` skill → a direct entry) or command-form (`/<name>`: `/iteration-*` lead, `/amazing-*` direct); invoke it, then follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. A command is never a `task` target, never a change to the declared work mode, and a direct entry is not promoted to PM orchestration. Host facts for that chain: read this omp reference; if Plan mode is active, read `omp-plan-mode-bridge.md`. Name skills in prompts and references, and prefer `skill://<name>/…` / `/skill:<name>` over absolute local paths unless maintaining this repository. Full skill-root table → `mstar-host` § Resolve loaded skill root.
 
 ## Internal URLs
 
@@ -67,7 +65,7 @@ Selection order:
 
 **C5b — prompt binding, required even when `agent` already matches the role id** (an agent shell is not the full role prompt, and skill load is not automatic). Every role dispatch carries: (1) **`execute_as: <role-id>`** in the Assignment front matter (harness routing SSOT) · (2) **`Act as <role-id>`** at the top of the `task` body · (3) the **skill load list** — read `mstar-roles` → `references/<role-id>.md` (or shared reference + parameters), then topic skills per that reference · (4) **`agent`** per C5.
 
-Paste-only Assignment **without** a `task` invoke is **not** dispatch. Assignment template → `mstar-roles/references/project-manager/dispatch-and-assignment.md`; invoke shapes and counting → `parallel-dispatch.md`. PM is the primary orchestration seat via the `pm` skill (no bundled `task` target): never dispatch `project-manager` through `task`, and never launch another per-row primary.
+Paste-only Assignment **without** a `task` invoke is **not** dispatch. Assignment template → `mstar-roles/references/project-manager/dispatch-and-assignment.md`; invoke shapes and counting → `parallel-dispatch.md`. PM is the primary orchestration seat via the `pm` skill and `drt` is the direct seat via the `drt` skill (neither is a bundled `task` target): never dispatch `project-manager` or `drt` through `task`, and never launch another per-row primary.
 
 ## PM dispatch (`task`)
 
@@ -197,4 +195,4 @@ Every notice renders through the shared shape `<title>: <detail>` with the obser
 - Session plan UI / todos are not durable SSOT unless mirrored to `{HARNESS_DIR}`.
 - After install/link, **reload / new session** so `agents/*.md` appear in the live `task.agent` list — stale sessions may only show host generics and wrongly push you to `agent: "task"`.
 - **Sequential N=1 Review-&-Edit turns are where `agent` gets dropped**: the "all N in one message" pressure is absent and the count gate passes trivially — re-verify **`agent: "<execute_as value>"`** on every single dispatch; `tasks:[{task:"…"}]` with no `agent` is a silent generic fallback, not a valid role invoke.
-- omp has no `sessionStart.skill`, so new sessions do **not** auto-load PM — invoke `/skill:pm` manually. Do not confuse omp **`task.agent`** with OpenCode **`subagent`** or Cursor **`subagent_type`**, and do not treat Kimi/ZCode "built-ins only → always `coder`/`task`" habits as omp defaults when Morning Star role agents are listed.
+- omp has no `sessionStart.skill`, so new sessions do **not** auto-load PM — invoke `/skill:pm` manually (or `/skill:drt` for a direct entry). Do not confuse omp **`task.agent`** with OpenCode **`subagent`** or Cursor **`subagent_type`**, and do not treat Kimi/ZCode "built-ins only → always `coder`/`task`" habits as omp defaults when Morning Star role agents are listed.

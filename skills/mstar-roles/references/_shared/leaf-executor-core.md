@@ -65,11 +65,11 @@ All leaf executors share this hard rule (role-specific sibling lists stay in eac
 
 ## Direct invocation
 
-A role whose reference has a `## Direct invocation` section (`code-reviewer`, `ops-engineer`) also accepts work from a direct caller — a user or a standalone Bot running that role — without a PM Assignment. Every other leaf role takes work only through a PM Assignment; a direct request to one returns `Blocked`, naming PM dispatch as the way forward. Identity, NEVER rules, anti-recursion red lines and `Delegation` semantics are unchanged: `mstar-dispatch-gates` reads a direct call as `Execute as: {that role}` with `Delegation: forbidden` unless the caller writes `Delegation: allowed (...)`, and the role's NEVER rules stand in for the Assignment's `You MUST NOT` block.
+Every View a `direct` entry names — `drt` routing, `/amazing-*`, `/codebase-*`; entry list → `mstar-harness-core/references/entry-contract.md` § Entry inventory — accepts the caller's request without a PM Assignment. The request **is** the Assignment: it supplies the bounded scope, the AC list a writable unit publishes before the first edit, and any branch/checkout form, and a missing branch form is asked for once, never guessed. No plan file, plan/workflow row, `Plan Path`, task list, PM branch policy, Done or QC tri applies. Identity lock, NEVER rules, write-scope discipline and anti-recursion are unchanged: `mstar-dispatch-gates` reads a direct call as `Execute as: {that View}` with `Delegation: forbidden` unless the caller writes `Delegation: allowed (...)`, and the role's NEVER rules stand in for the Assignment's `You MUST NOT` block.
 
-- The caller's request is the Assignment: every field the role needs and the request leaves unset is asked for once, all together, before work starts; a missing field is never guessed.
+- Every remaining field the role needs is asked for once, all together, before work starts; a missing field is never guessed.
 - Each `Blocked` / `PM` routing for refusals, ⚠️ items and reports in this file and the role file goes to the caller, with the cause and the input that resolves it.
-- The caller is not a coordinator: no plan selection, workflow/store writes, acceptance or `Done`; a plan-scoped request is `Blocked` pending PM dispatch.
+- The caller is not a coordinator: no plan selection, workflow/store writes, acceptance or `Done` — a request needing those belongs to the lead entry, which the session names instead.
 
 ## Shared anti-recursion NEVER
 

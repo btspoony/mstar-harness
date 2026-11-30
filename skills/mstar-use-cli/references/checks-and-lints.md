@@ -63,7 +63,7 @@ A check that reads the execution authority or the issue store refuses `store.not
 
 Two rows write state under a lock — the lifecycle close and the migration — and `mstar audit scaffold` writes outside any lock when it creates a review report. The retired register verbs from the issue/catalog cutover are deliberately absent here: they parse, refuse and name their issue replacement, so they are not a transport for anything. Read-only rows are what make this table usable from a review seat, so before running a row from one, read the row itself: never invoke the audit writer, the store-lifecycle rows or the scoped migration from a read-only seat.
 
-## `/codebase-audit` category tokens
+## `/amazing-audit` category tokens
 
 The audit command's category token set, used when a run is narrowed to one category (recon first, then that category only):
 

@@ -205,7 +205,7 @@ Install the plugin in Kimi TUI (user-scoped — all projects):
 **Notes:**
 
 - Kimi plugins are **user-scoped** today (no project-level plugin install). Managed copy lives under `$KIMI_CODE_HOME/plugins/managed/`.
-- Plugin commands: `/morning-star-harness:iteration-start`, `/morning-star-harness:iteration-drive`, `/morning-star-harness:iteration-loop`.
+- Plugin commands: the nine `commands/` entries — `/iteration-*` for the lead lifecycle and `/amazing-*` / `/codebase-*` for direct work. `pm` and `drt` are skill entries, not commands. Full set → [`docs/commands.md`](docs/commands.md).
 - New sessions auto-load **`pm`** via `sessionStart.skill`; use `/skill:pm` anytime.
 - Project `.agents/skills/` symlinks are **not** required — skills and commands come from the plugin.
 
@@ -232,7 +232,7 @@ omp's plugin manager keeps **one user-wide plugin root**: `omp plugin link` and 
 **Notes:**
 
 - `omp plugin list` package name is root **`morning-star`**; display name remains **morning-star-harness**.
-- Enter PM with `/skill:pm`. Iteration commands: `/iteration-start`, `/iteration-drive`, `/iteration-loop`.
+- Enter PM with `/skill:pm`. Iteration commands: `/iteration-start`, `/iteration-drive`, `/iteration-loop`; direct entries: `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance` (`amazing-*` makes no repository writes; `codebase-*` writes the repository). `drt` is a skill entry. Full set → [`docs/commands.md`](docs/commands.md).
 - Host adapter: **`mstar-host`** → `references/omp.md` (`skill://mstar-host/references/omp.md`).
 
 ### dsh
@@ -291,7 +291,7 @@ agy plugin install https://github.com/btspoony/mstar-harness
 
 **Notes:**
 
-- Antigravity native plugins load `.antigravity-plugin/plugin.json`, `skills/`, `agents/`, `mcp_config.json`, and root `hooks.json` (not `commands/`), so `--scope project` links `commands/*.md` into `.agents/skills/` for `/iteration-start`, `/iteration-drive`, `/iteration-loop`, `/codebase-audit`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/amazing-test-audit`, `/amazing-pr-review`, and `/amazing-e2e-check`.
+- Antigravity native plugins load `.antigravity-plugin/plugin.json`, `skills/`, `agents/`, `mcp_config.json`, and root `hooks.json` (not `commands/`), so `--scope project` links `commands/*.md` into `.agents/skills/` for `/iteration-start`, `/iteration-drive`, `/iteration-loop`, `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, and `/codebase-arch-governance`.
 - Root `hooks.json` registers `SessionStart`, `PreToolUse(run_command)`, and `PreToolUse(write_file|edit_file)` via `node` (`MSTAR_BRANCH_GUARD=off` / `MSTAR_WRITE_GATE=off` opt-out).
 - Enter PM with `/pm`. Host adapter: **`mstar-host`** → `references/agy.md`.
 
@@ -517,7 +517,7 @@ Creating a project scope is refused before anything is touched (omp has one user
 
 - Plugin package name in `omp plugin list` is root **`morning-star`** (`package.json` name); display name remains **morning-star-harness**.
 - Skills/commands are discovered from the linked/installed package root (`skills/`, `commands/`).
-- Enter PM with `/skill:pm`. Iteration commands are filename-based: `/iteration-start`, `/iteration-drive`, `/iteration-loop`.
+- Enter PM with `/skill:pm`. Iteration commands are filename-based: `/iteration-start`, `/iteration-drive`, `/iteration-loop`; the direct entries are the `/amazing-*` and `/codebase-*` commands, and `drt` is a skill entry.
 - Host adapter: **`mstar-host`** → `references/omp.md` (`skill://mstar-host/references/omp.md`).
 
 omp plugin source in this repository:
@@ -552,12 +552,14 @@ npx @mstar-harness/cli plugin validate --root ~/.mstar/harness
    - omp: use `/skill:pm` (no session auto-load).
    - Antigravity CLI (`agy`): use `/pm`.
 
-2. **Run an iteration** (see [README — Iteration](README.md#iteration))
+2. **Run an iteration** (see [README — Lead entries](README.md#lead-entries))
    - **Deep / first iteration:** `/iteration-start` (Phase 1 grill-me → auto-continues through execute, close and the delivery chain to Workflow Close Out; `pause` to stop after Phase 1).
    - **Resume interrupted iteration:** `/iteration-drive` (re-entry into execute, close and the delivery chain).
    - **Fast autonomous loop:** `/iteration-loop` (the whole lifecycle, optional `direction` + `scale`).
 
-3. **Project knowledge** — bootstrap or refresh via the `mstar-knowledge` skill (`references/project-knowledge-bootstrap.md`), not a separate install step.
+3. **One bounded unit instead of a lifecycle** (see [README — Direct entries](README.md#direct-entries)) — the `drt` skill entry, or an `/amazing-*` / `/codebase-*` command. Direct work finishes at a report or an AC evidence report: no plan row, no Done, no delivery chain. The entry contract — its mode and Boot order — is `mstar-harness-core` → `references/entry-contract.md`; argument forms are in [`docs/commands.md`](docs/commands.md).
+
+4. **Project knowledge** — bootstrap or refresh via the `mstar-knowledge` skill (`references/project-knowledge-bootstrap.md`), not a separate install step.
 
 ## Upgrading from 3.x
 

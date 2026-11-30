@@ -68,10 +68,10 @@ Upgrading an existing 4.x install is a reviewed cutover, not an installer step; 
 
 ## Use
 
-Enter the PM once per session, then describe the work in your own words; the PM runs the process in that session.
+Two entry families cover two work modes. Enter a **lead** entry once per session and describe the work; the lead runs the lifecycle. Or run one **direct** entry for one bounded unit in the session that receives it.
 
-| Host | Enter PM |
-|------|----------|
+| Host | Enter a lead entry |
+|------|--------------------|
 | dsh | `pm` skill |
 | omp | `/skill:pm` |
 | OpenCode | `Project Manager` agent, or `/pm` |
@@ -82,32 +82,35 @@ Enter the PM once per session, then describe the work in your own words; the PM 
 | Codex | `/pm` |
 | Antigravity CLI (`agy`) | `/pm` |
 
-### Single task (no iteration)
+### Lead entries
 
-Give the PM a concrete request — for example, *"Add rate limiting to the public API and cover it with tests."* The PM clarifies the gaps, writes a plan, runs the work on a feature branch, and drives it through implement → independent QC review → acceptance → done. Confirmed problems that are not fixed in this round are captured as issues instead of being dropped. You review the result and merge.
+`pm` and the `/iteration-*` commands run the lifecycle: state machine, independent QC, PM Acceptance, the delivery chain, and Done.
 
-### Iteration
-
-| Command | When |
-|---------|------|
+| Entry | When |
+|-------|------|
+| `pm` skill / `/pm` | One request or hotfix — for example, *"Add rate limiting to the public API and cover it with tests."* The PM clarifies the gaps, writes a plan, runs the work on a feature branch, and drives it through implement → independent QC review → acceptance → done. Confirmed problems that are not fixed in this round are captured as issues instead of being dropped. |
 | `/iteration-start [direction] [pause]` | Phase 1: an interactive direction lock (grill-me) that produces the iteration's compass and plans, then continues automatically through execution with its layered pull requests, iteration-close, and Workflow Close Out. `pause` stops after Phase 1; continue with `/iteration-drive`. |
 | `/iteration-drive` | Resume or advance an already locked iteration. Takes no arguments. |
 | `/iteration-loop [direction] [scale]` | The same lifecycle end to end without the interactive phase. `scale` (`S` / `M` / `L` / `XL`) caps how many plans the iteration takes on. |
 
 An iteration ends only after Workflow Close Out: a closed phase, an open pull request, or a merged pull request is not completion by itself. Command spelling differs per host — some hosts require a plugin prefix, and Codex installs the command skills at project scope only; argument forms and per-host details are in [`docs/commands.md`](docs/commands.md).
 
-### Audit, review & verification
+### Direct entries
+
+The `drt` skill entry — invoked like `pm`, as a skill (for example `/skill:drt` on a host that invokes skills) — runs one bounded unit in the session that received it and stops: at a report, at an `AC | Evidence | Result` table when it wrote code (publishing the acceptance criteria before the first edit), or at the evidence report of the environment checks you authorized. It registers no plan, signs no Done, and runs no delivery chain. Direct entries never dispatch a second role seat: when the work needs several plans, an iteration, the delivery chain, merge authorization, or independent multi-seat review, use a lead entry.
+
+The `/amazing-*` and `/codebase-*` commands are the same direct mode. `amazing-*` means **no repository writes** — a read-only or verification entry; `codebase-*` means it **writes the repository**.
 
 | Command | When |
 |---------|------|
-| `/codebase-audit [keywords]` | Read-only survey that produces prioritized, ready-to-execute improvement plans; narrow it with a category focus (`bug`, `security`, `perf`, `tech-debt`, …). |
-| `/codebase-comment-cleanup [path\|subsystem] [dry-run]` | Triage every code comment into delete / ADR / issue / keep-with-shape; the per-PR ratchet only reads comments a diff touches, so the gate judges only what the change adds or edits and the existing corpus stays advisory. |
-| `/codebase-arch-governance [path\|subsystem] [dry-run] [rounds N]` | Converge the codebase toward the shape its current requirements would have produced, in closed batches: one lowest-total-complexity move at a time, every caller migrated, the replaced path deleted, the settled rule locked by a check. `dry-run` returns the ranked candidates and their observed baseline in the response — no audit run, report, issue or ADR write, and no editing. `rounds N` (a positive integer, one by default) bounds how many closed batches one invocation completes. |
+| `/amazing-audit [keywords]` | Read-only survey that produces prioritized, ready-to-execute improvement plans; narrow it with a category focus (`bug`, `security`, `perf`, `tech-debt`, …). |
 | `/amazing-pr-review [pr\|branch] [quick\|default\|deep]` | Pre-merge review of a PR or branch at three strengths, ending in one verdict — `ship it`, `needs fixes`, or `blocked` from the finding tally on a settled run (completed without a stop, every required domain opened, the resolved diff basis readable and complete), or the single derived `incomplete` on exactly three conditions — the run stopped before synthesis, a required domain seat never opened, or the resolved diff basis could not be read. A wall-clock overrun is not one of them: a fully covered run past its budget publishes its tally-derived verdict and declares the overrun as a note. |
 | `/amazing-test-audit [scope] [quick\|deep] [campaign]` | Read-only audit of the test surface → plans to delete, repair, consolidate, or relocate tests. |
 | `/amazing-e2e-check [environment] [scenarios]` | Runs browser, device, or installed-deployment scenarios you explicitly asked for, in a separate workflow. |
+| `/codebase-comment-cleanup [path\|subsystem] [dry-run]` | Triage every code comment into delete / ADR / issue / keep-with-shape; the per-PR ratchet only reads comments a diff touches, so the gate judges only what the change adds or edits and the existing corpus stays advisory. |
+| `/codebase-arch-governance [path\|subsystem] [dry-run] [rounds N]` | Converge the codebase toward the shape its current requirements would have produced, in closed batches: one lowest-total-complexity move at a time, every caller migrated, the replaced path deleted, the settled rule locked by a check. `dry-run` returns the ranked candidates and their observed baseline in the response — no audit run, report, issue or ADR write, and no editing. `rounds N` (a positive integer, one by default) bounds how many closed batches one invocation completes. |
 
-The audit entries read and report; they do not edit your code — `/codebase-arch-governance` is the exception, since its default executes closed batches under the normal plan gates while `dry-run` only reports. Two boundaries to know: `/amazing-pr-review` posts its findings to GitHub as a comment review when you give it a pull-request number — it never approves, requests changes, or merges — and `/amazing-e2e-check` runs only when you ask for it, with steps that touch a real environment requiring explicit authorization.
+The `amazing-*` entries read and report and never edit your code; the `codebase-*` entries do. Two boundaries to know: `/amazing-pr-review` posts its findings to GitHub as a comment review when you give it a pull-request number — it never approves, requests changes, or merges — and `/amazing-e2e-check` runs only when you ask for it, with steps that touch a real environment requiring explicit authorization. Arguments, per-entry detail, and owning skills: [`docs/commands.md`](docs/commands.md).
 
 ## Workflow
 

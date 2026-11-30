@@ -1463,7 +1463,7 @@
       "amazing-test-audit": {
         "excluded": "requires the repository under audit and QC artifacts"
       },
-      "codebase-audit": {
+      "amazing-audit": {
         "excluded": "requires the repository under audit"
       },
       "amazing-e2e-check": {

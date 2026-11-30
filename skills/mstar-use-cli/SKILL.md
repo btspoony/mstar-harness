@@ -34,7 +34,7 @@ Do not load for:
 - installation, host bootstrap, per-host config — `INSTALL.md` plus `mstar-host`;
 - flags, option wording, per-command argument shapes — the CLI help owns them;
 - field schemas (`mstar-artifacts`), iteration phase semantics (`mstar-iteration`), checkout rules (`mstar-branch-worktree`), role preset decisions (`mstar-roles`);
-- slash commands (`/codebase-audit`, `/iteration-drive`, …). They ship with the host plugin, not the CLI binary; their owning skills (`mstar-audit`, `mstar-iteration`, …) hold their contracts.
+- slash commands (`/amazing-audit`, `/iteration-drive`, …). They ship with the host plugin, not the CLI binary; their owning skills (`mstar-audit`, `mstar-iteration`, …) hold their contracts.
 
 ## Workflow
 

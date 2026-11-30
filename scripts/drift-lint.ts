@@ -6,7 +6,7 @@
  * real skill files.
  *
  * Guards added by the mechanical-verification pass:
- * 1. docs audit enum — `/codebase-audit` category tokens in
+ * 1. docs audit enum — `/amazing-audit` category tokens in
  * skills/mstar-use-cli/references/checks-and-lints.md (the `<category>`
  * keyword-table row) and README.md / README_CN.md (the category-focus
  * list) must be real AUDIT_CATEGORIES members; the checks-and-lints row
@@ -2472,7 +2472,8 @@ if (import.meta.main) {
   }
 
  /* ------------------------------------------------------------------ */
- /* Guard 1: `/codebase-audit` docs tokens ↔ engine AUDIT_CATEGORIES */
+ /* Guard 1: `/amazing-audit` docs tokens ↔ engine AUDIT_CATEGORIES
+    see skills/mstar-use-cli/references/checks-and-lints.md */
  /* ------------------------------------------------------------------ */
 
   /**

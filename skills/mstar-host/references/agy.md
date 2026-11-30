@@ -9,8 +9,12 @@ Parallel PM dispatch: **`parallel-dispatch.md`** (read in dispatch rounds).
 - Plugin manifest: **`.antigravity-plugin/plugin.json`** (repo root = plugin root; skills `./skills/`, role agents `./agents/`, MCP `./mcp_config.json`, hooks `./hooks.json`).
 - Native install (global): `agy plugin install https://github.com/btspoony/mstar-harness` (or local checkout path), landing under `~/.gemini/config/plugins/morning-star-harness/`.
 - CLI install: `npx @mstar-harness/cli init --target agy --scope <global|project>`. `--scope project` additionally symlinks the 9 `commands/*.md` entrypoints under `.agents/skills/<name>/SKILL.md` because Antigravity native plugins load `skills/` and `agents/`, not `commands/`.
-- **`/pm`** or **`pm` skill**: force PM entry → `mstar-roles` → `project-manager.md`. Project-linked command skills expose `/iteration-start`, `/iteration-drive`, `/iteration-loop`, `/codebase-audit`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/amazing-test-audit`, `/amazing-pr-review`, and `/amazing-e2e-check`.
+- **`/pm`** or **`pm` skill**: the lead entry. **`drt` skill** (`/skill:drt`): direct entry — one View completes one bounded unit and ends. Project-linked command skills expose the lead commands `/iteration-start`, `/iteration-drive`, `/iteration-loop` and the direct commands `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`.
 - Root `AGENTS.md` applies only when maintaining this harness repository, not consumer projects.
+
+## Entry resolution
+
+An entry is **skill-form** (**`/pm`** or **`pm` skill** → lead; **`drt` skill** → a direct entry) or **command-form** (`commands/<name>.md`, reached as the project-linked `/<name>` skills); either way follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. A direct entry is not promoted to PM orchestration.
 
 ## Runtime and upgrade
 
@@ -28,13 +32,9 @@ No host-native execution seat exists: every coordinated write goes through the s
 
 ## Skill loading
 
-1. Read `mstar-harness-core`.
-2. Read `mstar-host` and this `agy` reference.
-3. If `--mode plan` is active, read `references/_shared/plan-mode-bridge-core.md`.
-4. Load `mstar-roles` and the active role reference.
-5. Load topic skills on demand per the role reference.
+Invoke the entry by skill name (`/pm`, `pm`, `/skill:drt`) or as a project-linked `/<name>` command skill, then follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. If `--mode plan` is active, read `references/_shared/plan-mode-bridge-core.md`.
 
-Prefer skill names (`mstar-harness-core`, `/mstar-harness-core`, `/pm`). Filesystem fallback (`~/.gemini/config/plugins/morning-star-harness/skills/<name>/`, project command skills `.agents/skills/<name>/`) → `mstar-host` § Resolve loaded skill root.
+Prefer skill names (`mstar-harness-core`, `/mstar-harness-core`, `/pm`, `/skill:drt`). Filesystem fallback (`~/.gemini/config/plugins/morning-star-harness/skills/<name>/`, project command skills `.agents/skills/<name>/`) → `mstar-host` § Resolve loaded skill root.
 
 ## Tools map
 
@@ -86,6 +86,6 @@ All four shared anchors (`direction-lock`, `phase-1-lock`, `phase-2-entry`, `res
 
 ## Gotchas
 
-- `agy` native plugins do **not** load `commands/` directly — use `--scope project` on `init --target agy` (or `/pm` / `mstar-iteration`) when `/iteration-*` and `/codebase-*` slash skills are needed.
+- `agy` native plugins do **not** load `commands/` directly — use `--scope project` on `init --target agy` (or `/pm` / `mstar-iteration`) when `/iteration-*`, `/amazing-*` and `/codebase-*` slash skills are needed. The `pm` and `drt` entries are plugin skills and need no project link.
 - `update_steps` and `--mode plan` do not create `{PLAN_DIR}` files or `store.db` rows.
 - Do not modify `~/.gemini/antigravity-cli/settings.json` or credentials without explicit user consent.

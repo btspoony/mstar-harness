@@ -1,33 +1,36 @@
 ---
 name: pm
-description: "PM entry shim: force `project-manager` orchestration when the user invokes `/pm` or this skill. Boot, routing and dispatch SSOT live in `mstar-roles/references/project-manager.md`."
+description: "PM entry: force `project-manager` orchestration when the user invokes `/pm` or this skill. Bounded direct work belongs to the `drt` skill, not here. Boot, routing and dispatch SSOT live in `mstar-roles/references/project-manager.md`."
 ---
 
 # PM (entry shim)
 
 **Thin launcher only.** Boot lists, iteration phases, Assignment templates, and SDD loops are **not** maintained in this file.
 
-## Workflow
+## Entry
 
-Entry spelling differs per host; the **active `mstar-host` reference** owns it (command form, skill invocation form, session auto-load behaviour, iteration command names). This table keeps the routing only.
-
-| Entry surface | Use |
-|------|-----|
-| Host ships a **`/pm`** command or exposes this **`pm`** skill | → **`project-manager`** for the session (general PM orchestration: single-plan, hotfix, QC waves, dispatch) |
-| Host with no command entry | Same route: **`project-manager`** via `mstar-roles` → `mstar-roles/references/project-manager.md` |
-| Formal iteration (host **`commands/`** where shipped) | iteration lifecycle and delivery-chain sequencing by the host commands — **without** an iteration the shim still serves ordinary per-plan PM |
-
-**Iteration lifecycle** (optional): host `commands/` may sequence the iteration lifecycle and its delivery chain; semantics SSOT → **`mstar-iteration`**. Not required for ordinary PM work.
-
-**Codebase audit** (optional): `/codebase-audit` command → **`mstar-audit`** — read-only codebase survey producing prioritized, self-contained improvement plans. Output feeds iteration-start §1 Research or normal Prepare → Execute. Dispatched by PM under `Task category: audit`.
-
-Detect host → **`mstar-host`** → the reference that detection resolves to (per-host entry, tool shapes and plan-mode bridges live only there).
+- Work mode: `lead`
+- View: `project-manager`
+- Boot: `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → `mstar-roles` → `mstar-roles/references/project-manager.md`
+- Authority: full lifecycle — plan rows, QC, PM Acceptance, delivery chain, Done
+- Exit: lifecycle completion (plan Done, delivery chain, iteration close)
+- Escalation: a bounded request that needs no plan belongs to the **`drt`** skill entry
 
 ## Load Order
 
-1. `mstar-harness-core`
-2. `mstar-roles` → **`mstar-roles/references/project-manager.md`** — required reading list, routing, dispatch-first, iteration branch policy
-3. Topic skills **on demand** per that file and the active workflow (`mstar-dispatch-gates`, `mstar-iteration`, `mstar-sdd`, `mstar-review-qc`, …)
+The Boot chain above is this entry's load order; contract fields, mode table, naming rule and direct exit artifacts → **`mstar-harness-core/references/entry-contract.md`**.
+
+## Workflow
+
+Entry spelling differs per host; the **active `mstar-host` reference** (detect → `mstar-host` → its resolved reference) owns it — command form, skill invocation form, session auto-load behaviour, iteration command names and the Plan-mode bridge.
+
+| Entry surface | Use |
+|------|-----|
+| Host ships a **`/pm`** command or exposes this **`pm`** skill | → **`project-manager`** for the session (single-plan, hotfix, QC waves, dispatch) |
+| Host with no command entry | Same route via `mstar-roles` → `mstar-roles/references/project-manager.md` |
+| Formal iteration (host **`commands/`** where shipped) | iteration lifecycle and delivery-chain sequencing by the host commands — ordinary per-plan PM still works without one; semantics → **`mstar-iteration`** |
+
+**Direct work is not PM work.** The `/amazing-*` and `/codebase-*` commands and the `drt` skill run their own View under the entry contract; PM neither owns their exit nor dispatches for them.
 
 ## Decision Rules
 
@@ -40,8 +43,8 @@ Conflict: user instructions → project `AGENTS.md` / `CLAUDE.md` → `mstar-har
 
 ## Evidence
 
-Successful entry selects `project-manager` and follows the owning workflow's verification and delivery gates. Loading this shim is not plan completion.
+Successful entry selects `project-manager` and follows the owning workflow's verification and delivery gates; loading this shim is not plan completion.
 
 ## References
 
-Open `mstar-roles` → `mstar-roles/references/project-manager.md` for PM procedures; open the active `mstar-host` reference for host entry and routing details.
+PM procedures → `mstar-roles/references/project-manager.md`; host entry and routing → the active `mstar-host` reference.

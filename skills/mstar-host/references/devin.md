@@ -1,6 +1,6 @@
 # Devin host adapter
 
-Load when **mstar-host** detects Devin. Entry is **/morning-star-harness:pm**; load **mstar-harness-core** → **mstar-host** → **mstar-roles** and the active role reference.
+Load when **mstar-host** detects Devin. An entry is skill-form on this host — **/morning-star-harness:pm** → lead, **/morning-star-harness:drt** → a direct entry (`commands/` is not a documented surface, so a command's semantics arrive as the request text); then follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. A direct entry is not promoted to PM orchestration.
 
 ## Native installation and detection
 
@@ -48,7 +48,7 @@ If delegation is unavailable, report the missing capability and ask the operator
 
 ## Skill root and entry
 
-Prefer skill name loading via the plugin; invoke skills as **/morning-star-harness:<skill>**. Resolve fallback `./skills/<name>/` relative to the **installed plugin root**, never the consumer working directory. There is no documented plugin-root environment variable. Slash commands in `commands/` are not a documented Devin plugin surface; use the PM skill and request workflow actions in the session.
+Prefer skill name loading via the plugin; invoke skills as **/morning-star-harness:<skill>**. Resolve fallback `./skills/<name>/` relative to the **installed plugin root**, never the consumer working directory. There is no documented plugin-root environment variable. Slash commands in `commands/` are not a documented Devin plugin surface; use the **`pm`** skill for lead work and the **`drt`** skill for a direct entry, and request the command's workflow actions in the session.
 
 ## Host hooks
 

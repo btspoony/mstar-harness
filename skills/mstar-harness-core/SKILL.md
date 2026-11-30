@@ -9,9 +9,9 @@ description: "Lifecycle and authorization authority: delivery loop, state machin
 
 ## 与其它 `mstar-*` skill 的加载契约
 
-- 本 skill 是 harness 的**生命周期 / 授权语义权威**（状态机、Done 权限、门禁、路由以本 skill 为准）；加载**选择**权威是 **`mstar-roles`**（hub bootstrap → 角色身份 → Assignment `Skill presets:` 决策，见其 § Load Order）。本 skill 不维护第二份全局必读角色表。
+- 本 skill 是 harness 的**生命周期 / 授权语义权威**（状态机、Done 权限、门禁、路由以本 skill 为准），也是 **entry / Boot 解析的唯一权威**（`references/entry-contract.md`：Mode / View / 加载链）。**角色身份与 preset 选择**归 **`mstar-roles`**；本 skill 不维护第二份全局必读角色表。
 - Directly invoked `mstar-*` topics declare `mstar-harness-core` first in Load Order / First action unless `lintLoadOrder` exempts their exact identity: standalone `mstar-coding-behavior`, the standalone document-corpus contract `mstar-doc-corpus` (corpus authoring precedes, and must not require, lifecycle loading), and the inbound-only `mstar-engine-legacy` archive — the archive may be referenced by runtime skills, it never names another topic skill. The existing `mstar-roles` hub bootstraps role-preset selection; explicit `none` still retains identity and shared-leaf authorization, anti-recursion, and evidence obligations.
-- Load only topics selected by `mstar-roles` and the relevant topic index; do not read all topics as a precaution. General-engineering wording is not a load-order exemption.
+- Load only the topics the task needs (1–3, from the topic index; preset menus live in `mstar-roles`); do not read all topics as a precaution. General-engineering wording is not a load-order exemption.
 - **加载条件（`mstar-engine-legacy`）**：`mstar-engine-legacy` 是 **engine-absent 执行状态边界档案**。**engine 约束激活（或宿主含 engine 能力）时不加载**——engine-present 宿主以运行时 skills 的 engine-check 指针 + engine 校验为权威；仅 engine-absent 宿主（无 `mstar` CLI / engine import）为确认执行状态边界而读取（触发契约见其 description）：执行状态走对话追踪（no-plan mode），不重建任何文件执行路径。字段历史与迁移形状不在该归档——它们随 engine 留在运行时侧。
 
 ## Standalone harness（`mstar-*` 自洽）
@@ -30,26 +30,28 @@ description: "Lifecycle and authorization authority: delivery loop, state machin
 
 冲突且用户未覆盖 → **暂停升级人工**。Knowledge **永不**高于用户 / `AGENTS.md`。
 
+## Entry contract
+
+`lead` / `direct` modes, the three direct sub-kinds, the `Mode` / `View` / `Boot` / `Authority` / `Exit` / `Escalation` fields, naming, inventory, direct exit artifacts and escalation live in **`references/entry-contract.md`** — this skill is their single authority and does not restate them.
+Every entry — skill-form (`pm`, `drt`) or command-form (`/iteration-*`, `/amazing-*`, `/codebase-*`) — declares only its own `## Entry` block and points there.
+Direct entries register no workflow/plan row, sign no Done, run no QC tri-review and use no PM Acceptance.
+
 ## 最小交付循环
 
 **Per-plan:** `specify → clarify → plan` → `plan(locked) → tasks → implement` (multi-task defaults to SDD) → independent plan QC tri + **PM Acceptance** → Done (`inline` single-seat exception unchanged) → **compound disposition** (development routes). Phase gates → **`mstar-phase-gates`**; acceptance → **`mstar-roles/references/project-manager/acceptance.md`**. Standalone development continues after compound through `submit PR → merge-ready (resumable milestone) → verify merge → terminal close/unregister/reconcile`; `verification/report-only` follows its registered completion policy without a forced PR or compound. Lifecycle authority → **`mstar-artifacts/references/plan-workflow-lifecycle-contract.md`**; PM sequence → **`mstar-roles/references/project-manager/plan-management.md`**; compound → **`mstar-knowledge/references/compound-workflow.md`**. Iteration rows repeat this cycle; the parent closes with specs/ADR promotion after every row is Done.
 
 **迭代级**：`iteration-start → [per-plan cycle (… → Done → compound) × N]`，层 PR 的发布与 merge-ready 与 execute 并行推进（合并按栈序可在 close 前后进行）→ `iteration-close (specs/ADR promotion)` → 仅在有非空 delta 时开 close-delta 层 → 整链证明 → Workflow Close Out。每层 merge 是独立的授权动作：按 compass `pr_merge_policy`（`reviewed-auto` → 本地 PR 级 review 循环的 `ship it` 结论，须 settled、已 posted、且 `head` 等于当前 PR head，**并且**（仅当挂载了外部 review bot 时；无 bot 记 N/A）外部 AI review 在当前 head 达到其通过线、不失败、无 blocking finding；`reviewed-bot` → 不自起 review loop，挂载的自动 review bot（如 mstar-inspector）在当前 head 的最新 review 达到其自身门（mstar-inspector 为 `mstar-inspector review` check `success`）且无 blocking finding，无 bot 属配置失效；`owner-gated` → **人类 owner**（操作者/用户，不是 coordinator 席位）对当前 PR head 的显式书面批准）判定，merge-ready / CI 绿 / QC Approve 各自都不构成授权；`pr_merge_policy` 缺失即停并回到 Phase 1。此外 `pr-delivery.md`「Unresolved conversation gate」的未解决 thread 门禁与 policy 无关：merge 前枚举当前 head 的全部 review thread，未解决项须清零或逐条 waive 并经两次确认，owner 一句「合并」不构成 waive。细则 → `mstar-roles/references/project-manager/pr-delivery.md`「Review paths and surfaces」/「Merge authorization」/「Unresolved conversation gate」。
 
-**Capture duty**：确认的 finding 即落为 `{HARNESS_DIR}/store.db` 的 issue（计划内 `mstar plan issue-add`，计划外 `mstar issue add`；同一 finding 再次出现追加 occurrence，**不**新开第二个）——**捕获只记证据，处置是独立的授权动作**。cutover 落地后 **open issue 即 residual SSOT**（project register 只作迁移历史）。契约唯一权威 → **`mstar-project-governance`「Issue capture」**（本 skill 不复述）。
+**Capture duty（`lead` 路径）**：确认的 finding 即落为 `{HARNESS_DIR}/store.db` 的 issue（计划内 `mstar plan issue-add`，计划外 `mstar issue add`；同一 finding 再次出现追加 occurrence，**不**新开第二个）——**捕获只记证据，处置是独立的授权动作**。`direct · read-only` entry 下确认的 finding 留在 report 中、**不**写 `store.db`，捕获是另一次授权动作（carve-out → `references/entry-contract.md`）。cutover 落地后 **open issue 即 residual SSOT**（project register 只作迁移历史）。契约唯一权威 → **`mstar-project-governance`「Issue capture」**（本 skill 不复述）。
 
 ## 加载约定（强制）
 
-加载选择 SSOT：**`mstar-roles`** hub § Load Order（Assignment `Skill presets:` 决策；PM required reading 不受 preset 门控）。下表是各角色的**典型追加指引**，不是第二套选择机制；冲突时以 hub 为准。**路由最小化（`mstar-skill-authoring` 原则 3）：** 单任务目标 **1–3** 个专题 skill（本 skill / hub 身份读除外）；「按任务追加」只选当前任务类真正需要的子集，禁止「以防万一」整表加载。
+只有一套加载顺序，逐字写在 **`references/entry-contract.md`** 的 `### Boot chain`——lead 与 direct 两条链只在那里出现，本 skill 不复述；各角色的追加读物就是 **`mstar-roles`** 的 preset 菜单（§ Load Order），本 skill 不再维护第二张表：
 
-| 角色 | 始终 | 按任务追加（典型；每回合择 1–3） |
-|------|------|-------------------|
-| **All harness roles** | Load selection → **`mstar-roles`** (§ Load Order); this skill owns lifecycle/authorization. The hub bootstraps role selection without requiring core-first. | — |
-| **`@project-manager`** | 本 skill | 仅当本回合需要时择子集：编排/门禁/路径 → `mstar-dispatch-gates` / `mstar-phase-gates` / `mstar-conventions`（hub 身份仍走 `mstar-roles`）；implement → `mstar-sdd`；派 QC 前 → `mstar-review-qc`；并行/审查检出 → `mstar-branch-worktree`；plan 产物 → `mstar-artifacts`；UI Prepare → `mstar-design-md`；写 skill → `mstar-skill-authoring`；迭代 → `mstar-iteration`；结晶/bootstrap → `mstar-knowledge`；audit → `mstar-audit`；跑 CLI → `mstar-use-cli`。**不**读 `mstar-coding-behavior` |
-| **Implementation / review / ops** | This skill + `mstar-coding-behavior` + role reference | Git writes: `mstar-branch-worktree`; plan paths: `mstar-conventions`; PM before QC: `mstar-review-qc`; QC execution: `mstar-roles/references/qc-specialist/`; status/residuals: `mstar-artifacts`; UI: `mstar-design-md`; knowledge (PM): `mstar-knowledge`; CLI execution/interpretation: `mstar-use-cli` |
-| **leaf 承接方** | 上栏 + **`mstar-dispatch-gates`**（反递归节） | — |
-
-Routing eval（宿主插件内回归用，**非**运行时必读）→ `.cursor/skills/mstar-routing-eval/`。
+- **Entry 解析**：Mode / View / Boot 由 entry contract 决定，任何 skill 正文都不复述这条链。
+- **专题 skill**：各自 Load order 只声明 core-first 加自身前置，从不重述全局链。
+- **`mstar-roles`**：只负责已解析 View 的角色身份与 preset 选择，不解析 Mode / View / Boot；其 preset 表就是角色追加读物的唯一清单。
+- **主题按需**：每任务 **1–3** 个专题 skill（`mstar-skill-authoring` 原则 3），从专题索引取；宿主只适配调用方式。
 
 ## 状态机
 

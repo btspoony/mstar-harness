@@ -11,7 +11,8 @@ Parallel PM dispatch: read **`parallel-dispatch.md`** only when Codex exposes an
 - Plugin source: `.codex-plugin/plugin.json`.
 - Runtime skills: repo `skills/` mounted by the Codex plugin (`"skills": "./skills/"`).
 - Custom agent source: repo `codex/agents/*.toml`; CLI install copies these as regular files into `~/.codex/agents/` or project `.codex/agents/`.
-- **`/pm`** or **`pm` skill**: force PM entry → `mstar-roles` → `project-manager.md` (Codex primary; Cursor/OpenCode for general per-plan work). **`commands/`** when running the iteration lifecycle (start → execute with layer delivery alongside → close → close-delta layer if nonempty, then whole-chain proof); project CLI install (`mstar-harness init --target codex --scope project`) materializes `iteration-start`, `iteration-drive`, and `iteration-loop` as `.agents/skills/<name>/SKILL.md` symlinks.
+- **`/pm`** or **`pm` skill**: the lead entry (Codex primary; Cursor/OpenCode for general per-plan work). **`commands/`** when running the iteration lifecycle (start → execute with layer delivery alongside → close → close-delta layer if nonempty, then whole-chain proof); project CLI install (`mstar-harness init --target codex --scope project`) materializes `iteration-start`, `iteration-drive`, and `iteration-loop` as `.agents/skills/<name>/SKILL.md` symlinks.
+- **Entry resolution**: an entry is skill-form (**`/pm`** or **`pm` skill** → lead; **`drt` skill** → a direct entry) or command-form (**`commands/<name>.md`**: `/iteration-*` are lead, `/amazing-*` and `/codebase-*` are direct); then follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. A direct entry is not promoted to PM orchestration.
 - Role files under root `agents/` are for hosts that load OpenCode/Cursor-style agent shells; Codex uses `codex/agents/*.toml` and still loads `mstar-roles` references directly.
 - Tool and plugin availability can be lazy-loaded or session-dependent. Use the tools actually present in the current session; do not infer capability from documentation alone.
 
@@ -31,11 +32,7 @@ Mount shape on this host: skills mount as text and role subagents are TOML agent
 
 ## Skill loading
 
-1. Read `mstar-harness-core`.
-2. Read `mstar-host` and this Codex reference.
-3. If Plan Mode is active, read `references/_shared/plan-mode-bridge-core.md`; Goal Mode follows the `/goal` rule in `mstar-host` SKILL.md.
-4. Load `mstar-roles` and the active role reference.
-5. Load topic skills on demand per the role reference.
+Invoke the entry by skill name (`/pm`, `pm`, `drt`) or through the project-linked command skills, then follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. If Plan Mode is active, read `references/_shared/plan-mode-bridge-core.md`; Goal Mode follows the `/goal` rule in `mstar-host` SKILL.md.
 
 Use skill names in prompts and references. Avoid absolute local paths unless the user is maintaining this repository or the skill is not installed and must be read from the checkout. Skill-root resolve (plugin `skills/<name>/`, project `.agents/skills/<name>/`) → `mstar-host` § Resolve loaded skill root.
 

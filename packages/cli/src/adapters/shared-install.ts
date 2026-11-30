@@ -16,11 +16,17 @@ const HARNESS_MARKERS = [
   ".antigravity-plugin/plugin.json",
 ];
 
+/** Command names the old install linked but the harness no longer ships: the
+ *  entry contract's naming rule keeps `codebase-*` for writes and names the
+ *  read-only audit `amazing-audit`.
+ *  see skills/mstar-harness-core/references/entry-contract.md */
+const LEGACY_PROJECT_COMMAND_NAMES = ["codebase-audit"] as const;
+
 export const PROJECT_COMMAND_NAMES = [
   "iteration-start",
   "iteration-drive",
   "iteration-loop",
-  "codebase-audit",
+  "amazing-audit",
   "codebase-comment-cleanup",
   "codebase-arch-governance",
   "amazing-test-audit",
@@ -284,10 +290,56 @@ function assertProjectCommandSources(targetId: string, targetLabel: string, dryR
   return [`Would refuse: ${refusal}`];
 }
 
+/** Link targets under `~/.mstar/harness` are this installer's; anything else is the user's.
+ *  Both the lexical and the resolved root match: macOS reports `/private/var` for `/var`.
+ *  see skills/mstar-harness-core/references/entry-contract.md */
+function pointsIntoHarnessRepo(target: string) {
+  const roots = [HARNESS_REPO_PATH];
+  try {
+    roots.push(fs.realpathSync(HARNESS_REPO_PATH));
+  } catch {
+    // A missing checkout leaves only the lexical root; a dangling managed link still matches
+    // it. see skills/mstar-harness-core/references/entry-contract.md
+  }
+  return roots.some((root) => target === root || target.startsWith(root + path.sep));
+}
+
+type LegacyCommandSkillLink = { linkPath: string; target: string | null; managed: boolean };
+
+function inspectLegacyCommandSkillLink(skillName: string): LegacyCommandSkillLink | null {
+  const linkPath = projectCommandSkillLinkPath(skillName);
+  if (!pathOrSymlinkExists(linkPath)) return null;
+  const stat = fs.lstatSync(linkPath);
+  if (!stat.isSymbolicLink()) return { linkPath, target: null, managed: false };
+  const target = path.resolve(path.dirname(linkPath), fs.readlinkSync(linkPath));
+  return { linkPath, target, managed: pointsIntoHarnessRepo(target) };
+}
+
+/** Drop the managed `codebase-audit` skill link the old install left behind after the rename. */
+export function retireLegacyProjectCommandSkillLinks(dryRun: boolean): string[] {
+  const notes: string[] = [];
+  for (const skillName of LEGACY_PROJECT_COMMAND_NAMES) {
+    const link = inspectLegacyCommandSkillLink(skillName);
+    if (!link) continue;
+    if (!link.managed || link.target === null) {
+      notes.push(`Left a legacy command skill path this installer does not manage in place: ${link.linkPath}${link.target ? ` -> ${link.target}` : ""}`);
+      continue;
+    }
+    if (dryRun) {
+      notes.push(`Would remove stale legacy command skill link: ${link.linkPath} -> ${link.target}`);
+      continue;
+    }
+    fs.unlinkSync(link.linkPath);
+    notes.push(`Removed stale legacy command skill link: ${link.linkPath} -> ${link.target}`);
+  }
+  return notes;
+}
+
 /** Symlink harness `commands/*.md` into project `.agents/skills/<name>/SKILL.md`. */
 export function ensureProjectCommandSkillLinks(targetId: string, targetLabel: string, dryRun: boolean): string[] {
   const notes = assertProjectCommandSources(targetId, targetLabel, dryRun);
   if (notes.length) return notes;
+  notes.push(...retireLegacyProjectCommandSkillLinks(dryRun));
   for (const skillName of PROJECT_COMMAND_NAMES) {
     notes.push(ensureSymlink(projectCommandSourcePath(skillName), projectCommandSkillLinkPath(skillName), dryRun));
   }
@@ -297,11 +349,26 @@ export function ensureProjectCommandSkillLinks(targetId: string, targetLabel: st
   return notes;
 }
 
-/** Validate project `.agents/skills/<name>/SKILL.md` symlinks against harness `commands/*.md`. */
+/** Validate project `.agents/skills/<name>/SKILL.md` symlinks against harness `commands/*.md`.
+ *  A path this installer does not own is reported once by
+ *  retireLegacyProjectCommandSkillLinks during init, never as a doctor error:
+ *  doctor must not fail forever over a user's own file.
+ *  see skills/mstar-harness-core/references/entry-contract.md */
 export function validateProjectCommandSkillLinks(): string[] {
   const errors: string[] = [];
   for (const skillName of PROJECT_COMMAND_NAMES) {
     errors.push(...validateSymlink(projectCommandSourcePath(skillName), projectCommandSkillLinkPath(skillName)));
+  }
+  for (const skillName of LEGACY_PROJECT_COMMAND_NAMES) {
+    let link: LegacyCommandSkillLink | null;
+    try {
+      link = inspectLegacyCommandSkillLink(skillName);
+    } catch (error) {
+      errors.push(`Could not inspect legacy command skill link for ${skillName}: ${error instanceof Error ? error.message : String(error)}`);
+      continue;
+    }
+    if (!link || !link.managed || link.target === null) continue;
+    errors.push(`Stale legacy command skill link: ${link.linkPath} -> ${link.target}. Run: mstar-harness init at project scope to remove it.`);
   }
   return errors;
 }

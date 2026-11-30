@@ -1,9 +1,19 @@
 # Command reference
 
-The slash commands this repository ships live in [`commands/`](../commands). This page indexes all nine: what each one does, the argument form it accepts, which sibling to reach for, and the skill that owns its semantics.
+The slash commands this repository ships live in [`commands/`](../commands). This page indexes all nine: the work mode and view each one runs, what it does, the argument form it accepts, which sibling to reach for, and the skill that owns its semantics.
 
-Two boundaries hold across the page. All nine are **user entry points** — a command boots `project-manager` in your current session, and none of them is a subagent target: a leaf executor that receives one refuses it on role grounds. And this page is a **router, not a second protocol home** — every behavioural rule stays with its owning skill, while the `mstar-harness` binary reference — the `plan` verbs, flags and exit codes — stays with the **`mstar-use-cli`** skill, and install / `init` / `doctor` with [`INSTALL.md`](../INSTALL.md).
+Two boundaries hold across the page. Every command is a **user entry point** — none of them is a subagent target, and a leaf executor that receives one refuses it on role grounds. And this page is a **router, not a second protocol home**: the mode contract is **`mstar-harness-core`** → `references/entry-contract.md`, every behavioural rule stays with its owning skill, while the `mstar-harness` binary reference — the `plan` verbs, flags and exit codes — stays with the **`mstar-use-cli`** skill, and install / `init` / `doctor` with [`INSTALL.md`](../INSTALL.md).
 
+## Work modes
+
+Every entry declares one of two modes (`mstar-harness-core` → `references/entry-contract.md` is the SSOT):
+
+- **`lead`** — `project-manager` owns orchestration: the state machine, QC, PM Acceptance, the delivery chain and Done. The three `/iteration-*` commands are the lead command entries; the `pm` skill entry is the plain single-plan/hotfix route.
+- **`direct`** — no orchestrator: one View completes one bounded unit and stops. `read-only` writes no tracked file and no store row, so the report is the deliverable; `writable` writes tracked files inside the declared scope only, publishing an AC list before the first edit and an `AC | Evidence | Result` table at the end; `verification` runs only explicitly authorized environment checks and delivers their evidence report.
+
+A direct command never becomes a coordinator and dispatches no second role seat beyond a read-only `scout` / `explore` fan-out under an explicit delegation grant. When a request needs multi-plan or iteration work, the delivery chain, merge authorization or independent multi-seat review, the direct entry stops and names the lead entry to use instead.
+
+The direct **skill** entry is `drt`: skill-form only, with no slash command of its own — a skill-invoking host loads it as a skill (e.g. `/skill:drt`), and every direct command boots it as part of its entry chain. It routes by request shape and then runs under the same direct contract. Naming: `amazing-*` is a direct command without repository writes (read-only or verification), `codebase-*` is a direct command with repository writes, and `iteration-*` is the lead iteration lifecycle. `pm` and `drt` are the two skill entries.
 
 A registered legacy leaf that is not a regular file (a FIFO, socket or device) refuses by type and names its recovery instead of blocking the command. The imported source also participates in the operation identity: repeating one `--operation-id` over changed legacy bytes refuses as a conflict rather than replaying a receipt that describes bytes this run never read, while an unchanged repeat still returns its retained receipt. The v1 route converts from the same descriptor-verified register bytes it classified, and each source hash is taken where the bytes were read, so the receipt describes the input the run consumed. A refused workflow source is always addressable by `--ack-skip-workflow <id>`: an unconvertible plan row refuses as that workflow's source rather than aborting the upgrade, a converted v1 lifecycle whose converted plan rows cannot be imported refuses under its own original id, and a `workflows/` entry that sources nothing behaves like an absent tree. A v1 canonical compass is not a workflow source, so the acknowledgement cannot address it: it is read through the same bounded probe, and a non-regular or swapped-in link refuses by name with both supported repairs (replace it with a regular file to keep the grouping, or remove it to convert those plans as standalone rows) plus the route that starts without importing any legacy source (`store init --harness <new-empty-control-root>`, existing data untouched). Root `status.json` `residual_findings` are not imported by `store upgrade`: the receipt states their count and the supported route (a project register document or the issue verbs) instead of dropping them silently. When a DSH refusal follows a committed execution import, its message and the command's recovery field both name the execution acknowledgement the retry also needs. Both source digests are ordered by code unit, never by the process locale, so the same bytes keep the same identity across machines.
 
@@ -58,17 +68,17 @@ An unsafe root `status.json` cannot identify workflows to acknowledge. Existing 
 
 Workflow notes are ordinary admitted append facts, not execution authority. Current-session, provenance and trusted-target checks still govern admission, but an admitted append may finish after a later session revocation. There is no cancellation-after-admission guarantee or SQLite writer transaction spanning the filesystem append; repeated IDs may append again, and receipts return only the note ID.
 
-| Command | Purpose | Owning skill |
-|---------|---------|--------------|
-| [`/iteration-start`](#iteration-start) | Start an iteration: interactive direction lock, then the full lifecycle | `mstar-iteration` |
-| [`/iteration-drive`](#iteration-drive) | Drive/resume the selected locked iteration with one primary coordinator | `mstar-iteration` |
-| [`/iteration-loop`](#iteration-loop) | The same lifecycle end to end, autonomous lock, minimal human intervention | `mstar-iteration` |
-| [`/codebase-audit`](#codebase-audit) | Read-only survey of a codebase → a prioritized review report | `mstar-audit` |
-| [`/codebase-comment-cleanup`](#codebase-comment-cleanup) | Triage every code comment into delete / ADR / issue / keep-with-shape, ratcheted per PR | `mstar-coding-behavior` |
-| [`/codebase-arch-governance`](#codebase-arch-governance) | Converge a codebase toward its ideal shape in closed, verified batches | `mstar-coding-behavior` |
-| [`/amazing-test-audit`](#amazing-test-audit) | Read-only test-suite audit → findings to delete / repair / consolidate tests | `mstar-audit` (`tests` focus) |
-| [`/amazing-pr-review`](#amazing-pr-review) | Read-only pre-merge review of a PR / branch / diff → one verdict | `mstar-audit` (`pr` variant) |
-| [`/amazing-e2e-check`](#amazing-e2e-check) | Explicitly requested E2E / browser / device / deployment verification | `mstar-e2e` |
+| Command | Work mode | View | Purpose | Owning skill |
+|---------|-----------|------|---------|--------------|
+| [`/iteration-start`](#iteration-start) | `lead` | `project-manager` | Start an iteration: interactive direction lock, then the full lifecycle | `mstar-iteration` |
+| [`/iteration-drive`](#iteration-drive) | `lead` | `project-manager` | Drive/resume the selected locked iteration with one primary coordinator | `mstar-iteration` |
+| [`/iteration-loop`](#iteration-loop) | `lead` | `project-manager` | The same lifecycle end to end, autonomous lock, minimal human intervention | `mstar-iteration` |
+| [`/amazing-audit`](#amazing-audit) | `direct · read-only` | `code-reviewer` | Read-only survey of a codebase → a prioritized review report | `mstar-audit` |
+| [`/amazing-test-audit`](#amazing-test-audit) | `direct · read-only` | `code-reviewer` | Read-only test-suite audit → findings to delete / repair / consolidate tests | `mstar-audit` (`tests` focus) |
+| [`/amazing-pr-review`](#amazing-pr-review) | `direct · read-only` | `code-reviewer` | Read-only pre-merge review of a PR / branch / diff → one verdict | `mstar-audit` (`pr` variant) |
+| [`/amazing-e2e-check`](#amazing-e2e-check) | `direct · verification` | `ops-engineer` | Explicitly requested E2E / browser / device / deployment verification | `mstar-e2e` |
+| [`/codebase-comment-cleanup`](#codebase-comment-cleanup) | `direct · writable` | `fullstack-dev` | Triage every code comment into delete / ADR / issue / keep-with-shape, ratcheted per PR | `mstar-coding-behavior` |
+| [`/codebase-arch-governance`](#codebase-arch-governance) | `direct · writable` | `fullstack-dev` | Converge a codebase toward its ideal shape in closed, verified batches | `mstar-coding-behavior` |
 
 iteration-start locks interactively, iteration-drive resumes an already locked iteration, and iteration-loop runs the whole lifecycle autonomously. None launches a per-row PM.
 
@@ -116,7 +126,6 @@ Completion never performs Git merge or an ownership transfer. The coordinator ex
 
 Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fields/lifecycle → `mstar-artifacts`; exact flags/JSON/exit codes → `mstar-use-cli/references/plan-and-workflow.md`.
 
-
 ## /iteration-loop
 
 ```text
@@ -133,13 +142,13 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 
 **Defined in** — [`commands/iteration-loop.md`](../commands/iteration-loop.md); semantics → `mstar-iteration` (`references/phase-1-prepare.md` and `references/autonomous-direction-lock.md` for Phase 1; execute through Workflow Close Out are delegated to the `/iteration-drive` route) plus `references/command-shared-invariants.md`.
 
-## /codebase-audit
+## /amazing-audit
 
 ```text
-/codebase-audit [quick|deep] [category|simplify|branch|next|roadmap]
+/amazing-audit [quick|deep] [category|simplify|branch|next|roadmap]
 ```
 
-**Purpose** — a read-only survey of a codebase as a senior advisor, producing a prioritized, evidence-backed review report under the review tree (`{REVIEW_DIR}/<date>-codebase-<level>-<round>/`). No source edits, no state machine, no commits: the audit is advisory and its output is a review report.
+**Purpose** — a read-only survey of a codebase as a senior advisor, producing a prioritized, evidence-backed review report under the review tree (`{REVIEW_DIR}/<date>-codebase-<level>-<round>/`). No source edits, no workflow or plan write, no commits: the audit is advisory and its only deliverable is the report. Findings stay in the report — nothing is captured to the issue store unless the user separately asks.
 
 **When** — before `/iteration-start`, to discover what is worth doing; or standalone, to build a prioritized backlog. `/amazing-pr-review` reviews an existing change rather than surveying the codebase, `/amazing-test-audit` audits the test suite rather than the whole codebase, and `/amazing-e2e-check` verifies behaviour rather than reading code.
 
@@ -147,7 +156,7 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 
 **Hosts** — on dsh, the large-repo fan-out runs through the native `workflow` tool rather than `subagent`; other hosts keep their own invoke tool.
 
-**Defined in** — [`commands/codebase-audit.md`](../commands/codebase-audit.md); procedure → `mstar-audit` (common core in the skill, full-audit detail in `references/codebase-audit.md`); dsh fan-out script → `mstar-host` → `references/dsh-workflow-scripts.md`.
+**Defined in** — [`commands/amazing-audit.md`](../commands/amazing-audit.md); procedure → `mstar-audit` (common core in the skill, full-audit detail in `references/codebase-audit.md`); dsh fan-out script → `mstar-host` → `references/dsh-workflow-scripts.md`.
 
 ## /codebase-comment-cleanup
 
@@ -157,9 +166,9 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 
 **Purpose** — triage every code comment into four outcomes: a tautology or a stale comment is deleted; an Excuse is a confirmed defect, so it is captured per `mstar-project-governance` § Issue capture whether or not the fix lands here; the code is then corrected in this change when the correction fits, otherwise the fix stays with the captured issue; the excusing comment is deleted after that, and a failed capture keeps it; a decision record moves into `{ADR_DIR}` and leaves at most one contract pointer, and anything else must take a declared shape or go. The pass closes on the measured `unclassified-comment net change`, never an estimate.
 
-**When** — the comment corpus itself is the problem: a stale or noisy codebase, or a cleanup pass before the ratchet hardens. `/codebase-audit` surveys the code rather than its comments, and `/amazing-test-audit` audits the test surface.
+**When** — the comment corpus itself is the problem: a stale or noisy codebase, or a cleanup pass before the ratchet hardens. `/amazing-audit` surveys the code rather than its comments, and `/amazing-test-audit` audits the test surface.
 
-**Args** — a `path|subsystem` token narrows the pass; `dry-run` is a read-only exit that reports the triage and, optionally, the measured baseline, and claims no net-change figure; no token means the whole codebase.
+**Args** — a `path|subsystem` token narrows the pass; `dry-run` is a read-only exit that reports the triage and, optionally, the measured baseline, and claims no net-change figure; no token means the whole codebase. Otherwise the pass is a direct writable unit: it publishes its AC list before the first edit and an `AC | Evidence | Result` table at the end, and writes no plan file, workflow row or Done.
 
 **Gate** — no repo-wide comment ban ships: the per-PR `--diff-base` ratchet is the ban's equivalent. It reads only the comments a diff touches, so an untouched *unclassified* comment never trips it, and CI asserts no whole-corpus count — a lower bound cannot distinguish a detector regression from a genuine cleanup, so the detector itself is pinned by `packages/cli/test/lint-cli.test.ts`.
 
@@ -171,13 +180,15 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 /codebase-arch-governance [path|subsystem] [dry-run] [rounds N]
 ```
 
-**Purpose** — converge the codebase toward the shape its current requirements would have produced, one closed batch at a time, after a recon that reads the codebase — or the scope the invocation names — into six inventories — architecture map, dependency graph, state ownership, duplicate implementations, technology options, spec deviations — because every candidate comes from that recon rather than from memory. A batch takes the move with the lowest total complexity, migrates every caller, deletes the replaced path, proves behaviour preserved against a baseline, and lands the settled rule on the strongest available constraint. An abstraction added without migrating its callers is rejected at Acceptance, never counted as progress.
+**Purpose** — converge the codebase toward the shape its current requirements would have produced, one closed batch at a time, after a recon that reads the codebase — or the scope the invocation names — into six inventories — architecture map, dependency graph, state ownership, duplicate implementations, technology options, spec deviations — because every candidate comes from that recon rather than from memory. A batch takes the move with the lowest total complexity, migrates every caller, deletes the replaced path, proves behaviour preserved against a baseline, and lands the settled rule on the strongest available constraint. An abstraction added without migrating its callers is not a complete move and is never counted as progress.
 
-**When** — the shape itself is the problem: one semantic implemented several ways, a concept scattered across callers, forwarding layers, or a convention held only by prose. `/codebase-audit` reports the same surfaces read-only and produces plans; this entry executes those batches under the normal plan gates. `/codebase-comment-cleanup` is the same idea for comments alone.
+**When** — the shape itself is the problem: one semantic implemented several ways, a concept scattered across callers, forwarding layers, or a convention held only by prose. `/amazing-audit` reports the same surfaces read-only; this entry executes the batches itself under the direct writable contract — AC list before the first edit, `AC | Evidence | Result` at the end, no plan file or workflow row. `/codebase-comment-cleanup` is the same idea for comments alone.
 
 **Args** — a `path|subsystem` token narrows the round and the recon to that scope; `dry-run` is a read-only exit that performs the recon and returns its six inventories plus the ranked candidates and their already-observed baseline in the response — no audit run directory, report or evidence file, scout dispatch, issue capture, ADR write or edit — and claims no net-complexity figure; `rounds N` bounds consecutive batches inside one invocation — a positive integer, one by default, refused before the first batch when it is not; under an iteration each batch is one of its business plans, so the iteration's own plan budget can end the work earlier.
 
 **Stop conditions** — a recon that cannot be completed selects no batch, names the missing evidence and the read that would close it, and reports that in the response with nothing written when `dry-run` was given; the budget (`rounds N`, one batch by default) is spent; no candidate survives the rejected-move list with a proven net reduction; or the next move needs a product or architecture decision or a destructive migration (captured as an issue, then the round ends, and a later run needs that decision plus the captured issue). A candidate with no behaviour baseline is skipped with its missing evidence named and stays in the pool; the round then ends under one of those conditions.
+
+**Stop conditions** — the budget (`rounds N`, one batch by default) is spent; no candidate survives the rejected-move list with a proven net reduction; or the next move needs a product or architecture decision or a destructive migration (captured as an issue, then the round ends). A destructive migration is never authorized by this entry.
 
 **Defined in** — [`commands/codebase-arch-governance.md`](../commands/codebase-arch-governance.md); semantics → `mstar-coding-behavior` (`references/architecture-governance.md`); structural decisions → `mstar-doc-corpus` → `references/adr.md`.
 
@@ -187,13 +198,13 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 /amazing-test-audit [scope|subsystem] [quick|deep] [campaign]
 ```
 
-**Purpose** — a read-only audit of the existing test surface: sweep for junk patterns (assertion-free probes, source restatements, mock-tested mocks, test-only production seams), grade every candidate against the value/retention bar, and report prioritized findings to delete, repair, consolidate, or relocate tests. No test edits, no source edits, no state machine, no commits: the audit is advisory and its output is a review report under `{REVIEW_DIR}`. A baseline test failure is reported as a suspected product bug, never silently deleted.
+**Purpose** — a read-only audit of the existing test surface: sweep for junk patterns (assertion-free probes, source restatements, mock-tested mocks, test-only production seams), grade every candidate against the value/retention bar, and report prioritized findings to delete, repair, consolidate, or relocate tests. No test edits, no source edits, no workflow or plan write, no commits: the audit is advisory and its output is a review report under `{REVIEW_DIR}`. A baseline test failure is reported as a suspected product bug, never silently deleted.
 
-**When** — when the suite itself is the question: pruning or repairing test debt before an iteration, after a test-heavy change, or as a standalone backlog pass. `/codebase-audit` surveys the whole codebase rather than the test surface, and `/amazing-pr-review` reviews an existing change rather than the suite.
+**When** — when the suite itself is the question: pruning or repairing test debt before an iteration, after a test-heavy change, or as a standalone backlog pass. `/amazing-audit` surveys the whole codebase rather than the test surface, and `/amazing-pr-review` reviews an existing change rather than the suite.
 
-**Args** — a `scope|subsystem` token narrows the sweep to that area; `quick` / `deep` set the effort level (the audit effort table shared with `/codebase-audit`) and default to a whole-repo sweep; the `campaign` token switches to a whole-subsystem campaign that marks every test declaration in an `R` / `F` / `C` / `D` ledger before the report findings are written. `quick` and `campaign` are mutually exclusive — campaign breadth is always the whole subsystem, so the combination hard-stops and asks the user to drop one token.
+**Args** — a `scope|subsystem` token narrows the sweep to that area; `quick` / `deep` set the effort level (the audit effort table shared with `/amazing-audit`) and default to a whole-repo sweep; the `campaign` token switches to a whole-subsystem campaign that marks every test declaration in an `R` / `F` / `C` / `D` ledger before the report findings are written. `quick` and `campaign` are mutually exclusive — campaign breadth is always the whole subsystem, so the combination hard-stops and asks the user to drop one token.
 
-**Hosts** — the lane fan-out follows `/codebase-audit`: read-only `scout` / `explore` seats per lane under the assignment's read-only delegation grant; each host keeps its own invoke tool (no native dsh `workflow` script ships for this entry).
+**Hosts** — the lane fan-out follows `/amazing-audit`: read-only `scout` / `explore` seats per lane under an explicit delegation grant; each host keeps its own invoke tool (no native dsh `workflow` script ships for this entry).
 
 **Defined in** — [`commands/amazing-test-audit.md`](../commands/amazing-test-audit.md); procedure → `mstar-audit` (common core in the skill, test-suite detail in `references/test-audit.md`); lane fan-out routing → `mstar-audit/references/test-audit.md` §6 + `mstar-roles/references/code-reviewer.md` (Mode B).
 
@@ -211,7 +222,7 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 
 **Hosts** — on dsh, the `deep` tier's seats run through the native `workflow` tool while `default` and `quick` keep `subagent`; other hosts keep their own invoke tool.
 
-**Batch** — one session reviews one PR; remaining PRs from a multi-PR input are registered as audit todos, one session each.
+**Batch** — one session reviews one PR; remaining PRs from a multi-PR input are reported in the response and the report, and each needs its own invocation. The session runs synthesis and the GitHub post itself, and fans out only read-only `scout` / `explore` seats under an explicit delegation grant; a depth that needs independent multi-seat review stops and names `/iteration-start` or `pm` instead.
 
 **Defined in** — [`commands/amazing-pr-review.md`](../commands/amazing-pr-review.md); procedure → `mstar-audit` (`references/pr-review.md`, the `pr` variant: tier resolution, pipeline, worktree isolation, same-target re-review, posting, and the report archive under `{REVIEW_DIR}/<date>-pr<N>/`).
 
@@ -225,6 +236,6 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 
 **When** — explicit user request only, never a routine development/iteration acceptance gate.
 
-**Execution** — PM orchestrates and `ops-engineer` executes; routine acceptance does not authorize E2E or insert it into an iteration.
+**Execution** — the session is the `ops-engineer` view and runs the scenarios itself under the request's explicit authorization; routine development acceptance does not authorize E2E or insert it into an iteration. The deliverable is the evidence report naming each command, environment and result.
 
 **Defined in** — [`commands/amazing-e2e-check.md`](../commands/amazing-e2e-check.md); semantics → `mstar-e2e`.

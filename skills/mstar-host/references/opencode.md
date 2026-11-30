@@ -7,10 +7,14 @@ Parallel PM dispatch: **`parallel-dispatch.md`** (read in dispatch rounds).
 ## Role loading
 
 - Skill root: load by skill **name** from `@mstar-harness/opencode` (`harness-skills/<name>/` inside the package). Never `process.cwd()/skills/` — see `mstar-host` § Resolve loaded skill root.
-- **PM entry**: **`/pm`** or **`pm` skill** → `project-manager` for general orchestration; host **`commands/`** for formal iteration runs (start → execute with layer delivery alongside → close → close-delta layer if nonempty, then whole-chain proof; semantics → **`mstar-iteration`**).
-- **Role shell**: `agents/<id>.md` referenced by `opencode.json` `agent.<id>` (frontmatter + role binding only).
+- **Entries**: **`/pm`** or **`pm` skill** → lead (`project-manager` for general orchestration; host **`commands/`** for formal iteration runs — start → execute with layer delivery alongside → close → close-delta layer if nonempty, then whole-chain proof; semantics → **`mstar-iteration`**); **`drt` skill** → a direct entry (one View completes one bounded unit and ends; the direct commands `/amazing-*` and `/codebase-*` are the command-form).
+- **Role shell**: `agents/<id>.md` referenced by `opencode.json` `agent.<id>` (frontmatter + role binding only). Two `mode: primary` shells ship from `packages/opencode/agents/`: `project-manager` (lead) and `drt` (the direct primary seat — `permission.task` denies all, so it cannot dispatch).
 - **Role body**: `mstar-roles` `references/<id>.md` (or shared references + parameters).
 - Implementation evidence and RCA behavior: `mstar-coding-behavior`.
+
+## Entry resolution
+
+An entry is **skill-form** (**`/pm`** or **`pm` skill** → lead; **`drt` skill** → a direct entry) or **command-form** (`commands/<name>.md`); either way follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. A command never changes the declared work mode, and a direct entry is not promoted to PM orchestration.
 
 ## Generation split: V1 package vs V2 package
 

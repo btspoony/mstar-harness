@@ -15,8 +15,8 @@ Read it when you are running Morning Star in your own repository or wiring it in
 | Harness Workflow Engine | `@mstar-harness/engine` — a TypeScript library with **no binary**. It implements the deterministic, machine-checkable rules: version, path, status, lease, dispatch, iteration, and lint checks. Skills cite it in `Engine check` callouts; engine exports are the machine-checkable mirror of rules the skills state in prose. |
 | Harness CLI | `@mstar-harness/cli` — the `mstar-harness` binary, with `mstar` as a short alias. It provides the installer bootstrap (`init`, `doctor`), the command surface, the stdio MCP server, and the offline report draft. |
 | Command registry | `@mstar-harness/commands` — one canonical definition per non-installer command. `--help`, refusal text, exit codes, and the MCP tools all derive from these definitions, so the help text and validation use the same definitions. It is **internal, never published**: the CLI and dsh artifacts bundle it, so a consumer installs neither package. |
-| Skills | `skills/` — the `mstar-*` family plus the `pm` entry and the bundled `grill-me` skill. These are the semantic source of truth for lifecycle, gates, roles, dispatch, review, and knowledge; the engine checks a subset of what they state. |
-| Entry commands | `commands/*.md` — the slash entries (`/iteration-start`, `/iteration-drive`, `/iteration-loop`, `/codebase-audit`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`). Each boots `project-manager` in your current session; argument forms and routing → [`docs/commands.md`](commands.md). |
+| Skills | `skills/` — the `mstar-*` family plus the `pm` and `drt` entry skills and the bundled `grill-me` skill. These are the semantic source of truth for lifecycle, gates, roles, dispatch, review, and knowledge; the engine checks a subset of what they state. |
+| Entry commands | `commands/*.md` — the nine slash entries (`/iteration-start`, `/iteration-drive`, `/iteration-loop`, `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`). The `/iteration-*` commands are lead entries that boot `project-manager`; the `/amazing-*` and `/codebase-*` commands are direct entries that end at a report or an AC evidence report. Argument forms, modes and routing → [`docs/commands.md`](commands.md). |
 | Role shells | `agents/*.md` — the role identities hosts surface as named subagents (for example `fullstack-dev`, `qc-specialist`). |
 | Host plugins | `@mstar-harness/dsh`, `@mstar-harness/omp`, `@mstar-harness/opencode`, plus Cursor, Codex, Kimi, ZCode, and Antigravity CLI (`agy`) packaging. They add skill discovery, session context, and — where the host exposes a refusal channel — engine-backed write gates. |
 | Portable package | The repository root `plugin.json` plus `skills/` form an [Agent Plugins v1.0.0](https://agent-plugins.org) package. Validate it with `mstar-harness plugin validate --root <path>`. |
@@ -42,8 +42,8 @@ The role catalogue:
 
 Where the rules live:
 
-- `mstar-roles` owns role prompts and the **load-selection decision** (its § Load Order). Selection is not repeated here; this page is not a load list.
-- `mstar-harness-core` is the global lifecycle and authorization entry: state machine, Done ownership, task categories, and the skill index.
+- `mstar-harness-core` owns the entry and Boot order — the single loading authority, with the contract itself in [`references/entry-contract.md`](../skills/mstar-harness-core/references/entry-contract.md) — plus lifecycle, authorization, the state machine, Done ownership, task categories, and the skill index.
+- `mstar-roles` owns role identity, role prompts and preset selection only (its § Load Order). It does not own the entry/Boot order, and this page is not a load list.
 - `mstar-host` owns host detection and per-host entry details, with one reference per host (`dsh`, `omp`, `opencode`, `cursor`, `codex`, `kimi`, `zcode`, `agy`).
 
 PM Acceptance applies to features of every size, bug fixes, UI/residual-bearing work and report-only deliverables. It maps each required AC to evidence/result/applicability; QC approval is not a runtime log. PM may directly run only a named short bounded acceptance check; implementation, test authoring, long suites and ops stay with specialists. The procedure and report are owned by [`acceptance.md`](../skills/mstar-roles/references/project-manager/acceptance.md), not a dispatched role.
@@ -78,6 +78,7 @@ Topic skills, grouped by what they own:
 | `mstar-use-cli` | CLI reference: families, flags, exit and refusal codes |
 | `mstar-engine-legacy` | Engine-absent safety archive; conditional contract fallback |
 | `pm` | Host-agnostic PM entry shim |
+| `drt` | Direct entry skill: one bounded unit, ending at a report or an AC evidence report |
 
 ## Storage and persistence
 
@@ -182,5 +183,5 @@ Context and limits:
 | Where do files live, and how do I change the layout? | **`mstar-conventions`** skill |
 | How does my host behave, and what does it enforce? | **`mstar-host`** skill and its per-host references |
 | What does a term mean in this project? | [`CONCEPTS.md`](../CONCEPTS.md) |
-| How does the per-plan / iteration lifecycle run? | [`README.md`](../README.md#iteration) and the **`mstar-iteration`** skill |
+| How does the per-plan / iteration lifecycle run? | [`README.md`](../README.md#lead-entries) and the **`mstar-iteration`** skill |
 | How do I develop the harness itself? | [`AGENTS.md`](../AGENTS.md) |
