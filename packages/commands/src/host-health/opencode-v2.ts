@@ -4,7 +4,6 @@ import { readDeclaredCliNodeFloor } from "./cli-manifest.js";
 import {
   getOpencodeDoctorWarnings,
   isAnyMstarHarnessOpencodeSlot,
-  isMstarHarnessOpencodePlugin,
   validateOpencodeConfig,
 } from "./opencode.js";
 
@@ -54,16 +53,6 @@ export function isMstarHarnessOpencodeV2Slot(plugin: unknown): boolean {
 function isV2SlotName(value: string): boolean {
  const name = value.trim();
  return name === "@mstar-harness/opencode-v2" || name.startsWith("@mstar-harness/opencode-v2@");
-}
-
-/** Any owned slot this harness dedupes out of a `plugins` array: V2 slots (string/object), V1 npm slots, legacy git entries. */
-function isOwnedPluginSlot(plugin: unknown): boolean {
- if (isMstarHarnessOpencodeV2Slot(plugin)) return true;
- if (typeof plugin === "string") return isAnyMstarHarnessOpencodeSlot(plugin.trim());
- if (plugin !== null && typeof plugin === "object" && !Array.isArray(plugin) && "package" in plugin) {
- return typeof plugin.package === "string" && isMstarHarnessOpencodePlugin(plugin.package.trim());
- }
- return false;
 }
 
 /**
