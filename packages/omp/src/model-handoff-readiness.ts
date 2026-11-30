@@ -426,8 +426,6 @@ const NEXT_BIND =
   'call `mstar_coordinator` with {operation:"bind", workflowId} from this workflow\'s coordinator session';
 const NEXT_ACTIVE_RECOVER =
   'call `mstar_coordinator` with {operation:"recover", workflowId, …} under the current store authority from this session';
-const NEXT_COORDINATOR_EVIDENCE =
-  "re-run this checkpoint with the ordered specialist returns and bound plan evidence";
 const NEXT_REGISTERED_PLAN =
 "register the plan row through `mstar iteration register` under ACTIVE execution authority";
 const NEXT_LOCK_COMPASS = "lock the reviewed delivery compass, then re-run this checkpoint";
