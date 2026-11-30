@@ -492,6 +492,52 @@ describe("ingestRecords", () => {
     }
   });
 
+  test("a previously-owned label the correction has not applied yet reports drift", async () => {
+    // see packages/engine/src/issue-sync/ingest.ts ownedLabels + labelsConverged:
+    // mstar wrote `risk`, the local kind moved to `bug`, so the pending push will
+    // add `bug` and remove `risk`. Until that push lands the ledger still records
+    // `risk`, and a remote carrying only `risk` no longer matches the label the
+    // push would write now - drift, not a silent association.
+    const { db, close } = await openedStore("owned-labels-stale");
+    try {
+      db.prepare(
+        "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key, issue_ref)" +
+          " values (?, ?, ?, 'risk', 'high', 'open', 'impact body', 'acceptance body', 'now', 'now', ?, ?)",
+      ).run("I-000887", PROJECT, "Issue I-000887", "sync-issue-I-000887", fixtureIssueRef("I-000887"));
+      const pushed = pushAndRecord(db, "I-000887", "LIN-77");
+      expect(pushed.labels).toEqual(["risk"]);
+
+      // The local kind moves; no corrective push has been confirmed yet.
+      // see packages/engine/src/issue-sync/ingest.ts ownedLabels
+      db.prepare("update issues set kind = 'bug' where id = 'I-000887'").run();
+      const stale = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: ["risk"], updatedAt: "2026-11-19T13:00:00.000Z" },
+      ]);
+      expect(stale.associated).toEqual([]);
+      expect(stale.drift.map((entry) => entry.localId)).toEqual(["I-000887"]);
+    } finally {
+      close();
+    }
+  });
+
+  test("a remote carrying the last pushed label set still associates", async () => {
+    // see packages/engine/src/issue-sync/ingest.ts labelsConverged: the recorded
+    // label and the label the push would write now agree, so the record carries
+    // exactly mstar's own label set and nothing drifts.
+    const { db, close } = await openedStore("owned-labels-converged");
+    try {
+      addIssue(db, "I-000888");
+      const pushed = pushAndRecord(db, "I-000888", "LIN-78");
+      const report = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: ["bug", "needs-triage"], updatedAt: "2026-11-19T13:00:00.000Z" },
+      ]);
+      expect(report.drift).toEqual([]);
+      expect(report.associated.map((entry) => entry.localId)).toEqual(["I-000888"]);
+    } finally {
+      close();
+    }
+  });
+
   test("records are independent: one unmanaged issue does not stop the association of the next", async () => {
     const { db, close } = await openedStore("mixed");
     try {

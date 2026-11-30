@@ -43,7 +43,7 @@ import { priorityOfSeverity, severityOfPriority, labelOfKind } from "./field-map
 import { ISSUE_KINDS, type IssueKind } from "../issue.js";
 import { decodeMarker } from "./marker.js";
 import type { ProviderItem, ProviderWritePayload } from "./provider.js";
-import { isNewerInstant, SyncError, markApplied, planItem as openLedgerCycle, readItem } from "../issue-sync.js";
+import { isNewerInstant, SyncError, markApplied, planItem as openLedgerCycle, readItem, type SyncItem } from "../issue-sync.js";
 
 /** What one associated (or refused) record says, in one shape per bucket. */
 export type IngestEntry = {
@@ -78,36 +78,53 @@ export type IngestContext = {
 };
 
 /**
+ * The label set mstar owns on this remote issue: the ledger row's recorded
+ * `lastKindLabels` — the labels mstar actually wrote — or, with no row, the
+ * label the current kind would write. A human label never enters it.
+ *
+ * `lastKindLabels` is the whole reason a stale label is caught: after an
+ * unconfirmed update it still names the earlier label `push.ts` plans to remove
+ * (`planOf` sends every recorded label but the desired one as `removeLabels`),
+ * so a remote still carrying it is COMPARED instead of being dropped before the
+ * hash and reported associated.
+ * see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md
+ */
+function ownedLabels(ledger: SyncItem | null, kind: IssueKind, mapping?: LinearFacetMapping): readonly string[] {
+  if (ledger !== null && ledger.lastKindLabels.length > 0) return ledger.lastKindLabels;
+  return [labelOfKind(kind, mapping)];
+}
+
+/**
  * The payload hash a remote record describes, in the same shape `requestHash`
  * hashes, so it is comparable with the ledger's `last_request_hash`.
  *
- * `push.ts` `planOf` writes exactly ONE label — the local issue's kind facet —
- * so only that label is mstar's own. A human label naming ANOTHER kind (`risk`
- * beside mstar's `bug`) is a different label even though both are in the kind
- * vocabulary, and admitting the vocabulary would report drift for a field
- * mstar never wrote. The owned label therefore comes from the LOCAL ROW's kind
- * through the same `kind` facet the push used. Reading the LOCAL kind is
- * deliberate: when the local kind or the mapping moves, the hash stops matching
- * and ingest reports drift for an untouched remote. That is the conservative
- * direction — an mstar-owned field changed, so the next push is owed — and an
- * unchanged remote with an unchanged local kind still associates.
+ * `labels` is exactly the mstar-owned label set the remote currently carries,
+ * in remote order, so a human label mstar never wrote (another kind's name, a
+ * differently-cased copy) cannot report drift.
+ * see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md
  *
  * shortcut: the priority band is recovered through the severity round trip, so
  * an absent or unrecognized remote priority reads as the medium band (3) rather
  * than as "no priority". upgrade: carry the priority band explicitly when the
  * remote starts omitting it.
  */
-function remoteHash(record: ProviderItem, kind: IssueKind, mapping?: LinearFacetMapping): string {
-  // see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md
-  const owned = labelOfKind(kind, mapping);
+function remoteHash(record: ProviderItem, labels: readonly string[], mapping?: LinearFacetMapping): string {
   const payload: ProviderWritePayload = {
     title: record.title,
     description: record.description,
     priority: priorityOfSeverity(severityOfPriority(record.priority, mapping), mapping),
     state: record.state,
-    labels: (record.labels ?? []).filter((label) => label === owned),
+    labels: [...labels],
   };
   return requestHash(payload);
+}
+
+/**
+ * Does the remote carry exactly the label the push would write now?
+ * see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md
+ */
+function labelsConverged(presentOwned: readonly string[], desired: string): boolean {
+  return presentOwned.length === 1 && presentOwned[0] === desired;
 }
 
 /** note: The store project a `"linear:<project_id>"` binding drives (`sync.invalid-input` otherwise). */
@@ -248,7 +265,13 @@ export function ingestRecords(
         continue;
       }
       associate(db, context, marker.localId, record);
-      if (ledger?.lastRequestHash != null && remoteHash(record, localKind, context.mapping) !== ledger.lastRequestHash) {
+      const desired = labelOfKind(localKind, context.mapping);
+      const owned = ownedLabels(ledger, localKind, context.mapping);
+      const presentOwned = (record.labels ?? []).filter((label) => owned.includes(label));
+      const stale =
+        ledger?.lastRequestHash != null &&
+        (!labelsConverged(presentOwned, desired) || remoteHash(record, presentOwned, context.mapping) !== ledger.lastRequestHash);
+      if (stale) {
         report.drift.push({
           ...entry,
           localId: marker.localId,
