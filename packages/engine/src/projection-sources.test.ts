@@ -48,7 +48,6 @@ let homeSpy: { mockRestore(): void } | undefined;
 beforeAll(() => {
   homeSpy = spyOn(nodeOs, "homedir").mockImplementation(() => TEST_HOME);
 });
-const STARTED_AT = "2026-09-18T01:00:00.000Z";
 
 afterAll(() => {
   homeSpy?.mockRestore();
@@ -116,59 +115,6 @@ function write(path: string, content: string): void {
 
 function op(operationId: string): CatalogOperation {
   return { operationId, actor: "project-manager" };
-}
-
-/** A valid v3 snapshot for one plan row. */
-function snapshotDoc(id: string, overrides: Record<string, unknown> = {}): string {
-  return JSON.stringify(
-    {
-      schema_version: 1,
-      id,
-      type: "plan",
-      status: "running",
-      started_at: STARTED_AT,
-      updated_at: STARTED_AT,
-      phase: "phase-2-execute",
-      branch: { base: "main", source: `feature/${id}`, target: "main" },
-      plans: [
-        {
-          id: `plan-${id}`,
-          title: `Plan ${id}`,
-          file: `/plans/${id}.md`,
-          status: "InProgress",
-          coordination: { revision: 1, progress: { status: "InProgress", summary: "half way", evidence_paths: [] } },
-          metadata: { catalog_pin: { entity_revision: 4 }, worktree_path: `/wt/${id}`, working_branch: `feature/${id}` },
-        },
-      ],
-      integration_merge_lease: {
-        holder: "session-2",
-        claimed_at: STARTED_AT,
-        plan_id: `plan-${id}`,
-        source_branch: `feature/${id}`,
-        target_branch: "main",
-      },
-      ...overrides,
-    },
-    null,
-    2,
-  );
-}
-
-function rootDoc(entries: Array<{ id: string; dir: string; type?: "plan" | "iteration" }>): string {
-  return JSON.stringify(
-    {
-      version: 2,
-      updated_at: "2026-09-18",
-      workflows: entries.map((entry) => ({
-        id: entry.id,
-        type: entry.type ?? "plan",
-        started_at: STARTED_AT,
-        dir: entry.dir,
-      })),
-    },
-    null,
-    2,
-  );
 }
 
 const COMPASS = `---

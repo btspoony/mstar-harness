@@ -1,10 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { spyOn } from "bun:test";
-import * as nodeOs from "node:os";
 import {
   dispatchRemoteIntent,
   readRemoteIntent,
@@ -47,13 +44,6 @@ export const FIXTURE_AT = "2026-11-20T00:00:00.000Z";
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-}
-
-/** note: Every remote fixture derives its lane under a private HOME; restore with the returned spy. */
-export function isolateLaneHome(): { restore(): void } {
-  const home = mkdtempSync(join(tmpdir(), "mstar-remote-home-"));
-  const spy = spyOn(nodeOs, "homedir").mockImplementation(() => home);
-  return { restore: () => spy.mockRestore() };
 }
 
 export type RemoteScopeFixture = {
@@ -332,16 +322,6 @@ export function secondSnapshot(check: ScopeCheck, coverage: "complete" | "partia
         },
       },
     ],
-  };
-}
-
-/** note: A second complete scope for one different project id, for aggregate-refusal tests. */
-export function completeSnapshotFor(projectId: string, check: ScopeCheck): RemoteSnapshot {
-  const snapshot = completeSnapshot(check);
-  return {
-    ...snapshot,
-    project: { ...snapshot.project, projectId },
-    issues: snapshot.issues.map((issue) => ({ ...issue, identity: { ...issue.identity, projectId } })),
   };
 }
 

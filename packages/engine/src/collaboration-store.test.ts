@@ -1494,7 +1494,6 @@ function issueCount(dbPath: string): number {
   }
 }
 
-const LADDER_VERSIONS: readonly number[] = COLLABORATION_MIGRATIONS.map((migration) => migration.version);
 const CURRENT_VERSION = COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version;
 
 function ledgerVersions(dbPath: string): number[] {

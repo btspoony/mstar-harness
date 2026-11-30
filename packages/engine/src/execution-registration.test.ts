@@ -123,7 +123,6 @@ async function collaborationLane(workspace: string): Promise<void> {
 }
 
 const TS = "2026-09-21T00:00:00.000Z";
-const ROOT_UPDATED_AT = "2026-09-21";
 const WORKFLOW_ID = "wf-registration-1";
 const WORKFLOW_ID_ALT = "wf-registration-2";
 const WORKFLOW_ID_THIRD = "wf-registration-3";
