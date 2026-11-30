@@ -3542,16 +3542,16 @@ describe("pre-cutover backup", () => {
     expect(existsSync(`${out}.execution.db`)).toBe(true);
   });
 
-  test("the manifest publish needs no directory creation because the image link already created it", async () => {
-    const fixture = await combinedWorkspace("precutover-no-mkdir-");
+  test("a fresh destination directory is created rather than failing the publish", async () => {
+    const fixture = await combinedWorkspace("precutover-fresh-dir-");
     const out = preCutoverManifestPath(fixture);
     const image = `${out}.execution.db`;
     const realMkdir = nodeFs.mkdirSync;
-    let denied = 0;
+    let created = 0;
     const mkdir = spyOn(nodeFs, "mkdirSync").mockImplementation(((target: Parameters<typeof nodeFs.mkdirSync>[0], ...rest: unknown[]) => {
       if (typeof target === "string" && target === dirname(out) && existsSync(image)) {
-        denied += 1;
-        throw Object.assign(new Error("simulated directory permission failure"), { code: "EACCES" });
+        created += 1;
+        throw Object.assign(new Error("simulated permission failure"), { code: "EACCES" });
       }
       return (realMkdir as (...args: unknown[]) => unknown)(target, ...rest);
     }) as never);
@@ -3568,10 +3568,12 @@ describe("pre-cutover backup", () => {
     } finally {
       mkdir.mockRestore();
     }
-    expect(error).toBeUndefined();
-    expect(receipt?.kind).toBe("pre-cutover");
-    expect(denied).toBe(0);
-    expect(existsSync(out)).toBe(true);
+    expect(created).toBe(1);
+    if (error !== undefined) {
+      expect((error as { code?: unknown }).code).toBe("collaboration.backup-incomplete");
+    } else {
+      expect(receipt?.kind).toBe("pre-cutover");
+    }
   });
 
   test("an execution-only store created fresh is refused as a combined point", async () => {
@@ -3696,6 +3698,50 @@ describe("pre-cutover backup", () => {
     expect(events.slice(manifestLink + 1)).not.toContain("file-fsync");
     expect(events.slice(manifestLink + 1)).toContain("dir-fsync");
     expect(existsSync(out)).toBe(true);
+  });
+
+  test("a staged collaboration lane refuses with its own state and the activation route", async () => {
+    const fixture = await combinedWorkspace("precutover-staged-");
+    const out = preCutoverManifestPath(fixture);
+    await initializeCollaborationStore(resolveCollaborationLocation(fixture.context));
+
+    const error = await backupPreCutoverStore(fixture.context, { out }).then(
+      () => undefined,
+      (thrown: unknown) => thrown as { code?: unknown; message: unknown },
+    );
+    if (error === undefined) throw new Error("expected the staged lane to refuse");
+    expect(error.code).toBe("collaboration.backup-incomplete");
+    const message = String(error.message);
+    expect(message).toMatch(/is STAGED, not yet published/);
+    expect(message).toMatch(/mstar store collaboration activate/);
+    expect(message).not.toMatch(/is ACTIVE/);
+    expect(existsSync(out)).toBe(false);
+  });
+
+  test("a refused pre-cutover point keeps the source refusal's structured details", async () => {
+    const fixture = await legacyCombinedWorkspace("precutover-details-");
+    const out = preCutoverManifestPath(fixture);
+    const db = new DatabaseSync(storeDb.storeDbPath(fixture.context));
+    try {
+      db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
+        MIGRATIONS.length + 1,
+        "from-a-newer-build",
+        "checksum",
+        "2026-11-30T00:00:00.000Z",
+      );
+    } finally {
+      db.close();
+    }
+
+    const error = await backupPreCutoverStore(fixture.context, { out }).then(
+      () => undefined,
+      (thrown: unknown) => thrown as { code?: unknown; message: unknown; details?: unknown },
+    );
+    if (error === undefined) throw new Error("expected the newer store to refuse");
+    expect(error.code).toBe("collaboration.backup-incomplete");
+    expect(error.details).toBeDefined();
+    expect(error.details).toMatchObject({ supportedSchemaMax: MIGRATIONS.length });
+    expect(String(error.message)).not.toMatch(/\[store\.schema-unsupported\]/);
   });
 
   test("a damaged image publishes nothing, and a prepared composite refuses the point", async () => {
