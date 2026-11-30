@@ -8133,6 +8133,103 @@ describe("remote outbox re-review", () => {
     });
   }, 30_000);
 
+  test("a later write past the repair is recoverable: a fenced successor bind admits the next intent", async () => {
+    const cache = await outboxCache("outbox-fork-rebind-recovery");
+    const conflictedId = "00000000-0000-4000-8000-000000000e54";
+    const ordinaryId = "00000000-0000-4000-8000-000000000e53";
+    const repairId = "00000000-0000-4000-8000-000000000e52";
+    const fork = await conflictedJournal(cache, conflictedId);
+    const prepared = await prepareRemoteResolution(cache.context, conflictedId, {
+      operationId: repairId,
+      operator: "operator-one",
+      reason: "merge the fork",
+      event: journalEvent(cache.fixture, repairId, fork.heads),
+    });
+    const attemptId = attemptOf(
+      await dispatchRemoteIntent(cache.context, repairId, forkObservationFor(cache, conflictedId, fork.heads)),
+    );
+    await recordRemoteReceipt(
+      cache.context,
+      receiptInput(cache.commit, repairId, attemptId, prepared.requestHash, {
+        kind: "confirmed",
+        identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
+        recordId: "bbbbbbbb-cccc-4ddd-8eee-ffffffffe054",
+        event: recordedEvent(cache.dbPath, repairId),
+      }),
+    );
+    await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, ordinaryId));
+    // see packages/engine/src/collaboration-store.test.ts - one more provider write, so the repair is
+    // no longer the single head.
+    const laterHead = remoteEventHead(journalEvent(cache.fixture, "00000000-0000-4000-8000-000000000e55", [OBSERVED_PROJECT_HEAD]));
+    await observeHead(cache, [laterHead]);
+    await expect(dispatchRemoteIntent(cache.context, ordinaryId)).rejects.toMatchObject({
+      code: "remote.dispatch-refused",
+      details: expect.objectContaining({ ahead: conflictedId, aheadState: "conflict" }),
+    });
+    // see packages/engine/src/collaboration-store.test.ts - a second resolve of an already settled fork
+    // is refused, so the successor bind is the route.
+    await expect(
+      prepareRemoteResolution(cache.context, conflictedId, {
+        operationId: "00000000-0000-4000-8000-000000000e57",
+        operator: "operator-one",
+        reason: "resolve the settled fork again",
+        event: journalEvent(cache.fixture, "00000000-0000-4000-8000-000000000e57", fork.heads),
+      }),
+    ).rejects.toMatchObject({ code: "remote.operation-conflict" });
+
+    // see packages/engine/src/collaboration-store.test.ts - the documented recovery: a fenced successor
+    // bind advances the lane while the blocked entry stays in the old generation.
+    const successor = cache.fixture.publish(
+      cache.fixture.payload({
+        generation: 4,
+        previous: { selectorCommit: cache.commit, generation: 3, mode: "remote" },
+        cutover: {
+          operator: "ops-engineer",
+          reviewedAt: "2026-11-22T00:00:00Z",
+          sourceFenced: true,
+          pendingOperationIds: [],
+          verifiedTargetDigest: "e".repeat(64),
+        },
+      }),
+    );
+    const rebound = await bindRemoteAuthority(cache.context, {
+      version: 1,
+      selectorCommit: successor,
+      generation: 4,
+      checks: [positiveCheck()],
+    });
+    expect(rebound.binding).toMatchObject({ version: 3, generation: 4, selectorCommit: successor });
+    // see packages/engine/src/collaboration-store.test.ts - bind leaves outbox rows untouched, and
+    // admission is generation-scoped, so this generation-3 conflict cannot block a generation-4 send.
+    const retainedDb = new DatabaseSync(cache.dbPath);
+    try {
+      expect(
+        retainedDb.prepare("select generation, state from remote_outbox where operation_id = ?").get(conflictedId),
+      ).toEqual({ generation: 3, state: "conflict" });
+    } finally {
+      retainedDb.close();
+    }
+    const successorHead = ["5".repeat(64)];
+    await ingestRemoteObservation(cache.context, {
+      ...observation(positiveCheck(), {
+        selectorCommit: successor,
+        generation: 4,
+        expectRevision: 0,
+      }),
+      snapshot: { ...completeSnapshot(), project: { ...completeSnapshot().project, head: successorHead } },
+    });
+    const reboundIntent = "00000000-0000-4000-8000-000000000e56";
+    await prepareRemoteIntent(
+      cache.context,
+      journalIntent(cache.fixture, successor, reboundIntent, {
+        event: journalEvent(cache.fixture, reboundIntent, successorHead),
+        expectedHeads: successorHead,
+        binding: { ...intentBindingFor(successor), generation: 4 },
+      }),
+    );
+    expect((await dispatchRemoteIntent(cache.context, reboundIntent)).kind).toBe("permit");
+  }, 30_000);
+
   test("a repaired project journal is admitted only on the repair head itself", async () => {
     const cache = await outboxCache("outbox-fork-project-headset");
     const conflictedId = "00000000-0000-4000-8000-000000000e41";
