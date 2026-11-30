@@ -465,6 +465,33 @@ describe("ingestRecords", () => {
     }
   });
 
+  test("a local kind change reports drift for an untouched remote, and an unchanged one associates", async () => {
+    // see packages/engine/src/issue-sync/ingest.ts remoteHash: the owned label is
+    // read from the LOCAL kind, so a local kind change means an mstar-owned field
+    // moved and the next push is owed - drift, deliberately, even though the
+    // remote never changed. Leaving the local kind alone keeps the association.
+    const { db, close } = await openedStore("owned-labels-local-kind");
+    try {
+      addIssue(db, "I-000886");
+      const pushed = pushAndRecord(db, "I-000886", "LIN-76");
+
+      const unchanged = ingestRecords(db, ingestContext(), [
+        { ...pushed, updatedAt: "2026-11-19T13:00:00.000Z" },
+      ]);
+      expect(unchanged.drift).toEqual([]);
+      expect(unchanged.associated.map((entry) => entry.localId)).toEqual(["I-000886"]);
+
+      db.prepare("update issues set kind = 'risk' where id = 'I-000886'").run();
+      const moved = ingestRecords(db, ingestContext(), [
+        { ...pushed, updatedAt: "2026-11-19T14:00:00.000Z" },
+      ]);
+      expect(moved.associated).toEqual([]);
+      expect(moved.drift.map((entry) => entry.localId)).toEqual(["I-000886"]);
+    } finally {
+      close();
+    }
+  });
+
   test("records are independent: one unmanaged issue does not stop the association of the next", async () => {
     const { db, close } = await openedStore("mixed");
     try {

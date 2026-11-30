@@ -86,7 +86,11 @@ export type IngestContext = {
  * beside mstar's `bug`) is a different label even though both are in the kind
  * vocabulary, and admitting the vocabulary would report drift for a field
  * mstar never wrote. The owned label therefore comes from the LOCAL ROW's kind
- * through the same `kind` facet the push used.
+ * through the same `kind` facet the push used. Reading the LOCAL kind is
+ * deliberate: when the local kind or the mapping moves, the hash stops matching
+ * and ingest reports drift for an untouched remote. That is the conservative
+ * direction — an mstar-owned field changed, so the next push is owed — and an
+ * unchanged remote with an unchanged local kind still associates.
  *
  * shortcut: the priority band is recovered through the severity round trip, so
  * an absent or unrecognized remote priority reads as the medium band (3) rather
