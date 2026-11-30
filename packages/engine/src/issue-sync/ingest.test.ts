@@ -181,7 +181,7 @@ describe("ingestRecords", () => {
     }
   });
 
-  test("remote content that no longer matches the confirmed payload is reported as drift", async () => {
+  test("remote content that differs from the last pushed payload is reported as drift", async () => {
     const { db, close } = await openedStore("drift");
     try {
       addIssue(db, "I-000821");
@@ -192,7 +192,7 @@ describe("ingestRecords", () => {
       expect(report.associated).toEqual([]);
       expect(report.drift).toHaveLength(1);
       expect(report.drift[0]!.localId).toBe("I-000821");
-      expect(report.drift[0]!.cause).toContain("no longer matches");
+      expect(report.drift[0]!.cause).toContain("differs from the payload mstar last pushed");
       // why: Association is still recorded, and the local proof is not rewritten.
       const after = pushRow(db, "I-000821")!;
       expect(after).toMatchObject({ itemState: "applied", externalId: "LIN-21" });
@@ -383,7 +383,7 @@ describe("ingestRecords", () => {
       ]);
       expect(changed.associated).toEqual([]);
       expect(changed.drift.map((entry) => entry.localId)).toEqual(["I-000882"]);
-      expect(changed.drift[0]!.cause).toContain("no longer matches");
+      expect(changed.drift[0]!.cause).toContain("differs from the payload mstar last pushed");
 
       // see packages/engine/src/issue-sync/ingest.ts: the own label disappearing
       // is the same defect as it changing.

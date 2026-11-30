@@ -938,7 +938,7 @@ describe("ingest", () => {
       f.context,
     );
     expect(edited.data.counts).toEqual({ associated: 0, drift: 1, foreign: 0, orphan: 0, unmanaged: 0 });
-    expect(edited.data.drift[0].cause).toContain("no longer matches");
+    expect(edited.data.drift[0].cause).toContain("differs from the payload mstar last pushed");
   });
 
   test("an ill-formed listing is a usage refusal naming the entry", async () => {
