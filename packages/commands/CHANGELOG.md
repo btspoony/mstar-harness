@@ -6,6 +6,24 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.0.1] - 2026-11-30
+
+### Added
+
+- Added `mstar store backup --pre-cutover --out <abs-manifest>`: a verified recovery point for a **combined store**. It publishes one image of the store's own `store.db` as `<manifest>.execution.db`, reopened and verified against its own bytes and row counts, under a manifest whose `kind` is `pre-cutover`. The verb proves the execution generation did not move across the copy and refuses (`collaboration.backup-incomplete`) when a collaboration authority is `ACTIVE`, when the generation moved, or when the destination is occupied — an image without a manifest is an interrupted attempt, never a backup.
+- `mstar store collaboration restore` refuses a `pre-cutover` manifest by name: it is the operator's own copy of the combined store and is not restorable as a collaboration pair. A pair manifest published by an earlier build restores exactly as before.
+- Added **Antigravity CLI (`agy`)** host support: `.antigravity-plugin/plugin.json` manifest (registered in `VERSION_SURFACES`), root `mcp_config.json`, and root `hooks.json` (`SessionStart`, `PreToolUse(run_command)`, `PreToolUse(write_file|edit_file)` via `--host agy` in the shared hook bundles).
+- Added `agy` host detection (`invoke_subagent` / `define_subagent` / `manage_subagents` / `ask_question` / `update_steps`) and skill-root resolution in `@mstar-harness/engine`, health/MCP/version checks in `@mstar-harness/commands`, and `init --target agy` / `doctor --target agy` in `@mstar-harness/cli` (including project-scoped `.agents/skills/` command symlinks).
+- Added `mstar-host` reference `skills/mstar-host/references/agy.md` and updated `INSTALL.md`, `docs/runtime-reference.md`, `README.md`, and `README_CN.md`.
+
+### Removed
+
+- **Uncalled commands helpers.** Removed the module-private `requireInputs` (execution), `gitWorkspaceRoot` (local), `command` (workflow), `readJson` (MCP health) and `isOwnedPluginSlot` (OpenCode V2 health) functions; none has a caller.
+
+- Version alignment with harness **5.0.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.0.1**.
+
 ## [5.0.0] - 2026-11-28
 
 ### Breaking

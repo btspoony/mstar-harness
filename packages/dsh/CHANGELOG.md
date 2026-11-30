@@ -6,6 +6,16 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.0.1] - 2026-11-30
+
+### Removed
+
+- **Uncalled dispatch helpers.** Removed `assignmentHeaderValue` (every dispatch gate reads parsed entries through `assignmentEntriesValue`) and the unused `AgentsView` interface in the engine status endpoint.
+
+- Version alignment with harness **5.0.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.0.1**.
+
 ## [5.0.0] - 2026-11-28
 
 ### Breaking

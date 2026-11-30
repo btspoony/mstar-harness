@@ -6,6 +6,39 @@
 
 ## [Unreleased]
 
+## [5.0.1] - 2026-11-30
+
+### Added
+
+- 新增 `mstar store backup --pre-cutover --out <abs-manifest>`：为**合并态存储**生成经过校验的恢复点。它在 `<manifest>.execution.db` 发布该存储自身 `store.db` 的一份镜像，重新打开并按镜像自身字节与行数校验，其清单的 `kind` 为 `pre-cutover`。该动词证明执行代际在复制窗口内未移动，并在协作权威为 `ACTIVE`、代际发生移动或目标已占用时拒绝（`collaboration.backup-incomplete`）——只有镜像而没有清单属于中断的尝试，永远不是备份。
+- `mstar store collaboration restore` 会按名称拒绝 `pre-cutover` 清单：它是操作者自己持有的合并态存储副本，不能作为协作 pair 恢复。由更早构建发布的 pair 清单仍按原样恢复。
+- 新增 **Antigravity CLI（`agy`）** 宿主支持：添加 `.antigravity-plugin/plugin.json` 清单（纳入 `VERSION_SURFACES`）、根级 `mcp_config.json` 与根级 `hooks.json`（通过共享 hook 产物的 `--host agy` 模式支持 `SessionStart`、`PreToolUse(run_command)` 与 `PreToolUse(write_file|edit_file)`）。
+- 在 `@mstar-harness/engine` 新增 `agy` 宿主检测（`invoke_subagent` / `define_subagent` / `manage_subagents` / `ask_question` / `update_steps`）与 skill root 解析；在 `@mstar-harness/commands` 新增健康/MCP/版本对齐检查；在 `@mstar-harness/cli` 新增 `init --target agy` 与 `doctor --target agy`（支持 `--scope project` 软链命令 skill 至 `.agents/skills/`）。
+- 新增 `mstar-host` 宿主参考 `skills/mstar-host/references/agy.md`，并同步更新 `INSTALL.md`、`docs/runtime-reference.md`、`README.md` 与 `README_CN.md`。
+- **`DESIGN.md` 新增布局与交互默认纪律。** 增加 spec §2.10 与 `mstar-design-md/references/layout-discipline.md`：禁止嵌套表面与解释性文案、约 90:10 的中性色/强调色面积预算、间距落在基础网格、统一图标框、次级操作按意图显现、多级菜单安全三角。仅正文，不参与完整性分级；覆盖时须记录被替换的规则与理由。
+- 模板 `DESIGN.md.template` 增加对应正文小节；`scripts/skill-budgets.manifest.json` 登记新 reference。
+
+### Changed
+
+- **两种工作模式取代原来的单一 PM 入口模型。** `lead` 入口 —— `pm` 与 `/iteration-*` —— 继续跑生命周期：状态机、独立 QC、PM Acceptance、交付链、Done。`direct` 入口完成一个有界单元即结束：停在报告，写了代码则停在 `AC | Evidence | Result` 表；它不登记 plan、不签署 Done、不跑交付链。
+- **命令命名直接表达写入边界。** `amazing-*` 命令不写仓库（只读或验证）；`codebase-*` 命令写仓库。
+- 将 `/codebase-audit` 重命名为 `/amazing-audit`；不提供兼容别名。
+- 新增 `drt` skill 入口 —— 与 `pm` 同为 skill 入口，不是斜杠命令 —— 承载没有专属命令的 direct 请求。命令总数仍为九条。
+- **skill 加载顺序只由一个所有者定义。** entry 与 Boot 顺序归 `mstar-harness-core` → `references/entry-contract.md`；`mstar-roles` 只负责角色身份与预设选择。
+- 将 omp 宿主基线升至 `@oh-my-pi/pi-coding-agent` **19.2.1**（根与 `@mstar-harness/omp` 开发依赖），并把可选 omp peer 升至 `^19.2.1`，使打包插件冒烟测试校验的宿主版本范围与包声明一致。
+
+### Fixed
+
+- 修复**冲突分叉合并证明**把分支的旧公共祖先误判为已合并的缺陷：已记录的冲突现在只有在观察结果恰好携带一个当前 head、且等于已确认终结修复事件自身的摘要（`remoteEventHead`）时才重新放行，issue 与 project 记录使用同一规则。分叉祖先、残余分叉 head、任何更晚的位置，以及多 head 的 provider journal 都继续被阻断；被阻断的发送由放行路径以 `remote.dispatch-refused` 拒绝。已越过修复位置的情形无法仅靠重新 bind 恢复：需由授权 owner 发布后继 generation，把 lane 绑定到该 generation 并重新观察，以新的 operation id 重新准备该注册，之后才能发送。
+
+### Removed
+
+- **移除无用的项目列表列定义。**从共享 UI 的 `Projects` 页面移除未使用的 `columns` / `meta` 表格定义及其导入，以及两种语言中已无读取者的 `ProjectsCopy.columns` 文案；页面列表渲染不依赖它们。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode`、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude 插件清单、便携式 Agent Plugins 清单及两份 marketplace 清单：**→ 5.0.1**。
+
 ## [5.0.0] - 2026-11-28
 
 ### Breaking

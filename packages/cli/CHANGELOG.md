@@ -6,6 +6,22 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.0.1] - 2026-11-30
+
+### Added
+
+- Added **Antigravity CLI (`agy`)** host support: `.antigravity-plugin/plugin.json` manifest (registered in `VERSION_SURFACES`), root `mcp_config.json`, and root `hooks.json` (`SessionStart`, `PreToolUse(run_command)`, `PreToolUse(write_file|edit_file)` via `--host agy` in the shared hook bundles).
+- Added `agy` host detection (`invoke_subagent` / `define_subagent` / `manage_subagents` / `ask_question` / `update_steps`) and skill-root resolution in `@mstar-harness/engine`, health/MCP/version checks in `@mstar-harness/commands`, and `init --target agy` / `doctor --target agy` in `@mstar-harness/cli` (including project-scoped `.agents/skills/` command symlinks).
+- Added `mstar-host` reference `skills/mstar-host/references/agy.md` and updated `INSTALL.md`, `docs/runtime-reference.md`, `README.md`, and `README_CN.md`.
+
+### Removed
+
+- **Uncalled dashboard path helper.** Removed `projectOverviewPath` from the dashboard projects data module; it had no caller, and the project screen keeps building the project-scoped overview URL through `readOverview`.
+
+- Version alignment with harness **5.0.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.0.1**.
+
 ## [5.0.0] - 2026-11-28
 
 ### Changed

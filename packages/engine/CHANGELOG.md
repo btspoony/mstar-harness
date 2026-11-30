@@ -6,6 +6,34 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.0.1] - 2026-11-30
+
+### Added
+
+- Added `mstar store backup --pre-cutover --out <abs-manifest>`: a verified recovery point for a **combined store**. It publishes one image of the store's own `store.db` as `<manifest>.execution.db`, reopened and verified against its own bytes and row counts, under a manifest whose `kind` is `pre-cutover`. The verb proves the execution generation did not move across the copy and refuses (`collaboration.backup-incomplete`) when a collaboration authority is `ACTIVE`, when the generation moved, or when the destination is occupied — an image without a manifest is an interrupted attempt, never a backup.
+- `mstar store collaboration restore` refuses a `pre-cutover` manifest by name: it is the operator's own copy of the combined store and is not restorable as a collaboration pair. A pair manifest published by an earlier build restores exactly as before.
+- Added **Antigravity CLI (`agy`)** host support: `.antigravity-plugin/plugin.json` manifest (registered in `VERSION_SURFACES`), root `mcp_config.json`, and root `hooks.json` (`SessionStart`, `PreToolUse(run_command)`, `PreToolUse(write_file|edit_file)` via `--host agy` in the shared hook bundles).
+- Added `agy` host detection (`invoke_subagent` / `define_subagent` / `manage_subagents` / `ask_question` / `update_steps`) and skill-root resolution in `@mstar-harness/engine`, health/MCP/version checks in `@mstar-harness/commands`, and `init --target agy` / `doctor --target agy` in `@mstar-harness/cli` (including project-scoped `.agents/skills/` command symlinks).
+- Added `mstar-host` reference `skills/mstar-host/references/agy.md` and updated `INSTALL.md`, `docs/runtime-reference.md`, `README.md`, and `README_CN.md`.
+
+### Fixed
+
+- Fixed the completion-path compass read: `mstar plan complete` now opens the iteration compass once with `O_NONBLOCK`, requires that descriptor to be a regular file whose size is at most the 1 MiB `COMPASS_READ_LIMIT_BYTES` ceiling, and then reads into a buffer of `size + 1` bytes — the extra byte detects a document that grew under the check, and a shorter read rejects it too. The existing "an unreadable compass does not block" skip now covers every path that cannot be read as a bounded regular file — a non-regular one (directory, FIFO), one above the ceiling, one that grew under the check, or a failed open or read — instead of blocking the completion or allocating for an unbounded file. A well-formed replacement file still under the ceiling is read like any other compass.
+- Fixed a **conflict-fork merge proof** that admitted an old common ancestor of the fork: a recorded conflict now reopens admission only when the observation carries exactly one current head equal to the confirmed terminal repair event's own digest (`remoteEventHead`), the same rule for issue and project records. An ancestor, a surviving fork head, any later position, and a multi-head provider journal all stay blocked, and the blocked send is refused by the admission path with `remote.dispatch-refused`. A head that has moved past the repair does not recover by binding alone: the authorized owner publishes a successor generation, the lane is bound to it and re-observed, the registration is re-prepared under a new operation id, and only then dispatched.
+- Fixed **ingest ownership of kind labels**: `issue-sync ingest` now owns exactly the labels mstar wrote for that issue — the push ledger's recorded `lastKindLabels`, falling back to the current kind's mapped label only when no ledger row exists — and requires the remote's own labels to be exactly the label the current mapping would write. Human-added labels (another kind's name, a differently-cased copy) are ignored, while a previously-owned label mstar did not remove still reports drift, as does a local kind or mapping change against an untouched remote (an mstar-owned field moved, so the next push is owed). No whole-vocabulary matching.
+- The drift cause now names no direction: the remote record differs from the payload mstar last pushed and the difference may be on either side, so it offers both recoveries — run `mstar issue-sync pending` and push a changed local issue, or, for a changed remote one, correct it in Linear so it matches what mstar last pushed and then re-run `mstar issue-sync ingest` to confirm.
+- Fixed **provider-only issue ordering** in `mstar issue list`: `providerUpdatedAt` instants are now compared at full precision instead of the millisecond `Date.parse` truncation, so timestamps that differ only below a millisecond order by their true instant. Equal instants, including different fractional spellings such as `.5` and `.500`, still fall through to the `projectId` → `identity.issueId` tie-break.
+
+### Removed
+
+- **Unused markdown dependencies.** Removed `mdast-util-from-markdown`, `mdast-util-gfm` and `micromark-extension-gfm` from the engine's runtime dependencies (no engine source imports them; the root markdown lint scripts keep them as root devDependencies), together with the `debug` ESM stand-in and resolver plugin that existed only for micromark's CommonJS `debug`. The build still runs its no-`import.meta.url` probe on every artifact.
+- **Uncalled engine code.** Removed `storeRevisionOn`, `BLOCKING_MOVE_PHASES`, `receiptOfRow`, `countUnsettledOutboxIntents` (with its private settlement helpers) and the unused `BODY_ITEM_IDS` list; nothing in the repository calls them and no package entry re-exports them.
+- **Dead engine test helpers.** Removed the uncalled `isolateLaneHome` / `completeSnapshotFor` remote fixtures and unused helpers and constants in eight engine suites; no test behavior changes.
+
+- Version alignment with harness **5.0.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.0.1**.
+
 ## [5.0.0] - 2026-11-28
 
 ### Breaking
