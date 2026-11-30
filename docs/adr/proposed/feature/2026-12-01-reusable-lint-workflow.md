@@ -119,7 +119,7 @@ into distribution because both are consumer-facing surfaces. P1 and P2 stay
 serial; P3 and P4 write different packages and may overlap after P2.
 
 The floating tag is a release-flow change, not only a workflow reference: the
-`tag` job in `.github/workflows/release.yml` currently creates the exact tag and
-exits when it exists. P4 splits that step so a stable release also force-updates
-`v<major>`, prereleases leave it untouched, and a rerun repairs a stale major
-tag without recreating the exact one.
+`Create + push tag` step in the `release` job of `.github/workflows/release.yml`
+currently creates the exact tag and exits when it exists. P4 splits that step so
+a stable release also force-updates `v<major>`, prereleases leave it untouched,
+and a rerun repairs a stale major tag without recreating the exact one.
