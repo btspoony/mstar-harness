@@ -44,8 +44,8 @@ Spec branch naming → mstar-conventions. L1/L2 checkout isolation → Worktree 
 
 ### 角色职责
 
-- **Primary PM alone selects branches:** before dispatching any repo-writing product/architecture/dev/ops/prompt role, record `working_branch` (existing or `create <new> from <base>`) and preserve explicit user branch/base instructions (direct `ops-engineer` exception → § 唯一分支决策者).
-- **Repo-writing leaves:** verify the actual checkout/branch before the first edit or commit; report the used branch. Never invent a new branch or restart on `main` / `master`; unresolved Assignment mismatch returns to PM.
+- **Primary PM alone selects branches:** before dispatching any repo-writing product/architecture/dev/ops/prompt role, record `working_branch` (existing or `create <new> from <base>`) and preserve explicit user branch/base instructions (direct-call exception → § 唯一分支决策者).
+- **Repo-writing leaves:** verify the actual checkout/branch before the first edit or commit; report the used branch. Never invent a new branch or restart on `main` / `master`; unresolved Assignment mismatch returns to PM (direct path: to the caller).
 
 ## 分支协作契约（Branch Collaboration Contract）
 
@@ -60,7 +60,7 @@ Spec branch naming → mstar-conventions. L1/L2 checkout isolation → Worktree 
   - 继续在现有分支开发，或
   - 使用 `create <new-branch> from <base>` 新开分支，或
   - 使用 `branch_policy: direct on <branch> — <reason>`。
-- 其他可写角色不得自行决定开分支。唯一例外：直接调用（无 PM Assignment）且会产生可合并 diff 的 `ops-engineer`，由调用方声明上述三式之一 → `mstar-roles/references/ops-engineer.md` § Direct invocation。
+- 其他可写角色不得自行决定开分支。唯一例外：**直接调用**（无 PM Assignment）—— 任一 `direct · writable` 入口点名的 View 由调用方声明上述三式之一，缺了就问一次、绝不代填默认值，PM 分支策略不适用；`lead` 路径不变。共享契约 → `mstar-roles/references/_shared/leaf-executor-core.md` § Direct invocation。
 
 ### PM 必须先与用户确认
 

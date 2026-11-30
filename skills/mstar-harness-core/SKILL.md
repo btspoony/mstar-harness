@@ -44,9 +44,9 @@ Direct entries register no workflow/plan row, sign no Done, run no QC tri-review
 
 **Capture duty**：确认的 finding 即落为 `{HARNESS_DIR}/store.db` 的 issue（计划内 `mstar plan issue-add`，计划外 `mstar issue add`；同一 finding 再次出现追加 occurrence，**不**新开第二个）——**捕获只记证据，处置是独立的授权动作**。cutover 落地后 **open issue 即 residual SSOT**（project register 只作迁移历史）。契约唯一权威 → **`mstar-project-governance`「Issue capture」**（本 skill 不复述）。
 
-## 加载模型（强制）
+## 加载约定（强制）
 
-只有一套加载顺序，逐字写在 **`references/entry-contract.md`** 的 `### Boot chain`——lead 与 direct 两条链只在那里出现，本 skill 不复述：
+只有一套加载顺序，逐字写在 **`references/entry-contract.md`** 的 `### Boot chain`——lead 与 direct 两条链只在那里出现，本 skill 不复述；各角色的追加读物就是 **`mstar-roles`** 的 preset 菜单（§ Load Order），本 skill 不再维护第二张表：
 
 - **Entry 解析**：Mode / View / Boot 由 entry contract 决定，任何 skill 正文都不复述这条链。
 - **专题 skill**：各自 Load order 只声明 core-first 加自身前置，从不重述全局链。

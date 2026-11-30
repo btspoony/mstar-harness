@@ -1,7 +1,6 @@
 ---
 name: iteration-start
 description: "Start a new harness iteration — research, interactive direction lock, retained design prototype and confirmation, compass/plans, selected specialist Review & Edit, PM lock, integration branch — then auto-continue through execute, iteration-close, whole-chain proof and Workflow Close Out unless `pause` is given."
-agent: project-manager
 input: "[direction] [pause]"
 ---
 

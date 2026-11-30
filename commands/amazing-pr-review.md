@@ -1,7 +1,6 @@
 ---
 name: amazing-pr-review
 description: "Deep pre-merge review of a PR / branch / diff at quick / default / deep strength: one tally-derived verdict, findings, and the posted GitHub review when a PR number exists. Read-only advisory — never approves, requests changes, or merges. Not for self-reviewing your own change."
-agent: drt
 input: "[pr|branch|scope] [quick|default|deep]"
 ---
 
@@ -22,7 +21,7 @@ A read-only, evidence-first review that decides whether a change is safe to ship
 
 Execute **`mstar-audit` § `pr` variant end to end** (`references/pr-review.md`): resolve the target first and follow § Re-review when a prior report covers it, then resolve the tier per § Review depth (tiers) against that resolved scope and run the tier's seat plan under its wall-clock budget.
 
-This session is the `code-reviewer` view and owns synthesis and posting: it may fan out only read-only `scout` / `explore` seats under an explicit delegation grant, and the posted GitHub `event: COMMENT` review is its own deliverable. One session reviews one PR; deferred sibling PRs are reported in the report and response. When the requested depth needs independent multi-seat review (three-seat QC, or a seat whose verdict must be independent of this one), stop and name `/iteration-start` or `pm` as the lead entry instead.
+This session is the `code-reviewer` view and owns synthesis and posting: it may fan out only read-only `scout` / `explore` seats under an explicit delegation grant, and the posted GitHub `event: COMMENT` review is its own deliverable. One session reviews one PR; deferred sibling PRs are reported in the report and response. Confirmed findings are reported only — nothing is captured to the issue store unless the user separately asks — and no workflow, plan or state row is written. When the requested depth needs independent multi-seat review whose verdict must be independent of this one, stop and name `/iteration-start` or `pm` as the lead entry instead.
 
 ## Report
 

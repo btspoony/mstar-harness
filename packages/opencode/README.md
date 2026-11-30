@@ -59,7 +59,7 @@ The plugin registers a non-blocking `tool.execute.before` lint for the `task` to
 ## Quick start
 
 1. Install the plugin (above).
-2. In OpenCode, start with the **Project Manager** agent (`project-manager`) for lead entries, or the **Direct** agent (`drt`) for direct entries — each command's frontmatter `agent` picks its seat.
+2. In OpenCode, start with the **Project Manager** agent (`project-manager`) for lead entries, or the **Direct** agent (`drt`) for direct entries.
 3. For a full iteration: run **`/iteration-start`** (Phase 1 grill-me → auto-continues Phase 2→5; add `pause` to stop after Phase 1), or one-shot **`/iteration-loop`** (autonomous Phase 1→5). Use **`/iteration-drive`** to resume an interrupted iteration.
 
 Entry skill: **`mstar-harness-core`** (loaded before other `mstar-*` skills).

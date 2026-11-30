@@ -94,7 +94,7 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 | `/iteration-drive` | 恢复或继续推进已锁定的迭代，不接受参数。 |
 | `/iteration-loop [direction] [scale]` | 同样的生命周期全程自动，但没有交互阶段。`scale`（`S` / `M` / `L` / `XL`）限制本次迭代承接的 plan 数量。 |
 
-一次迭代只有走完 Workflow Close Out 才算结束：阶段关闭、PR 处于打开状态或 PR 已合并，单独都不算完成。各宿主的命令拼写不同 —— 有的需要插件前缀，Codex 只在 project scope 安装命令 skill；参数形式与各宿主差异见 [`docs/commands.md`](docs/commands.md)。
+一次迭代只有走完 Workflow Close Out 才算结束：已关闭的阶段、处于打开状态的 PR、已合并的 PR，单独都不构成完成。各宿主的命令拼写不同 —— 有的需要插件前缀，Codex 只在 project scope 安装命令 skill；参数形式与各宿主差异见 [`docs/commands.md`](docs/commands.md)。
 
 ### direct 入口
 

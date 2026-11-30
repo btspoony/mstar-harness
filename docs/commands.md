@@ -80,8 +80,6 @@ Workflow notes are ordinary admitted append facts, not execution authority. Curr
 | [`/codebase-comment-cleanup`](#codebase-comment-cleanup) | `direct · writable` | `fullstack-dev` | Triage every code comment into delete / ADR / issue / keep-with-shape, ratcheted per PR | `mstar-coding-behavior` |
 | [`/codebase-arch-governance`](#codebase-arch-governance) | `direct · writable` | `fullstack-dev` | Converge a codebase toward its ideal shape in closed, verified batches | `mstar-coding-behavior` |
 
-The `agent:` frontmatter of a command is only the host default seat; the view in this table is the session perspective and wins. The direct commands bind `agent: drt` because their work runs under the direct contract, and the `drt` skill entry — not a command — is what a request without a command shape invokes.
-
 iteration-start locks interactively, iteration-drive resumes an already locked iteration, and iteration-loop runs the whole lifecycle autonomously. None launches a per-row PM.
 
 ## /iteration-start

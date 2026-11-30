@@ -26,7 +26,7 @@ Plan mode: read **`omp-plan-mode-bridge.md`** when `/plan`, plan-yolo, or plan-m
 
 ## Skill loading
 
-An entry is skill-form (**`/skill:pm`** or the `pm` skill → lead; **`/skill:drt`** or the `drt` skill → a direct entry) or command-form (`/<name>`: `/iteration-*` lead, `/amazing-*` direct); invoke it, then follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. Command frontmatter `agent` is only this host's default seat: never a `task` target, never a change to the declared work mode, and a direct entry is not promoted to PM orchestration. Host facts for that chain: read this omp reference; if Plan mode is active, read `omp-plan-mode-bridge.md`. Name skills in prompts and references, and prefer `skill://<name>/…` / `/skill:<name>` over absolute local paths unless maintaining this repository. Full skill-root table → `mstar-host` § Resolve loaded skill root.
+An entry is skill-form (**`/skill:pm`** or the `pm` skill → lead; **`/skill:drt`** or the `drt` skill → a direct entry) or command-form (`/<name>`: `/iteration-*` lead, `/amazing-*` direct); invoke it, then follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. A command is never a `task` target, never a change to the declared work mode, and a direct entry is not promoted to PM orchestration. Host facts for that chain: read this omp reference; if Plan mode is active, read `omp-plan-mode-bridge.md`. Name skills in prompts and references, and prefer `skill://<name>/…` / `/skill:<name>` over absolute local paths unless maintaining this repository. Full skill-root table → `mstar-host` § Resolve loaded skill root.
 
 ## Internal URLs
 

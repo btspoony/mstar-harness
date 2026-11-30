@@ -20,7 +20,7 @@ Parallel PM dispatch: read **`parallel-dispatch.md`** when dispatching **N ≥ 2
 
 ## Entry resolution
 
-An entry is **skill-form** (**`/skill:pm`** or **`pm` skill** → lead; **`/skill:drt`** or **`drt` skill** → a direct entry) or **command-form** (**`/morning-star-harness:<name>`**: `/iteration-*` are lead, `/amazing-*` and `/codebase-*` are direct); either way follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. Frontmatter (**`agent`**) is only this host's default seat — it never changes the declared work mode, and a direct entry is not promoted to PM orchestration, not even by the session auto-load.
+An entry is **skill-form** (**`/skill:pm`** or **`pm` skill** → lead; **`/skill:drt`** or **`drt` skill** → a direct entry) or **command-form** (**`/morning-star-harness:<name>`**: `/iteration-*` are lead, `/amazing-*` and `/codebase-*` are direct); either way follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. A direct entry is not promoted to PM orchestration, not even by the session auto-load.
 
 ## Runtime and upgrade
 

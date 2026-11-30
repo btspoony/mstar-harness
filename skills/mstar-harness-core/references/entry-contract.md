@@ -22,7 +22,7 @@ A direct entry dispatches no second role seat: when the request needs multi-plan
 | Field | Meaning |
 |-------|---------|
 | `Mode` | `lead` \| `direct · read-only` \| `direct · writable` \| `direct · verification` |
-| `View` | The session perspective (role id); it wins over any host default seat |
+| `View` | The session perspective (role id) |
 | `Boot` | The canonical ordered chain below; every other field is read in that order |
 | `Authority` | What the unit may do: full lifecycle (lead) / tracked writes inside scope / authorized environment checks only |
 | `Exit` | Lifecycle completion for `lead`; a report, an AC evidence report, or a verification report for `direct` |
@@ -37,10 +37,6 @@ Every entry declares these fields once — skill-form `## Entry` block or comman
 ## Naming rule
 
 `amazing-*` is a direct entry without repository writes (read-only or verification); `codebase-*` is a direct entry with repository writes; `iteration-*` is the lead iteration lifecycle; `pm` is the lead skill entry and `drt` is the direct skill entry — a skill, never a slash command.
-
-## Host binding
-
-`agent:` frontmatter stays a host default seat; the entry's body `View` is the session perspective and wins. A host default seat must not enable lead orchestration for a direct entry.
 
 ## Entry inventory
 

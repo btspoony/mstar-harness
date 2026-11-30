@@ -1,6 +1,6 @@
 # Finding Format
 
-The structured shape every audit finding must take — whether produced by a subagent or by a direct audit pass. Shared authority for the playbook and variant finding judgments.
+The structured shape every audit finding must take — whether produced by a subagent or by a direct audit pass. Shared authority for the playbook and variant finding judgments. The shape ends at the report: under a `direct · read-only` entry a vetted finding stays there, and capture into `{HARNESS_DIR}/store.db` is the lead entry's separate act (`mstar-audit` § Output format), never a condition of the format.
 
 ## Why structure matters
 

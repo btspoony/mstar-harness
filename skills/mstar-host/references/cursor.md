@@ -13,7 +13,7 @@ Parallel PM dispatch: **`parallel-dispatch.md`** (Task tool uses same turn model
 
 ## Entry resolution
 
-An entry is **skill-form** (**`/pm`** or **`pm` skill** → lead; **`drt` skill** → a direct entry) or **command-form** (host **`commands/<name>.md`**: `/iteration-*` are lead, `/amazing-*` and `/codebase-*` are direct); either way follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. Frontmatter (**`agent`**) is only this host's default seat — it never changes the declared work mode, and a direct entry is not promoted to PM orchestration.
+An entry is **skill-form** (**`/pm`** or **`pm` skill** → lead; **`drt` skill** → a direct entry) or **command-form** (host **`commands/<name>.md`**: `/iteration-*` are lead, `/amazing-*` and `/codebase-*` are direct); either way follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. A direct entry is not promoted to PM orchestration.
 
 ## Runtime and upgrade
 

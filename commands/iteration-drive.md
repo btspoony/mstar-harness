@@ -1,7 +1,6 @@
 ---
 name: iteration-drive
 description: "Drive or resume the selected locked iteration: autonomous execute with layered PRs → iteration-close → whole-chain proof → Workflow Close Out. Takes no arguments."
-agent: project-manager
 input: "[no args]"
 ---
 

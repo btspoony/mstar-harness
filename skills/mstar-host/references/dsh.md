@@ -44,9 +44,8 @@ or a custom profile).
 Either entry form — skill-form (`pm` → lead, `drt` → a direct entry) or
 command-form (`harness-commands/`: `/iteration-*` lead, `/amazing-*` and
 `/codebase-*` direct) — follows the Boot chain in
-`mstar-harness-core/references/entry-contract.md`. Frontmatter (`agent`) is
-only a host default seat: it never changes the declared work mode, and a
-direct entry is not promoted to PM orchestration.
+`mstar-harness-core/references/entry-contract.md`. A direct entry is not
+promoted to PM orchestration.
 
 ## Runtime and upgrade
 

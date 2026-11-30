@@ -1,7 +1,6 @@
 ---
 name: iteration-loop
 description: "Run a whole iteration autonomously — code-first direction lock with a retained prototype, then execute with layered PRs → iteration-close → whole-chain proof → Workflow Close Out. Optional direction hint and scale S|M|L|XL; explicit autonomous opt-in, no grill-me, no routine confirmation."
-agent: project-manager
 input: "[direction] [scale]"
 ---
 

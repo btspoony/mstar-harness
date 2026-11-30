@@ -14,7 +14,7 @@ Parallel PM dispatch: **`parallel-dispatch.md`** (read in dispatch rounds).
 
 ## Entry resolution
 
-An entry is **skill-form** (**`/pm`** or **`pm` skill** → lead; **`drt` skill** → a direct entry) or **command-form** (`commands/<name>.md`); either way follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. A command's frontmatter **`agent`** binds the seat — `agent: project-manager` for lead, `agent: drt` for direct — and is only this host's default seat: it never changes the declared work mode, and a direct entry is not promoted to PM orchestration.
+An entry is **skill-form** (**`/pm`** or **`pm` skill** → lead; **`drt` skill** → a direct entry) or **command-form** (`commands/<name>.md`); either way follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. A command never changes the declared work mode, and a direct entry is not promoted to PM orchestration.
 
 ## Generation split: V1 package vs V2 package
 

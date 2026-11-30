@@ -1,7 +1,6 @@
 ---
 name: codebase-comment-cleanup
 description: "Triage every code comment into delete / ADR / issue / keep-with-shape, ratcheted per PR. Use standalone on a stale comment corpus; never edits without the comment gate."
-agent: drt
 input: "[path|subsystem] [dry-run]"
 ---
 

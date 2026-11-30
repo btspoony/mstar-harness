@@ -1,7 +1,6 @@
 ---
 name: codebase-arch-governance
 description: "Converge a codebase toward the shape its current requirements would have produced, in closed batches: audit, take the lowest-total-complexity move, migrate every caller, delete the replaced path, lock the rule. Never half-migrates."
-agent: drt
 input: "[path|subsystem] [dry-run] [rounds N]"
 ---
 
