@@ -27,14 +27,6 @@ function record(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function readJson(file: string): Record<string, unknown> | null {
-  try {
-    return record(JSON.parse(fs.readFileSync(file, "utf8")));
-  } catch {
-    return null;
-  }
-}
-
 /** Bound for a version probe: a wedged PATH wrapper is force-killed at the
  * deadline (SIGTERM ignore-safe) instead of blocking the doctor run. */
 const NODE_PROBE_TIMEOUT_MS = 5_000;

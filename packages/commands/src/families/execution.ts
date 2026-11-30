@@ -45,18 +45,6 @@ function readJson(value: string | undefined, flag: string): Record<string, unkno
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new SddScriptError(`${flag} must contain a JSON object`, 2);
   return parsed as Record<string, unknown>;
 }
-function requireInputs(input: ExecutionInput, fields: readonly (keyof ExecutionInput)[]): void {
-  const missing = fields.filter((field) => {
-    const value = input[field];
-    return typeof value !== "string" || value.trim() === "";
-  });
-  if (missing.length > 0) {
-    throw new SddScriptError(
-      `${missing.map((field) => `--${field}`).join(", ")} ${missing.length === 1 ? "is" : "are"} required`,
-      2,
-    );
-  }
-}
 /**
  * The refusal for an operation target the call did not name as an absolute
  * path.

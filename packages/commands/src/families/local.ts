@@ -155,24 +155,6 @@ function localHarnessErrors(): string[] {
     : [];
 }
 
-function gitWorkspaceRoot(startDir: string): string {
-  try {
-    const cdup = execFileSync("git", ["rev-parse", "--show-cdup"], {
-      cwd: startDir,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    if (!cdup) return startDir;
-    let boundary = startDir;
-    for (const segment of cdup.split(/[\\/]/)) {
-      if (segment && segment !== ".") boundary = path.dirname(boundary);
-    }
-    return boundary;
-  } catch {
-    return startDir;
-  }
-}
-
 /**
  * The project root this invocation operates on: the workspace the CALLER named
  * (`context.cwd`), never the directory this process happens to run in. On an MCP
