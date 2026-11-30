@@ -16,7 +16,7 @@
  * Nothing here is a public surface: the package index publishes only
  * `mutateExecutionPlan`.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import {
   assertCatalogExecutionCommittedOn,
@@ -1653,6 +1653,50 @@ export function deliveryRouteOf(snapshot: WorkflowSnapshot): DeliveryRoute {
 }
 
 /**
+ * The largest compass this repository has produced is 20.5 KB, so a megabyte is
+ * fifty times the recorded maximum: only a corrupted or substituted path exceeds it.
+ * see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+ */
+const COMPASS_READ_LIMIT_BYTES = 1 << 20;
+
+/**
+ * The compass text a bounded read may hand the layer reminder, or `undefined`
+ * for every path the reminder treats as unreadable: absent, not a regular file,
+ * above `COMPASS_READ_LIMIT_BYTES`, or unreadable. The descriptor is opened
+ * `O_NONBLOCK` and the type/size are read from THAT descriptor, so a FIFO or a
+ * path swapped after the check can neither block the completion nor be read
+ * past the ceiling, and only the bytes the check covered are returned.
+ * see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+ */
+function readCompassBounded(path: string): string | undefined {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  } catch {
+    return undefined;
+  }
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.size > COMPASS_READ_LIMIT_BYTES) return undefined;
+    const bytes = Buffer.alloc(info.size + 1);
+    let filled = 0;
+    while (filled < bytes.length) {
+      const read = readSync(fd, bytes, filled, bytes.length - filled, null);
+      if (read === 0) break;
+      filled += read;
+    }
+    // A document that changed under the check is not the checked document.
+    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+    if (filled !== info.size) return undefined;
+    return bytes.toString("utf8", 0, filled);
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
  * The iteration layer-publication reminder (`pr-stack.md` § Records): the
  * plans registered EARLIER in this workflow and already `Done` with no
  * `## PR stack` row refuse the completion. The completing plan is never judged —
@@ -1669,8 +1713,9 @@ export function deliveryRouteOf(snapshot: WorkflowSnapshot): DeliveryRoute {
  *
  * `compass_ref` is the workflow's registered harness-relative pointer, resolved
  * against the control harness root exactly as `mstar workflow compass-ref`
- * stores it. An unset pointer or an unreadable file skips the check: locating
- * the compass is the registration/compass checks' business, and this reminder
+ * stores it. An unset pointer or a document this reminder cannot read as a
+ * regular file under `COMPASS_READ_LIMIT_BYTES` skips the check: locating the
+ * compass is the registration/compass checks' business, and this reminder
  * never invents a second refusal for a document it cannot read.
  *
  * Every refusal names the store-derived plans it blocks on, so the transport's
@@ -1680,14 +1725,8 @@ export function deliveryRouteOf(snapshot: WorkflowSnapshot): DeliveryRoute {
 function assertEarlierLayersPublished(context: ExecutionContext, snapshot: WorkflowSnapshot, planId: string): void {
   const ref = snapshot.compass_ref;
   if (!isNonEmptyString(ref)) return;
-  const path = join(controlHarnessRoot(context), ref);
-  if (!existsSync(path)) return;
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch {
-    return;
-  }
+  const text = readCompassBounded(join(controlHarnessRoot(context), ref));
+  if (text === undefined) return;
   const earlierPlanIds: string[] = [];
   for (const row of snapshot.plans) {
     const id = typeof row.id === "string" ? row.id : row.plan_id;

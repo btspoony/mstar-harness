@@ -10,6 +10,7 @@ import { initializeCollaborationStore } from "../collaboration-store.js";
 import { busyTimeoutMs, connect, type StoreDb } from "../store-db.js";
 import { readItem } from "../issue-sync.js";
 import { ingestRecords, type IngestContext } from "./ingest.js";
+import type { LinearFacetMapping as IngestMapping } from "../mstarc.js";
 import { encodeMarker } from "./marker.js";
 import type { ProviderItem } from "./provider.js";
 import { planItem, reconcileWith, recordResults, selectPushCandidates, type PushContext } from "./push.js";
@@ -118,8 +119,13 @@ function pushRow(db: StoreDb, localId: string) {
   return readItem(db, { bindingId: BINDING, direction: "push", localId });
 }
 
-function pushAndRecord(db: StoreDb, localId: string, externalId: string): ProviderItem {
-  const push = pushContext();
+function pushAndRecord(
+  db: StoreDb,
+  localId: string,
+  externalId: string,
+  mapping?: IngestMapping,
+): ProviderItem {
+  const push = { ...pushContext(), ...(mapping === undefined ? {} : { mapping }) };
   const candidate = selectPushCandidates(db, BINDING).find((entry) => entry.localId === localId)!;
   const outcome = planItem(db, push, candidate);
   if (outcome.outcome !== "planned") throw new Error("expected a plan for " + localId);
@@ -175,7 +181,7 @@ describe("ingestRecords", () => {
     }
   });
 
-  test("remote content that no longer matches the confirmed payload is reported as drift", async () => {
+  test("remote content that differs from the last pushed payload is reported as drift", async () => {
     const { db, close } = await openedStore("drift");
     try {
       addIssue(db, "I-000821");
@@ -186,7 +192,7 @@ describe("ingestRecords", () => {
       expect(report.associated).toEqual([]);
       expect(report.drift).toHaveLength(1);
       expect(report.drift[0]!.localId).toBe("I-000821");
-      expect(report.drift[0]!.cause).toContain("no longer matches");
+      expect(report.drift[0]!.cause).toContain("differs from the payload mstar last pushed");
       // why: Association is still recorded, and the local proof is not rewritten.
       const after = pushRow(db, "I-000821")!;
       expect(after).toMatchObject({ itemState: "applied", externalId: "LIN-21" });
@@ -343,6 +349,190 @@ describe("ingestRecords", () => {
       // why: The released row keeps its state, and the next record still associates.
       expect(pushRow(db, "I-000873")).toMatchObject({ itemState: "failed", externalId: null });
       expect(report.associated.map((entry) => entry.localId)).toEqual(["I-000874"]);
+    } finally {
+      close();
+    }
+  });
+
+  test("a human label added to an otherwise unchanged remote record is not drift", async () => {
+    // see packages/engine/src/issue-sync/ingest.ts: remoteHash hashes only the
+    // kind-facet labels, so a label a human added in Linear no longer reads as
+    // mstar's payload having changed (the drift this test pins).
+    const { db, close } = await openedStore("owned-labels-human");
+    try {
+      addIssue(db, "I-000881");
+      const pushed = pushAndRecord(db, "I-000881", "LIN-71");
+      const report = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: [...pushed.labels, "needs-triage"], updatedAt: "2026-11-19T13:00:00.000Z" },
+      ]);
+      expect(report.drift).toEqual([]);
+      expect(report.associated.map((entry) => entry.localId)).toEqual(["I-000881"]);
+      expect(pushRow(db, "I-000881")).toMatchObject({ itemState: "applied", externalId: "LIN-71" });
+    } finally {
+      close();
+    }
+  });
+
+  test("a changed or removed own kind label is still drift", async () => {
+    const { db, close } = await openedStore("owned-labels-kind");
+    try {
+      addIssue(db, "I-000882");
+      const pushed = pushAndRecord(db, "I-000882", "LIN-72");
+      const changed = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: ["risk"], updatedAt: "2026-11-19T13:00:00.000Z" },
+      ]);
+      expect(changed.associated).toEqual([]);
+      expect(changed.drift.map((entry) => entry.localId)).toEqual(["I-000882"]);
+      expect(changed.drift[0]!.cause).toContain("differs from the payload mstar last pushed");
+
+      // see packages/engine/src/issue-sync/ingest.ts: the own label disappearing
+      // is the same defect as it changing.
+      const removed = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: ["needs-triage"], updatedAt: "2026-11-19T14:00:00.000Z" },
+      ]);
+      expect(removed.associated).toEqual([]);
+      expect(removed.drift.map((entry) => entry.localId)).toEqual(["I-000882"]);
+    } finally {
+      close();
+    }
+  });
+
+  test("a human label differing from the owned one only by case is not drift", async () => {
+    // see packages/engine/src/issue-sync/ingest.ts: ownership is compared
+    // exactly, so a human `BUG` beside mstar's `bug` stays a human label instead
+    // of being folded into the owned one and reading as a changed payload.
+    const { db, close } = await openedStore("owned-labels-case");
+    try {
+      addIssue(db, "I-000883");
+      const pushed = pushAndRecord(db, "I-000883", "LIN-73");
+      expect(pushed.labels).toEqual(["bug"]);
+      const report = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: ["bug", "BUG"], updatedAt: "2026-11-19T13:00:00.000Z" },
+      ]);
+      expect(report.drift).toEqual([]);
+      expect(report.associated.map((entry) => entry.localId)).toEqual(["I-000883"]);
+    } finally {
+      close();
+    }
+  });
+
+  test("a human label naming ANOTHER kind is not drift, but mstar's own kind label still is", async () => {
+    // see packages/engine/src/issue-sync/ingest.ts remoteHash: `push.ts` writes
+    // exactly one label, the local row's kind facet, so a human `risk` beside
+    // mstar's `bug` is a label mstar never wrote - not a changed payload.
+    const { db, close } = await openedStore("owned-labels-other-kind");
+    try {
+      addIssue(db, "I-000884");
+      const pushed = pushAndRecord(db, "I-000884", "LIN-74");
+      expect(pushed.labels).toEqual(["bug"]);
+
+      const human = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: ["bug", "risk"], updatedAt: "2026-11-19T13:00:00.000Z" },
+      ]);
+      expect(human.drift).toEqual([]);
+      expect(human.associated.map((entry) => entry.localId)).toEqual(["I-000884"]);
+
+      // The owned label itself changing is still the drift this check exists for.
+      // see packages/engine/src/issue-sync/ingest.ts remoteHash
+      const changed = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: ["risk"], updatedAt: "2026-11-19T14:00:00.000Z" },
+      ]);
+      expect(changed.associated).toEqual([]);
+      expect(changed.drift.map((entry) => entry.localId)).toEqual(["I-000884"]);
+    } finally {
+      close();
+    }
+  });
+
+  test("a kind-facet remap reads mstar's own label by its mapped name", async () => {
+    // see packages/engine/src/issue-sync/ingest.ts remoteHash: the owned label is
+    // the row's kind through the mapping, so a remapped facet does not make an
+    // unchanged remote look like drift.
+    const { db, close } = await openedStore("owned-labels-remap");
+    try {
+      addIssue(db, "I-000885");
+      const mapping = { disposition: {}, kind: { bug: "Defect" }, severity: {} };
+      const pushed = pushAndRecord(db, "I-000885", "LIN-75", mapping);
+      expect(pushed.labels).toEqual(["Defect"]);
+
+      const report = ingestRecords(db, ingestContext({ mapping }), [
+        { ...pushed, labels: ["Defect", "risk"], updatedAt: "2026-11-19T13:00:00.000Z" },
+      ]);
+      expect(report.drift).toEqual([]);
+      expect(report.associated.map((entry) => entry.localId)).toEqual(["I-000885"]);
+    } finally {
+      close();
+    }
+  });
+
+  test("a local kind change reports drift for an untouched remote, and an unchanged one associates", async () => {
+    // see packages/engine/src/issue-sync/ingest.ts remoteHash: the owned label is
+    // read from the LOCAL kind, so a local kind change means an mstar-owned field
+    // moved and the next push is owed - drift, deliberately, even though the
+    // remote never changed. Leaving the local kind alone keeps the association.
+    const { db, close } = await openedStore("owned-labels-local-kind");
+    try {
+      addIssue(db, "I-000886");
+      const pushed = pushAndRecord(db, "I-000886", "LIN-76");
+
+      const unchanged = ingestRecords(db, ingestContext(), [
+        { ...pushed, updatedAt: "2026-11-19T13:00:00.000Z" },
+      ]);
+      expect(unchanged.drift).toEqual([]);
+      expect(unchanged.associated.map((entry) => entry.localId)).toEqual(["I-000886"]);
+
+      db.prepare("update issues set kind = 'risk' where id = 'I-000886'").run();
+      const moved = ingestRecords(db, ingestContext(), [
+        { ...pushed, updatedAt: "2026-11-19T14:00:00.000Z" },
+      ]);
+      expect(moved.associated).toEqual([]);
+      expect(moved.drift.map((entry) => entry.localId)).toEqual(["I-000886"]);
+    } finally {
+      close();
+    }
+  });
+
+  test("a previously-owned label the correction has not applied yet reports drift", async () => {
+    // see packages/engine/src/issue-sync/ingest.ts ownedLabels + labelsConverged:
+    // mstar wrote `risk`, the local kind moved to `bug`, so the pending push will
+    // add `bug` and remove `risk`. Until that push lands the ledger still records
+    // `risk`, and a remote carrying only `risk` no longer matches the label the
+    // push would write now - drift, not a silent association.
+    const { db, close } = await openedStore("owned-labels-stale");
+    try {
+      db.prepare(
+        "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key, issue_ref)" +
+          " values (?, ?, ?, 'risk', 'high', 'open', 'impact body', 'acceptance body', 'now', 'now', ?, ?)",
+      ).run("I-000887", PROJECT, "Issue I-000887", "sync-issue-I-000887", fixtureIssueRef("I-000887"));
+      const pushed = pushAndRecord(db, "I-000887", "LIN-77");
+      expect(pushed.labels).toEqual(["risk"]);
+
+      // The local kind moves; no corrective push has been confirmed yet.
+      // see packages/engine/src/issue-sync/ingest.ts ownedLabels
+      db.prepare("update issues set kind = 'bug' where id = 'I-000887'").run();
+      const stale = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: ["risk"], updatedAt: "2026-11-19T13:00:00.000Z" },
+      ]);
+      expect(stale.associated).toEqual([]);
+      expect(stale.drift.map((entry) => entry.localId)).toEqual(["I-000887"]);
+    } finally {
+      close();
+    }
+  });
+
+  test("a remote carrying the last pushed label set still associates", async () => {
+    // see packages/engine/src/issue-sync/ingest.ts labelsConverged: the recorded
+    // label and the label the push would write now agree, so the record carries
+    // exactly mstar's own label set and nothing drifts.
+    const { db, close } = await openedStore("owned-labels-converged");
+    try {
+      addIssue(db, "I-000888");
+      const pushed = pushAndRecord(db, "I-000888", "LIN-78");
+      const report = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: ["bug", "needs-triage"], updatedAt: "2026-11-19T13:00:00.000Z" },
+      ]);
+      expect(report.drift).toEqual([]);
+      expect(report.associated.map((entry) => entry.localId)).toEqual(["I-000888"]);
     } finally {
       close();
     }

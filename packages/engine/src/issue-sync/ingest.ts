@@ -39,10 +39,11 @@ import {
   PUSH_DIRECTION,
   requestHash,
 } from "./push.js";
-import { priorityOfSeverity, severityOfPriority } from "./field-mapping.js";
+import { priorityOfSeverity, severityOfPriority, labelOfKind } from "./field-mapping.js";
+import { ISSUE_KINDS, type IssueKind } from "../issue.js";
 import { decodeMarker } from "./marker.js";
 import type { ProviderItem, ProviderWritePayload } from "./provider.js";
-import { isNewerInstant, SyncError, markApplied, planItem as openLedgerCycle, readItem } from "../issue-sync.js";
+import { isNewerInstant, SyncError, markApplied, planItem as openLedgerCycle, readItem, type SyncItem } from "../issue-sync.js";
 
 /** What one associated (or refused) record says, in one shape per bucket. */
 export type IngestEntry = {
@@ -77,23 +78,53 @@ export type IngestContext = {
 };
 
 /**
+ * The label set mstar owns on this remote issue: the ledger row's recorded
+ * `lastKindLabels` — the labels mstar actually wrote — or, with no row, the
+ * label the current kind would write. A human label never enters it.
+ *
+ * `lastKindLabels` is the whole reason a stale label is caught: after an
+ * unconfirmed update it still names the earlier label `push.ts` plans to remove
+ * (`planOf` sends every recorded label but the desired one as `removeLabels`),
+ * so a remote still carrying it is COMPARED instead of being dropped before the
+ * hash and reported associated.
+ * see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md
+ */
+function ownedLabels(ledger: SyncItem | null, kind: IssueKind, mapping?: LinearFacetMapping): readonly string[] {
+  if (ledger !== null && ledger.lastKindLabels.length > 0) return ledger.lastKindLabels;
+  return [labelOfKind(kind, mapping)];
+}
+
+/**
  * The payload hash a remote record describes, in the same shape `requestHash`
  * hashes, so it is comparable with the ledger's `last_request_hash`.
+ *
+ * `labels` is exactly the mstar-owned label set the remote currently carries,
+ * in remote order, so a human label mstar never wrote (another kind's name, a
+ * differently-cased copy) cannot report drift.
+ * see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md
  *
  * shortcut: the priority band is recovered through the severity round trip, so
  * an absent or unrecognized remote priority reads as the medium band (3) rather
  * than as "no priority". upgrade: carry the priority band explicitly when the
  * remote starts omitting it.
  */
-function remoteHash(record: ProviderItem, mapping?: LinearFacetMapping): string {
+function remoteHash(record: ProviderItem, labels: readonly string[], mapping?: LinearFacetMapping): string {
   const payload: ProviderWritePayload = {
     title: record.title,
     description: record.description,
     priority: priorityOfSeverity(severityOfPriority(record.priority, mapping), mapping),
     state: record.state,
-    labels: [...(record.labels ?? [])],
+    labels: [...labels],
   };
   return requestHash(payload);
+}
+
+/**
+ * Does the remote carry exactly the label the push would write now?
+ * see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md
+ */
+function labelsConverged(presentOwned: readonly string[], desired: string): boolean {
+  return presentOwned.length === 1 && presentOwned[0] === desired;
 }
 
 /** note: The store project a `"linear:<project_id>"` binding drives (`sync.invalid-input` otherwise). */
@@ -110,8 +141,21 @@ function localIssueExists(db: StoreDb, localId: string): boolean {
   return db.prepare("select id from issues where id = ?").get(localId) !== undefined;
 }
 
-function localIssueInProject(db: StoreDb, projectId: string, localId: string): boolean {
-  return db.prepare("select id from issues where id = ? and project_id = ?").get(localId, projectId) !== undefined;
+/**
+ * The local row's kind — the one field that decides which remote label mstar
+ * owns. `undefined` when this project has no such issue, which is the orphan
+ * case: no local row means no owned label, so no hash is compared at all.
+ * see docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md
+ */
+function localKindInProject(db: StoreDb, projectId: string, localId: string): IssueKind | undefined {
+  const row = db.prepare("select kind from issues where id = ? and project_id = ?").get(localId, projectId) as
+    | { kind?: unknown }
+    | undefined;
+  // The column's CHECK constraint keeps this enum-valid; the guard keeps a store
+  // written before the constraint from reaching `labelOfKind` as an unknown kind.
+  // see packages/engine/src/store-db.ts
+  const kind = row?.kind;
+  return typeof kind === "string" && (ISSUE_KINDS as readonly string[]).includes(kind) ? (kind as IssueKind) : undefined;
 }
 
 function associate(db: StoreDb, context: IngestContext, localId: string, record: ProviderItem): void {
@@ -178,7 +222,8 @@ export function ingestRecords(
       continue;
     }
     const projectId = projectIdOf(context.bindingId);
-    if (!localIssueInProject(db, projectId, marker.localId)) {
+    const localKind = localKindInProject(db, projectId, marker.localId);
+    if (localKind === undefined) {
       const elsewhere = localIssueExists(db, marker.localId);
       report.orphan.push({
         ...entry,
@@ -220,13 +265,20 @@ export function ingestRecords(
         continue;
       }
       associate(db, context, marker.localId, record);
-      if (ledger?.lastRequestHash != null && remoteHash(record, context.mapping) !== ledger.lastRequestHash) {
+      const desired = labelOfKind(localKind, context.mapping);
+      const owned = ownedLabels(ledger, localKind, context.mapping);
+      const presentOwned = (record.labels ?? []).filter((label) => owned.includes(label));
+      const stale =
+        ledger?.lastRequestHash != null &&
+        (!labelsConverged(presentOwned, desired) || remoteHash(record, presentOwned, context.mapping) !== ledger.lastRequestHash);
+      if (stale) {
         report.drift.push({
           ...entry,
           localId: marker.localId,
           cause:
-            "the remote issue no longer matches the payload mstar last confirmed for it; nothing was rewritten locally - " +
-            "edit it in Linear or re-run 'issue-sync pending' to push the local content over it",
+            "the remote record differs from the payload mstar last pushed for this issue, and the difference may be on either side - " +
+            "nothing was rewritten locally. If the local issue changed, run 'mstar issue-sync pending' and push it; if the remote changed, " +
+            "correct it in Linear so it matches what mstar last pushed, then re-run 'mstar issue-sync ingest' to confirm",
         });
         continue;
       }

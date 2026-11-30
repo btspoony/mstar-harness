@@ -521,6 +521,16 @@ function lastActivityOf(projectId: string, issue: RemoteIssue): string | null {
   return present.length === 0 ? null : present.sort().at(-1) as string;
 }
 
+const INSTANT_SECONDS_END = "YYYY-MM-DDTHH:MM:SS".length;
+
+function instantOrder(left: string, right: string): number {
+  const whole = Date.parse(`${left.slice(0, INSTANT_SECONDS_END)}Z`) - Date.parse(`${right.slice(0, INSTANT_SECONDS_END)}Z`);
+  if (whole !== 0) return whole;
+  const leftFraction = left.slice(INSTANT_SECONDS_END + 1, -1).replace(/0+$/, "");
+  const rightFraction = right.slice(INSTANT_SECONDS_END + 1, -1).replace(/0+$/, "");
+  return leftFraction < rightFraction ? -1 : leftFraction > rightFraction ? 1 : 0;
+}
+
 function pageBounds(filter: IssueFilter): { limit: number; offset: number } {
   const limit = filter.limit ?? 50;
   const offset = filter.offset ?? 0;
@@ -602,9 +612,8 @@ export function remoteIssuePage(view: RemoteReadView, filter: IssueFilter): Issu
               .map((issue) => ({ projectId: entry.projectId, issue })),
           )
           .sort((left, right) => {
-            const leftAt = Date.parse(left.issue.providerUpdatedAt);
-            const rightAt = Date.parse(right.issue.providerUpdatedAt);
-            if (leftAt !== rightAt) return rightAt - leftAt;
+            const order = -instantOrder(left.issue.providerUpdatedAt, right.issue.providerUpdatedAt);
+            if (order !== 0) return order;
             if (left.projectId !== right.projectId) return left.projectId < right.projectId ? -1 : 1;
             const leftId = left.issue.identity.issueId;
             const rightId = right.issue.identity.issueId;
