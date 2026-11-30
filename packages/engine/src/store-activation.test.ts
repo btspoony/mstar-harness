@@ -3584,10 +3584,49 @@ describe("pre-cutover backup", () => {
     );
     if (error === undefined) throw new Error("expected the execution-only store to refuse");
     expect(error.code).toBe("collaboration.backup-incomplete");
-    expect(String(error.message)).toMatch(/none of them contains a row/);
+    expect(String(error.message)).toMatch(/holds none of the collaboration data/);
     expect(String(error.message)).toMatch(/execution-only store/);
     expect(existsSync(out)).toBe(false);
     expect(existsSync(`${out}.execution.db`)).toBe(false);
+  });
+
+  test("an empty execution store is refused even when a collaboration binding file exists", async () => {
+    const fixture = await executionOnlyWorkspace("precutover-binding-only-");
+    const out = preCutoverManifestPath(fixture);
+    writeCollaborationBinding(fixture.context, {
+      repoKey: "id:binding-only",
+      mode: "local",
+      storeId: "a-previous-lane",
+      epoch: 1,
+      binding: "active",
+    });
+
+    const error = await backupPreCutoverStore(fixture.context, { out }).then(
+      () => undefined,
+      (thrown: unknown) => thrown as { code?: unknown; message: unknown },
+    );
+    if (error === undefined) throw new Error("expected the binding-only store to refuse");
+    expect(error.code).toBe("collaboration.backup-incomplete");
+    expect(String(error.message)).toMatch(/binding file beside an otherwise empty store does not make it combined/);
+    expect(existsSync(out)).toBe(false);
+  });
+
+  test("an old combined store whose only collaboration state is the issue-id allocator is accepted", async () => {
+    const fixture = legacyCombinedWorkspace("precutover-allocator-only-");
+    const db = new DatabaseSync(storeDb.storeDbPath(fixture.context));
+    try {
+      for (const table of ["issues", "occurrences", "relations", "provenance", "issue_transitions", "catalog_entities", "catalog_links", "catalog_operations"]) {
+        db.prepare(`delete from ${table}`).run();
+      }
+      db.prepare("update issue_counter set next_value = 7 where id = 1").run();
+    } finally {
+      db.close();
+    }
+    const out = preCutoverManifestPath(fixture);
+    const receipt = await backupPreCutoverStore(fixture.context, { out });
+    expect(receipt.kind).toBe("pre-cutover");
+    expect(existsSync(out)).toBe(true);
+    expect(existsSync(preCutoverImage(receipt))).toBe(true);
   });
 
   test("a schema advance inside the copy window refuses and publishes nothing", async () => {
@@ -3634,18 +3673,28 @@ describe("pre-cutover backup", () => {
     const fixture = await combinedWorkspace("precutover-manifest-fsync-");
     const out = preCutoverManifestPath(fixture);
     const realFsync = nodeFs.fsyncSync;
-    const ordered: string[] = [];
-    const spy = spyOn(nodeFs, "fsyncSync").mockImplementation(((fd: number) => {
-      ordered.push(nodeFs.fstatSync(fd).isDirectory() ? "dir" : "file");
+    const realLink = nodeFs.linkSync;
+    const events: string[] = [];
+    const fsync = spyOn(nodeFs, "fsyncSync").mockImplementation(((fd: number) => {
+      events.push(nodeFs.fstatSync(fd).isDirectory() ? "dir-fsync" : "file-fsync");
       return realFsync(fd);
+    }) as never);
+    const link = spyOn(nodeFs, "linkSync").mockImplementation(((from: Parameters<typeof nodeFs.linkSync>[0], to: Parameters<typeof nodeFs.linkSync>[1]) => {
+      events.push(`link:${basename(String(to))}`);
+      return (realLink as (...args: unknown[]) => unknown)(from, to);
     }) as never);
     try {
       await backupPreCutoverStore(fixture.context, { out });
     } finally {
-      spy.mockRestore();
+      fsync.mockRestore();
+      link.mockRestore();
     }
-    expect(ordered.filter((kind) => kind === "file").length).toBeGreaterThan(0);
-    expect(ordered.lastIndexOf("dir")).toBeGreaterThan(ordered.indexOf("file"));
+    const manifestLink = events.findIndex((event) => event === `link:${basename(out)}`);
+    expect(manifestLink).toBeGreaterThan(-1);
+    const fileFlushBeforeLink = events.slice(0, manifestLink).filter((event) => event === "file-fsync").length;
+    expect(fileFlushBeforeLink).toBeGreaterThan(0);
+    expect(events.slice(manifestLink + 1)).not.toContain("file-fsync");
+    expect(events.slice(manifestLink + 1)).toContain("dir-fsync");
     expect(existsSync(out)).toBe(true);
   });
 

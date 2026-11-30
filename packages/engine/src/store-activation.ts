@@ -1271,23 +1271,7 @@ async function repairOwnRestorePublication(
 
 const COMPOSITE_LEDGER_SCHEMA = 21;
 
-const COMBINED_OWNED_TABLES = [
-  "issues",
-  "occurrences",
-  "relations",
-  "provenance",
-  "issue_transitions",
-  "issue_project_moves",
-  "issue_sync_state",
-  "sync_cursor",
-  "sync_runs",
-  "project_bindings",
-  "catalog_entities",
-  "catalog_links",
-  "catalog_operations",
-] as const;
-
-function assertStillCombined(handle: { db: StoreDb }, where: string, laneExists: boolean): void {
+function assertStillCombined(handle: { db: StoreDb }, where: string): void {
   const fence = readCollaborationFence(handle.db);
   if (fence !== null) {
     throw incompletePair(
@@ -1298,23 +1282,14 @@ function assertStillCombined(handle: { db: StoreDb }, where: string, laneExists:
         `fence records at ${fence.backupPath} for the combined generation.`,
     );
   }
-  const tables = tableNamesOn(handle.db);
-  if (!COMBINED_OWNED_TABLES.some((table) => tables.has(table))) {
-    throw incompletePair(
-      `The execution store at ${where} holds none of the collaboration tables (${COMBINED_OWNED_TABLES.join(", ")}), so it ` +
-        `cannot be shown to still own the rows a pre-cutover point claims to preserve. Take the recovery point of a combined ` +
-        `store, or of a cut over one with \`mstar store backup --out <abs-manifest>\`.`,
-    );
-  }
-  if (laneExists) return;
-  const nonEmpty = COMBINED_OWNED_TABLES.filter((table) => tables.has(table) && scalar(handle.db, `select count(*) as n from ${table}`) > 0);
-  if (nonEmpty.length > 0) return;
+  const held = heldCollaborationSourceTables(handle.db);
+  if (held.length > 0) return;
   throw incompletePair(
-    `The execution store at ${where} holds the collaboration tables but none of them contains a row, and no separate ` +
-      `collaboration lane exists for this checkout, so there is no collaboration data here for a pre-cutover point to ` +
-      `preserve; it is an execution-only store. A store created fresh with \`mstar store init\` is not a combined store. ` +
-      `Take the point of a store that still owns collaboration rows, or of a cut over one with ` +
-      `\`mstar store backup --out <abs-manifest>\`.`,
+    `The execution store at ${where} holds none of the collaboration data a pre-cutover point preserves (no issue, catalog, ` +
+      `sync or binding row, and its issue-id allocator still stands at its initial value), so it is an execution-only store ` +
+      `rather than a combined one; a binding file beside an otherwise empty store does not make it combined. A store created ` +
+      `fresh with \`mstar store init\` is not a combined store. Take the point of a store that still owns collaboration rows, ` +
+      `or of a cut over one with \`mstar store backup --out <abs-manifest>\`.`,
   );
 }
 
@@ -1628,7 +1603,7 @@ export async function backupPreCutoverStore(
     const before = await openStore(context, "read").then((handle) => {
       try {
         assertNoOutstandingComposite(handle);
-        assertStillCombined(handle, storeDbPath(context), readCollaborationBinding(context) !== null);
+        assertStillCombined(handle, storeDbPath(context));
         return { meta: readMetaRow(handle.db), schemaVersion: handle.schemaVersion };
       } finally {
         handle.close();
@@ -1637,7 +1612,7 @@ export async function backupPreCutoverStore(
     execution = await backupStore(context, { out: privateImage });
     const after = await openStore(context, "read").then((handle) => {
       try {
-        assertStillCombined(handle, storeDbPath(context), readCollaborationBinding(context) !== null);
+        assertStillCombined(handle, storeDbPath(context));
         return { meta: readMetaRow(handle.db), schemaVersion: handle.schemaVersion };
       } finally {
         handle.close();
