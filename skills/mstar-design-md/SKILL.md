@@ -21,6 +21,7 @@ description: DESIGN.md 设计系统规范：创建/审计/维护 design tokens�
 |-------|-----|
 | Normative spec: section definitions, token naming, light/dark rules, **YAML frontmatter structure**, completeness levels | `references/design-md-spec.md` |
 | Three-level completeness checklist (MVP / Standard / Production) | `references/completeness-checklist.md` |
+| Default composition rules for the body §2.10: nesting, explanatory copy, accent area, icon framing, intent-reveal, menus | `references/layout-discipline.md` |
 | Full template with YAML frontmatter and Level 2/3 placeholders | `templates/DESIGN.md.template` |
 | Dark theme template (same token names, different values) | `templates/DESIGN.dark.md.template` |
 

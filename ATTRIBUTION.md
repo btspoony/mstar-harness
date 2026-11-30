@@ -18,6 +18,10 @@ Third-party provenance for Morning Star harness assets. Runtime skill files stay
 
 - The "核心研发守则" (core engineering rules) — seven global engineering invariants: no backward-compatibility layers, simplest implementation, layered growth on a working product, modularity with separated concerns, established well-maintained libraries over reimplementation, existing project dependencies before new packages, and long-term architectural decisions — adapted from a post by Marcos Hernanz ([@MarcosHernanz](https://x.com/MarcosHernanz/status/2083954734487212511) on X).
 
+## `mstar-design-md`
+
+- Layout & interaction defaults (`skills/mstar-design-md/references/layout-discipline.md`, spec §2.10) adapted from Zachary Zhang's frontend design rules ([ai-frontend-design-rules](https://zacharyzhang.com/blog/ai-frontend-design-rules)): surface nesting, explanatory copy, the neutral-to-accent area budget, icon framing, intent-reveal, and safe-triangle menus. Morning Star keeps the composition rules as overridable defaults and records overrides with their reason; the post's font choice, hex values, icon library, and five-module prompt format are not adopted.
+
 ## Ponytail distillation
 
 Selected decision guidance adapted from [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail/tree/9b58c1ffb790c075ca32e70a89cf1d80588f4abf), pinned at `9b58c1ffb790c075ca32e70a89cf1d80588f4abf` (MIT, Copyright (c) 2026 DietrichGebert).
