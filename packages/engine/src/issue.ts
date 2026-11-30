@@ -631,17 +631,6 @@ export function assertIssueStoreActive(db: StoreDb): void {
   }
 }
 
-/**
- * The collaboration revision of the transaction a caller already owns. A
- * composed caller (the DB coordination route) reads it after its own single
- * advance has run, and hands it to every composed helper so each receipt reports
- * the revision the transaction commits at instead of the helper advancing the
- * counter for itself.
- */
-export function storeRevisionOn(db: StoreDb): number {
-  return readMeta(db).revision;
-}
-
 function bumpStoreRevision(db: StoreDb): number {
   db.prepare("update collaboration_meta set revision = revision + 1 where id = 1").run();
   const row = db.prepare("select revision from collaboration_meta where id = 1").get() as { revision: number };
