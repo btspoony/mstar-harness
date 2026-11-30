@@ -103,20 +103,23 @@ backed by the published CLI. No second distribution package.
 
 ## Delivery shape
 
-The gaps captured in the issue store split into six plans by write domain and
-verification surface. A single plan would touch `validation.ts`, `path.ts`, the
-rule functions, the package dependencies and the workflow in one review, and
-would leave the corpus-resolution failures entangled with the new entries.
+The gaps captured in the issue store ship as four plans in one iteration, split
+by write domain and exposure surface rather than by issue count.
 
 | Plan | Scope | Size | Depends on |
 |---|---|---|---|
-| P1 | corpus resolution for adr, specs and knowledge; no side-effect directories | M | — |
-| P2 | knowledge and markdown entries, consumer type whitelist, runtime dependencies | L | P1 |
+| P1 | corpus resolution for adr, specs and knowledge; no side-effect directories; uniform diff-base ratchet | L | — |
+| P2 | knowledge and markdown entries; runtime dependencies | L | P1 |
 | P3 | generic and mstar rule profiles | M | P2 |
-| P4 | unified diff-base ratchet across types | M | P2 |
-| P5 | GitHub annotation output | S | P2 |
-| P6 | reusable workflow and release reference form | S | P1–P5 |
+| P4 | annotations, reusable `workflow_call` entry, consumer type whitelist, floating major tag and its release step | M | P2 |
 
-P2 is L because it adds two types and the dependency move together. P5 is S and
-could ship with P6 when review capacity is the constraint, but P5 changes CLI
-output while P6 changes repository CI, so they stay separate write domains.
+The earlier six-way split merged the ratchet into corpus resolution because both
+edit the same target/changed path in `validation.ts`, and merged annotations
+into distribution because both are consumer-facing surfaces. P1 and P2 stay
+serial; P3 and P4 write different packages and may overlap after P2.
+
+The floating tag is a release-flow change, not only a workflow reference: the
+`tag` job in `.github/workflows/release.yml` currently creates the exact tag and
+exits when it exists. P4 splits that step so a stable release also force-updates
+`v<major>`, prereleases leave it untouched, and a rerun repairs a stale major
+tag without recreating the exact one.
