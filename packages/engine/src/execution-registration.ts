@@ -759,10 +759,10 @@ function remoteRegistrationFacts(
           `which is the only step that advances this checkout's lane: binding the selector this checkout already ` +
           `records replays that binding and does not advance the generation; (3) record a complete observation of the ` +
           `new generation with \`mstar store collaboration remote observe --harness <abs> --input <file|->\`; (4) prepare ` +
-          `this registration ONCE under a NEW registration id - reissue this SAME registration for the SAME workflow ` +
-          `under that new id, and the old id stays declined and is never reused; ` +
+          `this registration ONCE under a NEW operation id - reissue this SAME registration for the SAME workflow ` +
+          `under that new operation id, and the old operation id stays declined and is never reused; ` +
           `(5) \`mstar store collaboration remote outbox-dispatch\` then \`outbox-receipt\` that registration under the ` +
-          `new generation; (6) replay the same verb with that SAME new registration id until it reports the terminal ` +
+          `new generation; (6) replay the same verb with that SAME new operation id until it reports the terminal ` +
           `outcome. A settled row is adopted as-is and is never rewritten.`,
       );
     }
