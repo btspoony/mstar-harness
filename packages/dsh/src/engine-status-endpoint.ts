@@ -114,11 +114,6 @@ interface SessionsView {
   get(id: string): unknown
 }
 
-/** Structural view of the live agents service (`get(sessionId)` only). */
-interface AgentsView {
-  get(id: string): unknown
-}
-
 /** Structural view of the session controller's persisted (cold) read. */
 interface SessionControllerView {
   inspect(sessionId: string, signal?: AbortSignal): Promise<unknown>
