@@ -35,6 +35,7 @@
  *   the fence is the attestation, the register set and the epoch.
  */
 import { createHash, randomUUID } from "node:crypto";
+import { closeSync, fsyncSync, openSync } from "node:fs";
 import {
   chmodSync,
   copyFileSync,
@@ -1286,7 +1287,7 @@ const COMBINED_OWNED_TABLES = [
   "catalog_operations",
 ] as const;
 
-function assertStillCombined(handle: { db: StoreDb }, where: string): void {
+function assertStillCombined(handle: { db: StoreDb }, where: string, laneExists: boolean): void {
   const fence = readCollaborationFence(handle.db);
   if (fence !== null) {
     throw incompletePair(
@@ -1305,6 +1306,16 @@ function assertStillCombined(handle: { db: StoreDb }, where: string): void {
         `store, or of a cut over one with \`mstar store backup --out <abs-manifest>\`.`,
     );
   }
+  if (laneExists) return;
+  const nonEmpty = COMBINED_OWNED_TABLES.filter((table) => tables.has(table) && scalar(handle.db, `select count(*) as n from ${table}`) > 0);
+  if (nonEmpty.length > 0) return;
+  throw incompletePair(
+    `The execution store at ${where} holds the collaboration tables but none of them contains a row, and no separate ` +
+      `collaboration lane exists for this checkout, so there is no collaboration data here for a pre-cutover point to ` +
+      `preserve; it is an execution-only store. A store created fresh with \`mstar store init\` is not a combined store. ` +
+      `Take the point of a store that still owns collaboration rows, or of a cut over one with ` +
+      `\`mstar store backup --out <abs-manifest>\`.`,
+  );
 }
 
 function assertNoPreparedCompositeOnImage(path: string, options: { ledgerRequired: boolean }): void {
@@ -1613,12 +1624,11 @@ export async function backupPreCutoverStore(
   };
 
   let execution: BackupReceipt;
-  let linked = false;
   try {
     const before = await openStore(context, "read").then((handle) => {
       try {
         assertNoOutstandingComposite(handle);
-        assertStillCombined(handle, storeDbPath(context));
+        assertStillCombined(handle, storeDbPath(context), readCollaborationBinding(context) !== null);
         return { meta: readMetaRow(handle.db), schemaVersion: handle.schemaVersion };
       } finally {
         handle.close();
@@ -1627,21 +1637,23 @@ export async function backupPreCutoverStore(
     execution = await backupStore(context, { out: privateImage });
     const after = await openStore(context, "read").then((handle) => {
       try {
-        assertStillCombined(handle, storeDbPath(context));
-        return readMetaRow(handle.db);
+        assertStillCombined(handle, storeDbPath(context), readCollaborationBinding(context) !== null);
+        return { meta: readMetaRow(handle.db), schemaVersion: handle.schemaVersion };
       } finally {
         handle.close();
       }
     });
     if (
-      before.meta.storeId !== after.storeId ||
-      before.meta.epoch !== after.epoch ||
-      before.meta.revision !== after.revision ||
-      before.meta.catalogRevision !== after.catalogRevision
+      before.meta.storeId !== after.meta.storeId ||
+      before.meta.epoch !== after.meta.epoch ||
+      before.meta.revision !== after.meta.revision ||
+      before.meta.catalogRevision !== after.meta.catalogRevision ||
+      before.schemaVersion !== after.schemaVersion
     ) {
       throw incompletePair(
-        `The execution authority advanced while the pre-cutover image was copied (revision ${before.meta.revision} -> ` +
-          `${after.revision}); this point was NOT published. Stop the writers and retry.`,
+        `The execution authority advanced while the pre-cutover image was copied (schema ${before.schemaVersion} -> ` +
+          `${after.schemaVersion}, revision ${before.meta.revision} -> ${after.meta.revision}); this point was NOT published. ` +
+          `Stop the writers and retry.`,
       );
     }
     assertNoPreparedCompositeOnImage(privateImage, { ledgerRequired: before.schemaVersion >= COMPOSITE_LEDGER_SCHEMA });
@@ -1661,7 +1673,6 @@ export async function backupPreCutoverStore(
           `hard links.`,
       );
     }
-    linked = true;
   } catch (error) {
     throw error instanceof StoreError
       ? new StoreError("collaboration.backup-incomplete", messageOf(error).replace(/^\[[^\]]+\]\s*/, ""))
@@ -1677,7 +1688,6 @@ export async function backupPreCutoverStore(
         `and never a recovery point; nothing at a public path was removed. Pass --out <path> naming a new destination.`,
     );
   }
-  if (!linked) throw new StoreError("collaboration.backup-incomplete", `No pre-cutover image exists at ${executionImagePath}.`);
 
   const receipt: PreCutoverBackupReceipt = {
     version: 1,
@@ -1698,9 +1708,10 @@ export async function backupPreCutoverStore(
   if (outcome.state === "occupied") {
     throw new StoreError(
       "collaboration.backup-incomplete",
-      `The destination ${manifestPath} is occupied by another manifest, so this pre-cutover point was not published there. ` +
-        `That manifest and any image beside it belong to another attempt and were left exactly as they were found; this ` +
-        `attempt neither adopts nor deletes them. Pass --out <path> naming a new destination.`,
+      `A manifest already exists at ${manifestPath} and this attempt did not write it, so this pre-cutover point was not ` +
+        `published there and that manifest is left exactly as it was found. This attempt's own verified image remains at ` +
+        `${executionImagePath} and NO manifest was published beside it, so the destination is an interrupted attempt and ` +
+        `never a recovery point. Pass --out <path> naming a new destination.`,
     );
   }
   throw new StoreError(
@@ -2016,9 +2027,15 @@ type PublishOutcome =
   | Readonly<{ state: "linked"; syncFailure: unknown }>;
 
 function publishPreCutoverManifest(path: string, text: string): PublishOutcome {
-  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
+  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.${Date.now()}.tmp`);
   try {
     writeFileSync(tmp, text, "utf8");
+    const fd = openSync(tmp, "r+");
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
     linkSync(tmp, path);
   } catch (error) {
     const taken = error !== null && typeof error === "object" && "code" in error && error.code === "EEXIST";
