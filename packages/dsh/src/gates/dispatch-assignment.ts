@@ -1,6 +1,6 @@
 /**
  * The Assignment FRONT MATTER grammar every dispatch-side gate reads: the
- * header-field extractor (`assignmentHeaderValue` with the shared code-span
+ * header-field extractor (`assignmentEntriesValue` with the shared code-span
  * and first-token normalization), the placeholder guard (`isNaValue`), the
  * plan-id derivation (`planIdOf`), the shape guard (`isAssignmentShaped` —
  * front matter or the engine's ONE D16 legacy recognition), the ONE
@@ -173,23 +173,6 @@ export function assignmentEntriesValue(entries: Map<string, FrontmatterEntry> | 
   if (scalar === undefined) return undefined
   const value = stripWrappingCodeSpan(scalar.trim())
   return value === '' ? undefined : value
-}
-
-/**
- * Parse one Assignment front matter field value by its snake_case key
- * (`parseAssignmentFields` semantics: the fenced front matter block is the
- * only field contract). Returns the trimmed value or undefined when the
- * field is absent/empty.
- *
- * Callers MUST pass the engine `assignmentHeaderRegion(assignmentText)`
- * slice, unless they hold the decision's ONE parse and use
- * {@link assignmentEntriesValue} directly.
- *
- * @param headerRegion - `assignmentHeaderRegion(assignmentText)`, never the raw text.
- * @param label - the field label or snake_case key to read (e.g. `Plan Path`).
- */
-export function assignmentHeaderValue(headerRegion: string, label: string): string | undefined {
-  return assignmentEntriesValue(frontmatterEntriesOf(headerRegion), label)
 }
 
 /** First whitespace-delimited token of a header value (paths in this convention never contain spaces). */
