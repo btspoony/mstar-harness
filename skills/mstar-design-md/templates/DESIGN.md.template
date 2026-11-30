@@ -249,37 +249,37 @@ rounded:
 #     textColor: "{colors.background-100}"
 #     typography: "{typography.button-14}"
 #     rounded: "{rounded.sm}"
-#     padding: "0 10px"
+#     padding: "0 12px"
 #     height: 40px
 #   button-secondary:
 #     backgroundColor: "{colors.background-100}"
 #     textColor: "{colors.gray-1000}"
 #     typography: "{typography.button-14}"
 #     rounded: "{rounded.sm}"
-#     padding: "0 10px"
+#     padding: "0 12px"
 #     height: 40px
 #   button-tertiary:
 #     textColor: "{colors.gray-1000}"
 #     typography: "{typography.button-14}"
 #     rounded: "{rounded.sm}"
-#     padding: "0 10px"
+#     padding: "0 12px"
 #     height: 40px
 #   button-error:
 #     backgroundColor: "{colors.red-800}"
 #     textColor: "#ffffff"
 #     typography: "{typography.button-14}"
 #     rounded: "{rounded.sm}"
-#     padding: "0 10px"
+#     padding: "0 12px"
 #     height: 40px
 #   button-small:
 #     typography: "{typography.button-14}"
 #     rounded: "{rounded.sm}"
-#     padding: "0 6px"
+#     padding: "0 8px"
 #     height: 32px
 #   button-large:
 #     typography: "{typography.button-16}"
 #     rounded: "{rounded.sm}"
-#     padding: "0 14px"
+#     padding: "0 16px"
 #     height: 48px
 #   input:
 #     backgroundColor: "{colors.background-100}"
@@ -466,7 +466,7 @@ Copy is part of the design; keep it precise and free of filler.
 - No card in a card, no extra dividers, no taglines or explanatory subtitles; hierarchy comes from alignment and spacing.
 - Accent covers roughly 10% of the view; the rest stays neutral.
 - Every spacing value is a whole multiple of `spacing.base`.
-- Secondary actions appear on hover, focus, or near-scroll; the primary action stays visible.
+- Secondary actions appear as their row or field is approached; on touch they stay visible or sit in an action menu; the primary action stays visible.
 - The rendered page is the acceptance standard, not the code values.
 
 Override: [none, or default rule -> replacement -> reason]

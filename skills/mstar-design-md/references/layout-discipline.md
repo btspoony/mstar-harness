@@ -16,7 +16,7 @@ Tokens fix values; they do not fix composition. Generators still converge on the
 
 - Area budget: roughly 90% neutral (`background-*`, `gray-*`), roughly 10% accent. Accent marks the primary action or the one key value on the view.
 - No gradients, saturated fills, neon, or decorative multi-layer shadows.
-- Weight and lightness carry hierarchy: headings heavier and darker, body lighter.
+- Weight and contrast carry hierarchy: headings heavier and higher-contrast against the current surface; body lighter and lower-contrast while staying readable.
 - Leave space empty rather than filling it; start near 1.5x a typical page's padding, then tighten only where density is required.
 
 ## Type, grid, icons
@@ -27,7 +27,7 @@ Tokens fix values; they do not fix composition. Generators still converge on the
 
 ## Interaction
 
-- Reveal secondary actions by intent: hide row-level and input-level secondary buttons until hover, focus, or near-scroll; keep the primary action always visible.
+- Reveal secondary actions by intent: on devices with a pointer, hide row-level and input-level secondary buttons until the pointer approaches, the row gains focus, or its region scrolls into view; keep the primary action always visible. Where hover does not exist, keep those actions visible or expose them through an explicit action menu — never hover-only.
 - Desktop multi-level menus need an open delay, a close delay, and a safe triangle together. While the pointer travels from the parent item toward the open submenu, hold that submenu and do not switch to the items it passes over.
 
 ## Acceptance
