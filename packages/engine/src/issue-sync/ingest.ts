@@ -255,7 +255,7 @@ export function ingestRecords(
           cause:
             "the remote record differs from the payload mstar last pushed for this issue, and the difference may be on either side - " +
             "nothing was rewritten locally. If the local issue changed, run 'mstar issue-sync pending' and push it; if the remote changed, " +
-            "edit it in Linear or reconcile it here with 'mstar issue-sync ingest'",
+            "correct it in Linear so it matches what mstar last pushed, then re-run 'mstar issue-sync ingest' to confirm",
         });
         continue;
       }
