@@ -150,6 +150,23 @@ describe("built OpenCode V2 package integration", () => {
     expect(fixture.prompts[0]?.agents).toEqual([{ name: "drt" }]);
   });
 
+  test("selects the lead seat from a command's own Entry block", async () => {
+    const fixture = hostFixture();
+    await setup(fixture);
+    // The command's `## Entry` block is the only seat binding: no `agent:`
+    // frontmatter ships.
+    // see skills/mstar-harness-core/references/entry-contract.md
+    const command = fixture.commands["iteration-start"];
+    expect(command).toBeDefined();
+    if (!command) return;
+    await Effect.runPromise(command.execute({
+      sessionID: "session-1",
+      prompt: { text: "start an iteration", files: [], agents: [], skills: [] },
+      delivery: "default",
+    }));
+    expect(fixture.prompts[0]?.agents).toEqual([{ name: "project-manager" }]);
+  });
+
   test("resolves and reads nested role references from the registered skill location", async () => {
     const fixture = hostFixture();
     await setup(fixture);
@@ -161,6 +178,7 @@ describe("built OpenCode V2 package integration", () => {
     // Only a reference this skill owns: a path preceded by another skill's name
     // (`mstar-harness-core/references/…`) is a cross-skill citation and does not
     // resolve under this skill's directory.
+    // see skills/mstar-roles/SKILL.md
     const reference = [...skillSource.matchAll(/(?:^|[^/\w-])(references\/[\w./-]+\.md)/gm)]
       .map((match) => match[1]!)
       .find((candidate) => existsSync(resolve(dirname(skill.path), candidate)));

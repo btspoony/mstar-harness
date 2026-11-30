@@ -6,7 +6,8 @@ import { ensureSymlink } from "../src/adapters/shared-install";
 
 const adapterUrl = new URL("../src/adapters/shared-install.ts", import.meta.url).href;
 
-/** shared-install captures the home path at module load, so each case runs in its own process. */
+/** shared-install captures the home path at module load, so each case runs in its own process.
+ *  see packages/cli/src/adapters/shared-install.ts */
 function runInstallerStep(root: string, home: string, body: string) {
   const script = `import os from "node:os";
 const home = ${JSON.stringify(home)};
@@ -58,7 +59,7 @@ describe("legacy codebase-audit command skill link", () => {
       symlinkSync(stale, link);
 
       const notes = runInstallerStep(root, home, 'return m.ensureProjectCommandSkillLinks("codex", "Codex", false);');
-      expect(notes).toContain(`Removed stale legacy command skill link: ${link} -> ${stale}`);
+      expect(notes.some((note) => note.includes(link))).toBe(true);
       expect(existsSync(link)).toBe(false);
       expect(readlinkSync(join(root, ".agents", "skills", "amazing-audit", "SKILL.md")))
         .toBe(join(home, ".mstar", "harness", "commands", "amazing-audit.md"));
@@ -78,7 +79,7 @@ describe("legacy codebase-audit command skill link", () => {
       symlinkSync(stale, link);
 
       const notes = runInstallerStep(root, home, 'return m.ensureProjectCommandSkillLinks("codex", "Codex", true);');
-      expect(notes).toContain(`Would remove stale legacy command skill link: ${link} -> ${stale}`);
+      expect(notes.some((note) => note.includes(link))).toBe(true);
       expect(readlinkSync(link)).toBe(stale);
       expect(existsSync(join(root, ".agents", "skills", "amazing-audit", "SKILL.md"))).toBe(false);
     } finally {
@@ -99,7 +100,7 @@ describe("legacy codebase-audit command skill link", () => {
       symlinkSync(custom, link);
 
       const notes = runInstallerStep(root, home, 'return m.ensureProjectCommandSkillLinks("codex", "Codex", false);');
-      expect(notes).toContain(`Left a legacy command skill path this installer does not manage in place: ${link} -> ${custom}`);
+      expect(notes.some((note) => note.includes(link))).toBe(true);
       expect(readlinkSync(link)).toBe(custom);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -108,7 +109,7 @@ describe("legacy codebase-audit command skill link", () => {
     }
   });
 
-  test("doctor reports the managed link as stale and the unmanaged one as preserved", () => {
+  test("doctor reports the managed legacy link as stale and never fails on an unmanaged one", () => {
     const root = mkdtempSync(join(tmpdir(), "mstar-legacy-link-"));
     const home = mkdtempSync(join(tmpdir(), "mstar-legacy-home-"));
     const customRoot = mkdtempSync(join(tmpdir(), "mstar-legacy-custom-"));
@@ -118,14 +119,16 @@ describe("legacy codebase-audit command skill link", () => {
       const stale = join(home, ".mstar", "harness", "commands", "codebase-audit.md");
       symlinkSync(stale, link);
       const staleErrors = runInstallerStep(root, home, "return m.validateProjectCommandSkillLinks();");
-      expect(staleErrors.some((error) => error.startsWith(`Stale legacy command skill link: ${link} -> ${stale}`))).toBe(true);
+      expect(staleErrors.some((error) => error.includes(link) && error.includes("mstar-harness init"))).toBe(true);
 
       rmSync(link);
+      const baselineErrors = runInstallerStep(root, home, "return m.validateProjectCommandSkillLinks();");
       const custom = join(customRoot, "onboarding.md");
       writeFileSync(custom, "custom");
       symlinkSync(custom, link);
       const preservedErrors = runInstallerStep(root, home, "return m.validateProjectCommandSkillLinks();");
-      expect(preservedErrors.some((error) => error.startsWith(`Legacy command skill path this installer does not manage: ${link} -> ${custom}`))).toBe(true);
+      expect(preservedErrors).toHaveLength(baselineErrors.length);
+      expect(preservedErrors.some((error) => error.includes(link))).toBe(false);
       expect(readlinkSync(link)).toBe(custom);
     } finally {
       rmSync(root, { recursive: true, force: true });

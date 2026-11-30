@@ -2472,7 +2472,8 @@ if (import.meta.main) {
   }
 
  /* ------------------------------------------------------------------ */
- /* Guard 1: `/amazing-audit` docs tokens ↔ engine AUDIT_CATEGORIES */
+ /* Guard 1: `/amazing-audit` docs tokens ↔ engine AUDIT_CATEGORIES
+    see skills/mstar-use-cli/references/checks-and-lints.md */
  /* ------------------------------------------------------------------ */
 
   /**

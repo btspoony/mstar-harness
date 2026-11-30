@@ -35,6 +35,8 @@
  * The parameter tables live here as machine data (roadmap §4.3:
  * "parameter tables → data"); `validateRoleMapping` checks the tables'
  * integrity against the on-disk skill layout and the parameter contract.
+ *
+ * see skills/mstar-roles/SKILL.md
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -294,7 +296,9 @@ const LOAD_ORDER_HEADING_RE = /^#{1,6}\s+[^\r\n]*\b(?:load[\s-]*order|first\s+ac
  * `none` and `standard` arms, role-owned methods that load regardless of
  * preset, and the unknown-preset / missing-identity refusal arm.
  * Case-insensitive substring tokens — the hub declares the decision, the
- * lint verifies each arm is declared. */
+ * lint verifies each arm is declared.
+ *
+ * see skills/mstar-roles/SKILL.md § Load Order */
 const HUB_BOOTSTRAP_ASSERTIONS: ReadonlyArray<{ marker: string; why: string }> = [
   { marker: "identity-first", why: "identity boundary before any skill list" },
   { marker: "skill presets", why: "Assignment Skill presets decision field" },

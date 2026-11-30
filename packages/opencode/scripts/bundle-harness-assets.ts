@@ -44,6 +44,7 @@ if (import.meta.main) {
   copyTree("agents", sourceAgents, destAgents);
   // Primary seats (`mode: primary` project-manager and drt) are OpenCode-only —
   // repo-root agents/ is the cross-host subagent surface and must not carry them.
+  // see skills/mstar-harness-core/references/entry-contract.md
   mergeTree("opencode-agents", sourceOpenCodeAgents, destAgents);
   copyTree("commands", sourceCommands, destCommands);
   console.log(`bundle-harness-assets: synced skills -> ${destSkills}, agents -> ${destAgents} (+ OpenCode-only overlays), commands -> ${destCommands}`);

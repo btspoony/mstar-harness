@@ -25,6 +25,8 @@
  * Corpus fixtures use the read-only control checkout (assignment: "mapping
  * fixtures with real rolesDir from control checkout read-only"), overridable
  * with `MSTAR_CONTROL_SKILLS`; failure fixtures use temp dirs.
+ *
+ * see skills/mstar-roles/SKILL.md
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";

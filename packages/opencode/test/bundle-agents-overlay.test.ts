@@ -12,6 +12,8 @@
  * before running the test suite, so the assertions execute for real there;
  * they skip gracefully in bare checkouts (same pattern as the dsh mirror
  * specs).
+ *
+ * see skills/mstar-harness-core/references/entry-contract.md
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
