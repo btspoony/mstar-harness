@@ -10,12 +10,9 @@
  * "no roadmap row" condition belongs to the roadmap feature's arm, not to this
  * list — a list has no feature body to degrade.
  */
-import { DataTable, type DataTableColumn } from "../components/DataTable.tsx";
 import { Panel, PanelBody, PanelFoot, PanelHead } from "../components/Panel.tsx";
 import { EmptyState, type AbsenceArm } from "../components/EmptyState.tsx";
-import { StatusDot } from "../components/StatusDot.tsx";
-import { TruncatedText } from "../components/TruncatedText.tsx";
-import type { ProjectListModel, ProjectRow } from "../view-model/projects.ts";
+import type { ProjectListModel } from "../view-model/projects.ts";
 import type { Tone } from "../view-model/status.ts";
 import type { KeyboardEvent } from "react";
 
@@ -38,7 +35,6 @@ export type ProjectsCopy = {
   lifecycleNote: string;
   /** Said instead of a lifecycle when the catalog records none. */
   noLifecycle: string;
-  columns: { title: string; id: string; lifecycle: string; openIssues: string; description: string };
   openIssues: (count: number) => string;
   noDescription: string;
   empty: { labelWord: string; heading: string; body: string; hint: string };
@@ -59,47 +55,6 @@ export function Projects(props: ProjectsProps) {
   // the head. upgrade: a DTO-level aggregate, if one is added.
   const openIssues =
     model.rows.kind === "populated" ? model.rows.value.reduce((sum, row) => sum + row.openIssues, 0) : 0;
-
-  // The prototype's sequence (`prototype.html:1752-1758`): the id first, then the
-  // catalog title, then the lifecycle.
-  const columns: DataTableColumn<ProjectRow>[] = [
-    { key: "id", header: copy.columns.id, width: "310px", render: (row) => <span className={"mono t-12"}>{row.projectId}</span> },
-    {
-      key: "title",
-      header: copy.columns.title,
-      render: (row) => <TruncatedText text={row.title} />,
-    },
-    {
-      key: "lifecycle",
-      header: copy.columns.lifecycle,
-      width: "110px",
-      secondary: true,
-      render: (row) => <StatusDot label={row.lifecycle} tone={row.lifecycleTone} mono />,
-    },
-    {
-      key: "openIssues",
-      header: copy.columns.openIssues,
-      width: "210px",
-      secondary: true,
-      align: "end",
-      render: (row) => <span className={"mono t-12"}>{row.openIssuesText}</span>,
-    },
-    {
-      key: "description",
-      header: copy.columns.description,
-      width: "90px",
-      secondary: true,
-      render: (row) =>
-        row.description === null ? (
-          <span className={"muted"}>{copy.noDescription}</span>
-        ) : (
-          <TruncatedText text={row.description} />
-        ),
-    },
-  ];
-
-  const meta = (row: ProjectRow) =>
-    [row.lifecycle, copy.openIssues(row.openIssues), row.description ?? copy.noDescription].join(" · ");
 
   return (
     <article className={"screen"} data-ms-screen="projects">

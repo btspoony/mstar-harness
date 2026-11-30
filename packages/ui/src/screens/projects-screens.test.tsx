@@ -134,7 +134,6 @@ const projectsCopy: ProjectsCopy = {
   listMeta: "Select a project to open its milestones, issues and iterations",
   lifecycleNote: "Lifecycle is the catalog lifecycle, never the execution state.",
   noLifecycle: "no lifecycle",
-  columns: { title: "Title", id: "ID", lifecycle: "Lifecycle", openIssues: "Open", description: "Description" },
   openIssues: (count) => `${count} open`,
   noDescription: "—",
   empty: { labelWord: "empty", heading: "No projects", body: "none registered", hint: "register one" },
