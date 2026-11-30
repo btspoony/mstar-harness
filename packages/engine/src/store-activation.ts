@@ -35,6 +35,7 @@
  *   the fence is the attestation, the register set and the epoch.
  */
 import { createHash, randomUUID } from "node:crypto";
+import { closeSync, fsyncSync, openSync } from "node:fs";
 import {
   chmodSync,
   copyFileSync,
@@ -69,6 +70,7 @@ import {
   assertControlCheckoutScope,
   initializeCollaborationStore,
   openCollaborationStore,
+  probeCollaborationAuthority,
   readCollaborationAuthority,
   readCollaborationBinding,
   readCollaborationStage,
@@ -915,6 +917,24 @@ export type RepositoryBackupReceipt = Readonly<{
   collaboration: CollaborationBackupImage;
 }>;
 
+/**
+ * One verified image of a COMBINED store, published before the cutover.
+ *
+ * A combined store has one domain: the execution `store.db` still holds the
+ * collaboration rows, so there is no second image to take and no pair to
+ * verify. `kind` is what marks the difference for every reader of a manifest:
+ * `store collaboration restore` refuses it by name instead of reading an
+ * execution image as a collaboration one, and a pair manifest never carries
+ * this member. `execution.backupPath` is the same safe sibling basename a pair
+ * records, resolved against the manifest the operator supplied.
+ */
+export type PreCutoverBackupReceipt = Readonly<{
+  version: 1;
+  kind: "pre-cutover";
+  manifestPath: string;
+  execution: BackupReceipt;
+}>;
+
 type CollaborationCounts = Readonly<Record<string, number>>;
 
 type CollaborationImageInspection = Readonly<{
@@ -1250,7 +1270,31 @@ async function repairOwnRestorePublication(
   }
 }
 
-function assertNoPreparedCompositeOnImage(path: string): void {
+const COMPOSITE_LEDGER_SCHEMA = 21;
+
+function assertStillCombined(handle: { db: StoreDb }, where: string): void {
+  const fence = readCollaborationFence(handle.db);
+  if (fence !== null) {
+    throw incompletePair(
+      `The execution store at ${where} already records the cutover fence for manifest ${fence.manifestId} (fenced at ` +
+        `${fence.fencedAt}), so its collaboration rows have moved to the separate authority and this store is no longer ` +
+        `combined. A pre-cutover point of it would preserve nothing the collaboration domain owns. Take the recovery point ` +
+        `of the CUT OVER store with \`mstar store backup --out <abs-manifest>\`, or return to the retained pre-fence image the ` +
+        `fence records at ${fence.backupPath} for the combined generation.`,
+    );
+  }
+  const held = heldCollaborationSourceTables(handle.db);
+  if (held.length > 0) return;
+  throw incompletePair(
+    `The execution store at ${where} holds none of the collaboration data a pre-cutover point preserves (no issue, catalog, ` +
+      `sync or binding row, and its issue-id allocator still stands at its initial value), so it is an execution-only store ` +
+      `rather than a combined one; a binding file beside an otherwise empty store does not make it combined. A store created ` +
+      `fresh with \`mstar store init\` is not a combined store. Take the point of a store that still owns collaboration rows, ` +
+      `or of a cut over one with \`mstar store backup --out <abs-manifest>\`.`,
+  );
+}
+
+function assertNoPreparedCompositeOnImage(path: string, options: { ledgerRequired: boolean }): void {
   assertStoreRuntimeSupported();
   const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
     DatabaseSync: new (p: string, options?: { readOnly?: boolean }) => StoreDb;
@@ -1259,9 +1303,10 @@ function assertNoPreparedCompositeOnImage(path: string): void {
   try {
     db.exec("pragma query_only=ON");
     if (!tableNamesOn(db).has("execution_collaboration_intents")) {
+      if (!options.ledgerRequired) return;
       throw incompletePair(
         `The execution image ${path} records this build's schema but carries no composite reservation ledger, so a pending ` +
-          `reservation cannot be ruled out; the pair is not taken from an unreadable authority.`,
+          `reservation cannot be ruled out; no recovery point is taken from an unreadable authority.`,
       );
     }
     const prepared = db
@@ -1270,7 +1315,7 @@ function assertNoPreparedCompositeOnImage(path: string): void {
     if (prepared.length > 0) {
       throw incompletePair(
         `The execution image ${path} holds ${prepared.length} prepared composite operation(s) ` +
-          `(${prepared.map((row) => String(row.operation_id)).join(", ")}); a pair is only taken of a settled root.`,
+          `(${prepared.map((row) => String(row.operation_id)).join(", ")}); a recovery point is only taken of a settled root.`,
       );
     }
   } finally {
@@ -1411,7 +1456,7 @@ export async function backupRepositoryStores(
     }
     assertLaneQuiescent(collaborationInspection.operations, `at ${privateCollaborationImage}`);
 
-    assertNoPreparedCompositeOnImage(privateExecutionImage);
+    assertNoPreparedCompositeOnImage(privateExecutionImage, { ledgerRequired: true });
     await assertNoPreparedCompositeLive(context);
 
     const claim: PairAttemptClaim = {
@@ -1478,6 +1523,188 @@ export async function backupRepositoryStores(
   return receipt;
 }
 
+/**
+ * `backupPreCutoverStore` — the verified recovery point of a COMBINED store.
+ *
+ * A combined store has ONE database: the execution `store.db` still owns the
+ * collaboration rows, so there is no second image and no pair to verify. This
+ * verb takes the same single-image proof the pair takes of its execution half —
+ * `backupStore` snapshots the store with `VACUUM INTO` into a private, uniquely
+ * owned file and reopens it against its own bytes and row counts — and then
+ * proves the generation it describes is still the live one: store id, epoch,
+ * revision and catalog revision read before and after the copy must agree, and
+ * the root must hold no prepared composite before it and its image none after
+ * it. Only then is the private file linked to `<manifest>.execution.db` and the
+ * manifest published last, create-only.
+ *
+ * The gate is the INVERSE of the pair's: the lane must be absent. An `ACTIVE`
+ * authority means this store is not combined, and the pair is its verb; any
+ * other lane state means the collaboration rows may already have moved, so the
+ * point is not taken. Every refusal is `collaboration.backup-incomplete`.
+ */
+export async function backupPreCutoverStore(
+  context: StoreContext,
+  options: { out: string },
+): Promise<PreCutoverBackupReceipt> {
+  if (typeof options?.out !== "string" || options.out.trim() === "") {
+    throw incompletePair("A pre-cutover backup needs the absolute manifest path it publishes (--out <abs-manifest>).");
+  }
+  const manifestPath = resolve(options.out);
+  const executionImagePath = `${manifestPath}.execution.db`;
+
+  const lane = await probeCollaborationAuthority(context);
+  if (lane.kind === "active") {
+    throw incompletePair(
+      `The collaboration authority for this scope is ACTIVE (store ${lane.authority.storeId}, epoch ` +
+        `${String(lane.authority.epoch)}), so this store is not a combined one and its recovery point is the verified pair. ` +
+        `Take it with \`mstar store backup --out <abs-manifest>\`, without --pre-cutover.`,
+    );
+  }
+  if (lane.kind === "staged") {
+    throw incompletePair(
+      `The collaboration authority for this scope is STAGED, not yet published, so this store is neither a combined store ` +
+        `nor a cut over one: a pre-cutover point of it would describe a state no verb can use. Publish the staged authority ` +
+        `first with \`mstar store collaboration activate --harness <abs> --manifest <abs-manifest> --operator <name> ` +
+        `--attestation <abs-json>\`, then take the verified pair; a staged lane is never a combined store's recovery point.`,
+    );
+  }
+  if (lane.kind === "unavailable") {
+    throw incompletePair(
+      `The collaboration lane cannot be proven absent (${lane.message}), so this store cannot be shown to still own its ` +
+        `collaboration rows. Settle the named condition, then retry the same command with --pre-cutover.`,
+    );
+  }
+
+  if (existsSync(manifestPath)) {
+    throw incompletePair(
+      `A manifest already exists at ${manifestPath}; pass --out <path> naming a new destination instead of overwriting a ` +
+        `recorded recovery point.`,
+    );
+  }
+  if (existsSync(executionImagePath)) {
+    throw incompletePair(
+      `An image already exists at ${executionImagePath} without a manifest, so it is an interrupted attempt, never a backup. ` +
+        `Remove it or pass --out <path> naming a new destination; nothing was overwritten.`,
+    );
+  }
+
+  const attempt = `${process.pid}-${randomUUID()}`;
+  const privateImage = join(dirname(executionImagePath), `.${basename(executionImagePath)}.${attempt}.tmp`);
+  let cleanupFailure: unknown;
+  const discardPrivate = (): void => {
+    for (const path of [privateImage, `${privateImage}-wal`, `${privateImage}-shm`, `${privateImage}-journal`]) {
+      try {
+        rmSync(path, { force: true });
+      } catch (error) {
+        cleanupFailure = error;
+      }
+    }
+  };
+
+  let execution: BackupReceipt;
+  try {
+    const before = await openStore(context, "read").then((handle) => {
+      try {
+        assertNoOutstandingComposite(handle);
+        assertStillCombined(handle, storeDbPath(context));
+        return { meta: readMetaRow(handle.db), schemaVersion: handle.schemaVersion };
+      } finally {
+        handle.close();
+      }
+    });
+    execution = await backupStore(context, { out: privateImage });
+    const after = await openStore(context, "read").then((handle) => {
+      try {
+        assertStillCombined(handle, storeDbPath(context));
+        return { meta: readMetaRow(handle.db), schemaVersion: handle.schemaVersion };
+      } finally {
+        handle.close();
+      }
+    });
+    if (
+      before.meta.storeId !== after.meta.storeId ||
+      before.meta.epoch !== after.meta.epoch ||
+      before.meta.revision !== after.meta.revision ||
+      before.meta.catalogRevision !== after.meta.catalogRevision ||
+      before.schemaVersion !== after.schemaVersion
+    ) {
+      throw incompletePair(
+        `The execution authority advanced while the pre-cutover image was copied (schema ${before.schemaVersion} -> ` +
+          `${after.schemaVersion}, revision ${before.meta.revision} -> ${after.meta.revision}); this point was NOT published. ` +
+          `Stop the writers and retry.`,
+      );
+    }
+    assertNoPreparedCompositeOnImage(privateImage, { ledgerRequired: before.schemaVersion >= COMPOSITE_LEDGER_SCHEMA });
+    try {
+      linkSync(privateImage, executionImagePath);
+    } catch (error) {
+      if (error !== null && typeof error === "object" && "code" in error && error.code === "EEXIST") {
+        throw incompletePair(
+          `The image name ${executionImagePath} is already taken, so this attempt published no image there and left that ` +
+            `file exactly as it found it. An image without a manifest is an interrupted attempt, never a backup. Pass ` +
+            `--out <path> naming a new destination.`,
+        );
+      }
+      throw incompletePair(
+        `The verified pre-cutover image could not be published at ${executionImagePath} (${messageOf(error)}); this attempt ` +
+          `published neither name, so nothing here is a recovery point. Choose a destination on a filesystem that supports ` +
+          `hard links.`,
+      );
+    }
+  } catch (error) {
+    throw error instanceof StoreError
+      ? new StoreError(
+          "collaboration.backup-incomplete",
+          messageOf(error).replace(/^\[[^\]]+\]\s*/, ""),
+          error.details,
+        )
+      : incompletePair(`The pre-cutover image could not be published (${messageOf(error)}).`);
+  } finally {
+    discardPrivate();
+  }
+  if (cleanupFailure !== undefined) {
+    throw new StoreError(
+      "collaboration.backup-incomplete",
+      `The verified pre-cutover image exists at ${executionImagePath}, but this attempt's private copy could not be removed ` +
+        `(${messageOf(cleanupFailure)}) and NO manifest was published. An image without a manifest is an interrupted attempt ` +
+        `and never a recovery point; nothing at a public path was removed. Pass --out <path> naming a new destination.`,
+    );
+  }
+
+  const receipt: PreCutoverBackupReceipt = {
+    version: 1,
+    kind: "pre-cutover",
+    manifestPath,
+    execution: { ...execution, backupPath: basename(executionImagePath) },
+  };
+  const outcome = publishPreCutoverManifest(manifestPath, `${JSON.stringify(receipt, null, 2)}\n`);
+  if (outcome.state === "linked" && outcome.syncFailure !== undefined) {
+    throw new StoreError(
+      "collaboration.backup-incomplete",
+      `The pre-cutover point was published at ${manifestPath} but its directory entry could not be synchronized ` +
+        `(${messageOf(outcome.syncFailure)}); the manifest and its image are RETAINED with UNCERTAIN durability. Verify ` +
+        `them from a second process before relying on this point for recovery.`,
+    );
+  }
+  if (outcome.state === "linked") return receipt;
+  if (outcome.state === "occupied") {
+    throw new StoreError(
+      "collaboration.backup-incomplete",
+      `A manifest already exists at ${manifestPath} and this attempt did not write it, so this pre-cutover point was not ` +
+        `published there and that manifest is left exactly as it was found. This attempt's own verified image remains at ` +
+        `${executionImagePath} and NO manifest was published beside it, so the destination is an interrupted attempt and ` +
+        `never a recovery point. Pass --out <path> naming a new destination.`,
+    );
+  }
+  throw new StoreError(
+    "collaboration.backup-incomplete",
+    `The pre-cutover manifest could not be published at ${manifestPath} (${messageOf(outcome.cause)}). This attempt's ` +
+      `verified image exists at ${executionImagePath} and NO manifest was published, so the destination is an interrupted ` +
+      `attempt and never a recovery point; nothing at a public path was removed. Pass --out <path> naming a new destination.`,
+  );
+}
+
+
 async function resumeInterruptedPair(
   context: StoreContext,
   location: CollaborationLocation,
@@ -1539,7 +1766,7 @@ async function resumeInterruptedPair(
   });
   const collaborationInspection = await inspectCollaborationImage(paths.collaborationImagePath, location);
   assertLaneQuiescent(collaborationInspection.operations, `at ${paths.collaborationImagePath}`);
-  assertNoPreparedCompositeOnImage(paths.executionImagePath);
+  assertNoPreparedCompositeOnImage(paths.executionImagePath, { ledgerRequired: true });
   assertCausalBoundary(
     {
       version: 1,
@@ -1775,6 +2002,45 @@ async function writeCollaborationImage(dbPath: string, out: string): Promise<voi
   }
 }
 
+
+type PublishOutcome =
+  | Readonly<{ state: "occupied" }>
+  | Readonly<{ state: "unpublished"; cause: unknown }>
+  | Readonly<{ state: "linked"; syncFailure: unknown }>;
+
+function publishPreCutoverManifest(path: string, text: string): PublishOutcome {
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+  } catch (error) {
+    return { state: "unpublished", cause: error };
+  }
+  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.${Date.now()}.tmp`);
+  try {
+    writeFileSync(tmp, text, "utf8");
+    const fd = openSync(tmp, "r+");
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    linkSync(tmp, path);
+  } catch (error) {
+    const taken = error !== null && typeof error === "object" && "code" in error && error.code === "EEXIST";
+    return taken ? { state: "occupied" } : { state: "unpublished", cause: error };
+  } finally {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+    }
+  }
+  try {
+    syncDirectoryEntry(dirname(path));
+    return { state: "linked", syncFailure: undefined };
+  } catch (error) {
+    return { state: "linked", syncFailure: error };
+  }
+}
+
 function publishTextCreateOnly(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
@@ -1809,6 +2075,14 @@ export async function restoreCollaborationBackup(
   receipt: RepositoryBackupReceipt,
   options: { operator: string; attestation: ActivationAttestation; manifestPath?: string },
 ): Promise<CollaborationAuthority> {
+  if (receipt !== null && typeof receipt === "object" && (receipt as Record<string, unknown>).kind === "pre-cutover") {
+    throw incompletePair(
+      `The manifest at ${String((receipt as Record<string, unknown>).manifestPath)} is a PRE-CUTOVER single image of a single ` +
+        `store, not a verified pair; it holds no collaboration image, so there is nothing for this restore to rebuild and ` +
+        `nothing was written. Recover that image as the operator's own store copy, or take a verified pair after the cutover ` +
+        `with \`mstar store backup --out <abs-manifest>\`.`,
+    );
+  }
   const location = resolveCollaborationLocation(context);
   if (location.mode === "remote") {
     throw new StoreError(
@@ -1876,7 +2150,7 @@ export async function restoreCollaborationBackup(
       `The collaboration image at ${collaborationImagePath} does not describe the generation the manifest records.`,
     );
   }
-  assertNoPreparedCompositeOnImage(executionImagePath);
+  assertNoPreparedCompositeOnImage(executionImagePath, { ledgerRequired: true });
   assertCausalBoundary(supplied, collaborationInspection, executionCopy);
 
   const attestation = validateActivationAttestation(options?.attestation);

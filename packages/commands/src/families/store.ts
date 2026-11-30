@@ -12,6 +12,7 @@ import {
   appliedReceiptFor,
   applyCollaborationCutover,
   applyStoreMigration,
+  backupPreCutoverStore,
   backupRepositoryStores,
   ensureCollaborationAuthority,
   initializeStore,
@@ -69,6 +70,7 @@ const inputSchema = z.object({
   manifest: z.string().optional(),
   attestation: z.string().optional(),
   out: z.string().optional(),
+  preCutover: z.boolean().optional(),
   backup: z.string().optional(),
   expectStore: z.string().optional(),
   operator: z.string().optional(),
@@ -88,6 +90,7 @@ const remoteVerbs = ["status", "bind", "observe", "adopt-issue"] as const;
 
 const optionFlags: Record<keyof StoreInput, string> = {
   harness: "--harness <path>", apply: "--apply", manifest: "--manifest <path>", attestation: "--attestation <absolute-json>", out: "--out <path>",
+  preCutover: "--pre-cutover",
   backup: "--backup <path>",
   expectStore: "--expect-store <store-id>",
   operator: "--operator <name>",
@@ -141,7 +144,7 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
               : code === "collaboration.cutover-unconfirmed"
                 ? "Do not retry blindly and do not treat the source as unchanged: inspect the persisted fence record, the retained pre-fence image and the source's schema and tables, then recover from that verified evidence."
                 : code === "collaboration.backup-incomplete"
-                  ? "Take a new verified pair with mstar store backup --out <abs-manifest>; settle any pending composite operation with its own verb first, because one surviving image is not a repository backup."
+                  ? "Take a new recovery point: for a combined store (no collaboration authority yet) use mstar store backup --pre-cutover --out <abs-manifest>, and for a store whose collaboration authority is ACTIVE take the verified pair with mstar store backup --out <abs-manifest>. Settle any pending composite operation with its own verb first, because one surviving image is not a repository backup."
                   : code === "collaboration.not-active"
                     ? "The collaboration authority is staged, not published: run mstar store collaboration activate --harness <abs> --manifest <abs> --operator <name> --attestation <abs-json> for its reviewed activation."
                     : code === "collaboration.not-initialized"
@@ -369,7 +372,9 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
       }
       case "store.backup": {
         const out = outputPath(input.out, invocation.cwd) ?? defaultBackupManifestPath(context.harnessDir);
-        const receipt: RepositoryBackupReceipt = await backupRepositoryStores(context, { out: absoluteFile(out, "--out") });
+        const manifest = absoluteFile(out, "--out");
+        if (input.preCutover === true) return ok(id, await backupPreCutoverStore(context, { out: manifest }));
+        const receipt: RepositoryBackupReceipt = await backupRepositoryStores(context, { out: manifest });
         return ok(id, receipt);
       }
       case "store.migrate": {
@@ -642,7 +647,7 @@ function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
   const optionsByVerb: Record<(typeof verbs)[number], (keyof StoreInput)[]> = {
     init: ["harness"],
     upgrade: ["harness", "operator", "operation", "attestation", "ackSkipDsh", "ackSkipWorkflow", "ackSkipCompass", "delivery"],
-    backup: ["harness", "out"],
+    backup: ["harness", "out", "preCutover"],
     migrate: ["harness", "apply", "manifest", "out"],
     activate: ["harness", "manifest", "operator", "attestation", "out"],
     retire: ["harness", "manifest", "out"],
@@ -651,6 +656,12 @@ function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
   const attestationHelp = activationAttestationDocumentConstraints.map(({ path, rule }) => `${path}: ${rule}`).join(" ");
   const optionHelp: Partial<Record<keyof StoreInput, string>> = {
     harness: "project harness directory, including the canonical control root; defaults to discovery from the working directory",
+    preCutover:
+      "take the pre-cutover recovery point of a COMBINED store: one verified image of its own store.db, published beside --out as " +
+      "<manifest>.execution.db under a manifest whose kind is `pre-cutover`. It refuses when a collaboration authority is ACTIVE, " +
+      "because that store's recovery point is the verified pair (`store backup --out <abs-manifest>` without this flag), and it " +
+      "refuses a destination that already holds a manifest or an image. No store collaboration restore accepts this manifest: it " +
+      "is the operator's own copy of the combined store.",
     operator: "the invoking operator, recorded on the generated attestation document (required for store activate; also the upgrade path's recorded operator)",
     operation: "caller-owned operation id for this upgrade. The id is the idempotency key of the EXACT request: reissue a failed upgrade with the SAME value only when every option that shapes the request identity is unchanged. That identity is the operator, the source bytes and the declarations this run consumes \u2014 --ack-skip-workflow, --ack-skip-compass and --delivery \u2014 so adding or changing one of those is a different request and refuses execution.operation-conflict under the old id; omit this option (or pass a new id) for such a retry. --ack-skip-dsh alone is NOT part of that identity: a retry that adds only it under the same id replays the already-committed execution import instead of conflicting. Note that the store.upgrade-dsh-source-refused recovery also names the ids this run committed under --ack-skip-workflow, and THAT is request identity \u2014 so the full advertised retry omits this option. Either way the earlier receipt and its committed rows stay native facts.",
     attestation: verb === "upgrade"
