@@ -94,7 +94,7 @@ Before switching from Plan to Agent for implementation (or declaring Plan phase 
 
 - [ ] `{PLAN_DIR}/<plan-id>-<name>.md` exists on disk
 - [ ] `mstar status validate` / `mstar plan show` confirms the registered workflow/plan row with matching `id` and authored plan `file`; no ACTIVE file sync
-- [ ] Bootstrap todos `harness-init`, `spec-register`, `mirror-plan` are **done**
+- [ ] Bootstrap todos `harness-init`, `mirror-plan`, `spec-register` are **done**
 - [ ] CreatePlan implement todos reference **task ids** traceable to SSOT plan checkboxes
 - [ ] If staged/partial/temporary, CreatePlan and SSOT plan both contain `Roadmap / deferred scope`
 - [ ] **`plan_path`** for any Assignment uses the SSOT path, not the Cursor plan URI
