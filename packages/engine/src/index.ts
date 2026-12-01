@@ -4,8 +4,8 @@
  * Engine = importable library for deterministic harness checks; the CLI and
  * OpenCode plugin consume it in-process. `core` is the shared type/version
  * base, `path` implements harness path resolution + scaffold + gitignore
- * checks, `status` implements the status.json schema, residual lifecycle,
- * findings-cleanup gate and the tech-debt rollup port, `workflow` implements
+ * checks, `status` implements the status.json schema and residual lifecycle,
+ * `project` implements the findings-cleanup gate, `workflow` implements
  * the workflow snapshot schema and the integration merge mutex shape,
  * `dispatch` implements the Assignment field contract, default-branch
  * gate, QC seat mapping and tri-identity/anti-recursion prechecks, `lint`

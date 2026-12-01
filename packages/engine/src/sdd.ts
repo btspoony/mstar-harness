@@ -39,8 +39,8 @@ import { collectActiveLifecycleBranches } from "./lifecycle-branches.js";
  * recovery), non-active store → `execution.not-active`; a plan with no
  * registered running workflow row refuses `sdd.context.plan-not-registered`
  * and a plan claimed by several ACTIVE workflows refuses
- * `sdd.context.workflow-plan-ambiguous`. Branch/lease/path semantics
- * are reused from `worktree.ts` / `lease.ts` / `path.ts` — never duplicated.
+ * `sdd.context.workflow-plan-ambiguous`. Branch and path semantics
+ * are reused from `worktree.ts` and `path.ts` — never duplicated.
  * Checks are read-only: a refused action performs no write. Context-less
  * helper calls remain explicitly unbound — no protection claim. Remaining
  * blind spots are part of the contract (A3): a child can deliberately
