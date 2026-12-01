@@ -13,7 +13,7 @@ import {
   ADR_CLASSES,
   catalogRootDir,
   classifySkillLint,
-  loadMstarc,
+  trackedDirCandidates,
   resolveAdrDir,
   resolveKnowledgeDir,
   resolveSpecsDir,
@@ -290,9 +290,9 @@ function adrRootOf(file: string): string | null {
  * both read from the checkout root with `create: false`. See
  * `skills/mstar-conventions/SKILL.md` § {SPECS_DIR} 解析 / {ADR_DIR}. */
 const corpusDirs = {
-  adr: { key: "adrDir", mstarcKey: "adr_dir", resolve: resolveAdrDir, candidates: [[".agents", "adr"], ["docs", "adr"]] },
-  specs: { key: "specsDir", mstarcKey: "specs_dir", resolve: resolveSpecsDir, candidates: [[".agents", "specs"], ["docs", "specs"], ["specs"]] },
-  knowledge: { key: "knowledgeDir", mstarcKey: "knowledge_dir", resolve: resolveKnowledgeDir, candidates: [[".agents", "knowledge"]] },
+  adr: { key: "adrDir", mstarcKey: "adr_dir", resolve: resolveAdrDir },
+  specs: { key: "specsDir", mstarcKey: "specs_dir", resolve: resolveSpecsDir },
+  knowledge: { key: "knowledgeDir", mstarcKey: "knowledge_dir", resolve: resolveKnowledgeDir },
 } as const;
 type CorpusType = keyof typeof corpusDirs;
 
@@ -310,7 +310,7 @@ function resolveCorpusDir(context: InvocationContext, type: CorpusType): { ok: t
   const harnessDir = path.join(root, ".mstar");
   const entry = corpusDirs[type];
   const dir = entry.resolve(harnessDir, { create: false, repoRoot: root });
-  if (!existsSync(dir)) return absentCorpus(harnessDir, root, type, entry, dir);
+  if (!existsSync(dir)) return absentCorpus(harnessDir, type, entry, dir);
   // see packages/commands/src/families/validation.ts `resolveCorpusDir` — a
   // resolved corpus is the TREE it names: a `.mstarc` pointing the key at one
   // file must refuse here, never quietly become the single-document check that
@@ -340,15 +340,14 @@ function resolveCorpusDir(context: InvocationContext, type: CorpusType): { ok: t
  * see skills/mstar-conventions/SKILL.md */
 function absentCorpus(
   harnessDir: string,
-  root: string,
   type: CorpusType,
   entry: (typeof corpusDirs)[CorpusType],
   dir: string,
 ): { ok: false; envelope: CommandEnvelope<never> } {
-  // see packages/engine/src/path.ts — a declared value skips the chain, so the
-  // absence reports it instead of candidates the resolver never tried.
-  const declared = loadMstarc(harnessDir, root)?.config[entry.key];
-  const candidates = declared ? [dir] : entry.candidates.map((segments) => path.join(root, ...segments));
+  // see packages/engine/src/path.ts trackedDirCandidates — the refusal names the
+  // list the resolver itself tests, so a candidate that exists as a FILE (or a
+  // non-empty directory elsewhere in the chain) is not hidden behind one path.
+  const { declared, candidates } = trackedDirCandidates(harnessDir, entry.key);
   // see scripts/lint-refusal-quality.ts — the prover reads literals only.
   const recovery = type === "adr"
     ? "declare adr_dir in .mstarc, create the directory, or pass it as the target"
@@ -1270,17 +1269,22 @@ async function changedLineRanges(context: InvocationContext, ref: string): Promi
   // and decoding the quoted form keeps the map key the caller's own repo
   // path; otherwise the lookup misses, defaults to an empty range list, and a
   // changed unclassified comment passes the ratchet.
-  // see skills/mstar-coding-behavior/references/comments.md § Ratchet — `diff.autoRefreshIndex=false`
-  // keeps the ratchet read-only: a tracked file whose metadata moved (a stale
-  // stat, a fresh checkout, a touched mtime) would otherwise let `git diff`
-  // rewrite and lock `.git/index` as a side effect of a lint run.
-  // `--no-renames` makes a pure rename appear as delete + add, so a moved record
-  // carries a `+++ b/<new path>` header and its findings are not skipped as
-  // untouched; `+++ /dev/null` still seeds no key for the deleted side.
-  const diff = await awaitSpawn(context, ["git", "-c", "core.quotePath=false", "-c", "diff.autoRefreshIndex=false", "diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--unified=0", "--no-color", "--no-ext-diff", base.stdout, "--"]);
+  // see skills/mstar-coding-behavior/references/comments.md § Ratchet — a lint
+  // run is read-only, so the invocation disables both Git writes a diff can
+  // make: `diff.autoRefreshIndex=false` keeps a stale-stat tracked file from
+  // refreshing and locking `.git/index`, and `--no-textconv` keeps a
+  // `diff.<driver>.cachetextconv` attributes entry from writing
+  // `refs/notes/textconv/...` (`--no-ext-diff` covers external diff tools only).
+  const diff = await awaitSpawn(context, ["git", "-c", "core.quotePath=false", "-c", "diff.autoRefreshIndex=false", "diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--unified=0", "--no-color", "--no-ext-diff", base.stdout, "--"]);
   if (!diff.ok) throw new SddScriptError(`usage: lint <target> --diff-base <ref> - git diff ${base.stdout} failed: ${diff.stderr}`, 2);
   const ranges = new Map<string, [number, number][]>();
   let file: string | undefined;
+  // see packages/commands/src/families/validation.ts changedLineRanges — a pure
+  // rename carries NO `+++` header, so its destination is read from `rename to`
+  // and seeded with an empty list: the document ratchet sees a touched path,
+  // while the code ratchet adds no line (the pre-existing lines were not added).
+  // A rename that also modifies content emits `rename to` AND ordinary hunks,
+  // which append to that same key exactly as for any other file.
   // why: a hunk body line starts with `+`, `-`, ` ` or `\` and may itself
   // spell `+++ b/x`; reading that as a header would reassign the file, drop
   // every changed line of the real file after it, and pass the ratchet
@@ -1290,6 +1294,12 @@ async function changedLineRanges(context: InvocationContext, ref: string): Promi
     if (inHunk) {
       if (line !== "" && /^[+\- \\]/.test(line)) continue;
       inHunk = false;
+    }
+    if (line.startsWith("rename to ")) {
+      const renamed = diffHeaderPath(line.slice("rename to ".length));
+      if (!ranges.has(renamed)) ranges.set(renamed, []);
+      file = renamed;
+      continue;
     }
     if (line.startsWith("+++ ")) {
       const target = diffHeaderPath(line.slice(4));

@@ -244,6 +244,31 @@ export type ResolveSpecsDirOptions = {
 };
 
 /**
+ * The directories a corpus resolver tests, in order, WITHOUT touching the
+ * filesystem beyond the `.mstarc` read: the declared value when one is in
+ * scope (resolved against the config's own directory, and the only path tried),
+ * else the documented candidate chain. Read-only, so `create` never applies.
+ * Callers that must NAME what was tried (a refusal) and the resolvers that
+ * actually try it read this one list, so the two cannot drift.
+ */
+export function trackedDirCandidates(
+  harnessDir: string,
+  key: "specsDir" | "knowledgeDir" | "adrDir",
+): { declared: string | null; candidates: readonly string[] } {
+  const declared = mstarcDirOverride(harnessDir, key);
+  if (declared !== null) return { declared, candidates: [declared] };
+  const repoRoot = dirname(resolve(harnessDir));
+  const chain = key === "specsDir"
+    ? [[".agents", "specs"], ["docs", "specs"], ["specs"]]
+    : key === "adrDir"
+      ? [[".agents", "adr"], ["docs", "adr"]]
+      : [[".agents", "knowledge"]];
+  // see packages/engine/src/path.ts resolveTrackedDir — the list is deduped, so a
+  // `.agents` harness tests its own directory once.
+  return { declared: null, candidates: [...new Set(chain.map((segments) => join(repoRoot, ...segments)))] };
+}
+
+/**
  * Resolve `{SPECS_DIR}` per plan-conventions § {SPECS_DIR} 解析: a
  * `.mstarc` `[config] specs_dir` declaration is authoritative — returned
  * directly (resolved against the config file's directory; created when
@@ -275,12 +300,8 @@ export function resolveSpecsDir(harnessDir: string, opts: ResolveSpecsDirOptions
   }
   const harness = resolve(harnessDir);
   const repoRoot = opts.repoRoot === undefined ? dirname(harness) : resolve(opts.repoRoot);
-  const candidates = [
-    join(repoRoot, ".agents", "specs"),
-    join(repoRoot, "docs", "specs"),
-    join(repoRoot, "specs"),
-  ];
-  for (const candidate of new Set(candidates)) {
+  const { candidates } = trackedDirCandidates(harness, "specsDir");
+  for (const candidate of candidates) {
     if (isDirectory(candidate) && hasFiles(candidate)) return candidate;
   }
   const fallback = join(repoRoot, ".agents", "specs");
@@ -397,7 +418,7 @@ export type ResolveTrackedDirOptions = ResolveSpecsDirOptions;
  * source only: last in the chain, never created, never the fallback.
  */
 export function resolveKnowledgeDir(harnessDir: string, opts: ResolveTrackedDirOptions = {}): string {
-  return resolveTrackedDir(harnessDir, opts, "knowledgeDir", "knowledge", [".agents", "knowledge"]);
+  return resolveTrackedDir(harnessDir, opts, "knowledgeDir", "knowledge");
 }
 
 /**
@@ -410,7 +431,7 @@ export function resolveKnowledgeDir(harnessDir: string, opts: ResolveTrackedDirO
  * last in the chain, never created, never the fallback.
  */
 export function resolveAdrDir(harnessDir: string, opts: ResolveTrackedDirOptions = {}): string {
-  return resolveTrackedDir(harnessDir, opts, "adrDir", "adr", [".agents", "adr"], ["docs", "adr"]);
+  return resolveTrackedDir(harnessDir, opts, "adrDir", "adr");
 }
 
 /**
@@ -459,32 +480,22 @@ export function resolveTrackedResultDir(
   return gitIgnored(callerCheckoutRoot, join(candidate, ".tracked-result-probe")) === false ? candidate : mainTarget;
 }
 
-/**
- * Shared body of the tracked-result resolvers: `.mstarc` override, then the
- * non-empty candidate chain (`<repoRoot>/.agents/<name>` followed by the given
- * repo-root-relative segments), then the legacy read-only
- * `{HARNESS_DIR}/<name>` tail, then the created
- * `<repoRoot>/.agents/<name>` fallback. The legacy rung is read, never
- * created and never the fallback. Candidates are deduped so a `.agents`
- * harness does not test its own directory twice.
- */
+/** see packages/engine/src/path.ts trackedDirCandidates — `.mstarc` override,
+ * then the first non-empty candidate, then the created
+ * `<repoRoot>/.agents/<name>` fallback. */
 function resolveTrackedDir(
   harnessDir: string,
   opts: ResolveTrackedDirOptions,
   key: MstarcStringKey,
   name: string,
-  ...extra: readonly (readonly string[])[]
 ): string {
   const declared = mstarcDirOverride(harnessDir, key);
   if (declared !== null) return declared;
   const harness = resolve(harnessDir);
   const repoRoot = opts.repoRoot === undefined ? dirname(harness) : resolve(opts.repoRoot);
   const preferred = join(repoRoot, ".agents", name);
-  const candidates = [
-    preferred,
-    ...extra.map((segments) => join(repoRoot, ...segments)),
-  ];
-  for (const candidate of new Set(candidates)) {
+  const { candidates } = trackedDirCandidates(harness, key as "knowledgeDir" | "adrDir");
+  for (const candidate of candidates) {
     if (isDirectory(candidate) && hasFiles(candidate)) return candidate;
   }
   if (opts.create !== false) mkdirSync(preferred, { recursive: true });

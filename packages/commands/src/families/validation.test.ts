@@ -650,7 +650,10 @@ describe("lint --type adr|specs resolves its directory", () => {
       const result = await runLintInRepo(dir, { type: "adr" });
       if (result.status !== "refused") throw new Error(`expected a refusal envelope, got ${result.status}`);
       expect(result).toMatchObject({ code: "lint.corpus.absent", details: { resolved: join(dir, "docs", "adr") } });
-      expect(result.message).toContain(".mstarc [config] adr_dir = docs/adr");
+      // see packages/engine/src/path.ts trackedDirCandidates — the declaration is
+      // reported as the resolver resolved it, and it is the only path tried.
+      expect(result.message).toContain(`.mstarc [config] adr_dir = ${join(dir, "docs", "adr")}`);
+      expect(result.message).toContain(`candidates tried: ${join(dir, "docs", "adr")}`);
     });
   });
 
@@ -884,6 +887,75 @@ describe("lint keeps the unsupported-type refusal under --diff-base", () => {
       if (ratcheted.status !== "usage") throw new Error(`expected a usage envelope, got ${ratcheted.status}`);
       expect(ratcheted.exitCode).toBe(2);
       expect(ratcheted.message).toContain("unsupported file type");
+    });
+  });
+});
+
+describe("lint --diff-base reads a rename without inventing lines", () => {
+  test("a pure rename of a code file does not report its existing comments", async () => {
+    // see packages/commands/src/families/validation.ts changedLineRanges — a
+    // rename seeds the destination with an EMPTY list, so the code arm has no
+    // line to report. `--no-renames` would turn every pre-existing line into an
+    // addition and fail this pre-existing comment.
+    await withRepo({ "pkg/scan.ts": "const a = 1;\n// unexplained existing comment\nconst b = 2;\n" }, async (dir) => {
+      mkdirSync(join(dir, "moved"), { recursive: true });
+      execFileSync("git", ["mv", "pkg/scan.ts", "moved/scan.ts"], { cwd: dir, stdio: "ignore" });
+      const result = await runLintInRepo(dir, { target: join(dir, "moved", "scan.ts"), type: "code", diffBase: "HEAD" });
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(result).toMatchObject({ data: { results: [{ file: join(dir, "moved", "scan.ts"), violations: [] }] } });
+    });
+  });
+
+  test("a rename that also modifies content still reports only the added line", async () => {
+    await withRepo({ "pkg/scan.ts": "const a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;\nconst e = 5;\n" }, async (dir) => {
+      mkdirSync(join(dir, "moved"), { recursive: true });
+      execFileSync("git", ["mv", "pkg/scan.ts", "moved/scan.ts"], { cwd: dir, stdio: "ignore" });
+      writeFileSync(join(dir, "moved/scan.ts"), "const a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;\nconst e = 5;\n// unexplained new comment\n");
+      const result = await runLintInRepo(dir, { target: join(dir, "moved", "scan.ts"), type: "code", diffBase: "HEAD" });
+      expect(result.status).toBe("refused");
+      const details = result.details as { results: { violations: { message: string }[] }[] };
+      expect(details.results[0]!.violations.map(({ message }) => message)).toEqual([expect.stringContaining("line 6")]);
+    });
+  });
+
+  test("a record renamed across buckets is judged at its new path", async () => {
+    await withRepo({ "docs/adr/implemented/architecture/2026-01-01-moved.md": ADR }, async (dir) => {
+      mkdirSync(join(dir, "docs/adr/archived/architecture"), { recursive: true });
+      execFileSync("git", ["mv", "docs/adr/implemented/architecture/2026-01-01-moved.md", "docs/adr/archived/architecture/2026-01-01-moved.md"], { cwd: dir, stdio: "ignore" });
+      const result = await runLintInRepo(dir, { target: join(dir, "docs/adr"), type: "adr", diffBase: "HEAD" });
+      expect(result.status).toBe("refused");
+      expect(JSON.stringify(result.details)).toContain("lint.adr.archive-line-missing");
+    });
+  });
+});
+
+describe("lint --diff-base writes no Git state", () => {
+  test("a caching textconv driver creates no notes ref", async () => {
+    // see packages/commands/src/families/validation.ts changedLineRanges —
+    // `--no-textconv` is the flag that stops `cachetextconv` from writing
+    // `refs/notes/textconv/<driver>`; `--no-ext-diff` does not cover it.
+    await withRepo({ "scan.ts": "const a = 1;\n", ".gitattributes": "*.ts diff=tsf\n" }, async (dir) => {
+      const git = (...args: string[]): string => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      git("config", "diff.tsf.textconv", "cat");
+      git("config", "diff.tsf.cachetextconv", "true");
+      writeFileSync(join(dir, "scan.ts"), "const a = 1;\n// unexplained\n");
+      expect(git("for-each-ref", "refs/notes").trim()).toBe("");
+      await runLintInRepo(dir, { target: join(dir, "scan.ts"), type: "code", diffBase: "HEAD" });
+      expect(git("for-each-ref", "refs/notes").trim()).toBe("");
+    });
+  });
+});
+
+describe("lint names every candidate path a corpus refusal tried", () => {
+  test("a candidate that exists as a file is named alongside the resolved path", async () => {
+    // see packages/engine/src/path.ts trackedDirCandidates — the chain is one
+    // list; the refusal must not collapse it to the single resolved path.
+    await withRepo({ "docs/specs": "not a directory\n" }, async (dir) => {
+      const result = await runLintInRepo(dir, { type: "specs" });
+      if (result.status !== "refused") throw new Error(`expected a refusal envelope, got ${result.status}`);
+      for (const candidate of [".agents/specs", "docs/specs", "specs"]) {
+        expect(result.message).toContain(join(dir, candidate));
+      }
     });
   });
 });
