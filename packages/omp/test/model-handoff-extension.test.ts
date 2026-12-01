@@ -1199,7 +1199,7 @@ describe("host session identity injection", () => {
     expect(refused).toMatchObject({ block: true, reason: expect.stringContaining(COORDINATOR_TOOL_NAME) });
 
     // `--help` writes nothing, so the informational form still receives the host
-    // identity prefix exactly once across re-fires.
+    // identity prefix exactly once across re-fires - see docs/knowledge/best-practices/host-tool-call-revision-idempotency.md
     const baseCommand = "mstar plan bind --workflow wf-a --help";
     let input: Record<string, unknown> = { command: baseCommand };
     for (let fire = 0; fire < 3; fire += 1) {

@@ -848,7 +848,6 @@ function isManagedCoordinatorBind(command: string): boolean {
     let program = 0;
     while (program < words.length && ENV_ASSIGNMENT_RE.test(words[program]!)) program += 1;
     if (CLI_PROGRAMS[words[program] ?? ""] !== true) continue;
-    // The subcommand pair, then whether the call only reads: usage or the resume.
     if (words[program + 1] !== "plan" || words[program + 2] !== "bind") continue;
     const rest = words.slice(program + 3);
     if (asksForUsage(rest)) continue;

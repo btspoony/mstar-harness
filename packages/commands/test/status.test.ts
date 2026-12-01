@@ -265,12 +265,14 @@ describe("status command family", () => {
 
       // A launcher-minted identity is the scope fact: its workflow wins over the
       // bound row, while `bound`/`holder` still follow the raw session comparison.
+      // see packages/commands/src/families/status.ts
       const scoped: ExecutionIdentity = { source: "local", sessionId: "caller-session", workflowId: "wf-other", role: "coordinator" };
       const scopedCaller = await callerOf({ ...context(dir), sessionId: "caller-session", executionIdentity: scoped });
       expect(scopedCaller.caller).toEqual({ sessionId: "caller-session", role: "coordinator", workflowId: "wf-other", bound: true, holder: "caller-session" });
 
       // An unbound session carrying a minted identity still publishes the
       // identity's declared workflow, not a binding that does not exist.
+      // see packages/commands/src/families/status.ts
       const minted: ExecutionIdentity = { source: "host", sessionId: "other-session", workflowId: "wf-other", role: "coordinator" };
       const mintedCaller = await callerOf({ ...context(dir), sessionId: "other-session", executionIdentity: minted });
       expect(mintedCaller.caller).toEqual({ sessionId: "other-session", role: "coordinator", workflowId: "wf-other", bound: false, holder: null });

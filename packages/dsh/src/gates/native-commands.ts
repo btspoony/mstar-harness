@@ -651,6 +651,7 @@ async function adoptNativeExecutionBinding(
   // echoes the caller's reference. The bind is identified by its own command
   // id, never by an input flag — `--execution` is an accepted no-op, so a
   // flag-keyed gate would skip the adoption of a short-form bind.
+  // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
   if (envelope.command !== NATIVE_COMMAND_ID) return envelope
   // `exec.agent.id` is guaranteed by `invocationContextOf` (it throws before
   // any admission without one); every refusal below names the holder it is

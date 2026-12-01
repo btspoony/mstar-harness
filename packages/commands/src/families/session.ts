@@ -485,7 +485,7 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
           });
         }
         // The retry a refusal emits must reach the authority this call resolved,
-        // so the root travels with the envelope.
+        // so the root travels with the envelope - see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
         let retryRoot: string | undefined;
         try {
           const { workflow, priorSessionId, reason, attestationPath, expect, operation, sessionId, harness } = resolved.inputs;

@@ -161,7 +161,7 @@ describe("session and workflow command families", () => {
     expect(recovery).toContain("never generates the stop proof");
     expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--attestation", "<absolute-attestation.json>"]));
     // The retry reaches the authority this call resolved, not whatever root the
-    // next process happens to sit in.
+    // next process happens to sit in - see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
     expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--harness", harness]));
   });
 
