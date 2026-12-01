@@ -145,6 +145,7 @@ Read **`mstar-host`** after this skill; it detects the active host and routes to
 - **No external-environment receipts for development acceptance.** During Prepare, replace AC/gate demands for live APIs/provider receipts, named/authenticated hosts/accounts, installed plugins/artifacts, real browser/device or deployed environments with isolated fixtures, relevant unit/component/integration checks or locally built CLI/MCP proof. QC/acceptance cannot reinstate these demands; disclose real-environment behavior as unverified. Explicit independent operational/`mstar-e2e` workflows remain authorized separately, with ops execution; their named scenarios are their own plan rows, never development gate duties.
 - **依赖允许即并行。** PM 对无依赖、写所有权及 worktree 隔离的 ready tasks 并行派发；共享写目标、同一 session/ledger、前置接口与 integration merge 才按具体约束串行。leaf 不因并行策略获得派发权限。
 - **恢复走原意图。** 当前引擎可推导的 root、binding、token 与前置 bookkeeping 不要求操作者先复制/修补；先用目标动作并读取 `applied` / `partial` / replay 收据。只有不可推导的身份、目标选择、授权或真实冲突才要求补充事实；partial 保留已提交部分，不能宣称整个动作 mutation-free。leaf 不接收凭据。
+- **摩擦预算。** 同一过程目标两次被拒后，读一次 `--help` 而不是继续猜测；第三次仍被拒即停止并报告实际状态：注册确实待办才保留 pending 并附一条具名 follow-up，某次编辑受该前置阻塞则如实报告为 blocked 而不继续；只继续不被待办前置阻塞的工作，不得绕过其门禁。
 - **完成即交付。** Assignment 给出任务、输入、所有权、允许检查与可观察结果；执行者只解答这些问题，不重复分析已解决内容、不顺手修复或增加“保险”检查。真实范围缺口返回 PM，已有证据充分即停止。
 
 ## 核心研发守则
