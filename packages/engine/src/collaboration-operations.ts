@@ -882,7 +882,10 @@ export type CollaborationCompositeEffects<T> = Readonly<{
   finalize(tx: ExecutionTransaction, receipt: CollaborationEffectReceipt): T;
   remote?(context: StoreContext, intent: CompositeIntent): Promise<RemoteIntent | readonly RemoteIntent[] | null>;
   remoteIds?(intent: CompositeIntent): readonly string[];
-  /** Verb-owned retry guidance for a fully abandoned remote effect; other verbs keep the generic copy. */
+  /**
+   * Verb-owned retry guidance for a fully abandoned remote effect; other verbs keep the generic copy.
+   * see skills/mstar-remote-collaboration/references/host-lane.md
+   */
   abandonedRetry?: string;
 }>;
 
