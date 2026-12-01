@@ -1251,6 +1251,26 @@ describe("lint --diff-base ratchets every type", () => {
     });
   });
 
+  test("a specs tree judges each document: an untouched bad spec reports nothing", async () => {
+    // see packages/commands/src/families/validation.ts `lintDocLayer` — the
+    // specs tree ratchet is per DOCUMENT, so touching one member never drags a
+    // sibling the diff did not touch into the report.
+    await withRepo({
+      "docs/specs/README.md": "# Specs\n\n| Page | Topic |\n|---|---|\n| [bad](architecture/bad.md) | bad |\n| [kept](architecture/kept.md) | kept |\n",
+      "docs/specs/architecture/bad.md": "# Bad\n",
+      "docs/specs/architecture/kept.md": SPEC,
+    }, async (dir) => {
+      writeFileSync(join(dir, "docs/specs/architecture/kept.md"), `${SPEC}\nA trailing prose line.\n`);
+      const result = await runLintInRepo(dir, { target: join(dir, "docs/specs"), type: "specs", diffBase: "HEAD" });
+      // see packages/commands/src/families/validation.ts `lintDocLayer` - the
+      // untouched bad spec carries section findings the ratchet must drop, so
+      // the increment is clean and no row names it.
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(lintFiles(result)).toEqual([join(dir, "docs", "specs")]);
+      expect(JSON.stringify(result.data)).not.toContain("bad.md");
+    });
+  });
+
   test("a specs tree runs whole once one of its files is touched", async () => {
     await withRepo({ "docs/specs/README.md": SPECS_README, "docs/specs/architecture/store.md": SPEC }, async (dir) => {
       expect(await runLintInRepo(dir, { target: join(dir, "docs/specs"), type: "specs", diffBase: "HEAD" })).toMatchObject({ status: "ok", exitCode: 0 });
@@ -1576,6 +1596,34 @@ describe("lint --annotations", () => {
       expect(spellings.some((file) => file.endsWith("/docs/alias.md"))).toBe(true);
       expect(spellings.some((file) => file.endsWith("/docs/real.md"))).toBe(true);
     });
+  });
+
+  test("a checkout reached through a symlink still annotates a root-relative `file=`", async () => {
+    // see packages/commands/src/families/validation.ts `annotate` — the rows are
+    // built from the LEXICAL cwd while the checkout root probes canonical, so a
+    // symlinked checkout leaves a spelling that climbs out; containment holds on
+    // the canonical pair, and the fallback emits that relative spelling instead
+    // of an absolute path.
+    const parent = realpathSync(mkdtempSync(join(tmpdir(), "lint-symroot-")));
+    try {
+      const real = join(parent, "checkout");
+      mkdirSync(join(real, PLAN_DIR), { recursive: true });
+      writeFileSync(join(real, PLAN_DIR, "20260201-bad.md"), PLAN_BAD);
+      const git = (...args: string[]): void => {
+        execFileSync("git", ["-c", "user.email=lint-test@example.com", "-c", "user.name=Lint Test", "-c", "commit.gpgsign=false", ...args], { cwd: real, stdio: "ignore" });
+      };
+      git("init", "-q", "-b", "main");
+      git("add", "-A");
+      git("commit", "-q", "-m", "base");
+      const alias = join(parent, "via-link");
+      symlinkSync(real, alias, "dir");
+      const { stderr } = await runLintCapture(alias, { target: PLAN_DIR, type: "plan", annotations: true });
+      const errors = stderr.filter((line) => line.startsWith("::error "));
+      expect(errors.length).toBeGreaterThan(0);
+      expect(errors.every((line) => line.includes(`file=${PLAN_DIR}/20260201-bad.md`))).toBe(true);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
   });
 
   test("a clean corpus tree emits no annotation at all", async () => {
