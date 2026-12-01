@@ -499,6 +499,97 @@ describe("plan command family", () => {
     const receipt = retried.data;
     expect(receipt !== null && typeof receipt === "object" && "replayed" in receipt ? receipt.replayed : undefined).toBe(true);
   });
+
+  test("plan.bind ok carries next, whose first entry is the row read", async () => {
+    const data = activeFixture();
+    const storeContext = { harnessDir: data.harness };
+    (await initializeStore(storeContext)).close();
+    const initialized = await readExecutionAuthority(storeContext);
+    const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
+    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+      entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
+      snapshot: {
+        schema_version: 1, id: data.workflow, type: "iteration", status: "running",
+        started_at: "2026-09-26T00:00:00Z", updated_at: "2026-09-26T00:00:00Z", branch: { base: "main" },
+        plans: [{ id: data.plan, plan_id: data.plan, title: "Plan A", file: `plans/${data.plan}.md`, status: "Todo", metadata: { project_id: "_default" } }],
+      } as never,
+      expected: initialized.token,
+      operationId: "create-bind-next",
+    });
+    const ctx = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
+    const argv = { execution: true, coordinator: true, workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: "bind-next" } as never;
+    const bound = await definition("plan.bind").execute(argv, ctx);
+    expect(bound.status).toBe("ok");
+    if (bound.status !== "ok") throw new Error(`bind failed: ${JSON.stringify(bound)}`);
+    expect(bound.next?.[0]?.slice(0, 5)).toEqual(["mstar", "plan", "show", "--workflow", data.workflow]);
+    expect(bound.next?.[0]).toContain("--plan");
+
+    const repeated = await definition("plan.bind").execute(argv, ctx);
+    expect(repeated.status).toBe("ok");
+    if (repeated.status !== "ok") throw new Error(`repeat bind failed: ${JSON.stringify(repeated)}`);
+    expect(repeated.next).toEqual(bound.next);
+  });
+
+  test("plan.bind's foreign-holder refusal carries next naming session recover", async () => {
+    const data = activeFixture();
+    const storeContext = { harnessDir: data.harness };
+    (await initializeStore(storeContext)).close();
+    const initialized = await readExecutionAuthority(storeContext);
+    const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
+    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+      entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
+      snapshot: {
+        schema_version: 1, id: data.workflow, type: "iteration", status: "running",
+        started_at: "2026-09-26T00:00:00Z", updated_at: "2026-09-26T00:00:00Z", branch: { base: "main" },
+        plans: [{ id: data.plan, plan_id: data.plan, title: "Plan A", file: `plans/${data.plan}.md`, status: "Todo", metadata: { project_id: "_default" } }],
+      } as never,
+      expected: initialized.token,
+      operationId: "create-foreign-next",
+    });
+    const token = workflowTokenOf(created);
+    const ctxA = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
+    expect((await definition("plan.bind").execute({ execution: true, coordinator: true, workflow: data.workflow, harness: data.harness, expect: token, operation: "bind-owner" } as never, ctxA)).status).toBe("ok");
+    const current = await readExecutionAuthority(storeContext, { workflowId: data.workflow });
+    const foreign = await definition("plan.bind").execute(
+      { execution: true, coordinator: true, workflow: data.workflow, harness: data.harness, expect: current.token, operation: "bind-foreign-next" } as never,
+      { ...context(data.root, "coordinator-b"), controlRoot: data.harness },
+    );
+    expect(foreign).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { holder: "coordinator-a" } });
+    expect(foreign.next?.[0]?.slice(0, 3)).toEqual(["mstar", "session", "recover"]);
+    expect(foreign.next?.[0]).toContain("coordinator-a");
+    expect(foreign.message).toContain("\nRecovery: ");
+    expect(foreign.message.trimEnd().split("\n").at(-1)).toContain("mstar session recover");
+  });
+
+  test("plan.show ok carries the row's lawful next verbs", async () => {
+    const data = activeFixture();
+    const storeContext = { harnessDir: data.harness };
+    (await initializeStore(storeContext)).close();
+    const initialized = await readExecutionAuthority(storeContext);
+    const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
+    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+      entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
+      snapshot: {
+        schema_version: 1, id: data.workflow, type: "iteration", status: "running",
+        started_at: "2026-09-26T00:00:00Z", updated_at: "2026-09-26T00:00:00Z", branch: { base: "main" },
+        plans: [{ id: data.plan, plan_id: data.plan, title: "Plan A", file: `plans/${data.plan}.md`, status: "Todo", metadata: { project_id: "_default" } }],
+      } as never,
+      expected: initialized.token,
+      operationId: "create-show-next",
+    });
+    const ctx = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
+    expect((await definition("plan.bind").execute({ execution: true, coordinator: true, workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: "bind-show-next" } as never, ctx)).status).toBe("ok");
+    const shown = await definition("plan.show").execute({ workflow: data.workflow, plan: data.plan } as never, ctx);
+    expect(shown.status).toBe("ok");
+    if (shown.status !== "ok") throw new Error(`show failed: ${JSON.stringify(shown)}`);
+    expect(shown.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "progress"]);
+    expect(shown.next?.[0]).toEqual(expect.arrayContaining(["--workflow", data.workflow, "--plan", data.plan]));
+
+    const again = await definition("plan.show").execute({ workflow: data.workflow, plan: data.plan } as never, ctx);
+    expect(again.status).toBe("ok");
+    if (again.status !== "ok") throw new Error(`second show failed: ${JSON.stringify(again)}`);
+    expect(again.next).toEqual(shown.next);
+  });
 });
 
 function recoveryOf(envelope: { details?: unknown }): string {

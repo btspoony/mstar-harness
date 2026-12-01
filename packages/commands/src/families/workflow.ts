@@ -23,7 +23,31 @@ const transitions = [
   { name: "phase", effect: "write" as const }, { name: "lifecycle", effect: "write" as const },
   { name: "execution-policy", effect: "write" as const }, { name: "integration-worktree", effect: "write" as const },
 ];
-function ok<T>(id: string, data: T): CommandEnvelope<T> { return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data }; }
+// A workflow write is followed by the step its resulting lifecycle can reach.
+// see packages/engine/src/execution-workflow.ts
+function workflowNext(id: string, workflowId: unknown, status?: unknown): string[][] {
+  const workflow = typeof workflowId === "string" && workflowId !== "" ? workflowId : "<workflow-id>";
+  if (id === "workflow.register" || id === "workflow.reopen") {
+    return [["mstar", "plan", "bind", "--execution", "--coordinator", "--workflow", workflow]];
+  }
+  if (id === "workflow.adopt-terminal") {
+    return [["mstar", "status", "workflow-close", "--workflow", workflow, "--reason", "<text>"]];
+  }
+  if (status === "failed" || status === "stopped") {
+    return [["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]];
+  }
+  if (status === "completed") return [["mstar", "workflow", "register"]];
+  return [["mstar", "plan", "show", "--workflow", workflow, "--plan", "<plan-id>"]];
+}
+
+// see packages/engine/src/execution-workflow.ts (reopen guard codes)
+function workflowRefusedNext(code: string): string[][] {
+  return code === "workflow.reopen-completed" ? [["mstar", "workflow", "register"]] : [["mstar", "status", "validate"]];
+}
+
+function ok<T>(id: string, data: T, next?: string[][]): CommandEnvelope<T> {
+  return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data, ...(next === undefined ? {} : { next }) };
+}
 const IDENTITY_RECOVERY =
   "launch `mstar session run --workflow <id> --role coordinator -- <argv>` for a minted identity, or pass an explicit acquired `--session-id`; a launch does not bind, so first establish the binding with `mstar plan bind --execution --workflow <id> --coordinator`";
 const attestationRules = activationAttestationDocumentConstraints
@@ -111,6 +135,7 @@ function engineRefusal(id: string, error: unknown): CommandEnvelope<never> {
     message,
     details: refusalDetails ?? {},
     recovery: supportedRecovery,
+    next: workflowRefusedNext(code),
   });
 }
 function absolute(value: string | undefined, field: string): string {
@@ -522,7 +547,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
           },
         );
         const warnings = deliveryAnchorWarnings(input.deliveryKind!, input.branchBase, branchWork, input.branchTarget);
-        return ok("workflow.register", warnings.length === 0 ? result : { ...result, warnings });
+        return ok("workflow.register", warnings.length === 0 ? result : { ...result, warnings }, workflowNext("workflow.register", input.workflow));
       } catch (error) {
         return engineRefusal("workflow.register", error);
       }
@@ -559,7 +584,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
           ...(input.expect === undefined ? {} : { expected: input.expect as never }),
           operationId: input.operation ?? randomUUID(),
           operation: { kind: "delivery", delivery: evidence },
-        }));
+        }), workflowNext("workflow.evidence", input.workflow));
       } catch (error) { return engineRefusal("workflow.evidence", error); }
     }, [{ key: "sessionId", context: "sessionId" }], {
       expect: `Optional CAS expectation: ${TOKEN_SUPPLIES.workflow}`,
@@ -626,7 +651,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
         // header disagreeing with an already-recorded PR identity still
         // succeeds and says so here.
         const warnings = (applied.recovery?.warnings ?? []).map((warning) => warning.message);
-        return ok(id, warnings.length === 0 ? applied : { ...applied, warnings });
+        return ok(id, warnings.length === 0 ? applied : { ...applied, warnings }, workflowNext(id, input.workflow));
       } catch (error) { return engineRefusal(id, error); }
     }, [{ key: "sessionId", context: "sessionId" }], {
       branchWork: "The delivery branch to record, as branch.work: the branch the delivery PR comes from, normally the plan's own feature branch. Omit it to keep the registered branch.work.",
@@ -677,7 +702,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
             ...(input.expect === undefined ? {} : { expected: input.expect as never }),
             operationId: input.operation ?? randomUUID(),
             operation,
-          }));
+          }), workflowNext(id, input.workflow));
         } catch (error) { return engineRefusal(id, error); }
       },
       [{ key: "sessionId", context: "sessionId" }],
@@ -723,7 +748,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
             reason: input.reason,
             operationId: input.operation ?? randomUUID(),
             ...(attestation === undefined ? {} : { attestation }),
-          }));
+          }), workflowNext(id, workflowId));
         } catch (error) {
           return engineRefusal(id, error);
         }
@@ -774,7 +799,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
             ...(attestation === undefined ? {} : { attestation }),
             ...(input.expect === undefined ? {} : { expected: input.expect as ExecutionToken }),
             operationId: input.operation ?? randomUUID(),
-          }));
+          }), workflowNext(id, workflowId));
         } catch (error) {
           return engineRefusal(id, error);
         }
@@ -822,7 +847,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
           ...(input.expect === undefined ? {} : { expected: input.expect as never }),
           operationId: input.operation ?? randomUUID(),
           operation,
-        }));
+        }), workflowNext(id, workflowId, transition.name === "lifecycle" ? input.status : undefined));
       } catch (error) { return engineRefusal(id, error); }
     }, [{ key: "sessionId", context: "sessionId" }], {
       expect: `CAS expectation: ${TOKEN_SUPPLIES.workflow}`,

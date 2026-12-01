@@ -95,8 +95,83 @@ const optionKeys = Object.keys(inputSchema.shape);
 const bindOptionKeys = optionKeys.filter((key) => key !== "plan");
 class PlanInputError extends Error {}
 
-function ok<T>(id: string, data: T): CommandEnvelope<T> {
-  return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
+// The row statuses a plan admits are the engine's own progress set.
+// see packages/engine/src/coordination-write.ts
+function rowNext(workflowId: string, planId: string, status: unknown): string[][] {
+  const address = ["mstar", "plan"];
+  switch (status) {
+    case "InReview":
+      return [[...address, "complete", "--workflow", workflowId, "--plan", planId, "--file", "<absolute-evidence.json>"]];
+    case "Done":
+      return [["mstar", "status", "validate"]];
+    default:
+      return [[...address, "progress", "--workflow", workflowId, "--plan", planId, "--progress", "<json-progress-object>"]];
+  }
+}
+
+function showNext(workflowId: unknown): string[][] {
+  const workflow = typeof workflowId === "string" && workflowId !== "" ? workflowId : "<workflow-id>";
+  return [["mstar", "plan", "show", "--workflow", workflow, "--plan", "<plan-id>"]];
+}
+
+function planOkNext(id: string, data: unknown): string[][] | undefined {
+  const view = (data as { data?: { workflowId?: unknown; workflow?: { id?: unknown }; plan?: { id?: unknown; status?: unknown } } } | null)?.data;
+  if (view === undefined) return undefined;
+  if (id === "plan.bind") return showNext(view.workflowId);
+  const workflowId = typeof view.workflow?.id === "string" ? view.workflow.id : "<workflow-id>";
+  const planId = typeof view.plan?.id === "string" ? view.plan.id : "<plan-id>";
+  switch (id) {
+    case "plan.show":
+      return rowNext(workflowId, planId, view.plan?.status);
+    case "plan.issue-add":
+      return [["mstar", "plan", "issue-close", "--workflow", workflowId, "--plan", planId, "--issue", "<issue-id>", "--disposition", "<disposition>", "--expect-issue", "<issue-revision>", "--file", "<absolute-evidence.json>"]];
+    case "plan.complete":
+      return rowNext(workflowId, planId, view.plan?.status);
+    default:
+      return [["mstar", "plan", "progress", "--workflow", workflowId, "--plan", planId, "--progress", "<json-progress-object>"]];
+  }
+}
+
+// Every bind refusal shares one code and carries its cause as a detail.
+// see packages/engine/src/execution-store.ts
+function planRefusedNext(id: string, code: string, details: Record<string, unknown> | undefined): string[][] {
+  if (id !== "plan.bind") {
+    switch (id) {
+      case "plan.show":
+        return [["mstar", "plan", "show", "--workflow", "<workflow-id>", "--plan", "<plan-id>"]];
+      case "plan.prepare":
+        return [["mstar", "plan", "prepare", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--worktree-path", "<absolute-path>", "--working-branch", "<branch>"]];
+      case "plan.issue-add":
+        return [["mstar", "plan", "issue-add", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--entries", "<json-array>"]];
+      case "plan.issue-close":
+        return [["mstar", "plan", "issue-close", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--issue", "<issue-id>", "--disposition", "<disposition>", "--expect-issue", "<issue-revision>", "--file", "<absolute-evidence.json>"]];
+      case "plan.complete":
+        return [["mstar", "plan", "complete", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--file", "<absolute-evidence.json>"]];
+      default:
+        return [["mstar", "plan", "progress", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--progress", "<json-progress-object>"]];
+    }
+  }
+  // see packages/engine/src/execution-store.ts (the four bind refusals share one code)
+  if (code === "execution.session-unavailable") {
+    const prior = typeof details?.holder === "string" ? details.holder : "<this-session-id>";
+    return [["mstar", "session", "recover", "--workflow", "<workflow-id>", "--prior-session", prior, "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>"]];
+  }
+  if (code === "coordination.invalid-transition") {
+    return details?.status === "failed" || details?.status === "stopped"
+      ? [["mstar", "workflow", "reopen", "--workflow", "<workflow-id>", "--reason", "<text>"]]
+      : [["mstar", "workflow", "lifecycle", "--workflow", "<workflow-id>", "--status", "running", "--reason", "<text>"]];
+  }
+  if (code === "execution.stale-token") {
+    return [["mstar", "plan", "bind", "--execution", "--coordinator", "--workflow", "<workflow-id>", "--expect", "<current-token>"]];
+  }
+  if (code === "execution.operation-conflict") {
+    return [["mstar", "plan", "bind", "--execution", "--coordinator", "--workflow", "<workflow-id>", "--operation", "<new-operation-id>"]];
+  }
+  return [["mstar", "plan", "bind", "--execution", "--coordinator", "--workflow", "<workflow-id>"]];
+}
+
+function ok<T>(id: string, data: T, next?: string[][]): CommandEnvelope<T> {
+  return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data, ...(next === undefined ? {} : { next }) };
 }
 /**
  * Payload members whose value the engine resolves as an evidence PATH. A
@@ -132,6 +207,7 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
   return refusalEnvelope({
     command: id, status: "refused", code, exitCode: 1, message,
     ...(details === undefined ? {} : { details }),
+    next: planRefusedNext(id, code, details),
     // Rule #341 class 3 requires a statically provable recovery per refusal
     // branch, so this stays an inline chain of literal sentences rather than a
     // helper call. `coordination.invalid-transition` covers several causes on
@@ -318,7 +394,7 @@ async function execute(id: string, input: PlanInput, context: InvocationContext)
           } satisfies ExecutionIdentity,
           context,
         );
-        return ok(id, await resumeExecutionSession(executionContextFor({ harnessDir: root }, identity), ref));
+        return ok(id, await resumeExecutionSession(executionContextFor({ harnessDir: root }, identity), ref), planOkNext(id, { data: { workflowId: ref.workflowId } }));
       }
       if (input.execution === true) {
         // The ACTIVE bind carries the workflow's coordinator seat only: every
@@ -354,7 +430,7 @@ async function execute(id: string, input: PlanInput, context: InvocationContext)
           ...(input.expect === undefined ? {} : { expected: input.expect as ExecutionToken }),
           operationId: input.operation ?? randomUUID(),
         });
-        return ok(id, receipt);
+        return ok(id, receipt, planOkNext(id, receipt));
       }
       return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "bind requires --execution or a --resume-ref of an active session", recovery: "A first bind is the execution route. Run mstar plan bind --execution --coordinator --workflow <workflow-id>; an already bound seat is resumed with mstar plan bind --resume-ref <session-ref>." });
     }
@@ -393,7 +469,7 @@ async function execute(id: string, input: PlanInput, context: InvocationContext)
       const result = ref === undefined
         ? await readExecutionPlan(contextForCaller, input.plan)
         : await readExecutionPlan(contextForCaller, ref, input.plan);
-      return ok(id, result);
+      return ok(id, result, planOkNext(id, result));
     }
     // A coordinator intent reaches the ACTIVE operation by ANY of the three
     // supported transports: an explicit `--workflow` (with `--plan`, the same
@@ -446,7 +522,7 @@ async function execute(id: string, input: PlanInput, context: InvocationContext)
       planId: input.plan,
       operation: operation as never,
     });
-    return ok(id, receipt);
+    return ok(id, receipt, planOkNext(id, receipt));
   } catch (error) {
     return failure(id, error);
   }
