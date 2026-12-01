@@ -45,12 +45,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { getCatalog, listCatalog, registerCatalogEntity, updateCatalogEntity, type CatalogLinkInput } from "./catalog.js";
-import { bindRemoteAuthority, ingestRemoteObservation } from "./collaboration-remote.js";
-import { initializeCollaborationStore, writeCollaborationBinding } from "./collaboration-store.js";
+import { bindRemoteAuthority, ingestRemoteObservation, prepareRemoteProjectWrite } from "./collaboration-remote.js";
+import { initializeCollaborationStore, readRemoteCacheAuthority, writeCollaborationBinding } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
+import { assertNoPendingCompositeForWorkflow, remoteCompositeOperationId, reserveCompositeIntent } from "./collaboration-operations.js";
 import {
   completeSnapshot,
-  conflictFrozenIntent,
   confirmFrozenIntent,
   createRemoteScope,
   positiveCheck,
@@ -58,7 +58,9 @@ import {
   submission,
 } from "./remote-scope.fixture.js";
 import {
+  canonicalRegistrationIdentity,
   listPendingCatalogRegistrations,
+  resolveCatalogExecutionPlan,
   type CatalogExecutionReceipt,
   type CatalogExecutionRequest,
 } from "./catalog-registration.js";
@@ -66,7 +68,10 @@ import { readExecutionAuthority } from "./execution-read.js";
 import { commitExecutionRegistration, registerShippedCatalogExecution, setRegistrationJournalGapForTest } from "./execution-registration.js";
 import {
   bindExecutionSession,
+  executionRootTokenOf,
   readExecutionState,
+  semanticRequestHash,
+  withExecutionTransaction,
   type ExecutionCaller,
   type ExecutionContext,
   type ExecutionSessionRef,
@@ -74,8 +79,9 @@ import {
   type ExecutionToken,
 } from "./execution-store.js";
 import * as engineIndex from "./index.js";
+import { selectSemanticFields } from "./recovery-intent.js";
 import { initializeStore, openStore, tableNamesOn, type StoreContext } from "./store-db.js";
-import { derivePlanRegistration, PREPARE_PHASE, WORKFLOW_SNAPSHOT_FILE, type RegisterIterationWorkflowOptions, type RegisterPlanWorkflowOptions } from "./workflow.js";
+import { derivePlanRegistration, PREPARE_PHASE, WORKFLOW_SNAPSHOT_FILE, stableJson, type RegisterIterationWorkflowOptions, type RegisterPlanWorkflowOptions } from "./workflow.js";
 import { planFrontMatter } from "./plan-frontmatter.test-support.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-execution-registration-"));
@@ -428,13 +434,13 @@ async function plantPendingLegacyOperation(context: StoreContext, operationId: s
   );
 }
 
-async function refusalOf(run: () => Promise<unknown>): Promise<{ code: string; message: string }> {
+async function refusalOf(run: () => Promise<unknown>): Promise<{ code: string; message: string; details?: unknown }> {
   try {
     await run();
   } catch (error) {
-    const candidate = error as { code?: unknown; message?: unknown };
+    const candidate = error as { code?: unknown; message?: unknown; details?: unknown };
     if (typeof candidate?.code === "string" && typeof candidate.message === "string") {
-      return { code: candidate.code, message: candidate.message };
+      return { code: candidate.code, message: candidate.message, details: candidate.details };
     }
     throw error;
   }
@@ -2062,6 +2068,219 @@ function outboxRows(context: StoreContext): Array<Record<string, unknown>> {
 function registrationContext(fixture: RemoteFixture, workflowId: string): ExecutionContext {
   return { ...fixture.context, caller: { ...fixture.caller, workflowId } };
 }
+
+function detailsOf(error: unknown): Record<string, unknown> {
+  if (error === null || typeof error !== "object" || !("details" in error)) return {};
+  const details = error.details;
+  return details !== null && typeof details === "object" ? (details as Record<string, unknown>) : {};
+}
+
+async function intentPhases(context: StoreContext, operationId: string): Promise<string[]> {
+  const handle = await openStore(context, "read");
+  try {
+    const rows = handle.db
+      .prepare("select phase from execution_collaboration_intents where operation_id = ? order by created_at")
+      .all(operationId) as Array<{ phase?: unknown }>;
+    return rows.map((row) => String(row.phase));
+  } finally {
+    handle.close();
+  }
+}
+
+function canonicalIntentForHash(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalIntentForHash);
+  if (value === null || typeof value !== "object") return value;
+  const envelope: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (entry !== undefined) envelope[key] = canonicalIntentForHash(entry);
+  }
+  return envelope;
+}
+
+/** The producer's request fingerprint, reproduced so a seeded legacy reservation carries the live hash. */
+function registrationHashForTest(caller: ExecutionCaller, request: CatalogExecutionRequest): string {
+  return semanticRequestHash({
+    operation: "commitExecutionRegistration",
+    address: { workflow_id: request.workflow.workflowId },
+    caller,
+    intent: selectSemanticFields(canonicalIntentForHash(request), ["actor", "workflow", "delta"]),
+  });
+}
+
+function legacyRemoteRequest(
+  fixture: RemoteFixture,
+  operationId: string,
+  planId: string,
+  title: string,
+): CatalogExecutionRequest & { expected: ExecutionToken } {
+  return {
+    operationId,
+    actor: "project-manager",
+    expectedCatalogRevision: 0,
+    workflow: {
+      kind: "plan",
+      workflowId: WORKFLOW_ID,
+      options: remotePlanWorkflow(fixture.context, { planId, title, workflowId: WORKFLOW_ID }),
+    },
+    delta: {
+      entities: [{ kind: "plan", id: planId, title, rootKind: "plans", relativePath: `${planId}.md` }],
+      binding: { catalogKind: "plan", catalogId: planId },
+    },
+    expected: fixture.token,
+  };
+}
+
+/**
+ * Seed the exact state a previous release left behind: one prepared
+ * `execution-register` reservation plus its frozen provider intent. Production
+ * primitives build both rows, so the seeded reservation is the real on-disk
+ * shape the resume path must settle.
+ */
+async function seedPreparedRemoteRegistration(
+  fixture: RemoteFixture,
+  request: CatalogExecutionRequest,
+): Promise<{ operationId: string; remoteOperationId: string }> {
+  const plan = resolveCatalogExecutionPlan(fixture.context, request);
+  const identity = canonicalRegistrationIdentity(request);
+  const requestHash = registrationHashForTest(fixture.caller, identity);
+  const authority = await readRemoteCacheAuthority(fixture.context);
+  const target = { repoKey: authority.repoKey, mode: "remote" as const, storeId: authority.storeId, epoch: authority.epoch };
+  const frozenPayload = stableJson({
+    operationId: plan.request.operationId,
+    actor: plan.request.actor,
+    workflow: plan.request.workflow,
+    delta: plan.request.delta,
+    expectedCatalogRevision: plan.request.expectedCatalogRevision,
+  });
+  const key = await withExecutionTransaction(fixture.context, (tx) => {
+    const executionKey = { executionStoreId: tx.storeId, executionEpoch: tx.epoch, operationId: plan.request.operationId };
+    reserveCompositeIntent(
+      tx,
+      {
+        key: executionKey,
+        kind: "execution-register",
+        requestHash,
+        target,
+        scope: { workflowId: plan.workflowId, planId: null },
+        actor: plan.request.actor,
+        expectedExecution: executionRootTokenOf(tx),
+        frozenPayload,
+      },
+      { revision: tx.execution.revision },
+    );
+    return executionKey;
+  });
+  const remoteOperationId = remoteCompositeOperationId(key);
+  await prepareRemoteProjectWrite(fixture.context, {
+    projectId: REMOTE_IDS.projectId,
+    operationId: remoteOperationId,
+    executionKey: { ...key, operationId: remoteOperationId },
+    reservation: key,
+    next: (current) => {
+      const entities = current.catalogEntities as Array<Record<string, unknown>>;
+      const nextEntities = [...entities];
+      for (const entity of plan.request.delta.entities) {
+        const existing = nextEntities.find((row) => row.kind === entity.kind && row.id === entity.id);
+        if (existing !== undefined) continue;
+        nextEntities.push({
+          kind: entity.kind,
+          id: entity.id,
+          title: entity.title,
+          description: entity.description ?? null,
+          documentKind: entity.documentKind ?? null,
+          lifecycle: entity.lifecycle ?? "active",
+          revision: 1,
+        });
+      }
+      const known = new Set(nextEntities.map((row) => `${String(row.kind)}:${String(row.id)}`));
+      let nextLinks = [...(current.catalogLinks as Array<Record<string, unknown>>)];
+      for (const link of plan.request.delta.links ?? []) {
+        for (const endpoint of [link.from, link.to]) {
+          if (!known.has(`${endpoint.kind}:${endpoint.id}`)) {
+            throw new Error(`fixture: ${endpoint.kind} ${endpoint.id} is not registered in the observed project`);
+          }
+        }
+        const desired = {
+          fromKind: link.from.kind,
+          fromId: link.from.id,
+          relation: link.relation,
+          toKind: link.to.kind,
+          toId: link.to.id,
+          ordinal: link.ordinal ?? 0,
+        };
+        nextLinks = [
+          ...nextLinks.filter(
+            (row) =>
+              !(
+                row.fromKind === desired.fromKind &&
+                row.fromId === desired.fromId &&
+                row.relation === desired.relation &&
+                row.toKind === desired.toKind &&
+                row.toId === desired.toId
+              ),
+          ),
+          desired,
+        ];
+      }
+      return { ...current, catalogEntities: nextEntities, catalogLinks: nextLinks };
+    },
+    origin: {
+      verb: "execution-register",
+      request: { projectId: REMOTE_IDS.projectId, delta: plan.request.delta },
+    },
+  });
+  return { operationId: plan.request.operationId, remoteOperationId };
+}
+
+describe("remotely bound registration with a prepared legacy reservation", () => {
+  test("a different operation id is refused before the local lifecycle exists", async () => {
+    const fixture = await remoteFixture("remote-legacy-different-id");
+    const request = legacyRemoteRequest(fixture, "op-legacy-different", "20260921-legacy-different", "Legacy different");
+    const seeded = await seedPreparedRemoteRegistration(fixture, request);
+    const context = registrationContext(fixture, WORKFLOW_ID);
+    const fresh = await readExecutionState(fixture.context);
+
+    const refusal = await refusalOf(() =>
+      commitExecutionRegistration(context, { ...request, operationId: "op-legacy-other", expected: fresh.token }),
+    );
+    expect(refusal.code).toBe("collaboration.operation-partial");
+    expect(refusal.message).toContain(seeded.operationId);
+    expect(detailsOf(refusal)).toMatchObject({
+      operation_id: seeded.operationId,
+      requested_operation_id: "op-legacy-other",
+    });
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+    expect(outboxRows(fixture.context)).toHaveLength(1);
+  });
+
+  test("the same operation id resumes the frozen provider intent and finalizes after confirmation", async () => {
+    const fixture = await remoteFixture("remote-legacy-same-id");
+    const request = legacyRemoteRequest(fixture, "op-legacy-resume", "20260921-legacy-resume", "Legacy resume");
+    const seeded = await seedPreparedRemoteRegistration(fixture, request);
+    const context = registrationContext(fixture, WORKFLOW_ID);
+
+    const pending = await refusalOf(() => commitExecutionRegistration(context, request));
+    expect(pending.code).toBe("collaboration.operation-partial");
+    expect(detailsOf(pending).frozen_components).toContain(seeded.remoteOperationId);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+
+    await confirmFrozenIntent(fixture.context, seeded.remoteOperationId);
+    const receipt = await commitExecutionRegistration(context, request);
+    expect(receipt).toMatchObject({
+      operationId: seeded.operationId,
+      workflowId: WORKFLOW_ID,
+      catalogRevision: 0,
+      recovered: false,
+    });
+    expect(await intentPhases(fixture.context, seeded.operationId)).toEqual(["confirmed"]);
+    await withExecutionTransaction(fixture.context, (tx) => assertNoPendingCompositeForWorkflow(tx, WORKFLOW_ID));
+    expect(await commitExecutionRegistration(context, request)).toEqual(receipt);
+    expect(await intentPhases(fixture.context, seeded.operationId)).toEqual(["confirmed"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 1 });
+    expect(await one(fixture.context, "select count(*) as n from execution_operations")).toEqual({ n: 1 });
+    expect(await one(fixture.context, "select count(*) as n from catalog_execution_bindings")).toEqual({ n: 1 });
+  });
+});
 
 describe("remotely bound shipped registration", () => {
   test("registers a plan execution locally with no provider intent, reservation or catalog binding", async () => {

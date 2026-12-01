@@ -3,7 +3,10 @@ import {
   linkCatalogEntitiesOn,
   readCatalogStoreVersionsOn,
   registerCatalogEntityOn,
+  type CatalogEntityInput,
   type CatalogKey,
+  type CatalogLinkInput,
+  type CatalogReceipt,
   type ComposedStoreRevision,
 } from "./catalog.js";
 import {
@@ -11,13 +14,15 @@ import {
   hasPreparedCompositeIntent,
   noteOutstandingAcknowledgement,
   repairCompositeAcknowledgement,
+  remoteCompositeOperationId,
   reserveCompositeIntent,
   runCollaborationComposite,
   type CompositeIntent,
   type CompositeKey,
 } from "./collaboration-operations.js";
-import { openCollaborationStore, readCollaborationAuthority, type CollaborationStamp } from "./collaboration-store.js";
+import { openCollaborationStore, readCollaborationAuthority, readRemoteCacheAuthority, type CollaborationStamp } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
+import { prepareRemoteProjectWrite } from "./collaboration-remote.js";
 import {
   assertRegisteredCompassDocument,
   assertRegisteredPlanDocuments,
@@ -59,7 +64,7 @@ import {
   type ExecutionToken,
   type ExecutionTransaction,
 } from "./execution-store.js";
-import { StoreError } from "./store-db.js";
+import { StoreError, openStore } from "./store-db.js";
 import { selectSemanticFields, type SemanticSelection } from "./recovery-intent.js";
 import { createHash } from "node:crypto";
 import { derivePlanRegistration, stableJson } from "./workflow.js";
@@ -304,13 +309,25 @@ export async function commitExecutionRegistration(
     );
   }
 
-  // Remote mode keeps its catalog on the provider: registration commits only
-  // the local execution lifecycle, so no collaboration composite, catalog
-  // binding or provider intent is prepared.
-  if (resolveCollaborationLocation(context).mode === "remote") {
-    return commitRemoteExecutionRegistration(context, request, identity, requestHash, legacyRequestHash);
+  const remote = resolveCollaborationLocation(context).mode === "remote";
+  if (remote) {
+    const pending = await pendingRegistrationReservation(context, identity.workflow.workflowId);
+    if (pending === null) {
+      return commitRemoteExecutionRegistration(context, request, identity, requestHash, legacyRequestHash);
+    }
+    if (pending.operationId !== identity.operationId) {
+      throw pendingRegistrationRefusal(identity.workflow.workflowId, pending.operationId, identity.operationId);
+    }
   }
-
+  const journalProject = remote ? remoteRegistrationProject(request.workflow) : null;
+  if (remote && journalProject === null) {
+    throw new CatalogError(
+      "catalog.invalid-entity",
+      "A remote registration publishes its catalog delta into one project journal, so the reviewed workflow must name " +
+        "exactly one project (a plan's `project`, or one iteration project). Split a multi-project iteration into one " +
+        "registration per project. Nothing was reserved.",
+    );
+  }
   const splitJournal = await openSplitJournal(context);
   const prepared = await withSplitJournal(splitJournal, async () => {
     const target = await collaborationStamp(context);
@@ -329,6 +346,17 @@ export async function commitExecutionRegistration(
       const plan = resolveCatalogExecutionPlan(context, request);
       const operationId = plan.request.operationId;
       const creation = resolveCreateWorkflow(context.caller, workflowEntryOf(plan, plan.snapshot), plan.snapshot, operationId);
+      if (remote) {
+        const pinned = creation.plans.filter((entry) => entry.pin !== null);
+        if (pinned.length > 0) {
+          throw new StoreError(
+            "collaboration.mode-unavailable",
+            `Plan ${pinned.map((entry) => entry.planId).join(", ")} carries a catalog pin from a local catalog store, which a ` +
+              `remote registration cannot satisfy. Re-register these plans against the provider project, or drop the pin. ` +
+              `Nothing was reserved.`,
+          );
+        }
+      }
       assertRegisteredCompassDocument(plan.request.workflow);
       assertRegisteredPlanDocuments(plan.request.workflow);
 
@@ -406,7 +434,7 @@ export async function commitExecutionRegistration(
 
   const { plan, creation, expectedCatalogRevision } = prepared;
   const pinnedPlanIds = [...new Set(creation.plans.filter((entry) => entry.pin !== null).map((entry) => entry.planId))];
-  const selection = await readCatalogPlanSelection(context.harnessDir, pinnedPlanIds);
+  const selection = remote ? { storeId: null, planIds: [] } : await readCatalogPlanSelection(context.harnessDir, pinnedPlanIds);
   const reviewedPlanIds = (plan.request.delta.entities ?? [])
     .filter((entity) => entity.kind === "plan")
     .map((entity) => entity.id);
@@ -450,8 +478,61 @@ export async function commitExecutionRegistration(
       }
       return stableJson({ catalogRevision: readCatalogStoreVersionsOn(handle.db).catalogRevision, entities });
     },
+    async remote(context) {
+      const operationId = remoteCompositeOperationId(prepared.intent.key);
+      return prepareRemoteProjectWrite(context, {
+        projectId: journalProject as string,
+        operationId,
+        executionKey: { ...prepared.intent.key, operationId },
+        reservation: prepared.intent.key,
+        next: (current) => {
+          const entities = current.catalogEntities as Array<Record<string, unknown>>;
+          const nextEntities = [...entities];
+          for (const entity of plan.request.delta.entities) {
+            const desired = portableCatalogRow(entity);
+            const existing = nextEntities.find((row) => row.kind === entity.kind && row.id === entity.id);
+            if (existing !== undefined) {
+              if (!samePortableCatalogRow(existing, desired)) {
+                throw new CatalogError(
+                  "catalog.duplicate",
+                  `${entity.kind} ${entity.id} is already registered in the observed project with different content; ` +
+                    `nothing was enqueued. Settle the reviewed field first with its own remote catalog write ` +
+                    `(\`mstar catalog update ${entity.kind} ${entity.id} --project ${journalProject as string} ` +
+                    `--expect <observed-revision> --operation-id <uuid> --actor <role>\`), dispatch and confirm that ` +
+                    `journal write, re-observe, then reissue this SAME registration: the settled row is adopted ` +
+                    `identically instead of rewritten.`,
+                );
+              }
+              continue;
+            }
+            nextEntities.push(desired);
+          }
+          const known = new Set(nextEntities.map((row) => `${String(row.kind)}:${String(row.id)}`));
+          let nextLinks = [...(current.catalogLinks as Array<Record<string, unknown>>)];
+          for (const link of plan.request.delta.links ?? []) {
+            for (const endpoint of [link.from, link.to]) {
+              if (!known.has(`${endpoint.kind}:${endpoint.id}`)) {
+                throw new CatalogError(
+                  "catalog.link-refused",
+                  `${endpoint.kind} ${endpoint.id} is not registered in the observed project; a dangling link is never published.`,
+                );
+              }
+            }
+            const desired = portableCatalogLink(link);
+            nextLinks = [...nextLinks.filter((row) => !samePortableLinkEndpoints(row, desired)), desired];
+          }
+          return { ...current, catalogEntities: nextEntities, catalogLinks: nextLinks };
+        },
+        origin: {
+          verb: "execution-register",
+          request: { projectId: journalProject, delta: plan.request.delta },
+        },
+      });
+    },
     finalize(tx, receipt) {
-      const facts = registrationEffectFacts(receipt.facts);
+      const facts = remote
+        ? remoteRegistrationFacts(receipt.facts, plan.request.delta, journalProject as string)
+        : registrationEffectFacts(receipt.facts);
       const binding = plan.request.delta.binding;
       const bound = facts.entities.find(
         (entity) => entity.reviewed.kind === binding.catalogKind && entity.reviewed.id === binding.catalogId,
@@ -490,6 +571,7 @@ export async function commitExecutionRegistration(
       });
       return result;
     },
+    remoteIds: () => [remoteCompositeOperationId(prepared.intent.key)],
   });
 }
 
@@ -499,11 +581,56 @@ type PublishedRegistrationEntity = Readonly<{
 }>;
 
 /**
+ * The one prepared registration reservation this workflow already holds, if
+ * any. A reservation left by a previous release still owns its provider intent:
+ * it is resumed under its own operation id, never replaced by a new local
+ * lifecycle.
+ */
+async function pendingRegistrationReservation(
+  context: ExecutionContext,
+  workflowId: string,
+): Promise<Readonly<{ operationId: string }> | null> {
+  const handle = await openStore(context, "read");
+  try {
+    const row = handle.db
+      .prepare(
+        "select operation_id from execution_collaboration_intents where execution_epoch = ? and phase = 'prepared' " +
+          "and kind = 'execution-register' and workflow_id = ? order by created_at limit 1",
+      )
+      .get(handle.epoch, workflowId) as { operation_id?: unknown } | undefined;
+    return typeof row?.operation_id === "string" ? { operationId: row.operation_id } : null;
+  } finally {
+    handle.close();
+  }
+}
+
+function pendingRegistrationRefusal(
+  workflowId: string,
+  pendingOperationId: string,
+  requestedOperationId: string,
+): StoreError {
+  return new StoreError(
+    "collaboration.operation-partial",
+    `workflow ${JSON.stringify(workflowId)} still has prepared registration operation ` +
+      `${JSON.stringify(pendingOperationId)}; a different operation id (${JSON.stringify(requestedOperationId)}) ` +
+      `cannot start another lifecycle for it. Reissue this same registration with --operation ` +
+      `${pendingOperationId}: that resumes the frozen provider intent until it is confirmed, and no second workflow ` +
+      `is created. Nothing was registered.`,
+    {
+      operation_id: pendingOperationId,
+      requested_operation_id: requestedOperationId,
+      recovery:
+        `Reissue the same registration with --operation ${pendingOperationId}, dispatch and confirm its frozen provider ` +
+        `intent, then reissue it again under that same operation id to finalize the local lifecycle.`,
+    },
+  );
+}
+
+/**
  * The execution-only remote registration: a remote checkout keeps its catalog
- * on the provider, so registration commits the local lifecycle and its receipt
- * without a catalog delta, a composite reservation, a catalog binding or a
- * provider intent. The one transaction keeps a refused write from leaving a
- * half-registered workflow.
+ * on the provider, so a registration with no prepared reservation commits the
+ * local lifecycle and its receipt without a catalog delta, a composite
+ * reservation, a catalog binding or a provider intent.
  */
 async function commitRemoteExecutionRegistration(
   context: ExecutionContext,
@@ -600,8 +727,215 @@ function registrationEffectFacts(facts: string): { catalogRevision: number; enti
   return parsed as unknown as { catalogRevision: number; entities: PublishedRegistrationEntity[] };
 }
 
+function remoteRegistrationProject(workflow: CatalogExecutionWorkflow): string | null {
+  if (workflow.kind === "plan") {
+    const project = workflow.options.project;
+    return typeof project === "string" && project.trim() !== "" ? project.trim() : null;
+  }
+  const declared = workflow.options.projects ?? (workflow.options.project === undefined ? [] : [workflow.options.project]);
+  const projects = [...new Set(declared.filter((entry) => typeof entry === "string" && entry.trim() !== ""))];
+  return projects.length === 1 ? projects[0]! : null;
+}
+
+function portableCatalogRow(entity: CatalogEntityInput): Record<string, unknown> {
+  return {
+    kind: entity.kind,
+    id: entity.id,
+    title: entity.title,
+    description: entity.description ?? null,
+    documentKind: entity.documentKind ?? null,
+    lifecycle: entity.lifecycle ?? "active",
+    revision: 1,
+  };
+}
+
+function portableCatalogLink(link: CatalogLinkInput): Record<string, unknown> {
+  return {
+    fromKind: link.from.kind,
+    fromId: link.from.id,
+    relation: link.relation,
+    toKind: link.to.kind,
+    toId: link.to.id,
+    ordinal: link.ordinal ?? 0,
+  };
+}
+
+function samePortableCatalogRow(row: Record<string, unknown>, desired: Record<string, unknown>): boolean {
+  const field = (value: unknown): unknown => value ?? null;
+  return (
+    row.kind === desired.kind &&
+    row.id === desired.id &&
+    row.title === desired.title &&
+    field(row.description) === desired.description &&
+    field(row.documentKind) === desired.documentKind &&
+    (row.lifecycle ?? "active") === desired.lifecycle
+  );
+}
+
+function samePortableLinkEndpoints(row: Record<string, unknown>, desired: Record<string, unknown>): boolean {
+  return (
+    row.fromKind === desired.fromKind &&
+    row.fromId === desired.fromId &&
+    row.relation === desired.relation &&
+    row.toKind === desired.toKind &&
+    row.toId === desired.toId
+  );
+}
+
+function remoteEffectMismatch(
+  settled: ReadonlyArray<{ operationId: string; recordId: string | null }>,
+  what: string,
+  details: Record<string, unknown>,
+  recovery?: string,
+): StoreError {
+  const operations = settled.map((entry) => entry.operationId).join(", ") || "(unrecorded)";
+  const records = settled.map((entry) => entry.recordId).filter((id): id is string => id !== null);
+  const route =
+    recovery ??
+    `Inspect the settled effect with \`mstar store collaboration remote outbox-show --harness <abs> --operation ` +
+      `${settled[0]?.operationId ?? "<uuid>"}\`, then re-observe the project with ` +
+      `\`mstar store collaboration remote observe --harness <abs> --input <file|->\` and reissue this SAME registration ` +
+      `for the SAME workflow under a NEW operation id: rows the settlement already carries identically are adopted, only ` +
+      `the missing work is published, and the settled effect is never re-sent.`;
+  return new StoreError(
+    "remote.effect-mismatch",
+    `the confirmed provider effect ${operations}${records.length === 0 ? "" : ` (record ${records.join(", ")})`} ${what}, ` +
+      `so the reviewed registration's business outcome never fully landed and the execution binding is not written from ` +
+      `a guessed identity. ${route}`,
+    {
+      settled_operations: settled.map((entry) => entry.operationId),
+      settled_records: records,
+      confirmed_components: settled.map((entry) => `provider:${entry.operationId}`),
+      recovery: route,
+      ...details,
+    },
+  );
+}
+
+function remoteRegistrationFacts(
+  facts: string,
+  delta: CatalogExecutionCatalogDelta,
+  projectId: string,
+): { catalogRevision: number; entities: PublishedRegistrationEntity[] } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(facts);
+  } catch {
+    parsed = null;
+  }
+  if (!isPlainObject(parsed) || !("remote" in parsed) || !Array.isArray(parsed.remote)) {
+    throw new StoreError(
+      "store.corrupt",
+      "the committed remote registration effect carries no readable remote facts",
+    );
+  }
+  const rows = new Map<string, Record<string, unknown>>();
+  const links: Array<Record<string, unknown>> = [];
+  const settled: Array<{ operationId: string; recordId: string | null }> = [];
+  for (const entry of parsed.remote) {
+    if (!isPlainObject(entry) || !isPlainObject(entry.event)) {
+      throw new StoreError(
+        "collaboration.unreadable",
+        "the confirmed remote registration effect carries no readable provider event, so it proves no published row",
+      );
+    }
+    const change = entry.event.change;
+    if (
+      !isPlainObject(change) ||
+      change.kind !== "project-replace" ||
+      !isPlainObject(change.project) ||
+      !Array.isArray(change.project.catalogEntities)
+    ) {
+      throw new StoreError(
+        "collaboration.unreadable",
+        "the confirmed remote registration effect is not a readable project journal with catalog rows",
+      );
+    }
+    settled.push({
+      operationId: typeof entry.operationId === "string" ? entry.operationId : "(unrecorded)",
+      recordId: typeof entry.recordId === "string" ? entry.recordId : null,
+    });
+    for (const row of change.project.catalogEntities) {
+      if (!isPlainObject(row) || typeof row.kind !== "string" || typeof row.id !== "string") continue;
+      rows.set(`${row.kind}:${row.id}`, row);
+    }
+    for (const link of Array.isArray(change.project.catalogLinks) ? change.project.catalogLinks : []) {
+      if (isPlainObject(link)) links.push(link);
+    }
+  }
+  for (const entity of delta.entities) {
+    const row = rows.get(`${entity.kind}:${entity.id}`);
+    if (row === undefined) {
+      throw remoteEffectMismatch(settled, `publishes no ${entity.kind} ${JSON.stringify(entity.id)} row`, {
+        missing_entity: { kind: entity.kind, id: entity.id },
+      });
+    }
+    if (!samePortableCatalogRow(row, portableCatalogRow(entity))) {
+      throw remoteEffectMismatch(
+        settled,
+        `publishes ${entity.kind} ${JSON.stringify(entity.id)} with different portable content than the reviewed delta`,
+        { mismatched_entity: { kind: entity.kind, id: entity.id } },
+        `Inspect the settled effect with \`mstar store collaboration remote outbox-show --harness <abs> --operation ` +
+          `${settled[0]?.operationId ?? "<uuid>"}\`; re-observe the settled project with ` +
+          `\`mstar store collaboration remote observe --harness <abs> --input <file|->\`; settle the reviewed field in ` +
+          `that journal with \`mstar catalog update ${entity.kind} ${entity.id} --project ${projectId} ` +
+          `--expect <observed-revision> --operation-id <uuid> --actor <role>\` plus the reviewed ` +
+          `--title/--description/--document-kind/--lifecycle; dispatch and confirm that write with ` +
+          `\`mstar store collaboration remote outbox-dispatch\` and \`outbox-receipt\`; re-observe the confirmed journal ` +
+          `again. That write leaves the provider on a new head, so this binding can no longer dispatch the ` +
+          `registration, and the supported order from here is: (1) an authorized lane owner publishes the reviewed ` +
+          `fenced successor for the selector - no lane verb performs that publication, so it happens outside this CLI; ` +
+          `(2) run \`mstar store collaboration remote bind --harness <abs> --input <file|->\` against that successor, ` +
+          `which is the only step that advances this checkout's lane: binding the selector this checkout already ` +
+          `records replays that binding and does not advance the generation; (3) record a complete observation of the ` +
+          `new generation with \`mstar store collaboration remote observe --harness <abs> --input <file|->\`; (4) prepare ` +
+          `this registration ONCE under a NEW operation id - reissue this SAME registration for the SAME workflow ` +
+          `under that new operation id, and the old operation id stays declined and is never reused; ` +
+          `(5) \`mstar store collaboration remote outbox-dispatch\` then \`outbox-receipt\` that registration under the ` +
+          `new generation; (6) replay the same verb with that SAME new operation id until it reports the terminal ` +
+          `outcome. A settled row is adopted as-is and is never rewritten.`,
+      );
+    }
+  }
+  for (const link of delta.links ?? []) {
+    const desired = portableCatalogLink(link);
+    const edges = links.filter((row) => samePortableLinkEndpoints(row, desired)).length;
+    if (edges !== 1) {
+      throw remoteEffectMismatch(
+        settled,
+        edges === 0
+          ? `publishes no ${link.from.kind} ${JSON.stringify(link.from.id)} ${link.relation} ${link.to.kind} ` +
+              `${JSON.stringify(link.to.id)} link`
+          : `publishes ${String(edges)} parallel ${link.from.kind} ${JSON.stringify(link.from.id)} ${link.relation} ` +
+              `${link.to.kind} ${JSON.stringify(link.to.id)} edges for one reviewed relation`,
+        {
+          ...(edges === 0 ? { missing_link: { from: { kind: link.from.kind, id: link.from.id }, relation: link.relation, to: { kind: link.to.kind, id: link.to.id } } } : {}),
+          link_edges: edges,
+        },
+      );
+    }
+  }
+  return {
+    catalogRevision: 0,
+    entities: delta.entities.map((entity) => {
+      const row = rows.get(`${entity.kind}:${entity.id}`) as Record<string, unknown>;
+      return {
+        reviewed: { kind: entity.kind, id: entity.id },
+        published: {
+          kind: entity.kind,
+          id: entity.id,
+          revision: typeof row.revision === "number" ? row.revision : 1,
+        },
+      };
+    }),
+  };
+}
 
 async function collaborationStamp(context: ExecutionContext): Promise<CollaborationStamp> {
+  if (resolveCollaborationLocation(context).mode === "remote") {
+    const authority = await readRemoteCacheAuthority(context);
+    return { repoKey: authority.repoKey, mode: "remote", storeId: authority.storeId, epoch: authority.epoch };
+  }
   const handle = await openCollaborationStore(context, "write");
   try {
     return {
@@ -811,7 +1145,8 @@ export async function registerShippedCatalogExecution(
   );
   if ("replayed" in replay) return replay.replayed;
   // Remote registration is execution-only: no local catalog is read, and the
-  // receipt records the absent catalog as revision 0.
+  // receipt records the absent catalog as revision 0. A prepared reservation
+  // still resumes through the composite path inside the producer.
   if (resolveCollaborationLocation(context).mode === "remote") {
     return commitExecutionRegistration(context, { ...request, expectedCatalogRevision: 0, expected: replay.expected });
   }
