@@ -123,6 +123,19 @@ function isLeaseConflict(error: unknown): boolean {
 }
 
 /**
+ * see scripts/release-major-tag.ts `performTagActions` — the one line a run
+ * prints. The pre-action plan says what the run WOULD do; once the actions ran
+ * the exact tag exists, so printing that plan calls a just-created tag absent.
+ * The exact half is therefore derived from the plan and the major half from the
+ * verdict the last decision reached.
+ */
+export function describeTagOutcome(version: string, plan: TagPlan, final: TagPlan): string {
+  const exact = plan.createExact ? `created v${version}` : `v${version} already present`;
+  const major = final.reason.split("; ").filter((part) => part !== "exact tag absent" && part !== "exact tag already on this commit").join("; ");
+  return `v${version}: ${exact}; ${major}`;
+}
+
+/**
  * see scripts/release-major-tag.test.ts — the exact tag is created first
  * (today's annotated form), then the lightweight major tag is pushed under a
  * lease on the OBSERVED remote tag OBJECT oid
@@ -212,14 +225,15 @@ if (import.meta.main) {
       majorVersion: versionAt(peeled(majorTag)),
     };
     const plan = planTagActions(version, facts);
-    console.log(`v${version}: ${plan.reason}`);
     const remoteMajor = (): MajorObservation => readRemoteMajor(majorTag, {
       fetch: (argv) => Bun.spawnSync(["git", ...argv], { stdout: "pipe", stderr: "pipe" }).exitCode === 0,
       revParseOid: refOid,
       readFile: showFile,
     });
     const final = performTagActions(version, facts, (argv) => void gitOrDie(argv), remoteMajor);
-    if (final.reason !== plan.reason) console.log(`v${version}: ${final.reason}`);
+    // see scripts/release-major-tag.ts `describeTagOutcome` — the achieved state,
+    // never the pre-action plan that names the exact tag absent.
+    console.log(describeTagOutcome(version, plan, final));
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);

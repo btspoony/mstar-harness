@@ -288,10 +288,12 @@ describe("lint --type specs", () => {
     expect(result.status).toBe("refused");
     expect(JSON.stringify(result.details)).toContain("rerun mstar lint");
     // see packages/commands/src/families/validation.ts lintDocLayer — one row
-    // per document: the spec and the missing index are separate results.
-    const data = result.details as { results: Array<{ file: string; violations: unknown[] }> };
-    expect(data.results.map((row) => path.basename(row.file)).sort()).toEqual(["README.md", "store.md"]);
-    expect(data.results.every((row) => row.violations.length > 0)).toBe(true);
+    // per document for document findings, and one row for the corpus when the
+    // only findings are tree-level (a missing index names no document).
+    const data = result.details as { results: Array<{ file: string; violations: { code: string }[] }> };
+    const codes = data.results.flatMap((row) => row.violations.map((violation) => violation.code));
+    expect(codes).toContain("lint.specs.index-missing");
+    expect(codes).toContain("lint.specs.section-missing");
   });
 });
 
@@ -1271,7 +1273,42 @@ describe("lint --diff-base ratchets every type", () => {
     });
   });
 
-  test("a specs tree runs whole once one of its files is touched", async () => {
+  test("a touched spec still reports the tree-level missing index", async () => {
+    // see packages/commands/src/families/validation.ts `lintDocLayer` — the
+    // index-missing finding is tree-level (no `file`), and the directory itself
+    // never appears in the changed map, so its predicate is "any changed path
+    // below the corpus root" rather than a key lookup on the directory.
+    await withRepo({
+      "docs/specs/architecture/store.md": SPEC,
+      "docs/specs/architecture/other.md": SPEC,
+    }, async (dir) => {
+      writeFileSync(join(dir, "docs/specs/architecture/store.md"), `${SPEC}\nA trailing prose line.\n`);
+      const result = await runLintInRepo(dir, { target: join(dir, "docs/specs"), type: "specs", diffBase: "HEAD" });
+      expect(result.status).toBe("refused");
+      expect(JSON.stringify(result.details)).toContain("lint.specs.index-missing");
+    });
+  });
+
+  test("a named document keeps its row and still runs the type's checks", async () => {
+    // see packages/commands/src/families/validation.ts `lintDocLayer` — only a
+    // walk filters on the diff: a named document reports its own row (clean when
+    // untouched) and never skips the type's usage refusal.
+    await withRepo({ "docs/specs/architecture/store.md": SPEC }, async (dir) => {
+      const named = join(dir, "docs/specs/architecture/store.md");
+      const clean = await runLintInRepo(dir, { target: named, type: "specs", diffBase: "HEAD" });
+      expect(clean).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(lintFiles(clean)).toEqual([named]);
+      // see packages/commands/src/families/validation.ts `lintDocLayer` - a
+      // named file still goes through the type's checks: a broken one is judged.
+      writeFileSync(named, "# Store\n");
+      execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+      const judged = await runLintInRepo(dir, { target: named, type: "specs", diffBase: "HEAD~0" });
+      expect(judged.status).toBe("refused");
+      expect(JSON.stringify(judged.details)).toContain("lint.specs.section-missing");
+    });
+  });
+
+  test("a named specs tree runs whole once one of its files is touched", async () => {
     await withRepo({ "docs/specs/README.md": SPECS_README, "docs/specs/architecture/store.md": SPEC }, async (dir) => {
       expect(await runLintInRepo(dir, { target: join(dir, "docs/specs"), type: "specs", diffBase: "HEAD" })).toMatchObject({ status: "ok", exitCode: 0 });
       writeFileSync(join(dir, "docs/specs/architecture/store.md"), `${SPEC}\n## Consequences\n\nText.\n`);

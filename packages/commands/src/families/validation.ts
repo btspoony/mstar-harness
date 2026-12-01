@@ -532,6 +532,10 @@ function lintDocLayer(
     // reports nothing even when another member of the same tree changed. A
     // tree-level finding carries no `file` and stays gated by the tree itself.
     const findings = lintSpecsTree(target, { profile }).violations;
+    // see packages/commands/src/families/validation.ts `fileRatchet` — `under`
+    // is the tree-level predicate (any changed path below the corpus root), so a
+    // missing index still reports when a member spec changed; `file` judges a
+    // document finding.
     const kept = ratchet === undefined
       ? findings
       : findings.filter((violation) => violation.file === undefined
@@ -539,8 +543,15 @@ function lintDocLayer(
         : ratchet.file(path.join(target, violation.file)));
     return treeRows(target, kept.map((violation) => ({ file: violation.file, violation })));
   }
-  if (!isDir && ratchet !== undefined && !ratchet.file(target)) return undefined;
-  if (type === "specs") return [{ file: target, violations: lintSpecsDoc(readFileSync(target, "utf8"), target, { profile }).violations }];
+  // see packages/commands/src/families/validation.ts `lintDocLayer` — a document
+  // the caller NAMED always keeps its row: only a walk filters, so "checked and
+  // clean" never reads as "not selected". The type's own checks still run, so a
+  // usage refusal is not bypassed by an untouched file.
+  const namedUntouched = !isDir && ratchet !== undefined && !ratchet.file(target);
+  if (type === "specs") {
+    const violations = lintSpecsDoc(readFileSync(target, "utf8"), target, { profile }).violations;
+    return [{ file: target, violations: namedUntouched ? [] : violations }];
+  }
   if (isDir) {
     const failures = lintAdrTree(target, { profile }).failures;
     // see packages/engine/src/lint.ts — a bucket/class failure names a DIRECTORY,
@@ -588,12 +599,10 @@ function lintDocLayer(
   // harness's layout.
   // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
   if (profile === "generic") {
-    return [{
-      file: target,
-      violations: lintAdrDoc(readFileSync(target, "utf8"), target).map((failure) => ({
-        ok: false as const, severity: "medium" as const, code: failure.code, message: failure.message, fix: failure.recovery,
-      })),
-    }];
+    const violations = lintAdrDoc(readFileSync(target, "utf8"), target).map((failure) => ({
+      ok: false as const, severity: "medium" as const, code: failure.code, message: failure.message, fix: failure.recovery,
+    }));
+    return [{ file: target, violations: namedUntouched ? [] : violations }];
   }
   const root = adrRootOf(target);
   if (root === null) throw new SddScriptError(`usage: lint <file> --type adr — ${target} is not under {ADR_DIR}/{bucket}/{class}/`, 2);
@@ -607,12 +616,10 @@ function lintDocLayer(
   ) {
     throw new SddScriptError(`usage: lint <file> --type adr — ${target} is not a record at {ADR_DIR}/{bucket}/{class}/<record>.md`, 2);
   }
-  return [{
-    file: target,
-    violations: lintAdrTree(root).failures
-      .filter((failure: AdrLintFailure) => failure.file === rel)
-      .map((failure) => ({ ok: false as const, severity: "medium" as const, code: failure.code, message: failure.message, fix: failure.recovery })),
-  }];
+  const violations = lintAdrTree(root).failures
+    .filter((failure: AdrLintFailure) => failure.file === rel)
+    .map((failure) => ({ ok: false as const, severity: "medium" as const, code: failure.code, message: failure.message, fix: failure.recovery }));
+  return [{ file: target, violations: namedUntouched ? [] : violations }];
 }
 
 function collectTargets(dir: string, accept: (file: string) => boolean = (file) => lintType(file) !== null): string[] {
