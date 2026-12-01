@@ -223,6 +223,17 @@ function absolute(cwd: string, input: string): string { return resolveCliPath(in
 function canonicalPath(target: string): string {
   try { return realpathSync(target); } catch { return path.resolve(target); }
 }
+/**
+ * see packages/commands/src/families/validation.test.ts "an in-checkout `..notes/`" —
+ * containment on the RESOLVED paths: both sides are canonical first, then the
+ * target is under the root when its path segments do not climb out. A relative
+ * spelling cannot answer this: an in-checkout directory named `..notes` has a
+ * `path.relative` form starting with `..`, which a prefix test reads as an escape.
+ */
+function containsPath(root: string, target: string): boolean {
+  const rel = path.relative(canonicalPath(root), canonicalPath(target));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
 
 /** One input this family reads as a path, declared once for the whole family. */
 type PathInput = Readonly<{
@@ -444,10 +455,8 @@ function fileRatchet(changed: { root: string; ranges: Map<string, [number, numbe
     keys: (): Iterable<string> => changed.ranges.keys(),
     file: (file: string): boolean => changed.ranges.has(key(file)),
     under: (dir: string): boolean => {
-      const base = canonicalPath(dir);
       for (const changedPath of changed.ranges.keys()) {
-        const rel = path.relative(base, path.join(changed.root, changedPath));
-        if (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))) return true;
+        if (containsPath(dir, path.join(changed.root, changedPath))) return true;
       }
       return false;
     },
@@ -1200,18 +1209,14 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
           const root = probeCheckoutRoot(context.cwd);
           if (root === null) throw new SddScriptError(`usage: lint <dir> --type markdown needs a git checkout - ${context.cwd} is not inside one; markdown links resolve against the checkout's tracked files`, 2);
           if (!isDir) throw new SddScriptError(`usage: lint <dir> --type markdown - the markdown type walks a directory; name the directory that holds ${abs}`, 2);
-          const scope = path.relative(root, abs).split(path.sep).join("/");
           // see packages/engine/src/markdown-links.ts readTrackedMarkdown — the
           // target index is every tracked path, so the TARGET named here must
           // itself be tracked: a path outside the checkout has no tracked key,
           // and reporting it `ok` would answer for a directory this type cannot see.
-          // The containment test reads the CANONICAL path (a symlinked directory
-          // inside the checkout must not refuse); only `..` or `../` escapes, so
-          // an in-checkout `..notes/` is a legal name.
-          const canonicalScope = path.relative(root, canonicalPath(abs));
-          if (canonicalScope === ".." || canonicalScope.startsWith(`..${path.sep}`) || path.isAbsolute(canonicalScope)) {
+          if (!containsPath(root, abs)) {
             throw new SddScriptError(`usage: lint <dir> --type markdown - ${abs} is outside the checkout at ${root}; name a directory the checkout tracks`, 2);
           }
+          const canonicalScope = path.relative(canonicalPath(root), canonicalPath(abs));
           const read = readTrackedMarkdown(root);
           if (read.failures.length > 0) return refusal(id, "lint.markdown.untracked", `lint --type markdown - git ls-files failed at ${root}, so no tracked Markdown set exists to resolve links against`, { root }, "From inside a git checkout that tracks those files, run mstar lint <dir> --type markdown.");
           // see packages/commands/src/families/validation.ts canonicalScope —

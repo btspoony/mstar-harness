@@ -169,7 +169,9 @@ jobs:
       version: 5.0.2    # 已发布的 @mstar-harness/cli 确切版本
 ```
 
-`uses:` 写在 job 上而不是 step 上 —— 可复用 workflow 只能在 job 级引用。关闭开关时 envelope 形状不变，退出码与 stderr 计数行完全一致；既有违规 code 新增可选的 `line` 字段，这是有意的增量字段。`--profile` / `--annotations` 是 `mstar lint` 的公开选项，workflow 只在所钉住的 CLI 列出它们时才传递（对较旧 CLI 会输出一条 notice 记录降级）。
+`uses:` 写在 job 上而不是 step 上 —— 可复用 workflow 只能在 job 级引用。
+
+`--annotations` 在 CLI 中默认关闭：普通的 `mstar lint` 不输出任何 `::error` 行，envelope、退出码与 stderr 计数行都保持不变。本 workflow 会打开它，因为输入项 `annotations` 的默认值是 `true`；传 `annotations: false` 即恢复普通运行。该开关只是在 stderr 上为每个违规追加一条 `::error file=<path>,line=<n>` workflow 命令，且绝不会为没有行号的违规编造 `line`。`--profile` / `--annotations` 是 `mstar lint` 的公开选项，workflow 只在所钉住的 CLI 列出它们时才传递（对较旧 CLI 会输出一条 notice 记录降级）。
 
 | 输入 | 默认 | 含义 |
 |------|------|------|
@@ -188,7 +190,7 @@ jobs:
 | `adr` | `mstar-harness lint --type adr [--diff-base <base>]` |
 | `specs` | `mstar-harness lint --type specs [--diff-base <base>]` |
 | `knowledge` | `mstar-harness lint --type knowledge [--diff-base <base>]` |
-| `skill` | `mstar-harness lint <target> --type skill [--diff-base <base>]` —— `target` 必须指向一个 skill 目录 |
+| `skill` | `mstar-harness lint <target>/SKILL.md --type skill [--diff-base <base>]` —— `target` 必须指向一个 skill 目录；该检查只检查该目录下的 `SKILL.md` |
 | `markdown` | `mstar-harness lint <target> --type markdown [--diff-base <base>]` |
 
 消费方没有的语料就是一次普通失败，因此只选择自己拥有语料的检查。

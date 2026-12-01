@@ -168,7 +168,9 @@ jobs:
       version: 5.0.2    # exact published @mstar-harness/cli version
 ```
 
-`uses:` sits on the job, not on a step — reusable workflows are referenced at job level only. With the flag off the envelope shape is unchanged and the exit code and stderr count lines are identical; existing violation codes gain an optional `line` field, an intentional additive field. `--profile` / `--annotations` are public `mstar lint` options that the workflow passes only when the pinned CLI advertises them (a notice records the downgrade for an older CLI).
+`uses:` sits on the job, not on a step — reusable workflows are referenced at job level only.
+
+`--annotations` is default-off in the CLI: a plain `mstar lint` run prints no `::error` line and its envelope, exit code and stderr count lines are unchanged. This workflow turns it on, because `annotations: true` is the input's default; passing `annotations: false` restores the plain run. The flag only adds one `::error file=<path>,line=<n>` workflow command per violation on stderr, and it never invents a `line` for a violation that has none. `--profile` / `--annotations` are public `mstar lint` options that the workflow passes only when the pinned CLI advertises them (a notice records the downgrade for an older CLI).
 
 | Input | Default | Meaning |
 |-------|---------|---------|
@@ -187,7 +189,7 @@ Each selected check runs one `mstar-harness lint` command, in this order, first 
 | `adr` | `mstar-harness lint --type adr [--diff-base <base>]` |
 | `specs` | `mstar-harness lint --type specs [--diff-base <base>]` |
 | `knowledge` | `mstar-harness lint --type knowledge [--diff-base <base>]` |
-| `skill` | `mstar-harness lint <target> --type skill [--diff-base <base>]` — `target` must name one skill directory |
+| `skill` | `mstar-harness lint <target>/SKILL.md --type skill [--diff-base <base>]` — `target` must name one skill directory; the check lints exactly that directory's `SKILL.md` |
 | `markdown` | `mstar-harness lint <target> --type markdown [--diff-base <base>]` |
 
 A corpus a consumer does not have is an ordinary failure, so select only the checks whose corpus it has.
