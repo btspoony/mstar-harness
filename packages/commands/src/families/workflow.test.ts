@@ -57,7 +57,7 @@ async function harness(): Promise<string> {
   const root = mkdtempSync(join(tmpdir(), "workflow-family-"));
   roots.push(root);
   execFileSync("git", ["init", "-q"], { cwd: root, stdio: ["ignore", "ignore", "ignore"] });
-  // A born HEAD keeps the control-branch probe and `git worktree add` usable.
+  // see packages/engine/src/execution-coordination.ts (assertWorkingBranchIsFeature reads the control branch from HEAD)
   execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: root });
   writeFileSync(
     join(root, ".mstarc"),
@@ -129,7 +129,7 @@ function deliverAnchors(harnessDir: string, anchors: { base?: string; work?: str
   }, sessionContext());
 }
 
-/** plan.complete's findings gate reads the collaboration lane; activate it. */
+/** see packages/engine/src/execution-coordination.ts (collaborationTarget) */
 async function activateCollaboration(harnessDir: string): Promise<void> {
   const storeContext = { harnessDir };
   const location = resolveCollaborationLocation(storeContext);
@@ -143,7 +143,7 @@ async function activateCollaboration(harnessDir: string): Promise<void> {
   writeCollaborationBinding(storeContext, await readCollaborationAuthority(storeContext));
 }
 
-/** The recorded progress deltas completion admits: the row reaches InReview. */
+/** see packages/engine/src/execution-coordination.ts (requireCompletableStatus) */
 async function stepToReview(harnessDir: string, workflow: string): Promise<void> {
   for (const status of ["InProgress", "InReview"] as const) {
     const stepped = await executeCommand("plan.progress", {
@@ -153,7 +153,7 @@ async function stepToReview(harnessDir: string, workflow: string): Promise<void>
   }
 }
 
-/** Review evidence the plan-area rule accepts: real files inside {PLAN_DIR}. */
+/** see packages/engine/src/coordination.ts (planAreaRoots) */
 function writeEvidenceFiles(harnessDir: string): { qc: string; consolidated: string; acceptance: string } {
   const qc = join(harnessDir, "plans", "qc.md");
   const consolidated = join(harnessDir, "plans", "qc-consolidated.md");
@@ -695,6 +695,23 @@ describe("workflow envelopes carry next", () => {
     expect(refused.next?.[0]).toEqual([
       "mstar", "plan", "bind", "--execution", "--coordinator", "--workflow", WORKFLOW, "--harness", harnessDir,
     ]);
+  });
+
+  test("a refused reopen of a running lifecycle names the live holder's recovery, never a bind from another operator", async () => {
+    const harnessDir = await harness();
+    expect(await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" })).toMatchObject({ status: "ok" });
+    await bind(harnessDir);
+    // The seat is held by SESSION; a bind from another identity is refused, so
+    // the only step that installs this operator is the recovery naming the holder.
+    // see packages/engine/src/execution-store.ts (bindExecutionSession: a live holder is never replaced by a bind)
+    const refused = await executeCommand("workflow.reopen", {
+      workflow: WORKFLOW, reason: "fixture reopen", harness: harnessDir,
+    }, { ...context(), sessionId: "other-operator" });
+    expect(refused).toMatchObject({ status: "refused", code: "workflow.reopen-not-terminal", details: { status: "running" } });
+    expect(refused.next?.[0]).toEqual(expect.arrayContaining([
+      "mstar", "session", "recover", "--workflow", WORKFLOW, "--prior-session", SESSION,
+    ]));
+    expect(refused.next?.[0]).not.toContain("bind");
   });
 
   test("a development close missing a registered anchor names the anchor repair, not evidence", async () => {

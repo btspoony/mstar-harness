@@ -6,7 +6,8 @@ import {
   PLAN_PARALLELISM_VALUES,
   WORKFLOW_COMPOUND_OUTCOMES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES,
   adoptTerminalWorkflow, createFsStore, decodeExecutionSessionRef, derivePlanRegistration,
-  executionContextFor, mutateExecutionWorkflow, readInactiveCoordinatorSessions, registerShippedCatalogExecution,
+  executionContextFor, mutateExecutionWorkflow, readExecutionAuthority, readInactiveCoordinatorSessions,
+  registerShippedCatalogExecution,
   reopenExecutionWorkflow, resolveProcessHarnessDir, setArtifactStore,
   type ActivationAttestation,
   type CatalogExecutionWorkflow, type ExecutionIdentity, type ExecutionToken, type WorkflowCompoundOutcome,
@@ -140,6 +141,28 @@ async function recordedHolder(call: Call, workflow: string): Promise<string | un
   }
 }
 
+/**
+ * The coordinator the workflow currently projects, or undefined when the seat is
+ * free: a bind is lawful only towards a free seat, and a caller who is not the
+ * holder can only replace it through the recovery naming that holder.
+ * see packages/engine/src/execution-store.ts (readWorkflowView: coordinator is the ACTIVE session row)
+ */
+async function liveHolder(call: Call, workflow: string): Promise<string | undefined> {
+  if (workflow.startsWith("<")) return undefined;
+  const root = resolveProcessHarnessDir(call.context.cwd, call.harness);
+  if (root === null) return undefined;
+  try {
+    const authority = await readExecutionAuthority({ harnessDir: root }, { workflowId: workflow });
+    const held = "workflows" in authority.data
+      ? authority.data.workflows.find((entry) => entry.state.id === workflow)?.coordinator?.sessionId
+      : undefined;
+    return typeof held === "string" && held !== "" ? held : undefined;
+  } catch {
+    // see packages/engine/src/execution-read.ts (readExecutionAuthority): an unreadable seat leaves the bind, whose own refusal carries the recovery for this caller.
+    return undefined;
+  }
+}
+
 // see packages/engine/src/execution-workflow.ts (applyWorkflowOperation): the step is the one the resulting lifecycle reaches
 async function workflowNext(id: string, workflowId: unknown, data: unknown, call: Call): Promise<string[][] | undefined> {
   const workflow = typeof workflowId === "string" && workflowId !== "" ? workflowId : "<workflow-id>";
@@ -210,14 +233,14 @@ async function workflowNext(id: string, workflowId: unknown, data: unknown, call
 }
 
 // see packages/engine/src/execution-workflow.ts (reopenExecutionWorkflow guards): the continuation keys on the structured cause, and undefined means the repair is not argv — the recovery states it.
-function workflowRefusedNext(
+async function workflowRefusedNext(
   id: string,
   code: string,
   details: Record<string, unknown> | undefined,
   addressedWorkflow: unknown,
   call: Call,
   replacement: ReplacementFacts | undefined,
-): string[][] | undefined {
+): Promise<string[][] | undefined> {
   const workflow = typeof details?.workflow_id === "string" && details.workflow_id !== ""
     ? details.workflow_id
     : typeof addressedWorkflow === "string" && addressedWorkflow !== "" ? addressedWorkflow : "<workflow-id>";
@@ -228,12 +251,17 @@ function workflowRefusedNext(
   }
   if (code === "workflow.reopen-not-terminal") {
     if (details?.status === "paused") return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "running", "--reason", "<text>"]], call);
-    // A running lifecycle needs no reopen: the seat is taken by the ordinary
-    // bind, which resolves the root this call named. `status validate` declares
-    // no --harness, so it would answer about whatever root the next process
-    // happens to sit in.
-    // see packages/commands/src/families/status.ts (status.validate declares no --harness)
-    return details?.status === "running" ? scopedNext([["mstar", "plan", "bind", "--execution", "--coordinator", "--workflow", workflow]], call) : undefined;
+    if (details?.status !== "running") return undefined;
+    // A running lifecycle needs no reopen, and the seat decides the step: a
+    // free seat or this caller's own takes the bind — which resolves the root
+    // this call named (`status validate` declares no --harness and would answer
+    // about whatever root the next process sits in) — while a different live
+    // holder can only be replaced by the audited recovery naming it, and a bind
+    // from this identity would be refused.
+    // see packages/engine/src/execution-store.ts (bindExecutionSession: a live holder is never replaced by a bind)
+    const held = await liveHolder(call, workflow);
+    if (held !== undefined && held !== call.context.sessionId) return scopedNext([recoverArgv(workflow, held)], call);
+    return scopedNext([bindArgv(workflow)], call);
   }
   // The selected document's H1 is the title authority; the correction restates it
   // on the same registration, which is why the retry reads that document.
@@ -420,8 +448,8 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
       ? "Read `mstar status validate`: only a failed or stopped lifecycle is reopened, and a running or paused one is already active."
       : "mstar status validate.");
   // The completed-lifecycle case is the one refusal whose continuation needs the
-  // closed header's own registration facts; reading them here keeps the refusal
-  // builders synchronous, so every literal argv stays statically checkable.
+  // closed header's own registration facts, so they are read once here and the
+  // continuation receives them instead of re-deriving them.
   // see packages/commands/src/replacement-registration.ts
   const replacement = code === "workflow.reopen-completed"
     ? await closedReplacementFacts(call.context.cwd, call.harness, typeof workflow === "string" ? workflow : undefined)
@@ -431,7 +459,7 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
     message,
     details: refusalDetails ?? {},
     recovery: supportedRecovery,
-    next: workflowRefusedNext(id, code, details, workflow, call, replacement),
+    next: await workflowRefusedNext(id, code, details, workflow, call, replacement),
   });
 }
 function absolute(value: string | undefined, field: string): string {
