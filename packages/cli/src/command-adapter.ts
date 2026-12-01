@@ -689,7 +689,11 @@ function addressedMintedScope(
   const sparseCoordinatorRoute = COORDINATOR_SEAT_ROUTES[commandId] === true &&
     commandId !== "workflow.register" && commandId !== "iteration.register" &&
     commandId !== "session.recover";
-  if (input.execution !== true && typeof input.expect !== "string" && !sparseCoordinatorRoute) return undefined;
+  // `plan.bind` is the coordinator bind on its command id alone: `--execution`
+  // is an accepted no-op, so an input-flag-keyed gate would let a short-form
+  // bind address a workflow the minted identity does not declare.
+  const bindRoute = commandId === "plan.bind";
+  if (!bindRoute && input.execution !== true && typeof input.expect !== "string" && !sparseCoordinatorRoute) return undefined;
   const workflowId = typeof input.workflow === "string" && input.workflow.trim() !== ""
     ? input.workflow
     : sparseCoordinatorRoute ? identity?.workflowId : undefined;

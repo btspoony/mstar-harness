@@ -249,7 +249,7 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     const failure = recoveryFailure(text, grammar);
     if (failure !== undefined) reportFailure(node, failure);
   };
-  // see .mstar/plans/20261201-bind-navigation.md Task 5: each `next[]` entry is one argv
+  // see the bind-navigation plan Task 5: each `next[]` entry is one argv
   // array, so it is checked AS argv — never rejoined into prose, where an argument value
   // such as `for` would end the scan and hide a later illegal flag.
   // shortcut: only a literal array-of-arrays resolves; a helper-derived entry is skipped.

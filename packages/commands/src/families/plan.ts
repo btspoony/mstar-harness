@@ -549,6 +549,9 @@ async function execute(id: string, input: PlanInput, context: InvocationContext)
       // A no-op that swallowed `false` would hide a mistaken caller: each flag
       // names its one legal value, so a contradicting one is stated. Rule #341
       // class 3 needs one statically provable recovery per branch.
+      // The CLI renders both as value-less boolean flags, so commander rejects
+      // `--execution=false` before this arm runs; only the programmatic and MCP
+      // callers (and a hand-decoded argv) can express the value.
       // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (the no-op decision)
       if (input.execution === false) {
         return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "--execution is a no-op and takes no value; omit --execution", recovery: "Omit --execution: the short form already binds, so --execution=false states a value the flag no longer carries. Run mstar plan bind --workflow <workflow-id>." });

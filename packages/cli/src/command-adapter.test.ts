@@ -161,9 +161,12 @@ test("CLI scope gate constrains a minted identity to the scope it declares", () 
     execution: true, workflow: "wf-elsewhere", coordinator: true,
   }, "plan.bind")).toBeDefined();
 
-  // A legacy route that ignores the identity is not constrained by this gate.
-  expect(mintedIdentityScopeProblem(identity, { coordinator: true, workflow: "wf-elsewhere" }, "plan.bind")).toBeUndefined();
-  expect(mintedIdentityScopeProblem(identity, { resume: "/tmp/x.json", workflow: "wf-elsewhere" }, "plan.bind")).toBeUndefined();
+  // `plan.bind` is keyed on its command id: the short form (the ceremony flags
+  // are no-ops) still states the workflow it binds, so an absent `--execution`
+  // never bypasses the scope check.
+  expect(mintedIdentityScopeProblem(identity, { workflow: identity.workflowId }, "plan.bind")).toBeUndefined();
+  expect(mintedIdentityScopeProblem(identity, { workflow: "wf-elsewhere" }, "plan.bind")).toBeDefined();
+  expect(mintedIdentityScopeProblem(identity, { coordinator: true, workflow: "wf-elsewhere" }, "plan.bind")).toBeDefined();
   // `session.run` states the coordinator seat it launches: an inherited identity
   // minted for another workflow never re-targets it, and its own launches.
   expect(mintedIdentityScopeProblem(identity, { workflow: identity.workflowId, role: "coordinator" }, "session.run")).toBeUndefined();
