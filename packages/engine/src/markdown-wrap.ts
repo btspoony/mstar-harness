@@ -30,6 +30,7 @@ export type ParagraphViolation = {
 };
 
 export type ParagraphAnchoringResult = {
+  /** see packages/engine/src/markdown-wrap.ts `checkParagraphAnchoring` — files READ and judged, so `filesChecked <= files.length`. */
   filesChecked: number;
   violations: ParagraphViolation[];
 };
@@ -45,6 +46,12 @@ type SyntaxNode = {
  * paragraph that spans more than one physical line. An unreadable file is not
  * judged: the link pass already reports it, and a second throw would lose the
  * whole run.
+ *
+ * shortcut: `filesChecked` counts files it actually READ, not files the caller
+ * requested — an unreadable one is skipped and drops out of the count, so a
+ * caller cannot use it as "all N requested files were judged".
+ * upgrade: report the skipped paths alongside the count (or refuse the file)
+ * once a caller needs that distinction.
  */
 export function checkParagraphAnchoring(root: string, files: string[]): ParagraphAnchoringResult {
   const violations: ParagraphViolation[] = [];

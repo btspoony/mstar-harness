@@ -2495,13 +2495,19 @@ export function lintAdrTree(dir: string, options: LintProfileOptions = {}): AdrL
 
   if (options.profile === "generic") {
     for (const doc of collectMarkdown(dir)) {
-      // why: the record walk covers `{bucket}/{class}/`, so only the bucket-root
-      // template and the tree index sit outside it; a deeper template keeps the
-      // fence check.
+      // see packages/engine/src/lint.ts `lintAdrTree` (mstar branch) — a record
+      // is a `.md` file under `{bucket}/{class}/` that is not the tree index and
+      // not a template, so the two profiles count the same set. Every file below
+      // still earns the fence check, including a deep template.
       // see docs/adr/README.md
       const segments = doc.rel.split("/");
-      if (doc.rel === "README.md" || (segments.length === 2 && segments[1] === "TEMPLATE.md")) continue;
-      result.records++;
+      const name = basename(doc.path);
+      const [bucket, kind] = segments;
+      const isRecord = segments.length === 3
+        && (ADR_BUCKETS as readonly string[]).includes(bucket!)
+        && (ADR_CLASSES as readonly string[]).includes(kind!)
+        && name !== "TEMPLATE.md" && name !== "INDEX.md";
+      if (isRecord) result.records++;
       const toggles = fenceLines(readFileSync(doc.path, "utf8"));
       if (toggles.length % 2 === 1) result.failures.push(unclosedFenceFailure(doc.rel, toggles));
     }
