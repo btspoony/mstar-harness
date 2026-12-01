@@ -2747,6 +2747,15 @@ describe("remotely bound registration reservation safety", () => {
     expect(JSON.parse(superseded!.cause_details_json)).toMatchObject({ superseded_by: "op-sibling-a" });
     expect(outboxRows(fixture.context).map((row) => row.state).sort()).toEqual(["abandoned", "confirmed"]);
     expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 1 });
+
+    const replay = await refusalOf(() => commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), second));
+    expect(replay.code).toBe("collaboration.operation-partial");
+    expect(replay.message).toContain("superseded by canonical operation");
+    expect(replay.message).toContain("op-sibling-a");
+    expect(replay.message).not.toContain("confirmed");
+    expect(replay.message).not.toContain("NEW operation id");
+    expect(detailsOf(replay)).toMatchObject({ superseded_by: "op-sibling-a" });
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 1 });
   });
 
   test("a stale-token non-canonical replay is refused before the token check", async () => {
