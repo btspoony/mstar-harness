@@ -164,6 +164,16 @@ describe("plan command family", () => {
     if (!malformed.success) expect(malformed.error.issues[0]?.path).toEqual(["progress"]);
   });
 
+  test("plan.progress refuses a free-text value with a recovery naming the object shape", async () => {
+    const refused = await definition("plan.progress").execute(
+      { workflow: "wf-plan", plan: "plan-a", progress: "started the work" } as never,
+      context(os.tmpdir(), "coordinator-a"),
+    );
+    expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    expect(recoveryOf(refused)).toContain("JSON progress object (status, summary, evidence_paths)");
+    expect(recoveryOf(refused)).toContain("mstar plan progress --workflow <workflow-id> --plan <plan-id> --progress '<json-progress-object>'");
+  });
+
   test("bind requires runtime identity; the active route binds, reports progress and cannot bypass completion", async () => {
     const data = activeFixture();
     const bindDefinition = definition("plan.bind");

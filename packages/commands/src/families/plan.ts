@@ -114,8 +114,14 @@ function isEvidencePathField(field: unknown): boolean {
     field.startsWith("evidence_paths[") ||
     field.startsWith("progress.evidence_paths[");
 }
+const PROGRESS_RECOVERY = "The progress value must be the JSON progress object (status, summary, evidence_paths) and the plan revision must be current. Run mstar plan progress --workflow <workflow-id> --plan <plan-id> --progress '<json-progress-object>'.";
 function failure(id: string, error: unknown): CommandEnvelope<never> {
-  if (error instanceof PlanInputError) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: error.message });
+  if (error instanceof PlanInputError) {
+    return refusalEnvelope({
+      command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: error.message,
+      ...(id === "plan.progress" ? { recovery: PROGRESS_RECOVERY } : {}),
+    });
+  }
   const message = error instanceof Error ? error.message : String(error);
   const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string"
     ? error.code
@@ -182,7 +188,7 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
                   : id === "plan.prepare"
                     ? "Correct the source checkout and branch, then retry mstar plan prepare --workflow <workflow-id> --plan <plan-id> --worktree-path <absolute-path> --working-branch <branch> --acceptance-gate pm-acceptance."
                     : id === "plan.progress"
-                      ? "The progress value must be the JSON progress object (status, summary, evidence_paths) and the plan revision must be current. Run mstar plan progress --workflow <workflow-id> --plan <plan-id> --progress '<json-progress-object>'."
+                      ? PROGRESS_RECOVERY
                       : (id === "plan.issue-add" || id === "plan.issue-close") && code.startsWith("collaboration.")
                         ? "The residual's collaboration effect or its plan finalization is incomplete. In a remote checkout the provider intent is settled first: inspect it with mstar store collaboration remote outbox-show --harness <abs> --operation <intent-id>, dispatch it and record its receipt, then reissue this same verb with the same --operation id and payload; never retry under a new operation id."
                         : id === "plan.issue-add"
