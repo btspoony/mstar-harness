@@ -178,13 +178,18 @@ function annotate(envelope: CommandEnvelope, write: ((line: string) => void) | u
     : isPlainRecord(envelope.details) && Array.isArray(envelope.details.results)
       ? envelope.details.results
       : [];
-  // see packages/commands/src/families/validation.ts `containsPath` — a
-  // relative spelling cannot answer containment: an in-checkout `..notes/x.md`
-  // reads `..notes/x.md`, which a `..` prefix test calls an escape.
+  // see packages/commands/src/families/validation.ts `containsPath` — the
+  // admission test runs on the canonical paths (a relative spelling cannot
+  // answer containment: an in-checkout dot-dot directory reads with a leading
+  // `..`, which a prefix test calls an escape). The EMITTED spelling stays
+  // lexical, so a tracked in-checkout symlink is annotated as the document that
+  // was linted, not at the target its link resolves to.
   const relative = (file: string): string => {
     if (!containsPath(root, file)) return file;
-    const rel = path.relative(canonicalPath(root), canonicalPath(file));
-    return rel === "" ? file : rel.split(path.sep).join("/");
+    const rel = path.relative(root, file);
+    return rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)
+      ? file
+      : rel.split(path.sep).join("/");
   };
   for (const row of rows) {
     if (!isPlainRecord(row) || typeof row.file !== "string" || !Array.isArray(row.violations)) continue;
