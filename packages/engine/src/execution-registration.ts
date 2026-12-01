@@ -728,15 +728,38 @@ async function declinedRegistrationReservation(
   }
 }
 
+/**
+ * The settled effect of one reservation: a conflict taken over by a reviewed
+ * `outbox-resolve` replacement is read through `resolvedBy` to its terminal
+ * intent, with a cycle guard. The first id being absent is the unfrozen case;
+ * a missing replacement in a recorded chain is corruption and refuses.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
 async function remoteEffectState(
   context: ExecutionContext,
   remoteOperationId: string,
 ): Promise<RemoteEffectState> {
-  try {
-    return await readRemoteIntent(context, remoteOperationId);
-  } catch (error) {
-    if (errorCode(error) === "remote.intent-not-found") return "absent";
-    throw error;
+  const visited = new Set<string>();
+  let cursor = remoteOperationId;
+  for (;;) {
+    if (visited.has(cursor)) {
+      throw new StoreError(
+        "collaboration.unreadable",
+        `the outbox replacement chain from ${JSON.stringify(remoteOperationId)} loops at ${JSON.stringify(cursor)}; ` +
+          `the settled provider effect cannot be classified. Nothing was registered.`,
+        { operation_id: remoteOperationId, cycle_at: cursor },
+      );
+    }
+    visited.add(cursor);
+    let read: RemoteIntentRead;
+    try {
+      read = await readRemoteIntent(context, cursor);
+    } catch (error) {
+      if (errorCode(error) === "remote.intent-not-found" && cursor === remoteOperationId) return "absent";
+      throw error;
+    }
+    if (read.state !== "conflict" || read.resolvedBy === null) return read;
+    cursor = read.resolvedBy;
   }
 }
 
@@ -1422,7 +1445,6 @@ export async function registerShippedCatalogExecution(
   // id keeps its single lookup plus the legacy fingerprints.
   const legacyOperationIds =
     input.operationId === undefined ? legacyDerivedOperationIds(input.actor, identity) : [];
-  const remote = resolveCollaborationLocation(context).mode === "remote";
   const replay = await withExecutionTransaction<
     { replayed: CatalogExecutionReceipt } | { expected: ExecutionToken; resuming: boolean }
   >(
@@ -1449,20 +1471,10 @@ export async function registerShippedCatalogExecution(
         });
         if (legacyReplayed !== null) return { replayed: legacyReplayed.data };
       }
-      if (remote) {
-        for (const declinedId of [identity.operationId, ...legacyOperationIds]) {
-          const declined = declinedRegistrationRow(tx.db, tx.epoch, identity.workflow.workflowId, declinedId);
-          if (declined !== null) {
-            throw declinedRegistrationReplay(declinedId, declined, [requestHash, ...replayHashes]);
-          }
-        }
-        const prepared = preparedRegistrationRows(tx.db, tx.storeId, tx.epoch, identity.workflow.workflowId);
-        if (prepared.length > 0 && prepared[0]!.operationId !== identity.operationId) {
-          throw pendingRegistrationRefusal(
-            identity.workflow.workflowId,
-            prepared[0]!.operationId,
-            identity.operationId,
-          );
+      for (const declinedId of [identity.operationId, ...legacyOperationIds]) {
+        const declined = declinedRegistrationRow(tx.db, tx.epoch, identity.workflow.workflowId, declinedId);
+        if (declined !== null) {
+          throw declinedRegistrationReplay(declinedId, declined, [requestHash, ...replayHashes]);
         }
       }
       const canonical = resolveCatalogExecutionPlan(context, request);
@@ -1493,6 +1505,7 @@ export async function registerShippedCatalogExecution(
     },
   );
   if ("replayed" in replay) return replay.replayed;
+  const remote = resolveCollaborationLocation(context).mode === "remote";
   /*
    * Remote registration is execution-only: no local catalog is read, and the
    * receipt records the absent catalog as revision 0. A supplied non-zero

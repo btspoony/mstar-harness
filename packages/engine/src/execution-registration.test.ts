@@ -2768,7 +2768,41 @@ describe("remotely bound registration reservation safety", () => {
     expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 1 });
   });
 
-  test("a stale-token non-canonical replay is refused before the token check", async () => {
+  test("a conflict resolved by a replacement is settled by the canonical finalize", async () => {
+    const fixture = await remoteFixture("remote-resolved-sibling");
+    const first = legacyRemoteRequest(fixture, "op-resolve-a", "20260921-resolve-a", "Resolve A");
+    const second = legacyRemoteRequest(fixture, "op-resolve-b", "20260921-resolve-b", "Resolve B");
+    const seededA = await seedPreparedRemoteRegistration(fixture, first);
+    await confirmFrozenIntent(fixture.context, seededA.remoteOperationId);
+    await reobserveConfirmed(fixture, seededA.remoteOperationId);
+    const seededB = await seedPreparedRemoteRegistration(fixture, second);
+    const heads = await conflictFrozenIntent(fixture.context, seededB.remoteOperationId);
+    const original = await readRemoteIntent(fixture.context, seededB.remoteOperationId);
+    if (original.event === null) throw new Error("fixture: the conflicted intent discloses no frozen event");
+    const resolutionId = "00000000-0000-4000-8000-000000000903";
+    await prepareRemoteResolution(fixture.context, seededB.remoteOperationId, {
+      operationId: resolutionId,
+      operator: "ops-engineer",
+      reason: "merge the fork",
+      event: { ...original.event, operationId: resolutionId, parents: heads },
+    });
+    await confirmFrozenIntent(fixture.context, resolutionId);
+
+    const receipt = await commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), first);
+    expect(receipt).toMatchObject({ operationId: "op-resolve-a", workflowId: WORKFLOW_ID, recovered: false });
+    expect(await intentPhases(fixture.context, "op-resolve-a")).toEqual(["confirmed"]);
+    expect(await intentPhases(fixture.context, "op-resolve-b")).toEqual(["declined"]);
+    const superseded = await one<{ cause_details_json: string }>(
+      fixture.context,
+      "select cause_details_json from execution_collaboration_intents where operation_id = ?",
+      "op-resolve-b",
+    );
+    expect(JSON.parse(superseded!.cause_details_json)).toMatchObject({ superseded_by: "op-resolve-a" });
+    expect(outboxRows(fixture.context).map((row) => row.state).sort()).toEqual(["confirmed", "confirmed", "conflict"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 1 });
+  }, 30_000);
+
+  test("a stale-token non-canonical replay reaches the token check without touching state", async () => {
     const fixture = await remoteFixture("remote-stale-noncanonical");
     const canonical = legacyRemoteRequest(fixture, "op-canonical", "20260921-canonical", "Canonical");
     const other = legacyRemoteRequest(fixture, "op-noncanonical", "20260921-noncanonical", "Non canonical");
@@ -2791,8 +2825,7 @@ describe("remotely bound registration reservation safety", () => {
         expectedCatalogRevision: 0,
       }),
     );
-    expect(refusal.code).toBe("collaboration.operation-partial");
-    expect(refusal.message).toContain("op-canonical");
+    expect(refusal.code).toBe("execution.stale-token");
     expect(await intentPhases(fixture.context, "op-canonical")).toEqual(["prepared"]);
     expect(await intentPhases(fixture.context, "op-noncanonical")).toEqual(["prepared"]);
     expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 0 });
