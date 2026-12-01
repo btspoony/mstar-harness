@@ -1194,7 +1194,7 @@ describe("host session identity injection", () => {
       type: "tool_call",
       toolCallId: "call-functions-bash-bind",
       toolName: "functions.bash",
-      input: { command: "mstar plan bind --workflow wf-a --plan plan-a" },
+      input: { command: "mstar plan bind --workflow wf-a" },
     });
     expect(refused).toMatchObject({ block: true, reason: expect.stringContaining(COORDINATOR_TOOL_NAME) });
 

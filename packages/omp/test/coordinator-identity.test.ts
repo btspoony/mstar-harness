@@ -299,6 +299,19 @@ describe("prerequisite identity — managed coordinator bind transport classifie
     }
   });
 
+  test("a help word consumed as an option value is a bind, not the informational form", () => {
+    for (const command of [
+      "mstar plan bind --workflow --help",
+      "mstar plan bind --operation -h",
+      "mstar plan bind --harness /tmp/x --workflow --help",
+    ]) {
+      expect({ command, block: classifyCoordinatorShellCall({ toolName: "bash", input: { command } })?.block }).toEqual({ command, block: true });
+    }
+    for (const command of ["mstar plan bind --workflow wf-a --help", "mstar plan bind --execution --help", "mstar plan bind -h"]) {
+      expect({ command, result: classifyCoordinatorShellCall({ toolName: "bash", input: { command } }) }).toEqual({ command, result: undefined });
+    }
+  });
+
   test("the classifier is pure: it never returns an input revision, so an absent env field cannot invalidate a call", () => {
     const refused = classifyCoordinatorShellCall({ toolName: "bash", input: { command: bindCommand } });
     expect(Object.keys(refused ?? {}).sort()).toEqual(["block", "reason"]);

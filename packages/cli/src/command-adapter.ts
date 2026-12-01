@@ -116,7 +116,7 @@ function bindNoopValueRefusal(error: CommanderError, command: string, argv: read
       argvIndex: index,
       token,
     }],
-  }, `Retry the same command with only ${token} removed: ${retry}.`);
+  }, `Retry the same command with only ${token} removed: \`${retry}\`.`);
 }
 
 /**

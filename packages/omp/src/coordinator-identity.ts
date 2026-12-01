@@ -829,8 +829,9 @@ function shellCommandWords(command: string): string[][] {
 /**
  * The managed coordinator bind, classified from the shell command that is
  * actually run: any `mstar plan bind` subcommand that does not carry
- * `--resume-ref` (that form is the read-only resume) and does not ask for
- * `--help` (that form prints usage and exits before any write).
+ * `--resume-ref` (that form is the read-only resume) and does not genuinely ask
+ * for `--help` (that form prints usage and exits before any write, while a help
+ * word consumed as an option's value reaches the bind).
  *
  * This is intentionally not a shell parser and fences no arbitrary native code.
  * It reads the line as shell *words* — quoted spans, `#` comments and escapes
@@ -850,9 +851,36 @@ function isManagedCoordinatorBind(command: string): boolean {
     // The subcommand pair, then whether the call only reads: usage or the resume.
     if (words[program + 1] !== "plan" || words[program + 2] !== "bind") continue;
     const rest = words.slice(program + 3);
-    // An informational `--help`/`-h` never writes, so it is not the managed bind.
-    if (rest.some((word) => word === "--help" || word === "-h")) continue;
+    if (asksForUsage(rest)) continue;
     if (!rest.some((word) => word === "--resume-ref" || word.startsWith("--resume-ref="))) return true;
+  }
+  return false;
+}
+
+/** The bind's value-less flags: boolean in the schema, so the CLI renders no
+ * `<value>` and commander consumes no word after them.
+ * see packages/commands/src/families/plan.ts (execution and coordinator are boolean) */
+const BIND_VALUELESS_FLAGS: readonly string[] = ["--execution", "--coordinator"];
+
+/**
+ * Whether the words after `bind` ask for usage. Commander consumes an option's
+ * value before its help check, so a help word in value position
+ * (`--workflow --help`) is a bind whose workflow id is `--help`; only a help
+ * word in option position is informational. `--` ends option parsing, so no
+ * later word is an option.
+ * see packages/commands/src/families/plan.ts (every other bind option renders `<value>`)
+ */
+function asksForUsage(rest: readonly string[]): boolean {
+  let value = false;
+  for (const word of rest) {
+    if (value) {
+      value = false;
+      continue;
+    }
+    if (word === "--") return false;
+    if (word === "--help" || word === "-h") return true;
+    if (!word.startsWith("-") || word === "-" || word.includes("=") || BIND_VALUELESS_FLAGS.includes(word)) continue;
+    value = true;
   }
   return false;
 }

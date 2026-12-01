@@ -362,8 +362,11 @@ describe("an explicit false on a plan bind no-op flag refuses with the omit reco
       "--harness", "/tmp/work tree/.mstar", "--execution=false",
     ]);
     const details = envelope.details as { recovery?: string } | undefined;
-    // Pasting the retry must reach the same root, so the value keeps its boundary.
-    expect(details?.recovery).toContain("mstar plan bind --workflow wf-bind --harness '/tmp/work tree/.mstar'");
+    // A verbatim copy of the published block must be the exact argv: the last
+    // token keeps its closing quote and takes no sentence punctuation.
+    // see packages/cli/src/command-adapter.ts (bindNoopValueRefusal)
+    const retry = /`([^`]+)`/.exec(String(details?.recovery))?.[1];
+    expect(retry).toBe("mstar plan bind --workflow wf-bind --harness '/tmp/work tree/.mstar'");
   });
 
   test("a token after `--` is not remapped to the no-op refusal", async () => {

@@ -75,6 +75,21 @@ function envelope(stdout: string): Envelope {
   return JSON.parse(stdout);
 }
 
+// see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (R3)
+// Both published surfaces are the contract: every `next[]` entry and every
+// command its Recovery text names must run. One placeholder names one value
+// per refusal, and a command named in both places is proven once.
+function recoveryArgv(refusal: Envelope): string[][] {
+  const recovery = String(refusal.details?.recovery ?? "");
+  return recovery
+    .split(/;|,\s|\band\b|\bthen\b|\bso\b/)
+    .flatMap((clause) => {
+      const at = clause.search(/\bmstar\b/);
+      return at < 0 ? [] : [clause.slice(at)];
+    })
+    .map((command) => command.replace(/`/g, "").trim().replace(/\.$/, "").split(/\s+/));
+}
+
 type Fixture = { root: string; scratch: string; harness: string; planFile: string };
 
 function fixtureStore(prefix: string): Fixture {
@@ -308,6 +323,20 @@ describe("#324 fixture discovery walkthrough", () => {
       const bound = envelope(cli(retry, wrongFixture).stdout);
       expect({ command: retry.join(" "), status: bound.status }).toEqual({ command: retry.join(" "), status: "ok" });
       expect(bound.data.data).toMatchObject({ workflowId: "wf-wrong", role: "coordinator", sessionId: "walk-coord" });
+      // The prose half of the contract names a read and a retry; both must run.
+      // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (R3)
+      const proseCommands = recoveryArgv(wrongKind);
+      expect(proseCommands.map((argv) => argv.slice(0, 3).join(" "))).toEqual(["mstar status validate", "mstar plan bind"]);
+      let currentToken = "";
+      for (const argv of proseCommands) {
+        const prose = argv.slice(1).map((token) =>
+          token === "<workflow-id>" ? "wf-wrong" : token === "<current-token>" ? currentToken : token);
+        const result = envelope(runCli(prose, wrongFixture, "walk-coord").stdout);
+        expect({ command: prose.join(" "), status: result.status }).toEqual({ command: prose.join(" "), status: "ok" });
+        const published = (result.data.workflows as Array<{ id: string; token: string }> | undefined)
+          ?.find((workflow) => workflow.id === "wf-wrong")?.token;
+        if (published !== undefined) currentToken = published;
+      }
     } finally {
       rmSync(wrongScratch, { recursive: true, force: true });
       rmSync(wrongFixture, { recursive: true, force: true });
@@ -422,20 +451,6 @@ describe("#324 fixture discovery walkthrough", () => {
       return slot === undefined ? token : slot();
     }
     const covered: string[] = [];
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (R3)
-    // Both published surfaces are the contract: every `next[]` entry and every
-    // command its Recovery text names must run. One placeholder names one value
-    // per refusal, and a command named in both places is proven once.
-    const recoveryArgv = (refusal: Envelope): string[][] => {
-      const recovery = String(refusal.details?.recovery ?? "");
-      return recovery
-        .split(/;|,\s|\band\b|\bthen\b|\bso\b/)
-        .flatMap((clause) => {
-          const at = clause.search(/\bmstar\b/);
-          return at < 0 ? [] : [clause.slice(at)];
-        })
-        .map((command) => command.replace(/`/g, "").trim().replace(/\.$/, "").split(/\s+/));
-    };
     const runRecovery = (refusal: Envelope, session = holder) => {
       covered.push(refusal.code);
       if (!Array.isArray(refusal.next) || refusal.next.length === 0) {
