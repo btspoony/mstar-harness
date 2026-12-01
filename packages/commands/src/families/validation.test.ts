@@ -890,10 +890,14 @@ describe("lint --type knowledge", () => {
     }, async (dir) => {
       const result = await runLintInRepo(dir, { target: "docs/knowledge", type: "knowledge" });
       expect(result.status).toBe("refused");
-      expect(lintFiles(result)).toEqual([join(dir, "docs", "knowledge", "conventions", "good.md"), join(dir, "docs", "knowledge", "conventions", "bad.md")]);
+      // readdir order is filesystem-dependent, so the rows are compared as a set.
+      const good = join(dir, "docs", "knowledge", "conventions", "good.md");
+      const bad = join(dir, "docs", "knowledge", "conventions", "bad.md");
+      expect([...lintFiles(result)].sort()).toEqual([good, bad].sort());
       const details = result.details as { results: { file: string; violations: { code: string }[] }[] };
-      expect(details.results[0]!.violations).toEqual([]);
-      expect(details.results[1]!.violations.map(({ code }) => code)).toEqual(["compound.schema.missing-field"]);
+      const codesByFile = new Map(details.results.map(({ file, violations }) => [file, violations.map(({ code }) => code)]));
+      expect(codesByFile.get(good)).toEqual([]);
+      expect(codesByFile.get(bad)).toEqual(["compound.schema.missing-field"]);
     });
   });
 
@@ -1024,37 +1028,14 @@ describe("lint --type markdown", () => {
     });
   });
 
-  test("--wrap never reads a source the link scan rejected", async () => {
+  test("--wrap never judges a source the link scan rejected", async () => {
     const outside = mkdtempSync(join(tmpdir(), "lint-markdown-wrap-"));
-    try {
-      // see packages/engine/src/markdown-links.ts `readSources` — a 0000 mode
-      // makes any read of the escaping symlink fail loudly, so a wrap pass that
-      // re-opened it would surface a crash instead of the scan's own row.
-      writeFileSync(join(outside, "far.md"), "# Far\nA paragraph that runs\nacross lines.\n", { mode: 0o000 });
-      await withRepo({ "docs/index.md": "[alias](alias.md)\n" }, async (dir) => {
-        symlinkSync(join(outside, "far.md"), join(dir, "docs", "alias.md"));
-        execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
-        // see packages/engine/src/markdown-links.ts `readSources` — the wrap pass
-        // judges the sources that scan read, never re-reading a rejected path.
-        const result = await runLintInRepo(dir, { target: "docs", type: "markdown", wrap: true });
-        expect(result.status).toBe("refused");
-        // see packages/engine/src/markdown-links.ts `readSources` — the scan
-        // rejects the source it cannot open, so its own row is the proof the
-        // wrap pass never re-opened it.
-        expect(JSON.stringify(result.details)).toContain("lint.markdown.link-unreadable");
-        expect(JSON.stringify(result.details)).not.toContain("paragraph-wrapped");
-      });
-    } finally {
-      rmSync(outside, { recursive: true, force: true });
-    }
-  });
-
-  test("--wrap does not judge a readable external symlink's own paragraphs", async () => {
-    const outside = mkdtempSync(join(tmpdir(), "lint-markdown-external-"));
     try {
       // see packages/engine/src/markdown-links.ts `readSources` — a READABLE
       // multi-paragraph document: a wrap pass that re-opened the rejected source
-      // would report its wrapped paragraphs as this repository's.
+      // would report its wrapped paragraphs as this repository's. An unreadable
+      // fixture proves nothing here, because the scan rejects the escaping
+      // symlink before it opens anything (the realpath test runs first).
       writeFileSync(
         join(outside, "external.md"),
         "# External\n\nA paragraph that runs\nacross two lines.\n\nAnother paragraph that also runs\nacross two lines.\n",
@@ -1066,7 +1047,6 @@ describe("lint --type markdown", () => {
         // takes the sources that scan read, so external content is never parsed.
         const result = await runLintInRepo(dir, { target: "docs", type: "markdown", wrap: true });
         expect(result.status).toBe("refused");
-        expect(JSON.stringify(result.details)).toContain("lint.markdown.link-escapes-root");
         expect(JSON.stringify(result.details)).not.toContain("lint.markdown.paragraph-wrapped");
         const details = result.details as { results: { file: string; violations: { code: string }[] }[] };
         expect(details.results.find(({ file }) => file.endsWith("/docs/alias.md"))?.violations.map(({ code }) => code))

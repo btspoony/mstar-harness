@@ -391,14 +391,20 @@ function corpusRefusal(
   const { declared, candidates } = fact;
   const tried = candidates.join(", ");
   const scope = declared === null ? `no .mstarc [config] ${entry.mstarcKey}` : `.mstarc [config] ${entry.mstarcKey} = ${declared}`;
-  // see scripts/lint-refusal-quality.ts — the prover reads literals only, and a
-  // `not-directory` cause names the shape the declaration has to have.
-  const asDirectory = cause === "not-directory" ? " as a directory" : "";
+  // see scripts/lint-refusal-quality.ts — the prover proves literal recovery
+  // text only, so each type and cause names its own whole literal rather than
+  // interpolating the key or the "as a directory" suffix into a template.
   const recovery = type === "adr"
-    ? `declare adr_dir in .mstarc${asDirectory}, create the directory, or pass it as the target`
+    ? cause === "not-directory"
+      ? "declare adr_dir in .mstarc as a directory, create the directory, or pass it as the target"
+      : "declare adr_dir in .mstarc, create the directory, or pass it as the target"
     : type === "specs"
-      ? `declare specs_dir in .mstarc${asDirectory}, create the directory, or pass it as the target`
-      : `declare knowledge_dir in .mstarc${asDirectory}, create the directory, or pass it as the target`;
+      ? cause === "not-directory"
+        ? "declare specs_dir in .mstarc as a directory, create the directory, or pass it as the target"
+        : "declare specs_dir in .mstarc, create the directory, or pass it as the target"
+      : cause === "not-directory"
+        ? "declare knowledge_dir in .mstarc as a directory, create the directory, or pass it as the target"
+        : "declare knowledge_dir in .mstarc, create the directory, or pass it as the target";
   return {
     ok: false,
     envelope: refusal(
