@@ -415,12 +415,41 @@ export async function commitExecutionRegistration(
   const remote = resolveCollaborationLocation(context).mode === "remote";
   let remoteSettlements: readonly RegistrationSettlement[] = [];
   let remoteResumeRequest: CatalogExecutionRequest | null = null;
+  let remoteAbsentReservations: readonly RegistrationReservation[] = [];
   if (remote) {
     const decision = await prepareRemoteRegistration(context, request, identity, requestHash, replayForms);
     if (decision.kind === "done") return decision.receipt;
     remoteSettlements = decision.settlements;
     remoteResumeRequest = decision.request;
+    remoteAbsentReservations = decision.absentReservations;
   }
+  const runComposite = (): Promise<CatalogExecutionReceipt> =>
+    commitCompositeRegistration(
+      context,
+      request,
+      identity,
+      requestHash,
+      legacyRequestHash,
+      remote,
+      remoteSettlements,
+      remoteResumeRequest,
+    );
+  if (remote && remoteAbsentReservations.length > 0) {
+    return withAbsentReservationLane(context, remoteAbsentReservations, runComposite);
+  }
+  return runComposite();
+}
+
+async function commitCompositeRegistration(
+  context: ExecutionContext,
+  request: CatalogExecutionRequest & { expected: ExecutionToken },
+  identity: CatalogExecutionRequest,
+  requestHash: string,
+  legacyRequestHash: string | null,
+  remote: boolean,
+  remoteSettlements: readonly RegistrationSettlement[],
+  remoteResumeRequest: CatalogExecutionRequest | null,
+): Promise<CatalogExecutionReceipt> {
   const journalProject = remote ? remoteRegistrationProject(request.workflow) : null;
   if (remote && journalProject === null) {
     throw new CatalogError(
@@ -1027,11 +1056,39 @@ function pendingRegistrationRefusal(
 
 type RegistrationJournal = Readonly<{ splitJournal: SplitJournal | null; checked: boolean }>;
 
+const JOURNAL_FALLBACK_CODES = new Set([
+  "collaboration.not-initialized",
+  "collaboration.repo-identity-unresolved",
+  "collaboration.stale-binding",
+  "collaboration.upgrade-required",
+  "collaboration.cutover-required",
+  "collaboration.unreadable",
+  "collaboration.not-active",
+  "store.corrupt",
+  "store.schema-drift",
+  "store.schema-unsupported",
+  "store.not-initialized",
+]);
+
+let registrationJournalOpenerForTest: (() => Promise<SplitJournal | null>) | undefined;
+export function setRegistrationJournalOpenerForTest(
+  opener: (() => Promise<SplitJournal | null>) | undefined,
+): void {
+  registrationJournalOpenerForTest = opener;
+}
+
 async function openRegistrationJournal(context: ExecutionContext): Promise<RegistrationJournal> {
   try {
-    return { splitJournal: await openSplitJournal(context), checked: true };
-  } catch {
-    return { splitJournal: null, checked: false };
+    const opened = registrationJournalOpenerForTest === undefined
+      ? await openSplitJournal(context)
+      : await registrationJournalOpenerForTest();
+    return { splitJournal: opened, checked: true };
+  } catch (error) {
+    const code = errorCode(error);
+    if (code !== null && JOURNAL_FALLBACK_CODES.has(code)) {
+      return { splitJournal: null, checked: false };
+    }
+    throw error;
   }
 }
 
@@ -1112,7 +1169,12 @@ async function prepareRemoteRegistration(
   replayForms: readonly RegistrationReplayForm[],
 ): Promise<
   | { kind: "done"; receipt: CatalogExecutionReceipt }
-  | { kind: "resume"; settlements: readonly RegistrationSettlement[]; request: CatalogExecutionRequest }
+  | {
+      kind: "resume";
+      settlements: readonly RegistrationSettlement[];
+      absentReservations: readonly RegistrationReservation[];
+      request: CatalogExecutionRequest;
+    }
 > {
   const replayHashes = replayForms.map((form) => form.hash);
   const workflowId = identity.workflow.workflowId;
@@ -1176,14 +1238,12 @@ async function prepareRemoteRegistration(
       ),
     }));
   }
-  if (absentReservations.length > 0) {
-    await withAbsentReservationLane(context, absentReservations, async () => {
-      await withExecutionTransaction(context, (tx) => {
-        declineRegistrationSettlements(tx, absentSettlements, new Date().toISOString());
-      });
-    });
-  }
-  return { kind: "resume", settlements: terminalSettlements, request: matchedForm.request };
+  return {
+    kind: "resume",
+    settlements: [...absentSettlements, ...terminalSettlements],
+    absentReservations,
+    request: matchedForm.request,
+  };
 }
 
 /**

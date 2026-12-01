@@ -83,11 +83,13 @@ import {
   registerShippedCatalogExecution,
   setRegistrationAbsenceGapForTest,
   setRegistrationJournalGapForTest,
+  setRegistrationJournalOpenerForTest,
   setRegistrationSettlementGapForTest,
 } from "./execution-registration.js";
 import {
   bindExecutionSession,
   executionRootTokenOf,
+  executionToken,
   readExecutionState,
   semanticRequestHash,
   withExecutionTransaction,
@@ -2532,6 +2534,54 @@ describe("remotely bound registration reservation reconciliation", () => {
     const receipt = await commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), request);
     expect(receipt).toMatchObject({ operationId: "op-cache-mismatched", workflowId: WORKFLOW_ID, recovered: false });
     expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 1 });
+  });
+
+  test("a stale or foreign token does not write absent siblings", async () => {
+    const fixture = await remoteFixture("remote-token-absent-sibling");
+    const canonical = legacyRemoteRequest(fixture, "op-token-canonical", "20260921-token-canonical", "Token canonical");
+    const sibling = legacyRemoteRequest(fixture, "op-token-sibling", "20260921-token-sibling", "Token sibling");
+    const seeded = await seedPreparedRemoteRegistration(fixture, canonical);
+    await confirmFrozenIntent(fixture.context, seeded.remoteOperationId);
+    await seedPreparedRemoteRegistration(fixture, sibling, { freeze: false });
+    const stale = fixture.token;
+    const advance = legacyRemoteRequest(fixture, "op-token-advance", "20260921-token-advance", "Token advance", "wf-token-advance");
+    await commitExecutionRegistration(registrationContext(fixture, "wf-token-advance"), advance);
+    const context = registrationContext(fixture, WORKFLOW_ID);
+
+    const staleRefusal = await refusalOf(() =>
+      commitExecutionRegistration(context, { ...canonical, expected: stale }),
+    );
+    expect(staleRefusal.code).toBe("execution.stale-token");
+    expect(await intentPhases(fixture.context, "op-token-canonical")).toEqual(["prepared"]);
+    expect(await intentPhases(fixture.context, "op-token-sibling")).toEqual(["prepared"]);
+    expect(outboxRows(fixture.context)).toHaveLength(1);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 0 });
+
+    const handle = await openStore(fixture.context, "read");
+    const foreign = executionToken("workflow", handle.storeId, handle.epoch, [WORKFLOW_ID], 1);
+    handle.close();
+    const foreignRefusal = await refusalOf(() =>
+      commitExecutionRegistration(context, { ...canonical, expected: foreign }),
+    );
+    expect(foreignRefusal.code).toBe("execution.token-kind");
+    expect(await intentPhases(fixture.context, "op-token-sibling")).toEqual(["prepared"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 0 });
+  });
+
+  test("an unexpected journal opener error propagates", async () => {
+    const fixture = await remoteFixture("remote-unexpected-journal-error");
+    const request = legacyRemoteRequest(fixture, "op-unexpected-journal", "20260921-unexpected-journal", "Unexpected journal");
+    setRegistrationJournalOpenerForTest(async () => {
+      throw Object.assign(new Error("unexpected journal failure"), { code: "execution.operation-conflict" });
+    });
+    let refusal: { code: string; message: string; details?: unknown };
+    try {
+      refusal = await refusalOf(() => commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), request));
+    } finally {
+      setRegistrationJournalOpenerForTest(undefined);
+    }
+    expect(refusal.code).toBe("execution.operation-conflict");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 0 });
   });
 
   test("a sibling frozen after the absence read is not orphaned", async () => {
