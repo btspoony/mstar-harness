@@ -1,10 +1,14 @@
-# Reusable lint workflow. A consumer repository adds one caller step:
+# Reusable lint workflow. A consumer repository adds one caller JOB — `uses:`
+# on a job, never on a step — and the job needs nothing else:
 #
-#   - uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
-#     with:
-#       checks: code
-#       version: 5.0.2
+#   jobs:
+#     lint:
+#       uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
+#       with:
+#         checks: code
+#         version: 5.0.2
 #
+# A caller with its own job graph pins it with `needs:` on that job instead.
 # The input table and the check -> command mapping are documented in
 # README.md ("CI lint workflow"). Every check runs `mstar-harness lint` with
 # `--profile <profile>` and, unless `annotations` is false, `--annotations`,
@@ -209,9 +213,12 @@ jobs:
             exit 1
           fi
 
-      # Fails on an unpublished version; npx reuses the cache in every check
-      # below. The probe keeps the workflow loadable against a CLI published
-      # before --profile / --annotations existed (the current `latest` at
+      # Fails on an unpublished version. The CLI is installed into its own
+      # prefix and its bin directory is added to PATH, so every check below
+      # calls the same `mstar-harness` executable: `npx --version` works but the
+      # bin npx resolves is not reliably on PATH on the runner.
+      # The probe keeps the workflow loadable against a CLI published before
+      # --profile / --annotations existed (the current `latest` at
       # pre-release time): those flags are passed only when `lint --help`
       # advertises them, and a notice records the downgrade — so a caller
       # pinned to the previous release still passes, and the flags switch on
@@ -222,8 +229,13 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          npx -y "@mstar-harness/cli@${VERSION}" --version
-          help="$(npx -y "@mstar-harness/cli@${VERSION}" lint --help 2>&1 || true)"
+          dir="$RUNNER_TEMP/lint-cli"
+          mkdir -p "$dir"
+          npm install --no-save --no-package-lock --prefix "$dir" "@mstar-harness/cli@${VERSION}"
+          bin="$dir/node_modules/.bin"
+          "$bin/mstar-harness" --version
+          echo "$bin" >> "$GITHUB_PATH"
+          help="$("$bin/mstar-harness" lint --help 2>&1 || true)"
           if printf '%s' "$help" | grep -q -- '--profile'; then
             echo "profile=true" >> "$GITHUB_OUTPUT"
           else
@@ -243,7 +255,6 @@ jobs:
       - name: Lint code
         if: contains(steps.validate.outputs.checks, ' code ')
         env:
-          VERSION: ${{ inputs.version }}
           TARGET: ${{ inputs.target }}
           PROFILE: ${{ inputs.profile }}
           ANNOTATIONS: ${{ inputs.annotations }}
@@ -256,12 +267,11 @@ jobs:
           if [ "$HAS_PROFILE" = "true" ]; then args+=(--profile "$PROFILE"); fi
           if [ -n "$BASE" ]; then args+=(--diff-base "$BASE"); fi
           if [ "$ANNOTATIONS" = "true" ] && [ "$HAS_ANNOTATIONS" = "true" ]; then args+=(--annotations); fi
-          npx -y "@mstar-harness/cli@${VERSION}" lint "$TARGET" "${args[@]}"
+          mstar-harness lint "$TARGET" "${args[@]}"
 
       - name: Lint adr
         if: contains(steps.validate.outputs.checks, ' adr ')
         env:
-          VERSION: ${{ inputs.version }}
           PROFILE: ${{ inputs.profile }}
           ANNOTATIONS: ${{ inputs.annotations }}
           HAS_PROFILE: ${{ steps.install.outputs.profile }}
@@ -273,12 +283,11 @@ jobs:
           if [ "$HAS_PROFILE" = "true" ]; then args+=(--profile "$PROFILE"); fi
           if [ -n "$BASE" ]; then args+=(--diff-base "$BASE"); fi
           if [ "$ANNOTATIONS" = "true" ] && [ "$HAS_ANNOTATIONS" = "true" ]; then args+=(--annotations); fi
-          npx -y "@mstar-harness/cli@${VERSION}" lint "${args[@]}"
+          mstar-harness lint "${args[@]}"
 
       - name: Lint specs
         if: contains(steps.validate.outputs.checks, ' specs ')
         env:
-          VERSION: ${{ inputs.version }}
           PROFILE: ${{ inputs.profile }}
           ANNOTATIONS: ${{ inputs.annotations }}
           HAS_PROFILE: ${{ steps.install.outputs.profile }}
@@ -290,12 +299,11 @@ jobs:
           if [ "$HAS_PROFILE" = "true" ]; then args+=(--profile "$PROFILE"); fi
           if [ -n "$BASE" ]; then args+=(--diff-base "$BASE"); fi
           if [ "$ANNOTATIONS" = "true" ] && [ "$HAS_ANNOTATIONS" = "true" ]; then args+=(--annotations); fi
-          npx -y "@mstar-harness/cli@${VERSION}" lint "${args[@]}"
+          mstar-harness lint "${args[@]}"
 
       - name: Lint knowledge
         if: contains(steps.validate.outputs.checks, ' knowledge ')
         env:
-          VERSION: ${{ inputs.version }}
           PROFILE: ${{ inputs.profile }}
           ANNOTATIONS: ${{ inputs.annotations }}
           HAS_PROFILE: ${{ steps.install.outputs.profile }}
@@ -307,12 +315,11 @@ jobs:
           if [ "$HAS_PROFILE" = "true" ]; then args+=(--profile "$PROFILE"); fi
           if [ -n "$BASE" ]; then args+=(--diff-base "$BASE"); fi
           if [ "$ANNOTATIONS" = "true" ] && [ "$HAS_ANNOTATIONS" = "true" ]; then args+=(--annotations); fi
-          npx -y "@mstar-harness/cli@${VERSION}" lint "${args[@]}"
+          mstar-harness lint "${args[@]}"
 
       - name: Lint skill
         if: contains(steps.validate.outputs.checks, ' skill ')
         env:
-          VERSION: ${{ inputs.version }}
           TARGET: ${{ inputs.target }}
           PROFILE: ${{ inputs.profile }}
           ANNOTATIONS: ${{ inputs.annotations }}
@@ -333,12 +340,11 @@ jobs:
           if [ "$HAS_PROFILE" = "true" ]; then args+=(--profile "$PROFILE"); fi
           if [ -n "$BASE" ]; then args+=(--diff-base "$BASE"); fi
           if [ "$ANNOTATIONS" = "true" ] && [ "$HAS_ANNOTATIONS" = "true" ]; then args+=(--annotations); fi
-          npx -y "@mstar-harness/cli@${VERSION}" lint "$TARGET/SKILL.md" "${args[@]}"
+          mstar-harness lint "$TARGET/SKILL.md" "${args[@]}"
 
       - name: Lint markdown
         if: contains(steps.validate.outputs.checks, ' markdown ')
         env:
-          VERSION: ${{ inputs.version }}
           TARGET: ${{ inputs.target }}
           PROFILE: ${{ inputs.profile }}
           ANNOTATIONS: ${{ inputs.annotations }}
@@ -351,4 +357,4 @@ jobs:
           if [ "$HAS_PROFILE" = "true" ]; then args+=(--profile "$PROFILE"); fi
           if [ -n "$BASE" ]; then args+=(--diff-base "$BASE"); fi
           if [ "$ANNOTATIONS" = "true" ] && [ "$HAS_ANNOTATIONS" = "true" ]; then args+=(--annotations); fi
-          npx -y "@mstar-harness/cli@${VERSION}" lint "$TARGET" "${args[@]}"
+          mstar-harness lint "$TARGET" "${args[@]}"

@@ -34,6 +34,13 @@ export type ValidationResult = {
   message: string;
   fix?: string;
   /**
+   * The document this violation is about, when a check walks a TREE and one row
+   * covers many files (`lintSpecsTree`): the tree-relative path, or `README.md`
+   * for an index-level finding. A single-document check leaves it unset — its
+   * caller already knows the file.
+   */
+  file?: string;
+  /**
    * Backward-compat alias codes for the same violation, emitted by the
    * engine's single parser (e.g. the Slice-2 `assignment.presence.*`
    * namespace kept as aliases on the three core Assignment field

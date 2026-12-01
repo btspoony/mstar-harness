@@ -131,7 +131,7 @@ describe("performTagActions", () => {
     const git: Git = (argv) => {
       if (argv[0] === "push" && argv[2] === "refs/tags/v5") {
         majorPushes += 1;
-        throw new Error("rejected (lease conflict)");
+        throw new Error("! [rejected] refs/tags/v5 -> v5 (stale info)");
       }
       calls.push([...argv]);
     };
@@ -157,7 +157,7 @@ describe("performTagActions", () => {
     const git: Git = (argv) => {
       if (argv[0] === "push" && argv[2] === "refs/tags/v5") {
         majorPushes += 1;
-        if (majorPushes === 1) throw new Error("rejected (lease conflict)");
+        if (majorPushes === 1) throw new Error("! [rejected] refs/tags/v5 -> v5 (stale info)");
       }
       calls.push([...argv]);
     };
@@ -172,12 +172,31 @@ describe("performTagActions", () => {
     expect(calls.at(-1)).toEqual(["push", "origin", "refs/tags/v5", "--force-with-lease=refs/tags/v5:dddd"]);
   });
 
+  test("a push failure that is not a lease rejection fails with its own message and is not retried", () => {
+    let majorPushes = 0;
+    const git: Git = (argv) => {
+      if (argv[0] === "push" && argv[2] === "refs/tags/v5") {
+        majorPushes += 1;
+        // A protected tag: the remote rejected the ref for a reason a re-read
+        // and a fresh lease cannot change.
+        throw new Error("! [remote rejected] refs/tags/v5 -> refs/tags/v5 (protected tag)\nerror: GH006: Protected tag update failed");
+      }
+    };
+    expect(() => performTagActions(
+      "5.0.2",
+      facts({ majorTagOid: "bbbb", majorCommitSha: "bbbb", majorVersion: "4.9.9" }),
+      git,
+      () => ({ tagOid: "aaaa", commitOid: "aaaa", version: "4.9.9" }),
+    )).toThrow("GH006");
+    expect(majorPushes).toBe(1);
+  });
+
   test("a persistent conflict fails after the attempts run out", () => {
     let majorPushes = 0;
     const git: Git = (argv) => {
       if (argv[0] === "push" && argv[2] === "refs/tags/v5") {
         majorPushes += 1;
-        throw new Error("rejected (lease conflict)");
+        throw new Error("! [rejected] refs/tags/v5 -> v5 (stale info)");
       }
     };
     expect(() => performTagActions(
@@ -195,7 +214,7 @@ describe("performTagActions", () => {
     const git: Git = (argv) => {
       if (argv[0] === "push" && argv[2] === "refs/tags/v5") {
         majorPushes += 1;
-        throw new Error("rejected (lease conflict)");
+        throw new Error("! [rejected] refs/tags/v5 -> v5 (stale info)");
       }
       calls.push([...argv]);
     };

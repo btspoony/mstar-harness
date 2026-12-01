@@ -112,6 +112,18 @@ export function readRemoteMajor(majorTag: string, git: RemoteGit): MajorObservat
 }
 
 /**
+ * A `--force-with-lease` rejection and nothing else: git prints `(stale info)`
+ * exactly when the observed oid no longer matches the remote ref. A protected
+ * tag (`GH006`, `(remote rejected)`), an auth failure and a network failure are
+ * different causes with different fixes, so they must not be retried as if a
+ * concurrent release had moved the tag.
+ */
+function isLeaseConflict(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /\(stale info\)/.test(message);
+}
+
+/**
  * see scripts/release-major-tag.test.ts — the exact tag is created first
  * (today's annotated form), then the lightweight major tag is pushed under a
  * lease on the OBSERVED remote tag OBJECT oid
@@ -120,7 +132,8 @@ export function readRemoteMajor(majorTag: string, git: RemoteGit): MajorObservat
  * cannot regress a newer major that landed in between. On a lease conflict
  * the remote tag is re-read and the decision re-evaluated: a newer release's
  * major is left alone, a still-stale or missing one is retried with the
- * fresh lease, and only a persistent conflict fails the run.
+ * fresh lease, and only a persistent conflict fails the run. Any other push
+ * failure is rethrown unchanged — retrying it would hide the real cause.
  */
 export function performTagActions(
   version: string,
@@ -145,7 +158,10 @@ export function performTagActions(
     try {
       git(["push", "origin", `refs/tags/${majorTag}`, lease]);
       return current;
-    } catch {
+    } catch (error) {
+      // A cause other than a lease rejection is the caller's to fix, so it
+      // fails here with its own message instead of burning the attempts.
+      if (!isLeaseConflict(error)) throw error;
       const fresh = rereadMajor();
       facts = { ...facts, majorTagOid: fresh.tagOid, majorCommitSha: fresh.commitOid, majorVersion: fresh.version };
       const redecided = planTagActions(version, facts);

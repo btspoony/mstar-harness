@@ -165,19 +165,28 @@ function annotationLine(file: string, violation: { code: string; message: string
  * the envelope untouched, so stdout, the exit code and the stderr count lines
  * stay byte-identical to a run without the flag. Rows come from `data.results`
  * on an ok envelope and `details.results` on a refusal.
+ *
+ * `file=` is checkout-relative, as the workflow-command grammar requires: the
+ * envelope keeps its absolute paths and only the annotation boundary rewrites
+ * them. A row whose path sits outside `root` keeps its whole path — there is no
+ * root-relative spelling, and a `../` traversal a runner cannot resolve is worse.
  */
-function annotate(envelope: CommandEnvelope, write: ((line: string) => void) | undefined): CommandEnvelope {
+function annotate(envelope: CommandEnvelope, write: ((line: string) => void) | undefined, root: string): CommandEnvelope {
   if (write === undefined) return envelope;
   const rows = envelope.status === "ok" && isPlainRecord(envelope.data) && Array.isArray(envelope.data.results)
     ? envelope.data.results
     : isPlainRecord(envelope.details) && Array.isArray(envelope.details.results)
       ? envelope.details.results
       : [];
+  const relative = (file: string): string => {
+    const rel = path.relative(root, file);
+    return rel === "" || rel.startsWith("..") || path.isAbsolute(rel) ? file : rel.split(path.sep).join("/");
+  };
   for (const row of rows) {
     if (!isPlainRecord(row) || typeof row.file !== "string" || !Array.isArray(row.violations)) continue;
     for (const violation of row.violations) {
       if (!isPlainRecord(violation) || typeof violation.code !== "string" || typeof violation.message !== "string") continue;
-      write(annotationLine(row.file, violation as { code: string; message: string; line?: number }));
+      write(annotationLine(relative(row.file), violation as { code: string; message: string; line?: number }));
     }
   }
   return envelope;
@@ -245,9 +254,13 @@ const pathInputs: Record<(typeof verbs)[number], readonly PathInput[]> = {
   "worktree.check": [],
   "worktree.qc-alignment": [{ field: "files", subject: "the assignment file", each: true }],
   "review.seats": [{ field: "assignmentFile", subject: "the assignment file" }],
-  // see packages/commands/src/families/launch-workspace.ts — an omitted optional
-  // path input is accepted; only a relative value is refused.
-  lint: [{ field: "target", subject: "the lint target", optional: true }],
+  // `lint` is root-free: an omitted target falls back to --type corpus
+  // resolution (and, with no --type, to a usage refusal), and both read the
+  // invocation directory. Unlike `skillsDir`, the omission is NOT derived from
+  // another named input, so on a launch-directory connection it must be
+  // refused rather than resolved there.
+  // see packages/commands/src/families/launch-workspace.ts
+  lint: [{ field: "target", subject: "the lint target" }],
   "design-md.validate": [{ field: "dir", subject: "the design directory" }],
   "compound.validate": [],
   "skill.lint": [{ field: "skillDir", subject: "the skill directory" }],
@@ -391,14 +404,20 @@ function corpusRefusal(
   const { declared, candidates } = fact;
   const tried = candidates.join(", ");
   const scope = declared === null ? `no .mstarc [config] ${entry.mstarcKey}` : `.mstarc [config] ${entry.mstarcKey} = ${declared}`;
-  // see scripts/lint-refusal-quality.ts — the prover reads literals only, and a
-  // `not-directory` cause names the shape the declaration has to have.
-  const asDirectory = cause === "not-directory" ? " as a directory" : "";
+  // see scripts/lint-refusal-quality.ts — the prover proves literal recovery
+  // text only, so each type and cause names its own whole literal rather than
+  // interpolating the key or the "as a directory" suffix into a template.
   const recovery = type === "adr"
-    ? `declare adr_dir in .mstarc${asDirectory}, create the directory, or pass it as the target`
+    ? cause === "not-directory"
+      ? "declare adr_dir in .mstarc as a directory, create the directory, or pass it as the target"
+      : "declare adr_dir in .mstarc, create the directory, or pass it as the target"
     : type === "specs"
-      ? `declare specs_dir in .mstarc${asDirectory}, create the directory, or pass it as the target`
-      : `declare knowledge_dir in .mstarc${asDirectory}, create the directory, or pass it as the target`;
+      ? cause === "not-directory"
+        ? "declare specs_dir in .mstarc as a directory, create the directory, or pass it as the target"
+        : "declare specs_dir in .mstarc, create the directory, or pass it as the target"
+      : cause === "not-directory"
+        ? "declare knowledge_dir in .mstarc as a directory, create the directory, or pass it as the target"
+        : "declare knowledge_dir in .mstarc, create the directory, or pass it as the target";
   return {
     ok: false,
     envelope: refusal(
@@ -435,26 +454,57 @@ function fileRatchet(changed: { root: string; ranges: Map<string, [number, numbe
   };
 }
 
+/** One `results[]` row of a document layer: the file it is about, its findings. */
+type DocRow = { readonly file: string; readonly violations: Violation[] };
+
+/**
+ * A TREE check's rows. Each finding is grouped by the file that names it, so an
+ * annotation points at the offending document. A tree with no findings keeps ONE
+ * row for the directory: an empty `results[]` would be indistinguishable from a
+ * run that selected nothing, and the row is what proves the tree was judged.
+ */
+function treeRows(
+  tree: string,
+  findings: readonly { readonly file?: string; readonly violation: Violation }[],
+): DocRow[] {
+  if (findings.length === 0) return [{ file: tree, violations: [] }];
+  const rows = new Map<string, Violation[]>();
+  for (const { file, violation } of findings) {
+    const row = rows.get(path.join(tree, file ?? ".")) ?? [];
+    row.push(violation);
+    rows.set(path.join(tree, file ?? "."), row);
+  }
+  return [...rows].map(([file, violations]) => ({ file, violations }));
+}
+
 /** The two document layers (`skills/mstar-artifacts/references/knowledge-and-designs.md`):
  * a directory is the tree check, a single file is that document's own check.
  * Their findings carry no line, so the ratchet is file-level: a file the diff
  * does not touch reports nothing, and `undefined` means the target contributes
- * no `results[]` row at all. */
+ * no `results[]` row at all.
+ *
+ * A TREE check returns one row per offending DOCUMENT, never one row for the
+ * directory: a row's `file` is what `--annotations` names, and an annotation on
+ * a directory points a reviewer at nothing. A tree finding whose subject is the
+ * tree itself (an unclassed bucket directory, a missing or dead index link)
+ * keeps the directory or `README.md` it names. */
 function lintDocLayer(
   type: "specs" | "adr",
   target: string,
   isDir: boolean,
   profile: LintProfile,
   ratchet?: { readonly key: (file: string) => string; readonly keys: () => Iterable<string>; readonly file: (file: string) => boolean; readonly under: (dir: string) => boolean },
-): Violation[] | undefined {
+): DocRow[] | undefined {
   if (type === "specs" && isDir) {
     // see packages/engine/src/lint.ts — the tree check names documents in
     // messages only, so one touched member judges the whole tree.
     if (ratchet !== undefined && !ratchet.under(target)) return undefined;
-    return lintSpecsTree(target, { profile }).violations;
+    // see packages/engine/src/lint.ts `lintSpecsTree` — each finding names its
+    // document, so the tree's findings group into one row per document.
+    return treeRows(target, lintSpecsTree(target, { profile }).violations.map((violation) => ({ file: violation.file, violation })));
   }
   if (!isDir && ratchet !== undefined && !ratchet.file(target)) return undefined;
-  if (type === "specs") return lintSpecsDoc(readFileSync(target, "utf8"), target, { profile }).violations;
+  if (type === "specs") return [{ file: target, violations: lintSpecsDoc(readFileSync(target, "utf8"), target, { profile }).violations }];
   if (isDir) {
     const failures = lintAdrTree(target, { profile }).failures;
     // see packages/engine/src/lint.ts — a bucket/class failure names a DIRECTORY,
@@ -469,19 +519,25 @@ function lintDocLayer(
       for (const changedPath of ratchet!.keys()) if (changedPath.startsWith(prefix)) return true;
       return false;
     };
-    return (ratchet === undefined ? failures : failures.filter(touched))
-      .map((failure: AdrLintFailure) => ({
-        ok: false as const, severity: "medium" as const, code: failure.code, message: failure.message, fix: failure.recovery,
-      }));
+    // One row per file the failure names: a record failure carries its own
+    // document, a bucket/class failure carries the directory it is about.
+    // see packages/engine/src/lint.ts `AdrLintFailure.file`
+    return treeRows(target, (ratchet === undefined ? failures : failures.filter(touched)).map((failure) => ({
+      file: failure.file,
+      violation: { ok: false as const, severity: "medium" as const, code: failure.code, message: failure.message, fix: failure.recovery },
+    })));
   }
   // why: under `generic` a named ADR file earns only the fence check — the
   // `{bucket}/{class}/` usage refusal and the record contract are this
   // harness's layout.
   // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
   if (profile === "generic") {
-    return lintAdrDoc(readFileSync(target, "utf8"), target).map((failure) => ({
-      ok: false as const, severity: "medium" as const, code: failure.code, message: failure.message, fix: failure.recovery,
-    }));
+    return [{
+      file: target,
+      violations: lintAdrDoc(readFileSync(target, "utf8"), target).map((failure) => ({
+        ok: false as const, severity: "medium" as const, code: failure.code, message: failure.message, fix: failure.recovery,
+      })),
+    }];
   }
   const root = adrRootOf(target);
   if (root === null) throw new SddScriptError(`usage: lint <file> --type adr — ${target} is not under {ADR_DIR}/{bucket}/{class}/`, 2);
@@ -495,9 +551,12 @@ function lintDocLayer(
   ) {
     throw new SddScriptError(`usage: lint <file> --type adr — ${target} is not a record at {ADR_DIR}/{bucket}/{class}/<record>.md`, 2);
   }
-  return lintAdrTree(root).failures
-    .filter((failure: AdrLintFailure) => failure.file === rel)
-    .map((failure) => ({ ok: false as const, severity: "medium" as const, code: failure.code, message: failure.message, fix: failure.recovery }));
+  return [{
+    file: target,
+    violations: lintAdrTree(root).failures
+      .filter((failure: AdrLintFailure) => failure.file === rel)
+      .map((failure) => ({ ok: false as const, severity: "medium" as const, code: failure.code, message: failure.message, fix: failure.recovery })),
+  }];
 }
 
 function collectTargets(dir: string, accept: (file: string) => boolean = (file) => lintType(file) !== null): string[] {
@@ -1121,11 +1180,17 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
         // diff map serves the line-level code arm and the file-level document arms.
         const changed = input.diffBase === undefined ? undefined : await changedLineRanges(context, input.diffBase);
         const ratchet = changed === undefined ? undefined : fileRatchet(changed);
+        // why: `file=` is checkout-relative, so the annotation boundary needs the
+        // checkout root. The envelope keeps the absolute paths it always carried;
+        // probing only when annotations are on keeps a plain run spawn-free.
+        const annotationRoot = annotations === undefined
+          ? context.cwd
+          : probeCheckoutRoot(context.cwd) ?? (await gitTop(context)) ?? context.cwd;
         if (forced === "specs" || forced === "adr") {
           // Document layers: a directory is the tree check, a file is one document.
-          const violations = lintDocLayer(forced, abs, isDir, profile as LintProfile, ratchet);
-          const results = violations === undefined ? [] : [{ file: abs, violations, markers: [] as string[] }];
-          return annotate(results.some((result) => result.violations.length) ? refusal(id, results[0]!.violations[0]?.code ?? "lint.violations", "lint violations found", { results }, rerun) : ok(id, { results }), annotations);
+          const rows = lintDocLayer(forced, abs, isDir, profile as LintProfile, ratchet);
+          const results = (rows ?? []).map((row) => ({ ...row, markers: [] as string[] }));
+          return annotate(results.some((result) => result.violations.length) ? refusal(id, results.flatMap((r) => r.violations)[0]?.code ?? "lint.violations", "lint violations found", { results }, rerun) : ok(id, { results }), annotations, annotationRoot);
         }
         if (forced === "markdown") {
           // see packages/engine/src/markdown-links.ts — a link resolves against
@@ -1208,7 +1273,7 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
             }
           }
           const results = kept.map((source) => ({ file: path.join(root, source), violations: rows.get(source) ?? [], markers: [] as string[] }));
-          return annotate(results.some((result) => result.violations.length) ? refusal(id, results.flatMap((r) => r.violations)[0]?.code ?? "lint.violations", "lint violations found", { results }, rerun) : ok(id, { results }), annotations);
+          return annotate(results.some((result) => result.violations.length) ? refusal(id, results.flatMap((r) => r.violations)[0]?.code ?? "lint.violations", "lint violations found", { results }, rerun) : ok(id, { results }), annotations, annotationRoot);
         }
         const accept = forced === undefined ? undefined : typeAccept[forced as LintType];
         // why: `iteration` names ONE document, so a file the caller names is
@@ -1251,7 +1316,7 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
           const unresolved = results.reduce((total, result) => total + result.markers.filter((marker) => marker.startsWith(UNRESOLVED_POINTER_MARKER_PREFIX)).length, 0);
           if (unresolved > 0) context.effects.writeStderr?.(`unresolved comment pointers: ${unresolved}`);
         }
-        return annotate(results.some((result) => result.violations.length) ? refusal(id, results.flatMap((r) => r.violations)[0]?.code ?? "lint.violations", "lint violations found", { results }, rerun) : ok(id, { results }), annotations);
+        return annotate(results.some((result) => result.violations.length) ? refusal(id, results.flatMap((r) => r.violations)[0]?.code ?? "lint.violations", "lint violations found", { results }, rerun) : ok(id, { results }), annotations, annotationRoot);
       }
       case "design-md.validate": {
         const dir = absolute(context.cwd, required(input.dir, "usage: design-md validate <dir>"));
