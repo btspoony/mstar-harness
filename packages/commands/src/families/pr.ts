@@ -230,9 +230,10 @@ export function registeredReviewPublisherIds(): readonly string[] {
   return [...reviewPublishers.keys()];
 }
 
-/** why: gh prints `gh: HTTP <status>: <message>` — or the bare `HTTP <status>` line a
- * wrapper forwards — only when the server answered the request, which makes the
- * failure a definite rejection. Only a status report that STARTS a line counts:
+/** see skills/mstar-audit/references/pr-review.md — gh prints
+ * `gh: HTTP <status>: <message>` — or the bare `HTTP <status>` line a wrapper
+ * forwards — only when the server answered the request, which makes the failure
+ * a definite rejection. Only a status report that STARTS a line counts:
  * parenthesized or mid-sentence numbers, and any signalled process, leave the
  * outcome unknown. */
 function rejectedStatus(stderr: string): number | undefined {
