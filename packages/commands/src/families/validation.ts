@@ -46,6 +46,7 @@ import {
   readMainWorktree,
   probeCheckoutRoot,
   resolveHarnessDir,
+  lintAdrDoc,
   lintAdrTree,
   lintIterationCompass,
   lintFiveQuestion,
@@ -76,6 +77,7 @@ import {
   checkParagraphAnchoring,
   readTrackedMarkdown,
   type MarkdownLinkDiagnostic,
+  type LintProfile,
   type AssignmentSourceResult,
   type GateResult,
   type ActiveLifecycleBranch,
@@ -109,7 +111,7 @@ const tracksSchema = z.array(
 type Input = {
   assignmentFile?: string; branch?: string; planId?: string; plan?: string; workflow?: string; harness?: string; integration?: string;
   mainBranch?: string; control?: string; entry?: boolean; l2?: boolean; controlClean?: boolean; tracks?: { worktreePath: string; workingBranch: string }[]; files?: string[]; mode?: string; reviewers?: string[];
-  target?: string; type?: string; prVariant?: boolean; diffBase?: string; wrap?: boolean; dir?: string; docPath?: string; knowledgeDir?: string;
+  target?: string; type?: string; prVariant?: boolean; diffBase?: string; wrap?: boolean; profile?: string; dir?: string; docPath?: string; knowledgeDir?: string;
   skillDir?: string; rolesDir?: string; skillsDir?: string; reportFile?: string;
 };
 /** see packages/commands/src/families/validation.ts `lintOne` — `line` is 1-based; a rule that computes one sets it so the annotation output can locate the finding. */
@@ -121,7 +123,7 @@ const schemas: Record<(typeof verbs)[number], z.ZodType<Input>> = {
   "worktree.check": z.object({ planId: z.string().optional(), plan: z.string().optional(), workflow: z.string().optional(), harness: z.string().optional(), integration: z.string().optional(), mainBranch: z.string().optional(), control: z.string().optional(), entry: z.boolean().optional(), l2: z.boolean().optional(), controlClean: z.boolean().optional(), tracks: tracksSchema.optional() }),
   "worktree.qc-alignment": z.object({ files: z.array(z.string()).optional() }),
   "review.seats": z.object({ assignmentFile: z.string().optional(), mode: z.string().optional(), reviewers: z.array(z.string()).optional() }),
-  lint: z.object({ target: z.string().optional(), type: z.string().optional(), prVariant: z.boolean().optional(), diffBase: z.string().optional(), wrap: z.boolean().optional() }),
+  lint: z.object({ target: z.string().optional(), type: z.string().optional(), prVariant: z.boolean().optional(), diffBase: z.string().optional(), wrap: z.boolean().optional(), profile: z.string().optional() }),
   "design-md.validate": z.object({ dir: z.string().optional() }),
   "compound.validate": z.object({ docPath: z.string().optional(), knowledgeDir: z.string().optional() }),
   "skill.lint": z.object({ skillDir: z.string().optional() }),
@@ -275,15 +277,26 @@ const typeAccept: Partial<Record<LintType, (file: string) => boolean>> = {
 /** why: `fixtures` is pruned from EVERY walk this collector feeds (comment, provenance, any `--type`), not just the comment one: those trees hold deliberately broken artifacts (a `broken-skill` SKILL.md among them), so walking them would report the fixtures' own defects as the tree's, and a narrower prune would only add that noise. Other entries are build output no walk reads. The provenance guard in `scripts/drift-lint.ts` keeps its own exempt set for its own walk. */
 const skipDirs: Record<string, true> = { node_modules: true, ".git": true, dist: true, coverage: true, ".turbo": true, fixtures: true };
 type LintType = "plan" | "skill" | "strategy" | "report" | "code" | "finding" | "provenance" | "specs" | "adr" | "acceptance" | "iteration" | "knowledge";
+/** The types whose whole rule set is this harness's methodology: the generic
+ * profile has no rule for them, so an explicit `--type` refuses and a walk
+ * skips the file.
+ * see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles */
+const MSTAR_ONLY_TYPES: readonly LintType[] = ["plan", "strategy", "report", "finding", "acceptance", "iteration", "provenance"];
+const MSTAR_ONLY_TYPES_LIST = MSTAR_ONLY_TYPES.join(" | ");
 function lintType(file: string): LintType | null {
   const base = path.basename(file);
+  // why: the dialect rules belong to code, so a non-Markdown file is code no
+  // matter which directory it sits in - `plans/scan.ts` is not a plan.
+  // see packages/commands/src/families/validation.ts `lintType`
+  const ext = path.extname(base).toLowerCase();
+  if (ext !== ".md" && codeExtensions[ext] === true) return "code";
   if (base === "delivery-compass.md") return "iteration";
   if (base === "STRATEGY.md") return "strategy";
   if (base === "SKILL.md") return "skill";
   if (/^task-\d+-report\.md$/i.test(base)) return "report";
   const dir = path.dirname(file);
   if (dir.includes(`${path.sep}plans${path.sep}`) || dir.endsWith(`${path.sep}plans`) || /^\d{8}-[a-z0-9.-]+\.md$/i.test(base)) return "plan";
-  return codeExtensions[path.extname(base).toLowerCase()] ? "code" : null;
+  return null;
 }
 /** The ADR root a record file belongs to: walk `{bucket}/{class}/` upward.
  * A file outside that shape has no root, so no record check applies. */
@@ -398,18 +411,19 @@ function lintDocLayer(
   type: "specs" | "adr",
   target: string,
   isDir: boolean,
+  profile: LintProfile,
   ratchet?: { readonly key: (file: string) => string; readonly keys: () => Iterable<string>; readonly file: (file: string) => boolean; readonly under: (dir: string) => boolean },
 ): Violation[] | undefined {
   if (type === "specs" && isDir) {
     // see packages/engine/src/lint.ts — the tree check names documents in
     // messages only, so one touched member judges the whole tree.
     if (ratchet !== undefined && !ratchet.under(target)) return undefined;
-    return lintSpecsTree(target).violations;
+    return lintSpecsTree(target, { profile }).violations;
   }
   if (!isDir && ratchet !== undefined && !ratchet.file(target)) return undefined;
-  if (type === "specs") return lintSpecsDoc(readFileSync(target, "utf8"), target).violations;
+  if (type === "specs") return lintSpecsDoc(readFileSync(target, "utf8"), target, { profile }).violations;
   if (isDir) {
-    const failures = lintAdrTree(target).failures;
+    const failures = lintAdrTree(target, { profile }).failures;
     // see packages/engine/src/lint.ts — a bucket/class failure names a DIRECTORY,
     // so it is touched when any changed file lives under it; a record failure
     // names its own file and matches exactly. Directory arms keep trailing-slash
@@ -426,6 +440,15 @@ function lintDocLayer(
       .map((failure: AdrLintFailure) => ({
         ok: false as const, severity: "medium" as const, code: failure.code, message: failure.message, fix: failure.recovery,
       }));
+  }
+  // why: under `generic` a named ADR file earns only the fence check — the
+  // `{bucket}/{class}/` usage refusal and the record contract are this
+  // harness's layout.
+  // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
+  if (profile === "generic") {
+    return lintAdrDoc(readFileSync(target, "utf8"), target).map((failure) => ({
+      ok: false as const, severity: "medium" as const, code: failure.code, message: failure.message, fix: failure.recovery,
+    }));
   }
   const root = adrRootOf(target);
   if (root === null) throw new SddScriptError(`usage: lint <file> --type adr — ${target} is not under {ADR_DIR}/{bucket}/{class}/`, 2);
@@ -585,18 +608,30 @@ function pointerResolves(target: string, cwd: string): boolean {
 }
 /** why: the two arms are not the same question - `undefined` means no ratchet
  * (every comment is reported), an empty list means the diff does not touch this
- * file, so it reports none. */
+ * file, so it reports none.
+ * see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles */
 type TouchedLines = readonly (readonly [number, number])[];
-function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, type?: LintType, prVariant = false, touched?: TouchedLines): { violations: Violation[]; markers: string[] } {
+function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, type?: LintType, prVariant = false, touched?: TouchedLines, profile: LintProfile = "mstar"): { violations: Violation[]; markers: string[] } {
+  const resolved = type ?? lintType(file);
+  // why: the generic profile has no rule for an mstar-only type, whether a
+  // walk inferred it or the caller named one file - the row stays (an MCP
+  // caller reads the file it named) and carries no violation.
+  // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
+  if (resolved !== null && profile === "generic" && (MSTAR_ONLY_TYPES as readonly string[]).includes(resolved)) return { violations: [], markers: [] };
   const text = readFileSync(file, "utf8");
   // why: the comment rules are the language's, so the file name picks the
   // dialect - a Python `//` is floor division and a `#` opens its comment.
   const dialect = sourceDialect(file);
   const violations: Violation[] = [];
   const markers: string[] = [];
-  switch (type ?? lintType(file)) {
+  switch (resolved) {
     case "plan": violations.push(...planQualityBar(text).violations); break;
-    case "skill": violations.push(...lintFrontmatter(text).violations); break;
+    case "skill":
+      // why: under `generic` only the frontmatter PRESENCE rule holds; the name
+      // and description contracts are this harness's skill-authoring rules.
+      // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
+      violations.push(...lintFrontmatter(text).violations.filter((violation) => profile === "mstar" || violation.code === "lint.frontmatter.missing"));
+      break;
     case "strategy": violations.push(...lintStrategySections(text).violations); break;
     case "report": violations.push(...assertSddTddTriple(text).violations); break;
     case "code": {
@@ -681,7 +716,11 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
     // see packages/engine/src/compound.ts validateSchemaYaml — the knowledge
     // entry applies the document schema the `compound validate` verb already
     // owns; catalog completeness is a store.db query and is not part of it.
-    case "knowledge": violations.push(...validateSchemaYaml(text).violations); break;
+    // Under `generic` only the frontmatter-presence rule holds: every other
+    // field in that schema is this harness's knowledge convention.
+    case "knowledge":
+      violations.push(...validateSchemaYaml(text).violations.filter((violation) => profile === "mstar" || violation.code === "compound.schema.missing-frontmatter"));
+      break;
     case "provenance":
       for (const citation of findProvenanceCitations(text)) violations.push({ ok: false, severity: "medium", code: `lint.provenance.${citation.kind}`, message: `provenance ${citation.kind} citation at line ${citation.line}: "${citation.match}" — tracked content must not disclose local plan/iteration ids or dated harness deep paths`, fix: `rewrite "${citation.match}" as a placeholder form (e.g. task-N-report, <plan-id>) or a synthetic example slug (any -example- segment)` });
       break;
@@ -995,6 +1034,15 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
         const forced = input.type?.trim().toLowerCase();
         const known = ["plan", "skill", "strategy", "report", "code", "finding", "provenance", "specs", "adr", "acceptance", "iteration", "knowledge", "markdown"];
         if (forced !== undefined && !known.includes(forced)) throw new SddScriptError(`usage: lint --type must be one of ${known.join(" | ")}, got ${JSON.stringify(input.type)}`, 2);
+        const profile = (input.profile ?? "generic").trim().toLowerCase();
+        if (profile !== "generic" && profile !== "mstar") throw new SddScriptError(`usage: lint --profile must be generic | mstar, got ${JSON.stringify(input.profile)}`, 2);
+        // why: an explicit mstar-only type under the default profile would run
+        // no rule and answer a convincing empty verdict, so it is a usage
+        // refusal naming the profile that has rules for it.
+        // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
+        if (profile === "generic" && forced !== undefined && (MSTAR_ONLY_TYPES as readonly string[]).includes(forced)) {
+          throw new SddScriptError(`usage: lint --type ${forced} runs mstar rules only - pass --profile mstar (generic has no rule for ${MSTAR_ONLY_TYPES_LIST})`, 2);
+        }
         const named = input.target === undefined || input.target.trim() === "" ? undefined : input.target;
         const corpus = named === undefined && forced !== undefined && forced in corpusDirs ? forced as CorpusType : undefined;
         const resolved = corpus === undefined ? undefined : resolveCorpusDir(context, corpus);
@@ -1020,21 +1068,23 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
           // see docs/knowledge/conventions/brief-acceptance-declarations.md
           throw new SddScriptError(`usage: lint <report.md> --type acceptance — the acceptance type validates one PM acceptance report and does not walk a directory; name the report file`, 2);
         }
-        // why: the recovery must rerun the SAME check, and `acceptance` is the
-        // one type whose filename inference never reproduces it, so that arm
-        // names its flag verbatim. Both arms stay literal: the refusal prover
-        // evaluates recovery text statically and cannot read `--type ${forced}`.
-        // see docs/knowledge/conventions/brief-acceptance-declarations.md
+        // why: the rerun must reproduce the SAME check - a dropped --profile
+        // would refuse an mstar-only type or silently judge by the generic
+        // column instead. Every arm stays literal: the refusal prover evaluates
+        // recovery text statically.
+        // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
         const rerun = forced === "acceptance"
-          ? "Resolve each reported lint violation, then rerun mstar lint <target> --type acceptance."
-          : "Resolve each reported lint violation, then rerun mstar lint <target>, repeating the same --type value if you supplied one.";
+          ? "Resolve each reported lint violation, then rerun mstar lint <target> --type acceptance --profile mstar."
+          : profile === "mstar"
+            ? "Resolve each reported lint violation, then rerun mstar lint <target> --profile mstar, repeating the same --type value if you supplied one."
+            : "Resolve each reported lint violation, then rerun mstar lint <target>, repeating the same --type value if you supplied one.";
         // see skills/mstar-coding-behavior/references/comments.md § Ratchet — one
         // diff map serves the line-level code arm and the file-level document arms.
         const changed = input.diffBase === undefined ? undefined : await changedLineRanges(context, input.diffBase);
         const ratchet = changed === undefined ? undefined : fileRatchet(changed);
         if (forced === "specs" || forced === "adr") {
           // Document layers: a directory is the tree check, a file is one document.
-          const violations = lintDocLayer(forced, abs, isDir, ratchet);
+          const violations = lintDocLayer(forced, abs, isDir, profile as LintProfile, ratchet);
           const results = violations === undefined ? [] : [{ file: abs, violations, markers: [] as string[] }];
           return results.some((result) => result.violations.length) ? refusal(id, results[0]!.violations[0]?.code ?? "lint.violations", "lint violations found", { results }, rerun) : ok(id, { results });
         }
@@ -1127,7 +1177,18 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
         // note must check nothing, never run the compass rule over prose.
         // see skills/mstar-iteration/references/iteration-artifact-boundaries.md
         const selected = !isDir && forced === "iteration" && !isCompass(abs) ? [] : undefined;
-        const targets = selected ?? (!isDir ? [abs] : accept === undefined ? collectTargets(abs) : collectTargets(abs, accept));
+        const walked = selected ?? (!isDir ? [abs] : accept === undefined ? collectTargets(abs) : collectTargets(abs, accept));
+        // why: an inferred mstar-only type has no rule under the default
+        // profile, so a WALKED directory reports no row for it instead of an
+        // empty verdict a caller would read as a pass; a name the caller gave
+        // keeps its row and `lintOne` returns it empty.
+        // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
+        const targets = forced !== undefined || profile === "mstar" || !isDir
+          ? walked
+          : walked.filter((file) => {
+            const inferred = lintType(file);
+            return inferred === null || !(MSTAR_ONLY_TYPES as readonly string[]).includes(inferred);
+          });
         const needsCode = targets.some((file) => (forced ?? lintType(file)) === "code");
         const repoRoot = changed?.root ?? (needsCode ? await gitTop(context) : undefined) ?? context.cwd;
         const pointerCache = new Map<string, boolean>();
@@ -1141,7 +1202,7 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
           const touched = changed === undefined || ratchet === undefined
             ? undefined
             : (changed.ranges.get(ratchet.key(file)) ?? []);
-          return { file, ...lintOne(file, repoRoot, pointerCache, forced as LintType | undefined, input.prVariant === true, touched) };
+          return { file, ...lintOne(file, repoRoot, pointerCache, forced as LintType | undefined, input.prVariant === true, touched, profile as LintProfile) };
         }).filter((result): result is { file: string; violations: Violation[]; markers: string[] } => result !== undefined);
         // why: the count is a summary written beside the envelope, so it is
         // stderr only; a run that linted no code file reports no count.
@@ -1416,12 +1477,12 @@ async function changedLineRanges(context: InvocationContext, ref: string): Promi
   return { root: canonicalPath(top.stdout), ranges };
 }
 
-const contract: Record<(typeof verbs)[number], { path: string[]; args: { key: string; required: boolean; variadic: boolean }[]; options: { key: string; flags: string; context?: "sessionId" }[]; effects: CommandDefinition["effects"]; description: string }> = {
+const contract: Record<(typeof verbs)[number], { path: string[]; args: { key: string; required: boolean; variadic: boolean }[]; options: { key: string; flags: string; help?: string; defaultValue?: unknown; context?: "sessionId" }[]; effects: CommandDefinition["effects"]; description: string }> = {
   "dispatch.validate": { path: ["dispatch", "validate"], args: [{ key: "assignmentFile", required: true, variadic: false }], options: [{ key: "branch", flags: "--branch <branch>" }], effects: ["read", "validate"], description: "Validate an Assignment's front matter fields and branch protection. Fields live ONLY in the document's `---`-fenced YAML front matter (snake_case keys: execute_as, delegation, task_category, working_branch / branch_policy, write_domain, worktree_path, control_write_paths, execution_mode, budget, return_shape, task_budget); a retired `**Label**` body-line document refuses `dispatch.assignment.legacy-format` with the front matter recovery. The file's own content may be an `Assignment file: <abs>` pointer instead, resolved under an accepted assignment home. Write domain: control requires `worktree_path`, one branch form, and a `control_write_paths` list; paths are concrete, absolute or relative to `worktree_path`, and must be gitignored in the control checkout. A trailing / declares a directory; a path without it is checked under both file and directory ignore rules and must be ignored in both." },
   "worktree.check": { path: ["worktree", "check"], args: [{ key: "planId", required: false, variadic: false }], options: [{ key: "plan", flags: "--plan <plan-id>" }, { key: "workflow", flags: "--workflow <id>" }, { key: "entry", flags: "--entry" }, { key: "harness", flags: "--harness <path>" }, { key: "integration", flags: "--integration <path>" }, { key: "mainBranch", flags: "--main-branch <branch>" }, { key: "control", flags: "--control <path>" }, { key: "l2", flags: "--l2" }, { key: "controlClean", flags: "--control-clean" }, { key: "tracks", flags: "--tracks <json>" }], effects: ["read", "validate", "process"], description: "Check engine-enforced workflow-entry facts, the L1/L2 worktree pre-dispatch gate, or the control root tracked-change gate (--control-clean: refuses while the Git main worktree carries committable changes; a repository without .mstar/ or .mstarc has no control-root contract and skips)." },
   "worktree.qc-alignment": { path: ["worktree", "qc-alignment"], args: [{ key: "files", required: true, variadic: true }], options: [], effects: ["read", "validate"], description: "Assert QC/QA Assignment alignment." },
   "review.seats": { path: ["review", "seats"], args: [{ key: "assignmentFile", required: true, variadic: false }], options: [{ key: "mode", flags: "--mode <mode>" }, { key: "reviewers", flags: "--reviewers <list>" }], effects: ["read", "validate"], description: "Map execution mode to QC seat count and assert tri identity." },
-  lint: { path: ["lint"], args: [{ key: "target", required: false, variadic: false }], options: [{ key: "type", flags: "--type <type>" }, { key: "prVariant", flags: "--pr-variant" }, { key: "diffBase", flags: "--diff-base <ref>" }, { key: "wrap", flags: "--wrap" }], effects: ["read", "validate", "process"], description: "Lint harness artifacts by content type (plan | skill | strategy | report | code | finding | provenance | specs | adr | acceptance | iteration | knowledge | markdown). A directory is walked; only `code`, `provenance` and `iteration` define a file selector (an extension set, and the `delivery-compass.md` name), so `--type` narrows that walk only for them (`--type code` is the form the comment gate runs), and `--type iteration` also selects nothing for a file that is not a `delivery-compass.md`, while every other type walks every collected file - except `specs` and `adr`, which run their own document-layer tree check instead. `--type acceptance` validates ONE PM acceptance report's front matter (plan_id, gate, verdict, generated_at) against the shared `pm-acceptance` document schema and refuses a directory target, naming the report file. An unclassified comment without `--diff-base` is an advisory marker, with one `unclassified comments: <n>` summary line on stderr; `--diff-base <ref>` turns it into a violation on any comment line the change adds or modifies (any line of a block counts), which refuses the run and exits 1. The ratchet applies to every type: `code` compares line ranges, and any other type reports a file the diff mentions at all (document findings carry no line). A corpus type (`specs` / `adr`) resolves its directory when no target is given - the `.mstarc` `[config]` declaration or the documented candidate chain, never created, and a resolved corpus must be a directory - and an absent corpus refuses `lint.corpus.absent` instead of reporting a clean tree. `knowledge` joins that set and validates every `**/*.md` under the resolved directory with the knowledge schema (`compound validate`'s document check), skipping a basename `README.md`; it never reads `store.db`, so catalog completeness is not part of it, and a FILE target is a usage refusal naming `compound validate`. `--type markdown` requires a directory target inside a git checkout: it resolves every link and heading anchor of the tracked Markdown under that directory against the checkout's whole tracked set, reporting `lint.markdown.link-missing-target` / `link-escapes-root` / `link-invalid-encoding` / `link-unreadable` / `anchor-missing` / `anchor-unsupported-fragment` with a 1-based `line`, and a `git ls-files` failure is `lint.markdown.untracked`. `--wrap` (off by default) additionally reports `lint.markdown.paragraph-wrapped` for each paragraph spanning more than one physical line; wrapping is a house style, not a defect, so it is opt-in. Under `--diff-base` a markdown source is judged only when the diff touches it." },
+  lint: { path: ["lint"], args: [{ key: "target", required: false, variadic: false }], options: [{ key: "type", flags: "--type <type>" }, { key: "prVariant", flags: "--pr-variant" }, { key: "diffBase", flags: "--diff-base <ref>" }, { key: "wrap", flags: "--wrap" }, { key: "profile", flags: "--profile <generic|mstar>", defaultValue: "generic", help: "Optional; rule profile, generic (default) or mstar. generic reports only rules that hold for any repository; mstar adds the harness methodology rules (ADR buckets, spec skeleton, plan quality bar, skill frontmatter contract, provenance citations). An mstar-only --type under generic refuses; a type with a generic column never does." }], effects: ["read", "validate", "process"], description: "Lint harness artifacts by content type (plan | skill | strategy | report | code | finding | provenance | specs | adr | acceptance | iteration | knowledge | markdown), under a rule profile: generic (default) or mstar. generic reports only the rules that hold for any repository — code comments, fences, frontmatter presence, and an ADR/spec document's fence closure plus a dead specs index link; mstar adds the harness methodology rules. An explicit mstar-only type (plan | strategy | report | finding | acceptance | iteration | provenance) under generic is a usage refusal naming --profile mstar, and a walk skips files inferred as those types. A directory is walked; only `code`, `provenance` and `iteration` define a file selector (an extension set, and the `delivery-compass.md` name), so `--type` narrows that walk only for them (`--type code` is the form the comment gate runs), and `--type iteration` also selects nothing for a file that is not a `delivery-compass.md`, while every other type walks every collected file - except `specs` and `adr`, which run their own document-layer tree check instead. `--type acceptance` validates ONE PM acceptance report's front matter (plan_id, gate, verdict, generated_at) against the shared `pm-acceptance` document schema and refuses a directory target, naming the report file. An unclassified comment without `--diff-base` is an advisory marker, with one `unclassified comments: <n>` summary line on stderr; `--diff-base <ref>` turns it into a violation on any comment line the change adds or modifies (any line of a block counts), which refuses the run and exits 1. The ratchet applies to every type: `code` compares line ranges, and any other type reports a file the diff mentions at all (document findings carry no line). A corpus type (`specs` / `adr`) resolves its directory when no target is given - the `.mstarc` `[config]` declaration or the documented candidate chain, never created, and a resolved corpus must be a directory - and an absent corpus refuses `lint.corpus.absent` instead of reporting a clean tree. `knowledge` joins that set and validates every `**/*.md` under the resolved directory with the knowledge schema (`compound validate`'s document check), skipping a basename `README.md`; it never reads `store.db`, so catalog completeness is not part of it, and a FILE target is a usage refusal naming `compound validate`. `--type markdown` requires a directory target inside a git checkout: it resolves every link and heading anchor of the tracked Markdown under that directory against the checkout's whole tracked set, reporting `lint.markdown.link-missing-target` / `link-escapes-root` / `link-invalid-encoding` / `link-unreadable` / `anchor-missing` / `anchor-unsupported-fragment` with a 1-based `line`, and a `git ls-files` failure is `lint.markdown.untracked`. `--wrap` (off by default) additionally reports `lint.markdown.paragraph-wrapped` for each paragraph spanning more than one physical line; wrapping is a house style, not a defect, so it is opt-in. Under `--diff-base` a markdown source is judged only when the diff touches it." },
   "design-md.validate": { path: ["design-md", "validate"], args: [{ key: "dir", required: true, variadic: false }], options: [], effects: ["read", "validate"], description: "Validate DESIGN.md token frontmatter, parity and completeness." },
   "compound.validate": { path: ["compound", "validate"], args: [{ key: "docPath", required: true, variadic: false }], options: [{ key: "knowledgeDir", flags: "--knowledge-dir <dir>" }], effects: ["read", "validate"], description: "Validate a knowledge document and optional index scope." },
   "skill.lint": { path: ["skill", "lint"], args: [{ key: "skillDir", required: true, variadic: false }], options: [], effects: ["read", "validate"], description: "Lint a skill directory." },

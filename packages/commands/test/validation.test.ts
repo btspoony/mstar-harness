@@ -362,7 +362,7 @@ describe("validation command family", () => {
     writeFileSync(path.join(dir, "SKILL.md"), "---\nname: valid-skill\ndescription: A fixture skill for validating documents.\n---\n// shortcut: one queue\n");
     writeFileSync(path.join(dir, "scan.ts"), "// why: the fixture carries no code\n");
     expect((await definition("lint").execute({ target: dir, type: "code" }, context(cwd))).status).toBe("ok");
-    expect((await definition("lint").execute({ target: dir, type: "provenance" }, context(cwd))).status).toBe("ok");
+    expect((await definition("lint").execute({ target: dir, type: "provenance", profile: "mstar" }, context(cwd))).status).toBe("ok");
   });
 
   test("a changed line with a forged path pointer is refused", async () => {
@@ -542,7 +542,7 @@ describe("validation command family", () => {
     mkdirSync(path.dirname(second), { recursive: true });
     writeFileSync(first, "---\nname: Bad Name\n---\nBody\n");
     writeFileSync(second, "---\nname: Also Bad\n---\nBody\n");
-    const result = await definition("lint").execute({ target: cwd }, context(cwd));
+    const result = await definition("lint").execute({ target: cwd, profile: "mstar" }, context(cwd));
     expect(result).toMatchObject({ status: "refused", details: { results: expect.arrayContaining([
       expect.objectContaining({ file: first, violations: expect.any(Array) }),
       expect.objectContaining({ file: second, violations: expect.any(Array) }),
@@ -553,7 +553,7 @@ describe("validation command family", () => {
     const cwd = tempRoot();
     const lintFile = path.join(cwd, "SKILL.md");
     writeFileSync(lintFile, "---\nname: Bad Name\n---\nBody\n");
-    expect((await definition("lint").execute({ target: lintFile }, context(cwd))).status).toBe("refused");
+    expect((await definition("lint").execute({ target: lintFile, profile: "mstar" }, context(cwd))).status).toBe("refused");
 
     const skillDir = path.join(cwd, "fixture-skill");
     mkdirSync(skillDir);

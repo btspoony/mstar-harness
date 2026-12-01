@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import path, { dirname, join } from "node:path";
 import type { CommandEffects, CommandEnvelope, InvocationContext } from "../types.js";
 import { getCommandDefinitions } from "../definitions.js";
 import { getCommandSchemas } from "./schema.js";
@@ -35,9 +35,13 @@ function lintDefinition() {
   return definition;
 }
 
+/** Every fixture in this file states this harness's methodology contract
+ * (plan bar, ADR buckets, spec skeleton, acceptance/iteration schemas), so a
+ * run names `--profile mstar`; a case asking the generic question overrides it.
+ * see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles */
 async function runLint(cwd: string, input: Record<string, unknown>) {
   const definition = lintDefinition();
-  return definition.execute(definition.input.parse(input), invocation(cwd));
+  return definition.execute(definition.input.parse({ profile: "mstar", ...input }), invocation(cwd));
 }
 
 /** Write `files` (relative path -> text) under a fresh temp root. */
@@ -103,6 +107,144 @@ Text.
 `;
 
 const SPECS_README = `# Specs\n\n| Page | Topic |\n|---|---|\n| [store](architecture/store.md) | store |\n`;
+
+describe("lint --profile", () => {
+  test("the definition publishes the option with its default", () => {
+    const descriptor = getCommandSchemas([lintDefinition()])[0]!;
+    expect(descriptor.cli.options).toContainEqual(expect.objectContaining({ key: "profile", defaultValue: "generic" }));
+    expect(descriptor.defaults.profile).toBe("generic");
+  });
+
+  test("an unknown profile value refuses with exit 2, naming both values", async () => {
+    const result = await runLint(tmpdir(), { target: "x", profile: "strict" });
+    if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
+    expect(result.exitCode).toBe(2);
+    expect(result.message).toContain('usage: lint --profile must be generic | mstar, got "strict"');
+  });
+
+  test("an explicit mstar-only type under generic refuses, naming --profile mstar", async () => {
+    const result = await withTree({ "plans/20260101-x.md": "# Plan\n\n## Goal\nShip TBD.\n" }, (dir) => runLint(dir, { target: "plans", type: "plan", profile: "generic" }));
+    if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
+    expect(result.exitCode).toBe(2);
+    expect(result.message).toContain("runs mstar rules only - pass --profile mstar");
+    expect(result.message).toContain("generic has no rule for plan | strategy | report | finding | acceptance | iteration | provenance");
+  });
+
+  test("a generic walk skips an mstar-only inferred type and still judges code", async () => {
+    const result = await withTree(
+      {
+        "plans/20260101-x.md": "# Plan\n\n## Goal\nShip TBD.\n",
+        "STRATEGY.md": "# Strategy\n\nNo sections here.\n",
+        "scan.ts": "// shortcut: one queue\nconst a = 1;\n",
+      },
+      (dir) => runLint(dir, { target: dir, profile: "generic" }),
+    );
+    expect(lintFiles(result).map((file) => file.replace(/\\/g, "/")).filter((file) => !file.includes("scan.ts"))).toEqual([]);
+    expect(lintCodes(result)).toEqual(["lint.simplify.no-upgrade-path"]);
+  });
+});
+
+describe("lint generic matrix", () => {
+  test("skill: generic keeps the missing-frontmatter code and skips the name/description contract", async () => {
+    const missing = await withTree({ "bad/SKILL.md": "# Body\n" }, (dir) => runLint(dir, { target: "bad/SKILL.md", profile: "generic" }));
+    expect(JSON.stringify(missing.details)).toContain("lint.frontmatter.missing");
+    const named = await withTree({ "bad/SKILL.md": "---\nname: My-Skill\n---\n\n# Body\n" }, (dir) => runLint(dir, { target: "bad/SKILL.md", profile: "generic" }));
+    expect(named).toMatchObject({ status: "ok", exitCode: 0 });
+  });
+
+  test("adr tree: generic reports the fence and no bucket/class/status/section code", async () => {
+    const tree = {
+      "adr/nonsense/architecture/2026-01-01-x.md": ADR,
+      "adr/implemented/nonsense/2026-01-02-y.md": ADR,
+      "adr/archived/architecture/2026-01-03-z.md": ADR,
+      "adr/implemented/architecture/2026-01-04-broken.md": `${ADR}\n\`\`\`\nunclosed\n`,
+    };
+    const generic = await withTree(tree, (dir) => runLint(dir, { target: "adr", type: "adr", profile: "generic" }));
+    expect(lintCodes(generic)).toEqual(["lint.adr.fence-unclosed"]);
+
+    const mstar = await withTree(tree, (dir) => runLint(dir, { target: "adr", type: "adr" }));
+    expect(lintCodes(mstar)).toEqual(expect.arrayContaining(["lint.adr.bucket-unknown", "lint.adr.class-unknown", "lint.adr.archive-line-missing", "lint.adr.fence-unclosed"]));
+  });
+
+  test("adr file: generic checks the fence only, and a path outside {bucket}/{class}/ is not a usage error", async () => {
+    const result = await withTree({ "notes/2026-01-04-loose.md": `${ADR}\n\`\`\`\nunclosed\n` }, (dir) => runLint(dir, { target: "notes/2026-01-04-loose.md", type: "adr", profile: "generic" }));
+    expect(result.status).toBe("refused");
+    expect(JSON.stringify(result.details)).toContain("lint.adr.fence-unclosed");
+    expect(JSON.stringify(result.details)).not.toContain("lint.adr.name-shape");
+  });
+
+  test("specs doc: generic reports the fence and skips the skeleton, name shape and local path", async () => {
+    const doc = `${SPEC}\n## Consequences\n\nText.\n\nSee .mstar/plans/x.md.\n`;
+    const generic = await withTree({ "specs/architecture/store-v2.md": doc }, (dir) => runLint(dir, { target: "specs/architecture/store-v2.md", type: "specs", profile: "generic" }));
+    expect(generic).toMatchObject({ status: "ok", exitCode: 0 });
+
+    const mstar = await withTree({ "specs/architecture/store-v2.md": doc }, (dir) => runLint(dir, { target: "specs/architecture/store-v2.md", type: "specs" }));
+    expect(JSON.stringify(mstar.details)).toContain("lint.specs.name-shape");
+    expect(JSON.stringify(mstar.details)).toContain("lint.specs.section-banned");
+    expect(JSON.stringify(mstar.details)).toContain("lint.specs.local-path");
+  });
+
+  test("specs tree: generic keeps a dead index link and skips the layout, index and not-linked codes", async () => {
+    const tree = { "specs/README.md": "| Page | Topic |\n|---|---|\n| [gone](architecture/gone.md) | gone |\n", "specs/store.md": SPEC };
+    const generic = await withTree(tree, (dir) => runLint(dir, { target: "specs", type: "specs", profile: "generic" }));
+    expect(lintCodes(generic)).toEqual(["lint.specs.link-missing"]);
+    expect(JSON.stringify(generic.details)).toContain("does not resolve");
+
+    const mstar = await withTree(tree, (dir) => runLint(dir, { target: "specs", type: "specs" }));
+    expect(JSON.stringify(mstar.details)).toContain("lint.specs.location-invalid");
+    expect(JSON.stringify(mstar.details)).toContain("not linked from README.md");
+  });
+
+  test("knowledge: generic keeps the missing-frontmatter code and skips every other schema code", async () => {
+    const generic = await withTree(
+      { "knowledge/a.md": "No frontmatter.\n", "knowledge/b.md": knowledgeDoc.replace("severity: low\n", "") },
+      (dir) => runLint(dir, { target: "knowledge", type: "knowledge", profile: "generic" }),
+    );
+    expect(lintCodes(generic)).toEqual(["compound.schema.missing-frontmatter"]);
+  });
+
+  test("an explicit single file of an mstar-only type keeps its row and carries no generic violation", async () => {
+    const result = await withTree(
+      { "STRATEGY.md": "# Strategy\n\nNo sections here.\n" },
+      (dir) => runLint(dir, { target: "STRATEGY.md", profile: "generic" }),
+    );
+    expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+    expect(lintFiles(result)).toHaveLength(1);
+    expect(lintCodes(result)).toEqual([]);
+  });
+
+  test("a non-Markdown file under plans/ is code, so a walk and --type code agree", async () => {
+    const tree = { "plans/scan.ts": "// shortcut: one queue\nconst a = 1;\n" };
+    const walked = await withTree(tree, (dir) => runLint(dir, { target: dir, profile: "generic" }));
+    const forced = await withTree(tree, (dir) => runLint(dir, { target: "plans", type: "code", profile: "generic" }));
+    expect(lintCodes(walked)).toEqual(["lint.simplify.no-upgrade-path"]);
+    expect(lintFiles(walked).map((file) => path.basename(file))).toEqual(lintFiles(forced).map((file) => path.basename(file)));
+  });
+
+  test("a template inside a bucket keeps the fence check under generic", async () => {
+    const tree = { "adr/implemented/architecture/TEMPLATE.md": `${ADR}\n\`\`\`\nunclosed\n` };
+    const generic = await withTree(tree, (dir) => runLint(dir, { target: "adr", type: "adr", profile: "generic" }));
+    expect(lintCodes(generic)).toEqual(["lint.adr.fence-unclosed"]);
+  });
+
+  test("the refusal recovery keeps the profile and the type that selected the check", async () => {
+    const result = await withTree(
+      { "review/pm-acceptance.md": ACCEPTANCE_REPORT.replace("gate: pm-acceptance\n", "") },
+      (dir) => runLint(dir, { target: "review/pm-acceptance.md", type: "acceptance" }),
+    );
+    const recovery = result.status === "ok" ? "" : String(result.details?.recovery ?? "");
+    expect(recovery).toContain("--type acceptance");
+    expect(recovery).toContain("--profile mstar");
+  });
+
+  test("code: the comment rules are identical under both profiles", async () => {
+    const tree = { "scan.ts": "// shortcut: one queue\n// returns the value\nconst a = 1;\n" };
+    const generic = await withTree(tree, (dir) => runLint(dir, { target: "scan.ts", type: "code", profile: "generic" }));
+    const mstar = await withTree(tree, (dir) => runLint(dir, { target: "scan.ts", type: "code" }));
+    expect(lintCodes(generic)).toEqual(lintCodes(mstar));
+    expect(lintCodes(generic)).toEqual(["lint.simplify.no-upgrade-path"]);
+  });
+});
 
 describe("lint --type specs|adr — known types", () => {
   test("the usage string lists both document layers", async () => {
@@ -559,6 +701,18 @@ function lintFiles(envelope: CommandEnvelope): string[] {
   return rows.flatMap((row: unknown) => row !== null && typeof row === "object" && "file" in row && typeof row.file === "string" ? [row.file] : []);
 }
 
+/** Every violation code across an envelope's `results[]` rows, in row order.
+ * see packages/commands/src/families/validation.ts `lintOne` */
+function lintCodes(envelope: CommandEnvelope): string[] {
+  const rows: unknown = envelope.details?.results ?? (envelope.status === "ok" && envelope.data !== null && typeof envelope.data === "object" && "results" in envelope.data ? envelope.data.results : undefined);
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((row: unknown) => {
+    if (row === null || typeof row !== "object" || !("violations" in row) || !Array.isArray(row.violations)) return [];
+    return row.violations.flatMap((violation: unknown) =>
+      violation !== null && typeof violation === "object" && "code" in violation && typeof violation.code === "string" ? [violation.code] : []);
+  });
+}
+
 /** see packages/commands/test/validation.test.ts — a temp checkout: `git init`,
  * one base commit, then the caller's edits. */
 async function withRepo(files: Record<string, string>, run: (dir: string) => Promise<void>): Promise<void> {
@@ -598,7 +752,7 @@ const realSpawn: CommandEffects["spawn"] = async ({ argv, cwd }) => {
 function runLintInRepo(dir: string, input: Record<string, unknown>) {
   const definition = lintDefinition();
   const base = invocation(dir);
-  return definition.execute(definition.input.parse(input), { ...base, effects: { ...base.effects, spawn: realSpawn } });
+  return definition.execute(definition.input.parse({ profile: "mstar", ...input }), { ...base, effects: { ...base.effects, spawn: realSpawn } });
 }
 
 describe("lint --type adr|specs resolves its directory", () => {

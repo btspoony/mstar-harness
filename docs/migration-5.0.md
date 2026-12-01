@@ -365,9 +365,9 @@ Migrate by rewriting the document as front matter with the snake_case keys (`exe
 
 The dispatching PM picks the write home from the Assignment's identity — plan → `{SDD_DIR}/assignments/`, iteration → `{ITERATION_DIR}/<id>/assignments/`, workflow → `{WORKFLOW_DIR}/<id>/assignments/`, in that precedence — while the flat `{HARNESS_DIR}/assignments/` stays read-only. The pointer is validated separately: it must be absolute and, after canonicalisation, must land in one of those write homes or in that flat source; anything else refuses `dispatch.assignment.path`.
 
-`mstar sdd` writes each task brief in the new form: `plan_id` and `task` in the block, plus an optional `files` list holding the task's own entries when it declares any. The sliced body is byte-identical. A plan requires `plan_id` matching its registered id, plus `execution`, `working_branch`, `main_worktree_branch`, `delivery_kind` and `status`; `title` is optional, and when declared the H1 repeats it. Check a plan with `mstar lint <file> --type plan`.
+`mstar sdd` writes each task brief in the new form: `plan_id` and `task` in the block, plus an optional `files` list holding the task's own entries when it declares any. The sliced body is byte-identical. A plan requires `plan_id` matching its registered id, plus `execution`, `working_branch`, `main_worktree_branch`, `delivery_kind` and `status`; `title` is optional, and when declared the H1 repeats it. Check a plan with `mstar lint <file> --type plan --profile mstar`.
 
-A PM acceptance report joins the same layer: `mstar lint <report.md> --type acceptance` validates its `plan_id`, `gate: pm-acceptance`, `verdict`, and `generated_at`, and the acceptance template opens with that block.
+A PM acceptance report joins the same layer: `mstar lint <report.md> --type acceptance --profile mstar` validates its `plan_id`, `gate: pm-acceptance`, `verdict`, and `generated_at`, and the acceptance template opens with that block.
 
 ## Rebind and rebind refusal
 
