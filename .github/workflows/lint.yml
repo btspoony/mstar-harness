@@ -193,19 +193,28 @@ jobs:
       # `GITHUB_WORKFLOW_SHA` name the called workflow file and commit.
       - name: Check the CLI version against the called ref
         env:
-          WORKFLOW_REF: ${{ env.GITHUB_WORKFLOW_REF }}
-          WORKFLOW_SHA: ${{ env.GITHUB_WORKFLOW_SHA }}
           REPOSITORY: ${{ github.repository }}
           VERSION: ${{ inputs.version }}
           SERVER_URL: ${{ github.server_url }}
         run: |
           set -euo pipefail
-          caller="${WORKFLOW_REF%%@*}"
+          # see .github/workflows/lint.yml "Check the CLI version against the
+          # called ref" — the runner, not the `env:` mapping, exports these for
+          # the called workflow: a `${{ ... }}` value in `env:` would be the
+          # literal string, and `${GITHUB_WORKFLOW_REF}` is expanded only by the
+          # shell. An empty value must fail as itself, never become `.git`.
+          ref="${GITHUB_WORKFLOW_REF:-}"
+          sha="${GITHUB_WORKFLOW_SHA:-}"
+          if [ -z "$ref" ] || [ -z "$sha" ]; then
+            echo "::error::GITHUB_WORKFLOW_REF / GITHUB_WORKFLOW_SHA are empty, so the called workflow's file and commit are unknown; the version/ref check cannot run"
+            exit 1
+          fi
+          caller="${ref%%@*}"
           caller="${caller%/.github/workflows/lint.yml}"
           if [ "$caller" = "$REPOSITORY" ]; then
             # The same-repository `uses: ./...` self-test (ci.yml) calls this
             # file at the PR head, which no published tag can point at yet.
-            echo "::notice::same-repository call at ${WORKFLOW_REF#*@}; the version/ref check is skipped"
+            echo "::notice::same-repository call at ${ref#*@}; the version/ref check is skipped"
             exit 0
           fi
           # see README.md ("CI lint workflow") - the tag existence check and the
@@ -234,8 +243,8 @@ jobs:
             exit 1
           fi
           tagged="$(git rev-parse "FETCH_HEAD^{commit}")"
-          if [ "$tagged" != "$WORKFLOW_SHA" ]; then
-            echo "::error::lint.yml was called at ${WORKFLOW_REF#*@} (${WORKFLOW_SHA}) but v${VERSION} is tagged at ${tagged}; set version to the release that tag points at"
+          if [ "$tagged" != "$sha" ]; then
+            echo "::error::lint.yml was called at ${ref#*@} (${sha}) but v${VERSION} is tagged at ${tagged}; set version to the release that tag points at"
             exit 1
           fi
 
