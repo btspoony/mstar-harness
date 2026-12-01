@@ -188,6 +188,10 @@ function annotate(envelope: CommandEnvelope, write: ((line: string) => void) | u
   };
   for (const row of rows) {
     if (!isPlainRecord(row) || typeof row.file !== "string" || !Array.isArray(row.violations)) continue;
+    // see packages/commands/src/families/validation.ts `treeRows` - a workflow
+    // `file=` must be a file the runner can open, so a row whose subject is a
+    // directory (an unclassed bucket, a tree with no index) annotates nothing.
+    if (!existsSync(row.file) || !statSync(row.file).isFile()) continue;
     for (const violation of row.violations) {
       if (!isPlainRecord(violation) || typeof violation.code !== "string" || typeof violation.message !== "string") continue;
       write(annotationLine(relative(row.file), violation as { code: string; message: string; line?: number }));
@@ -381,8 +385,9 @@ type CorpusType = keyof typeof corpusDirs;
 /**
  * The corpus directory a `--type adr|specs|knowledge` run reads, composed from
  * the checkout root so a `.mstarc`-only repository resolves (`resolveHarnessDir`
- * answers null without `.mstar`). An absent corpus is `lint.corpus.absent`,
- * never an `ok` verdict, and nothing is created (`create: false`).
+ * answers null without `.mstar`). A missing corpus is `lint.corpus.absent` and a
+ * resolved path that exists as a file is `lint.corpus.not-directory` — neither
+ * is an `ok` verdict, and nothing is created (`create: false`).
  *
  * see skills/mstar-conventions/SKILL.md
  */
@@ -437,7 +442,7 @@ function corpusRefusal(
     ok: false,
     envelope: refusal(
       "lint",
-      "lint.corpus.absent",
+      cause === "absent" ? "lint.corpus.absent" : "lint.corpus.not-directory",
       cause === "absent"
         ? `lint --type ${type} - no ${type} corpus at ${dir} (${scope}; candidates tried: ${tried}); nothing was created`
         : `lint --type ${type} - the resolved corpus of --type ${type} is ${dir}, which is a file (${scope}; candidates tried: ${tried}); nothing was created`,
@@ -455,6 +460,7 @@ function corpusRefusal(
 function fileRatchet(changed: { root: string; ranges: Map<string, [number, number][]> }) {
   const key = (file: string): string => path.relative(changed.root, canonicalPath(file)).split(path.sep).join("/");
   return {
+    root: changed.root,
     key,
     keys: (): Iterable<string> => changed.ranges.keys(),
     file: (file: string): boolean => changed.ranges.has(key(file)),
@@ -506,7 +512,7 @@ function lintDocLayer(
   target: string,
   isDir: boolean,
   profile: LintProfile,
-  ratchet?: { readonly key: (file: string) => string; readonly keys: () => Iterable<string>; readonly file: (file: string) => boolean; readonly under: (dir: string) => boolean },
+  ratchet?: { readonly root: string; readonly key: (file: string) => string; readonly keys: () => Iterable<string>; readonly file: (file: string) => boolean; readonly under: (dir: string) => boolean },
 ): DocRow[] | undefined {
   if (type === "specs" && isDir) {
     // see packages/engine/src/lint.ts — the tree check names documents in
@@ -533,10 +539,30 @@ function lintDocLayer(
       return false;
     };
     // One row per file the failure names: a record failure carries its own
-    // document, a bucket/class failure carries the directory it is about.
+    // document. A bucket/class failure names a DIRECTORY, so it borrows a
+    // touched record under that directory for its row — that file is what
+    // `--annotations` can point at; with none it carries no file and annotate
+    // skips it, while the finding itself stays in the envelope.
     // see packages/engine/src/lint.ts `AdrLintFailure.file`
+    const isDirectoryFailure = (failure: AdrLintFailure): boolean =>
+      failure.code === "lint.adr.bucket-unknown" || failure.code === "lint.adr.class-unknown";
+    // see packages/commands/src/families/validation.ts `annotate` - a
+    // directory-level failure borrows the repo-relative spelling of a touched
+    // record under that directory, so its annotation names a file; with no such
+    // record it carries no file and the finding stays in the envelope only.
+    const touchedRecordUnder = (dir: string): string | undefined => {
+      if (ratchet === undefined) return undefined;
+      const prefix = `${ratchet.key(dir)}/`;
+      // see packages/commands/src/families/validation.ts `fileRatchet` - the
+      // changed paths are repo-relative, and the row wants a tree-relative file,
+      // so the borrowed spelling is rebased onto the tree.
+      const changed = [...ratchet.keys()].find((changedPath) => changedPath.startsWith(prefix));
+      return changed === undefined ? undefined : path.relative(target, path.join(ratchet.root, changed));
+    };
     return treeRows(target, (ratchet === undefined ? failures : failures.filter(touched)).map((failure) => ({
-      file: failure.file,
+      file: isDirectoryFailure(failure)
+        ? touchedRecordUnder(path.join(target, failure.file)) ?? failure.file
+        : failure.file,
       violation: { ok: false as const, severity: "medium" as const, code: failure.code, message: failure.message, fix: failure.recovery },
     })));
   }
