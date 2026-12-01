@@ -99,8 +99,9 @@ async function activeWorkflow(
         // The close's merge proof reads the checkout the row records.
         ...(planWorktree === undefined ? {} : { metadata: { worktree_path: planWorktree } }),
       },
-      // A store-Done row the compass also records: the layer window is read
-      // from these rows, so a fixture that expects one reported must store it.
+      // see skills/mstar-iteration/references/pr-stack.md — the layer window is
+      // read from these store rows, so a fixture that expects one reported must
+      // store it.
       ...extraDonePlans.map((id) => ({ id, title: id, file: `${id}.md`, status: "Done" })),
       ],
       delivery_kind: "development",
