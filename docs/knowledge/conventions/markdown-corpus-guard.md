@@ -1,5 +1,5 @@
 ---
-module: scripts/drift-lint.ts guard family + scripts/markdown-links.ts (tracked Markdown corpus guard) and its CI job
+module: scripts/drift-lint.ts guard family + packages/engine/src/markdown-links.ts (tracked Markdown corpus guard) and its CI job
 date: 2026-09-25
 problem_type: convention
 category: conventions
@@ -23,7 +23,7 @@ tags:
 
 ## Context
 
-The drift entry (`bun run validation:drift` → `scripts/drift-lint.ts`) carries a family of guards over the repository's own documents. Most of them check a producer/consumer contract (a skill's callout names a real export). A **corpus guard** asks a different question: it validates every tracked canonical document against a semantic rule whose inputs are the documents themselves. Guard 8 — the Markdown link and anchor scanner in `scripts/markdown-links.ts` — is the worked example, and its remaining decisions are durable: which files are inputs, what counts as a real link, how a target resolves, and what a diagnostic means before anyone edits a document.
+The drift entry (`bun run validation:drift` → `scripts/drift-lint.ts`) carries a family of guards over the repository's own documents. Most of them check a producer/consumer contract (a skill's callout names a real export). A **corpus guard** asks a different question: it validates every tracked canonical document against a semantic rule whose inputs are the documents themselves. Guard 8 — the Markdown link and anchor scanner in `packages/engine/src/markdown-links.ts`, re-exported from the engine index — is the worked example, and its remaining decisions are durable: which files are inputs, what counts as a real link, how a target resolves, and what a diagnostic means before anyone edits a document.
 
 ## Guidance
 
@@ -75,4 +75,4 @@ Excluding the failing document, narrowing the corpus to changed files, or writin
 
 ## Source
 
-Iteration `iter-<plan-id>`, plan `<plan-id>`; the frozen implementation contract is `{ITERATION_DIR}/iter-<plan-id>/specs/markdown-anchor-contract.md`, and the production wiring is `scripts/markdown-links.ts` plus Guard 8 in `scripts/drift-lint.ts` with its CI job. Evidence: that plan's task reports and its review bundle (scanner diagnostics, the red/green fragment-resolution fix, and the unchanged-corpus proof) under `{SDD_DIR}/<plan-id>/`. Related: `testing-patterns/mechanical-check-corpus-honesty.md` (fence-aware checks, canonical fixtures, load-bearing proof), `tooling-decisions/generated-artifact-engine-resolution-identity.md` (generated copies and their canonical sources), `conventions/document-label-exact-match.md` (mechanical recognition instead of interpretation).
+Iteration `iter-<plan-id>`, plan `<plan-id>`; the frozen implementation contract is `{ITERATION_DIR}/iter-<plan-id>/specs/markdown-anchor-contract.md`, and the production wiring is `packages/engine/src/markdown-links.ts` plus Guard 8 in `scripts/drift-lint.ts` with its CI job. Evidence: that plan's task reports and its review bundle (scanner diagnostics, the red/green fragment-resolution fix, and the unchanged-corpus proof) under `{SDD_DIR}/<plan-id>/`. Related: `testing-patterns/mechanical-check-corpus-honesty.md` (fence-aware checks, canonical fixtures, load-bearing proof), `tooling-decisions/generated-artifact-engine-resolution-identity.md` (generated copies and their canonical sources), `conventions/document-label-exact-match.md` (mechanical recognition instead of interpretation).

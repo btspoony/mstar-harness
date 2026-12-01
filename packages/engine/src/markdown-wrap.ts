@@ -42,16 +42,24 @@ type SyntaxNode = {
 
 /**
  * Compare every `file` (repo-relative, read under `root`) and report each
- * paragraph that spans more than one physical line.
+ * paragraph that spans more than one physical line. An unreadable file is not
+ * judged: the link pass already reports it, and a second throw would lose the
+ * whole run.
  */
 export function checkParagraphAnchoring(root: string, files: string[]): ParagraphAnchoringResult {
   const violations: ParagraphViolation[] = [];
+  let filesChecked = 0;
   for (const file of files) {
-    for (const span of wrappedParagraphs(readFileSync(join(root, file), "utf8"))) {
-      violations.push({ file, ...span });
+    let text: string;
+    try {
+      text = readFileSync(join(root, file), "utf8");
+    } catch {
+      continue;
     }
+    filesChecked++;
+    for (const span of wrappedParagraphs(text)) violations.push({ file, ...span });
   }
-  return { filesChecked: files.length, violations };
+  return { filesChecked, violations };
 }
 
 function wrappedParagraphs(source: string): Array<{ startLine: number; endLine: number }> {

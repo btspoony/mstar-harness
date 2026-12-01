@@ -67,6 +67,10 @@ export {
   readRepoLinearBinding,
   resolveRepoRoot,
 } from "./mstarc.js";
+export type { MarkdownLinkDiagnostic, MarkdownLinkResult } from "./markdown-links.js";
+export { checkMarkdownLinks, readTrackedMarkdown } from "./markdown-links.js";
+export type { ParagraphAnchoringResult, ParagraphViolation } from "./markdown-wrap.js";
+export { checkParagraphAnchoring } from "./markdown-wrap.js";
 export type { CollaborationIdentityCode, CollaborationLocation, CollaborationMode } from "./collaboration-identity.js";
 export {
   CollaborationIdentityError,
@@ -218,6 +222,7 @@ export {
   resolveScaffoldDirs,
   resolveSddDir,
   resolveSpecsDir,
+  trackedDirCandidates,
   REVIEW_RUN_LEVELS,
   resolveTrackedResultDir,
   resolveWorkflowDir,
