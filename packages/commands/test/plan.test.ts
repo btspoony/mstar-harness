@@ -16,10 +16,12 @@ import {
   readCollaborationAuthority,
   readExecutionAuthority,
   resolveCollaborationLocation,
+  storeDbPath,
   writeCollaborationBinding,
 } from "@mstar-harness/engine";
 import { getCommandDefinitions, getCommandSchemas } from "../src/index.js";
 import { getPlanCommandDefinitions } from "../src/families/plan.js";
+import { IDENTITY_SUPPLIES } from "../src/identity-supplies.js";
 import { planFrontMatter } from "../src/plan-frontmatter.test-support.js";
 
 const roots: string[] = [];
@@ -171,6 +173,9 @@ describe("plan command family", () => {
     expect(suppliedOnly).toMatchObject({ status: "usage", code: "command.invalid-input" });
     const rejectedPlanBind = await bindDefinition.execute({ workflow: data.workflow, plan: data.plan, harness: data.harness } as never, context(data.root, "runtime-coordinator"));
     expect(rejectedPlanBind).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    const resumeWithoutIdentity = await bindDefinition.execute({ resumeRef: "exec-session-v1:e30", harness: data.harness } as never, context(data.root));
+    expect(resumeWithoutIdentity).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    expect(recoveryOf(resumeWithoutIdentity)).toContain(IDENTITY_SUPPLIES);
 
     // The ACTIVE route: one active store, one running workflow, one coordinator.
     const storeContext = { harnessDir: data.harness };
@@ -254,11 +259,10 @@ describe("plan command family", () => {
     expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
   });
 
-  test("stale active execution tokens are rejected by the engine", async () => {
+  test("plan bind names a recovery per refusal cause", async () => {
     const data = activeFixture();
     const storeContext = { harnessDir: data.harness };
     (await initializeStore(storeContext)).close();
-    // `store init` activates execution authority; read the committed root token.
     const initialized = await readExecutionAuthority(storeContext);
     const identity = {
       source: "local" as const,
@@ -294,20 +298,68 @@ describe("plan command family", () => {
     const first = await definition("plan.bind").execute(bind as never, ctx);
     expect(first.status).toBe("ok");
 
-    const stale = await definition("plan.bind").execute({ ...bind, operation: "bind-stale" } as never, ctx);
-    expect(stale).toMatchObject({ status: "refused", code: "execution.stale-token", exitCode: 1 });
-    // The refusal reaches the plan.bind recovery producer, whose text names the
-    // invocation that actually works: `--execution` is required for a new bind.
-    const staleDetails = stale.details;
-    if (staleDetails === null || typeof staleDetails !== "object" || !("recovery" in staleDetails)) {
-      throw new Error("plan.bind refusal carries no details.recovery");
+    const noRoute = await definition("plan.bind").execute(
+      { coordinator: true, workflow: data.workflow, harness: data.harness } as never,
+      context(data.root, "coordinator-a"),
+    );
+    expect(noRoute).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    expect(recoveryOf(noRoute)).toContain("mstar plan bind --execution true --coordinator true --workflow <workflow-id>");
+
+    const staleToken = await definition("plan.bind").execute({ ...bind, operation: "bind-stale" } as never, ctx);
+    expect(staleToken).toMatchObject({ status: "refused", code: "execution.stale-token", exitCode: 1 });
+    expect(recoveryOf(staleToken)).toContain("mstar plan bind --execution true --coordinator true --workflow <workflow-id>");
+
+    const current = await readExecutionAuthority(storeContext, { workflowId: data.workflow });
+    const live = { ...bind, expect: current.token };
+
+    const foreignHolder = await definition("plan.bind").execute(
+      { ...live, operation: "bind-foreign" } as never,
+      { ...context(data.root, "coordinator-b"), controlRoot: data.harness },
+    );
+    expect(foreignHolder).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { holder: "coordinator-a" } });
+    expect(recoveryOf(foreignHolder)).toContain("mstar session recover");
+    expect(recoveryOf(foreignHolder)).toContain('"coordinator-a"');
+
+    const suspended = new DatabaseSync(storeDbPath(storeContext));
+    try {
+      suspended.prepare("update execution_sessions set state = 'suspended' where workflow_id = ?").run(data.workflow);
+    } finally {
+      suspended.close();
     }
-    const recovery = String(staleDetails.recovery);
-    expect(recovery).toContain("mstar plan bind --execution true --coordinator true --workflow <workflow-id>");
-    expect(recovery).toContain("--coordinator");
-    expect(recovery).toContain("--resume-ref");
+    const staleRow = await definition("plan.bind").execute({ ...live, operation: "bind-suspended" } as never, ctx);
+    expect(staleRow).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { row_state: "suspended" } });
+    expect(recoveryOf(staleRow)).toContain("mstar session recover");
+
+    const foreignCreator = await definition("plan.bind").execute(
+      { ...live, operation: "bind-foreign-creator" } as never,
+      { ...context(data.root, "coordinator-b"), controlRoot: data.harness },
+    );
+    expect(foreignCreator).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { creator_session_id: "coordinator-a" } });
+    expect(recoveryOf(foreignCreator)).toContain("There is no bind that is lawful");
+    expect(recoveryOf(foreignCreator)).not.toContain("mstar plan bind");
+
+    const ownerless = new DatabaseSync(storeDbPath(storeContext));
+    try {
+      ownerless.prepare("update execution_workflows set creator_session_id = null where workflow_id = ?").run(data.workflow);
+    } finally {
+      ownerless.close();
+    }
+    const noCreator = await definition("plan.bind").execute(
+      { ...live, operation: "bind-ownerless" } as never,
+      { ...context(data.root, "coordinator-b"), controlRoot: data.harness },
+    );
+    expect(noCreator).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { coordinator_rows: 1 } });
+    expect(recoveryOf(noCreator)).toContain("--unowned=true");
   });
 });
+
+function recoveryOf(envelope: { details?: unknown }): string {
+  const details = envelope.details;
+  if (details === null || typeof details !== "object" || !("recovery" in details)) {
+    throw new Error(`refusal carries no details.recovery: ${JSON.stringify(envelope)}`);
+  }
+  return String(details.recovery);
+}
 
 async function residualFixture(
   name: string,

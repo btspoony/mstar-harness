@@ -159,8 +159,20 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
                 // No recorded scope at all: there is no anchor to compare, so the repair
                 // is to record the row's worktree and branch, not to re-register one.
                 : "The plan records no worktree/branch scope. Record the plan worktree and feature branch with mstar plan prepare --workflow <workflow-id> --plan <plan-id> --worktree-path <absolute-path> --working-branch <branch>, then retry."
-              : id === "plan.bind"
-                ? "The registered workflow and current coordinator identity must match; a first bind needs the execution route and an existing binding is resumed through its active session reference. Run mstar plan bind --execution true --coordinator true --workflow <workflow-id>, or mstar plan bind --resume-ref <session-ref>."
+              : id === "plan.bind" && code === "execution.session-unavailable"
+                // The engine throws this one code for every bind refusal and puts
+                // the cause in `details`; see packages/engine/src/execution-store.ts
+                ? typeof details?.creator_session_id === "string"
+                  ? "There is no bind that is lawful for this caller: the workflow was created by another session, and a workflow whose creator is recorded is never adopted by a bind. Under explicit operator authorization run the audited mstar session recover naming the workflow's recorded coordinator (or --unowned=true when it records no session row), then bind. See mstar session recover --help."
+                  : typeof details?.row_state === "string"
+                    ? `This session's own row for the workflow is ${JSON.stringify(details.row_state)} rather than a current live binding, and a normal bind never revives it. Under explicit operator authorization run the audited mstar session recover naming this session as the prior holder, then bind. See mstar session recover --help.`
+                    : typeof details?.coordinator_rows === "number"
+                      ? "The workflow's creator identity is unset while coordinator rows exist, so first-bind adoption is unavailable. Under explicit operator authorization run the audited mstar session recover with --unowned=true, then bind. See mstar session recover --help."
+                      : typeof details?.holder === "string"
+                        ? `A live coordinator session already holds this workflow, and a second bind never replaces it. Resume that holder's own binding, or under explicit operator authorization run the audited mstar session recover naming ${JSON.stringify(details.holder)} as the prior holder. See mstar session recover --help.`
+                        : "The registered workflow and current coordinator identity must match; a first bind needs the execution route and an existing binding is resumed through its active session reference. Run mstar plan bind --execution true --coordinator true --workflow <workflow-id>, or mstar plan bind --resume-ref <session-ref>."
+                : id === "plan.bind"
+                  ? "The registered workflow and current coordinator identity must match; a first bind needs the execution route and an existing binding is resumed through its active session reference. Run mstar plan bind --execution true --coordinator true --workflow <workflow-id>, or mstar plan bind --resume-ref <session-ref>."
                 : id === "plan.show"
                   ? "Select a registered workflow and plan id from the execution authority. Run mstar plan show --workflow <workflow-id> --plan <plan-id>."
                   : id === "plan.prepare"
@@ -262,7 +274,7 @@ async function execute(id: string, input: PlanInput, context: InvocationContext)
       }
       const cwd = context.cwd;
       if (input.resumeRef !== undefined) {
-        if (context.sessionId === undefined) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `active resume requires runtime session identity (${IDENTITY_SUPPLIES}).` });
+        if (context.sessionId === undefined) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `active resume requires runtime session identity (${IDENTITY_SUPPLIES}).`, recovery: `Put the caller's runtime session identity on the call, then retry the same --resume-ref: ${IDENTITY_SUPPLIES}.` });
         const ref = decodeExecutionSessionRef(input.resumeRef);
         const root = resolveProcessHarnessDir(cwd, input.harness);
         if (root === null) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "no control harness resolved; supply an absolute harness" });
@@ -316,7 +328,7 @@ async function execute(id: string, input: PlanInput, context: InvocationContext)
         });
         return ok(id, receipt);
       }
-      return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "bind requires --execution or a --resume-ref of an active session" });
+      return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "bind requires --execution or a --resume-ref of an active session", recovery: "A first bind is the execution route. Run mstar plan bind --execution true --coordinator true --workflow <workflow-id>; an already bound seat is resumed with mstar plan bind --resume-ref <session-ref>." });
     }
     if (id === "plan.show") {
       // The coordinator reads any row of its own workflow: the addressed plan is
