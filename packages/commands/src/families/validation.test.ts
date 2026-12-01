@@ -894,7 +894,8 @@ describe("lint --type knowledge", () => {
     }, async (dir) => {
       const result = await runLintInRepo(dir, { target: "docs/knowledge", type: "knowledge" });
       expect(result.status).toBe("refused");
-      // readdir order is filesystem-dependent, so the rows are compared as a set.
+      // see packages/commands/src/families/validation.ts `lintCorpus` - readdir
+      // order is filesystem-dependent, so the rows are compared as a set.
       const good = join(dir, "docs", "knowledge", "conventions", "good.md");
       const bad = join(dir, "docs", "knowledge", "conventions", "bad.md");
       expect([...lintFiles(result)].sort()).toEqual([good, bad].sort());
@@ -1474,11 +1475,13 @@ describe("lint --annotations", () => {
       expect(envelope.status).toBe("refused");
       const errors = stderr.filter((line) => line.startsWith("::error "));
       expect(errors.length).toBeGreaterThan(0);
-      // No annotation names the corpus directory itself.
+      // see packages/commands/src/families/validation.ts `treeRows` - no
+      // annotation names the corpus directory itself.
       expect(errors.every((line) => !line.startsWith("::error file=docs/specs,") && !line.startsWith("::error file=docs/specs:"))).toBe(true);
       expect(errors.some((line) => line.startsWith("::error file=docs/specs/architecture/store-v2.md:") || line.includes("file=docs/specs/architecture/store-v2.md,"))).toBe(true);
       expect(errors.some((line) => line.includes("docs/specs/architecture/other.md"))).toBe(true);
-      // The envelope keeps its absolute rows, so the two spellings never drift.
+      // see packages/commands/src/families/validation.ts `annotate` - the
+      // envelope keeps its absolute rows, so the two spellings never drift.
       const rows = (envelope.details as { results: { file: string }[] }).results;
       expect(rows.every((row) => row.file.startsWith(join(dir, "docs", "specs")))).toBe(true);
     });
