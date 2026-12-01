@@ -4,7 +4,7 @@
  * and its conflict path.
  */
 import { describe, expect, test } from "bun:test";
-import { majorTagFor, performTagActions, planTagActions, readRemoteMajor, type Git, type RemoteGit, type TagFacts } from "./release-major-tag.ts";
+import { describeTagOutcome, majorTagFor, performTagActions, planTagActions, readRemoteMajor, type Git, type RemoteGit, type TagFacts } from "./release-major-tag.ts";
 
 const HEAD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -67,6 +67,31 @@ describe("planTagActions", () => {
   test("an exact tag on another commit fails instead of moving it", () => {
     expect(() => planTagActions("5.0.2", facts({ exactSha: "dddd", majorTagOid: HEAD, majorCommitSha: HEAD, majorVersion: "5.0.1" })))
       .toThrow(`v5.0.2 already tags dddd, not the release commit ${HEAD}; an exact tag is never moved`);
+  });
+});
+
+describe("describeTagOutcome", () => {
+  test("a run that created the tag reports it created, not absent", () => {
+    // see scripts/release-major-tag.ts `describeTagOutcome` — the pre-action plan
+    // says "exact tag absent", which is false once the run created it.
+    const plan = planTagActions("5.0.2", facts());
+    expect(describeTagOutcome("5.0.2", plan, plan)).toBe("v5.0.2: created v5.0.2; v5 missing");
+  });
+
+  test("an already-published exact tag reports present, and the major verdict is kept", () => {
+    const plan = planTagActions("5.0.2", facts({ exactSha: HEAD }));
+    expect(describeTagOutcome("5.0.2", plan, plan)).toBe("v5.0.2: v5.0.2 already present; v5 missing");
+  });
+
+  test("a lease retry that leaves a newer major alone keeps that verdict", () => {
+    const plan = planTagActions("5.0.2", facts());
+    const final = planTagActions("5.0.2", facts({ exactSha: HEAD, majorTagOid: "cccc", majorCommitSha: "cccc", majorVersion: "5.1.0" }));
+    expect(describeTagOutcome("5.0.2", plan, final)).toBe("v5.0.2: created v5.0.2; v5 already at a newer release → left alone");
+  });
+
+  test("a prerelease reports the exact tag created and never a move", () => {
+    const plan = planTagActions("5.1.0-alpha.1", facts());
+    expect(describeTagOutcome("5.1.0-alpha.1", plan, plan)).toBe("v5.1.0-alpha.1: created v5.1.0-alpha.1; prereleases never move v5");
   });
 });
 

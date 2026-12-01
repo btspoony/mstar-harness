@@ -2192,15 +2192,17 @@ export function lintSpecsTree(dir: string, options: LintProfileOptions = {}): Ga
   const index = docs.find((doc) => doc.rel === "README.md");
   if (index === undefined) {
     if (specs.length > 0 && !generic) {
-      violations.push({
-        ...violation(
+      // see packages/engine/src/core.ts `ValidationResult.file` — this finding
+      // is about the TREE, not a document: there is no README to point at, so it
+      // carries no `file` and the ratchet judges it by the corpus as a whole.
+      violations.push(
+        violation(
           "medium",
           "lint.specs.index-missing",
           `no README.md index in the specs tree (${specs.length} spec${specs.length === 1 ? "" : "s"} unindexed)`,
           "add {SPECS_DIR}/README.md with one relative link per spec; the table is a prose index, the catalog rows remain the registry",
         ),
-        file: "README.md",
-      });
+      );
     }
     return { ok: violations.length === 0, violations };
   }
