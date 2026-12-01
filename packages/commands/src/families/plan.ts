@@ -321,6 +321,23 @@ function isEvidencePathField(field: unknown): boolean {
     field.startsWith("progress.evidence_paths[");
 }
 export const PROGRESS_RECOVERY = "The progress value must be the JSON progress object (status, summary, evidence_paths) and the plan revision must be current. Run mstar plan progress --workflow <workflow-id> --plan <plan-id> --progress '<json-progress-object>'.";
+/**
+ * The refusal a `=false` value on a bind no-op flag earns. The CLI renders both
+ * flags value-less, so its parser rejects `--execution=false` before this family
+ * runs and re-publishes this same refusal from its diagnostic; one owner keeps
+ * both routes' wording identical.
+ * see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (the no-op decision)
+ */
+export const BIND_NOOP_VALUE_REFUSALS = {
+  execution: {
+    message: "--execution is a no-op and takes no value; omit --execution",
+    recovery: "Omit --execution: the short form already binds, so --execution=false states a value the flag no longer carries. Run mstar plan bind --workflow <workflow-id>.",
+  },
+  coordinator: {
+    message: "--coordinator is a no-op and takes no value; omit --coordinator",
+    recovery: "Omit --coordinator: the short form already binds, so --coordinator=false states a value the flag no longer carries. Run mstar plan bind --workflow <workflow-id>.",
+  },
+} as const;
 async function failure(id: string, error: unknown, call: Call): Promise<CommandEnvelope<never>> {
   if (error instanceof PlanInputError) {
     return refusalEnvelope({
@@ -550,14 +567,13 @@ async function execute(id: string, input: PlanInput, context: InvocationContext)
       // names its one legal value, so a contradicting one is stated. Rule #341
       // class 3 needs one statically provable recovery per branch.
       // The CLI renders both as value-less boolean flags, so commander rejects
-      // `--execution=false` before this arm runs; only the programmatic and MCP
-      // callers (and a hand-decoded argv) can express the value.
-      // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (the no-op decision)
-      if (input.execution === false) {
-        return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "--execution is a no-op and takes no value; omit --execution", recovery: "Omit --execution: the short form already binds, so --execution=false states a value the flag no longer carries. Run mstar plan bind --workflow <workflow-id>." });
-      }
-      if (input.coordinator === false) {
-        return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "--coordinator is a no-op and takes no value; omit --coordinator", recovery: "Omit --coordinator: the short form already binds, so --coordinator=false states a value the flag no longer carries. Run mstar plan bind --workflow <workflow-id>." });
+      // `--execution=false` before this arm runs and the adapter republishes
+      // these same rows; only a hand-decoded argv reaches this arm from a CLI.
+      // see packages/cli/src/command-adapter.ts (bindNoopValueDiagnostic)
+      for (const flag of ["execution", "coordinator"] as const) {
+        if (input[flag] !== false) continue;
+        const refusal = BIND_NOOP_VALUE_REFUSALS[flag];
+        return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: refusal.message, recovery: refusal.recovery });
       }
       // The ACTIVE bind carries the workflow's coordinator seat only: every
       // per-plan bind arm existed for the removed scoped-PM seat, so `--workflow`

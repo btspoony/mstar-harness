@@ -1,6 +1,6 @@
 import { encodeExecutionSessionRef, serializeExecutionValue, type ExecutionIdentity } from "@mstar-harness/engine";
 import { executeCommand, getCommandDefinitions, getCommandSchemas, type InvocationContext } from "@mstar-harness/commands";
-import { mintedIdentityScopeProblem, readStdinPayload, registerCliCommands, renderCommandContract, resolveCliSessionIdentity } from "./command-adapter";
+import { mapParserError, mintedIdentityScopeProblem, readStdinPayload, registerCliCommands, renderCommandContract, resolveCliSessionIdentity } from "./command-adapter";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, test } from "bun:test";
 import { Command } from "commander";
@@ -164,6 +164,7 @@ test("CLI scope gate constrains a minted identity to the scope it declares", () 
   // `plan.bind` is keyed on its command id: the short form (the ceremony flags
   // are no-ops) still states the workflow it binds, so an absent `--execution`
   // never bypasses the scope check.
+  // see packages/cli/src/command-adapter.ts (mintedIdentityScopeProblem)
   expect(mintedIdentityScopeProblem(identity, { workflow: identity.workflowId }, "plan.bind")).toBeUndefined();
   expect(mintedIdentityScopeProblem(identity, { workflow: "wf-elsewhere" }, "plan.bind")).toBeDefined();
   expect(mintedIdentityScopeProblem(identity, { coordinator: true, workflow: "wf-elsewhere" }, "plan.bind")).toBeDefined();
@@ -300,4 +301,55 @@ describe("the inline CLI progress payload refusal carries the object-shape recov
       : "";
     for (const fact of recoveryFacts) expect(recovery).toContain(fact);
   });
+});
+
+/**
+ * The same parser-error mapping `src/index.ts` publishes, without the process
+ * exit.
+ * see packages/cli/src/index.ts (the parseAsync catch)
+ */
+async function runCliMappingParserErrors(argv: readonly string[]): Promise<Record<string, unknown>> {
+  const program = new Command();
+  program.name("mstar").exitOverride();
+  registerCliCommands(program, getCommandDefinitions(), {
+    cwd: process.cwd(),
+    controlRoot: process.cwd(),
+    versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+  });
+  const lines: string[] = [];
+  const log = console.log;
+  const previousExitCode = process.exitCode;
+  console.log = (...values: unknown[]) => { lines.push(values.map(String).join(" ")); };
+  process.exitCode = 0;
+  try {
+    await program.parseAsync(["node", "mstar", ...argv], { from: "node" });
+  } catch (caught) {
+    const usage = mapParserError(caught, ["node", "mstar", ...argv]);
+    if (usage !== null) process.exitCode = usage.exitCode;
+    lines.push(JSON.stringify(usage ?? {}));
+  } finally {
+    console.log = log;
+    process.exitCode = previousExitCode;
+  }
+  return JSON.parse(lines.join("")) as Record<string, unknown>;
+}
+
+/**
+ * Both no-op flags render value-less, so a `=false` value reaches the parser as
+ * an unknown option; the caller must still get the family's own recovery
+ * naming the flag as a no-op to omit, never a generic parser diagnostic.
+ * see packages/commands/src/families/plan.ts (BIND_NOOP_VALUE_REFUSALS)
+ */
+describe("an explicit false on a plan bind no-op flag refuses with the omit recovery", () => {
+  for (const flag of ["execution", "coordinator"] as const) {
+    test(`--${flag}=false refuses at the CLI parser with the omit recovery`, async () => {
+      const envelope = await runCliMappingParserErrors(["plan", "bind", "--workflow", "wf-bind", `--${flag}=false`]);
+      expect(envelope).toMatchObject({ command: "plan.bind", status: "usage", code: "command.invalid-input", exitCode: 2 });
+      const details = envelope.details as { recovery?: string; diagnostics?: Array<Record<string, unknown>> } | undefined;
+      expect(details?.recovery).toContain(`--${flag}=false`);
+      expect(details?.recovery).toContain(`Omit --${flag}`);
+      expect(details?.recovery).toContain("mstar plan bind --workflow <workflow-id>");
+      expect(details?.diagnostics?.[0]).toMatchObject({ flag: `--${flag}`, token: `--${flag}=false` });
+    });
+  }
 });

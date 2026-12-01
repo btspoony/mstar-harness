@@ -1,6 +1,6 @@
 import { constants } from "node:os";
 import { Command, CommanderError } from "commander";
-import { refusalEnvelope, safeReceivedValue, admitCommandInput, owningSkillFor, PROGRESS_RECOVERY, type RefusalDiagnostic } from "@mstar-harness/commands";
+import { BIND_NOOP_VALUE_REFUSALS, refusalEnvelope, safeReceivedValue, admitCommandInput, owningSkillFor, PROGRESS_RECOVERY, type RefusalDiagnostic } from "@mstar-harness/commands";
 import {
   executeCommand,
   getCommandDefinitions,
@@ -85,7 +85,34 @@ export function commandIdFromArgv(argv: readonly string[]): string {
 export function mapParserError(error: unknown, argv: readonly string[]): CommandEnvelope | null {
   if (!(error instanceof CommanderError) || error.exitCode === 0) return null;
   const command = commandIdFromArgv(argv);
+  const noop = bindNoopValueRefusal(command, argv);
+  if (noop !== null) return noop;
   return usageEnvelope(command, error.message, { diagnostics: [parserDiagnostic(error, argv)] });
+}
+
+/**
+ * `--execution` and `--coordinator` render value-less, so commander reports
+ * `--execution=false` as an unknown option; the family's own refusal is the one
+ * a caller can act on, and it is republished here rather than restated.
+ * see packages/commands/src/families/plan.ts (BIND_NOOP_VALUE_REFUSALS)
+ */
+function bindNoopValueRefusal(command: string, argv: readonly string[]): CommandEnvelope | null {
+  if (command !== "plan.bind") return null;
+  for (const flag of ["execution", "coordinator"] as const) {
+    const index = argv.indexOf(`--${flag}=false`);
+    if (index < 0) continue;
+    const refusal = BIND_NOOP_VALUE_REFUSALS[flag];
+    return usageEnvelope(command, refusal.message, {
+      diagnostics: [{
+        code: "command.invalid-input",
+        message: refusal.message,
+        flag: `--${flag}`,
+        argvIndex: index,
+        token: argv[index],
+      }],
+    }, refusal.recovery);
+  }
+  return null;
 }
 
 /**
@@ -692,6 +719,7 @@ function addressedMintedScope(
   // `plan.bind` is the coordinator bind on its command id alone: `--execution`
   // is an accepted no-op, so an input-flag-keyed gate would let a short-form
   // bind address a workflow the minted identity does not declare.
+  // see packages/commands/src/families/plan.ts (BIND_NOOP_VALUE_REFUSALS)
   const bindRoute = commandId === "plan.bind";
   if (!bindRoute && input.execution !== true && typeof input.expect !== "string" && !sparseCoordinatorRoute) return undefined;
   const workflowId = typeof input.workflow === "string" && input.workflow.trim() !== ""
