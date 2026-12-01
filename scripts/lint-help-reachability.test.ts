@@ -114,6 +114,32 @@ describe("help reachability lint", () => {
     expect(scanRecoveryText(envelope("Run mstar plan bind --execution --workflow plan-1"), "packages/commands/src/fixture.ts", surface)).toEqual([]);
   });
 
+  test("checks a next argv entry beside a valid recovery", () => {
+    const surface = extractCliGrammar();
+    const source = (next: string) => `refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar status validate", next: [${next}] });`;
+    const findings = scanRecoveryText(source('["mstar", "plan", "show", "--workflow", "wf", "--bogus"]'), "packages/commands/src/fixture.ts", surface);
+    expect(findings.map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+    expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
+    expect(scanRecoveryText(source('["mstar", "status", "validate"]'), "packages/commands/src/fixture.ts", surface)).toEqual([]);
+  });
+
+  test("the repository gate rejects an invalid next argv entry", () => {
+    const root = mkdtempSync(join(tmpdir(), "help-reachability-next-"));
+    mkdirSync(join(root, "src"));
+    writeFileSync(join(root, "src", "next.ts"), `refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar status validate", next: [["mstar", "plan", "show", "--workflow", "wf", "--bogus"]] });`);
+    const output: string[] = [];
+    const originalLog = console.log;
+    console.log = (...args: unknown[]) => output.push(args.join(" "));
+    try {
+      expect(run(["--json"], { root, dirs: ["src"] })).toBe(1);
+      const parsed = JSON.parse(output.join("\n")) as { findings: { reason: string }[] };
+      expect(parsed.findings.map(({ reason }) => reason)).toEqual([expect.stringMatching(/unsupported option --bogus/)]);
+    } finally {
+      console.log = originalLog;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("accepts Commander's built-in help flag in extracted grammar", () => {
     const surface = extractCliGrammar();
     expect([...surface.flagsByVerb.values()].every((flags) => flags.has("--help"))).toBe(true);

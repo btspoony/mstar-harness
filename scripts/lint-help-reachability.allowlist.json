@@ -13,11 +13,5 @@
     "signature": "capability-unreachable:packages/commands/src/families/workflow.ts:751a9919ef73",
     "justification": "The selected workflow verb determines the recovery route; each branch is a registered command and workflow command tests cover the runtime-selected path.",
     "trackingIssue": "Rule #341"
-  },
-  {
-    "signature": "capability-unreachable:packages/commands/src/families/project.ts:29a290e605ed",
-    "justification": "The recovery text is deliberately free-form for a usage refusal: the command's required flags are supplied by the operator from `--help`, and a static check cannot prove a fully-specified invocation when the recovery points at a read command instead. Same class as the other manual-escape recoveries.",
-    "trackingIssue": "I-000872",
-    "expectedCount": 1
   }
 ]

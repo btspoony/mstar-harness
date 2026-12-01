@@ -1,4 +1,4 @@
-import { applyAllowlist, countViolations, exitCodeFor, formatStaleAllowlist, normalizeSnippet, parseAllowlist, recoveryFailure, scanSource, signatureFor, validateAllowlistEntries, type CliGrammar } from "./lint-refusal-quality";
+import { applyAllowlist, countViolations, exitCodeFor, extractCliGrammar, formatStaleAllowlist, normalizeSnippet, parseAllowlist, recoveryFailure, scanSource, signatureFor, validateAllowlistEntries, type CliGrammar } from "./lint-refusal-quality";
 
 describe("recovery executability", () => {
   const grammar: CliGrammar = {
@@ -52,6 +52,51 @@ describe("recovery executability", () => {
       ]]]),
     };
     expect(recoveryFailure("Run mstar session recover --workflow <workflow-id> --reason <text> --operation <id>, then bind.", recoverGrammar)).toBeUndefined();
+  });
+
+  test("does not end a candidate at the dot inside a path value", () => {
+    const surface = extractCliGrammar();
+    expect(recoveryFailure("Run mstar plan complete --workflow wf --plan p --file /tmp/evidence.json --bogus", surface)).toMatch(/unsupported option --bogus/);
+    expect(recoveryFailure("Run mstar plan complete --workflow wf --plan p --file /tmp/evidence.json", surface)).toBeUndefined();
+  });
+});
+
+describe("recovery executability at the repository gate", () => {
+  const envelope = (fields: string) => `refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", ${fields} });`;
+  const failures = (source: string) => scanSource(source, "packages/commands/src/fixture.ts");
+
+  test("rejects an unknown flag in envelope recovery text", () => {
+    const findings = failures(envelope('recovery: "Run mstar status validate --bogus"'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
+  });
+
+  test("rejects a value supplied to a boolean flag in envelope recovery text", () => {
+    const findings = failures(envelope('recovery: "Run mstar plan bind --execution true --workflow plan-1"'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/boolean flag --execution/);
+  });
+
+  test("rejects a recovery missing a required positional argument", () => {
+    const findings = failures(envelope('recovery: "Run mstar status findings-cleanup"'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/missing a required positional argument/);
+  });
+
+  test("rejects an unknown flag after a dotted path value", () => {
+    const findings = failures(envelope('recovery: "Run mstar plan complete --workflow wf --plan p --file /tmp/evidence.json --bogus"'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
+  });
+
+  test("rejects an unknown flag in a next argv entry beside a valid recovery", () => {
+    const findings = failures(envelope('recovery: "Run mstar status validate", next: [["mstar", "plan", "show", "--workflow", "wf", "--bogus"]]'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
+  });
+
+  test("accepts a valid recovery and a valid next argv entry", () => {
+    expect(failures(envelope('recovery: "Run mstar status validate", next: [["mstar", "status", "validate"]]'))).toEqual([]);
   });
 });
 

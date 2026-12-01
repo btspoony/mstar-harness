@@ -243,9 +243,15 @@ function walkFiles(path: string): string[] {
   return readdirSync(path).flatMap((name) => { const child = resolve(path, name); return statSync(child).isDirectory() ? walkFiles(child) : child.endsWith(".ts") && !child.endsWith(".test.ts") ? [child] : []; });
 }
 export function recoveryFailure(recovery: string, grammar: CliGrammar): string | undefined {
+  // see scripts/lint-refusal-quality.test.ts "does not end a candidate at the dot
+  // inside a path value": prose breaks only at a real boundary — a period before
+  // whitespace or end, an opening parenthesis, or a connector that is a whole token.
+  const PROSE_CONNECTORS = /(?<=\s)(?:to|for|with|and|or|then|instead|otherwise|after|before|via|in|as|at|from|on|into|through)\b(?!\s+(?:(?:and|then)\s+)*--?[A-Za-z])/i;
   const stopClause = (text: string): string => {
-    const boundary = text.search(/[.;,!?\uFF0C]|\b(?:or|and|then|with|instead|otherwise|before|after|via)\b(?!\s+(?:(?:and|then)\s+)*--?[A-Za-z])/i);
-    return boundary < 0 ? text : text.slice(0, boundary);
+    const boundary = text.search(/[;,!?\uFF0C]|\.(?=\s|$)|(?<=\s)\(/);
+    const connector = text.search(PROSE_CONNECTORS);
+    const end = boundary < 0 ? connector : connector < 0 ? boundary : Math.min(boundary, connector);
+    return end < 0 ? text : text.slice(0, end);
   };
   const commandFailure = (text: string): string | undefined => {
     const clause = stopClause(text.trim().replace(/`/g, "").replace(/^mstar\s+/i, "")).trim();
@@ -269,7 +275,10 @@ export function recoveryFailure(recovery: string, grammar: CliGrammar): string |
     }
     if (!verb) return "recovery command path is absent from the help grammar";
     const positionals = grammar.positionalsByVerb?.get(verb) ?? [];
-    const requiredPositionals = positionals.filter(({ required }) => required).length;
+    // see scripts/lint-refusal-quality.test.ts "proves recovery text from a same-file
+    // string helper": a required variadic positional IS the caller's whole argv
+    // (`session run <argv...>`), so a retry pointer need not spell it out.
+    const requiredPositionals = positionals.filter(({ required, variadic }) => required && !variadic).length;
     const maxArgs = positionals.at(-1)?.variadic ? Number.POSITIVE_INFINITY : positionals.length;
     const options = grammar.optionsByVerb?.get(verb) ?? [];
     const flags = grammar.flagsByVerb.get(verb) ?? new Set<string>();
@@ -349,6 +358,14 @@ export function recoveryFailure(recovery: string, grammar: CliGrammar): string |
 }
 export function recoveryIsReachable(recovery: string, grammar: CliGrammar): boolean {
   return recoveryFailure(recovery, grammar) === undefined;
+}
+// see scripts/lint-refusal-quality.test.ts "recovery executability at the repository
+// gate": this gate owns exactly the three argv classes. A path absent from the grammar or
+// a manual-escape recovery is the help gate's class 4, so one owner per failure is kept.
+const ARGV_CLASS = /^(?:recovery command references unsupported option|recovery command supplies a value for boolean flag|recovery command is missing a required positional argument)\b/;
+function argvViolation(recovery: string, grammar: CliGrammar): string | undefined {
+  const failure = recoveryFailure(recovery, grammar);
+  return failure !== undefined && ARGV_CLASS.test(failure) ? failure : undefined;
 }
 export interface RefusalWrapperDescriptor {
   parameters: readonly ts.ParameterDeclaration[];
@@ -956,6 +973,31 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
             ? `Rule #341 class 3 (recovery): wrapper parameter \`${parameter.text}\` does not prove reachable recovery text.${predicateNote(missingRecovery)}`
             : `Rule #341 class 3 (recovery): provide a nonempty supported \`recovery\` field on every refusal branch.${predicateNote(missingRecovery)}`,
       );
+    }
+    // see scripts/lint-refusal-quality.test.ts "recovery executability at the repository
+    // gate": presence is not executability, so every proven recovery text and every literal
+    // `next[]` argv entry is parsed against the same grammar the help gate reads.
+    const argvTexts: string[] = [];
+    for (const { fields } of variants) {
+      const recovery = fields.get("recovery");
+      const proven = recovery ? recoveryTextOf(recovery, recoveryContext(bindings, bindingScope)) : undefined;
+      if (proven && hasOnlyText(proven) && proven.text!.trim() !== "") argvTexts.push(proven.text!);
+      const next = fields.get("next");
+      const nextArray = next && resolveBound(next, bindings, new Set(), unprovenParameters);
+      if (nextArray && ts.isArrayLiteralExpression(nextArray)) {
+        for (const entry of nextArray.elements) {
+          if (!ts.isArrayLiteralExpression(entry)) continue;
+          const parts = entry.elements.map((part) => recoveryTextOf(part, recoveryContext(bindings, bindingScope)));
+          if (parts.length > 0 && parts.every((part) => part && hasOnlyText(part))) argvTexts.push(parts.map((part) => part!.text!).join(" "));
+        }
+      }
+    }
+    for (const text of argvTexts) {
+      const failure = argvViolation(text, getGrammar());
+      if (failure !== undefined) {
+        addFinding(node, "unreachable-recovery", `Rule #341 class 4 (discoverability): advertised command is not executable — ${failure}.`);
+        break;
+      }
     }
   };
   const checkCoordinationError = (
