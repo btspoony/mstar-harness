@@ -1,3 +1,6 @@
+import cliManifest from "../package.json" with { type: "json" };
+import engineManifest from "../../engine/package.json" with { type: "json" };
+
 export { joinWithinRoot, resolveCliPath, resolveProjectRoot } from "@mstar-harness/commands";
 
 // Moved to `@mstar-harness/engine` core (roadmap §8.2 / §8.5 C6) — re-exported
@@ -20,4 +23,12 @@ export function ensureObject(value: unknown): Record<string, unknown> {
   if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
   return {};
 }
+
+export const reportSurfaceVersions = {
+  engine: engineManifest.version,
+  cli: cliManifest.version,
+  plugin: null,
+  host: null,
+  platform: `${process.platform}/${process.arch}`,
+};
 
