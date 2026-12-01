@@ -751,6 +751,17 @@ const realSpawn: CommandEffects["spawn"] = async ({ argv, cwd }) => {
   }
 };
 
+/** see packages/commands/src/families/validation.test.ts "lint --annotations" — the ratchet run with a stderr capture. */
+function captureAnnotations(dir: string, input: Record<string, unknown>) {
+  const stderr: string[] = [];
+  const definition = lintDefinition();
+  const base = invocation(dir);
+  return definition.execute(definition.input.parse({ profile: "mstar", ...input }), {
+    ...base,
+    effects: { ...base.effects, spawn: realSpawn, writeStderr: (line: string) => stderr.push(line) },
+  }).then((envelope) => ({ envelope, stderr }));
+}
+
 function runLintInRepo(dir: string, input: Record<string, unknown>) {
   const definition = lintDefinition();
   const base = invocation(dir);
@@ -1302,6 +1313,19 @@ describe("lint --diff-base never writes the checkout", () => {
       const result = await runLintInRepo(dir, { target: join(dir, "docs/adr"), type: "adr", diffBase: "HEAD" });
       expect(result.status).toBe("refused");
       expect(JSON.stringify(result.details)).toContain("lint.adr.class-unknown");
+      // see packages/commands/src/families/validation.ts `lintDocLayer` - the
+      // directory-level failure borrows the touched record for its annotation,
+      // so `file=` is a file under that directory, never the directory itself.
+      // see packages/commands/src/families/validation.ts `annotate` - the
+      // annotation boundary skips a row whose subject is not a file, so the
+      // directory-level finding stays in the envelope without a `file=`.
+      const captured = await captureAnnotations(dir, { target: join(dir, "docs/adr"), type: "adr", diffBase: "HEAD", annotations: true });
+      const stderr = captured.stderr;
+      const errors = stderr.filter((line) => line.startsWith("::error "));
+      expect(errors.length).toBeGreaterThan(0);
+      expect(errors.every((line) => line.includes("file=docs/adr/implemented/nonsense/2026-01-03-new.md"))).toBe(true);
+      expect(errors.length).toBeGreaterThan(0);
+      expect(errors.every((line) => line.includes("file=docs/adr/implemented/nonsense/2026-01-03-new.md"))).toBe(true);
     });
   });
 });
@@ -1311,7 +1335,7 @@ describe("lint resolves a corpus, never a single document", () => {
     await withRepo({ ".mstarc": "[config]\nspecs_dir=docs/store.md\n", "docs/store.md": SPEC }, async (dir) => {
       const result = await runLintInRepo(dir, { type: "specs" });
       if (result.status !== "refused") throw new Error(`expected a refusal envelope, got ${result.status}`);
-      expect(result.code).toBe("lint.corpus.absent");
+      expect(result.code).toBe("lint.corpus.not-directory");
       expect(result.message).toContain(join(dir, "docs", "store.md"));
       expect(result.message).toContain("which is a file");
       expect(result.details?.recovery).toContain("declare specs_dir in .mstarc as a directory");
@@ -1405,7 +1429,7 @@ describe("lint names every candidate path a corpus refusal tried", () => {
     await withRepo({ ".agents/specs": "a file, not a corpus\n" }, async (dir) => {
       const result = await runLintInRepo(dir, { type: "specs" });
       if (result.status !== "refused") throw new Error(`expected a refusal envelope, got ${result.status}`);
-      expect(result.code).toBe("lint.corpus.absent");
+      expect(result.code).toBe("lint.corpus.not-directory");
       expect(result.message).toContain(`is ${join(dir, ".agents", "specs")}, which is a file`);
       for (const candidate of [".agents/specs", "docs/specs", "specs"]) {
         expect(result.message).toContain(join(dir, candidate));
