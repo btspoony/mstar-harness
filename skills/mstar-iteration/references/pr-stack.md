@@ -10,14 +10,19 @@
 ## Sizing
 
 - Aim for about 300 changed lines per layer and measure a candidate with `mstar pr-review size --base <previous layer> --head <layer>`; publication stops where `adviseSplit` is true (more than 1,000 changed lines) unless the owner's written size exception is recorded in that layer's pending `PR stack` row.
+- Build boundary, before a layer ref is created: on the candidate layer HEAD, against its predecessor only, run the project's declared build entry point — `cargo check` for Cargo, the manifest `typecheck`/`build` for Node/Bun, `go build ./...` for Go. A failing probe means the tasks belong to one compile unit, so the adjacent range merges into one layer and is measured again. The coordinator records `Build: pass (<command>)` in that layer's pending `PR stack` row, and publication stops while a real-PR row carries no passing declaration.
 - An exception is asked for before publication. Otherwise split the unpublished range at a coherent reviewed boundary and measure again; when one task cannot be split safely and its plan is not yet `Done`, revise the plan and its acceptance boundaries with the owner first. An indivisible task of a `Done` plan is published as one layer under the exception.
 - Never absorb a base-versus-target delta silently: reconcile the anchors or scope the prerequisite work explicitly.
 
 ## Opening
 
-- Push the layer ref first, then open the PR. The first open layer targets `branch.target` after any merged prefix, every other PR targets its live predecessor, and `branch.integration` is never a stacked layer's PR head.
+- The build probe precedes the ref, and the row's `Build` cell is written before the push. Push the layer ref, then open the PR. The first open layer targets `branch.target` after any merged prefix, every other PR targets its live predecessor, and `branch.integration` is never a stacked layer's PR head.
 - The PR body is `mstar-roles/references/project-manager/pr-description.md` plus the stack position: iteration id, layer order, predecessor PR, accountable plan.
 - An open layer is review input, not completion: plan QC, PM Acceptance, row `Done` and compound are unchanged, and nothing merges before its accountable scope's landing prerequisite (「Layer」) is met.
+
+## Retraction
+
+- A published layer folded into an adjacent one records `Superseded by <PR or layer ref>` in its row, closes the PR, keeps the ref until cleanup, and never re-issues the same content as one atomic PR without that row; the absorbing layer's row names the absorbed range.
 
 ## Tracking
 
@@ -27,7 +32,7 @@
 
 ## Landing
 
-- Land bottom-up over the contiguous ready prefix: a layer whose landing prerequisite (「Layer」) is met may land before the iteration ends, and every landed layer must be safe on `branch.target` by itself. Use merge commits; when the target rejects them, the landing stops until the owning project policy resolves the allowed method.
+- Land bottom-up over the contiguous ready prefix: a layer whose landing prerequisite (「Layer」) is met enters review → merge at its accountable plan's completion checkpoint and continues to merge-ready; only an outstanding merge-authorization gap — owner approval, bot gate, `ship it` — may leave it at merge-ready, and that gap is recorded in the layer's row. Waiting for iteration end is not a permitted reason. Every landed layer must be safe on `branch.target` by itself. Use merge commits; when the target rejects them, the landing stops until the owning project policy resolves the allowed method.
 - Policy-neutral, before any layer merge: a changed head, an unexpected base transition or a non-equivalent candidate makes that PR's existing review, CI and authorization evidence stale for it, and the merge is refused until the evidence its policy requires is produced again on the current head and candidate.
 - `owner-gated` prefix approval: one written approval may name the current ready prefix — repo, each PR, exact head, observed base ref and SHA, intended target — and covers the expected promotion from predecessor to target only for an equivalent reviewed candidate. Before each merge, re-read the live tuple and the candidate: a changed head, an unexpected base transition or a non-equivalent candidate needs fresh evidence and authorization for that layer. Do not require the retargeted base SHA to equal the predecessor head — merge commits preserve ancestry, not SHA equality. The per-thread waiver and its two confirmations stay independent (`mstar-roles/references/project-manager/pr-delivery.md`「Unresolved conversation gate」).
 - Verify the provider's auto-retarget or retarget the correct next PR when authorized; never continue on a wrong or unverifiable target.
@@ -39,7 +44,7 @@
 
 ## Records
 
-- The primary coordinator alone writes the compass `PR stack` table: order, accountable scope, repo and PR, branch refs, witnessed base and head, readiness and merge evidence. It creates the row when it creates the layer ref, before any push — marked pending, with the head it measured and, when used, the owner's written size exception — and completes it with the PR number, base and head after the PR opens. The table is the record and the engine owns the enforcement: while an earlier `Done` plan has no row, the next `mstar plan complete` is refused with `coordination.layer-unpublished` — the repair is that row (a real layer PR, `—` for an empty range, or this iteration's already-open aggregate PR reused per plan), never a second merge; and the earlier window is the execution store's plan rows (registration order and stored `Done` status), so the compass supplies row existence only — a compass `Status` cell that lags a stored `Done` never hides the obligation, and every form of the refusal names the blocking plans. `mstar iteration gate` and `mstar lint --type iteration` are file-only, so they read the compass `Status` instead and refuse an unreadable `## Plans` header (`lint.iteration.plans-header-missing`) rather than reading it as zero Done plans.
+- The primary coordinator alone writes the compass `PR stack` table: order, accountable scope, repo and PR, branch refs, witnessed base and head, the `Build` cell, readiness, merge evidence and, for a retracted layer, `Superseded by`. It creates the row when it creates the layer ref, before any push — marked pending, with the head it measured and the `Build: pass (<command>)` declaration of that head, and, when used, the owner's written size exception — and completes it with the PR number, base and head after the PR opens. The table is the record and the engine owns the enforcement: while an earlier `Done` plan has no row, the next `mstar plan complete` is refused with `coordination.layer-unpublished` — the repair is that row (a real layer PR, `—` for an empty range, or this iteration's already-open aggregate PR reused per plan), never a second merge; and the earlier window is the execution store's plan rows (registration order and stored `Done` status), so the compass supplies row existence only — a compass `Status` cell that lags a stored `Done` never hides the obligation, and every form of the refusal names the blocking plans. `mstar iteration gate` and `mstar lint --type iteration` are file-only, so they read the compass `Status` instead and refuse an unreadable `## Plans` header (`lint.iteration.plans-header-missing`) rather than reading it as zero Done plans.
 - Resume a partly performed publication by reconciling the exact refs and the existing PR; never infer by title or newest PR.
 
 ## Whole-chain proof and close

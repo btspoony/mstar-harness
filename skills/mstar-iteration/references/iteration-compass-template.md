@@ -97,9 +97,9 @@ This table tracks **iteration delivery nodes**, not store `project_milestones` r
 
 ## PR stack
 
-| # | Accountable plan | Repo / PR | Branch refs | Witnessed base → head | Readiness | Merge evidence |
-|---|---|---|---|---|---|---|
-| s1 | <plan-id> | <owner>/<repo> #<n> | <layer ref> ← <predecessor ref> | <base sha> → <head sha> | reviewing / ready / landed | <merge commit sha, or pending> |
+| # | Accountable plan | Repo / PR | Branch refs | Witnessed base → head | Build | Readiness | Merge evidence |
+|---|---|---|---|---|---|---|---|
+| s1 | <plan-id> | <owner>/<repo> #<n> | <layer ref> ← <predecessor ref> | <base sha> → <head sha> | pass (cargo check) | reviewing / ready / landed | <merge commit sha, or pending> |
 
 ## Risk Register
 
