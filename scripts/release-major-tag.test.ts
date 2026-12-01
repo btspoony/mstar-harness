@@ -143,7 +143,9 @@ describe("performTagActions", () => {
     );
     expect(majorPushes).toBe(1);
     expect(final.moveMajor).toBe(false);
-    expect(final.reason).toBe("exact tag absent; v5 already at a newer release → left alone");
+    // see scripts/release-major-tag.ts `performTagActions` - the exact tag was
+    // just created at HEAD here, so the re-plan reports it present, not absent.
+    expect(final.reason).toBe("exact tag already on this commit; v5 already at a newer release → left alone");
     expect(calls).toEqual([
       ["tag", "-a", "-m", "Release v5.0.2", "v5.0.2"],
       ["push", "origin", "v5.0.2"],
@@ -234,7 +236,9 @@ describe("performTagActions", () => {
     const final = performTagActions("5.0.2", facts({ majorTagOid: "bbbb", majorCommitSha: "bbbb", majorVersion: "4.9.9" }), git, reread);
     expect(majorPushes).toBe(1);
     expect(final.moveMajor).toBe(false);
-    expect(final.reason).toBe("exact tag absent; v5 already at a newer release → left alone");
+    // see scripts/release-major-tag.ts `performTagActions` - the exact tag was
+    // just created at HEAD here, so the re-plan reports it present, not absent.
+    expect(final.reason).toBe("exact tag already on this commit; v5 already at a newer release → left alone");
     expect(calls[0]).toEqual(["tag", "-a", "-m", "Release v5.0.2", "v5.0.2"]);
     expect(calls).toContainEqual(["reread:fetch", "fetch", "--no-tags", "origin", "refs/tags/v5"]);
     expect(calls).toContainEqual(["reread:show", "cccc:package.json"]);

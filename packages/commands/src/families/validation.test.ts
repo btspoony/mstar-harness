@@ -1109,6 +1109,22 @@ describe("lint --type markdown", () => {
     });
   });
 
+  test("a specs tree at the checkout root keeps a changed document under `..notes`", async () => {
+    // see packages/commands/src/families/validation.ts `containsPath` - an
+    // in-checkout `..notes/bad.md` spells its relative form with a leading
+    // `..`, so a prefix test drops the whole tree from the ratchet.
+    await withRepo({
+      "README.md": "# Specs\n\n| Page | Topic |\n|---|---|\n| [bad](..notes/bad.md) | bad |\n",
+      "..notes/bad.md": SPEC,
+    }, async (dir) => {
+      writeFileSync(join(dir, "..notes", "bad.md"), `${SPEC}\n## Consequences\n\nSee .mstar/plans/x.md.\n`);
+      execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+      const result = await runLintInRepo(dir, { target: ".", type: "specs", diffBase: "HEAD" });
+      expect(result.status).toBe("refused");
+      expect(JSON.stringify(result.details)).toContain("lint.specs.local-path");
+    });
+  });
+
   test("a directory reached through an in-checkout symlink resolves without a false refusal", async () => {
     await withRepo({ "real/index.md": "[gone](absent.md)\n", "other/keep.md": "# Keep\n" }, async (dir) => {
       symlinkSync(join(dir, "real"), join(dir, "alias"), "dir");
@@ -1484,6 +1500,31 @@ describe("lint --annotations", () => {
       // envelope keeps its absolute rows, so the two spellings never drift.
       const rows = (envelope.details as { results: { file: string }[] }).results;
       expect(rows.every((row) => row.file.startsWith(join(dir, "docs", "specs")))).toBe(true);
+      // see packages/engine/src/markdown-links.ts — whatever a row names, every
+      // `file=` must be a FILE under the checkout: no directory, no path that
+      // the runner cannot open.
+      for (const line of errors) {
+        const file = /file=([^,:]+)/.exec(line)?.[1];
+        expect(file).toBeDefined();
+        expect(file!.startsWith("docs/specs/")).toBe(true);
+        expect(statSync(join(dir, file!)).isFile()).toBe(true);
+      }
+    });
+  });
+
+  test("a clean corpus tree emits no annotation at all", async () => {
+    await withRepo({
+      "docs/specs/README.md": SPECS_README,
+      "docs/specs/architecture/store.md": SPEC,
+    }, async (dir) => {
+      const { envelope, stderr } = await runLintCapture(dir, { target: "docs/specs", type: "specs", annotations: true });
+      expect(envelope).toMatchObject({ status: "ok", exitCode: 0 });
+      // see packages/commands/src/families/validation.ts `annotate` - the clean
+      // tree keeps its one directory row, and a row with no violation writes
+      // nothing, so no annotation can name that directory.
+      const data = envelope.status === "ok" ? envelope.data as { results: { file: string; violations: unknown[]; markers: string[] }[] } : undefined;
+      expect(data?.results).toEqual([{ file: join(dir, "docs", "specs"), violations: [], markers: [] }]);
+      expect(stderr.filter((line) => line.startsWith("::error "))).toEqual([]);
     });
   });
 });

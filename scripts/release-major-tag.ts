@@ -147,6 +147,10 @@ export function performTagActions(
   if (plan.createExact) {
     git(["tag", "-a", "-m", `Release ${exactTag}`, exactTag]);
     git(["push", "origin", exactTag]);
+    // see scripts/release-major-tag.ts `planTagActions` - the tag now exists at
+    // HEAD, so a lease-retry re-plan must not report it absent again and try to
+    // re-create it.
+    facts = { ...facts, exactSha: facts.head };
   }
   let current = plan;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
