@@ -3591,9 +3591,6 @@ export async function bindExecutionSession(
     const rows = readSessionRows(tx.db, { storeId: tx.storeId, epoch: tx.epoch }, bind.workflowId);
     // (a) a live holder is never replaced by a bind.
     const live = rows.find((row) => row.state === "active" && row.ref.epoch === tx.epoch);
-    // The live holder's own bind is a REPLAY of the row it already holds: a read,
-    // never a commit, so it records no receipt and stays repeatable under any
-    // operation id.
     if (live !== undefined && live.ref.sessionId === bind.sessionId) {
       return {
         data: live.ref,

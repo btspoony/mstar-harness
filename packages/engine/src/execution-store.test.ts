@@ -2389,8 +2389,6 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     expect(first.replayed).toBe(false);
     expect(first.data.sessionId).toBe("A");
 
-    // The first bind advanced the header revision, so the holder presents the
-    // CURRENT token — or omits freshness — for its own repeatable rebind.
     const footprint = executionFootprint(context);
     const currentToken = (await readExecutionState(context)).data.workflows[0]!.workflowToken;
     const second = await bindExecutionSession(domainContext(context, caller), sessionBind("wf-1", currentToken, "rebind-second"));
@@ -2398,11 +2396,8 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     expect(second.operationId).toBe("rebind-second");
     expect(second.data).toEqual({ storeId, epoch, workflowId: "wf-1", role: "coordinator", sessionId: "A" });
     expect(second.token).toBe(executionToken("session", storeId, epoch, ["wf-1", "coordinator", "A"], 1));
-    // Nothing was written: no row, revision or receipt under the replay.
     expect(executionFootprint(context)).toEqual(footprint);
 
-    // A third operation id still replays: the rebind records no receipt, so it
-    // is repeatable under any operation id and with omitted freshness.
     const third = await bindExecutionSession(domainContext(context, caller), { workflowId: "wf-1", operationId: "rebind-third" });
     expect(third.replayed).toBe(true);
     expect(third.data.sessionId).toBe("A");
