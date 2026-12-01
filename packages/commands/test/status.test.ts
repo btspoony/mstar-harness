@@ -5,7 +5,7 @@ import * as nodeOs from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { COLLABORATION_MIGRATIONS, MIGRATIONS, encodeExecutionSessionRef, ensureCollaborationAuthority, initializeStore, resolveCollaborationLocation } from "@mstar-harness/engine";
+import { COLLABORATION_MIGRATIONS, MIGRATIONS, bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, ensureCollaborationAuthority, executionContextFor, initializeStore, readExecutionState, resolveCollaborationLocation } from "@mstar-harness/engine";
 import { getCommandDefinitions } from "../src/index.js";
 import { workflowCloseRecovery } from "../src/families/status.js";
 import type { InvocationContext } from "../src/types.js";
@@ -218,6 +218,56 @@ describe("status command family", () => {
       store.close();
       const result = await statusDefinition("status.validate").execute({}, context(dir));
       expect(result.status).toBe("ok");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  /**
+   * see packages/commands/src/session-redaction.ts: the caller block carries the
+   * caller's OWN ids and is the one Q2 answer a redacted read cannot give, so it
+   * stays outside the walker while every foreign id in `authority` is rewritten.
+   */
+  test("the caller block reports this session's own identity and binding beside the redacted authority", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "status-caller-"));
+    try {
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
+      const harness = path.join(dir, ".mstar");
+      mkdirSync(harness, { recursive: true });
+      (await initializeStore({ harnessDir: harness })).close();
+      const identity = { source: "local" as const, sessionId: "caller-session", role: "coordinator" as const, workflowId: "wf-caller" };
+      const execution = executionContextFor({ harnessDir: harness }, identity);
+      const initialized = await readExecutionState({ harnessDir: harness });
+      await createExecutionWorkflow(execution, {
+        entry: { id: "wf-caller", type: "plan", started_at: "2026-12-01T00:00:00.000Z", dir: "workflows/wf-caller" },
+        snapshot: {
+          schema_version: 1, id: "wf-caller", type: "plan", status: "running",
+          started_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z",
+          plans: [{ id: "plan-caller", title: "Caller plan", file: "plans/plan-caller.md", status: "Todo" }],
+        } as never,
+        expected: initialized.token,
+        operationId: "create-caller",
+      });
+      await bindExecutionSession(execution, { workflowId: "wf-caller", operationId: "bind-caller" });
+
+      const callerOf = async (ctx: InvocationContext) => {
+        const result = await statusDefinition("status.validate").execute({}, ctx);
+        if (result.status !== "ok") throw new Error(`expected an ok envelope, got ${result.code}`);
+        return result.data as {
+          caller?: unknown;
+          authority?: { workflows?: Array<{ coordinator?: { sessionId?: string } | null }> };
+        };
+      };
+
+      const bound = await callerOf({ ...context(dir), sessionId: "caller-session" });
+      expect(bound.caller).toEqual({ sessionId: "caller-session", role: "coordinator", workflowId: "wf-caller", bound: true, holder: "caller-session" });
+      expect(bound.authority?.workflows?.[0]?.coordinator?.sessionId).toBe("[redacted]");
+
+      const foreign = await callerOf({ ...context(dir), sessionId: "other-session" });
+      expect(foreign.caller).toEqual({ sessionId: "other-session", role: "coordinator", workflowId: null, bound: false, holder: null });
+
+      const anonymous = await callerOf(context(dir));
+      expect(anonymous.caller).toEqual({ sessionId: null, role: null, workflowId: null, bound: false, holder: null });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
