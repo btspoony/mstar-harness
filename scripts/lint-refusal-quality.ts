@@ -384,9 +384,11 @@ export function recoveryIsReachable(recovery: string, grammar: CliGrammar): bool
   return recoveryFailure(recovery, grammar) === undefined;
 }
 // see scripts/lint-refusal-quality.test.ts "recovery executability at the repository
-// gate": this gate owns exactly the three argv classes. A path absent from the grammar or
+// gate": this gate owns exactly the argv classes. A path absent from the grammar or
 // a manual-escape recovery is the help gate's class 4, so one owner per failure is kept.
-const ARGV_CLASS = /^(?:recovery command references unsupported option|recovery command supplies a value for boolean flag|recovery command is missing a required positional argument)\b/;
+// A flag left without its value (`--workflow --`, `--workflow=`) is as unexecutable as a
+// missing positional, so both required-option spellings belong to the argv classes.
+const ARGV_CLASS = /^(?:recovery command references unsupported option|recovery command supplies a value for boolean flag|recovery command is missing a required positional argument|(?:missing required )?option value for)\b/;
 function argvViolation(recovery: string, grammar: CliGrammar): string | undefined {
   const failure = recoveryFailure(recovery, grammar);
   return failure !== undefined && ARGV_CLASS.test(failure) ? failure : undefined;

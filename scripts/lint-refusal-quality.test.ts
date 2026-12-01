@@ -109,6 +109,20 @@ describe("recovery executability at the repository gate", () => {
     expect(findings[0]?.reason).toMatch(/missing a required positional argument/);
   });
 
+  test("rejects a required option left without a value by the `--` terminator", () => {
+    // see scripts/lint-refusal-quality.ts (ARGV_CLASS): a terminator is never an option value,
+    // so this recovery is as unexecutable as a missing positional and must reach this gate.
+    const findings = failures(envelope('recovery: "Run mstar plan bind --workflow --"'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/option value for --workflow/);
+  });
+
+  test("rejects an empty attached value on a boolean flag", () => {
+    const findings = failures(envelope('recovery: "Run mstar plan bind --execution= --workflow plan-1"'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/boolean flag --execution/);
+  });
+
   test("rejects an unknown flag after a dotted path value", () => {
     const findings = failures(envelope('recovery: "Run mstar plan complete --workflow wf --plan p --file /tmp/evidence.json --bogus"'));
     expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);

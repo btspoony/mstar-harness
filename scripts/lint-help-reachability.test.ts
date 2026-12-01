@@ -114,6 +114,13 @@ describe("help reachability lint", () => {
     expect(scanRecoveryText(envelope("Run mstar plan bind --execution --workflow plan-1"), "packages/commands/src/fixture.ts", surface)).toEqual([]);
   });
 
+  test("rejects a required option left without a value by the `--` terminator", () => {
+    const surface = extractCliGrammar();
+    const findings = scanRecoveryText(envelope("Run mstar plan bind --workflow --"), "packages/commands/src/fixture.ts", surface);
+    expect(findings.map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+    expect(findings[0]?.reason).toMatch(/option value for --workflow/);
+  });
+
   test("checks a next argv entry beside a valid recovery", () => {
     const surface = extractCliGrammar();
     const source = (next: string) => `refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar status validate", next: [${next}] });`;
