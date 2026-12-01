@@ -103,9 +103,14 @@ describe("help reachability lint", () => {
 
   test("rejects a boolean flag spelled with a value in the extracted grammar", () => {
     const surface = extractCliGrammar();
-    const findings = scanRecoveryText(envelope("Run mstar plan bind --execution true --workflow plan-1"), "packages/commands/src/fixture.ts", surface);
-    expect(findings.map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
-    expect(findings[0]?.reason).toMatch(/boolean flag --execution/);
+    for (const recovery of [
+      "Run mstar plan bind --execution true --workflow plan-1",
+      "Run mstar plan bind --execution= --workflow plan-1",
+    ]) {
+      const findings = scanRecoveryText(envelope(recovery), "packages/commands/src/fixture.ts", surface);
+      expect(findings.map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+      expect(findings[0]?.reason).toMatch(/boolean flag --execution/);
+    }
     expect(scanRecoveryText(envelope("Run mstar plan bind --execution --workflow plan-1"), "packages/commands/src/fixture.ts", surface)).toEqual([]);
   });
 

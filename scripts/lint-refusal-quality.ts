@@ -291,10 +291,10 @@ export function recoveryFailure(recovery: string, grammar: CliGrammar): string |
       supplied.add(flag);
       const option = options.find(({ flags: aliases }) => aliases.includes(flag));
       const attachedValue = equalsIndex >= 0 && token.slice(equalsIndex + 1).length > 0;
-      // Commander strips a boolean option's value token, so `--flag true` and `--flag=true`
-      // both refuse as excess input; the accepted spelling names the flag alone — see
+      // Commander strips a boolean option's value token, so `--flag true`, `--flag=true` and
+      // `--flag=` all refuse as excess input; the accepted spelling names the flag alone — see
       // packages/cli/src/command-adapter.ts (`cliOptionFlags`).
-      if (!option?.takesValue && (attachedValue || /^(?:true|false)$/i.test(tokens[index + 1] ?? ""))) return `recovery command supplies a value for boolean flag ${flag}`;
+      if (!option?.takesValue && (equalsIndex >= 0 || /^(?:true|false)$/i.test(tokens[index + 1] ?? ""))) return `recovery command supplies a value for boolean flag ${flag}`;
       if (option?.takesValue && !attachedValue) {
         const next = equalsIndex >= 0 ? "" : tokens[index + 1];
         if (!next || isOption(next)) return `${option.required ? "missing required option" : "option"} value for ${flag}`;

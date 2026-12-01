@@ -18,11 +18,22 @@ describe("recovery executability", () => {
     booleanFlagsByVerb: new Map([["plan bind", new Set(["--execution"])]]),
   };
 
-  test("reports unknown flags, values on boolean flags and missing required arguments", () => {
+  test("reports an unknown flag", () => {
     expect(recoveryFailure("Run mstar plan bind --bogus --workflow plan-1", grammar)).toMatch(/unsupported option --bogus/);
-    expect(recoveryFailure("Run mstar plan bind --execution true --workflow plan-1", grammar)).toMatch(/boolean flag --execution/);
-    expect(recoveryFailure("Run mstar plan bind --execution=true --workflow plan-1", grammar)).toMatch(/boolean flag --execution/);
+  });
+
+  test("reports a missing required positional argument", () => {
     expect(recoveryFailure("Run mstar status findings-cleanup", grammar)).toMatch(/missing a required positional argument/);
+  });
+
+  test("rejects a value supplied to a boolean flag", () => {
+    for (const recovery of [
+      "Run mstar plan bind --execution true --workflow plan-1",
+      "Run mstar plan bind --execution=true --workflow plan-1",
+      "Run mstar plan bind --execution= --workflow plan-1",
+    ]) {
+      expect(recoveryFailure(recovery, grammar)).toMatch(/boolean flag --execution/);
+    }
   });
 
   test("accepts the boolean flag spelled without a value", () => {
