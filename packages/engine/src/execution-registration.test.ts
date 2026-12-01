@@ -37,6 +37,7 @@
  *   the commit boundary converges on exactly one registration.
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -52,6 +53,7 @@ import {
   prepareRemoteProjectWrite,
   prepareRemoteResolution,
   readRemoteIntent,
+  remoteEventHead,
 } from "./collaboration-remote.js";
 import { initializeCollaborationStore, readRemoteCacheAuthority, writeCollaborationBinding } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
@@ -68,9 +70,12 @@ import {
 import {
   canonicalRegistrationIdentity,
   listPendingCatalogRegistrations,
+  normalizeIterationPlanPaths,
   resolveCatalogExecutionPlan,
+  type CatalogExecutionCatalogDelta,
   type CatalogExecutionReceipt,
   type CatalogExecutionRequest,
+  type CatalogExecutionWorkflow,
 } from "./catalog-registration.js";
 import { readExecutionAuthority } from "./execution-read.js";
 import { commitExecutionRegistration, registerShippedCatalogExecution, setRegistrationJournalGapForTest } from "./execution-registration.js";
@@ -2083,6 +2088,34 @@ function detailsOf(error: unknown): Record<string, unknown> {
   return details !== null && typeof details === "object" ? (details as Record<string, unknown>) : {};
 }
 
+async function observedRevision(context: StoreContext): Promise<number> {
+  const db = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
+  try {
+    const row = db
+      .prepare("select revision from remote_observations where project_key = ? order by revision desc limit 1")
+      .get(REMOTE_IDS.projectId) as { revision?: unknown } | undefined;
+    return typeof row?.revision === "number" ? row.revision : 0;
+  } finally {
+    db.close();
+  }
+}
+
+async function reobserveConfirmed(fixture: RemoteFixture, operationId: string): Promise<void> {
+  const read = await readRemoteIntent(fixture.context, operationId);
+  if (read.event === null) throw new Error(`fixture: confirmed operation ${operationId} discloses no event`);
+  const check = positiveCheck();
+  const base = completeSnapshot(check);
+  await ingestRemoteObservation(
+    fixture.context,
+    submission(
+      fixture.commit,
+      check,
+      { ...base, project: { ...base.project, head: [remoteEventHead(read.event)] } },
+      await observedRevision(fixture.context),
+    ),
+  );
+}
+
 async function intentPhases(context: StoreContext, operationId: string): Promise<string[]> {
   const handle = await openStore(context, "read");
   try {
@@ -2103,6 +2136,14 @@ function canonicalIntentForHash(value: unknown): unknown {
     if (entry !== undefined) envelope[key] = canonicalIntentForHash(entry);
   }
   return envelope;
+}
+
+function derivedOperationIdForTest(
+  actor: string,
+  workflow: CatalogExecutionWorkflow,
+  delta: CatalogExecutionCatalogDelta,
+): string {
+  return `op-${createHash("sha256").update(stableJson({ actor, workflow, delta }), "utf8").digest("hex").slice(0, 24)}`;
 }
 
 /** The producer's request fingerprint, reproduced so a seeded legacy reservation carries the live hash. */
@@ -2517,6 +2558,44 @@ describe("remotely bound registration reservation safety", () => {
     expect(changed.code).toBe("execution.operation-conflict");
   });
 
+  test("a changed request cannot decline the requested unfrozen reservation", async () => {
+    const fixture = await remoteFixture("remote-requested-changed-intent");
+    const request = legacyRemoteRequest(fixture, "op-requested-changed", "20260921-requested-changed", "Requested changed");
+    await seedPreparedRemoteRegistration(fixture, request, { freeze: false });
+    const context = registrationContext(fixture, WORKFLOW_ID);
+
+    const refusal = await refusalOf(() =>
+      commitExecutionRegistration(context, { ...request, actor: "another-actor" }),
+    );
+    expect(refusal.code).toBe("execution.operation-conflict");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+    expect(await intentPhases(fixture.context, "op-requested-changed")).toEqual(["prepared"]);
+  });
+
+  test("a confirmed sibling is superseded so the requested confirmed sibling can finalize", async () => {
+    const fixture = await remoteFixture("remote-double-confirmed");
+    const first = legacyRemoteRequest(fixture, "op-double-a", "20260921-double-a", "Double A");
+    const second = legacyRemoteRequest(fixture, "op-double-b", "20260921-double-b", "Double B");
+    const seededA = await seedPreparedRemoteRegistration(fixture, first);
+    await confirmFrozenIntent(fixture.context, seededA.remoteOperationId);
+    await reobserveConfirmed(fixture, seededA.remoteOperationId);
+    const seededB = await seedPreparedRemoteRegistration(fixture, second);
+    await confirmFrozenIntent(fixture.context, seededB.remoteOperationId);
+
+    const receipt = await commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), first);
+    expect(receipt).toMatchObject({ operationId: "op-double-a", workflowId: WORKFLOW_ID, recovered: false });
+    expect(await intentPhases(fixture.context, "op-double-a")).toEqual(["confirmed"]);
+    expect(await intentPhases(fixture.context, "op-double-b")).toEqual(["declined"]);
+    const superseded = await one<{ cause_details_json: string }>(
+      fixture.context,
+      "select cause_details_json from execution_collaboration_intents where operation_id = ?",
+      "op-double-b",
+    );
+    expect(JSON.parse(superseded!.cause_details_json)).toMatchObject({ superseded_by: "op-double-a" });
+    expect(outboxRows(fixture.context).map((row) => row.state)).toEqual(["confirmed", "confirmed"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 1 });
+  });
+
   test("the shipped entry reports the recorded decline before a stale root token", async () => {
     const fixture = await remoteFixture("remote-shipped-stale-decline");
     const planId = "20260921-shipped-stale-decline";
@@ -2641,6 +2720,70 @@ describe("remotely bound registration legacy resolution recovery", () => {
     expect(await intentPhases(fixture.context, request.operationId)).toEqual(["prepared"]);
     expect(await bindingOf(fixture.context, WORKFLOW_ID)).toBeUndefined();
     expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+  });
+
+  test("the shipped derived id finds a declined legacy operation id", async () => {
+    const fixture = await remoteFixture("remote-declined-legacy-derived");
+    const iterationId = "20260921-declined-legacy-derived";
+    const planIds = [`${iterationId}-row-a`, `${iterationId}-row-b`];
+    const base = legacyIterationRequest(fixture, "op-derived-placeholder", iterationId, planIds);
+    const identity = canonicalRegistrationIdentity(base);
+    const legacyIdentity = normalizeIterationPlanPaths(identity);
+    const priorDelta = {
+      entities: [
+        { kind: "iteration" as const, id: iterationId, title: iterationId, rootKind: "iterations" as const, relativePath: iterationId },
+      ],
+      binding: { catalogKind: "iteration" as const, catalogId: iterationId },
+    };
+    const canonicalId = derivedOperationIdForTest(base.actor, identity.workflow, base.delta);
+    const legacyIds = [
+      derivedOperationIdForTest(base.actor, identity.workflow, priorDelta),
+      derivedOperationIdForTest(base.actor, legacyIdentity.workflow, base.delta),
+      derivedOperationIdForTest(base.actor, legacyIdentity.workflow, priorDelta),
+    ].filter((id, index, all) => id !== canonicalId && all.indexOf(id) === index);
+    expect(legacyIds.length).toBeGreaterThan(0);
+    const legacyId = legacyIds[0]!;
+    const legacyRequest = { ...base, operationId: legacyId };
+    const seeded = await seedPreparedRemoteRegistration(fixture, legacyRequest);
+    await abandonRemoteIntent(fixture.context, { operationId: seeded.remoteOperationId, reason: "superseded by review" });
+    const context = registrationContext(fixture, iterationId);
+    const stale = fixture.token;
+    expect((await refusalOf(() => commitExecutionRegistration(context, legacyRequest))).code).toBe("remote.effect-abandoned");
+
+    const advance = legacyRemoteRequest(fixture, "op-derived-advance", "20260921-derived-advance", "Derived advance", "wf-derived-advance");
+    await commitExecutionRegistration(registrationContext(fixture, "wf-derived-advance"), advance);
+
+    const workflow = () => ({
+      kind: "iteration" as const,
+      workflowId: iterationId,
+      options: remoteIterationWorkflow(fixture.context, {
+        iterationId,
+        rows: planIds.map((planId) => ({ planId, title: `Plan ${planId}` })),
+      }),
+    });
+    const shipped = await refusalOf(() =>
+      registerShippedCatalogExecution(context, {
+        actor: "project-manager",
+        workflow: workflow(),
+        expected: stale,
+        expectedCatalogRevision: 0,
+      }),
+    );
+    expect(shipped.code).toBe("remote.effect-abandoned");
+    expect(shipped.message).toContain("NEW operation id");
+    expect(shipped.message).not.toContain("stale-token");
+
+    const fresh = await readExecutionState(fixture.context);
+    const changed = await refusalOf(() =>
+      registerShippedCatalogExecution(context, {
+        actor: "another-actor",
+        workflow: workflow(),
+        operationId: legacyId,
+        expected: fresh.token,
+        expectedCatalogRevision: 0,
+      }),
+    );
+    expect(changed.code).toBe("execution.operation-conflict");
   });
 });
 

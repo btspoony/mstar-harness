@@ -579,7 +579,7 @@ type PublishedRegistrationEntity = Readonly<{
   published: Readonly<{ kind: string; id: string; revision: number }>;
 }>;
 
-type RegistrationReservation = Readonly<{ operationId: string; remoteOperationId: string }>;
+type RegistrationReservation = Readonly<{ operationId: string; remoteOperationId: string; requestHash: string }>;
 type RemoteEffectState = RemoteIntentRead | "absent";
 
 function errorCode(error: unknown): string | null {
@@ -595,12 +595,13 @@ async function preparedRegistrationReservations(
   try {
     const rows = handle.db
       .prepare(
-        "select operation_id from execution_collaboration_intents where execution_epoch = ? and phase = 'prepared' " +
-          "and kind = 'execution-register' and workflow_id = ? order by created_at, operation_id",
+        "select operation_id, request_hash from execution_collaboration_intents where execution_epoch = ? " +
+          "and phase = 'prepared' and kind = 'execution-register' and workflow_id = ? " +
+          "order by created_at, operation_id",
       )
-      .all(handle.epoch, workflowId) as Array<{ operation_id?: unknown }>;
+      .all(handle.epoch, workflowId) as Array<{ operation_id?: unknown; request_hash?: unknown }>;
     return rows.flatMap((row) => {
-      if (typeof row.operation_id !== "string") return [];
+      if (typeof row.operation_id !== "string" || typeof row.request_hash !== "string") return [];
       return [
         {
           operationId: row.operation_id,
@@ -609,6 +610,7 @@ async function preparedRegistrationReservations(
             executionEpoch: handle.epoch,
             operationId: row.operation_id,
           }),
+          requestHash: row.request_hash,
         },
       ];
     });
@@ -731,6 +733,41 @@ function unfrozenRegistrationCause(operationId: string): Readonly<{
   };
 }
 
+async function declineSupersededRegistrations(
+  context: ExecutionContext,
+  reservations: readonly RegistrationReservation[],
+  supersededBy: string,
+): Promise<void> {
+  if (reservations.length === 0) return;
+  await withExecutionTransaction(context, (tx) => {
+    const now = new Date().toISOString();
+    const update = tx.db.prepare(
+      "update execution_collaboration_intents set phase = 'declined', cause_code = ?, cause_message = ?, " +
+        "cause_details_json = ?, updated_at = ? where execution_store_id = ? and execution_epoch = ? " +
+        "and operation_id = ? and phase = 'prepared'",
+    );
+    for (const reservation of reservations) {
+      update.run(
+        "collaboration.operation-partial",
+        `Registration operation ${reservation.operationId} is superseded by ${supersededBy}; its confirmed provider ` +
+          `effect is durable and is never re-sent.`,
+        JSON.stringify({
+          operation_id: reservation.operationId,
+          superseded_by: supersededBy,
+          recovery:
+            `Registration operation ${supersededBy} owns this workflow. The confirmed provider effect of ` +
+            `${reservation.operationId} remains durable and is never re-sent; use a NEW operation id only for a ` +
+            `different workflow.`,
+        }),
+        now,
+        tx.storeId,
+        tx.epoch,
+        reservation.operationId,
+      );
+    }
+  });
+}
+
 async function declineUnfrozenRegistrations(
   context: ExecutionContext,
   reservations: readonly RegistrationReservation[],
@@ -758,6 +795,27 @@ function localRegistrationRetryRecovery(): string {
   );
 }
 
+function registrationIntentConflict(
+  operationId: string,
+  recordedFingerprint: string,
+  requestedFingerprint: string | null,
+): ExecutionError {
+  return new ExecutionError(
+    "execution.operation-conflict",
+    `operation id ${JSON.stringify(operationId)} is reserved for a different reviewed registration (actor, ` +
+      `workflow or payload differs from the recorded fingerprint). Reissue the original intent under this operation ` +
+      `id, or use a NEW operation id for a different intent. Nothing was registered.`,
+    {
+      operation_id: operationId,
+      recorded_fingerprint: recordedFingerprint,
+      requested_fingerprint: requestedFingerprint,
+      recovery:
+        "Reissue the original registration intent under this operation id, or use a NEW operation id for a different " +
+        "actor, workflow or payload.",
+    },
+  );
+}
+
 function declinedRegistrationReplay(
   operationId: string,
   declined: DeclinedRegistration,
@@ -765,20 +823,7 @@ function declinedRegistrationReplay(
 ): Error & { code: string; details: Record<string, unknown> } {
   const hashes = acceptedHashes.filter((hash): hash is string => typeof hash === "string");
   if (!hashes.includes(declined.requestHash)) {
-    throw new ExecutionError(
-      "execution.operation-conflict",
-      `operation id ${JSON.stringify(operationId)} was declined for a different reviewed registration (actor, ` +
-        `workflow or payload differs from the recorded fingerprint). Reissue the original intent under this operation ` +
-        `id to replay its recorded decline, or use a NEW operation id for a different intent. Nothing was registered.`,
-      {
-        operation_id: operationId,
-        recorded_fingerprint: declined.requestHash,
-        requested_fingerprint: hashes[0] ?? null,
-        recovery:
-          "Reissue the original registration intent under this operation id to replay its declined reason, or use a " +
-          "NEW operation id for a different actor, workflow or payload.",
-      },
-    );
+    throw registrationIntentConflict(operationId, declined.requestHash, hashes[0] ?? null);
   }
   const recovery = localRegistrationRetryRecovery();
   const error = new Error(`${declined.message} ${recovery}`) as Error & {
@@ -872,6 +917,12 @@ async function prepareRemoteRegistration(
   }
   const requested = states.find((entry) => entry.reservation.operationId === identity.operationId);
   const others = states.filter((entry) => entry.reservation.operationId !== identity.operationId);
+  if (requested !== undefined) {
+    const accepted = [requestHash, legacyRequestHash].filter((hash): hash is string => typeof hash === "string");
+    if (!accepted.includes(requested.reservation.requestHash)) {
+      throw registrationIntentConflict(identity.operationId, requested.reservation.requestHash, accepted[0] ?? null);
+    }
+  }
   if (pending.length === 1) {
     if (requested !== undefined && requested.state !== "absent") return { kind: "resume" };
     if (requested === undefined && others[0]!.state !== "absent") {
@@ -883,6 +934,15 @@ async function prepareRemoteRegistration(
     };
   }
   if (requested !== undefined && requested.state !== "absent") {
+    if (requested.state.state === "confirmed") {
+      await declineSupersededRegistrations(
+        context,
+        others
+          .filter((entry) => entry.state !== "absent" && entry.state.state === "confirmed")
+          .map((entry) => entry.reservation),
+        identity.operationId,
+      );
+    }
     await declineUnfrozenRegistrations(
       context,
       others.filter((entry) => entry.state === "absent").map((entry) => entry.reservation),
@@ -1400,9 +1460,11 @@ export async function registerShippedCatalogExecution(
         if (legacyReplayed !== null) return { replayed: legacyReplayed.data };
       }
       if (remote) {
-        const declined = declinedRegistrationRow(tx.db, tx.epoch, identity.workflow.workflowId, identity.operationId);
-        if (declined !== null) {
-          throw declinedRegistrationReplay(identity.operationId, declined, [requestHash, ...replayHashes]);
+        for (const declinedId of [identity.operationId, ...legacyOperationIds]) {
+          const declined = declinedRegistrationRow(tx.db, tx.epoch, identity.workflow.workflowId, declinedId);
+          if (declined !== null) {
+            throw declinedRegistrationReplay(declinedId, declined, [requestHash, ...replayHashes]);
+          }
         }
       }
       const canonical = resolveCatalogExecutionPlan(context, request);
