@@ -171,6 +171,10 @@ describe("lint generic matrix", () => {
     expect(result.status).toBe("refused");
     expect(JSON.stringify(result.details)).toContain("lint.adr.fence-unclosed");
     expect(JSON.stringify(result.details)).not.toContain("lint.adr.name-shape");
+    // see packages/engine/src/lint.ts `unclosedFenceFailure` — the message names
+    // the checkout-relative document, never the caller's absolute path.
+    const data = result.details as { results: { violations: { message: string }[] }[] };
+    expect(data.results[0]!.violations[0]!.message).toMatch(/^notes\/2026-01-04-loose\.md:/);
   });
 
   test("specs doc: generic reports the fence and skips the skeleton, name shape and local path", async () => {
