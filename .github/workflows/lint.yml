@@ -200,7 +200,7 @@ jobs:
           set -euo pipefail
           # see .github/workflows/lint.yml "Check the CLI version against the
           # called ref" — the runner, not the `env:` mapping, exports these for
-          # the called workflow: a `${{ ... }}` value in `env:` would be the
+          # the called workflow: an expression value in `env:` would be the
           # literal string, and `${GITHUB_WORKFLOW_REF}` is expanded only by the
           # shell. An empty value must fail as itself, never become `.git`.
           ref="${GITHUB_WORKFLOW_REF:-}"
