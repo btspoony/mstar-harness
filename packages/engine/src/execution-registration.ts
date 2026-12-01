@@ -156,8 +156,45 @@ function legacyRegistrationRequestHash(caller: ExecutionCaller, request: Catalog
  * A prepared or declined reservation records one of these; a changed intent matches none.
  * see docs/specs/architecture/collaboration-authority.md
  */
+function deltaEntityKey(entity: CatalogExecutionCatalogDelta["entities"][number]): string {
+  return [
+    entity.kind,
+    entity.id,
+    entity.title,
+    entity.rootKind,
+    entity.relativePath,
+    entity.description ?? "",
+    entity.documentKind ?? "",
+    entity.lifecycle ?? "",
+  ].join("\u0000");
+}
+
+function deltaLinkKey(link: NonNullable<CatalogExecutionCatalogDelta["links"]>[number]): string {
+  return [link.from.kind, link.from.id, link.relation, link.to.kind, link.to.id, link.ordinal ?? 0].join("\u0000");
+}
+
+/**
+ * Semantic equality with the delta this release generates for the workflow; order is not a fact.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+function sameRegistrationDelta(supplied: CatalogExecutionCatalogDelta, generated: CatalogExecutionCatalogDelta): boolean {
+  if (supplied.binding.catalogKind !== generated.binding.catalogKind) return false;
+  if (supplied.binding.catalogId !== generated.binding.catalogId) return false;
+  const suppliedEntities = supplied.entities.map(deltaEntityKey).sort();
+  const generatedEntities = generated.entities.map(deltaEntityKey).sort();
+  if (suppliedEntities.length !== generatedEntities.length) return false;
+  if (suppliedEntities.some((entity, index) => entity !== generatedEntities[index])) return false;
+  const suppliedLinks = (supplied.links ?? []).map(deltaLinkKey).sort();
+  const generatedLinks = (generated.links ?? []).map(deltaLinkKey).sort();
+  if (suppliedLinks.length !== generatedLinks.length) return false;
+  return suppliedLinks.every((link, index) => link === generatedLinks[index]);
+}
+
 function registrationReplayHashes(caller: ExecutionCaller, identity: CatalogExecutionRequest): string[] {
-  const priorDelta = priorReleaseDelta(identity.workflow);
+  const knownUpgrade =
+    identity.workflow.kind === "iteration" &&
+    sameRegistrationDelta(identity.delta, catalogDeltaFor(identity.workflow));
+  const priorDelta = knownUpgrade ? priorReleaseDelta(identity.workflow) : null;
   let normalized: CatalogExecutionRequest | null = null;
   try {
     normalized = normalizeIterationPlanPaths(identity);
@@ -633,11 +670,11 @@ function preparedRegistrationRows(
 ): RegistrationReservation[] {
   const rows = db
     .prepare(
-      "select operation_id, request_hash from execution_collaboration_intents where execution_epoch = ? " +
-        "and phase = 'prepared' and kind = 'execution-register' and workflow_id = ? " +
+      "select operation_id, request_hash from execution_collaboration_intents where execution_store_id = ? " +
+        "and execution_epoch = ? and phase = 'prepared' and kind = 'execution-register' and workflow_id = ? " +
         "order by created_at, operation_id",
     )
-    .all(epoch, workflowId) as Array<{ operation_id?: unknown; request_hash?: unknown }>;
+    .all(storeId, epoch, workflowId) as Array<{ operation_id?: unknown; request_hash?: unknown }>;
   return rows.flatMap((row) => {
     if (typeof row.operation_id !== "string" || typeof row.request_hash !== "string") return [];
     return [
@@ -675,6 +712,7 @@ type DeclinedRegistration = Readonly<{
 
 function declinedRegistrationRow(
   db: StoreDb,
+  storeId: string,
   epoch: number,
   workflowId: string,
   operationId: string,
@@ -682,10 +720,10 @@ function declinedRegistrationRow(
   const row = db
     .prepare(
       "select request_hash, cause_code, cause_message, cause_details_json from execution_collaboration_intents " +
-        "where execution_epoch = ? and phase = 'declined' and kind = 'execution-register' " +
+        "where execution_store_id = ? and execution_epoch = ? and phase = 'declined' and kind = 'execution-register' " +
         "and workflow_id = ? and operation_id = ?",
     )
-    .get(epoch, workflowId, operationId) as
+    .get(storeId, epoch, workflowId, operationId) as
     | { request_hash?: unknown; cause_code?: unknown; cause_message?: unknown; cause_details_json?: unknown }
     | undefined;
   if (row === undefined) return null;
@@ -716,10 +754,11 @@ function assertNoOtherPreparedRegistration(
 ): void {
   const rows = tx.db
     .prepare(
-      "select operation_id from execution_collaboration_intents where execution_epoch = ? and phase = 'prepared' " +
-        "and kind = 'execution-register' and workflow_id = ? and operation_id != ? order by created_at",
+      "select operation_id from execution_collaboration_intents where execution_store_id = ? and execution_epoch = ? " +
+        "and phase = 'prepared' and kind = 'execution-register' and workflow_id = ? and operation_id != ? " +
+        "order by created_at",
     )
-    .all(tx.epoch, workflowId, operationId) as Array<{ operation_id?: unknown }>;
+    .all(tx.storeId, tx.epoch, workflowId, operationId) as Array<{ operation_id?: unknown }>;
   const pending = rows.flatMap((row) => (typeof row.operation_id === "string" ? [row.operation_id] : []));
   if (pending.length === 0) return;
   throw new StoreError(
@@ -748,7 +787,7 @@ async function declinedRegistrationReservation(
 ): Promise<DeclinedRegistration | null> {
   const handle = await openStore(context, "read");
   try {
-    return declinedRegistrationRow(handle.db, handle.epoch, workflowId, operationId);
+    return declinedRegistrationRow(handle.db, handle.storeId, handle.epoch, workflowId, operationId);
   } finally {
     handle.close();
   }
@@ -1477,7 +1516,7 @@ export async function registerShippedCatalogExecution(
         if (legacyReplayed !== null) return { replayed: legacyReplayed.data };
       }
       for (const declinedId of [identity.operationId, ...legacyOperationIds]) {
-        const declined = declinedRegistrationRow(tx.db, tx.epoch, identity.workflow.workflowId, declinedId);
+        const declined = declinedRegistrationRow(tx.db, tx.storeId, tx.epoch, identity.workflow.workflowId, declinedId);
         if (declined !== null) {
           throw declinedRegistrationReplay(declinedId, declined, replayHashes);
         }
