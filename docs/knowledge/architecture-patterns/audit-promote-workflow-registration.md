@@ -5,13 +5,15 @@ problem_type: architecture_pattern
 category: architecture-patterns
 severity: medium
 plan_id: <plan-id>
-last_updated: 2026-11-09
+last_updated: 2026-12-02
 tags:
   - audit
   - promote
   - workflow-registration
   - snapshot-before-register
   - active-authority
+  - remote-mode
+  - execution-registration
 applies_when:
   - 把 audit plan 候选推进到 v2 状态机
   - 新增 engine workflow 注册路径或写新的注册 composer 分支
@@ -82,6 +84,34 @@ through `planWorkflowSnapshot` / `iterationWorkflowSnapshot` in memory. No file 
 What stays out of a registration producer of either type: delivery kind, execution policy,
 coordination/leases, worktree evidence — those have their own authorized seams (coordinator bind,
 reviewed Prepare amendment, lifecycle verbs).
+
+## Remote mode: registration is execution state, never a provider write
+
+`remote` collaboration moves catalog authority to the provider, and the first version of the
+registration composer followed it there: a remote registration prepared a provider project-journal
+write, so it needed an intent, a catalog binding and a settlement before the workflow existed. That
+coupled the execution lifecycle to the provider for bookkeeping it does not own.
+
+- **New remote registrations are execution-only.** With no prepared reservation for the workflow,
+  `commitExecutionRegistration` delegates to `commitRemoteExecutionRegistration`: one ACTIVE
+  execution transaction writes the workflow or iteration rows, the plan rows and the receipt
+  (`catalogRevision: 0`). No catalog delta, `execution_collaboration_intents` reservation, catalog
+  binding or provider intent is written, and no collaboration database is opened. A plan carrying a
+  pin from a local catalog store refuses `collaboration.mode-unavailable`.
+- **A prepared reservation still owns its provider intent.** `pendingRegistrationReservation` reads
+  the workflow's `prepared` `execution-register` intent, so a reservation written by an earlier
+  release cannot be dropped. The same operation id takes the composite path and resumes the frozen
+  intent until its confirmed effect is recorded; any other operation id refuses
+  `collaboration.operation-partial` naming the reservation, before a local row is created. Once the
+  reservation is settled, the workflow takes the execution-only path.
+- **Local and mirror keep the atomic catalog registration.** Their registration still writes the
+  catalog delta and the execution rows in one transaction; only the remote branch lost the composite.
+
+The transferable rule: when one domain's authority moves to a provider, the other domain's writes do
+not move with it. Decide which domain owns the row before choosing a composite, and remove a
+composite that exists only to keep the other authority's bookkeeping in step. Recovery follows the
+same split — a new registration recovers by replaying its own operation id or starting a fresh
+reviewed request, while only a legacy reservation's recovery names its recorded provider settlement.
 
 ## Related
 

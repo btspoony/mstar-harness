@@ -327,6 +327,12 @@ Remote writes are durable intents, and the CLI performs no provider call. The ou
 
 Ordinary business verbs in a remote checkout freeze their normalized event and refuse `remote.effect-pending` with the operation id, state, and confirmed components; a composite reports `collaboration.operation-partial` while its provider half is unconfirmed. Replaying the identical business verb under the same operation id returns its recorded result once the intent is `confirmed`. `issue-sync` refuses a remote checkout.
 
+### Execution registration is local only
+
+Registration writes execution state, so a `remote` checkout registers without touching the provider. `mstar workflow register` and `mstar iteration register` commit the workflow or iteration row, its plan rows and the receipt (`catalogRevision: 0`) in one ACTIVE execution transaction, with no catalog delta, no `execution_collaboration_intents` reservation, no catalog binding and no provider intent. An empty outbox and no collaboration database are enough, and registration consults no provider access or authorization. Catalog rows stay provider-owned and are published only by the explicit catalog verbs above, which keep their outbox path.
+
+A workflow that still holds a prepared registration reservation from an earlier release keeps it. Reissuing that registration under the reservation's operation id resumes its frozen provider intent through the composite path until the confirmed effect is recorded, and then finalizes the local lifecycle; any other operation id refuses `collaboration.operation-partial` and creates no workflow or iteration, so a second lifecycle can start only after the reservation is settled. A `local` or `mirror` checkout is unchanged: registration commits the catalog delta and the execution rows in one transaction.
+
 ### Switching local or mirror to remote
 
 A lane the repository already published as `local` or `mirror` is retired only by the reviewed transition: the checked *active* selector must name that generation as its `previous` and carry a `cutover` with `sourceFenced: true` and no pending operations. `remote bind` then proves the canonical lane is exactly the checkout's recorded predecessor, renames it to `collaboration.retired-<storeId>-<epoch>.db` beside itself, and only after that creates the cache and publishes the v3 binding. An unfenced selector refuses `collaboration.stale-binding` and retires nothing.
