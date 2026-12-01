@@ -3,10 +3,15 @@ import type { ExecutionIdentity, RecoveryProblem } from "@mstar-harness/engine";
 
 export type CommandStatus = "ok" | "refused" | "usage" | "error";
 
+/**
+ * `next` is the lawful continuation of an envelope as argv: one inner array per
+ * command, most-direct first, derived from engine facts and never from a
+ * refusal's prose. Omitted when no lawful step exists — never `[]`.
+ */
 export type CommandEnvelope<T = unknown> =
-  | { version: 1; command: string; status: "ok"; code: string; exitCode: 0; data: T; details?: Record<string, unknown> }
-  | { version: 1; command: string; status: "refused" | "error"; code: string; exitCode: number; message: string; details?: Record<string, unknown>; helpRoute?: string; recovery?: string }
-  | { version: 1; command: string; status: "usage"; code: string; exitCode: 2; message: string; details?: Record<string, unknown>; helpRoute?: string; recovery?: string };
+  | { version: 1; command: string; status: "ok"; code: string; exitCode: 0; data: T; details?: Record<string, unknown>; next?: string[][] }
+  | { version: 1; command: string; status: "refused" | "error"; code: string; exitCode: number; message: string; details?: Record<string, unknown>; helpRoute?: string; recovery?: string; next?: string[][] }
+  | { version: 1; command: string; status: "usage"; code: string; exitCode: 2; message: string; details?: Record<string, unknown>; helpRoute?: string; recovery?: string; next?: string[][] };
 
 export type IndexedDiagnostic = RecoveryProblem & Readonly<{ index: number }>;
 

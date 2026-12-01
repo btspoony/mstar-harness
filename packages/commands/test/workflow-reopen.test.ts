@@ -86,6 +86,16 @@ describe("workflow.reopen — the public verb on a terminal lifecycle", () => {
       workflow: WORKFLOW_ID, harness, reason: "reopen a completed lifecycle", attestation,
     }, invocation(root));
     expect(result).toMatchObject({ status: "refused", code: "workflow.reopen-completed", exitCode: 1 });
+    // A completed lifecycle continues at a new registration that restates its
+    // route's required anchors, so the continuation is the whole executable argv.
+    // see packages/commands/src/replacement-registration.ts
+    const next = result.next?.[0] ?? [];
+    expect(next.slice(0, 3)).toEqual(["mstar", "workflow", "register"]);
+    expect(next).toEqual(expect.arrayContaining([
+      "--workflow", "--plan-id", "--plan-title", "--plan-file", "--delivery-kind",
+      "--branch-work", "--branch-target", "--completion-policy",
+    ]));
+    expect(result.message).toContain("\nNext: mstar workflow register");
     const state = await readExecutionState({ harnessDir: harness });
     expect(state.data.workflows).toEqual([]);
     expect(state.data.terminalUnregistered?.map((entry) => [entry.id, entry.status]))

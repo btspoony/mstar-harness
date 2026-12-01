@@ -1,6 +1,6 @@
 import { encodeExecutionSessionRef, serializeExecutionValue, type ExecutionIdentity } from "@mstar-harness/engine";
 import { executeCommand, getCommandDefinitions, getCommandSchemas, type InvocationContext } from "@mstar-harness/commands";
-import { mintedIdentityScopeProblem, readStdinPayload, registerCliCommands, renderCommandContract, resolveCliSessionIdentity } from "./command-adapter";
+import { mapParserError, mintedIdentityScopeProblem, readStdinPayload, registerCliCommands, renderCommandContract, resolveCliSessionIdentity } from "./command-adapter";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, test } from "bun:test";
 import { Command } from "commander";
@@ -161,9 +161,13 @@ test("CLI scope gate constrains a minted identity to the scope it declares", () 
     execution: true, workflow: "wf-elsewhere", coordinator: true,
   }, "plan.bind")).toBeDefined();
 
-  // A legacy route that ignores the identity is not constrained by this gate.
-  expect(mintedIdentityScopeProblem(identity, { coordinator: true, workflow: "wf-elsewhere" }, "plan.bind")).toBeUndefined();
-  expect(mintedIdentityScopeProblem(identity, { resume: "/tmp/x.json", workflow: "wf-elsewhere" }, "plan.bind")).toBeUndefined();
+  // `plan.bind` is keyed on its command id: the short form (the ceremony flags
+  // are no-ops) still states the workflow it binds, so an absent `--execution`
+  // never bypasses the scope check.
+  // see packages/cli/src/command-adapter.ts (mintedIdentityScopeProblem)
+  expect(mintedIdentityScopeProblem(identity, { workflow: identity.workflowId }, "plan.bind")).toBeUndefined();
+  expect(mintedIdentityScopeProblem(identity, { workflow: "wf-elsewhere" }, "plan.bind")).toBeDefined();
+  expect(mintedIdentityScopeProblem(identity, { coordinator: true, workflow: "wf-elsewhere" }, "plan.bind")).toBeDefined();
   // `session.run` states the coordinator seat it launches: an inherited identity
   // minted for another workflow never re-targets it, and its own launches.
   expect(mintedIdentityScopeProblem(identity, { workflow: identity.workflowId, role: "coordinator" }, "session.run")).toBeUndefined();
@@ -296,5 +300,86 @@ describe("the inline CLI progress payload refusal carries the object-shape recov
       ? String(envelope.details.recovery)
       : "";
     for (const fact of recoveryFacts) expect(recovery).toContain(fact);
+  });
+});
+
+/**
+ * The same parser-error mapping `src/index.ts` publishes, without the process
+ * exit.
+ * see packages/cli/src/index.ts (the parseAsync catch)
+ */
+async function runCliMappingParserErrors(argv: readonly string[]): Promise<Record<string, unknown>> {
+  const program = new Command();
+  program.name("mstar").exitOverride();
+  registerCliCommands(program, getCommandDefinitions(), {
+    cwd: process.cwd(),
+    controlRoot: process.cwd(),
+    versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+  });
+  const lines: string[] = [];
+  const log = console.log;
+  const previousExitCode = process.exitCode;
+  console.log = (...values: unknown[]) => { lines.push(values.map(String).join(" ")); };
+  process.exitCode = 0;
+  try {
+    await program.parseAsync(["node", "mstar", ...argv], { from: "node" });
+  } catch (caught) {
+    const usage = mapParserError(caught, ["node", "mstar", ...argv]);
+    if (usage !== null) process.exitCode = usage.exitCode;
+    lines.push(JSON.stringify(usage ?? {}));
+  } finally {
+    console.log = log;
+    process.exitCode = previousExitCode;
+  }
+  return JSON.parse(lines.join("")) as Record<string, unknown>;
+}
+
+/**
+ * Both no-op flags render value-less, so a `=false` value reaches the parser as
+ * an unknown option; the caller must still get the family's own refusal naming
+ * the flag as a no-op, plus a retry that keeps the caller's own route.
+ * see packages/commands/src/families/plan.ts (BIND_NOOP_VALUE_REFUSALS)
+ */
+describe("an explicit false on a plan bind no-op flag refuses with the omit recovery", () => {
+  for (const flag of ["execution", "coordinator"] as const) {
+    test(`--${flag}=false refuses with the same command minus that token`, async () => {
+      const envelope = await runCliMappingParserErrors([
+        "plan", "bind", "--workflow", "wf-bind", "--session-id", "walk",
+        "--harness", "/tmp/walk-harness", `--${flag}=false`,
+      ]);
+      expect(envelope).toMatchObject({ command: "plan.bind", status: "usage", code: "command.invalid-input", exitCode: 2 });
+      expect(String(envelope.message)).toContain(`omit --${flag}`);
+      const details = envelope.details as { recovery?: string; diagnostics?: Array<Record<string, unknown>> } | undefined;
+      expect(details?.recovery).toContain("mstar plan bind --workflow wf-bind --session-id walk --harness /tmp/walk-harness");
+      expect(String(details?.recovery).split(": ")[1]).not.toContain("=false");
+      expect(details?.diagnostics?.[0]).toMatchObject({ flag: `--${flag}`, token: `--${flag}=false` });
+    });
+  }
+
+  test("a retry keeps a spaced option value as one argument", async () => {
+    const envelope = await runCliMappingParserErrors([
+      "plan", "bind", "--workflow", "wf-bind",
+      "--harness", "/tmp/work tree/.mstar", "--execution=false",
+    ]);
+    const details = envelope.details as { recovery?: string } | undefined;
+    // A verbatim copy of the published block must be the exact argv: the last
+    // token keeps its closing quote and takes no sentence punctuation.
+    // see packages/cli/src/command-adapter.ts (bindNoopValueRefusal)
+    const retry = /`([^`]+)`/.exec(String(details?.recovery))?.[1];
+    expect(retry).toBe("mstar plan bind --workflow wf-bind --harness '/tmp/work tree/.mstar'");
+  });
+
+  test("a token after `--` is not remapped to the no-op refusal", async () => {
+    const envelope = await runCliMappingParserErrors(["plan", "bind", "--workflow", "wf-bind", "--", "--execution=false"]);
+    const details = envelope.details as { recovery?: string; diagnostics?: Array<Record<string, unknown>> } | undefined;
+    expect(details?.diagnostics?.[0]).toMatchObject({ code: "commander.excessArguments" });
+    expect(details?.recovery).not.toContain("with only");
+  });
+
+  test("a flag-like value of another option is not the token the parser named", async () => {
+    const envelope = await runCliMappingParserErrors(["plan", "bind", "--workflow", "--execution=false", "--execution=false"]);
+    const details = envelope.details as { recovery?: string; diagnostics?: Array<Record<string, unknown>> } | undefined;
+    expect(details?.diagnostics?.[0]).toMatchObject({ flag: "--execution", token: "--execution=false", argvIndex: 6 });
+    expect(details?.recovery).toContain("mstar plan bind --workflow --execution=false");
   });
 });

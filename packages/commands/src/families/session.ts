@@ -33,16 +33,39 @@ const SESSION_RECOVER_EXPECT_HELP =
 function ok<T>(id: string, data: T): CommandEnvelope<T> {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
 }
-function engineRefusal(id: string, error: unknown): CommandEnvelope<never> {
+function engineRefusal(id: string, error: unknown, harness?: string): CommandEnvelope<never> {
   const { code, details, recovery } = engineErrorFacts(error);
   const message = error instanceof Error ? error.message : String(error);
   const fallbackRecovery = id === "session.run"
     ? "Correct the reported executable or working directory, then rerun mstar session run."
     : "Correct the workflow or recovery inputs, then rerun mstar session recover.";
+  // A recovery refused because a DIFFERENT session holds the workflow continues at
+  // that holder's own audited recovery; this call never reaches it.
+  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  const holder = typeof details?.holder === "string" && details.holder !== "" ? details.holder : undefined;
+  const workflowId = typeof details?.workflow_id === "string" && details.workflow_id !== "" ? details.workflow_id : undefined;
+  // The stop/reload proof is the operator's: naming the document keeps this
+  // continuation from letting the engine generate one. The retry restates the
+  // root this call resolved, so it reaches the same authority from any cwd.
+  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  const next = id === "session.recover" && holder !== undefined && workflowId !== undefined
+    ? [["mstar", "session", "recover", "--workflow", workflowId, "--prior-session", holder,
+      "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>",
+      "--attestation", "<absolute-attestation.json>",
+      ...(harness === undefined ? [] : ["--harness", harness])]]
+    : undefined;
+  // A recovery replaces an observed-dead holder: the stop and the operator's
+  // authorization are callers' preconditions, not facts this route can produce,
+  // and the named attestation file is where that authorization is recorded.
+  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  const gate = id === "session.recover" && next !== undefined
+    ? "Precondition: the prior holder must already be stopped or reloaded, and the recovery must run under explicit operator authorization recorded in the --attestation document you supply — the engine validates that document and never generates the stop proof for you. "
+    : "";
   return refusalEnvelope({
     command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1, message,
     details: details ?? {},
-    recovery: recovery ?? fallbackRecovery,
+    recovery: gate + (recovery ?? fallbackRecovery),
+    ...(next === undefined ? {} : { next }),
   });
 }
 
@@ -263,7 +286,7 @@ type BindingState =
 function unboundRecovery(state: BindingState, workflow: string): string {
   switch (state) {
     case "ownerless":
-      return `Bind a coordinator first: run mstar plan bind --execution --workflow ${workflow} --coordinator as the workflow's creator or through ownerless adoption, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
+      return `Bind a coordinator first: run mstar plan bind --workflow ${workflow} as the workflow's creator or through ownerless adoption, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
     case "stale-epoch":
       return `This workflow's coordinator row belongs to an earlier store epoch, so it no longer authorizes a launch. Under explicit operator authorization run the audited mstar session recover to rebind the coordinator at the current epoch, then launch under the recovered identity.`;
     case "foreign-holder":
@@ -461,10 +484,14 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
             diagnostics: resolved.diagnostics,
           });
         }
+        // The retry a refusal emits must reach the authority this call resolved,
+        // so the root travels with the envelope - see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
+        let retryRoot: string | undefined;
         try {
           const { workflow, priorSessionId, reason, attestationPath, expect, operation, sessionId, harness } = resolved.inputs;
           const root = resolveProcessHarnessDir(context.cwd, harness);
           if (root === null) return refusalEnvelope({ command: "session.recover", status: "usage", code: "command.invalid-input", exitCode: 2, message: "no control harness resolved; supply an absolute harness" });
+          retryRoot = root;
           const identity = withLeafSeat({ source: context.host === undefined ? "local" : "host", sessionId, workflowId: workflow, role: "coordinator" } satisfies ExecutionIdentity, context);
           // The file document is the explicit override; when omitted the
           // engine generates the recovery document inside its own transaction.
@@ -486,7 +513,7 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
               ? refusalEnvelope({ command: "session.recover", status: "usage", code: error.code, exitCode: 2, message: error.message })
               : refusalEnvelope({ command: "session.recover", status: "refused", code: error.code, exitCode: 1, message: error.message, recovery: "Run mstar status validate, then correct the rejected workflow or attestation input before retrying." });
           }
-          return engineRefusal("session.recover", error);
+          return engineRefusal("session.recover", error, retryRoot);
         }
       },
     }),

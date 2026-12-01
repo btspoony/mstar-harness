@@ -434,6 +434,21 @@ describe('mstar_plan_bind — the command that writes the dsh durable binding', 
     expect(adoptedBindingOf(app.harnessDir, app.root, PARENT_ID)).toBeNull()
   })
 
+  it('adopts on the bind command id alone: the short form (no --execution) writes the slot', async () => {
+    const app = await bootedWithFixture()
+    // `--execution` is an accepted no-op, so the adoption is keyed on the
+    // command, never on an input flag: a short-form bind adopts too.
+    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md
+    const bound = envelopeOf(await run(app.ctx, BIND_TOOL, agentOf(CHILD_ID, app.root), {
+      workflow: WORKFLOW_ID,
+    }))
+    expect(bound.status).toBe('ok')
+    const binding = storedBinding(app.harnessDir, app.root)
+    expect(binding?.executionBinding?.session.workflowId).toBe(WORKFLOW_ID)
+    expect(binding?.executionBinding?.session.sessionId).toBe(CHILD_ID)
+    expect(await resolveExecutionLedgerTarget(CHILD_ID, app.root)).not.toBeNull()
+  })
+
   it('refuses a known leaf seat fail-closed, before any admission or engine round-trip', async () => {
     const app = await bootedWithFixture()
     // The leaf markers are exactly the two shapes the shared predicate reads.

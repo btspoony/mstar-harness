@@ -1024,13 +1024,16 @@ export function consultDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationR
     missing.push("completion_policy (the recorded alternative completion policy, \u00a71)");
   }
   if (missing.length === 0) return [];
-  const incomplete = (fix: string): ValidationResult =>
-    violation(
+  const incomplete = (fix: string): ValidationResult => ({
+    ...violation(
       "high",
       "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE",
       `Workflow '${workflowId}' declares delivery_kind '${kind}' but its delivery evidence is incomplete \u2014 missing: ${missing.join(", ")} (mstar-artifacts/references/plan-workflow-lifecycle-contract.md \u00a73 lifecycle stages + \u00a74c/\u00a74d/\u00a74f)`,
       fix,
-    );
+    ),
+    // see packages/commands/src/families/workflow.ts (workflowRefusedNext keys on these members)
+    missing: [...missing],
+  });
   const record = `Record the missing evidence with 'mstar workflow evidence --workflow ${workflowId} --file <payload.json>' (add --session <coordinator envelope> for a coordinated workflow)`;
   return [
     kind === "development"

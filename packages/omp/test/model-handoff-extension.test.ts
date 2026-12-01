@@ -1183,19 +1183,29 @@ describe("host session identity injection", () => {
     expect(plain.input.command).not.toContain("MSTAR_LEAF_SEAT");
   }, 30_000);
 
-  test("functions.bash revisions inject the host id once across re-fires", async () => {
+  test("a short-form bind through functions.bash is blocked, while its help form revises once", async () => {
     const repo = buildControlRepo();
     const harness = await createHarness({
       cwd: repo.main,
       sessionDir: scratchDir("unused-"),
       sessionManager: newSession(repo.main),
     });
-    const baseCommand = "mstar plan bind --workflow wf-a --plan plan-a";
+    const refused = await harness.emitToolCall({
+      type: "tool_call",
+      toolCallId: "call-functions-bash-bind",
+      toolName: "functions.bash",
+      input: { command: "mstar plan bind --workflow wf-a" },
+    });
+    expect(refused).toMatchObject({ block: true, reason: expect.stringContaining(COORDINATOR_TOOL_NAME) });
+
+    // `--help` writes nothing, so the informational form still receives the host
+    // identity prefix exactly once across re-fires - see docs/knowledge/best-practices/host-tool-call-revision-idempotency.md
+    const baseCommand = "mstar plan bind --workflow wf-a --help";
     let input: Record<string, unknown> = { command: baseCommand };
     for (let fire = 0; fire < 3; fire += 1) {
       const revision = await harness.emitToolCall({
         type: "tool_call",
-        toolCallId: `call-functions-bash-${fire}`,
+        toolCallId: `call-functions-bash-help-${fire}`,
         toolName: "functions.bash",
         input,
       });

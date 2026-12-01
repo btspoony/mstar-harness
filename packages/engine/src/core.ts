@@ -33,6 +33,7 @@ export type ValidationResult = {
   code: string;
   message: string;
   fix?: string;
+  missing?: readonly string[];
   /**
    * see packages/engine/src/lint.ts `lintSpecsTree` — the document a tree
    * finding is about, tree-relative, or `README.md` for an index-level one. A

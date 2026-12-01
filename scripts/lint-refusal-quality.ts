@@ -389,8 +389,7 @@ export function recoveryIsReachable(recovery: string, grammar: CliGrammar): bool
 // A flag left without its value (`--workflow --`, `--workflow=`) is as unexecutable as a
 // missing positional, so both required-option spellings belong to the argv classes.
 const ARGV_CLASS = /^(?:recovery command references unsupported option|recovery command supplies a value for boolean flag|recovery command is missing a required positional argument|(?:missing required )?option value for)\b/;
-function argvViolation(recovery: string, grammar: CliGrammar): string | undefined {
-  const failure = recoveryFailure(recovery, grammar);
+function argvViolation(failure: string | undefined): string | undefined {
   return failure !== undefined && ARGV_CLASS.test(failure) ? failure : undefined;
 }
 export interface RefusalWrapperDescriptor {
@@ -1019,8 +1018,8 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
         }
       }
     }
-    const failure = argvTexts.map((text) => argvViolation(text, getGrammar())).find((value) => value !== undefined)
-      ?? argvEntries.map((argv) => argvFailure(argv, getGrammar())).find((value) => value !== undefined);
+    const failure = argvTexts.map((text) => argvViolation(recoveryFailure(text, getGrammar()))).find((value) => value !== undefined)
+      ?? argvEntries.map((argv) => argvViolation(argvFailure(argv, getGrammar()))).find((value) => value !== undefined);
     if (failure !== undefined) {
       addFinding(node, "unreachable-recovery", `Rule #341 class 4 (discoverability): advertised command is not executable — ${failure}.`);
     }

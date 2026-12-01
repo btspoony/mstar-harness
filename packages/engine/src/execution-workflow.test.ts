@@ -2512,6 +2512,30 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     );
     expect(named.code).toBe("coordination.invalid-transition");
     expect(named.details.cause).toBe("no held integration claim remains");
+
+    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: a foreign identity naming the replaced holder while the new holder is live — the refusal states the live holder, the recovery that names it, and that recovery's stop/operator-authorization precondition.
+    const third = await refusalOf(() =>
+      recoverExecutionCoordinator(domainContext(fixture.context, trustedCaller("host-third-live", "coordinator")), {
+        expected: workflowTokenOfRow(fixture.context),
+        operationId: "op-recover-live-third",
+        priorSessionId: COORDINATOR_ID,
+        reason: "replace the live holder from another identity",
+        attestation: attestation([COORDINATOR_ID]),
+      }),
+    );
+    expect(third.code).toBe("coordination.invalid-transition");
+    expect(third.message).toMatch(
+      new RegExp(`^workflow ${WORKFLOW_ID} holds the ACTIVE coordinator session ${RECOVERY_ID} at epoch ${fixture.epoch}`),
+    );
+    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (rule 2: the advertised command is literal, the concrete targets ride in details)
+    expect(third.message).toContain("mstar session recover --workflow <workflow-id> --prior-session <holder-session-id>");
+    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: regression — the suggested recovery auto-provisions its stop attestation, so the message must state the stop/reload and operator-authorization prerequisite before presenting it.
+    expect(third.message).toContain("stop or reload the recorded holder");
+    expect(third.message).toContain("explicit operator authorization before the audited recovery");
+    expect(third.message).toContain("from a distinct replacement session run mstar session recover");
+    expect(third.message).not.toContain("Ownership");
+    expect(third.details).toMatchObject({ workflow_id: WORKFLOW_ID, holder: RECOVERY_ID, named: COORDINATOR_ID });
+    expect(String(third.details.note)).toContain("ownership is not replaceable");
     expect(workflowFootprint(fixture.context)).toEqual(replacedBefore);
   });
 
@@ -3147,6 +3171,36 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     expect(replay.replayed).toBe(true);
     expect(replay.data).toEqual(receipt.data);
     expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("a replay after another recovery replaced its binding names the held session and the stop/authorization prerequisite", async () => {
+    const fixture = await workflowFixture("recovery-replay-stale-binding");
+    const expected = await liveWorkflowToken(fixture);
+    const replacement = trustedCaller(RECOVERY_ID, "coordinator");
+    const call = () =>
+      recoverExecutionCoordinator(domainContext(fixture.context, replacement), {
+        expected,
+        operationId: "op-recover-stale-binding",
+        priorSessionId: COORDINATOR_ID,
+        reason: "coordinator process stopped",
+        attestation: attestation([COORDINATOR_ID]),
+      });
+    await call();
+    await recoverExecutionCoordinator(domainContext(fixture.context, trustedCaller("host-successor", "coordinator")), {
+      expected: workflowTokenOfRow(fixture.context),
+      operationId: "op-recover-successor",
+      priorSessionId: RECOVERY_ID,
+      reason: "replacement process stopped",
+      attestation: attestation([RECOVERY_ID]),
+    });
+    const stale = await refusalOf(call);
+    expect(stale.code).toBe("execution.session-unavailable");
+    expect(stale.message).toContain(`holds no ACTIVE coordinator session ${RECOVERY_ID}`);
+    expect(stale.message).toContain(`first stop or reload the held session "host-successor"`);
+    expect(stale.message).toContain("explicit operator authorization before the audited recovery");
+    expect(stale.message).toContain(
+      `mstar session recover --workflow ${WORKFLOW_ID} --prior-session "host-successor" --reason <text> --operation <id> --session-id <new-session-id>.`,
+    );
   });
 });
 
