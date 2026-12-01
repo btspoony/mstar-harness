@@ -335,8 +335,10 @@ describe("plan command family", () => {
       { ...context(data.root, "coordinator-b"), controlRoot: data.harness },
     );
     expect(foreignCreator).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { creator_session_id: "coordinator-a" } });
-    expect(recoveryOf(foreignCreator)).toContain("There is no bind that is lawful");
-    expect(recoveryOf(foreignCreator)).not.toContain("mstar plan bind");
+    expect(recoveryOf(foreignCreator)).toContain(
+      'mstar session recover --workflow <workflow-id> --prior-session "coordinator-a" --reason <text> --operation <id>',
+    );
+    expect(recoveryOf(foreignCreator)).not.toContain("--unowned");
 
     const ownerless = new DatabaseSync(storeDbPath(storeContext));
     try {
@@ -348,8 +350,28 @@ describe("plan command family", () => {
       { ...live, operation: "bind-ownerless" } as never,
       { ...context(data.root, "coordinator-b"), controlRoot: data.harness },
     );
-    expect(noCreator).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { coordinator_rows: 1 } });
-    expect(recoveryOf(noCreator)).toContain("--unowned=true");
+    expect(noCreator).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { coordinator_rows: 1, holder: "coordinator-a" } });
+    expect(recoveryOf(noCreator)).toContain(
+      'mstar session recover --workflow <workflow-id> --prior-session "coordinator-a" --reason <text> --operation <id>',
+    );
+    expect(recoveryOf(noCreator)).not.toContain("--unowned");
+
+    const rowless = new DatabaseSync(storeDbPath(storeContext));
+    try {
+      rowless.prepare("delete from execution_sessions where workflow_id = ?").run(data.workflow);
+      rowless.prepare("update execution_workflows set creator_session_id = 'coordinator-z' where workflow_id = ?").run(data.workflow);
+    } finally {
+      rowless.close();
+    }
+    const rowlessCreator = await definition("plan.bind").execute(
+      { ...live, operation: "bind-rowless-creator" } as never,
+      { ...context(data.root, "coordinator-b"), controlRoot: data.harness },
+    );
+    expect(rowlessCreator).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { creator_session_id: "coordinator-z" } });
+    expect(rowlessCreator.details).not.toHaveProperty("holder");
+    expect(recoveryOf(rowlessCreator)).toContain(
+      "mstar session recover --workflow <workflow-id> --unowned --reason <text> --operation <id>",
+    );
   });
 });
 
