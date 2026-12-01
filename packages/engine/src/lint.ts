@@ -1707,6 +1707,33 @@ function accountablePlanIds(stack: CompassTable | null): Set<string> | null {
   return new Set(stack.rows.map((row) => cellText(row[column] ?? "")));
 }
 
+/** `Repo / PR` cells that name no PR: an empty integration range records one of
+ * these instead of a real layer PR.
+ * see skills/mstar-iteration/references/pr-stack.md */
+const NO_PR_CELLS: Record<string, true> = { "\u2014": true, "-": true, none: true, "n/a": true };
+
+/** The plan ids among `window` whose real-PR `## PR stack` row carries no
+ * passing `Build` cell. A table without a `Build`, `Repo / PR` or
+ * `Accountable plan` column states nothing this check can read, so it is not a
+ * finding: an in-flight iteration keeps the contract it recorded. A row whose
+ * plan is outside `window` is ignored.
+ * see skills/mstar-iteration/references/pr-stack.md */
+function buildUnprovenPlanIds(stack: CompassTable | null, window: ReadonlySet<string>): string[] {
+  if (stack === null) return [];
+  const build = columnIndex(stack.header, "Build");
+  const pr = columnIndex(stack.header, "Repo / PR");
+  const accountable = columnIndex(stack.header, "Accountable plan");
+  if (build < 0 || pr < 0 || accountable < 0) return [];
+  const ids = new Set<string>();
+  for (const row of stack.rows) {
+    const planId = cellText(row[accountable] ?? "");
+    const prCell = cellText(row[pr] ?? "").toLowerCase();
+    const verdict = cellText(row[build] ?? "").split(/\s+/)[0]?.toLowerCase() ?? "";
+    if (window.has(planId) && prCell !== "" && NO_PR_CELLS[prCell] !== true && verdict !== "pass") ids.add(planId);
+  }
+  return [...ids];
+}
+
 /** What an iteration compass says about layer publication for one window.
  *
  * Completion reads `earlierPlanIds` from the execution store — registration
@@ -1720,7 +1747,8 @@ export type EarlierLayerObligation =
   | { ok: true }
   | { ok: false; reason: "section-missing" }
   | { ok: false; reason: "header-missing" }
-  | { ok: false; reason: "unpublished"; planIds: readonly string[] };
+  | { ok: false; reason: "unpublished"; planIds: readonly string[] }
+  | { ok: false; reason: "build-unproven"; planIds: readonly string[] };
 
 /** Judge the layer obligation of the plans that precede a completing plan.
  * see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md */
@@ -1733,8 +1761,11 @@ export function earlierLayerObligation(
   const accountable = accountablePlanIds(stack);
   if (accountable === null) return { ok: false, reason: "header-missing" };
   const planIds = input.earlierPlanIds.filter((planId) => !accountable.has(planId));
-  if (planIds.length === 0) return { ok: true };
-  return stack === null ? { ok: false, reason: "section-missing" } : { ok: false, reason: "unpublished", planIds };
+  if (planIds.length > 0) {
+    return stack === null ? { ok: false, reason: "section-missing" } : { ok: false, reason: "unpublished", planIds };
+  }
+  const unproven = buildUnprovenPlanIds(stack, new Set(input.earlierPlanIds));
+  return unproven.length === 0 ? { ok: true } : { ok: false, reason: "build-unproven", planIds: unproven };
 }
 
 /**
@@ -1771,12 +1802,14 @@ export function lintIterationCompass(text: string, options: IterationCompassOpti
   const accountable = accountablePlanIds(stack);
   const headerMissing = accountable === null;
   const found: string[] = [];
+  const donePlanIds: string[] = [];
   const idColumn = columnIndex(plans.header, "plan_id");
   const statusColumn = columnIndex(plans.header, "Status");
   for (const row of plans.rows) {
     const planId = cellText(row[idColumn] ?? "");
     if (options.untilPlanId !== undefined && planId === options.untilPlanId) break;
     if (planId === "" || cellText(row[statusColumn] ?? "").toLowerCase() !== "done") continue;
+    donePlanIds.push(planId);
     if (accountable?.has(planId) === true) continue;
     found.push(planId);
   }
@@ -1809,6 +1842,17 @@ export function lintIterationCompass(text: string, options: IterationCompassOpti
         headerMissing
           ? "restore the `## PR stack` table's `| # | Accountable plan | Repo / PR | ... |` header, then add one row per plan layer"
           : `add a PR stack row whose Accountable plan cell is "${planId}" and record the layer ref, witnessed base and head`,
+      ),
+    );
+  }
+  const unproven = buildUnprovenPlanIds(stack, new Set(donePlanIds));
+  if (unproven.length > 0) {
+    violations.push(
+      violation(
+        "medium",
+        "lint.iteration.pr-stack-missing-build",
+        `the \`## PR stack\` row of ${unproven.map((planId) => `"${planId}"`).join(", ")} names a real layer PR but its \`Build\` cell records no passing build (pr-stack.md \u00a7 Records)`,
+        `fill each named row's \`Build\` cell with \`pass (<command>)\` \u2014 for example \`pass (cargo check)\` \u2014 after the layer's build succeeds`,
       ),
     );
   }

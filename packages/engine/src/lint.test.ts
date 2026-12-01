@@ -83,6 +83,50 @@ const COMPASS_STACK_HEAD = `
 |---|---|---|---|---|---|---|
 `;
 
+const COMPASS_BUILD_HEAD = `
+## PR stack
+
+| # | Accountable plan | Repo / PR | Build |
+|---|---|---|---|
+`;
+
+describe("lintIterationCompass build column", () => {
+  test("a stack table with no Build column reports no build finding", () => {
+    const result = lintIterationCompass(`${COMPASS_HEAD}${COMPASS_STACK_HEAD}| s1 | p1-store | o/r #6 | layer <- main | a -> b | ready | pending |\n`);
+    expect(result).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a real-PR row with an empty Build cell is reported, naming the plan", () => {
+    const result = lintIterationCompass(`${COMPASS_HEAD}${COMPASS_BUILD_HEAD}| s1 | p1-store | o/r #6 | |\n`);
+    expect(result.violations.map((violation) => violation.code)).toEqual(["lint.iteration.pr-stack-missing-build"]);
+    expect(result.violations[0]?.severity).toBe("medium");
+    expect(result.violations[0]?.message).toContain('"p1-store"');
+    expect(result.violations[0]?.fix).toContain("pass (<command>)");
+  });
+
+  test("pass (cargo check) proves the build", () => {
+    const result = lintIterationCompass(`${COMPASS_HEAD}${COMPASS_BUILD_HEAD}| s1 | p1-store | o/r #6 | pass (cargo check) |\n`);
+    expect(result).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a fail verdict leaves the build unproven", () => {
+    const result = lintIterationCompass(`${COMPASS_HEAD}${COMPASS_BUILD_HEAD}| s1 | p1-store | o/r #6 | fail (cargo check) |\n`);
+    expect(result.violations.map((violation) => violation.code)).toEqual(["lint.iteration.pr-stack-missing-build"]);
+  });
+
+  test("an em-dash PR row needs no Build cell", () => {
+    const result = lintIterationCompass(`${COMPASS_HEAD}${COMPASS_BUILD_HEAD}| s1 | p1-store | \u2014 | |\n`);
+    expect(result).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a row whose Accountable plan is outside the window is ignored", () => {
+    const result = lintIterationCompass(
+      `${COMPASS_HEAD}${COMPASS_BUILD_HEAD}| s1 | p1-store | o/r #6 | pass |\n| s2 | p-unrelated | o/r #9 | |\n`,
+    );
+    expect(result).toEqual({ ok: true, violations: [] });
+  });
+});
+
 describe("lintIterationCompass", () => {
   test("a Done plan with no PR stack row is reported, naming the plan", () => {
     const result = lintIterationCompass(`${COMPASS_HEAD}${COMPASS_STACK_HEAD}| s1 | p2-board | o/r #7 | layer <- main | a -> b | reviewing | pending |\n`);

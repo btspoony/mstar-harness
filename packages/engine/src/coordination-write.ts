@@ -94,6 +94,11 @@ export const COORDINATION_ERROR_CODES = [
   // that plan owns was never published and its review landed elsewhere.
   // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
   "coordination.layer-unpublished",
+  // The same reminder's build half (`pr-stack.md` § Records): an earlier Done
+  // plan's real-PR row carries no passing `Build` cell, so the layer's build is
+  // unproven and completion refuses until the row records it.
+  // see skills/mstar-iteration/references/pr-stack.md
+  "coordination.layer-build-unproven",
 ] as const;
 
 export type CoordinationErrorCode = (typeof COORDINATION_ERROR_CODES)[number];

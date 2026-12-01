@@ -1759,6 +1759,15 @@ function assertEarlierLayersPublished(context: ExecutionContext, snapshot: Workf
       details,
     );
   }
+  if (obligation.reason === "build-unproven") {
+    const unproven = obligation.planIds.map((id) => `"${id}"`).join(", ");
+    // reachability: manual — the message names the runtime unproven plan ids, so no statically provable command can live in it; see skills/mstar-iteration/references/pr-stack.md
+    throw new CoordinationError(
+      "coordination.layer-build-unproven",
+      `An earlier Done plan of this iteration has a \`## PR stack\` row naming a real layer PR whose \`Build\` cell records no passing build, so the layer's build is unproven; fill that row's \`Build\` cell with \`pass (<command>)\` after the layer's build succeeds, then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --integration-base-sha <base> --integration-result-sha <result> (same --operation id). The plans with an unproven build are ${unproven}.`,
+      { ...details, build_unproven_plan_ids: obligation.planIds },
+    );
+  }
   // Only the plans this reason leaves unrecorded; see skills/mstar-iteration/references/pr-stack.md
   const unrecorded = obligation.planIds.map((id) => `"${id}"`).join(", ");
   // reachability: manual — the message names the runtime unrecorded plan ids, so no statically provable command can live in it; see skills/mstar-iteration/references/pr-stack.md
