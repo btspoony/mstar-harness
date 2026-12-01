@@ -407,7 +407,7 @@ describe("mstar status workflow-close — prerequisite refusals", () => {
     expect(envelope(result).code).toBe("coordination.identity-missing");
     // The recovery states the supported route: mint/bind a coordinator identity.
     expect(message(result)).toContain("mstar session run");
-    expect(message(result)).toContain("mstar plan bind --execution");
+    expect(message(result)).toContain("mstar plan bind --workflow");
     expect((await storedHeader(fixture)).status).toBe("running");
   }, 30_000);
 

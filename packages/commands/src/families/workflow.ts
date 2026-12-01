@@ -69,8 +69,7 @@ function scopedNext(next: string[][] | undefined, call: Call): string[][] | unde
 }
 
 // see packages/commands/src/families/plan.ts (plan.bind requires an acquired identity; a recovery names the live holder it replaces)
-const bindArgv = (workflow: string, identity?: string): string[] => ["mstar", "plan", "bind", "--execution", "--coordinator",
-  "--workflow", workflow, ...(identity === undefined ? [] : ["--session-id", identity])];
+const bindArgv = (workflow: string, identity?: string): string[] => ["mstar", "plan", "bind", "--workflow", workflow, ...(identity === undefined ? [] : ["--session-id", identity])];
 // The stop/reload proof is the operator's own document: naming the file keeps the
 // engine from generating the attestation this continuation is supposed to require.
 // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
@@ -368,7 +367,7 @@ function ok<T>(id: string, data: T, next?: string[][]): CommandEnvelope<T> {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data, ...(next === undefined ? {} : { next }) };
 }
 const IDENTITY_RECOVERY =
-  "launch `mstar session run --workflow <id> --role coordinator -- <argv>` for a minted identity, or pass an explicit acquired `--session-id`; a launch does not bind, so first establish the binding with `mstar plan bind --execution --workflow <id> --coordinator`";
+  "launch `mstar session run --workflow <id> --role coordinator -- <argv>` for a minted identity, or pass an explicit acquired `--session-id`; a launch does not bind, so first establish the binding with `mstar plan bind --workflow <id>`";
 const attestationRules = activationAttestationDocumentConstraints
   .map(({ path: rulePath, rule }) => `${rulePath}: ${rule}`)
   .join(" ");

@@ -267,14 +267,13 @@ describe("#324 fixture discovery walkthrough", () => {
           ]).stdout,
         ).status,
       ).toBe("ok");
-      // ACTIVE disposition: the legacy `--workflow`-only form is a usage
-      // refusal naming the executable `--execution` route; nothing binds.
+      // ACTIVE disposition: the short form is the whole coordinator bind, so the
+      // legacy `--workflow`-only spelling binds and its ceremony flags are no-ops.
+      // see packages/commands/src/families/plan.ts (the active bind arm)
       const coordinatorForm = envelope(
         cli(["plan", "bind", "--coordinator", "--workflow", "wf-legacy", "--session-id", "legacy-coord", "--harness", legacyHarness]).stdout,
       );
-      expect(coordinatorForm.status).toBe("usage");
-      expect(coordinatorForm.code).toBe("command.invalid-input");
-      expect(String(coordinatorForm.message)).toContain("--execution");
+      expect(coordinatorForm.status).toBe("ok");
       const retried = envelope(cli([
         "plan", "bind", "--execution", "--coordinator", "--workflow", "wf-legacy",
         "--session-id", "legacy-coord", "--harness", legacyHarness,

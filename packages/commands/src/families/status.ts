@@ -126,7 +126,7 @@ const RETIRED_FILE_CLOSE_HELP =
 
 /** The one recovery sentence every retired-file-input refusal carries. */
 const ACTIVE_CLOSE_RECOVERY =
-  "Close through the ACTIVE execution authority: bind the workflow's coordinator (mstar plan bind --execution --workflow <id> --coordinator), " +
+  "Close through the ACTIVE execution authority: bind the workflow's coordinator (mstar plan bind --workflow <id>), " +
   "then run mstar status workflow-close --workflow <id> --reason <text>. A control root with no ACTIVE authority is created with mstar harness scaffold then mstar store init (or mstar store upgrade to import historical file state).";
 
 function command<I, O>(definition: CommandDefinition<I, O>): CommandDefinition<I, O> {
@@ -299,7 +299,7 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
             return refused(
               "status.workflow-close",
               "coordination.identity-missing",
-              "This close needs an acquired coordinator identity: launch `mstar session run --workflow <id> --role coordinator -- <argv>` for a minted identity, or pass an explicit acquired `--session-id`; a launch does not bind, so first establish the binding with `mstar plan bind --execution --workflow <id> --coordinator`.",
+              "This close needs an acquired coordinator identity: launch `mstar session run --workflow <id> --role coordinator -- <argv>` for a minted identity, or pass an explicit acquired `--session-id`; a launch does not bind, so first establish the binding with `mstar plan bind --workflow <id>`.",
               undefined,
               "Acquire a coordinator identity for this workflow, then rerun mstar status workflow-close.",
             );
