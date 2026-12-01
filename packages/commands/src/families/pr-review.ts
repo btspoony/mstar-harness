@@ -491,7 +491,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
         if (postFailure.cause === "rejected") {
           return refusalEnvelope({ command: id, status: "refused", code: `${id}.rejected`, exitCode: 1, message: postFailure.detail,
             details: { status: postFailure.status, pr: plan.pr, commitId: plan.commitId },
-            recovery: "The forge rejected this review payload and no review was created. Correct the body or inline anchors named in the rejection, then rerun. Run mstar pr-review post --pr <number> --body-file <review.md>." });
+            recovery: "The forge rejected this review request and no review was created. Correct the request or its access, then rerun. Run mstar pr-review post --pr <number> --body-file <review.md>." });
         }
         return refusalEnvelope({ command: id, status: "refused", code: `${id}.${postFailure.cause}`, exitCode: 1, message: postFailure.detail,
           recovery: "GitHub authentication and access to the requested pull request must be valid. Run mstar pr-review post --pr <number> --body-file <review.md>." });
