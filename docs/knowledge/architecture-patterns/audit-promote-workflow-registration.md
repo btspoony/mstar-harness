@@ -99,8 +99,7 @@ coupled the execution lifecycle to the provider for bookkeeping it does not own.
   binding or provider intent is written, and no collaboration database is opened. A plan carrying a
   pin from a local catalog store refuses `collaboration.mode-unavailable`.
 - **A prepared reservation is settled by its own state.** `preparedRegistrationReservations` reads every `prepared` `execution-register` intent for the workflow, so a reservation written by an earlier release cannot be dropped. When that reservation froze a provider intent, the same operation id resumes it through the composite path until the confirmed effect is recorded; when it froze no provider effect, that same operation id settles it inside the execution-only transaction that creates the local lifecycle, with no provider call. Any other operation id refuses through `pendingRegistrationRefusal` (`collaboration.operation-partial`) before a local row is created, and a settlement that still has a sibling reservation enqueued, unconfirmed or conflicted refuses until that sibling is settled.
-- **Local and mirror keep the atomic catalog registration.** Their registration still writes the
-  catalog delta and the execution rows in one transaction; only the remote branch lost the composite.
+- **Local and mirror keep the composite.** Their registration still commits the catalog effect and the execution rows in two phases, reporting `collaboration.operation-partial` while a half is outstanding; only a new remote registration became execution-only.
 
 The transferable rule: when one domain's authority moves to a provider, the other domain's writes do
 not move with it. Decide which domain owns the row before choosing a composite, and remove a
