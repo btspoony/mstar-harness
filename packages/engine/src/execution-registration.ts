@@ -317,9 +317,11 @@ export async function commitExecutionRegistration(
   }
 
   const remote = resolveCollaborationLocation(context).mode === "remote";
+  let remoteSettlements: readonly RegistrationSettlement[] = [];
   if (remote) {
     const decision = await prepareRemoteRegistration(context, request, identity, requestHash, legacyRequestHash);
     if (decision.kind === "done") return decision.receipt;
+    remoteSettlements = decision.settlements;
   }
   const journalProject = remote ? remoteRegistrationProject(request.workflow) : null;
   if (remote && journalProject === null) {
@@ -548,7 +550,10 @@ export async function commitExecutionRegistration(
         );
       }
       const now = new Date().toISOString();
-      if (remote) assertNoOtherPreparedRegistration(tx, plan.workflowId, plan.request.operationId);
+      if (remote) {
+        declineRegistrationSettlements(tx, remoteSettlements, now);
+        assertNoOtherPreparedRegistration(tx, plan.workflowId, plan.request.operationId);
+      }
       writeExecutionCreation(tx, { caller: context.caller, creation, catalog: creationCatalog, now });
       writeBinding(
         tx.db,
@@ -594,33 +599,42 @@ function errorCode(error: unknown): string | null {
   return typeof error.code === "string" ? error.code : null;
 }
 
+function preparedRegistrationRows(
+  db: StoreDb,
+  storeId: string,
+  epoch: number,
+  workflowId: string,
+): RegistrationReservation[] {
+  const rows = db
+    .prepare(
+      "select operation_id, request_hash from execution_collaboration_intents where execution_epoch = ? " +
+        "and phase = 'prepared' and kind = 'execution-register' and workflow_id = ? " +
+        "order by created_at, operation_id",
+    )
+    .all(epoch, workflowId) as Array<{ operation_id?: unknown; request_hash?: unknown }>;
+  return rows.flatMap((row) => {
+    if (typeof row.operation_id !== "string" || typeof row.request_hash !== "string") return [];
+    return [
+      {
+        operationId: row.operation_id,
+        remoteOperationId: remoteCompositeOperationId({
+          executionStoreId: storeId,
+          executionEpoch: epoch,
+          operationId: row.operation_id,
+        }),
+        requestHash: row.request_hash,
+      },
+    ];
+  });
+}
+
 async function preparedRegistrationReservations(
   context: ExecutionContext,
   workflowId: string,
 ): Promise<RegistrationReservation[]> {
   const handle = await openStore(context, "read");
   try {
-    const rows = handle.db
-      .prepare(
-        "select operation_id, request_hash from execution_collaboration_intents where execution_epoch = ? " +
-          "and phase = 'prepared' and kind = 'execution-register' and workflow_id = ? " +
-          "order by created_at, operation_id",
-      )
-      .all(handle.epoch, workflowId) as Array<{ operation_id?: unknown; request_hash?: unknown }>;
-    return rows.flatMap((row) => {
-      if (typeof row.operation_id !== "string" || typeof row.request_hash !== "string") return [];
-      return [
-        {
-          operationId: row.operation_id,
-          remoteOperationId: remoteCompositeOperationId({
-            executionStoreId: handle.storeId,
-            executionEpoch: handle.epoch,
-            operationId: row.operation_id,
-          }),
-          requestHash: row.request_hash,
-        },
-      ];
-    });
+    return preparedRegistrationRows(handle.db, handle.storeId, handle.epoch, workflowId);
   } finally {
     handle.close();
   }
@@ -691,9 +705,12 @@ function assertNoOtherPreparedRegistration(
       operation_id: operationId,
       pending_operations: pending,
       recovery:
-        `Replay each listed operation id to its own non-creating outcome first: an abandoned provider intent records ` +
-        `its decline on that replay, and an unconfirmed intent stays pending until it is settled. Then reissue this ` +
-        `operation id to finalize the confirmed settlement.`,
+        `Inspect each listed operation with \`mstar store collaboration remote outbox-show --harness <abs> ` +
+        `--operation <uuid>\`. An enqueued or unconfirmed sibling must be dispatched with ` +
+        `\`mstar store collaboration remote outbox-dispatch --harness <abs> --operation <uuid>\` and receipted with ` +
+        `\`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\` until confirmed; a ` +
+        `conflicted sibling must be resolved. Only absent or confirmed siblings can be settled by the canonical ` +
+        `registration. Then reissue this canonical operation id.`,
     },
   );
 }
@@ -740,81 +757,58 @@ function unfrozenRegistrationCause(operationId: string): Readonly<{
   };
 }
 
-/**
- * Atomically supersede confirmed siblings behind one requested reservation.
- * The transaction first proves the requested reservation is still prepared for
- * the same fingerprint; a concurrent replay that already settled it makes this
- * call a no-op, so two replays can never decline each other.
- */
-async function supersedeConfirmedSiblings(
-  context: ExecutionContext,
-  workflowId: string,
-  requested: RegistrationReservation,
-  siblings: readonly RegistrationReservation[],
-): Promise<boolean> {
-  return withExecutionTransaction(context, (tx) => {
-    const row = tx.db
-      .prepare(
-        "select phase, request_hash from execution_collaboration_intents where execution_store_id = ? " +
-          "and execution_epoch = ? and operation_id = ? and kind = 'execution-register' and workflow_id = ?",
-      )
-      .get(tx.storeId, tx.epoch, requested.operationId, workflowId) as
-      | { phase?: unknown; request_hash?: unknown }
-      | undefined;
-    if (
-      row === undefined ||
-      row.phase !== "prepared" ||
-      typeof row.request_hash !== "string" ||
-      row.request_hash !== requested.requestHash
-    ) {
-      return false;
-    }
-    const now = new Date().toISOString();
-    const update = tx.db.prepare(
-      "update execution_collaboration_intents set phase = 'declined', cause_code = ?, cause_message = ?, " +
-        "cause_details_json = ?, updated_at = ? where execution_store_id = ? and execution_epoch = ? " +
-        "and operation_id = ? and phase = 'prepared'",
-    );
-    for (const sibling of siblings) {
-      update.run(
-        "collaboration.operation-partial",
-        `Registration operation ${sibling.operationId} is superseded by ${requested.operationId}; its confirmed ` +
-          `provider effect is durable and is never re-sent.`,
-        JSON.stringify({
-          operation_id: sibling.operationId,
-          superseded_by: requested.operationId,
-          recovery:
-            `Registration operation ${requested.operationId} owns this workflow. The confirmed provider effect of ` +
-            `${sibling.operationId} remains durable and is never re-sent; use a NEW operation id only for a ` +
-            `different workflow.`,
-        }),
-        now,
-        tx.storeId,
-        tx.epoch,
-        sibling.operationId,
-      );
-    }
-    return true;
-  });
+function supersededRegistrationCause(
+  operationId: string,
+  supersededBy: string,
+): Readonly<{ code: string; message: string; details: Record<string, unknown> }> {
+  return {
+    code: "collaboration.operation-partial",
+    message:
+      `Registration operation ${operationId} is superseded by ${supersededBy}; its confirmed provider effect is ` +
+      `durable and is never re-sent.`,
+    details: {
+      operation_id: operationId,
+      superseded_by: supersededBy,
+      recovery:
+        `Registration operation ${supersededBy} owns this workflow. The confirmed provider effect of ` +
+        `${operationId} remains durable and is never re-sent; use a NEW operation id only for a different workflow.`,
+    },
+  };
 }
 
-async function declineUnfrozenRegistrations(
-  context: ExecutionContext,
-  reservations: readonly RegistrationReservation[],
-): Promise<void> {
-  if (reservations.length === 0) return;
-  await withExecutionTransaction(context, (tx) => {
-    const now = new Date().toISOString();
-    const update = tx.db.prepare(
-      "update execution_collaboration_intents set phase = 'declined', cause_code = ?, cause_message = ?, " +
-        "cause_details_json = ?, updated_at = ? where execution_store_id = ? and execution_epoch = ? " +
-        "and operation_id = ? and phase = 'prepared'",
-    );
-    for (const reservation of reservations) {
-      const cause = unfrozenRegistrationCause(reservation.operationId);
-      update.run(cause.code, cause.message, JSON.stringify(cause.details), now, tx.storeId, tx.epoch, reservation.operationId);
-    }
-  });
+type RegistrationCause = Readonly<{ code: string; message: string; details: Record<string, unknown> }>;
+
+type RegistrationSettlement = Readonly<{
+  reservation: RegistrationReservation;
+  cause: RegistrationCause;
+}>;
+
+/** Decline the given prepared reservations inside the caller's transaction; returns the ids actually settled. */
+function declineRegistrationSettlements(
+  tx: ExecutionTransaction,
+  settlements: readonly RegistrationSettlement[],
+  now: string,
+): Set<string> {
+  const settled = new Set<string>();
+  if (settlements.length === 0) return settled;
+  const update = tx.db.prepare(
+    "update execution_collaboration_intents set phase = 'declined', cause_code = ?, cause_message = ?, " +
+      "cause_details_json = ?, updated_at = ? where execution_store_id = ? and execution_epoch = ? " +
+      "and operation_id = ? and phase = 'prepared'",
+  );
+  for (const settlement of settlements) {
+    const result = update.run(
+      settlement.cause.code,
+      settlement.cause.message,
+      JSON.stringify(settlement.cause.details),
+      now,
+      tx.storeId,
+      tx.epoch,
+      settlement.reservation.operationId,
+    ) as { changes?: number | bigint };
+    if (Number(result.changes) > 0) settled.add(settlement.reservation.operationId);
+  }
+  return settled;
 }
 
 function localRegistrationRetryRecovery(): string {
@@ -893,43 +887,15 @@ function pendingRegistrationRefusal(
   );
 }
 
-function multiplePreparedRegistrationRefusal(
-  workflowId: string,
-  requestedOperationId: string,
-  states: ReadonlyArray<{ reservation: RegistrationReservation; state: RemoteEffectState }>,
-): StoreError {
-  const pending = states.map((entry) => ({
-    operation_id: entry.reservation.operationId,
-    provider_operation_id: entry.reservation.remoteOperationId,
-    state: entry.state === "absent" ? "unfrozen" : entry.state.state,
-  }));
-  return new StoreError(
-    "collaboration.operation-partial",
-    `workflow ${JSON.stringify(workflowId)} has ${String(states.length)} prepared registration reservations. ` +
-      `No single operation may create its lifecycle from only one of them; settle every other reservation first. ` +
-      `The requested operation id is ${JSON.stringify(requestedOperationId)}. Nothing was registered.`,
-    {
-      operation_id: states.find((entry) => entry.reservation.operationId === requestedOperationId)?.reservation.operationId ?? null,
-      requested_operation_id: requestedOperationId,
-      pending_operations: pending,
-      recovery:
-        `Inspect each provider intent with \`mstar store collaboration remote outbox-show --harness <abs> --operation ` +
-        `<uuid>\`. For every other listed operation, complete it under its own operation id when its intent is ` +
-        `confirmed; otherwise abandon a not-confirmed intent with \`mstar store collaboration remote outbox-abandon ` +
-        `--harness <abs> --operation <uuid> --reason <text>\` and reissue that operation id once to record its decline. ` +
-        `Retry this registration after every other prepared reservation is settled; an unfrozen reservation needs no ` +
-        `provider action and is settled by the same operation id's retry.`,
-    },
-  );
-}
-
 async function prepareRemoteRegistration(
   context: ExecutionContext,
   request: CatalogExecutionRequest & { expected: ExecutionToken },
   identity: CatalogExecutionRequest,
   requestHash: string,
   legacyRequestHash: string | null,
-): Promise<{ kind: "done"; receipt: CatalogExecutionReceipt } | { kind: "resume" }> {
+): Promise<
+  { kind: "done"; receipt: CatalogExecutionReceipt } | { kind: "resume"; settlements: readonly RegistrationSettlement[] }
+> {
   const workflowId = identity.workflow.workflowId;
   const declined = await declinedRegistrationReservation(context, workflowId, identity.operationId);
   if (declined !== null) throw declinedRegistrationReplay(identity.operationId, declined, [requestHash, legacyRequestHash]);
@@ -941,82 +907,46 @@ async function prepareRemoteRegistration(
       receipt: await commitRemoteExecutionRegistration(context, request, identity, requestHash, legacyRequestHash, []),
     };
   }
+  const canonical = pending[0]!;
+  if (canonical.operationId !== identity.operationId) {
+    throw pendingRegistrationRefusal(workflowId, canonical.operationId, identity.operationId);
+  }
+  const accepted = [requestHash, legacyRequestHash].filter((hash): hash is string => typeof hash === "string");
+  if (!accepted.includes(canonical.requestHash)) {
+    throw registrationIntentConflict(identity.operationId, canonical.requestHash, accepted[0] ?? null);
+  }
+
   const states: Array<{ reservation: RegistrationReservation; state: RemoteEffectState }> = [];
   for (const reservation of pending) {
     states.push({ reservation, state: await remoteEffectState(context, reservation.remoteOperationId) });
   }
-  const requested = states.find((entry) => entry.reservation.operationId === identity.operationId);
-  const others = states.filter((entry) => entry.reservation.operationId !== identity.operationId);
-  if (requested !== undefined) {
-    const accepted = [requestHash, legacyRequestHash].filter((hash): hash is string => typeof hash === "string");
-    if (!accepted.includes(requested.reservation.requestHash)) {
-      throw registrationIntentConflict(identity.operationId, requested.reservation.requestHash, accepted[0] ?? null);
+  const requested = states[0]!;
+  const settlements: RegistrationSettlement[] = [];
+  for (const sibling of states.slice(1)) {
+    if (sibling.state === "absent") {
+      settlements.push({ reservation: sibling.reservation, cause: unfrozenRegistrationCause(sibling.reservation.operationId) });
+    } else if (sibling.state.state === "confirmed") {
+      settlements.push({
+        reservation: sibling.reservation,
+        cause: supersededRegistrationCause(sibling.reservation.operationId, canonical.operationId),
+      });
     }
   }
-  if (pending.length === 1) {
-    if (requested !== undefined && requested.state !== "absent") return { kind: "resume" };
-    if (requested === undefined && others[0]!.state !== "absent") {
-      throw pendingRegistrationRefusal(workflowId, others[0]!.reservation.operationId, identity.operationId);
-    }
+  if (requested.state === "absent") {
+    settlements.unshift({ reservation: canonical, cause: unfrozenRegistrationCause(canonical.operationId) });
     return {
       kind: "done",
-      receipt: await commitRemoteExecutionRegistration(context, request, identity, requestHash, legacyRequestHash, pending),
+      receipt: await commitRemoteExecutionRegistration(
+        context,
+        request,
+        identity,
+        requestHash,
+        legacyRequestHash,
+        settlements,
+      ),
     };
   }
-  if (requested !== undefined && requested.state !== "absent") {
-    if (requested.state.state === "confirmed") {
-      const superseded = await supersedeConfirmedSiblings(
-        context,
-        workflowId,
-        requested.reservation,
-        others
-          .filter((entry) => entry.state !== "absent" && entry.state.state === "confirmed")
-          .map((entry) => entry.reservation),
-      );
-      if (!superseded) {
-        const racedDecline = await declinedRegistrationReservation(context, workflowId, identity.operationId);
-        if (racedDecline !== null) {
-          throw declinedRegistrationReplay(identity.operationId, racedDecline, [requestHash, legacyRequestHash]);
-        }
-        const replayed = await withExecutionTransaction(context, (tx) =>
-          readOperationReplay<CatalogExecutionReceipt>(tx, {
-            operationId: identity.operationId,
-            requestHash,
-            legacyRequestHash,
-            workflowId,
-            planId: null,
-            token: { kind: "root", key: [] },
-          }),
-        );
-        if (replayed !== null) return { kind: "done", receipt: replayed.data };
-        throw new ExecutionError(
-          "execution.operation-conflict",
-          `registration operation ${JSON.stringify(identity.operationId)} changed concurrently and neither holds ` +
-            `a recorded receipt nor a declined reason. Re-read the registration state and retry.`,
-          { operation_id: identity.operationId },
-        );
-      }
-    }
-    await declineUnfrozenRegistrations(
-      context,
-      others.filter((entry) => entry.state === "absent").map((entry) => entry.reservation),
-    );
-    return { kind: "resume" };
-  }
-  if (others.some((entry) => entry.state !== "absent")) {
-    throw multiplePreparedRegistrationRefusal(workflowId, identity.operationId, states);
-  }
-  return {
-    kind: "done",
-    receipt: await commitRemoteExecutionRegistration(
-      context,
-      request,
-      identity,
-      requestHash,
-      legacyRequestHash,
-      pending,
-    ),
-  };
+  return { kind: "resume", settlements };
 }
 
 /**
@@ -1032,7 +962,7 @@ async function commitRemoteExecutionRegistration(
   identity: CatalogExecutionRequest,
   requestHash: string,
   legacyRequestHash: string | null,
-  declinedReservations: readonly RegistrationReservation[],
+  settlements: readonly RegistrationSettlement[],
 ): Promise<CatalogExecutionReceipt> {
   if (request.expectedCatalogRevision !== 0) {
     throw new CatalogError(
@@ -1081,29 +1011,8 @@ async function commitRemoteExecutionRegistration(
       revision: tx.execution.revision,
     });
     const now = new Date().toISOString();
-    let settledRequestedReservation = false;
-    if (declinedReservations.length > 0) {
-      const update = tx.db.prepare(
-        "update execution_collaboration_intents set phase = 'declined', cause_code = ?, cause_message = ?, " +
-          "cause_details_json = ?, updated_at = ? where execution_store_id = ? and execution_epoch = ? " +
-          "and operation_id = ? and phase = 'prepared'",
-      );
-      for (const reservation of declinedReservations) {
-        const cause = unfrozenRegistrationCause(reservation.operationId);
-        const updated = update.run(
-          cause.code,
-          cause.message,
-          JSON.stringify(cause.details),
-          now,
-          tx.storeId,
-          tx.epoch,
-          reservation.operationId,
-        ) as { changes?: number | bigint };
-        if (reservation.operationId === identity.operationId && Number(updated.changes) > 0) {
-          settledRequestedReservation = true;
-        }
-      }
-    }
+    const settled = declineRegistrationSettlements(tx, settlements, now);
+    assertNoOtherPreparedRegistration(tx, plan.workflowId, plan.request.operationId);
     writeExecutionCreation(tx, {
       caller: context.caller,
       creation,
@@ -1123,7 +1032,7 @@ async function commitRemoteExecutionRegistration(
       planId: null,
       now,
       receipt: { data: result, token: executionRootTokenOf(tx), storeId: tx.storeId, epoch: tx.epoch },
-      ...(settledRequestedReservation ? { allowReservedIntent: true as const } : {}),
+      ...(settled.has(identity.operationId) ? { allowReservedIntent: true as const } : {}),
     });
     return result;
   });
@@ -1530,6 +1439,14 @@ export async function registerShippedCatalogExecution(
           if (declined !== null) {
             throw declinedRegistrationReplay(declinedId, declined, [requestHash, ...replayHashes]);
           }
+        }
+        const prepared = preparedRegistrationRows(tx.db, tx.storeId, tx.epoch, identity.workflow.workflowId);
+        if (prepared.length > 0 && prepared[0]!.operationId !== identity.operationId) {
+          throw pendingRegistrationRefusal(
+            identity.workflow.workflowId,
+            prepared[0]!.operationId,
+            identity.operationId,
+          );
         }
       }
       const canonical = resolveCatalogExecutionPlan(context, request);
