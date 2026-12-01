@@ -252,7 +252,6 @@ describe("stdin payload reader", () => {
   });
 });
 
-/** Run one argv through the registered CLI and return the envelope it printed. */
 async function runRegisteredCli(argv: readonly string[]): Promise<Record<string, unknown>> {
   const program = new Command();
   program.name("mstar").exitOverride();
@@ -263,14 +262,14 @@ async function runRegisteredCli(argv: readonly string[]): Promise<Record<string,
   });
   const lines: string[] = [];
   const log = console.log;
+  const previousExitCode = process.exitCode;
   console.log = (...values: unknown[]) => { lines.push(values.map(String).join(" ")); };
-  // writeEnvelope stamps process.exitCode; never leave a captured value behind.
   process.exitCode = 0;
   try {
     await program.parseAsync(["node", "mstar", ...argv], { from: "node" });
   } finally {
     console.log = log;
-    process.exitCode = 0;
+    process.exitCode = previousExitCode;
   }
   return JSON.parse(lines.join("")) as Record<string, unknown>;
 }

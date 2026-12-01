@@ -6,7 +6,6 @@ import {
   executionContextFor,
   mutateExecutionPlan,
   readExecutionPlan,
-  readExecutionAuthority,
   resolveProcessHarnessDir,
   resumeExecutionSession,
   setArtifactStore,
@@ -165,21 +164,30 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
                 // No recorded scope at all: there is no anchor to compare, so the repair
                 // is to record the row's worktree and branch, not to re-register one.
                 : "The plan records no worktree/branch scope. Record the plan worktree and feature branch with mstar plan prepare --workflow <workflow-id> --plan <plan-id> --worktree-path <absolute-path> --working-branch <branch>, then retry."
-              : id === "plan.bind" && code === "execution.session-unavailable"
+              : id === "plan.bind" && code === "coordination.invalid-transition"
+                // see packages/engine/src/execution-store.ts (the running-lifecycle guard)
+                ? details?.status === "completed"
+                  ? "A completed lifecycle is never reopened or bound. Register a new workflow for further work with mstar workflow register, then bind the new workflow."
+                  : details?.status === "failed"
+                    ? "The workflow lifecycle is failed, and only a running lifecycle binds. Reopen it with mstar workflow reopen --workflow <workflow-id> --reason <text>, then retry the same bind."
+                    : details?.status === "stopped"
+                    ? "The workflow lifecycle is stopped, and only a running lifecycle binds. Reopen it with mstar workflow reopen --workflow <workflow-id> --reason <text>, then retry the same bind."
+                    : "The workflow lifecycle is paused, and only a running lifecycle binds. Return it to running with mstar workflow lifecycle --workflow <workflow-id> --status running --reason <text>, then retry the same bind."
+                : id === "plan.bind" && code === "execution.session-unavailable"
                 // The engine throws this one code for every bind refusal and puts
                 // the cause in `details`; see packages/engine/src/execution-store.ts
                 ? typeof details?.creator_session_id === "string"
                   ? typeof details?.holder === "string"
-                    ? `There is no bind that is lawful for this caller: the workflow was created by another session, and a workflow whose creator is recorded is never adopted by a bind. Under explicit operator authorization run mstar session recover --workflow <workflow-id> --prior-session <holder-session-id> --reason <text> --operation <id>, then bind; the refusal details name the holder session to pass.`
-                    : "There is no bind that is lawful for this caller: the workflow was created by a session that recorded no coordinator row, and a workflow whose creator is recorded is never adopted by a bind. Under explicit operator authorization run mstar session recover --workflow <workflow-id> --unowned --reason <text> --operation <id>, then bind."
+                    ? `There is no bind that is lawful for this caller: the workflow was created by another session, and a workflow whose creator is recorded is never adopted by a bind. From a distinct acquired session under explicit operator authorization run mstar session recover --workflow <workflow-id> --prior-session <holder-session-id> --reason <text> --operation <id> --session-id <new-session-id>; the recovery installs that session as the coordinator, so continue with mstar plan show --workflow <workflow-id> --plan <plan-id>.`
+                    : "There is no bind that is lawful for this caller: the workflow was created by a session that recorded no coordinator row, and a workflow whose creator is recorded is never adopted by a bind. From a distinct acquired session under explicit operator authorization run mstar session recover --workflow <workflow-id> --unowned --reason <text> --operation <id> --session-id <new-session-id>; the recovery installs that session as the coordinator, so continue with mstar plan show --workflow <workflow-id> --plan <plan-id>."
                   : typeof details?.row_state === "string"
-                    ? `This session's own row for the workflow is in a non-live state rather than a current live binding, and a normal bind never revives it. Under explicit operator authorization run mstar session recover --workflow <workflow-id> --prior-session <this-session-id> --reason <text> --operation <id>, then bind.`
+                    ? `This session's own row for the workflow is in a non-live state rather than a current live binding, and a normal bind never revives it. A recovery also never names the calling session as its own prior holder, so from a distinct acquired session under explicit operator authorization run mstar session recover --workflow <workflow-id> --prior-session <this-session-id> --reason <text> --operation <id> --session-id <new-session-id>; the recovery installs the new session as the coordinator, so continue with mstar plan show --workflow <workflow-id> --plan <plan-id>.`
                     : typeof details?.coordinator_rows === "number"
                       ? typeof details?.holder === "string"
-                        ? `The workflow's creator identity is unset while coordinator rows are recorded, so first-bind adoption is unavailable. Under explicit operator authorization run mstar session recover --workflow <workflow-id> --prior-session <holder-session-id> --reason <text> --operation <id>, then bind; the refusal details name the holder session to pass.`
-                        : "The workflow's creator identity is unset and no coordinator row is recorded, so first-bind adoption is unavailable. Under explicit operator authorization run mstar session recover --workflow <workflow-id> --unowned --reason <text> --operation <id>, then bind."
+                        ? `The workflow's creator identity is unset while coordinator rows are recorded, so first-bind adoption is unavailable. From a distinct acquired session under explicit operator authorization run mstar session recover --workflow <workflow-id> --prior-session <holder-session-id> --reason <text> --operation <id> --session-id <new-session-id>; the recovery installs that session as the coordinator, so continue with mstar plan show --workflow <workflow-id> --plan <plan-id>.`
+                        : "The workflow's creator identity is unset and no coordinator row is recorded, so first-bind adoption is unavailable. From a distinct acquired session under explicit operator authorization run mstar session recover --workflow <workflow-id> --unowned --reason <text> --operation <id> --session-id <new-session-id>; the recovery installs that session as the coordinator, so continue with mstar plan show --workflow <workflow-id> --plan <plan-id>."
                       : typeof details?.holder === "string"
-                        ? `A live coordinator session already holds this workflow, and a second bind never replaces it. Keep that holder's own binding, or under explicit operator authorization run mstar session recover --workflow <workflow-id> --prior-session <holder-session-id> --reason <text> --operation <id>, then bind; the refusal details name the holder session to pass.`
+                        ? `A live coordinator session already holds this workflow, and a second bind never replaces it. Keep that holder's own binding, or from a distinct acquired session under explicit operator authorization run mstar session recover --workflow <workflow-id> --prior-session <holder-session-id> --reason <text> --operation <id> --session-id <new-session-id>; the recovery installs that session as the coordinator, so continue with mstar plan show --workflow <workflow-id> --plan <plan-id>.`
                         : "The registered workflow and current coordinator identity must match; a first bind needs the execution route and an existing binding is resumed through its active session reference. Run mstar plan bind --execution --coordinator --workflow <workflow-id>, or mstar plan bind --resume-ref <session-ref>."
                 : id === "plan.bind"
                   ? "The registered workflow and current coordinator identity must match; a first bind needs the execution route and an existing binding is resumed through its active session reference. Run mstar plan bind --execution --coordinator --workflow <workflow-id>, or mstar plan bind --resume-ref <session-ref>."
@@ -307,7 +315,7 @@ async function execute(id: string, input: PlanInput, context: InvocationContext)
           return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `active bind requires runtime session identity and workflow (identity ${IDENTITY_SUPPLIES}).` });
         }
         if (input.coordinator !== true) {
-          return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "active bind requires --coordinator; the coordinator seat is the only active bind" });
+          return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "active bind requires --coordinator; the coordinator seat is the only active bind", recovery: "Add the coordinator seat flag and rerun: mstar plan bind --execution --coordinator --workflow <workflow-id>." });
         }
         if (input.expect !== undefined && typeof input.expect !== "string") return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "active bind requires a full execution token" });
         const acquired = context.executionIdentity;
@@ -328,12 +336,10 @@ async function execute(id: string, input: PlanInput, context: InvocationContext)
           }) satisfies ExecutionIdentity,
           context,
         );
-        const beforeBind = input.expect === undefined
-          ? await readExecutionAuthority({ harnessDir: root }, { workflowId: input.workflow })
-          : undefined;
+        // see packages/engine/src/execution-store.ts (bindSessionRequestHash: omitted freshness stays omitted)
         const receipt = await bindExecutionSession(executionContextFor({ harnessDir: root }, identity), {
           workflowId: input.workflow,
-          expected: (input.expect ?? beforeBind!.token) as ExecutionToken,
+          ...(input.expect === undefined ? {} : { expected: input.expect as ExecutionToken }),
           operationId: input.operation ?? randomUUID(),
         });
         return ok(id, receipt);

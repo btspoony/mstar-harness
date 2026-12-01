@@ -386,6 +386,9 @@ describe("prerequisite identity — the active coordinator forms call the DB ver
     expect({ ok: again.ok, code: again.code }).toEqual({ ok: true, code: "replayed" });
     expect(again.text).toContain("mstar plan show --workflow wf-a --plan <plan-id>");
     expect(again.text).toContain("no further bind is needed");
+    expect(again.text).not.toContain(OPERATION_ID);
+    expect(again.text).not.toContain("recorded");
+    expect(again.text).toContain("nothing was written");
   });
 
   test("the ACTIVE bind still forwards an explicit expected as a strict CAS", async () => {

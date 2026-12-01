@@ -2404,6 +2404,22 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     expect(executionFootprint(context)).toEqual(footprint);
   });
 
+  test("holder rebind reads the live row's own revision, as a recovered holder returns it", async () => {
+    const fixture = await createdWorkflow("session-holder-rebind-revision", "A");
+    const { context, storeId, epoch } = fixture;
+    const caller = sessionCaller("wf-1", "A");
+    await bindExecutionSession(domainContext(context, caller), sessionBind("wf-1", fixture.workflowToken, "rebind-revision-first"));
+    const bump = rawDb(storePath(context));
+    try {
+      bump.prepare("update execution_sessions set revision = 3 where workflow_id = 'wf-1'").run();
+    } finally {
+      bump.close();
+    }
+    const replayed = await bindExecutionSession(domainContext(context, caller), { workflowId: "wf-1", operationId: "rebind-revision-second" });
+    expect(replayed.replayed).toBe(true);
+    expect(replayed.token).toBe(executionToken("session", storeId, epoch, ["wf-1", "coordinator", "A"], 3));
+  });
+
   test("an omitted expected is resolved from the header and an identical retry replays without a conflict", async () => {
     const fixture = await createdWorkflow("session-omitted-freshness");
     const { context, storeId, epoch } = fixture;

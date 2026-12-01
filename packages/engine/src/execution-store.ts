@@ -3594,7 +3594,7 @@ export async function bindExecutionSession(
     if (live !== undefined && live.ref.sessionId === bind.sessionId) {
       return {
         data: live.ref,
-        token: executionToken("session", tx.storeId, tx.epoch, [bind.workflowId, "coordinator", bind.sessionId], 1),
+        token: executionToken("session", tx.storeId, tx.epoch, [bind.workflowId, "coordinator", bind.sessionId], live.revision),
         storeId: tx.storeId,
         epoch: tx.epoch,
         operationId: bind.operationId,
