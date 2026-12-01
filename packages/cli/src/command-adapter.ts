@@ -224,8 +224,7 @@ function scanArgv(argv: readonly string[], definition: CommandDefinition): ArgvS
       const name = token.split("=")[0]!;
       const known = options.find((entry) => entry.names.includes(name));
       if (known !== undefined) {
-        // A value-less option has no `=value` syntax; the parser reports the
-        // whole token as unknown, so it is not this option's argument.
+        // see packages/cli/src/command-adapter.ts (mapParserError: commander reports a value on a valueless option as unknown)
         if (token.includes("=")) {
           if (!known.flags.includes("<") && !known.flags.includes("[")) positionals.push(index);
           continue;
