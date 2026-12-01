@@ -150,6 +150,31 @@ function legacyRegistrationRequestHash(caller: ExecutionCaller, request: Catalog
   }
 }
 
+/**
+ * Every fingerprint a registration may have been committed under: live, pointer-normalized legacy,
+ * prior-release delta on the identity form, and prior-release delta on the pointer-normalized form.
+ * A prepared or declined reservation records one of these; a changed intent matches none.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+function registrationReplayHashes(caller: ExecutionCaller, identity: CatalogExecutionRequest): string[] {
+  const priorDelta = priorReleaseDelta(identity.workflow);
+  let normalized: CatalogExecutionRequest | null = null;
+  try {
+    normalized = normalizeIterationPlanPaths(identity);
+  } catch {
+    normalized = null;
+  }
+  const candidates: Array<string | null> = [
+    registrationRequestHash(caller, identity),
+    legacyRegistrationRequestHash(caller, identity),
+    priorDelta === null ? null : registrationRequestHash(caller, { ...identity, delta: priorDelta }),
+    priorDelta === null || normalized === null
+      ? null
+      : registrationRequestHash(caller, { ...normalized, delta: priorDelta }),
+  ];
+  return [...new Set(candidates.filter((hash): hash is string => typeof hash === "string"))];
+}
+
 /** The operation id a registration derives from its intent: the intent's stable form, hashed. */
 function derivedOperationId(intent: {
   actor: string;
@@ -287,8 +312,9 @@ export async function commitExecutionRegistration(
   // once its target is deleted (PR #578). The stored pointer and the
   // new-registration proof below stay canonical.
   const identity = canonicalRegistrationIdentity(request);
-  const requestHash = registrationRequestHash(context.caller, identity);
-  const legacyRequestHash = legacyRegistrationRequestHash(context.caller, identity);
+  const replayHashes = registrationReplayHashes(context.caller, identity);
+  const requestHash = replayHashes[0]!;
+  const legacyRequestHash = replayHashes[1] ?? null;
 
   const preflight = await withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
@@ -299,7 +325,7 @@ export async function commitExecutionRegistration(
     return readOperationReplay<CatalogExecutionReceipt>(tx, {
       operationId: identity.operationId,
       requestHash,
-      legacyRequestHash,
+      legacyRequestHash: replayHashes,
       workflowId: identity.workflow.workflowId,
       planId: null,
       token: { kind: "root", key: [] },
@@ -319,7 +345,7 @@ export async function commitExecutionRegistration(
   const remote = resolveCollaborationLocation(context).mode === "remote";
   let remoteSettlements: readonly RegistrationSettlement[] = [];
   if (remote) {
-    const decision = await prepareRemoteRegistration(context, request, identity, requestHash, legacyRequestHash);
+    const decision = await prepareRemoteRegistration(context, request, identity, requestHash, replayHashes);
     if (decision.kind === "done") return decision.receipt;
     remoteSettlements = decision.settlements;
   }
@@ -930,28 +956,27 @@ async function prepareRemoteRegistration(
   request: CatalogExecutionRequest & { expected: ExecutionToken },
   identity: CatalogExecutionRequest,
   requestHash: string,
-  legacyRequestHash: string | null,
+  replayHashes: readonly string[],
 ): Promise<
   { kind: "done"; receipt: CatalogExecutionReceipt } | { kind: "resume"; settlements: readonly RegistrationSettlement[] }
 > {
   const workflowId = identity.workflow.workflowId;
   const declined = await declinedRegistrationReservation(context, workflowId, identity.operationId);
-  if (declined !== null) throw declinedRegistrationReplay(identity.operationId, declined, [requestHash, legacyRequestHash]);
+  if (declined !== null) throw declinedRegistrationReplay(identity.operationId, declined, replayHashes);
 
   const pending = await preparedRegistrationReservations(context, workflowId);
   if (pending.length === 0) {
     return {
       kind: "done",
-      receipt: await commitRemoteExecutionRegistration(context, request, identity, requestHash, legacyRequestHash, []),
+      receipt: await commitRemoteExecutionRegistration(context, request, identity, requestHash, replayHashes, []),
     };
   }
   const canonical = pending[0]!;
   if (canonical.operationId !== identity.operationId) {
     throw pendingRegistrationRefusal(workflowId, canonical.operationId, identity.operationId);
   }
-  const accepted = [requestHash, legacyRequestHash].filter((hash): hash is string => typeof hash === "string");
-  if (!accepted.includes(canonical.requestHash)) {
-    throw registrationIntentConflict(identity.operationId, canonical.requestHash, accepted[0] ?? null);
+  if (!replayHashes.includes(canonical.requestHash)) {
+    throw registrationIntentConflict(identity.operationId, canonical.requestHash, replayHashes[0] ?? null);
   }
 
   const states: Array<{ reservation: RegistrationReservation; state: RemoteEffectState }> = [];
@@ -979,7 +1004,7 @@ async function prepareRemoteRegistration(
         request,
         identity,
         requestHash,
-        legacyRequestHash,
+        replayHashes,
         settlements,
       ),
     };
@@ -1000,7 +1025,7 @@ async function commitRemoteExecutionRegistration(
   request: CatalogExecutionRequest & { expected: ExecutionToken },
   identity: CatalogExecutionRequest,
   requestHash: string,
-  legacyRequestHash: string | null,
+  replayHashes: readonly string[],
   settlements: readonly RegistrationSettlement[],
 ): Promise<CatalogExecutionReceipt> {
   if (request.expectedCatalogRevision !== 0) {
@@ -1021,7 +1046,7 @@ async function commitRemoteExecutionRegistration(
     const replayed = readOperationReplay<CatalogExecutionReceipt>(tx, {
       operationId: identity.operationId,
       requestHash,
-      legacyRequestHash,
+      legacyRequestHash: replayHashes,
       workflowId: identity.workflow.workflowId,
       planId: null,
       token: { kind: "root", key: [] },
@@ -1419,28 +1444,8 @@ export async function registerShippedCatalogExecution(
     expectedCatalogRevision: 0,
   };
   const identity = canonicalRegistrationIdentity(request);
-  const requestHash = registrationRequestHash(context.caller, identity);
-  const legacyRequestHash = legacyRegistrationRequestHash(context.caller, identity);
-  // This release widened the reviewed delta (iteration plan-row membership and
-  // project links), which moved the fingerprint: a receipt committed before the
-  // upgrade carries the prior, smaller delta's fingerprint, so the replay
-  // lookup matches the prior release's forms too (the identity form, and the
-  // pointer-normalized form an even earlier release hashed) and an unchanged
-  // retry still replays.
-  const priorDelta = priorReleaseDelta(input.workflow);
-  let normalizedForm: CatalogExecutionRequest | null = null;
-  try {
-    normalizedForm = normalizeIterationPlanPaths(identity);
-  } catch {
-    normalizedForm = null;
-  }
-  const replayHashes = [
-    legacyRequestHash,
-    priorDelta === null ? null : registrationRequestHash(context.caller, { ...identity, delta: priorDelta }),
-    normalizedForm !== null && priorDelta !== null
-      ? registrationRequestHash(context.caller, { ...normalizedForm, delta: priorDelta })
-      : null,
-  ].filter((entry, index, all): entry is string => entry !== null && !all.slice(0, index).includes(entry));
+  const replayHashes = registrationReplayHashes(context.caller, identity);
+  const requestHash = replayHashes[0]!;
   // Only a DERIVED id moved with the identity and delta forms: a caller-supplied
   // id keeps its single lookup plus the legacy fingerprints.
   const legacyOperationIds =
@@ -1474,7 +1479,7 @@ export async function registerShippedCatalogExecution(
       for (const declinedId of [identity.operationId, ...legacyOperationIds]) {
         const declined = declinedRegistrationRow(tx.db, tx.epoch, identity.workflow.workflowId, declinedId);
         if (declined !== null) {
-          throw declinedRegistrationReplay(declinedId, declined, [requestHash, ...replayHashes]);
+          throw declinedRegistrationReplay(declinedId, declined, replayHashes);
         }
       }
       const canonical = resolveCatalogExecutionPlan(context, request);
