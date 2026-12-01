@@ -10,11 +10,13 @@
 #
 # A caller with its own job graph pins it with `needs:` on that job instead.
 # The input table and the check -> command mapping are documented in
-# README.md ("CI lint workflow"). Every check runs `mstar-harness lint` with
-# `--profile <profile>` and, unless `annotations` is false, `--annotations`,
-# so each violation lands as a GitHub annotation on the files view. Under the
-# default `strict: false` the run judges the CHANGE against the merge base
-# (checkout fetch-depth: 0); `strict: true` judges the whole corpus instead.
+# README.md ("CI lint workflow"). Every check runs `mstar-harness lint`. The
+# workflow passes `--profile <profile>` and `--annotations` only when the
+# pinned CLI advertises them, and degrades with a `::notice` on an older CLI,
+# so each violation still lands as a GitHub annotation on the files view when
+# the CLI supports it. Under the default `strict: false` the run judges the
+# CHANGE against the merge base (checkout fetch-depth: 0); `strict: true`
+# judges the whole corpus instead.
 name: Lint
 
 on:

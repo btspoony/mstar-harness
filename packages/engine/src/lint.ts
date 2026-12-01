@@ -2475,6 +2475,26 @@ function checkAdrRecord(path: string, relPath: string, bucket: AdrBucket, push: 
 }
 
 /**
+ * see packages/engine/src/lint.ts `lintAdrTree` — the ONE answer to "is this
+ * tree-relative path a record", shared by both profiles: a `.md` file sitting
+ * directly under a legal `{bucket}/{class}/`, named anything but the class's
+ * `README.md` or a `.gitkeep`. A deep `TEMPLATE.md` and an `INDEX.md` ARE
+ * records on this definition, and the mstar walk has always judged them with
+ * the record contract.
+ * see docs/adr/README.md
+ */
+function isAdrRecordPath(relPath: string): boolean {
+  const segments = relPath.split("/");
+  if (segments.length !== 3) return false;
+  const [bucket, kind, name] = segments;
+  return (ADR_BUCKETS as readonly string[]).includes(bucket!)
+    && (ADR_CLASSES as readonly string[]).includes(kind!)
+    && name!.endsWith(".md")
+    && name !== "README.md"
+    && name !== ".gitkeep";
+}
+
+/**
  * Lint an ADR tree (`mstar-doc-corpus/references/adr.md` contract, one walk of the root):
  * bucket and class membership, `Status` agreeing with the directory, the
  * required and banned sections per bucket, the `Archived:` line on archived
@@ -2495,25 +2515,17 @@ export function lintAdrTree(dir: string, options: LintProfileOptions = {}): AdrL
 
   if (options.profile === "generic") {
     for (const doc of collectMarkdown(dir)) {
-      // see packages/engine/src/lint.ts `lintAdrTree` (mstar branch) — the walk
-      // ignores the same sanctioned files: the tree index and any `README.md`,
-      // and the bucket-root `TEMPLATE.md` (a deeper `{bucket}/{class}/` template
-      // keeps the fence check). `.gitkeep` never reaches this loop, which
-      // collects `.md` only.
+      // see packages/engine/src/lint.ts `isAdrRecordPath` — the walk ignores the
+      // same sanctioned files as the mstar branch: the tree index and any
+      // `README.md`, and the bucket-root `TEMPLATE.md`. `.gitkeep` never reaches
+      // this loop, which collects `.md` only. Every other file earns the fence
+      // check, and `isAdrRecordPath` alone decides the record count, so the two
+      // profiles answer one question with one predicate.
       // see docs/adr/README.md
       const segments = doc.rel.split("/");
       const name = basename(doc.path);
       if (doc.rel === "README.md" || name === "README.md" || (segments.length === 2 && segments[1] === "TEMPLATE.md")) continue;
-      // see packages/engine/src/lint.ts `lintAdrTree` (mstar branch) — a record
-      // is a `.md` file under a legal `{bucket}/{class}/` that is neither the
-      // index nor a template, so the two profiles count the same set; an
-      // `INDEX.md` keeps its fence check without becoming a record.
-      const [bucket, kind] = segments;
-      const isRecord = segments.length === 3
-        && (ADR_BUCKETS as readonly string[]).includes(bucket!)
-        && (ADR_CLASSES as readonly string[]).includes(kind!)
-        && name !== "TEMPLATE.md" && name !== "INDEX.md";
-      if (isRecord) result.records++;
+      if (isAdrRecordPath(doc.rel)) result.records++;
       const toggles = fenceLines(readFileSync(doc.path, "utf8"));
       if (toggles.length % 2 === 1) result.failures.push(unclosedFenceFailure(doc.rel, toggles));
     }
@@ -2560,9 +2572,10 @@ export function lintAdrTree(dir: string, options: LintProfileOptions = {}): AdrL
         continue;
       }
       for (const recordEntry of [...readdirSync(classDir, { withFileTypes: true })].sort((a, b) => a.name.localeCompare(b.name))) {
-        // Only Markdown records are records; README.md, .gitkeep and any other
-        // stray file are not fed to the record contract.
-        if (!recordEntry.isFile() || !recordEntry.name.endsWith(".md") || recordEntry.name === "README.md" || recordEntry.name === ".gitkeep") continue;
+        // see packages/engine/src/lint.ts `isAdrRecordPath` — ONE record
+        // definition feeds the count and the contract; README.md and .gitkeep
+        // are sanctioned, everything else in `{bucket}/{class}/` is a record.
+        if (!recordEntry.isFile() || !isAdrRecordPath(rel(join(classDir, recordEntry.name)))) continue;
         result.records++;
         const path = join(classDir, recordEntry.name);
         checkAdrRecord(path, rel(path), bucket, (failure) => result.failures.push(failure));
