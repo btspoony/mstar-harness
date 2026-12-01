@@ -312,7 +312,9 @@ function commandFailure(tokens: readonly string[], literal: boolean, grammar: Cl
     if (!option?.takesValue && (equalsIndex >= 0 || /^(?:true|false)$/i.test(tokens[index + 1] ?? ""))) return `recovery command supplies a value for boolean flag ${flag}`;
     if (option?.takesValue && !attachedValue) {
       const next = equalsIndex >= 0 ? "" : tokens[index + 1];
-      if (!next || isOption(next)) return `${option.required ? "missing required option" : "option"} value for ${flag}`;
+      // see scripts/lint-refusal-quality.test.ts "`--` is never an option value": the terminator
+      // is never consumed as a value, so the option is left without one.
+      if (!next || next === "--" || isOption(next)) return `${option.required ? "missing required option" : "option"} value for ${flag}`;
       if (equalsIndex < 0) index += 1;
     }
   }

@@ -38,6 +38,16 @@ describe("recovery executability", () => {
     expect(recoveryFailure("Run mstar session run --workflow wf --role coordinator -- --bogus", surface)).toBeUndefined();
   });
 
+  test("`--` is never an option value: the option is left without one", () => {
+    const surface = extractCliGrammar();
+    // see scripts/lint-refusal-quality.ts (commandFailure): a terminator directly after a
+    // value-taking option still terminates the argv, so the option is missing its value rather
+    // than swallowing `--`.
+    expect(recoveryFailure("Run mstar plan bind --workflow --", grammar)).toMatch(/option value for --workflow/);
+    expect(argvFailure(["mstar", "plan", "bind", "--workflow", "--"], grammar)).toMatch(/option value for --workflow/);
+    expect(recoveryFailure("Run mstar session run --role coordinator --workflow --", surface)).toMatch(/option value for --workflow/);
+  });
+
   test("reports a missing required positional argument", () => {
     expect(recoveryFailure("Run mstar status findings-cleanup", grammar)).toMatch(/missing a required positional argument/);
   });
