@@ -629,6 +629,7 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
     case "skill":
       // why: under `generic` only the frontmatter PRESENCE rule holds; the name
       // and description contracts are this harness's skill-authoring rules.
+      // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
       violations.push(...lintFrontmatter(text).violations.filter((violation) => profile === "mstar" || violation.code === "lint.frontmatter.missing"));
       break;
     case "strategy": violations.push(...lintStrategySections(text).violations); break;

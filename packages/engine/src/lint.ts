@@ -2252,7 +2252,8 @@ function adrHeaderLines(text: string): string[] {
 }
 
 /** The one `fence-unclosed` row: an unterminated fence runs to the document
- * end, so every later heading would vanish from any heading check. */
+ * end, so every later heading would vanish from any heading check.
+ * see skills/mstar-doc-corpus/references/adr.md § Directory shape */
 function unclosedFenceFailure(relPath: string, toggles: readonly number[]): AdrLintFailure {
   return {
     file: relPath,
