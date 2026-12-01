@@ -1,4 +1,4 @@
-import { applyAllowlist, countViolations, exitCodeFor, extractCliGrammar, formatStaleAllowlist, normalizeSnippet, parseAllowlist, recoveryFailure, scanSource, signatureFor, validateAllowlistEntries, type CliGrammar } from "./lint-refusal-quality";
+import { applyAllowlist, argvFailure, countViolations, exitCodeFor, extractCliGrammar, formatStaleAllowlist, normalizeSnippet, parseAllowlist, recoveryFailure, scanSource, signatureFor, validateAllowlistEntries, type CliGrammar } from "./lint-refusal-quality";
 
 describe("recovery executability", () => {
   const grammar: CliGrammar = {
@@ -26,6 +26,16 @@ describe("recovery executability", () => {
     const surface = extractCliGrammar();
     expect(recoveryFailure("Run mstar session run --workflow wf --role coordinator", surface)).toMatch(/missing a required positional argument/);
     expect(recoveryFailure("Run mstar session run --workflow wf --role coordinator -- <argv>", surface)).toBeUndefined();
+  });
+
+  test("`--` terminates the argv: it is not an operand and its tokens are never parent options", () => {
+    const surface = extractCliGrammar();
+    // see scripts/lint-refusal-quality.ts (commandFailure): the terminator satisfies nothing, so the required variadic positional stays missing.
+    expect(recoveryFailure("Run mstar session run --workflow wf --role coordinator --", surface)).toMatch(/missing a required positional argument/);
+    expect(argvFailure(["mstar", "session", "run", "--workflow", "wf", "--role", "coordinator", "--"], surface)).toMatch(/missing a required positional argument/);
+    // see scripts/lint-refusal-quality.ts (commandFailure): after the terminator an option-looking token is an operand value.
+    expect(argvFailure(["mstar", "session", "run", "--workflow", "wf", "--role", "coordinator", "--", "--bogus"], surface)).toBeUndefined();
+    expect(recoveryFailure("Run mstar session run --workflow wf --role coordinator -- --bogus", surface)).toBeUndefined();
   });
 
   test("reports a missing required positional argument", () => {

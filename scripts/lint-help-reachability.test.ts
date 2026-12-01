@@ -137,6 +137,16 @@ describe("help reachability lint", () => {
     expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
   });
 
+  test("treats `--` in a next argv entry as the terminator, not an option or operand", () => {
+    const surface = extractCliGrammar();
+    const source = (next: string) => `refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar status validate", next: [${next}] });`;
+    // see scripts/lint-refusal-quality.ts (commandFailure): a terminator alone does not satisfy `session run`'s required variadic positional.
+    const bare = scanRecoveryText(source('["mstar", "session", "run", "--workflow", "wf", "--role", "coordinator", "--"]'), "packages/commands/src/fixture.ts", surface);
+    expect(bare.map(({ reason }) => reason)).toEqual([expect.stringMatching(/missing a required positional argument/)]);
+    // see scripts/lint-refusal-quality.ts (commandFailure): after the terminator an option-looking token is an operand value.
+    expect(scanRecoveryText(source('["mstar", "session", "run", "--workflow", "wf", "--role", "coordinator", "--", "--bogus"]'), "packages/commands/src/fixture.ts", surface)).toEqual([]);
+  });
+
   test("the repository gate rejects an invalid next argv entry", () => {
     const root = mkdtempSync(join(tmpdir(), "help-reachability-next-"));
     mkdirSync(join(root, "src"));

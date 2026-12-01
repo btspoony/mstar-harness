@@ -254,7 +254,9 @@ function commandFailure(tokens: readonly string[], literal: boolean, grammar: Cl
   const normalize = (token: string): string => literal ? token : token.replace(/[,.)]+$/, "");
   const pathTokens: string[] = [];
   for (const token of tokens) {
-    if (isOption(token) || isBoundary(token)) break;
+    // see scripts/lint-refusal-quality.test.ts ("`--` terminates the argv"): a terminator before
+    // the command path leaves the root command, so the remaining tokens are operands.
+    if (token === "--" || isOption(token) || isBoundary(token)) break;
     pathTokens.push(normalize(token));
   }
   let verb: string | undefined;
@@ -276,8 +278,20 @@ function commandFailure(tokens: readonly string[], literal: boolean, grammar: Cl
   const flags = grammar.flagsByVerb.get(verb) ?? new Set<string>();
   const supplied = new Set<string>();
   const args: string[] = [];
+  // see scripts/lint-refusal-quality.test.ts "`--` terminates the argv": a lone `--` is the
+  // argv terminator, not an operand, and every token after it is an operand value, so it can
+  // neither satisfy a positional nor be read as a parent-command option.
+  let terminated = false;
   for (let index = verbLength; index < tokens.length; index += 1) {
     const token = tokens[index]!;
+    if (terminated) {
+      args.push(normalize(token));
+      continue;
+    }
+    if (token === "--") {
+      terminated = true;
+      continue;
+    }
     if (isBoundary(token)) {
       if (/^(?:and|or|then)$/i.test(token)) continue;
       break;
