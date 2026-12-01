@@ -44,4 +44,4 @@ Extra sections are allowed; an ADR-shaped section (`## Problem`, `## Decision`, 
 
 ## What the validator checks, and what it cannot
 
-`mstar lint <dir> --type specs` (optional) walks the tree and reports: a spec outside a `<class>/` subdirectory or inside a history directory, a missing skeleton section, an ADR-only section, a version suffix or date prefix, an unbalanced code fence, a local harness path or a concrete `plan_id` / `iteration_id`, a `README.md` index that is missing or links a dead target. Factual accuracy — whether the described state still matches the code — is not checkable; it stays a same-change review duty.
+`mstar lint <dir> --type specs --profile mstar` (optional) walks the tree and reports: a spec outside a `<class>/` subdirectory or inside a history directory, a missing skeleton section, an ADR-only section, a version suffix or date prefix, an unbalanced code fence, a local harness path or a concrete `plan_id` / `iteration_id`, a `README.md` index that is missing or links a dead target. Factual accuracy — whether the described state still matches the code — is not checkable; it stays a same-change review duty.

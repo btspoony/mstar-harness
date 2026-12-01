@@ -135,7 +135,7 @@ plan_path: .mstar/plans/20260808-example.md
     },
     {
       name: "lint <relative STRATEGY.md>",
-      args: ["lint", "strategy/STRATEGY.md"],
+      args: ["lint", "strategy/STRATEGY.md", "--profile", "mstar"],
       setup: (dir) => {
         mkdirSync(join(dir, "strategy"), { recursive: true });
         writeFileSync(

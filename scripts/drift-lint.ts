@@ -166,8 +166,6 @@ import { join, relative } from "node:path";
 import { getCommandDefinitions } from "../packages/commands/src/definitions.ts";
 import { checkAdrTree, summarizeAdrCheck, type AdrCheckResult } from "./adr-check.ts";
 import { commentMask } from "./ascii-literal-utils.ts";
-import { checkMarkdownLinks } from "./markdown-links.ts";
-import { checkParagraphAnchoring, type ParagraphAnchoringResult } from "./markdown-wrap.ts";
 import {
   RULE_DUPLICATION_ALLOWLIST,
   checkRuleDuplication,
@@ -192,7 +190,24 @@ import {
   mergeLegacyArchiveReferences,
   stripFrontmatter,
   validateRoleMapping,
+  checkMarkdownLinks,
+  checkParagraphAnchoring,
 } from "../packages/engine/src/index.ts";
+import type { ParagraphAnchoringResult } from "../packages/engine/src/index.ts";
+
+/** see packages/engine/src/markdown-links.ts `checkMarkdownLinks` — this
+ * repository's own generated mirrors and assembled changelogs are not
+ * canonical Markdown, so Guard 8 skips them; the engine excludes nothing. */
+const EXCLUDED_PREFIXES = [
+  "packages/omp/skills/", "packages/omp/commands/", "packages/omp/agents/", "packages/omp/assets/",
+  "packages/omp/harness-skills/", "packages/omp/harness-commands/", "packages/omp/harness-agents/",
+  "packages/dsh/harness-skills/", "packages/dsh/harness-commands/", "packages/dsh/harness-agents/",
+  "packages/opencode/harness-skills/", "packages/opencode/harness-commands/", "packages/opencode/harness-agents/",
+];
+function excludedMarkdown(path: string): boolean {
+  return EXCLUDED_PREFIXES.some((prefix) => path.startsWith(prefix)) ||
+    path === "CHANGELOG.md" || path === "CHANGELOG_CN.md" || /^packages\/[^/]+\/CHANGELOG\.md$/i.test(path);
+}
 export const AUDIT_CATEGORY_DOC = "skills/mstar-use-cli/references/checks-and-lints.md";
 export const USE_CLI_SKILL_DIR = "skills/mstar-use-cli";
 /* The callout marker and the contract pointer live in
@@ -2613,7 +2628,7 @@ if (import.meta.main) {
 
   const markdownLinks =
     tracked.failures.length === 0
-      ? checkMarkdownLinks(root, tracked.tracked)
+      ? checkMarkdownLinks(root, tracked.tracked, { exclude: excludedMarkdown })
       : { filesScanned: 0, linksChecked: 0, anchorsChecked: 0, skipped: {}, diagnostics: [] };
   for (const diagnostic of markdownLinks.diagnostics) {
     fail(

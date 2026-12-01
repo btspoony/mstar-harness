@@ -48,6 +48,7 @@ import {
   resolveSddDir,
   resolveScaffoldDirs,
   resolveSpecsDir,
+  trackedDirCandidates,
   resolveWorkflowDir,
   reviewRunDirName,
   scaffoldHarness,
@@ -1127,6 +1128,47 @@ describe("resolvers — `repoRoot` anchors the `.agents/` default to a checkout"
       // default there; the anchor must make the checkout's own rung win.
       expect(resolveSpecsDir(harness, { create: false, repoRoot: checkout })).toBe(join(checkout, "docs", "specs"));
       expect(existsSync(join(root, "state", ".agents"))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("`repoRoot` anchors the reported chain, so a harness-parent candidate never wins", () => {
+    // see packages/engine/src/path.ts trackedDirCandidates — the anchored fact is
+    // what both the resolvers and a refusal read; a chain computed from
+    // `dirname(harnessDir)` would pick the harness parent here.
+    const root = tmpRoot("path-repo-root-candidates-");
+    try {
+      const checkout = join(root, "checkout");
+      const harness = join(root, "state", "harness");
+      for (const dir of [join(root, "state", "docs", "specs"), join(checkout, "docs", "specs")]) {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "spec.md"), "# spec\n");
+      }
+      const anchored = trackedDirCandidates(harness, "specsDir", checkout);
+      expect(anchored.declared).toBeNull();
+      expect(anchored.candidates).toEqual([join(checkout, ".agents", "specs"), join(checkout, "docs", "specs"), join(checkout, "specs")]);
+      expect(resolveSpecsDir(harness, { create: false, repoRoot: checkout })).toBe(join(checkout, "docs", "specs"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a default-location candidate that exists as a FILE is still reported and skipped", () => {
+    // see packages/engine/src/path.ts trackedDirCandidates — the list is what was
+    // tried even when a rung exists as a non-directory: the resolver skips it and
+    // the caller reports every path.
+    const root = tmpRoot("path-repo-root-file-candidate-");
+    try {
+      const harness = join(root, ".mstar");
+      mkdirSync(join(root, ".agents"), { recursive: true });
+      writeFileSync(join(root, ".agents", "specs"), "a file, not a corpus\n");
+      const fact = trackedDirCandidates(harness, "specsDir");
+      expect(fact.declared).toBeNull();
+      expect(fact.candidates).toEqual([join(root, ".agents", "specs"), join(root, "docs", "specs"), join(root, "specs")]);
+      // see packages/engine/src/path.ts trackedDirCandidates — a file is never a
+      // corpus rung, so resolution falls through to the default.
+      expect(resolveSpecsDir(harness, { create: false })).toBe(join(root, ".agents", "specs"));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

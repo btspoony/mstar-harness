@@ -133,7 +133,7 @@ describe("mstar lint --type finding", () => {
     withTempDir((dir) => {
       const file = join(dir, "findings.md");
       writeFileSync(file, findingDoc());
-      const result = runCli(["lint", "--type", "finding", "--pr-variant", file]);
+      const result = runCli(["lint", "--type", "finding", "--pr-variant", file, "--profile", "mstar"]);
       expect(result.exitCode).toBe(0);
       expect(envelope(result)).toMatchObject({ command: "lint", status: "ok", code: "lint.ok" });
       expect((data(result).results as { violations: unknown[] }[])[0]!.violations).toEqual([]);
@@ -156,7 +156,7 @@ describe("mstar lint --type finding", () => {
           "",
         ].join("\n"),
       );
-      const result = runCli(["lint", "--type", "finding", "--pr-variant", file]);
+      const result = runCli(["lint", "--type", "finding", "--pr-variant", file, "--profile", "mstar"]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toEqual(expect.arrayContaining(["prreview.finding.invalid-category", "prreview.finding.missing-merge-class"]));
     });
@@ -179,16 +179,19 @@ describe("mstar lint --type finding", () => {
           "",
         ].join("\n"),
       );
-      const result = runCli(["lint", "--type", "finding", "--pr-variant", file]);
+      const result = runCli(["lint", "--type", "finding", "--pr-variant", file, "--profile", "mstar"]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("prreview.finding.merge-class-placement");
     });
   });
 
   test("--type without a target → usage, exit 2", () => {
-    const result = runCli(["lint", "--type", "finding"]);
+    // why: `target` is optional on this branch (a corpus type resolves its own
+    // directory), so the missing-target refusal is the command's own usage.
+    // see packages/commands/src/families/validation.ts `lint` case
+    const result = runCli(["lint", "--type", "finding", "--profile", "mstar"]);
     expect(result.exitCode).toBe(2);
-    expect(envelope(result)).toMatchObject({ command: "lint", status: "usage", code: "command.invalid-input" });
+    expect(envelope(result)).toMatchObject({ command: "lint", status: "usage", code: "usage" });
   });
 
   test("unknown --type value → usage, exit 2", () => {

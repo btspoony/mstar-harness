@@ -156,6 +156,45 @@ mstar-harness dashboard
 
 命令细节见 [`docs/runtime-reference.md`](docs/runtime-reference.md#mcp)。
 
+## CI lint 工作流
+
+消费方仓库用一个 job 即可在自己的 CI 中运行这些 lint 检查，每个违规都会产生一条 GitHub annotation：
+
+```yaml
+jobs:
+  lint:
+    uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
+    with:
+      checks: code      # 逗号分隔的下表子集
+      version: 5.0.2    # 已发布的 @mstar-harness/cli 确切版本
+```
+
+`uses:` 写在 job 上而不是 step 上 —— 可复用 workflow 只能在 job 级引用。
+
+`--annotations` 在 CLI 中默认关闭：普通的 `mstar lint` 不输出任何 `::error` 行，envelope、退出码与 stderr 计数行都保持不变。本 workflow 会打开它，因为输入项 `annotations` 的默认值是 `true`；传 `annotations: false` 即恢复普通运行。该开关只是在 stderr 上为每个违规追加一条 `::error file=<path>,line=<n>` workflow 命令，且绝不会为没有行号的违规编造 `line`。`--profile` / `--annotations` 是 `mstar lint` 的公开选项，workflow 只在所钉住的 CLI 列出它们时才传递（对较旧 CLI 会输出一条 notice 记录降级）。
+
+| 输入 | 默认 | 含义 |
+|------|------|------|
+| `checks` | 必填 | `code`、`adr`、`specs`、`knowledge`、`skill`、`markdown` 的逗号分隔子集 |
+| `version` | 必填 | 必须是所引用 tag 解析到的、已发布的 CLI 确切版本（`X.Y.Z` 或预发布 `X.Y.Z-<ident>`）：调用会拉取 `v<version>`，其提交不是 workflow 提交即失败，因此 `@v5` 调用必须写 `v5` 当前指向的那个 release —— 写更旧的 `version` 会按设计直接失败 |
+| `profile` | `generic` | `generic` 或 `mstar` |
+| `target` | `.` | 仅 `code`、`skill` 与 `markdown` 的目标；`adr`、`specs` 与 `knowledge` 通过 CLI 解析自己的语料目录 |
+| `strict` | `false` | `false` 对照 merge base 判定本次变更（checkout `fetch-depth: 0`）；`true` 判定整个语料 |
+| `annotations` | `true` | 每个违规输出一条 `::error` annotation |
+
+每个选中的检查按此顺序运行一条 `mstar-harness lint` 命令，第一个失败即让 job 失败（仅当 `strict` 为 `false` 时带 `[--diff-base <base>]`）：
+
+| 检查 | 命令 |
+|------|------|
+| `code` | `mstar-harness lint <target> --type code [--diff-base <base>]` |
+| `adr` | `mstar-harness lint --type adr [--diff-base <base>]` |
+| `specs` | `mstar-harness lint --type specs [--diff-base <base>]` |
+| `knowledge` | `mstar-harness lint --type knowledge [--diff-base <base>]` |
+| `skill` | `mstar-harness lint <target>/SKILL.md --type skill [--diff-base <base>]` —— `target` 必须指向一个 skill 目录；该检查只检查该目录下的 `SKILL.md` |
+| `markdown` | `mstar-harness lint <target> --type markdown [--diff-base <base>]` |
+
+消费方没有的语料就是一次普通失败，因此只选择自己拥有语料的检查。
+
 ## 角色与技能
 
 | Agent ID | 职责 |

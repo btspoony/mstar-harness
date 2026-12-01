@@ -2163,6 +2163,58 @@ describe("lintAdrTree", () => {
     const result = withTree({}, (dir) => lintAdrTree(join(dir, "absent")));
     expect(result).toEqual({ records: 0, failures: [] });
   });
+
+  test("generic ignores the sanctioned non-record files instead of fence-checking them", () => {
+    // see packages/engine/src/lint.ts `lintAdrTree` (generic branch) - the tree
+    // index, any README.md and the bucket-root template are sanctioned and carry
+    // no fence obligation, so an unclosed fence in one of them reports nothing.
+    const sanctioned = withTree(
+      {
+        "README.md": "# ADR\n\n```\nunclosed\n",
+        "implemented/TEMPLATE.md": "# Template\n\n```\nunclosed\n",
+        "implemented/architecture/README.md": "# Class readme\n\n```\nunclosed\n",
+        "implemented/architecture/2026-01-01-kept.md": adrRecord("implemented", ADR_IMPLEMENTED),
+      },
+      (dir) => lintAdrTree(dir, { profile: "generic" }),
+    );
+    expect(sanctioned.failures).toEqual([]);
+    expect(sanctioned.records).toBe(1);
+    // see packages/engine/src/lint.ts `isAdrRecordPath` — a deep template IS a
+    // record (the mstar walk has always judged it with the record contract), so
+    // it counts and keeps its fence check.
+    const deepTemplate = withTree(
+      { "implemented/architecture/TEMPLATE.md": "# Template\n\n```\nunclosed\n" },
+      (dir) => lintAdrTree(dir, { profile: "generic" }),
+    );
+    expect(deepTemplate.records).toBe(1);
+    expect(deepTemplate.failures.map((failure) => failure.code)).toEqual(["lint.adr.fence-unclosed"]);
+  });
+
+  test("both profiles count the same records across index, deep template and strays", () => {
+    // see packages/engine/src/lint.ts `isAdrRecordPath` — ONE predicate answers
+    // the count for both branches, so records, a deep TEMPLATE.md, an INDEX.md,
+    // a bucket-root TEMPLATE.md and a file under a non-class directory all land
+    // on the same number under `generic` and `mstar`.
+    const tree = {
+      "README.md": "# ADR\n",
+      "implemented/architecture/2026-01-01-kept.md": adrRecord("implemented", ADR_IMPLEMENTED),
+      "implemented/architecture/2026-01-02-second.md": adrRecord("implemented", ADR_IMPLEMENTED),
+      "implemented/architecture/INDEX.md": "# Index\n",
+      "implemented/architecture/TEMPLATE.md": "# Template\n",
+      "implemented/TEMPLATE.md": "# Bucket template\n",
+      "implemented/history/2026-01-03-deep.md": adrRecord("implemented", ADR_IMPLEMENTED),
+      "implemented/architecture/2026-01-04-broken.md": `${adrRecord("implemented", ADR_IMPLEMENTED)}\n\`\`\`\nunclosed\n`,
+    };
+    const generic = withTree(tree, (dir) => lintAdrTree(dir, { profile: "generic" }));
+    const mstar = withTree(tree, (dir) => lintAdrTree(dir));
+    // see packages/engine/src/lint.ts `isAdrRecordPath` - two records, INDEX.md,
+    // the deep TEMPLATE.md and the broken record all count.
+    expect(generic.records).toBe(5);
+    expect(mstar.records).toBe(generic.records);
+    // see packages/engine/src/lint.ts `lintAdrTree` (generic branch) - the fence
+    // check runs over every file the walk sees, sanctioned ones aside.
+    expect(generic.failures.map((failure) => failure.code)).toEqual(["lint.adr.fence-unclosed"]);
+  });
 });
 
 /**

@@ -61,8 +61,8 @@ Specs say what is now, knowledge says how to work and what was learned, ADRs say
 
 Three checks exist; each is optional, works with no store, and skipping all three owes nothing.
 
-- `mstar lint <dir> --type adr` — an ADR tree: bucket and class membership, `Status` agreeing with the directory, the `Archived:` line, required and banned sections per bucket, filename shape, fence closure, no `INDEX.md`.
-- `mstar lint <dir> --type specs` — a specs tree: each spec in a `<class>/` directory, no history directory, the five-section skeleton, no ADR-only section, no version suffix or date prefix, balanced fences, no local harness path. It also expects a `README.md` index linking every spec — that is what the validator looks for, not a writing obligation this contract imposes; a corpus without the index is complete, it simply fails that check.
+- `mstar lint <dir> --type adr --profile mstar` — an ADR tree: bucket and class membership, `Status` agreeing with the directory, the `Archived:` line, required and banned sections per bucket, filename shape, fence closure, no `INDEX.md`.
+- `mstar lint <dir> --type specs --profile mstar` — a specs tree: each spec in a `<class>/` directory, no history directory, the five-section skeleton, no ADR-only section, no version suffix or date prefix, balanced fences, no local harness path. It also expects a `README.md` index linking every spec — that is what the validator looks for, not a writing obligation this contract imposes; a corpus without the index is complete, it simply fails that check.
 - `mstar compound validate <doc>` — one knowledge document's frontmatter against `references/schema.yaml`. The `--knowledge-dir` variant adds the catalog-completeness query, which needs an active store and is therefore harness-only.
 
 ## Process artifacts are not corpus

@@ -1055,7 +1055,7 @@ jobs:
         run: bun run cli:build
 
       - name: Test scripts
-        run: bun test scripts/adr-check.test.ts scripts/agent-shell-permission.test.ts scripts/ascii-literal-utils.test.ts scripts/build-zcode-hooks.test.ts scripts/ci-dep-guard.test.ts scripts/ci-packed-manifest-guard.test.ts scripts/drift-lint.test.ts scripts/dsh-contract-lint.test.ts scripts/dsh-workflow-files-contract.test.ts scripts/dsh-workflow-script-bounds.test.ts scripts/escape-dist-literals.test.ts scripts/extract-changelog-section.test.ts scripts/lint-ascii-literals.test.ts scripts/lint-hash-gates.test.ts scripts/lint-refusal-quality.test.ts scripts/lint-help-reachability.test.ts scripts/lint-overdesign-backtest.test.ts scripts/markdown-links.test.ts scripts/markdown-wrap.test.ts scripts/opencode-v2-smoke.test.ts scripts/prepare-release.test.ts scripts/release-preflight.test.ts scripts/rule-duplication.test.ts scripts/skill-budgets.test.ts scripts/skill-callout-contract.test.ts scripts/skill-eval/closure.test.ts scripts/skill-eval/runner.test.ts
+        run: bun test scripts/adr-check.test.ts scripts/agent-shell-permission.test.ts scripts/ascii-literal-utils.test.ts scripts/build-zcode-hooks.test.ts scripts/ci-dep-guard.test.ts scripts/ci-packed-manifest-guard.test.ts scripts/drift-lint.test.ts scripts/dsh-contract-lint.test.ts scripts/dsh-workflow-files-contract.test.ts scripts/dsh-workflow-script-bounds.test.ts scripts/escape-dist-literals.test.ts scripts/extract-changelog-section.test.ts scripts/lint-ascii-literals.test.ts scripts/lint-hash-gates.test.ts scripts/lint-refusal-quality.test.ts scripts/lint-help-reachability.test.ts scripts/lint-overdesign-backtest.test.ts scripts/opencode-v2-smoke.test.ts scripts/prepare-release.test.ts scripts/release-major-tag.test.ts scripts/release-preflight.test.ts scripts/rule-duplication.test.ts scripts/skill-budgets.test.ts scripts/skill-callout-contract.test.ts scripts/skill-eval/closure.test.ts scripts/skill-eval/runner.test.ts
 
       # Bundled artifacts and hand-written ZCode hook behavior/parse checks.
       - name: Test hooks
@@ -1234,3 +1234,29 @@ jobs:
       # renamed role/label/carrier reddens this job instead of drifting.
       - name: DSH contract validation
         run: bun run lint:dsh-contract
+
+  # End-to-end proof that the reusable lint workflow loads and its selected
+  # check runs. The CLI version comes from npm's `latest` dist-tag, so the
+  # self-test stays green on a release PR whose own version is not on npm
+  # yet; the same-repository call skips lint.yml's version/ref check by
+  # design, and lint.yml probes the pinned CLI for --profile/--annotations,
+  # so the pre-release CLI (which lacks them) still passes.
+  #
+  # `uses:` is a JOB-level key on reusable workflows, never a step key: one
+  # job resolves the version, and the caller job below is the reusable call.
+  lint-workflow-selftest-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.cli.outputs.version }}
+    steps:
+      - name: Resolve the latest published CLI version
+        id: cli
+        run: echo "version=$(npm view @mstar-harness/cli version)" >> "$GITHUB_OUTPUT"
+
+  lint-workflow-selftest:
+    needs: lint-workflow-selftest-version
+    uses: ./.github/workflows/lint.yml
+    with:
+      checks: code
+      target: scripts
+      version: ${{ needs.lint-workflow-selftest-version.outputs.version }}
