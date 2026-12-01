@@ -709,8 +709,8 @@ function assertNoOtherPreparedRegistration(
         `--operation <uuid>\`. An enqueued or unconfirmed sibling must be dispatched with ` +
         `\`mstar store collaboration remote outbox-dispatch --harness <abs> --operation <uuid>\` and receipted with ` +
         `\`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\` until confirmed; a ` +
-        `conflicted sibling must be resolved. Only absent or confirmed siblings can be settled by the canonical ` +
-        `registration. Then reissue this canonical operation id.`,
+        `conflicted sibling must be resolved. Only absent, confirmed or abandoned siblings can be settled by the ` +
+        `canonical registration. Then reissue this canonical operation id.`,
     },
   );
 }
@@ -925,7 +925,7 @@ async function prepareRemoteRegistration(
   for (const sibling of states.slice(1)) {
     if (sibling.state === "absent") {
       settlements.push({ reservation: sibling.reservation, cause: unfrozenRegistrationCause(sibling.reservation.operationId) });
-    } else if (sibling.state.state === "confirmed") {
+    } else if (sibling.state.state === "confirmed" || sibling.state.state === "abandoned") {
       settlements.push({
         reservation: sibling.reservation,
         cause: supersededRegistrationCause(sibling.reservation.operationId, canonical.operationId),
