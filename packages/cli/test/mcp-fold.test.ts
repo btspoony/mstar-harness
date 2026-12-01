@@ -472,7 +472,7 @@ describe("folded MCP command families", () => {
    */
   test("a session selector the selected action does not read refuses before admission", async () => {
     const cases = [
-      { tool: "mstar_status", id: "status.tech-debt", action: "tech-debt", accepting: ["workflow-close"] },
+      { tool: "mstar_status", id: "status.tech-debt", action: "tech-debt", accepting: ["validate", "workflow-close"] },
       { tool: "mstar_iteration", id: "iteration.gate", action: "gate", accepting: ["register"] },
       { tool: "mstar_workflow_note", id: "workflow-note.coverage", action: "coverage", accepting: ["append"] },
     ] as const;
