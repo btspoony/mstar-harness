@@ -7522,8 +7522,8 @@ describe("remote composite flows", () => {
     expect(await intentPhases(cache.context, "residual-frozen-perm")).toEqual(["confirmed"]);
   }, 30_000);
 
-  test("a remote registration publishes its catalog delta into the project journal", async () => {
-    const cache = await outboxCache("composite-registration");
+  test("remote registration stays local", async () => {
+    const cache = await outboxCache("composite-registration-local");
     (await initializeStore(cache.context)).close();
     const state = await readExecutionState(cache.context);
     const caller: ExecutionCaller = { sessionId: "host-remote-registration", role: "coordinator", workflowId: "wf-reg" };
@@ -7532,7 +7532,7 @@ describe("remote composite flows", () => {
     mkdirSync(dirname(planFile), { recursive: true });
     writeFileSync(planFile, planFrontMatter(planId, "# Registered plan\n"));
     const request = {
-      operationId: "registration-remote-1",
+      operationId: "registration-local-1",
       actor: "project-manager",
       expectedCatalogRevision: 0,
       workflow: {
@@ -7556,22 +7556,33 @@ describe("remote composite flows", () => {
     };
     const execution = { harnessDir: cache.context.harnessDir, caller };
 
-    const queued = await refusalOf(() => commitExecutionRegistration(execution, request));
-    expect(queued.code).toBe("collaboration.operation-partial");
-    expect(detailsOf(queued)).toMatchObject({ phase: "prepared", operation_id: "registration-remote-1" });
-    const outboxId = remoteCompositeOperationId(compositeKeyOf(cache.context, "registration-remote-1"));
-    expect(frozenOperation(cache.dbPath, outboxId).target).toBe(JOURNAL_ANCHOR);
-    expect(recordedProject(cache.dbPath, outboxId).catalogEntities).toContainEqual(
-      expect.objectContaining({ kind: "plan", id: planId, lifecycle: "active", revision: 1 }),
-    );
-    await expect(commitExecutionRegistration(execution, { ...request, operationId: "registration-remote-2", expected: (await readExecutionState(cache.context)).token })).rejects.toMatchObject({
-      code: "collaboration.operation-partial",
-    });
-
-    await confirmIntent(cache, outboxId, JOURNAL_ANCHOR);
     const receipt = await commitExecutionRegistration(execution, request);
-    expect(receipt).toMatchObject({ operationId: "registration-remote-1", workflowId: "wf-reg", recovered: false });
-    expect(await intentPhases(cache.context, "registration-remote-1")).toEqual(["confirmed"]);
+    expect(receipt).toMatchObject({
+      operationId: "registration-local-1",
+      workflowId: "wf-reg",
+      catalogRevision: 0,
+      recovered: false,
+    });
+    expect(outboxRows(cache.dbPath)).toEqual([]);
+    expect(await intentPhases(cache.context, "registration-local-1")).toEqual([]);
+    const localCounts = async () => {
+      const handle = await openStore(cache.context, "read");
+      try {
+        return {
+          workflows: handle.db.prepare("select count(*) as n from execution_workflows").get(),
+          operations: handle.db.prepare("select count(*) as n from execution_operations").get(),
+          bindings: handle.db.prepare("select count(*) as n from catalog_execution_bindings").get(),
+        };
+      } finally {
+        handle.close();
+      }
+    };
+    expect(await localCounts()).toEqual({ workflows: { n: 1 }, operations: { n: 1 }, bindings: { n: 0 } });
+    expect(await commitExecutionRegistration(execution, request)).toEqual(receipt);
+    expect(await localCounts()).toEqual({ workflows: { n: 1 }, operations: { n: 1 }, bindings: { n: 0 } });
+
+    rmSync(cache.dbPath, { force: true });
+    expect(await commitExecutionRegistration(execution, request)).toEqual(receipt);
   });
 });
 
