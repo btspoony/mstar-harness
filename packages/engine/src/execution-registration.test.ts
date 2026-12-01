@@ -2726,7 +2726,7 @@ describe("remotely bound registration reservation safety", () => {
     expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
   });
 
-  test("an abandoned sibling blocks the canonical finalize", async () => {
+  test("an abandoned sibling is settled by the canonical finalize", async () => {
     const fixture = await remoteFixture("remote-abandoned-sibling");
     const first = legacyRemoteRequest(fixture, "op-sibling-a", "20260921-sibling-a", "Sibling A");
     const second = legacyRemoteRequest(fixture, "op-sibling-b", "20260921-sibling-b", "Sibling B");
@@ -2735,13 +2735,18 @@ describe("remotely bound registration reservation safety", () => {
     await confirmFrozenIntent(fixture.context, seededA.remoteOperationId);
     await abandonRemoteIntent(fixture.context, { operationId: seededB.remoteOperationId, reason: "superseded by review" });
 
-    const blocked = await refusalOf(() => commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), first));
-    expect(blocked.code).toBe("collaboration.operation-partial");
-    expect(detailsOf(blocked).pending_operations).toContain("op-sibling-b");
-    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 0 });
-    expect(await intentPhases(fixture.context, "op-sibling-a")).toEqual(["prepared"]);
-    expect(await intentPhases(fixture.context, "op-sibling-b")).toEqual(["prepared"]);
+    const receipt = await commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), first);
+    expect(receipt).toMatchObject({ operationId: "op-sibling-a", workflowId: WORKFLOW_ID, recovered: false });
+    expect(await intentPhases(fixture.context, "op-sibling-a")).toEqual(["confirmed"]);
+    expect(await intentPhases(fixture.context, "op-sibling-b")).toEqual(["declined"]);
+    const superseded = await one<{ cause_details_json: string }>(
+      fixture.context,
+      "select cause_details_json from execution_collaboration_intents where operation_id = ?",
+      "op-sibling-b",
+    );
+    expect(JSON.parse(superseded!.cause_details_json)).toMatchObject({ superseded_by: "op-sibling-a" });
     expect(outboxRows(fixture.context).map((row) => row.state).sort()).toEqual(["abandoned", "confirmed"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 1 });
   });
 
   test("a stale-token non-canonical replay is refused before the token check", async () => {
