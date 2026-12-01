@@ -175,7 +175,7 @@ jobs:
 | Input | Default | Meaning |
 |-------|---------|---------|
 | `checks` | required | Comma-separated subset of `code`, `adr`, `specs`, `knowledge`, `skill`, `markdown` |
-| `version` | required | Exact published CLI version (`X.Y.Z`); the call refuses a ref that tag does not point at |
+| `version` | required | Exact published CLI version (`X.Y.Z`) that the referenced tag resolves to: the call fetches `v<version>` and fails unless its commit IS the workflow commit, so a `@v5` call must name the release `v5` currently points at — an older `version` hard-fails by design |
 | `profile` | `generic` | `generic` or `mstar` |
 | `target` | `.` | Target of `code`, `skill` and `markdown` only; `adr`, `specs` and `knowledge` resolve their corpus through the CLI |
 | `strict` | `false` | `false` judges the change against the merge base (checkout `fetch-depth: 0`); `true` judges the whole corpus |

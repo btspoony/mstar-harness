@@ -716,7 +716,7 @@ function pointerResolves(target: string, cwd: string): boolean {
  * file, so it reports none.
  * see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles */
 type TouchedLines = readonly (readonly [number, number])[];
-function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, type?: LintType, prVariant = false, touched?: TouchedLines, profile: LintProfile = "mstar"): { violations: Violation[]; markers: string[] } {
+function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, type?: LintType, prVariant = false, touched?: TouchedLines, profile: LintProfile = "generic"): { violations: Violation[]; markers: string[] } {
   const resolved = type ?? lintType(file);
   // why: the generic profile has no rule for an mstar-only type, whether a
   // walk inferred it or the caller named one file - the row stays (an MCP
@@ -1310,9 +1310,11 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
           const fileType = forced ?? lintType(file);
           // see skills/mstar-coding-behavior/references/comments.md § Ratchet —
           // document findings carry no line, so an untouched file reports nothing.
+          // Only a WALK may omit it: a target the caller named keeps its row with
+          // no violations, so "checked and clean" never reads as "not selected".
           // A null type is NOT a document: it falls through to `lintOne`, whose
           // unsupported-type refusal a ratchet run must keep (exit 2, not `ok`).
-          if (ratchet !== undefined && fileType !== null && fileType !== "code" && !ratchet.file(file)) return undefined;
+          if (isDir && ratchet !== undefined && fileType !== null && fileType !== "code" && !ratchet.file(file)) return undefined;
           const touched = changed === undefined || ratchet === undefined
             ? undefined
             : (changed.ranges.get(ratchet.key(file)) ?? []);

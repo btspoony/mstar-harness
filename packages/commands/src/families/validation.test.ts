@@ -1207,6 +1207,18 @@ describe("lint --diff-base ratchets every type", () => {
     });
   });
 
+  test("an explicitly named untouched document keeps its row, so clean never reads as not selected", async () => {
+    // see packages/commands/src/families/validation.ts `lint` targets map - only
+    // a WALK may drop an untouched document; a target the caller named stays in
+    // `results[]` with no violations.
+    await withRepo({ [`${PLAN_DIR}/20261126-demo.md`]: ACCEPTANCE_REPORT }, async (dir) => {
+      const named = join(dir, PLAN_DIR, "20261126-demo.md");
+      const result = await runLintInRepo(dir, { target: named, type: "acceptance", diffBase: "HEAD" });
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(lintFiles(result)).toEqual([named]);
+    });
+  });
+
   test("a deletion-only code change adds no line, so the comment above stays advisory", async () => {
     await withRepo({ "scan.ts": "const a = 1;\n// unexplained\nconst b = 2;\n" }, async (dir) => {
       writeFileSync(join(dir, "scan.ts"), "const a = 1;\n// unexplained\n");

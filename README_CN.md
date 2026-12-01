@@ -176,7 +176,7 @@ jobs:
 | 输入 | 默认 | 含义 |
 |------|------|------|
 | `checks` | 必填 | `code`、`adr`、`specs`、`knowledge`、`skill`、`markdown` 的逗号分隔子集 |
-| `version` | 必填 | 已发布的 CLI 确切版本（`X.Y.Z`）；tag 未指向的 ref 会被拒绝 |
+| `version` | 必填 | 必须是所引用 tag 解析到的、已发布的 CLI 确切版本（`X.Y.Z`）：调用会拉取 `v<version>`，其提交不是 workflow 提交即失败，因此 `@v5` 调用必须写 `v5` 当前指向的那个 release —— 写更旧的 `version` 会按设计直接失败 |
 | `profile` | `generic` | `generic` 或 `mstar` |
 | `target` | `.` | 仅 `code`、`skill` 与 `markdown` 的目标；`adr`、`specs` 与 `knowledge` 通过 CLI 解析自己的语料目录 |
 | `strict` | `false` | `false` 对照 merge base 判定本次变更（checkout `fetch-depth: 0`）；`true` 判定整个语料 |
