@@ -123,6 +123,20 @@ describe("help reachability lint", () => {
     expect(scanRecoveryText(source('["mstar", "status", "validate"]'), "packages/commands/src/fixture.ts", surface)).toEqual([]);
   });
 
+  test("checks a next argv value that is a prose connector without truncating it", () => {
+    const surface = extractCliGrammar();
+    const source = (next: string) => `refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar status validate", next: [${next}] });`;
+    // see scripts/lint-help-reachability.ts (nextArgvEntries): an argv value may literally be `for`, so an
+    // array is never rejoined into prose where that value would end the scan.
+    const findings = scanRecoveryText(
+      source('["mstar", "status", "findings-cleanup", "for", "--bogus"]'),
+      "packages/commands/src/fixture.ts",
+      surface,
+    );
+    expect(findings.map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+    expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
+  });
+
   test("the repository gate rejects an invalid next argv entry", () => {
     const root = mkdtempSync(join(tmpdir(), "help-reachability-next-"));
     mkdirSync(join(root, "src"));

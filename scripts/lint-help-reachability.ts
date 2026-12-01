@@ -9,7 +9,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import ts from "typescript5";
-import { applyAllowlist, countViolations, exitCodeFor, formatStaleAllowlist, parseAllowlist, extractCliGrammar, findRefusalWrappers, objectAlternatives, recoveryFailure, type AllowlistEntry, type CliGrammar, type RefusalFinding, type RefusalWrapperDescriptor } from "./lint-refusal-quality";
+import { applyAllowlist, argvFailure, countViolations, exitCodeFor, formatStaleAllowlist, parseAllowlist, extractCliGrammar, findRefusalWrappers, objectAlternatives, recoveryFailure, type AllowlistEntry, type CliGrammar, type RefusalFinding, type RefusalWrapperDescriptor } from "./lint-refusal-quality";
 
 export type HelpReachabilityFinding = RefusalFinding;
 
@@ -250,20 +250,21 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     if (failure !== undefined) reportFailure(node, failure);
   };
   // see .mstar/plans/20261201-bind-navigation.md Task 5: each `next[]` entry is one argv
-  // array, so an entry is joined into the same command text the recovery scanner parses.
+  // array, so it is checked AS argv — never rejoined into prose, where an argument value
+  // such as `for` would end the scan and hide a later illegal flag.
   // shortcut: only a literal array-of-arrays resolves; a helper-derived entry is skipped.
   // upgrade: check a helper-derived entry once the plan derives next[] through one helper.
-  const nextCommandTexts = (node: ts.Expression, bindings: Map<string, ts.Expression>): string[] | undefined => {
+  const nextArgvEntries = (node: ts.Expression, bindings: Map<string, ts.Expression>): string[][] | undefined => {
     const bound = resolveBound(node, bindings);
     if (!ts.isArrayLiteralExpression(bound)) return undefined;
-    const commands: string[] = [];
+    const entries: string[][] = [];
     for (const element of bound.elements) {
       if (!ts.isArrayLiteralExpression(element)) return undefined;
       const parts = element.elements.map((part) => value(part, scopeByNode.get(bound), new Set(), bindings));
       if (parts.some((part) => part === undefined)) return undefined;
-      commands.push(parts.join(" "));
+      entries.push(parts as string[]);
     }
-    return commands;
+    return entries;
   };
   const inspectEnvelope = (node: ts.Node, input: ts.Expression | undefined, bindings = new Map<string, ts.Expression>()): void => {
     if (!input) return;
@@ -281,8 +282,8 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
       }
       const next = fields.get("next");
       if (next) {
-        for (const command of nextCommandTexts(next, bindings) ?? []) {
-          const failure = recoveryFailure(command, grammar);
+        for (const argv of nextArgvEntries(next, bindings) ?? []) {
+          const failure = argvFailure(argv, grammar);
           if (failure !== undefined) failures.push(`next command ${failure}`);
         }
       }

@@ -263,16 +263,16 @@ type BindingState =
 function unboundRecovery(state: BindingState, workflow: string): string {
   switch (state) {
     case "ownerless":
-      return `Bind a coordinator first: run mstar plan bind --execution --workflow ${workflow} --coordinator as the workflow's creator or through ownerless adoption, then retry mstar session run.`;
+      return `Bind a coordinator first: run mstar plan bind --execution --workflow ${workflow} --coordinator as the workflow's creator or through ownerless adoption, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
     case "stale-epoch":
       return `This workflow's coordinator row belongs to an earlier store epoch, so it no longer authorizes a launch. Under explicit operator authorization run the audited mstar session recover to rebind the coordinator at the current epoch, then launch under the recovered identity.`;
     case "foreign-holder":
       return "A foreign or still-live coordinator holds this workflow. Under explicit operator authorization run the audited mstar session recover, then launch under the recovered identity; plan bind never replaces a live holder.";
     case "paused":
-      return `Resume the lifecycle first with mstar workflow lifecycle --workflow ${workflow} --status running, then retry mstar session run.`;
+      return `Resume the lifecycle first with mstar workflow lifecycle --workflow ${workflow} --status running, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
     case "stopped":
     case "failed":
-      return `Reopen the lifecycle first with mstar workflow reopen --workflow ${workflow}, then retry mstar session run.`;
+      return `Reopen the lifecycle first with mstar workflow reopen --workflow ${workflow} --reason <text>, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
     case "completed":
       return "A completed lifecycle is never reopened or rebound; register a new lifecycle id for further work.";
     case "unregistered":

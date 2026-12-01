@@ -319,7 +319,19 @@ describe("plan command family", () => {
 
     const staleToken = await definition("plan.bind").execute({ ...bind, operation: "bind-stale" } as never, ctx);
     expect(staleToken).toMatchObject({ status: "refused", code: "execution.stale-token", exitCode: 1 });
+    // see packages/engine/src/execution-store.ts (assertExecutionToken): a stale token is repaired by re-reading.
+    expect(recoveryOf(staleToken)).toContain("mstar status validate");
+    expect(recoveryOf(staleToken)).toContain("--expect <current-token>");
     expect(recoveryOf(staleToken)).toContain("mstar plan bind --execution --coordinator --workflow <workflow-id>");
+    expect(recoveryOf(staleToken)).not.toContain("--resume-ref");
+
+    // see packages/engine/src/execution-store.ts (readCommittedOperation): a reused id with a new request conflicts.
+    const conflict = await definition("plan.bind").execute({ ...bind, expect: undefined, operation: "bind-coordinator" } as never, ctx);
+    expect(conflict).toMatchObject({ status: "refused", code: "execution.operation-conflict", exitCode: 1 });
+    expect(recoveryOf(conflict)).toContain("idempotency key");
+    expect(recoveryOf(conflict)).toContain("--operation <new-operation-id>");
+    expect(recoveryOf(conflict)).not.toContain("--resume-ref");
+    expect(recoveryOf(conflict)).not.toContain("mstar session recover");
 
     const current = await readExecutionAuthority(storeContext, { workflowId: data.workflow });
     const live = { ...bind, expect: current.token };
@@ -331,6 +343,8 @@ describe("plan command family", () => {
     expect(foreignHolder).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { holder: "coordinator-a" } });
     expect(recoveryOf(foreignHolder)).toContain("mstar session recover");
     expect(recoveryOf(foreignHolder)).toContain("--prior-session <holder-session-id>");
+    // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator): stop evidence precedes the recovery.
+    expect(recoveryOf(foreignHolder)).toContain("stop or reload");
 
     const suspended = new DatabaseSync(storeDbPath(storeContext));
     try {
@@ -343,6 +357,7 @@ describe("plan command family", () => {
     expect(recoveryOf(staleRow)).toContain("mstar session recover");
     expect(recoveryOf(staleRow)).toContain("--session-id <new-session-id>");
     expect(recoveryOf(staleRow)).toContain("mstar plan show --workflow <workflow-id> --plan <plan-id>");
+    expect(recoveryOf(staleRow)).toContain("stop or reload this session");
     expect(recoveryOf(staleRow)).not.toContain("then bind");
 
     const foreignCreator = await definition("plan.bind").execute(
