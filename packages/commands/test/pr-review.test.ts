@@ -477,6 +477,7 @@ describe("pr-review command family", () => {
     writeFileSync(findings, JSON.stringify([{ path: "src/c.ts", line: 32, start_line: 31, start_side: "RIGHT", body: "Content hijack" }]));
     const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(okResult.status).toBe("ok");
+    expect(lastPost(calls).comments).toEqual([{ path: "src/c.ts", line: 32, side: "RIGHT", start_line: 31, start_side: "RIGHT", body: "Content hijack" }]);
     // why: the same span on src/a.ts is not in that file's 1-2 hunk, so it
     // folds into the summary instead of suppressing the whole review.
     writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 32, start_line: 31, start_side: "RIGHT", body: "Wrong file" }]));
@@ -506,6 +507,7 @@ describe("pr-review command family", () => {
       writeFileSync(findings, JSON.stringify([{ path: file, line, start_line: start, start_side: "RIGHT", body: "Quoted path" }]));
       const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
       expect(okResult.status, file).toBe("ok");
+      expect(lastPost(calls).comments, file).toEqual([{ path: file, line, side: "RIGHT", start_line: start, start_side: "RIGHT", body: "Quoted path" }]);
     }
     // why: the wrong file owns no hunk for that span, so it folds rather than
     // blocking the summary and the verified comments above.
@@ -533,7 +535,7 @@ describe("pr-review command family", () => {
     writeFileSync(findings, JSON.stringify([{ path: "src/file name.ts", line: 32, start_line: 31, start_side: "RIGHT", body: "Spaced path" }]));
     const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(okResult.status).toBe("ok");
-    // why: the spaced path's file is not this one, so the range folds.
+    expect(lastPost(calls).comments).toEqual([{ path: "src/file name.ts", line: 32, side: "RIGHT", start_line: 31, start_side: "RIGHT", body: "Spaced path" }]);
     writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 32, start_line: 31, start_side: "RIGHT", body: "Wrong file" }]));
     const folded = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(folded.status).toBe("ok");
@@ -558,6 +560,7 @@ describe("pr-review command family", () => {
     writeFileSync(findings, JSON.stringify([{ path: 'src/q"uote.ts', line: 42, start_line: 41, start_side: "RIGHT", body: "Rename destination" }]));
     const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(okResult.status).toBe("ok");
+    expect(lastPost(calls).comments).toEqual([{ path: 'src/q"uote.ts', line: 42, side: "RIGHT", start_line: 41, start_side: "RIGHT", body: "Rename destination" }]);
     // why: the bare old-side name owns no right-side hunk in this diff, so its
     // range folds while the destination anchor above stayed inline.
     writeFileSync(findings, JSON.stringify([{ path: "legacy-name.ts", line: 42, start_line: 41, start_side: "RIGHT", body: "Rename source" }]));
@@ -584,7 +587,7 @@ describe("pr-review command family", () => {
     writeFileSync(findings, JSON.stringify([{ path: "src/file 日.ts", line: 62, start_line: 61, start_side: "RIGHT", body: "Spaced quoted path" }]));
     const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(okResult.status).toBe("ok");
-    // why: the wrong file's hunk span is 1-2, so this range folds.
+    expect(lastPost(calls).comments).toEqual([{ path: "src/file 日.ts", line: 62, side: "RIGHT", start_line: 61, start_side: "RIGHT", body: "Spaced quoted path" }]);
     writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 62, start_line: 61, start_side: "RIGHT", body: "Wrong file" }]));
     const folded = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(folded.status).toBe("ok");
@@ -653,11 +656,30 @@ describe("pr-review command family", () => {
       return { exitCode: 1, signal: null, stdout: "", stderr: 'HTTP 422: "line" must be part of the diff' };
     };
     const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
-    expect(result).toMatchObject({ status: "error", code: "pr-review.post.unknown-outcome" });
+    expect(result).toMatchObject({ status: "refused", code: "pr-review.post.rejected", exitCode: 1 });
+    expect(result.message).toContain("HTTP 422");
     expect(calls.filter((call) => call.argv[1] === "api" && !call.argv.includes("-H"))).toHaveLength(1);
     const payload = lastPost(calls);
     expect(payload.comments).toBeUndefined();
     expect(payload.body).toContain("`src/a.ts:2-4` — Range finding");
+  });
+
+  test("an unknown-outcome POST that mentions HTTP 422 is never retried", async () => {
+    const { cwd, context, calls } = fixture();
+    const bodyFile = path.join(cwd, "body.md");
+    writeFileSync(bodyFile, "Review summary");
+    const findings = path.join(cwd, "findings.json");
+    // why: an inline comment is present, so the only thing stopping a retry is
+    // the publisher's classification — an interrupted request is not a rejection.
+    writeFileSync(findings, JSON.stringify([{ path: "src/x.ts", line: 3, body: "Off-by-one" }]));
+    context.effects.spawn = async (request) => {
+      calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
+      if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
+      return { exitCode: 1, signal: null, stdout: "", stderr: "gh: request interrupted; HTTP 422 appears in a stale proxy log" };
+    };
+    const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    expect(result).toMatchObject({ status: "error", code: "pr-review.post.unknown-outcome" });
+    expect(calls.filter((call) => call.argv[1] === "api" && !call.argv.includes("-H"))).toHaveLength(1);
   });
 
   test("a 422 retry after a pre-folded range folds the rest exactly once, in one section", async () => {
