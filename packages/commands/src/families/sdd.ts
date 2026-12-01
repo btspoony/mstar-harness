@@ -1,4 +1,5 @@
 import { refusalEnvelope } from "../envelope.js";
+import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
@@ -14,6 +15,23 @@ import { z } from "zod";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 
+const nonBlank = z.string().refine((value) => value.trim() !== "", "must be a non-empty string");
+const absolutePath = z.string().superRefine((value, ctx) => {
+  if (value.trim() === "") ctx.addIssue("must be a non-empty string");
+  else if (!path.isAbsolute(value)) ctx.addIssue("must be an absolute path");
+});
+
+const sddExecutionContextSchema = z.object({
+  planId: nonBlank,
+  controlHarnessRoot: absolutePath,
+  featureCwd: absolutePath,
+  workingBranch: nonBlank,
+  planFile: absolutePath,
+  sddDir: absolutePath,
+}).describe("SddExecutionContext JSON. planId and workingBranch are non-empty strings; controlHarnessRoot, featureCwd, planFile and sddDir are absolute paths.");
+
+const contextHelp = "Absolute path of an SddExecutionContext JSON document. Required fields: planId (non-empty string), workingBranch (non-empty string), controlHarnessRoot (absolute path), featureCwd (absolute path), planFile (absolute path), sddDir (absolute path).";
+const contextPayload = { contextDocument: { schema: sddExecutionContextSchema } };
 
 type SddInput = {
   planId?: string; controlRoot?: string; planFile?: string; taskNumber?: string; outfile?: string; context?: string;
@@ -21,14 +39,24 @@ type SddInput = {
 };
 const verbs = ["workspace", "task-brief", "review-package", "check-context"] as const;
 const inputSchemas: Record<(typeof verbs)[number], z.ZodType<SddInput>> = {
-  workspace: z.object({ planId: z.string().optional(), controlRoot: z.string().optional() }) as z.ZodType<SddInput>,
-  "task-brief": z.object({ planFile: z.string().optional(), taskNumber: z.string().optional(), outfile: z.string().optional(), context: z.string().optional() }) as z.ZodType<SddInput>,
-  "review-package": z.object({ base: z.string().optional(), head: z.string().optional(), outfile: z.string().optional(), context: z.string().optional() }) as z.ZodType<SddInput>,
-  "check-context": z.object({ context: z.string().optional(), kind: z.enum(["source", "artifact", "launch"]).optional(), target: z.string().optional() }) as z.ZodType<SddInput>,
+  workspace: z.object({ planId: nonBlank, controlRoot: z.string().optional() }) as z.ZodType<SddInput>,
+  "task-brief": z.object({ planFile: nonBlank, taskNumber: nonBlank, outfile: z.string().optional(), context: absolutePath.optional() }) as z.ZodType<SddInput>,
+  "review-package": z.object({ base: nonBlank, head: nonBlank, outfile: z.string().optional(), context: absolutePath.optional() }) as z.ZodType<SddInput>,
+  "check-context": z.object({ context: absolutePath, kind: z.enum(["source", "artifact", "launch"]), target: z.string().optional() }) as z.ZodType<SddInput>,
 };
 
 function ok(id: string, data: unknown): CommandEnvelope {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
+}
+function invalidInput(id: string, error: z.ZodError, input: unknown): CommandEnvelope<never> {
+  return refusalEnvelope({
+    command: id,
+    status: "usage",
+    code: "command.invalid-input",
+    exitCode: 2,
+    message: "Invalid command input",
+    diagnostics: decodeInputDiagnostics(error, input),
+  });
 }
 export function failed(id: string, error: unknown): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
@@ -48,54 +76,59 @@ export function failed(id: string, error: unknown): CommandEnvelope<never> {
           ? "Correct the plan file, task number, and output file. Run mstar sdd task-brief <plan-file> <task-number> <output-file>."
           : id === "sdd.review-package"
             ? "Verify both refs resolve in the feature worktree and choose a writable package path. Run mstar sdd review-package <base> <head> <output-file>."
-            : "Align the context document and requested action seam with the resolved SDD execution context. Run mstar sdd check-context."});
+            : "Align the context document and requested action seam with the resolved SDD execution context. Run mstar sdd check-context --context <path> --kind <kind>."});
 }
-function required(value: string | undefined, flag: string): string {
-  if (value === undefined || value.trim() === "") throw new SddScriptError(`${flag} is required`, 2);
-  return value;
-}
-async function readContext(value: string | undefined): Promise<SddExecutionContext | undefined> {
+async function readContext(id: string, value: string | undefined): Promise<SddExecutionContext | CommandEnvelope | undefined> {
   if (value === undefined) return undefined;
   if (!path.isAbsolute(value)) throw new SddScriptError("--context must be an absolute path", 2);
   const doc: unknown = JSON.parse(readFileSync(value, "utf8"));
   if (doc === null || typeof doc !== "object" || Array.isArray(doc)) throw new SddScriptError("context file must contain a JSON object", 2);
-  return await resolveSddExecutionContext(doc as SddExecutionContext);
+  const parsed = sddExecutionContextSchema.safeParse(doc);
+  if (!parsed.success) return invalidInput(id, parsed.error, doc);
+  return await resolveSddExecutionContext(parsed.data);
+}
+function isEnvelope(value: SddExecutionContext | CommandEnvelope | undefined): value is CommandEnvelope {
+  return value !== undefined && "status" in value && "command" in value;
 }
 async function execute(id: string, input: SddInput, invocation: InvocationContext): Promise<CommandEnvelope> {
+  const verb = id.slice("sdd.".length) as (typeof verbs)[number];
+  const schema = inputSchemas[verb];
+  if (schema === undefined) return failed(id, new SddScriptError(`unsupported SDD command: ${id}`, 2));
+  const parsed = schema.safeParse(input);
+  if (!parsed.success) return invalidInput(id, parsed.error, input);
+  const data = parsed.data;
   try {
-    const verb = id.slice("sdd.".length);
     if (verb === "workspace") {
       // why: The CLI argument names the worktree root; the MCP `controlRoot`
       // selector is the call root and names the fixed `.mstar` (see
       // `rootInputs`). Normalize the selector shape back to the worktree root
       // the engine pins — it already refused either spelling before this.
-      const controlRoot = input.controlRoot !== undefined && path.basename(input.controlRoot) === ".mstar"
-        ? path.dirname(input.controlRoot)
-        : input.controlRoot;
-      return ok(id, { sddDir: sddWorkspace(required(input.planId, "PLAN_ID"), {
+      const controlRoot = data.controlRoot !== undefined && path.basename(data.controlRoot) === ".mstar"
+        ? path.dirname(data.controlRoot)
+        : data.controlRoot;
+      return ok(id, { sddDir: sddWorkspace(data.planId ?? "", {
         cwd: invocation.cwd,
         ...(controlRoot === undefined ? {} : { controlRoot }),
       }) });
     }
     if (verb === "task-brief") {
-      const planFile = required(input.planFile, "PLAN_FILE");
-      const taskNumber = required(input.taskNumber, "TASK_NUMBER");
-      const bound = await readContext(input.context);
-      const outfile = taskBrief(planFile, Number(taskNumber), input.outfile, { cwd: invocation.cwd, ...(bound ? { context: bound } : {}) });
+      const bound = await readContext(id, data.context);
+      if (isEnvelope(bound)) return bound;
+      const outfile = taskBrief(data.planFile ?? "", Number(data.taskNumber), data.outfile, { cwd: invocation.cwd, ...(bound ? { context: bound } : {}) });
       return ok(id, { outfile });
     }
     if (verb === "review-package") {
-      const base = required(input.base, "BASE");
-      const head = required(input.head, "HEAD");
-      const bound = await readContext(input.context);
-      return ok(id, { outfile: reviewPackage(base, head, input.outfile, { cwd: invocation.cwd, ...(bound ? { context: bound } : {}) }) });
+      const bound = await readContext(id, data.context);
+      if (isEnvelope(bound)) return bound;
+      return ok(id, { outfile: reviewPackage(data.base ?? "", data.head ?? "", data.outfile, { cwd: invocation.cwd, ...(bound ? { context: bound } : {}) }) });
     }
     if (verb === "check-context") {
-      const context = await readContext(required(input.context, "--context"));
-      const kind = required(input.kind, "--kind") as "source" | "artifact" | "launch";
-      const gate = checkSddAction(context!, { kind, cwd: invocation.cwd, target: input.target });
+      const bound = await readContext(id, data.context);
+      if (isEnvelope(bound)) return bound;
+      const kind = data.kind ?? "source";
+      const gate = checkSddAction(bound!, { kind, cwd: invocation.cwd, target: data.target });
       if (!gate.ok) throw new SddScriptError(gate.violations.map(({ code, message }) => `${code}: ${message}`).join("; "), 1);
-      return ok(id, { kind, planId: context!.planId });
+      return ok(id, { kind, planId: bound!.planId });
     }
     throw new SddScriptError(`unsupported SDD command: ${id}`, 2);
   } catch (error) {
@@ -103,11 +136,11 @@ async function execute(id: string, input: SddInput, invocation: InvocationContex
   }
 }
 
-const contract: Record<(typeof verbs)[number], { path: string[]; arguments: { key: string; required: boolean; variadic: boolean }[]; options: { key: string; flags: string; required: boolean }[]; effects: CommandDefinition["effects"]; description: string }> = {
-  workspace: { path: ["sdd", "workspace"], arguments: [{ key: "planId", required: false, variadic: false }, { key: "controlRoot", required: false, variadic: false }], options: [], effects: ["read", "write"], description: "Resolve and ensure {SDD_DIR} for a plan." },
-  "task-brief": { path: ["sdd", "task-brief"], arguments: [{ key: "planFile", required: false, variadic: false }, { key: "taskNumber", required: false, variadic: false }, { key: "outfile", required: false, variadic: false }], options: [{ key: "context", flags: "--context <path>", required: false }], effects: ["read", "write"], description: "Extract the requested plan task section into its SDD brief; missing tasks preserve exit code 3." },
-  "review-package": { path: ["sdd", "review-package"], arguments: [{ key: "base", required: false, variadic: false }, { key: "head", required: false, variadic: false }, { key: "outfile", required: false, variadic: false }], options: [{ key: "context", flags: "--context <path>", required: false }], effects: ["read", "write", "process"], description: "Write commits, stat and diff -U10 for BASE..HEAD into a review package." },
-  "check-context": { path: ["sdd", "check-context"], arguments: [], options: [{ key: "context", flags: "--context <path>", required: false }, { key: "kind", flags: "--kind <kind>", required: false }, { key: "target", flags: "--target <path>", required: false }], effects: ["read", "validate"], description: "Gate one action seam against a resolved SDD execution context." },
+const contract: Record<(typeof verbs)[number], { path: string[]; arguments: { key: string; required: boolean; variadic: boolean }[]; options: { key: string; flags: string; required: boolean; help?: string }[]; effects: CommandDefinition["effects"]; description: string }> = {
+  workspace: { path: ["sdd", "workspace"], arguments: [{ key: "planId", required: true, variadic: false }, { key: "controlRoot", required: false, variadic: false }], options: [], effects: ["read", "write"], description: "Resolve and ensure {SDD_DIR} for a plan." },
+  "task-brief": { path: ["sdd", "task-brief"], arguments: [{ key: "planFile", required: true, variadic: false }, { key: "taskNumber", required: true, variadic: false }, { key: "outfile", required: false, variadic: false }], options: [{ key: "context", flags: "--context <path>", required: false, help: contextHelp }], effects: ["read", "write"], description: "Extract the requested plan task section into its SDD brief; missing tasks preserve exit code 3." },
+  "review-package": { path: ["sdd", "review-package"], arguments: [{ key: "base", required: true, variadic: false }, { key: "head", required: true, variadic: false }, { key: "outfile", required: false, variadic: false }], options: [{ key: "context", flags: "--context <path>", required: false, help: contextHelp }], effects: ["read", "write", "process"], description: "Write commits, stat and diff -U10 for BASE..HEAD into a review package." },
+  "check-context": { path: ["sdd", "check-context"], arguments: [], options: [{ key: "context", flags: "--context <path>", required: true, help: contextHelp }, { key: "kind", flags: "--kind <kind>", required: true }, { key: "target", flags: "--target <path>", required: false }], effects: ["read", "validate"], description: "Gate one action seam against a resolved SDD execution context." },
 };
 
 function cliDefinition(verb: (typeof verbs)[number]): CommandDefinition<SddInput, unknown> {
@@ -119,7 +152,7 @@ function cliDefinition(verb: (typeof verbs)[number]): CommandDefinition<SddInput
     input: inputSchemas[verb],
     // why: `workspace` resolves its own root from `controlRoot`, not from a
     // `harness` field: name the real selector so the per-call root governs it.
-    ...(verb === "workspace" ? { rootInputs: ["controlRoot"] } : {}),
+    ...(verb === "workspace" ? { rootInputs: ["controlRoot"] } : { payloads: contextPayload }),
     output: commandEnvelopeSchema,
     effects: shape.effects,
     description: shape.description,
