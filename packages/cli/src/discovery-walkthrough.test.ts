@@ -299,20 +299,17 @@ describe("#324 fixture discovery walkthrough", () => {
           "--expect", planToken,
           "--operation", "op-bind-1",
           "--harness", wrongHarness,
-        ]).stdout,
+        ], wrongFixture).stdout,
       );
       expect(wrongKind.status).toBe("refused");
       expect(wrongKind.code).toBe("execution.token-kind");
       if (!Array.isArray(wrongKind.next) || wrongKind.next.length !== 2) {
         throw new Error("the token-kind refusal published no read-then-retry continuation");
       }
-      // No session exists to resume yet, so the published recovery names the token
-      // read instead of a resume reference.
+      // see packages/commands/src/families/plan.ts (planRefusedNext)
       const recovery = String(wrongKind.details?.recovery ?? "");
       expect(recovery).not.toContain("--resume-ref");
       expect(recovery).toContain("mstar status validate");
-      // Run the refusal's own continuation, consuming the token the read publishes:
-      // the workflow-token read, then the same bind with that token.
       const [readArgv, retryArgv] = wrongKind.next as [string[], string[]];
       const tokenRead = envelope(cli(readArgv.slice(1), wrongFixture).stdout);
       expect(tokenRead.status).toBe("ok");
@@ -465,7 +462,6 @@ describe("#324 fixture discovery walkthrough", () => {
         return filled;
       };
       const published = [...refusal.next, ...recoveryArgv(refusal)];
-      // A Recovery sentence that names no runnable command leaves the caller to guess.
       expect({ code: refusal.code, runsFromProse: published.length > refusal.next.length }).toEqual({ code: refusal.code, runsFromProse: true });
       const commands = new Map<string, string[]>();
       for (const argv of published) {

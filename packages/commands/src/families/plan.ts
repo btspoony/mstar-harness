@@ -15,7 +15,7 @@ import {
   TERMINAL_DISPOSITIONS,
   type PlanCoordinationOperation,
 } from "@mstar-harness/engine";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { refusalEnvelope } from "../envelope.js";
@@ -99,7 +99,7 @@ class PlanInputError extends Error {}
 
 // The row statuses a plan admits are the engine's own progress set.
 // see packages/engine/src/coordination-write.ts
-function rowNext(workflowId: string, planId: string, status: unknown, integration: boolean): string[][] {
+function rowNext(workflowId: string, planId: string, status: unknown, integration: boolean, call: Call): string[][] {
   const address = ["mstar", "plan"];
   switch (status) {
     case "InReview":
@@ -108,7 +108,7 @@ function rowNext(workflowId: string, planId: string, status: unknown, integratio
       return [[...address, "complete", "--workflow", workflowId, "--plan", planId, "--file", "<absolute-evidence.json>",
         ...(integration ? ["--integration-base-sha", "<integration-base-sha>", "--integration-result-sha", "<integration-result-sha>"] : [])]];
     case "Done":
-      return [["mstar", "status", "validate"]];
+      return statusRead(call, [...address, "show", "--workflow", workflowId, "--plan", planId]);
     default:
       return [[...address, "progress", "--workflow", workflowId, "--plan", planId, "--progress", "<json-progress-object>"]];
   }
@@ -142,6 +142,20 @@ function scoped(argv: string[], call: Call): string[] {
 function scopedNext(next: string[][] | undefined, call: Call): string[][] | undefined {
   return next === undefined ? undefined : next.map((argv) => scoped(argv, call));
 }
+// see packages/commands/src/families/status.ts (status.validate declares no --harness)
+function statusRead(call: Call, rootRead?: string[]): string[][] {
+  const rootReadArgv = rootRead === undefined ? [] : [rootRead];
+  if (call.input.harness === undefined) return [["mstar", "status", "validate"]];
+  try {
+    const named = resolveProcessHarnessDir(call.context.cwd, call.input.harness);
+    const processRoot = resolveProcessHarnessDir(call.context.cwd);
+    return named !== null && processRoot !== null && realpathSync(named) === realpathSync(processRoot)
+      ? [["mstar", "status", "validate"]]
+      : rootReadArgv;
+  } catch {
+    return rootReadArgv;
+  }
+}
 
 // see packages/engine/src/coordination-write.ts (PROGRESS_TRANSITIONS: the receipt's own row decides the verb)
 function planOkNext(id: string, data: unknown, call: Call): string[][] | undefined {
@@ -150,7 +164,7 @@ function planOkNext(id: string, data: unknown, call: Call): string[][] | undefin
   if (id === "plan.bind") return scopedNext(showNext(view.workflowId), call);
   const workflowId = typeof view.workflow?.id === "string" ? view.workflow.id : "<workflow-id>";
   const planId = typeof view.plan?.id === "string" ? view.plan.id : "<plan-id>";
-  return scopedNext(rowNext(workflowId, planId, view.plan?.status, view.deliveryRoute === "integration"), call);
+  return scopedNext(rowNext(workflowId, planId, view.plan?.status, view.deliveryRoute === "integration", call), call);
 }
 
 /**
@@ -199,7 +213,9 @@ function planRefusedNext(
   call: Call,
   replacement: ReplacementFacts | undefined,
 ): string[][] | undefined {
-  const workflow = typeof details?.workflow_id === "string" && details.workflow_id !== "" ? details.workflow_id : "<workflow-id>";
+  const workflow = typeof details?.workflow_id === "string" && details.workflow_id !== ""
+    ? details.workflow_id
+    : call.workflowId ?? call.input.workflow ?? "<workflow-id>";
   // One recovery shape for every cause that replaces or installs a coordinator:
   // --prior-session names a RECORDED row, and --unowned is lawful only when none exists.
   // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
@@ -247,14 +263,12 @@ function planRefusedNext(
       }
     }
     if (code === "execution.stale-token") return scopedNext([[...bindArgv, "--expect", "<current-token>"]], call);
-    // The token belongs to another address: read this workflow's own token, then
-    // restate the same bind.
-    if (code === "execution.token-kind") return scopedNext([["mstar", "status", "validate"], [...bindArgv, "--expect", "<current-token>"]], call);
+    // see packages/engine/src/execution-store.ts (assertExecutionToken)
+    if (code === "execution.token-kind") return scopedNext([...statusRead(call), [...bindArgv, "--expect", "<current-token>"]], call);
     if (code === "execution.operation-conflict") return scopedNext([[...bindArgv, "--operation", "<new-operation-id>"]], call);
     return undefined;
   }
-  // The read addressed a plan the workflow does not hold; the repair names a
-  // plan row that exists.
+  // see packages/engine/src/execution-store.ts (readExecutionPlan)
   if (code === "coordination.plan-not-found") return scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", "<plan-id>"]], call);
   // Every plan read/write resolves the caller's own live row first.
   // see packages/engine/src/execution-store.ts (liveSession)
@@ -277,7 +291,7 @@ function planRefusedNext(
     return retry === undefined ? undefined : scopedNext([retry], call);
   }
   if (code === "coordination.progress-transition") return scopedNext([PLAN_SHOW], call);
-  if (code === "coordination.prepare-status") return [["mstar", "status", "validate"]];
+  if (code === "coordination.prepare-status") return scopedNext(statusRead(call, ["mstar", "plan", "show", "--workflow", workflow, "--plan", call.input.plan ?? "<plan-id>"]), call);
   // see packages/engine/src/execution-coordination.ts (planScopeOf)
   if (code === "coordination.scope-mismatch") {
     return details !== undefined && "expected" in details && "actual" in details

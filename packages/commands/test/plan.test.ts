@@ -711,6 +711,65 @@ describe("plan command family", () => {
     // see packages/engine/src/execution-workflow.ts (the caller-supplied attestation is the stop evidence)
     expect(recovery).toContain("your attestation document is that authorization");
     expect(recovery).not.toContain("the recovery records the operator authorization");
+    const read = await definition("plan.show").execute(
+      { sessionRef: predecessor, plan: data.plan, harness: data.harness } as never,
+      { ...context(data.root, "coordinator-a"), controlRoot: data.harness, sessionIdSource: "flag" },
+    );
+    expect(read).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { holder: "coordinator-b", row_state: "revoked" } });
+    expect(read.next?.[0]).toEqual(expect.arrayContaining(["--prior-session", "coordinator-b"]));
+    expect(read.next?.[0]).not.toContain("coordinator-a");
+  });
+
+  test("a refusal from a root outside the process cwd reads through the plan row", async () => {
+    const data = activeFixture();
+    const scratch = mkdtempSync(path.join(os.tmpdir(), "plan-foreign-root-"));
+    roots.push(scratch);
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: scratch });
+    execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: scratch });
+    mkdirSync(path.join(scratch, ".mstar"), { recursive: true });
+    const storeContext = { harnessDir: data.harness };
+    (await initializeStore(storeContext)).close();
+    const initialized = await readExecutionAuthority(storeContext);
+    const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
+    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+      entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
+      snapshot: {
+        schema_version: 1, id: data.workflow, type: "iteration", status: "running",
+        started_at: "2026-09-26T00:00:00Z", updated_at: "2026-09-26T00:00:00Z", branch: { base: "main" },
+        plans: [{ id: data.plan, plan_id: data.plan, title: "Plan A", file: `plans/${data.plan}.md`, status: "Done", metadata: { project_id: "_default" } }],
+      } as never,
+      expected: initialized.token,
+      operationId: "create-root-read",
+    });
+    const ctx = { ...context(scratch, "coordinator-a"), controlRoot: data.harness };
+    expect((await definition("plan.bind").execute(
+      { execution: true, coordinator: true, workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: "bind-root-read" } as never,
+      ctx,
+    )).status).toBe("ok");
+    // status.validate declares no --harness, so a status read from another cwd
+    // cannot address this root; every continuation reads the plan row instead.
+    // see packages/commands/src/families/status.ts (status.validate)
+    const planRead = ["mstar", "plan", "show", "--workflow", data.workflow, "--plan", data.plan, "--harness", data.harness];
+
+    const shown = await definition("plan.show").execute({ workflow: data.workflow, plan: data.plan, harness: data.harness } as never, ctx);
+    expect(shown.status).toBe("ok");
+    expect(shown.next?.[0]).toEqual(planRead);
+
+    const prepared = await definition("plan.prepare").execute(
+      { workflow: data.workflow, plan: data.plan, harness: data.harness, worktreePath: scratch, workingBranch: "main" } as never,
+      ctx,
+    );
+    expect(prepared).toMatchObject({ status: "refused", code: "coordination.prepare-status" });
+    expect(prepared.next?.[0]).toEqual(planRead);
+
+    const wrongKind = await definition("plan.bind").execute(
+      { execution: true, coordinator: true, workflow: data.workflow, harness: data.harness, expect: initialized.token, operation: "bind-wrong-kind" } as never,
+      ctx,
+    );
+    expect(wrongKind).toMatchObject({ status: "refused", code: "execution.token-kind" });
+    expect(wrongKind.next).toEqual([
+      ["mstar", "plan", "bind", "--workflow", data.workflow, "--expect", "<current-token>", "--harness", data.harness],
+    ]);
   });
 
   test("a complete invoked through --session-ref still restates both integration anchors", async () => {
