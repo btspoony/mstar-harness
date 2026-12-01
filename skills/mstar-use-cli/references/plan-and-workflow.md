@@ -21,7 +21,7 @@ A reference is a lookup, not bearer authorization. Copying another reference nev
 The same coordinator owns all retained plan verbs:
 
 ```text
-mstar plan bind [--execution] --workflow <id> (--coordinator | --resume-ref <ref>) [--expect <token>] [--operation <id>] [--harness <path>] [--session-id <id>]
+mstar plan bind --workflow <id> [--resume-ref <ref>] [--expect <token>] [--operation <id>] [--harness <path>] [--session-id <id>]
 mstar plan show --plan <id> [--session-ref <ref>] [--workflow <id>] [--harness <path>] [--session-id <id>]
 mstar plan prepare --plan <id> [--worktree-path <absolute-path>] [--working-branch <branch>] [--acceptance-gate pm-acceptance] [--findings-cleanup zero-residual|allow-residual]
 mstar plan progress --plan <id> (--progress <json> | --file <json>)
@@ -30,7 +30,7 @@ mstar plan issue-close --plan <id> --issue <id> --disposition resolved|waived|du
 mstar plan complete --plan <id> (--evidence <json> | --file <json>) [--integration-base-sha <full-sha> --integration-result-sha <full-sha>]
 ```
 
-Mutation lines also accept their applicable transport context described above, including explicit workflow selection. Consult current source-built verb help for the complete transport option set. No retired verbs/flags or compatibility aliases are supported.
+Mutation lines also accept their applicable transport context described above, including explicit workflow selection. `--execution` and `--coordinator` carry no input: the shape above already binds, both are accepted only so older spellings still run, and either supplied as `false` refuses — omit them. Consult current source-built verb help for the complete transport option set. No retired verbs/flags or compatibility aliases are supported.
 
 `show` needs no preliminary bind when the acquired caller already has a live coordinator binding. `prepare` is revisable configuration and source metadata, not admission sealing: acceptance defaults to pm-acceptance, cleanup to allow-residual; an existing valid source/default configuration needs no ceremonial prepare record. Changes while InProgress/InReview do not reset status or seal plan/Assignment bytes. A missing or corrected source checkout/branch uses ordinary prepare, validated against actual Git. `progress` records start/review/block states; Done is complete-only.
 
