@@ -882,6 +882,8 @@ export type CollaborationCompositeEffects<T> = Readonly<{
   finalize(tx: ExecutionTransaction, receipt: CollaborationEffectReceipt): T;
   remote?(context: StoreContext, intent: CompositeIntent): Promise<RemoteIntent | readonly RemoteIntent[] | null>;
   remoteIds?(intent: CompositeIntent): readonly string[];
+  /** Verb-owned retry guidance for a fully abandoned remote effect; other verbs keep the generic copy. */
+  abandonedRetry?: string;
 }>;
 
 /**
@@ -943,6 +945,7 @@ async function remoteSettlementOf(context: StoreContext, operationId: string): P
 function abandonedRemoteCause(
   abandoned: readonly { operationId: string; reason: string | null }[],
   confirmed: readonly RemoteIntent[] = [],
+  retryOverride?: string,
 ): DeclineCause {
   const first = abandoned[0]!;
   const named = abandoned
@@ -952,9 +955,12 @@ function abandonedRemoteCause(
     .map((entry) => `provider:${entry.operationId}${entry.confirmed === null ? "" : ` (issue ${entry.confirmed.identity.issueId})`}`)
     .join(", ");
   const retry =
-    settled === ""
-      ? "reissue the verb under a new operation id"
-      : "issue a new request under a new operation id containing ONLY the entries that did not settle";
+    settled === "" && retryOverride !== undefined
+      ? retryOverride
+      : settled === ""
+        ? "reissue the verb under a new operation id"
+        : "issue a new request under a new operation id containing ONLY the entries that did not settle";
+  const causeAction = settled === "" && retryOverride !== undefined ? "no provider action is required" : "correct the named cause";
   const details = {
     abandoned_components: abandoned.map((entry) => entry.operationId),
     abandon_reason: first.reason,
@@ -965,7 +971,7 @@ function abandonedRemoteCause(
       message:
         `The provider intent ${named} was abandoned, so it will never confirm and the composite waits on nothing. Its ` +
         `reservation is declined instead of retained: inspect it with \`mstar store collaboration remote outbox-show ` +
-        `--harness <abs> --operation ${first.operationId}\`, correct the named cause, then ${retry}. Nothing was applied.`,
+        `--harness <abs> --operation ${first.operationId}\`, ${causeAction}, then ${retry}. Nothing was applied.`,
       details: {
         ...details,
         recovery:
@@ -1272,7 +1278,7 @@ async function runRemoteComposite<T>(
       unreadableConfirmed === undefined &&
       effective.every((entry) => entry.state === "confirmed" || entry.state === "abandoned")
     ) {
-      const cause = abandonedRemoteCause(abandoned, confirmedEntries);
+      const cause = abandonedRemoteCause(abandoned, confirmedEntries, effects.abandonedRetry);
       const settlement = await markDeclined(context, intent, cause);
       if (!settlement.settled) throw unsettledDeclineRefusal(intent, cause, settlement.error);
       throw recordedRefusal(intent.key.operationId, cause);
