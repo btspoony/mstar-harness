@@ -135,7 +135,7 @@ async function recordedHolder(call: Call, workflow: string): Promise<string | un
   try {
     return (await readInactiveCoordinatorSessions({ harnessDir: root }, workflow)).at(-1);
   } catch {
-    // The reopen just committed against this root; an unreadable row set leaves the bind fallback.
+    // see packages/engine/src/execution-store.ts (readInactiveCoordinatorSessions): the reopen just committed against this root, so an unreadable row set leaves the bind fallback.
     return undefined;
   }
 }
