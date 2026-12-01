@@ -66,6 +66,7 @@ type Envelope = {
   status: string;
   code: string;
   message: string;
+  details?: Record<string, unknown>;
   data: Record<string, unknown>;
   next?: string[][];
 };
