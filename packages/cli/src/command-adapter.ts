@@ -85,7 +85,7 @@ export function commandIdFromArgv(argv: readonly string[]): string {
 export function mapParserError(error: unknown, argv: readonly string[]): CommandEnvelope | null {
   if (!(error instanceof CommanderError) || error.exitCode === 0) return null;
   const command = commandIdFromArgv(argv);
-  const noop = bindNoopValueRefusal(command, argv);
+  const noop = bindNoopValueRefusal(error, command, argv);
   if (noop !== null) return noop;
   return usageEnvelope(command, error.message, { diagnostics: [parserDiagnostic(error, argv)] });
 }
@@ -93,26 +93,30 @@ export function mapParserError(error: unknown, argv: readonly string[]): Command
 /**
  * `--execution` and `--coordinator` render value-less, so commander reports
  * `--execution=false` as an unknown option; the family's own refusal is the one
- * a caller can act on, and it is republished here rather than restated.
+ * a caller can act on. Only the parser-reported token is mapped, and the retry
+ * is the caller's own line minus that token, so identity, root and route survive.
  * see packages/commands/src/families/plan.ts (BIND_NOOP_VALUE_REFUSALS)
  */
-function bindNoopValueRefusal(command: string, argv: readonly string[]): CommandEnvelope | null {
-  if (command !== "plan.bind") return null;
-  for (const flag of ["execution", "coordinator"] as const) {
-    const index = argv.indexOf(`--${flag}=false`);
-    if (index < 0) continue;
-    const refusal = BIND_NOOP_VALUE_REFUSALS[flag];
-    return usageEnvelope(command, refusal.message, {
-      diagnostics: [{
-        code: "command.invalid-input",
-        message: refusal.message,
-        flag: `--${flag}`,
-        argvIndex: index,
-        token: argv[index],
-      }],
-    }, refusal.recovery);
-  }
-  return null;
+function bindNoopValueRefusal(error: CommanderError, command: string, argv: readonly string[]): CommandEnvelope | null {
+  if (command !== "plan.bind" || error.code !== "commander.unknownOption") return null;
+  const token = /'([^']+)'/.exec(error.message)?.[1];
+  const flag = token === "--execution=false" ? "execution" : token === "--coordinator=false" ? "coordinator" : undefined;
+  const definition = getCommandDefinitions().find((entry) => entry.id === command);
+  const index = definition === undefined || token === undefined
+    ? undefined
+    : scanArgv(argv, definition).positionals.find((at) => argv[at] === token);
+  if (flag === undefined || token === undefined || index === undefined) return null;
+  const refusal = BIND_NOOP_VALUE_REFUSALS[flag];
+  const retry = ["mstar", ...argv.slice(2).filter((_, offset) => offset + 2 !== index)];
+  return usageEnvelope(command, refusal.message, {
+    diagnostics: [{
+      code: "command.invalid-input",
+      message: refusal.message,
+      flag: `--${flag}`,
+      argvIndex: index,
+      token,
+    }],
+  }, `Retry the same command with only ${token} removed: ${retry.join(" ")}.`);
 }
 
 /**
@@ -212,7 +216,12 @@ function scanArgv(argv: readonly string[], definition: CommandDefinition): ArgvS
       const name = token.split("=")[0]!;
       const known = options.find((entry) => entry.names.includes(name));
       if (known !== undefined) {
-        if (token.includes("=")) continue;
+        // A value-less option has no `=value` syntax; the parser reports the
+        // whole token as unknown, so it is not this option's argument.
+        if (token.includes("=")) {
+          if (!known.flags.includes("<") && !known.flags.includes("[")) positionals.push(index);
+          continue;
+        }
         if (known.flags.includes("<")) {
           if (argv[index + 1] === undefined) {
             danglingOptionIndex ??= index;

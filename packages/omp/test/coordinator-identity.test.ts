@@ -274,7 +274,7 @@ describe("prerequisite identity — managed coordinator bind transport classifie
   test("unrelated shell calls and unsupported tool identities are left untouched", () => {
     for (const [toolName, input] of [
       ["bash", { command: "git status" }],
-      ["bash", { command: "mstar plan bind --workflow wf-a --plan plan-a --session-id s" }],
+      ["bash", { command: "mstar plan bind --resume-ref ref-change" }],
       ["bash", { command: "true" }],
       ["bash", { command: 42 }],
       ["bash", "not-an-object"],
@@ -283,6 +283,19 @@ describe("prerequisite identity — managed coordinator bind transport classifie
       ["mstar_model_handoff", { command: bindCommand }],
     ] as const) {
       expect({ toolName, result: classifyCoordinatorShellCall({ toolName, input }) }).toEqual({ toolName, result: undefined });
+    }
+  });
+
+  test("every plan bind without --resume-ref is the managed write, short form included", () => {
+    for (const command of [
+      "mstar plan bind --workflow wf-a --plan plan-a --session-id s",
+      "mstar plan bind --execution --workflow wf-a",
+      "mstar plan bind",
+    ]) {
+      expect({ command, block: classifyCoordinatorShellCall({ toolName: "bash", input: { command } })?.block }).toEqual({ command, block: true });
+    }
+    for (const command of ["mstar plan bind --resume-ref ref-change", "mstar plan bind --resume-ref=ref-change"]) {
+      expect({ command, result: classifyCoordinatorShellCall({ toolName: "bash", input: { command } }) }).toEqual({ command, result: undefined });
     }
   });
 

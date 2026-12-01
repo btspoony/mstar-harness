@@ -288,17 +288,28 @@ describe("#324 fixture discovery walkthrough", () => {
       );
       expect(wrongKind.status).toBe("refused");
       expect(wrongKind.code).toBe("execution.token-kind");
-      const workflows = secondRead.data.workflows;
-      if (!Array.isArray(workflows)) throw new Error("status validate did not expose workflow tokens");
-      const workflowEntry = workflows.find((entry) => entry.id === "wf-wrong");
-      if (!workflowEntry || typeof workflowEntry.token !== "string") throw new Error("addressed workflow token unavailable");
-      const retried = envelope(cli([
-        "plan", "bind", "--execution", "--workflow", "wf-wrong", "--coordinator",
-        "--session-id", "walk-coord", "--expect", workflowEntry.token,
-        "--operation", "op-bind-1", "--harness", wrongHarness,
-      ]).stdout);
-      expect(retried.status).toBe("ok");
-      expect(retried.data.data).toMatchObject({ workflowId: "wf-wrong", role: "coordinator", sessionId: "walk-coord" });
+      if (!Array.isArray(wrongKind.next) || wrongKind.next.length === 0) {
+        throw new Error("the token-kind refusal published no continuation");
+      }
+      // The refusal's own continuation is the retry: the workflow-token read, then
+      // the same bind with that token.
+      const fill = (token: string): string => {
+        if (token === "<workflow-id>") return "wf-wrong";
+        if (token !== "<current-token>") return token;
+        const workflows = envelope(cli(["status", "validate"], wrongFixture).stdout).data.workflows;
+        const entry = Array.isArray(workflows)
+          ? (workflows as Array<{ id: string; token: string }>).find((workflow) => workflow.id === "wf-wrong")
+          : undefined;
+        if (entry === undefined) throw new Error("the fixture published no workflow token");
+        return entry.token;
+      };
+      let bound: Envelope | undefined;
+      for (const argv of wrongKind.next) {
+        const filled = argv.slice(1).map(fill);
+        bound = envelope(cli(filled, wrongFixture).stdout);
+        expect({ command: filled.join(" "), status: bound.status }).toEqual({ command: filled.join(" "), status: "ok" });
+      }
+      expect(bound?.data.data).toMatchObject({ workflowId: "wf-wrong", role: "coordinator", sessionId: "walk-coord" });
     } finally {
       rmSync(wrongScratch, { recursive: true, force: true });
       rmSync(wrongFixture, { recursive: true, force: true });
@@ -408,29 +419,22 @@ describe("#324 fixture discovery walkthrough", () => {
       "<holder-session-id>": () => holder,
       "<this-session-id>": () => holder,
     };
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (R3)
-    const recoveryArgv = (refusal: Envelope): string[][] => {
-      const recovery = String((refusal.details as { recovery?: unknown } | undefined)?.recovery ?? "");
-      const clauses = recovery
-        .split(/;|,\s|\band\b|\bthen\b|\bso\b/)
-        .flatMap((clause) => {
-          const at = clause.search(/\bmstar\b/);
-          return at < 0 ? [] : [clause.slice(at)];
-        })
-        .map((command) => command.replace(/`/g, "").trim().replace(/\.$/, ""));
-      if (clauses.length === 0) throw new Error(`refusal ${refusal.code} names no runnable command: ${recovery}`);
-      return clauses.map((command) => command.split(/\s+/).slice(1).map(fill));
-    };
     function fill(token: string): string {
       const slot = slots[token];
       return slot === undefined ? token : slot();
     }
     const covered: string[] = [];
+    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (R3)
+    // The published continuation is the contract: every `next[]` entry must run.
     const runRecovery = (refusal: Envelope, session = holder) => {
       covered.push(refusal.code);
-      for (const argv of recoveryArgv(refusal)) {
-        const result = run(argv, session);
-        expect({ command: argv.join(" "), status: result.status }).toEqual({ command: argv.join(" "), status: "ok" });
+      if (!Array.isArray(refusal.next) || refusal.next.length === 0) {
+        throw new Error(`refusal ${refusal.code} publishes no continuation`);
+      }
+      for (const argv of refusal.next) {
+        const filled = argv.slice(1).map(fill);
+        const result = run(filled, session);
+        expect({ command: filled.join(" "), status: result.status }).toEqual({ command: filled.join(" "), status: "ok" });
       }
     };
     try {

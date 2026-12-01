@@ -247,9 +247,15 @@ function planRefusedNext(
       }
     }
     if (code === "execution.stale-token") return scopedNext([[...bindArgv, "--expect", "<current-token>"]], call);
+    // The token belongs to another address: read this workflow's own token, then
+    // restate the same bind.
+    if (code === "execution.token-kind") return scopedNext([["mstar", "status", "validate"], [...bindArgv, "--expect", "<current-token>"]], call);
     if (code === "execution.operation-conflict") return scopedNext([[...bindArgv, "--operation", "<new-operation-id>"]], call);
     return undefined;
   }
+  // The read addressed a plan the workflow does not hold; the repair names a
+  // plan row that exists.
+  if (code === "coordination.plan-not-found") return scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", "<plan-id>"]], call);
   // Every plan read/write resolves the caller's own live row first.
   // see packages/engine/src/execution-store.ts (liveSession)
   if (code === "execution.session-unavailable") {

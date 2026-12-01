@@ -336,20 +336,37 @@ async function runCliMappingParserErrors(argv: readonly string[]): Promise<Recor
 
 /**
  * Both no-op flags render value-less, so a `=false` value reaches the parser as
- * an unknown option; the caller must still get the family's own recovery
- * naming the flag as a no-op to omit, never a generic parser diagnostic.
+ * an unknown option; the caller must still get the family's own refusal naming
+ * the flag as a no-op, plus a retry that keeps the caller's own route.
  * see packages/commands/src/families/plan.ts (BIND_NOOP_VALUE_REFUSALS)
  */
 describe("an explicit false on a plan bind no-op flag refuses with the omit recovery", () => {
   for (const flag of ["execution", "coordinator"] as const) {
-    test(`--${flag}=false refuses at the CLI parser with the omit recovery`, async () => {
-      const envelope = await runCliMappingParserErrors(["plan", "bind", "--workflow", "wf-bind", `--${flag}=false`]);
+    test(`--${flag}=false refuses with the same command minus that token`, async () => {
+      const envelope = await runCliMappingParserErrors([
+        "plan", "bind", "--workflow", "wf-bind", "--session-id", "walk",
+        "--harness", "/tmp/walk-harness", `--${flag}=false`,
+      ]);
       expect(envelope).toMatchObject({ command: "plan.bind", status: "usage", code: "command.invalid-input", exitCode: 2 });
+      expect(String(envelope.message)).toContain(`omit --${flag}`);
       const details = envelope.details as { recovery?: string; diagnostics?: Array<Record<string, unknown>> } | undefined;
-      expect(details?.recovery).toContain(`--${flag}=false`);
-      expect(details?.recovery).toContain(`Omit --${flag}`);
-      expect(details?.recovery).toContain("mstar plan bind --workflow <workflow-id>");
+      expect(details?.recovery).toContain("mstar plan bind --workflow wf-bind --session-id walk --harness /tmp/walk-harness");
+      expect(String(details?.recovery).split(": ")[1]).not.toContain("=false");
       expect(details?.diagnostics?.[0]).toMatchObject({ flag: `--${flag}`, token: `--${flag}=false` });
     });
   }
+
+  test("a token after `--` is not remapped to the no-op refusal", async () => {
+    const envelope = await runCliMappingParserErrors(["plan", "bind", "--workflow", "wf-bind", "--", "--execution=false"]);
+    const details = envelope.details as { recovery?: string; diagnostics?: Array<Record<string, unknown>> } | undefined;
+    expect(details?.diagnostics?.[0]).toMatchObject({ code: "commander.excessArguments" });
+    expect(details?.recovery).not.toContain("with only");
+  });
+
+  test("a flag-like value of another option is not the token the parser named", async () => {
+    const envelope = await runCliMappingParserErrors(["plan", "bind", "--workflow", "--execution=false", "--execution=false"]);
+    const details = envelope.details as { recovery?: string; diagnostics?: Array<Record<string, unknown>> } | undefined;
+    expect(details?.diagnostics?.[0]).toMatchObject({ flag: "--execution", token: "--execution=false", argvIndex: 6 });
+    expect(details?.recovery).toContain("mstar plan bind --workflow --execution=false");
+  });
 });
