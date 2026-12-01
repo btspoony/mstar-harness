@@ -22,7 +22,7 @@ import {
 } from "./collaboration-operations.js";
 import { openCollaborationStore, readCollaborationAuthority, readRemoteCacheAuthority, type CollaborationStamp } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
-import { prepareRemoteProjectWrite } from "./collaboration-remote.js";
+import { prepareRemoteProjectWrite, readRemoteIntent, type RemoteIntentRead } from "./collaboration-remote.js";
 import {
   assertRegisteredCompassDocument,
   assertRegisteredPlanDocuments,
@@ -311,13 +311,8 @@ export async function commitExecutionRegistration(
 
   const remote = resolveCollaborationLocation(context).mode === "remote";
   if (remote) {
-    const pending = await pendingRegistrationReservation(context, identity.workflow.workflowId);
-    if (pending === null) {
-      return commitRemoteExecutionRegistration(context, request, identity, requestHash, legacyRequestHash);
-    }
-    if (pending.operationId !== identity.operationId) {
-      throw pendingRegistrationRefusal(identity.workflow.workflowId, pending.operationId, identity.operationId);
-    }
+    const decision = await prepareRemoteRegistration(context, request, identity, requestHash, legacyRequestHash);
+    if (decision.kind === "done") return decision.receipt;
   }
   const journalProject = remote ? remoteRegistrationProject(request.workflow) : null;
   if (remote && journalProject === null) {
@@ -583,28 +578,157 @@ type PublishedRegistrationEntity = Readonly<{
   published: Readonly<{ kind: string; id: string; revision: number }>;
 }>;
 
-/**
- * The one prepared registration reservation this workflow already holds, if
- * any. A reservation left by a previous release still owns its provider intent:
- * it is resumed under its own operation id, never replaced by a new local
- * lifecycle.
- */
-async function pendingRegistrationReservation(
+type RegistrationReservation = Readonly<{ operationId: string; remoteOperationId: string }>;
+type RemoteEffectState = RemoteIntentRead | "absent";
+
+function errorCode(error: unknown): string | null {
+  if (error === null || typeof error !== "object" || !("code" in error)) return null;
+  return typeof error.code === "string" ? error.code : null;
+}
+
+async function preparedRegistrationReservations(
   context: ExecutionContext,
   workflowId: string,
-): Promise<Readonly<{ operationId: string }> | null> {
+): Promise<RegistrationReservation[]> {
+  const handle = await openStore(context, "read");
+  try {
+    const rows = handle.db
+      .prepare(
+        "select operation_id from execution_collaboration_intents where execution_epoch = ? and phase = 'prepared' " +
+          "and kind = 'execution-register' and workflow_id = ? order by created_at, operation_id",
+      )
+      .all(handle.epoch, workflowId) as Array<{ operation_id?: unknown }>;
+    return rows.flatMap((row) => {
+      if (typeof row.operation_id !== "string") return [];
+      return [
+        {
+          operationId: row.operation_id,
+          remoteOperationId: remoteCompositeOperationId({
+            executionStoreId: handle.storeId,
+            executionEpoch: handle.epoch,
+            operationId: row.operation_id,
+          }),
+        },
+      ];
+    });
+  } finally {
+    handle.close();
+  }
+}
+
+async function declinedRegistrationReservation(
+  context: ExecutionContext,
+  workflowId: string,
+  operationId: string,
+): Promise<Readonly<{ code: string; message: string; details: Record<string, unknown> }> | null> {
   const handle = await openStore(context, "read");
   try {
     const row = handle.db
       .prepare(
-        "select operation_id from execution_collaboration_intents where execution_epoch = ? and phase = 'prepared' " +
-          "and kind = 'execution-register' and workflow_id = ? order by created_at limit 1",
+        "select cause_code, cause_message, cause_details_json from execution_collaboration_intents " +
+          "where execution_epoch = ? and phase = 'declined' and kind = 'execution-register' " +
+          "and workflow_id = ? and operation_id = ?",
       )
-      .get(handle.epoch, workflowId) as { operation_id?: unknown } | undefined;
-    return typeof row?.operation_id === "string" ? { operationId: row.operation_id } : null;
+      .get(handle.epoch, workflowId, operationId) as
+      | { cause_code?: unknown; cause_message?: unknown; cause_details_json?: unknown }
+      | undefined;
+    if (row === undefined) return null;
+    let details: Record<string, unknown> = {};
+    if (typeof row.cause_details_json === "string") {
+      try {
+        const parsed: unknown = JSON.parse(row.cause_details_json);
+        if (isPlainObject(parsed)) details = parsed;
+      } catch {
+        details = {};
+      }
+    }
+    return {
+      code: typeof row.cause_code === "string" && row.cause_code !== "" ? row.cause_code : "collaboration.operation-partial",
+      message:
+        typeof row.cause_message === "string" && row.cause_message !== ""
+          ? row.cause_message
+          : `registration operation ${JSON.stringify(operationId)} was declined before any effect`,
+      details,
+    };
   } finally {
     handle.close();
   }
+}
+
+async function remoteEffectState(
+  context: ExecutionContext,
+  remoteOperationId: string,
+): Promise<RemoteEffectState> {
+  try {
+    return await readRemoteIntent(context, remoteOperationId);
+  } catch (error) {
+    if (errorCode(error) === "remote.intent-not-found") return "absent";
+    throw error;
+  }
+}
+
+function unfrozenRegistrationCause(operationId: string): Readonly<{
+  code: string;
+  message: string;
+  details: Record<string, unknown>;
+}> {
+  return {
+    code: "collaboration.operation-partial",
+    message:
+      `Prepared registration operation ${JSON.stringify(operationId)} froze no provider effect before it was ` +
+      `interrupted, so it was settled locally without a provider intent; remote registration is execution-only.`,
+    details: {
+      operation_id: operationId,
+      recovery: localRegistrationRetryRecovery(),
+    },
+  };
+}
+
+async function declineUnfrozenRegistrations(
+  context: ExecutionContext,
+  reservations: readonly RegistrationReservation[],
+): Promise<void> {
+  if (reservations.length === 0) return;
+  await withExecutionTransaction(context, (tx) => {
+    const now = new Date().toISOString();
+    const update = tx.db.prepare(
+      "update execution_collaboration_intents set phase = 'declined', cause_code = ?, cause_message = ?, " +
+        "cause_details_json = ?, updated_at = ? where execution_store_id = ? and execution_epoch = ? " +
+        "and operation_id = ? and phase = 'prepared'",
+    );
+    for (const reservation of reservations) {
+      const cause = unfrozenRegistrationCause(reservation.operationId);
+      update.run(cause.code, cause.message, JSON.stringify(cause.details), now, tx.storeId, tx.epoch, reservation.operationId);
+    }
+  });
+}
+
+function localRegistrationRetryRecovery(): string {
+  return (
+    `Remote registration is local execution only: reissue this registration for the same workflow under a NEW ` +
+    `operation id; the new operation creates the local lifecycle without applying or re-sending the declined ` +
+    `provider effect.`
+  );
+}
+
+function declinedRegistrationReplay(
+  operationId: string,
+  declined: Readonly<{ code: string; message: string; details: Record<string, unknown> }>,
+): Error & { code: string; details: Record<string, unknown> } {
+  const recovery = localRegistrationRetryRecovery();
+  const error = new Error(`${declined.message} ${recovery}`) as Error & {
+    code: string;
+    details: Record<string, unknown>;
+  };
+  error.name = "RecordedCompositeRefusal";
+  error.code = declined.code;
+  error.details = {
+    ...declined.details,
+    operation_id: operationId,
+    phase: "declined",
+    recovery,
+  };
+  return error;
 }
 
 function pendingRegistrationRefusal(
@@ -629,11 +753,96 @@ function pendingRegistrationRefusal(
   );
 }
 
+function multiplePreparedRegistrationRefusal(
+  workflowId: string,
+  requestedOperationId: string,
+  states: ReadonlyArray<{ reservation: RegistrationReservation; state: RemoteEffectState }>,
+): StoreError {
+  const pending = states.map((entry) => ({
+    operation_id: entry.reservation.operationId,
+    provider_operation_id: entry.reservation.remoteOperationId,
+    state: entry.state === "absent" ? "unfrozen" : entry.state.state,
+  }));
+  return new StoreError(
+    "collaboration.operation-partial",
+    `workflow ${JSON.stringify(workflowId)} has ${String(states.length)} prepared registration reservations. ` +
+      `No single operation may create its lifecycle from only one of them; settle every other reservation first. ` +
+      `The requested operation id is ${JSON.stringify(requestedOperationId)}. Nothing was registered.`,
+    {
+      operation_id: states.find((entry) => entry.reservation.operationId === requestedOperationId)?.reservation.operationId ?? null,
+      requested_operation_id: requestedOperationId,
+      pending_operations: pending,
+      recovery:
+        `Inspect each provider intent with \`mstar store collaboration remote outbox-show --harness <abs> --operation ` +
+        `<uuid>\`. For every other listed operation, complete it under its own operation id when its intent is ` +
+        `confirmed; otherwise abandon a not-confirmed intent with \`mstar store collaboration remote outbox-abandon ` +
+        `--harness <abs> --operation <uuid> --reason <text>\` and reissue that operation id once to record its decline. ` +
+        `Retry this registration after every other prepared reservation is settled; an unfrozen reservation needs no ` +
+        `provider action and is settled by the same operation id's retry.`,
+    },
+  );
+}
+
+async function prepareRemoteRegistration(
+  context: ExecutionContext,
+  request: CatalogExecutionRequest & { expected: ExecutionToken },
+  identity: CatalogExecutionRequest,
+  requestHash: string,
+  legacyRequestHash: string | null,
+): Promise<{ kind: "done"; receipt: CatalogExecutionReceipt } | { kind: "resume" }> {
+  const workflowId = identity.workflow.workflowId;
+  const declined = await declinedRegistrationReservation(context, workflowId, identity.operationId);
+  if (declined !== null) throw declinedRegistrationReplay(identity.operationId, declined);
+
+  const pending = await preparedRegistrationReservations(context, workflowId);
+  if (pending.length === 0) {
+    return {
+      kind: "done",
+      receipt: await commitRemoteExecutionRegistration(context, request, identity, requestHash, legacyRequestHash, []),
+    };
+  }
+  const states: Array<{ reservation: RegistrationReservation; state: RemoteEffectState }> = [];
+  for (const reservation of pending) {
+    states.push({ reservation, state: await remoteEffectState(context, reservation.remoteOperationId) });
+  }
+  const requested = states.find((entry) => entry.reservation.operationId === identity.operationId);
+  const others = states.filter((entry) => entry.reservation.operationId !== identity.operationId);
+  if (pending.length === 1) {
+    if (requested !== undefined && requested.state !== "absent") return { kind: "resume" };
+    if (requested === undefined && others[0]!.state !== "absent") {
+      throw pendingRegistrationRefusal(workflowId, others[0]!.reservation.operationId, identity.operationId);
+    }
+    return {
+      kind: "done",
+      receipt: await commitRemoteExecutionRegistration(context, request, identity, requestHash, legacyRequestHash, pending),
+    };
+  }
+  if (others.some((entry) => entry.state !== "absent")) {
+    throw multiplePreparedRegistrationRefusal(workflowId, identity.operationId, states);
+  }
+  if (requested !== undefined && requested.state !== "absent") {
+    await declineUnfrozenRegistrations(context, others.map((entry) => entry.reservation));
+    return { kind: "resume" };
+  }
+  return {
+    kind: "done",
+    receipt: await commitRemoteExecutionRegistration(
+      context,
+      request,
+      identity,
+      requestHash,
+      legacyRequestHash,
+      pending,
+    ),
+  };
+}
+
 /**
  * The execution-only remote registration: a remote checkout keeps its catalog
- * on the provider, so a registration with no prepared reservation commits the
+ * on the provider, so a registration with no frozen provider effect commits the
  * local lifecycle and its receipt without a catalog delta, a composite
- * reservation, a catalog binding or a provider intent.
+ * reservation, a catalog binding or a provider intent. Prepared reservations
+ * that froze no provider effect are settled in the same transaction.
  */
 async function commitRemoteExecutionRegistration(
   context: ExecutionContext,
@@ -641,7 +850,16 @@ async function commitRemoteExecutionRegistration(
   identity: CatalogExecutionRequest,
   requestHash: string,
   legacyRequestHash: string | null,
+  declinedReservations: readonly RegistrationReservation[],
 ): Promise<CatalogExecutionReceipt> {
+  if (request.expectedCatalogRevision !== 0) {
+    throw new CatalogError(
+      "catalog.revision-conflict",
+      `remote registration is execution-only and has no local catalog revision, so an expectation of ` +
+        `${String(request.expectedCatalogRevision)} cannot be satisfied. Omit the catalog expectation or supply 0; ` +
+        `nothing was registered.`,
+    );
+  }
   return withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
       tx,
@@ -680,6 +898,17 @@ async function commitRemoteExecutionRegistration(
       revision: tx.execution.revision,
     });
     const now = new Date().toISOString();
+    if (declinedReservations.length > 0) {
+      const update = tx.db.prepare(
+        "update execution_collaboration_intents set phase = 'declined', cause_code = ?, cause_message = ?, " +
+          "cause_details_json = ?, updated_at = ? where execution_store_id = ? and execution_epoch = ? " +
+          "and operation_id = ? and phase = 'prepared'",
+      );
+      for (const reservation of declinedReservations) {
+        const cause = unfrozenRegistrationCause(reservation.operationId);
+        update.run(cause.code, cause.message, JSON.stringify(cause.details), now, tx.storeId, tx.epoch, reservation.operationId);
+      }
+    }
     writeExecutionCreation(tx, {
       caller: context.caller,
       creation,
@@ -699,10 +928,12 @@ async function commitRemoteExecutionRegistration(
       planId: null,
       now,
       receipt: { data: result, token: executionRootTokenOf(tx), storeId: tx.storeId, epoch: tx.epoch },
+      allowReservedIntent: true,
     });
     return result;
   });
 }
+
 
 function frozenCatalogExpectation(tx: ExecutionTransaction, key: CompositeKey): number | null {
   const row = tx.db
