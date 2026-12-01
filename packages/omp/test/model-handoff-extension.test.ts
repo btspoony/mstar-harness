@@ -1384,6 +1384,7 @@ describe("native coordinator tool on the ACTIVE route", () => {
 
     // A second bind by the same live holder replays the committed binding instead
     // of refusing, so exactly one owner remains and no second write commits.
+    const operationsAfterFirst = executionOperationCount(repo);
     const again = await harness.runCoordinatorTool({ operation: "bind", workflowId });
     expect(again.isError).toBe(false);
     expect(again.details.mstarCoordinator).toMatchObject({
@@ -1393,6 +1394,7 @@ describe("native coordinator tool on the ACTIVE route", () => {
       replayed: true,
     });
     expect(await activeCoordinatorOf(repo, workflowId)).toBe(hostId);
+    expect(executionOperationCount(repo)).toBe(operationsAfterFirst);
   }, 120_000);
 
   test("a stale supplied CAS and a wrong-holder stop proof are refused through the registered handler without moving the owner", async () => {

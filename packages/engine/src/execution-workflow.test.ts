@@ -4964,12 +4964,14 @@ describe("execution-workflow-reopen: \u00A74.2 a closed lifecycle returns to run
 
 /** The fixture's compass with a real `## Plans` / `## PR stack` body. A `null`
  * stack omits the section entirely: the aggregate-rollout shape the rule has to
- * refuse while an earlier Done plan has no row.
+ * refuse while an earlier Done plan has no row. `withBuild` extends each row
+ * with the optional `Build` column.
  * see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md */
 function writeLayerCompass(
   fixture: Fixture,
   plans: ReadonlyArray<[string, string]>,
   stack: readonly string[] | null,
+  withBuild = false,
 ): void {
   writeText(fixture.compassPath, [
     "---",
@@ -4992,8 +4994,8 @@ function writeLayerCompass(
     ...(stack === null ? [] : [
       "## PR stack",
       "",
-      "| # | Accountable plan | Repo / PR | Branch refs | Witnessed base -> head | Readiness | Merge evidence |",
-      "|---|---|---|---|---|---|---|",
+      `| # | Accountable plan | Repo / PR | Branch refs | Witnessed base -> head | Readiness | Merge evidence |${withBuild ? " Build |" : ""}`,
+      `|---|---|---|---|---|---|---|${withBuild ? "---|" : ""}`,
       ...stack,
       "",
     ]),
@@ -5165,6 +5167,56 @@ describe("execution-workflow: iteration layer publication on complete", () => {
 
   test("the same completion passes once the earlier plan's PR stack row exists", async () => {
     const { fixture, complete } = await iterationCompletion("layer-row-present", ["p-earlier"]);
+    writeLayerCompass(
+      fixture,
+      [["p-earlier", "Done"], [PLAN_ID, "InProgress"]],
+      ["| s1 | p-earlier | o/r #6 | layer <- main | a -> b | landed | merged |"],
+    );
+    const completed = await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete);
+    expect(completed.data.plan.status).toBe("Done");
+  });
+
+  test("an earlier Done plan's real-PR row without a passing Build refuses as build-unproven", async () => {
+    const { fixture, complete } = await iterationCompletion("layer-build-missing", ["p-earlier"]);
+    writeLayerCompass(
+      fixture,
+      [["p-earlier", "Done"], [PLAN_ID, "InProgress"]],
+      ["| s1 | p-earlier | o/r #6 | layer <- main | a -> b | landed | merged | pending |"],
+      true,
+    );
+    const before = refusalFootprint(fixture.context);
+    const refusal = await refusalOf(() => mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete));
+    expect(refusal.code).toBe("coordination.layer-build-unproven");
+    expect(refusal.details).toMatchObject({
+      plan_id: PLAN_ID,
+      workflow_id: WORKFLOW_ID,
+      build_unproven_plan_ids: ["p-earlier"],
+    });
+    // The earlier plans HAVE rows, so none of them is unpublished: a shared key
+    // would report every one of them as a missing record.
+    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+    expect(refusal.details).not.toHaveProperty("unpublished_plan_ids");
+    expect(typeof refusal.details.compass_ref).toBe("string");
+    expect(refusal.message).toContain('"p-earlier"');
+    expect(refusal.message).toContain("`Build` cell");
+    expect(refusal.message).toContain("--operation id");
+    expect(refusalFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("a passing Build cell on the earlier real-PR row lets the completion through", async () => {
+    const { fixture, complete } = await iterationCompletion("layer-build-pass", ["p-earlier"]);
+    writeLayerCompass(
+      fixture,
+      [["p-earlier", "Done"], [PLAN_ID, "InProgress"]],
+      ["| s1 | p-earlier | o/r #6 | layer <- main | a -> b | landed | merged | pass (cargo check) |"],
+      true,
+    );
+    const completed = await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete);
+    expect(completed.data.plan.status).toBe("Done");
+  });
+
+  test("a compass with no Build column still completes", async () => {
+    const { fixture, complete } = await iterationCompletion("layer-build-no-column", ["p-earlier"]);
     writeLayerCompass(
       fixture,
       [["p-earlier", "Done"], [PLAN_ID, "InProgress"]],

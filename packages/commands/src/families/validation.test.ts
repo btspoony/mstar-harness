@@ -5,11 +5,13 @@
  * and the refusal envelope a violating fixture earns.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import type { InvocationContext } from "../types.js";
+import path, { dirname, join } from "node:path";
+import type { CommandEffects, CommandEnvelope, InvocationContext } from "../types.js";
 import { getCommandDefinitions } from "../definitions.js";
+import { getCommandSchemas } from "./schema.js";
 
 function invocation(cwd: string): InvocationContext {
   return {
@@ -33,9 +35,13 @@ function lintDefinition() {
   return definition;
 }
 
+/** Every fixture in this file states this harness's methodology contract
+ * (plan bar, ADR buckets, spec skeleton, acceptance/iteration schemas), so a
+ * run names `--profile mstar`; a case asking the generic question overrides it.
+ * see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles */
 async function runLint(cwd: string, input: Record<string, unknown>) {
   const definition = lintDefinition();
-  return definition.execute(definition.input.parse(input), invocation(cwd));
+  return definition.execute(definition.input.parse({ profile: "mstar", ...input }), invocation(cwd));
 }
 
 /** Write `files` (relative path -> text) under a fresh temp root. */
@@ -102,6 +108,148 @@ Text.
 
 const SPECS_README = `# Specs\n\n| Page | Topic |\n|---|---|\n| [store](architecture/store.md) | store |\n`;
 
+describe("lint --profile", () => {
+  test("the definition publishes the option with its default", () => {
+    const descriptor = getCommandSchemas([lintDefinition()])[0]!;
+    expect(descriptor.cli.options).toContainEqual(expect.objectContaining({ key: "profile", defaultValue: "generic" }));
+    expect(descriptor.defaults.profile).toBe("generic");
+  });
+
+  test("an unknown profile value refuses with exit 2, naming both values", async () => {
+    const result = await runLint(tmpdir(), { target: "x", profile: "strict" });
+    if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
+    expect(result.exitCode).toBe(2);
+    expect(result.message).toContain('usage: lint --profile must be generic | mstar, got "strict"');
+  });
+
+  test("an explicit mstar-only type under generic refuses, naming --profile mstar", async () => {
+    const result = await withTree({ "plans/20260101-x.md": "# Plan\n\n## Goal\nShip TBD.\n" }, (dir) => runLint(dir, { target: "plans", type: "plan", profile: "generic" }));
+    if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
+    expect(result.exitCode).toBe(2);
+    expect(result.message).toContain("runs mstar rules only - pass --profile mstar");
+    expect(result.message).toContain("generic has no rule for plan | strategy | report | finding | acceptance | iteration | provenance");
+  });
+
+  test("a generic walk skips an mstar-only inferred type and still judges code", async () => {
+    const result = await withTree(
+      {
+        "plans/20260101-x.md": "# Plan\n\n## Goal\nShip TBD.\n",
+        "STRATEGY.md": "# Strategy\n\nNo sections here.\n",
+        "scan.ts": "// shortcut: one queue\nconst a = 1;\n",
+      },
+      (dir) => runLint(dir, { target: dir, profile: "generic" }),
+    );
+    expect(lintFiles(result).map((file) => file.replace(/\\/g, "/")).filter((file) => !file.includes("scan.ts"))).toEqual([]);
+    expect(lintCodes(result)).toEqual(["lint.simplify.no-upgrade-path"]);
+  });
+});
+
+describe("lint generic matrix", () => {
+  test("skill: generic keeps the missing-frontmatter code and skips the name/description contract", async () => {
+    const missing = await withTree({ "bad/SKILL.md": "# Body\n" }, (dir) => runLint(dir, { target: "bad/SKILL.md", profile: "generic" }));
+    expect(JSON.stringify(missing.details)).toContain("lint.frontmatter.missing");
+    const named = await withTree({ "bad/SKILL.md": "---\nname: My-Skill\n---\n\n# Body\n" }, (dir) => runLint(dir, { target: "bad/SKILL.md", profile: "generic" }));
+    expect(named).toMatchObject({ status: "ok", exitCode: 0 });
+  });
+
+  test("adr tree: generic reports the fence and no bucket/class/status/section code", async () => {
+    const tree = {
+      "adr/nonsense/architecture/2026-01-01-x.md": ADR,
+      "adr/implemented/nonsense/2026-01-02-y.md": ADR,
+      "adr/archived/architecture/2026-01-03-z.md": ADR,
+      "adr/implemented/architecture/2026-01-04-broken.md": `${ADR}\n\`\`\`\nunclosed\n`,
+    };
+    const generic = await withTree(tree, (dir) => runLint(dir, { target: "adr", type: "adr", profile: "generic" }));
+    expect(lintCodes(generic)).toEqual(["lint.adr.fence-unclosed"]);
+
+    const mstar = await withTree(tree, (dir) => runLint(dir, { target: "adr", type: "adr" }));
+    expect(lintCodes(mstar)).toEqual(expect.arrayContaining(["lint.adr.bucket-unknown", "lint.adr.class-unknown", "lint.adr.archive-line-missing", "lint.adr.fence-unclosed"]));
+  });
+
+  test("adr file: generic checks the fence only, and a path outside {bucket}/{class}/ is not a usage error", async () => {
+    const result = await withTree({ "notes/2026-01-04-loose.md": `${ADR}\n\`\`\`\nunclosed\n` }, (dir) => runLint(dir, { target: "notes/2026-01-04-loose.md", type: "adr", profile: "generic" }));
+    expect(result.status).toBe("refused");
+    expect(JSON.stringify(result.details)).toContain("lint.adr.fence-unclosed");
+    expect(JSON.stringify(result.details)).not.toContain("lint.adr.name-shape");
+    // see packages/engine/src/lint.ts `unclosedFenceFailure` — the message names
+    // the checkout-relative document, never the caller's absolute path.
+    const data = result.details as { results: { violations: { message: string }[] }[] };
+    expect(data.results[0]!.violations[0]!.message).toMatch(/^notes\/2026-01-04-loose\.md:/);
+  });
+
+  test("specs doc: generic reports the fence and skips the skeleton, name shape and local path", async () => {
+    const doc = `${SPEC}\n## Consequences\n\nText.\n\nSee .mstar/plans/x.md.\n`;
+    const generic = await withTree({ "specs/architecture/store-v2.md": doc }, (dir) => runLint(dir, { target: "specs/architecture/store-v2.md", type: "specs", profile: "generic" }));
+    expect(generic).toMatchObject({ status: "ok", exitCode: 0 });
+
+    const mstar = await withTree({ "specs/architecture/store-v2.md": doc }, (dir) => runLint(dir, { target: "specs/architecture/store-v2.md", type: "specs" }));
+    expect(JSON.stringify(mstar.details)).toContain("lint.specs.name-shape");
+    expect(JSON.stringify(mstar.details)).toContain("lint.specs.section-banned");
+    expect(JSON.stringify(mstar.details)).toContain("lint.specs.local-path");
+  });
+
+  test("specs tree: generic keeps a dead index link and skips the layout, index and not-linked codes", async () => {
+    const tree = { "specs/README.md": "| Page | Topic |\n|---|---|\n| [gone](architecture/gone.md) | gone |\n", "specs/store.md": SPEC };
+    const generic = await withTree(tree, (dir) => runLint(dir, { target: "specs", type: "specs", profile: "generic" }));
+    expect(lintCodes(generic)).toEqual(["lint.specs.link-missing"]);
+    expect(JSON.stringify(generic.details)).toContain("does not resolve");
+
+    const mstar = await withTree(tree, (dir) => runLint(dir, { target: "specs", type: "specs" }));
+    expect(JSON.stringify(mstar.details)).toContain("lint.specs.location-invalid");
+    expect(JSON.stringify(mstar.details)).toContain("not linked from README.md");
+  });
+
+  test("knowledge: generic keeps the missing-frontmatter code and skips every other schema code", async () => {
+    const generic = await withTree(
+      { "knowledge/a.md": "No frontmatter.\n", "knowledge/b.md": knowledgeDoc.replace("severity: low\n", "") },
+      (dir) => runLint(dir, { target: "knowledge", type: "knowledge", profile: "generic" }),
+    );
+    expect(lintCodes(generic)).toEqual(["compound.schema.missing-frontmatter"]);
+  });
+
+  test("an explicit single file of an mstar-only type keeps its row and carries no generic violation", async () => {
+    const result = await withTree(
+      { "STRATEGY.md": "# Strategy\n\nNo sections here.\n" },
+      (dir) => runLint(dir, { target: "STRATEGY.md", profile: "generic" }),
+    );
+    expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+    expect(lintFiles(result)).toHaveLength(1);
+    expect(lintCodes(result)).toEqual([]);
+  });
+
+  test("a non-Markdown file under plans/ is code, so a walk and --type code agree", async () => {
+    const tree = { "plans/scan.ts": "// shortcut: one queue\nconst a = 1;\n" };
+    const walked = await withTree(tree, (dir) => runLint(dir, { target: dir, profile: "generic" }));
+    const forced = await withTree(tree, (dir) => runLint(dir, { target: "plans", type: "code", profile: "generic" }));
+    expect(lintCodes(walked)).toEqual(["lint.simplify.no-upgrade-path"]);
+    expect(lintFiles(walked).map((file) => path.basename(file))).toEqual(lintFiles(forced).map((file) => path.basename(file)));
+  });
+
+  test("a template inside a bucket keeps the fence check under generic", async () => {
+    const tree = { "adr/implemented/architecture/TEMPLATE.md": `${ADR}\n\`\`\`\nunclosed\n` };
+    const generic = await withTree(tree, (dir) => runLint(dir, { target: "adr", type: "adr", profile: "generic" }));
+    expect(lintCodes(generic)).toEqual(["lint.adr.fence-unclosed"]);
+  });
+
+  test("the refusal recovery keeps the profile and the type that selected the check", async () => {
+    const result = await withTree(
+      { "review/pm-acceptance.md": ACCEPTANCE_REPORT.replace("gate: pm-acceptance\n", "") },
+      (dir) => runLint(dir, { target: "review/pm-acceptance.md", type: "acceptance" }),
+    );
+    const recovery = result.status === "ok" ? "" : String(result.details?.recovery ?? "");
+    expect(recovery).toContain("--type acceptance");
+    expect(recovery).toContain("--profile mstar");
+  });
+
+  test("code: the comment rules are identical under both profiles", async () => {
+    const tree = { "scan.ts": "// shortcut: one queue\n// returns the value\nconst a = 1;\n" };
+    const generic = await withTree(tree, (dir) => runLint(dir, { target: "scan.ts", type: "code", profile: "generic" }));
+    const mstar = await withTree(tree, (dir) => runLint(dir, { target: "scan.ts", type: "code" }));
+    expect(lintCodes(generic)).toEqual(lintCodes(mstar));
+    expect(lintCodes(generic)).toEqual(["lint.simplify.no-upgrade-path"]);
+  });
+});
+
 describe("lint --type specs|adr — known types", () => {
   test("the usage string lists both document layers", async () => {
     const result = await runLint(tmpdir(), { target: "x", type: "nope" });
@@ -143,9 +291,13 @@ describe("lint --type specs", () => {
     );
     expect(result.status).toBe("refused");
     expect(JSON.stringify(result.details)).toContain("rerun mstar lint");
-    const data = result.details as { results: Array<{ file: string; violations: unknown[] }> };
-    expect(data.results).toHaveLength(1);
-    expect(data.results[0]!.violations.length).toBeGreaterThan(0);
+    // see packages/commands/src/families/validation.ts lintDocLayer — one row
+    // per document for document findings, and one row for the corpus when the
+    // only findings are tree-level (a missing index names no document).
+    const data = result.details as { results: Array<{ file: string; violations: { code: string }[] }> };
+    const codes = data.results.flatMap((row) => row.violations.map((violation) => violation.code));
+    expect(codes).toContain("lint.specs.index-missing");
+    expect(codes).toContain("lint.specs.section-missing");
   });
 });
 
@@ -546,5 +698,1012 @@ describe("lint --type iteration", () => {
       (dir) => runLint(dir, { target: "notes/readme.md", type: "iteration" }),
     );
     expect(result).toMatchObject({ status: "ok", exitCode: 0, data: { results: [] } });
+  });
+});
+
+/** see packages/commands/src/families/validation.ts lint — the `results[]` files
+ * an envelope carries, whether it passed or was refused. */
+function lintFiles(envelope: CommandEnvelope): string[] {
+  const rows: unknown = envelope.details?.results ?? (envelope.status === "ok" && envelope.data !== null && typeof envelope.data === "object" && "results" in envelope.data ? envelope.data.results : undefined);
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((row: unknown) => row !== null && typeof row === "object" && "file" in row && typeof row.file === "string" ? [row.file] : []);
+}
+
+/** Every violation code across an envelope's `results[]` rows, in row order.
+ * see packages/commands/src/families/validation.ts `lintOne` */
+function lintCodes(envelope: CommandEnvelope): string[] {
+  const rows: unknown = envelope.details?.results ?? (envelope.status === "ok" && envelope.data !== null && typeof envelope.data === "object" && "results" in envelope.data ? envelope.data.results : undefined);
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((row: unknown) => {
+    if (row === null || typeof row !== "object" || !("violations" in row) || !Array.isArray(row.violations)) return [];
+    return row.violations.flatMap((violation: unknown) =>
+      violation !== null && typeof violation === "object" && "code" in violation && typeof violation.code === "string" ? [violation.code] : []);
+  });
+}
+
+/** see packages/commands/test/validation.test.ts — a temp checkout: `git init`,
+ * one base commit, then the caller's edits. */
+async function withRepo(files: Record<string, string>, run: (dir: string) => Promise<void>): Promise<void> {
+  // see packages/engine/src/worktree.ts — the probe answers the physical path, so
+  // the fixture root is canonicalized (`/var` vs `/private/var`) before comparison.
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "lint-corpus-")));
+  const git = (...args: string[]): void => {
+    execFileSync("git", ["-c", "user.email=lint-test@example.com", "-c", "user.name=Lint Test", "-c", "commit.gpgsign=false", ...args], { cwd: dir, stdio: "ignore" });
+  };
+  try {
+    for (const [rel, text] of Object.entries(files)) {
+      const target = join(dir, rel);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, text);
+    }
+    git("init", "-q", "-b", "main");
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    await run(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** see skills/mstar-coding-behavior/references/comments.md § Ratchet — the diff
+ * map is read through the effect seam, so a diff-base case runs real git. */
+const realSpawn: CommandEffects["spawn"] = async ({ argv, cwd }) => {
+  try {
+    const stdout = execFileSync(argv[0]!, argv.slice(1), { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    return { exitCode: 0, signal: null, stdout, stderr: "" };
+  } catch (error) {
+    const failure: { status?: number | null; stdout?: string; stderr?: string } = error as never;
+    return { exitCode: failure.status ?? 1, signal: null, stdout: failure.stdout ?? "", stderr: failure.stderr ?? "" };
+  }
+};
+
+/** see packages/commands/src/families/validation.test.ts "lint --annotations" — the ratchet run with a stderr capture. */
+function captureAnnotations(dir: string, input: Record<string, unknown>) {
+  const stderr: string[] = [];
+  const definition = lintDefinition();
+  const base = invocation(dir);
+  return definition.execute(definition.input.parse({ profile: "mstar", ...input }), {
+    ...base,
+    effects: { ...base.effects, spawn: realSpawn, writeStderr: (line: string) => stderr.push(line) },
+  }).then((envelope) => ({ envelope, stderr }));
+}
+
+function runLintInRepo(dir: string, input: Record<string, unknown>) {
+  const definition = lintDefinition();
+  const base = invocation(dir);
+  return definition.execute(definition.input.parse({ profile: "mstar", ...input }), { ...base, effects: { ...base.effects, spawn: realSpawn } });
+}
+
+describe("lint --type adr|specs resolves its directory", () => {
+  test("a repo declaring adr_dir resolves that directory", async () => {
+    await withRepo({ ".mstarc": "[config]\nadr_dir=docs/adr\n", "docs/adr/implemented/architecture/2026-01-01-example.md": ADR }, async (dir) => {
+      const result = await runLintInRepo(dir, { type: "adr" });
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(lintFiles(result)).toEqual([join(dir, "docs", "adr")]);
+    });
+  });
+
+  test("a repo without .mstarc resolves the documented candidate chain", async () => {
+    await withRepo({ "docs/adr/implemented/architecture/2026-01-01-example.md": ADR }, async (dir) => {
+      const result = await runLintInRepo(dir, { type: "adr" });
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(lintFiles(result)).toEqual([join(dir, "docs", "adr")]);
+    });
+  });
+
+  test("an explicit target wins and no resolver runs", async () => {
+    await withRepo({
+      ".mstarc": "[config]\nadr_dir=docs/adr\n",
+      "docs/adr/implemented/architecture/2026-01-01-example.md": ADR,
+      "elsewhere/archived/architecture/2026-01-02-old.md": ADR,
+    }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "elsewhere", type: "adr" });
+      expect(result.status).toBe("refused");
+      expect(JSON.stringify(result.details)).toContain("lint.adr.archive-line-missing");
+      // see packages/commands/src/families/validation.ts lintDocLayer — a tree
+      // finding names its own document, so the row is that file.
+      expect(lintFiles(result)).toEqual([join(dir, "elsewhere", "archived", "architecture", "2026-01-02-old.md")]);
+    });
+  });
+
+  test("an absent corpus refuses lint.corpus.absent and creates nothing", async () => {
+    await withRepo({ "README.md": "# Repo\n" }, async (dir) => {
+      const result = await runLintInRepo(dir, { type: "adr" });
+      if (result.status !== "refused") throw new Error(`expected a refusal envelope, got ${result.status}`);
+      expect(result).toMatchObject({ exitCode: 1, code: "lint.corpus.absent" });
+      const resolved = join(dir, ".agents", "adr");
+      expect(result.message).toContain(resolved);
+      expect(result.message).toContain("nothing was created");
+      expect(result.details).toMatchObject({ type: "adr", key: "adr_dir", resolved, candidates: [resolved, join(dir, "docs", "adr")] });
+      expect(result.details?.recovery).toContain("declare adr_dir in .mstarc");
+      expect(existsSync(join(dir, ".agents"))).toBe(false);
+    });
+  });
+
+  test("a declared but missing directory names the declaration, not a chain", async () => {
+    await withRepo({ ".mstarc": "[config]\nadr_dir=docs/adr\n", "README.md": "# Repo\n" }, async (dir) => {
+      const result = await runLintInRepo(dir, { type: "adr" });
+      if (result.status !== "refused") throw new Error(`expected a refusal envelope, got ${result.status}`);
+      expect(result).toMatchObject({ code: "lint.corpus.absent", details: { resolved: join(dir, "docs", "adr") } });
+      // see packages/engine/src/path.ts trackedDirCandidates — the declaration is
+      // reported as the resolver resolved it, and it is the only path tried.
+      expect(result.message).toContain(`.mstarc [config] adr_dir = ${join(dir, "docs", "adr")}`);
+      expect(result.message).toContain(`candidates tried: ${join(dir, "docs", "adr")}`);
+    });
+  });
+
+  test("an empty declared directory is judged, not reported absent", async () => {
+    await withRepo({ ".mstarc": "[config]\nadr_dir=docs/adr\n", "README.md": "# Repo\n" }, async (dir) => {
+      mkdirSync(join(dir, "docs", "adr"), { recursive: true });
+      const result = await runLintInRepo(dir, { type: "adr" });
+      if (result.status !== "ok") throw new Error(`expected an ok envelope, got ${result.status}`);
+      expect(JSON.stringify(result.data)).toBe(JSON.stringify({ results: [{ file: join(dir, "docs", "adr"), violations: [], markers: [] }] }));
+    });
+  });
+
+  test("an empty declared specs tree is judged, not reported absent", async () => {
+    await withRepo({ ".mstarc": "[config]\nspecs_dir=docs/specs\n", "README.md": "# Repo\n" }, async (dir) => {
+      mkdirSync(join(dir, "docs", "specs"), { recursive: true });
+      const result = await runLintInRepo(dir, { type: "specs" });
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(lintFiles(result)).toEqual([join(dir, "docs", "specs")]);
+    });
+  });
+
+  test("omitting both the target and --type refuses with the corpus text", async () => {
+    await withRepo({ "README.md": "# Repo\n" }, async (dir) => {
+      const result = await runLintInRepo(dir, {});
+      if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
+      expect(result.message).toContain("--type adr | specs | knowledge");
+    });
+  });
+
+  test("omitting the target under another type refuses naming the flag", async () => {
+    await withRepo({ "README.md": "# Repo\n" }, async (dir) => {
+      const result = await runLintInRepo(dir, { type: "plan" });
+      if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
+      expect(result.message).toContain("--type plan needs a target");
+      expect(result.message).toContain("adr | specs | knowledge");
+    });
+  });
+
+  test("an invocation outside a checkout refuses instead of guessing a root", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lint-norepo-"));
+    try {
+      const result = await runLintInRepo(dir, { type: "specs" });
+      if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
+      expect(result.message).toContain("is not inside one");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+
+  test("the published contract requires no field, and --type specs needs no target", async () => {
+    expect(getCommandSchemas([lintDefinition()])[0]!.required).toEqual([]);
+    await withRepo({ "docs/specs/README.md": SPECS_README, "docs/specs/architecture/store.md": SPEC }, async (dir) => {
+      const result = await runLintInRepo(dir, { type: "specs" });
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(lintFiles(result)).toEqual([join(dir, "docs", "specs")]);
+    });
+  });
+});
+
+const knowledgeDoc = "---\nmodule: lint\ndate: 2026-01-01\nproblem_type: convention\ncategory: conventions\nseverity: low\n---\n\n# Doc\n";
+
+describe("lint --type knowledge", () => {
+  test("a missing required field is refused under the engine's schema code", async () => {
+    await withRepo({ "docs/knowledge/conventions/example.md": knowledgeDoc.replace("severity: low\n", "") }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "docs/knowledge", type: "knowledge" });
+      expect(result.status).toBe("refused");
+      expect(lintFiles(result)).toEqual([join(dir, "docs", "knowledge", "conventions", "example.md")]);
+      expect(JSON.stringify(result.details)).toContain("compound.schema.missing-field");
+    });
+  });
+
+  test("every document is validated and a README is skipped", async () => {
+    const missing = knowledgeDoc.replace("severity: low", "");
+    await withRepo({
+      "docs/knowledge/README.md": "No frontmatter - this guide carries no schema.\n",
+      "docs/knowledge/conventions/good.md": knowledgeDoc,
+      "docs/knowledge/conventions/bad.md": missing,
+      "docs/knowledge/readme.md": "lowercase basename is skipped too\n",
+    }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "docs/knowledge", type: "knowledge" });
+      expect(result.status).toBe("refused");
+      // see packages/commands/src/families/validation.ts `lintCorpus` - readdir
+      // order is filesystem-dependent, so the rows are compared as a set.
+      const good = join(dir, "docs", "knowledge", "conventions", "good.md");
+      const bad = join(dir, "docs", "knowledge", "conventions", "bad.md");
+      expect([...lintFiles(result)].sort()).toEqual([good, bad].sort());
+      const details = result.details as { results: { file: string; violations: { code: string }[] }[] };
+      const codesByFile = new Map(details.results.map(({ file, violations }) => [file, violations.map(({ code }) => code)]));
+      expect(codesByFile.get(good)).toEqual([]);
+      expect(codesByFile.get(bad)).toEqual(["compound.schema.missing-field"]);
+    });
+  });
+
+  test("a file target refuses, naming compound validate", async () => {
+    await withRepo({ "docs/knowledge/conventions/good.md": knowledgeDoc }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "docs/knowledge/conventions/good.md", type: "knowledge" });
+      if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
+      expect(result.message).toContain("compound validate <doc> checks one document");
+    });
+  });
+
+  test("an absent knowledge root refuses lint.corpus.absent", async () => {
+    await withRepo({ "README.md": "# Repo\n" }, async (dir) => {
+      const result = await runLintInRepo(dir, { type: "knowledge" });
+      if (result.status !== "refused") throw new Error(`expected a refusal envelope, got ${result.status}`);
+      expect(result.code).toBe("lint.corpus.absent");
+      expect(existsSync(join(dir, ".agents"))).toBe(false);
+    });
+  });
+});
+
+describe("lint on a connection that declared no workspace", () => {
+  /** see packages/commands/src/families/validation.ts `pathInputs` — an MCP
+   * connection without `--workspace` publishes `launchDirectory: true`, so its
+   * `cwd` is the HOST's checkout; a run that took an omitted target from it
+   * would answer about a repository the caller never named. */
+  async function runLaunchDirectoryLint(cwd: string, input: Record<string, unknown>) {
+    const definition = lintDefinition();
+    const base = invocation(cwd);
+    return definition.execute(definition.input.parse({ profile: "mstar", ...input }), { ...base, launchDirectory: true });
+  }
+
+  test("an omitted target refuses and asks for one instead of reading the launch directory", async () => {
+    await withRepo({ "docs/knowledge/conventions/example.md": knowledgeDoc }, async (dir) => {
+      const result = await runLaunchDirectoryLint(dir, { type: "knowledge" });
+      if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
+      expect(result.code).toBe("command.invalid-input");
+      expect(result.message).toContain("the lint target would come from this invocation's working directory");
+      expect(result.details?.recovery).toContain("mstar mcp --workspace");
+    });
+  });
+
+  test("an omitted target with no --type refuses too, rather than resolving the cwd", async () => {
+    await withRepo({ "scan.ts": "const a = 1;\n" }, async (dir) => {
+      const result = await runLaunchDirectoryLint(dir, {});
+      expect(result.status).toBe("usage");
+      expect(result.code).toBe("command.invalid-input");
+    });
+  });
+
+  test("a named absolute target still runs, so the rule refuses only the launch defaults", async () => {
+    await withRepo({ "docs/knowledge/conventions/example.md": knowledgeDoc }, async (dir) => {
+      const result = await runLaunchDirectoryLint(dir, { target: join(dir, "docs/knowledge"), type: "knowledge" });
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(lintFiles(result)).toEqual([join(dir, "docs/knowledge", "conventions", "example.md")]);
+    });
+  });
+});
+
+const MARKDOWN_LINK_TREE = {
+  "docs/guide.md": "# Guide\n\n## Target\n\nText.\n",
+  "docs/index.md": "[dead](absent.md)\n[anchor](guide.md#nope)\n[good](guide.md#target)\n",
+};
+
+describe("lint --type markdown", () => {
+  test("a dead link and a missing anchor each carry their code and line", async () => {
+    await withRepo(MARKDOWN_LINK_TREE, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+      expect(result.status).toBe("refused");
+      const details = result.details as { results: { file: string; violations: { code: string; line?: number }[] }[] };
+      // see packages/commands/src/families/validation.ts — one row per kept source, in tracked-path order.
+      expect(details.results.map(({ file }) => file)).toEqual([join(dir, "docs", "guide.md"), join(dir, "docs", "index.md")]);
+      expect(details.results[0]!.violations).toEqual([]);
+      expect(details.results[1]!.violations.map(({ code, line }) => ({ code, line }))).toEqual([
+        { code: "lint.markdown.link-missing-target", line: 1 },
+        { code: "lint.markdown.anchor-missing", line: 2 },
+      ]);
+    });
+  });
+
+  test("a link that leaves the checkout is link-escapes-root", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "lint-markdown-outside-"));
+    try {
+      writeFileSync(join(outside, "far.md"), "# Far\n");
+      await withRepo({
+        "docs/index.md": "[far](link.md)\n",
+      }, async (dir) => {
+        // see packages/engine/src/markdown-links.ts — a symlink whose real path
+        // leaves the checkout is the escape the canonical-path check catches.
+        symlinkSync(join(outside, "far.md"), join(dir, "docs", "link.md"));
+        execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+        const result = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+        expect(result.status).toBe("refused");
+        expect(JSON.stringify(result.details)).toContain("lint.markdown.link-escapes-root");
+      });
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("a clean tree is ok with no violations", async () => {
+    await withRepo({ "docs/index.md": "[good](guide.md#target)\n", "docs/guide.md": "# Guide\n\n## Target\n" }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+    });
+  });
+
+  test("wrapping is off by default and reported only under --wrap", async () => {
+    const wrapped = "# Guide\n\nA paragraph that runs\nacross two physical lines.\n";
+    await withRepo({ "docs/guide.md": wrapped }, async (dir) => {
+      const off = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+      expect(off).toMatchObject({ status: "ok", exitCode: 0 });
+      const on = await runLintInRepo(dir, { target: "docs", type: "markdown", wrap: true });
+      expect(on.status).toBe("refused");
+      const details = on.details as { results: { violations: { code: string; line?: number; message: string }[] }[] };
+      expect(details.results[0]!.violations).toEqual([
+        expect.objectContaining({ code: "lint.markdown.paragraph-wrapped", line: 3 }),
+      ]);
+      expect(details.results[0]!.violations[0]!.message).toContain("3-4");
+    });
+  });
+
+  test("a tracked non-Markdown target resolves, and a fragment on it is unsupported", async () => {
+    await withRepo({
+      "docs/index.md": "[logo](assets/logo.svg) [shot](assets/shot.png) [src](../src/a.ts) [frag](assets/shot.png#id)\\n",
+      "docs/assets/logo.svg": "<svg></svg>\n",
+      "docs/assets/shot.png": "not really a png\n",
+      "src/a.ts": "const a = 1;\n",
+    }, async (dir) => {
+      // see packages/engine/src/markdown-links.ts readTrackedMarkdown — the
+      // target index is every tracked path, so an image or a source file is
+      // never a dead link merely because it is not Markdown.
+      const result = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+      const details = result.details as { results: { file: string; violations: { code: string; line?: number }[] }[] };
+      expect(details.results[0]!.violations.map(({ code }) => code)).toEqual(["lint.markdown.anchor-unsupported-fragment"]);
+    });
+  });
+
+  test("a newly tracked symlink is judged under --diff-base by its Git path", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "lint-markdown-alias-"));
+    try {
+      writeFileSync(join(outside, "far.md"), "# Far\n");
+      await withRepo({ "docs/index.md": "[alias](alias.md)\n" }, async (dir) => {
+        symlinkSync(join(outside, "far.md"), join(dir, "docs", "alias.md"));
+        execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+        const strict = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+        expect(JSON.stringify(strict.details)).toContain("lint.markdown.link-escapes-root");
+        // see packages/commands/src/families/validation.ts `touchedSource` — the
+        // diff records `b/docs/alias.md`, never the realpath outside the tree.
+        const ratcheted = await runLintInRepo(dir, { target: "docs", type: "markdown", diffBase: "HEAD" });
+        expect(JSON.stringify(ratcheted.details)).toContain("lint.markdown.link-escapes-root");
+      });
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("--wrap keeps a deleted tracked source's link-unreadable and does not crash", async () => {
+    await withRepo({ "docs/guide.md": "# Guide\n\nA paragraph that runs\nacross two lines.\n" }, async (dir) => {
+      rmSync(join(dir, "docs", "guide.md"));
+      const without = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+      expect(JSON.stringify(without.details)).toContain("lint.markdown.link-unreadable");
+      const wrapped = await runLintInRepo(dir, { target: "docs", type: "markdown", wrap: true });
+      expect(JSON.stringify(wrapped.details)).toContain("lint.markdown.link-unreadable");
+      expect(wrapped.status).toBe("refused");
+    });
+  });
+
+  test("--wrap never judges a source the link scan rejected", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "lint-markdown-wrap-"));
+    try {
+      // see packages/engine/src/markdown-links.ts `readSources` — a READABLE
+      // multi-paragraph document: a wrap pass that re-opened the rejected source
+      // would report its wrapped paragraphs as this repository's. An unreadable
+      // fixture proves nothing here, because the scan rejects the escaping
+      // symlink before it opens anything (the realpath test runs first).
+      writeFileSync(
+        join(outside, "external.md"),
+        "# External\n\nA paragraph that runs\nacross two lines.\n\nAnother paragraph that also runs\nacross two lines.\n",
+      );
+      await withRepo({ "docs/index.md": "[alias](alias.md)\n" }, async (dir) => {
+        symlinkSync(join(outside, "external.md"), join(dir, "docs", "alias.md"));
+        execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+        // see packages/engine/src/markdown-links.ts `readSources` — the wrap pass
+        // takes the sources that scan read, so external content is never parsed.
+        const result = await runLintInRepo(dir, { target: "docs", type: "markdown", wrap: true });
+        expect(result.status).toBe("refused");
+        expect(JSON.stringify(result.details)).not.toContain("lint.markdown.paragraph-wrapped");
+        const details = result.details as { results: { file: string; violations: { code: string }[] }[] };
+        expect(details.results.find(({ file }) => file.endsWith("/docs/alias.md"))?.violations.map(({ code }) => code))
+          .toEqual(["lint.markdown.link-escapes-root"]);
+      });
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("an in-checkout `..notes/` directory is accepted", async () => {
+    await withRepo({ "..notes/index.md": "# Notes\n\nA paragraph that runs\nacross lines.\n" }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "..notes", type: "markdown", wrap: true });
+      expect(result.status).toBe("refused");
+      const details = result.details as { results: { violations: { code: string }[] }[] };
+      expect(details.results[0]!.violations.map(({ code }) => code)).toEqual(["lint.markdown.paragraph-wrapped"]);
+    });
+  });
+
+  test("a specs tree at the checkout root keeps a changed document under `..notes`", async () => {
+    // see packages/commands/src/families/validation.ts `containsPath` - an
+    // in-checkout `..notes/bad.md` spells its relative form with a leading
+    // `..`, so a prefix test drops the whole tree from the ratchet.
+    await withRepo({
+      "README.md": "# Specs\n\n| Page | Topic |\n|---|---|\n| [bad](..notes/bad.md) | bad |\n",
+      "..notes/bad.md": SPEC,
+    }, async (dir) => {
+      writeFileSync(join(dir, "..notes", "bad.md"), `${SPEC}\n## Consequences\n\nSee .mstar/plans/x.md.\n`);
+      execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+      const result = await runLintInRepo(dir, { target: ".", type: "specs", diffBase: "HEAD" });
+      expect(result.status).toBe("refused");
+      expect(JSON.stringify(result.details)).toContain("lint.specs.local-path");
+    });
+  });
+
+  test("a directory reached through an in-checkout symlink resolves without a false refusal", async () => {
+    await withRepo({ "real/index.md": "[gone](absent.md)\n", "other/keep.md": "# Keep\n" }, async (dir) => {
+      symlinkSync(join(dir, "real"), join(dir, "alias"), "dir");
+      execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+      // see packages/commands/src/families/validation.ts canonicalScope — both
+      // the containment test and the tracked prefix read the real path, so an
+      // alias inside the checkout is judged under `real/`, never refused.
+      const result = await runLintInRepo(dir, { target: "alias", type: "markdown" });
+      expect(result.status).toBe("refused");
+      expect(JSON.stringify(result.details)).toContain("lint.markdown.link-missing-target");
+      expect(JSON.stringify(result.details)).not.toContain("other/keep.md");
+    });
+  });
+
+  test("a directory outside the checkout is refused, never reported ok", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "lint-markdown-target-"));
+    try {
+      writeFileSync(join(outside, "note.md"), "# Note\n");
+      await withRepo({ "docs/index.md": "# Docs\n" }, async (dir) => {
+        const result = await runLintInRepo(dir, { target: outside, type: "markdown" });
+        if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
+        expect(result.message).toContain("is outside the checkout at");
+      });
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("the definition description names both new types", () => {
+    expect(lintDefinition().description).toContain("knowledge");
+    expect(lintDefinition().description).toContain("markdown");
+    expect(lintDefinition().description).toContain("--wrap");
+  });
+});
+
+const PLAN_OK = "# Plan\n\n## Goal\nShip the module.\n";
+const PLAN_BAD = "# Plan\n\n## Goal\nShip TBD module.\n";
+const PLAN_DIR = "plans";
+
+describe("lint --diff-base ratchets every type", () => {
+  test("a new document file is judged once Git knows it", async () => {
+    // see packages/commands/src/families/validation.ts changedLineRanges — an
+    // untracked path never appears in `git diff <base>`, so stage the new file.
+    await withRepo({ "README.md": "# Repo\n" }, async (dir) => {
+      const added = join(dir, PLAN_DIR, "20260101-new.md");
+      mkdirSync(dirname(added), { recursive: true });
+      writeFileSync(added, PLAN_BAD);
+      execFileSync("git", ["add", PLAN_DIR], { cwd: dir, stdio: "ignore" });
+      const result = await runLintInRepo(dir, { target: join(dir, PLAN_DIR), type: "plan", diffBase: "HEAD" });
+      expect(result.status).toBe("refused");
+      expect(lintFiles(result)).toEqual([added]);
+    });
+  });
+
+  test("a modified document file is judged and an untouched one reports no row", async () => {
+    await withRepo({ [`${PLAN_DIR}/20260102-touched.md`]: PLAN_OK, [`${PLAN_DIR}/20260103-kept.md`]: PLAN_BAD }, async (dir) => {
+      writeFileSync(join(dir, PLAN_DIR, "20260102-touched.md"), `${PLAN_OK}\nExtra prose, now with TBD.\n`);
+      const result = await runLintInRepo(dir, { target: join(dir, PLAN_DIR), type: "plan", diffBase: "HEAD" });
+      expect(result.status).toBe("refused");
+      expect(lintFiles(result)).toEqual([join(dir, PLAN_DIR, "20260102-touched.md")]);
+    });
+  });
+
+  test("a document file whose only hunk is a deletion is still a touched file", async () => {
+    const base = "# Plan\n\n## Goal\nShip TBD module.\n\nA trailing prose line.\n";
+    await withRepo({ [`${PLAN_DIR}/20260104-shrink.md`]: base }, async (dir) => {
+      writeFileSync(join(dir, PLAN_DIR, "20260104-shrink.md"), base.replace("\nA trailing prose line.\n", ""));
+      const result = await runLintInRepo(dir, { target: join(dir, PLAN_DIR, "20260104-shrink.md"), type: "plan", diffBase: "HEAD" });
+      expect(result.status).toBe("refused");
+      expect(lintFiles(result)).toEqual([join(dir, PLAN_DIR, "20260104-shrink.md")]);
+    });
+  });
+
+  test("a deleted document file reports nothing", async () => {
+    await withRepo({ [`${PLAN_DIR}/20260105-gone.md`]: PLAN_BAD, [`${PLAN_DIR}/20260106-kept.md`]: PLAN_OK }, async (dir) => {
+      rmSync(join(dir, PLAN_DIR, "20260105-gone.md"));
+      const result = await runLintInRepo(dir, { target: join(dir, PLAN_DIR), type: "plan", diffBase: "HEAD" });
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(lintFiles(result)).toEqual([]);
+    });
+  });
+
+  test("an explicitly named untouched document keeps its row, so clean never reads as not selected", async () => {
+    // see packages/commands/src/families/validation.ts `lint` targets map - only
+    // a WALK may drop an untouched document; a target the caller named stays in
+    // `results[]` with no violations.
+    await withRepo({ [`${PLAN_DIR}/20261126-demo.md`]: ACCEPTANCE_REPORT }, async (dir) => {
+      const named = join(dir, PLAN_DIR, "20261126-demo.md");
+      const result = await runLintInRepo(dir, { target: named, type: "acceptance", diffBase: "HEAD" });
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(lintFiles(result)).toEqual([named]);
+    });
+  });
+
+  test("a deletion-only code change adds no line, so the comment above stays advisory", async () => {
+    await withRepo({ "scan.ts": "const a = 1;\n// unexplained\nconst b = 2;\n" }, async (dir) => {
+      writeFileSync(join(dir, "scan.ts"), "const a = 1;\n// unexplained\n");
+      const result = await runLintInRepo(dir, { target: join(dir, "scan.ts"), type: "code", diffBase: "HEAD" });
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+    });
+  });
+
+  test("an adr tree reports only the records the diff touches", async () => {
+    await withRepo({
+      "docs/adr/implemented/architecture/2026-01-01-kept.md": ADR,
+      "docs/adr/archived/architecture/2026-01-02-old.md": ADR,
+    }, async (dir) => {
+      expect(await runLintInRepo(dir, { target: join(dir, "docs/adr"), type: "adr", diffBase: "HEAD" })).toMatchObject({ status: "ok", exitCode: 0 });
+      writeFileSync(join(dir, "docs/adr/archived/architecture/2026-01-02-old.md"), `${ADR}\nMore prose.\n`);
+      const touched = await runLintInRepo(dir, { target: join(dir, "docs/adr"), type: "adr", diffBase: "HEAD" });
+      expect(touched.status).toBe("refused");
+      expect(JSON.stringify(touched.details)).toContain("lint.adr.archive-line-missing");
+    });
+  });
+
+  test("a specs tree judges each document: an untouched bad spec reports nothing", async () => {
+    // see packages/commands/src/families/validation.ts `lintDocLayer` — the
+    // specs tree ratchet is per DOCUMENT, so touching one member never drags a
+    // sibling the diff did not touch into the report.
+    await withRepo({
+      "docs/specs/README.md": "# Specs\n\n| Page | Topic |\n|---|---|\n| [bad](architecture/bad.md) | bad |\n| [kept](architecture/kept.md) | kept |\n",
+      "docs/specs/architecture/bad.md": "# Bad\n",
+      "docs/specs/architecture/kept.md": SPEC,
+    }, async (dir) => {
+      writeFileSync(join(dir, "docs/specs/architecture/kept.md"), `${SPEC}\nA trailing prose line.\n`);
+      const result = await runLintInRepo(dir, { target: join(dir, "docs/specs"), type: "specs", diffBase: "HEAD" });
+      // see packages/commands/src/families/validation.ts `lintDocLayer` - the
+      // untouched bad spec carries section findings the ratchet must drop, so
+      // the increment is clean and no row names it.
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(lintFiles(result)).toEqual([join(dir, "docs", "specs")]);
+      expect(JSON.stringify(result)).not.toContain("bad.md");
+    });
+  });
+
+  test("a touched spec still reports the tree-level missing index", async () => {
+    // see packages/commands/src/families/validation.ts `lintDocLayer` — the
+    // index-missing finding is tree-level (no `file`), and the directory itself
+    // never appears in the changed map, so its predicate is "any changed path
+    // below the corpus root" rather than a key lookup on the directory.
+    await withRepo({
+      "docs/specs/architecture/store.md": SPEC,
+      "docs/specs/architecture/other.md": SPEC,
+    }, async (dir) => {
+      writeFileSync(join(dir, "docs/specs/architecture/store.md"), `${SPEC}\nA trailing prose line.\n`);
+      const result = await runLintInRepo(dir, { target: join(dir, "docs/specs"), type: "specs", diffBase: "HEAD" });
+      expect(result.status).toBe("refused");
+      expect(JSON.stringify(result.details)).toContain("lint.specs.index-missing");
+    });
+  });
+
+  test("a named document keeps its row and still runs the type's checks", async () => {
+    // see packages/commands/src/families/validation.ts `lintDocLayer` — only a
+    // walk filters on the diff: a named document reports its own row (clean when
+    // untouched) and never skips the type's usage refusal.
+    await withRepo({ "docs/specs/architecture/store.md": SPEC }, async (dir) => {
+      const named = join(dir, "docs/specs/architecture/store.md");
+      const clean = await runLintInRepo(dir, { target: named, type: "specs", diffBase: "HEAD" });
+      expect(clean).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(lintFiles(clean)).toEqual([named]);
+      // see packages/commands/src/families/validation.ts `lintDocLayer` - a
+      // named file still goes through the type's checks: a broken one is judged.
+      writeFileSync(named, "# Store\n");
+      execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+      const judged = await runLintInRepo(dir, { target: named, type: "specs", diffBase: "HEAD~0" });
+      expect(judged.status).toBe("refused");
+      expect(JSON.stringify(judged.details)).toContain("lint.specs.section-missing");
+    });
+  });
+
+  test("a named specs tree runs whole once one of its files is touched", async () => {
+    await withRepo({ "docs/specs/README.md": SPECS_README, "docs/specs/architecture/store.md": SPEC }, async (dir) => {
+      expect(await runLintInRepo(dir, { target: join(dir, "docs/specs"), type: "specs", diffBase: "HEAD" })).toMatchObject({ status: "ok", exitCode: 0 });
+      writeFileSync(join(dir, "docs/specs/architecture/store.md"), `${SPEC}\n## Consequences\n\nText.\n`);
+      expect((await runLintInRepo(dir, { target: join(dir, "docs/specs"), type: "specs", diffBase: "HEAD" })).status).toBe("refused");
+    });
+  });
+
+  test("without --diff-base an untouched document still reports", async () => {
+    await withRepo({ [`${PLAN_DIR}/20260107-plain.md`]: PLAN_BAD }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: join(dir, PLAN_DIR), type: "plan" });
+      expect(result.status).toBe("refused");
+      expect(lintFiles(result)).toHaveLength(1);
+    });
+  });
+});
+
+describe("lint --diff-base never writes the checkout", () => {
+  test("the Git index is byte-identical across a ratchet run", async () => {
+    // see packages/commands/src/families/validation.ts changedLineRanges —
+    // `diff.autoRefreshIndex=false` is what keeps `git diff` from refreshing and
+    // locking `.git/index`; a stale stat on a tracked file is the trigger.
+    await withRepo({ "scan.ts": "const a = 1;\n", "plans/20260101-x.md": "# Plan\n\n## Goal\nShip TBD.\n" }, async (dir) => {
+      const index = join(dir, ".git", "index");
+      // see packages/commands/src/families/validation.ts changedLineRanges — the
+      // index refresh is triggered by a tracked file whose stat moved.
+      execFileSync("touch", ["-t", "202001010000", join(dir, "scan.ts")], { cwd: dir, stdio: "ignore" });
+      const before = readFileSync(index);
+      const beforeStat = statSync(index).mtimeMs;
+      await runLintInRepo(dir, { target: join(dir, "scan.ts"), type: "code", diffBase: "HEAD" });
+      expect(readFileSync(index).equals(before)).toBe(true);
+      expect(statSync(index).mtimeMs).toBe(beforeStat);
+    });
+  });
+
+  test("a renamed record is judged at its new path", async () => {
+    // see packages/commands/src/families/validation.ts changedLineRanges —
+    // `--no-renames` turns a pure rename into delete + add so the new path keeps
+    // a `+++ b/<path>` key; without it the moved record has no header at all.
+    await withRepo({ "docs/adr/implemented/architecture/2026-01-01-moved.md": ADR }, async (dir) => {
+      const from = join(dir, "docs/adr/implemented/architecture/2026-01-01-moved.md");
+      const to = join(dir, "docs/adr/archived/architecture/2026-01-01-moved.md");
+      mkdirSync(dirname(to), { recursive: true });
+      execFileSync("git", ["mv", from, to], { cwd: dir, stdio: "ignore" });
+      const result = await runLintInRepo(dir, { target: join(dir, "docs/adr"), type: "adr", diffBase: "HEAD" });
+      expect(result.status).toBe("refused");
+      expect(JSON.stringify(result.details)).toContain("lint.adr.archive-line-missing");
+    });
+  });
+
+  test("a record under an illegal class reports the directory-level failure", async () => {
+    // see packages/engine/src/lint.ts lintAdrTree — `lint.adr.class-unknown`
+    // names the DIRECTORY, so the ratchet matches it when a touched file lives
+    // under it; a plain file-key lookup would swallow it as untouched.
+    await withRepo({ "docs/adr/implemented/architecture/2026-01-02-base.md": ADR }, async (dir) => {
+      const added = join(dir, "docs/adr/implemented/nonsense/2026-01-03-new.md");
+      mkdirSync(dirname(added), { recursive: true });
+      writeFileSync(added, ADR);
+      execFileSync("git", ["add", "docs/adr"], { cwd: dir, stdio: "ignore" });
+      const result = await runLintInRepo(dir, { target: join(dir, "docs/adr"), type: "adr", diffBase: "HEAD" });
+      expect(result.status).toBe("refused");
+      expect(JSON.stringify(result.details)).toContain("lint.adr.class-unknown");
+      // see packages/commands/src/families/validation.ts `lintDocLayer` - the
+      // directory-level failure borrows the touched record for its annotation,
+      // so `file=` is a file under that directory, never the directory itself.
+      // see packages/commands/src/families/validation.ts `annotate` - the
+      // annotation boundary skips a row whose subject is not a file, so the
+      // directory-level finding stays in the envelope without a `file=`.
+      const captured = await captureAnnotations(dir, { target: join(dir, "docs/adr"), type: "adr", diffBase: "HEAD", annotations: true });
+      const stderr = captured.stderr;
+      const errors = stderr.filter((line) => line.startsWith("::error "));
+      expect(errors.length).toBeGreaterThan(0);
+      expect(errors.every((line) => line.includes("file=docs/adr/implemented/nonsense/2026-01-03-new.md"))).toBe(true);
+      expect(errors.length).toBeGreaterThan(0);
+      expect(errors.every((line) => line.includes("file=docs/adr/implemented/nonsense/2026-01-03-new.md"))).toBe(true);
+    });
+  });
+});
+
+describe("lint resolves a corpus, never a single document", () => {
+  test("a .mstarc key pointing at a file refuses instead of checking that document", async () => {
+    await withRepo({ ".mstarc": "[config]\nspecs_dir=docs/store.md\n", "docs/store.md": SPEC }, async (dir) => {
+      const result = await runLintInRepo(dir, { type: "specs" });
+      if (result.status !== "refused") throw new Error(`expected a refusal envelope, got ${result.status}`);
+      expect(result.code).toBe("lint.corpus.not-directory");
+      expect(result.message).toContain(join(dir, "docs", "store.md"));
+      expect(result.message).toContain("which is a file");
+      expect(result.details?.recovery).toContain("declare specs_dir in .mstarc as a directory");
+    });
+  });
+
+  test("an explicitly passed file keeps the single-document check", async () => {
+    await withRepo({ "docs/store.md": SPEC }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "docs/store.md", type: "specs" });
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(lintFiles(result)).toEqual([join(dir, "docs", "store.md")]);
+    });
+  });
+});
+
+describe("lint keeps the unsupported-type refusal under --diff-base", () => {
+  test("an unclassifiable file is a usage refusal, not a clean ratchet run", async () => {
+    // see packages/commands/src/families/validation.ts lintOne — the null type
+    // must reach that refusal; the document skip arm would report exit 0.
+    await withRepo({ "README.txt": "plain prose\n" }, async (dir) => {
+      const advisory = await runLintInRepo(dir, { target: join(dir, "README.txt") });
+      expect(advisory).toMatchObject({ status: "usage", exitCode: 2 });
+      const ratcheted = await runLintInRepo(dir, { target: join(dir, "README.txt"), diffBase: "HEAD" });
+      if (ratcheted.status !== "usage") throw new Error(`expected a usage envelope, got ${ratcheted.status}`);
+      expect(ratcheted.exitCode).toBe(2);
+      expect(ratcheted.message).toContain("unsupported file type");
+    });
+  });
+});
+
+describe("lint --diff-base reads a rename without inventing lines", () => {
+  test("a pure rename of a code file does not report its existing comments", async () => {
+    // see packages/commands/src/families/validation.ts changedLineRanges — a
+    // rename seeds the destination with an EMPTY list, so the code arm has no
+    // line to report. `--no-renames` would turn every pre-existing line into an
+    // addition and fail this pre-existing comment.
+    await withRepo({ "pkg/scan.ts": "const a = 1;\n// unexplained existing comment\nconst b = 2;\n" }, async (dir) => {
+      mkdirSync(join(dir, "moved"), { recursive: true });
+      execFileSync("git", ["mv", "pkg/scan.ts", "moved/scan.ts"], { cwd: dir, stdio: "ignore" });
+      const result = await runLintInRepo(dir, { target: join(dir, "moved", "scan.ts"), type: "code", diffBase: "HEAD" });
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(result).toMatchObject({ data: { results: [{ file: join(dir, "moved", "scan.ts"), violations: [] }] } });
+    });
+  });
+
+  test("a rename that also modifies content still reports only the added line", async () => {
+    await withRepo({ "pkg/scan.ts": "const a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;\nconst e = 5;\n" }, async (dir) => {
+      mkdirSync(join(dir, "moved"), { recursive: true });
+      execFileSync("git", ["mv", "pkg/scan.ts", "moved/scan.ts"], { cwd: dir, stdio: "ignore" });
+      writeFileSync(join(dir, "moved/scan.ts"), "const a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;\nconst e = 5;\n// unexplained new comment\n");
+      const result = await runLintInRepo(dir, { target: join(dir, "moved", "scan.ts"), type: "code", diffBase: "HEAD" });
+      expect(result.status).toBe("refused");
+      const details = result.details as { results: { violations: { message: string }[] }[] };
+      expect(details.results[0]!.violations.map(({ message }) => message)).toEqual([expect.stringContaining("line 6")]);
+    });
+  });
+
+  test("a record renamed across buckets is judged at its new path", async () => {
+    await withRepo({ "docs/adr/implemented/architecture/2026-01-01-moved.md": ADR }, async (dir) => {
+      mkdirSync(join(dir, "docs/adr/archived/architecture"), { recursive: true });
+      execFileSync("git", ["mv", "docs/adr/implemented/architecture/2026-01-01-moved.md", "docs/adr/archived/architecture/2026-01-01-moved.md"], { cwd: dir, stdio: "ignore" });
+      const result = await runLintInRepo(dir, { target: join(dir, "docs/adr"), type: "adr", diffBase: "HEAD" });
+      expect(result.status).toBe("refused");
+      expect(JSON.stringify(result.details)).toContain("lint.adr.archive-line-missing");
+    });
+  });
+});
+
+describe("lint --diff-base writes no Git state", () => {
+  test("a caching textconv driver creates no notes ref", async () => {
+    // see packages/commands/src/families/validation.ts changedLineRanges —
+    // `--no-textconv` is the flag that stops `cachetextconv` from writing
+    // `refs/notes/textconv/<driver>`; `--no-ext-diff` does not cover it.
+    await withRepo({ "scan.ts": "const a = 1;\n", ".gitattributes": "*.ts diff=tsf\n" }, async (dir) => {
+      const git = (...args: string[]): string => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      git("config", "diff.tsf.textconv", "cat");
+      git("config", "diff.tsf.cachetextconv", "true");
+      writeFileSync(join(dir, "scan.ts"), "const a = 1;\n// unexplained\n");
+      expect(git("for-each-ref", "refs/notes").trim()).toBe("");
+      await runLintInRepo(dir, { target: join(dir, "scan.ts"), type: "code", diffBase: "HEAD" });
+      expect(git("for-each-ref", "refs/notes").trim()).toBe("");
+    });
+  });
+});
+
+describe("lint names every candidate path a corpus refusal tried", () => {
+  test("`.agents/specs` existing as a FILE still names the whole chain", async () => {
+    // see packages/engine/src/path.ts trackedDirCandidates — the resolver stops
+    // at `.agents/specs` because the path exists, then the directory check
+    // refuses; that branch must report the same chain, not only the one path.
+    await withRepo({ ".agents/specs": "a file, not a corpus\n" }, async (dir) => {
+      const result = await runLintInRepo(dir, { type: "specs" });
+      if (result.status !== "refused") throw new Error(`expected a refusal envelope, got ${result.status}`);
+      expect(result.code).toBe("lint.corpus.not-directory");
+      expect(result.message).toContain(`is ${join(dir, ".agents", "specs")}, which is a file`);
+      for (const candidate of [".agents/specs", "docs/specs", "specs"]) {
+        expect(result.message).toContain(join(dir, candidate));
+      }
+      expect(result.details?.recovery).toContain("declare specs_dir in .mstarc as a directory");
+    });
+  });
+
+  test("a candidate that exists as a file is named alongside the resolved path", async () => {
+    // see packages/engine/src/path.ts trackedDirCandidates — the chain is one
+    // list; the refusal must not collapse it to the single resolved path.
+    await withRepo({ "docs/specs": "not a directory\n" }, async (dir) => {
+      const result = await runLintInRepo(dir, { type: "specs" });
+      if (result.status !== "refused") throw new Error(`expected a refusal envelope, got ${result.status}`);
+      for (const candidate of [".agents/specs", "docs/specs", "specs"]) {
+        expect(result.message).toContain(join(dir, candidate));
+      }
+    });
+  });
+});
+
+describe("lint --annotations", () => {
+  /** see packages/commands/src/families/validation.ts annotate — runLint with a stderr capture (and the real spawn seam the diff/pointer rules need). */
+  async function runLintCapture(cwd: string, input: Record<string, unknown>) {
+    const stderr: string[] = [];
+    const definition = lintDefinition();
+    const base = invocation(cwd);
+    const envelope = await definition.execute(definition.input.parse({ profile: "mstar", ...input }), {
+      ...base,
+      effects: { ...base.effects, spawn: realSpawn, writeStderr: (line: string) => stderr.push(line) },
+    });
+    return { envelope, stderr };
+  }
+
+  test("one stderr command per violation, and the default envelope and count lines are unchanged", async () => {
+    await withTree({ "scan.ts": "// shortcut: one queue\nconst a = 1;\n" }, async (dir) => {
+      const without = await runLintCapture(dir, { target: "scan.ts" });
+      const withFlag = await runLintCapture(dir, { target: "scan.ts", annotations: true });
+      expect(JSON.stringify(withFlag.envelope)).toBe(JSON.stringify(without.envelope));
+      expect(without.stderr).toEqual(["unclassified comments: 0"]);
+      // see packages/commands/src/families/validation.ts annotate — `file=` is
+      // checkout-relative so the runner can resolve it; the envelope keeps the
+      // absolute path, which the equality above already pins.
+      expect(withFlag.stderr).toEqual([
+        "unclassified comments: 0",
+        "::error file=scan.ts,line=1::lint.simplify.no-upgrade-path - shortcut marker at line 1 records no bound - state when to upgrade or where its removal is tracked (comments.md \u00a7 Markers)",
+      ]);
+    });
+  });
+
+  test("a violation with no line omits line= and never invents one", async () => {
+    await withTree({ "bad/SKILL.md": "# Body\n" }, async (dir) => {
+      const { envelope, stderr } = await runLintCapture(dir, { target: "bad/SKILL.md", annotations: true });
+      if (envelope.status !== "refused") throw new Error(`expected a refusal envelope, got ${envelope.status}`);
+      expect(stderr).toEqual(["::error file=bad/SKILL.md::lint.frontmatter.missing - no YAML frontmatter block found \u2014 a skill file must open with a `---` fenced frontmatter (mstar-skill-authoring \u00a7 Frontmatter Contract)"]);
+    });
+  });
+
+  test("%, comma and colon escaping follows the workflow-command grammar", async () => {
+    await withRepo({ "docs/esc,a:b.md": "[x](missing%20target.md)\n" }, async (dir) => {
+      const { stderr } = await runLintCapture(dir, { target: "docs", type: "markdown", annotations: true });
+      expect(stderr).toEqual([
+        `::error file=docs/esc%2Ca%3Ab.md,line=1::lint.markdown.link-missing-target - link "missing%2520target.md" is missing-target at line 1`,
+      ]);
+    });
+  });
+
+  test("comment ratchet violations carry their line under --diff-base", async () => {
+    await withRepo({ "scan.ts": "const a = 1;\n" }, async (dir) => {
+      const git = (...args: string[]): void => {
+        execFileSync("git", ["-c", "user.email=lint-test@example.com", "-c", "user.name=Lint Test", "-c", "commit.gpgsign=false", ...args], { cwd: dir, stdio: "ignore" });
+      };
+      writeFileSync(join(dir, "scan.ts"), "// some remark\nconst b = 2;\n// see docs/absent.md\nconst c = 3;\n");
+      git("add", "-A");
+      git("commit", "-q", "-m", "change");
+      const { stderr } = await runLintCapture(dir, { target: "scan.ts", diffBase: "HEAD~1", annotations: true });
+      const errors = stderr.filter((line) => line.startsWith("::error "));
+      expect(errors).toEqual([
+        expect.stringContaining("file=scan.ts,line=1::lint.comment.unclassified"),
+        expect.stringContaining("file=scan.ts,line=3::lint.comment.pointer-unresolved"),
+      ]);
+    });
+  });
+
+  test("a document tree annotates the OFFENDING document, never the corpus directory", async () => {
+    // see packages/commands/src/families/validation.ts lintDocLayer — the specs
+    // tree check emits one row per document, so an annotation names the file a
+    // reviewer has to open; a row for the corpus directory would point at none.
+    await withRepo({
+      "docs/specs/README.md": SPECS_README.replace("architecture/store.md", "architecture/store-v2.md"),
+      "docs/specs/architecture/store-v2.md": SPEC,
+      "docs/specs/architecture/other.md": "# Other\n",
+    }, async (dir) => {
+      const { envelope, stderr } = await runLintCapture(dir, { target: "docs/specs", type: "specs", annotations: true });
+      expect(envelope.status).toBe("refused");
+      const errors = stderr.filter((line) => line.startsWith("::error "));
+      expect(errors.length).toBeGreaterThan(0);
+      // see packages/commands/src/families/validation.ts `treeRows` - no
+      // annotation names the corpus directory itself.
+      expect(errors.every((line) => !line.startsWith("::error file=docs/specs,") && !line.startsWith("::error file=docs/specs:"))).toBe(true);
+      expect(errors.some((line) => line.startsWith("::error file=docs/specs/architecture/store-v2.md:") || line.includes("file=docs/specs/architecture/store-v2.md,"))).toBe(true);
+      expect(errors.some((line) => line.includes("docs/specs/architecture/other.md"))).toBe(true);
+      // see packages/commands/src/families/validation.ts `annotate` - the
+      // envelope keeps its absolute rows, so the two spellings never drift.
+      const rows = (envelope.details as { results: { file: string }[] }).results;
+      expect(rows.every((row) => row.file.startsWith(join(dir, "docs", "specs")))).toBe(true);
+      // see packages/engine/src/markdown-links.ts — whatever a row names, every
+      // `file=` must be a FILE under the checkout: no directory, no path that
+      // the runner cannot open.
+      for (const line of errors) {
+        const file = /file=([^,:]+)/.exec(line)?.[1];
+        expect(file).toBeDefined();
+        expect(file!.startsWith("docs/specs/")).toBe(true);
+        expect(statSync(join(dir, file!)).isFile()).toBe(true);
+      }
+    });
+  });
+
+  test("a tracked in-checkout symlink annotates as the document that was linted", async () => {
+    // see packages/commands/src/families/validation.ts `annotate` - `file=` is
+    // the LINTED document's lexical path, so the alias annotates as the alias,
+    // never at the file its link resolves to.
+    await withRepo({
+      // see packages/commands/src/families/validation.ts `lint` — the wrap rule
+      // judges the symlink's readable content, so the violation lands on the
+      // alias row and the annotation must name it.
+      "docs/real.md": "# Real\n\nA paragraph that runs\nacross two lines.\n",
+      "docs/index.md": "[alias](alias.md)\n",
+    }, async (dir) => {
+      symlinkSync(join(dir, "docs", "real.md"), join(dir, "docs", "alias.md"));
+      execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+      const { stderr, envelope } = await runLintCapture(dir, { target: "docs", type: "markdown", wrap: true, annotations: true });
+      const errors = stderr.filter((line) => line.startsWith("::error "));
+      expect(errors.length).toBeGreaterThan(0);
+      // see packages/commands/src/families/validation.ts `annotate` - the alias
+      // row annotates as the alias, and no line spells the resolved target.
+      expect(errors.some((line) => line.includes("file=docs/alias.md"))).toBe(true);
+      expect(errors.every((line) => !line.includes(`file=${join(dir, "docs", "real.md")}`))).toBe(true);
+      // see packages/commands/src/families/validation.ts `annotate` - the
+      // envelope keeps the LEXICAL spelling of the row that was linted, which is
+      // the alias, never the file its link resolves to.
+      const data = envelope.status === "ok" ? envelope.data as { results: { file: string }[] } : envelope.details as { results: { file: string }[] };
+      const spellings = data.results.map((row) => row.file.replace(/\\/g, "/"));
+      expect(spellings.some((file) => file.endsWith("/docs/alias.md"))).toBe(true);
+      expect(spellings.some((file) => file.endsWith("/docs/real.md"))).toBe(true);
+    });
+  });
+
+  test("a row whose subject is not a file reports how many annotations were skipped", async () => {
+    // see packages/commands/src/families/validation.ts `annotate` — an ADR bucket
+    // failure names a DIRECTORY, so with no borrowed record under it the row has
+    // no file to annotate and the run counts the skip instead of dropping it.
+    await withRepo({ "docs/adr/implemented/architecture/2026-01-01-base.md": ADR }, async (dir) => {
+      mkdirSync(join(dir, "docs/adr/nonsense/architecture"), { recursive: true });
+      writeFileSync(join(dir, "docs/adr/nonsense/architecture/2026-01-02-new.md"), ADR);
+      const { stderr } = await runLintCapture(dir, { target: join(dir, "docs/adr"), type: "adr", annotations: true });
+      expect(stderr.some((line) => /annotations skipped: \d+ \(subject not a file\)/.test(line))).toBe(true);
+    });
+  });
+
+  test("a checkout reached through a symlink still annotates a root-relative `file=`", async () => {
+    // see packages/commands/src/families/validation.ts `annotate` — the rows are
+    // built from the LEXICAL cwd while the checkout root probes canonical, so a
+    // symlinked checkout leaves a spelling that climbs out; containment holds on
+    // the canonical pair, and the fallback emits that relative spelling instead
+    // of an absolute path.
+    const parent = realpathSync(mkdtempSync(join(tmpdir(), "lint-symroot-")));
+    try {
+      const real = join(parent, "checkout");
+      mkdirSync(join(real, PLAN_DIR), { recursive: true });
+      writeFileSync(join(real, PLAN_DIR, "20260201-bad.md"), PLAN_BAD);
+      const git = (...args: string[]): void => {
+        execFileSync("git", ["-c", "user.email=lint-test@example.com", "-c", "user.name=Lint Test", "-c", "commit.gpgsign=false", ...args], { cwd: real, stdio: "ignore" });
+      };
+      git("init", "-q", "-b", "main");
+      git("add", "-A");
+      git("commit", "-q", "-m", "base");
+      const alias = join(parent, "via-link");
+      symlinkSync(real, alias, "dir");
+      const { stderr } = await runLintCapture(alias, { target: PLAN_DIR, type: "plan", annotations: true });
+      const errors = stderr.filter((line) => line.startsWith("::error "));
+      expect(errors.length).toBeGreaterThan(0);
+      expect(errors.every((line) => line.includes(`file=${PLAN_DIR}/20260201-bad.md`))).toBe(true);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  test("a clean corpus tree emits no annotation at all", async () => {
+    await withRepo({
+      "docs/specs/README.md": SPECS_README,
+      "docs/specs/architecture/store.md": SPEC,
+    }, async (dir) => {
+      const { envelope, stderr } = await runLintCapture(dir, { target: "docs/specs", type: "specs", annotations: true });
+      expect(envelope).toMatchObject({ status: "ok", exitCode: 0 });
+      // see packages/commands/src/families/validation.ts `annotate` - the clean
+      // tree keeps its one directory row, and a row with no violation writes
+      // nothing, so no annotation can name that directory.
+      const data = envelope.status === "ok" ? envelope.data as { results: { file: string; violations: unknown[]; markers: string[] }[] } : undefined;
+      expect(data?.results).toEqual([{ file: join(dir, "docs", "specs"), violations: [], markers: [] }]);
+      expect(stderr.filter((line) => line.startsWith("::error "))).toEqual([]);
+    });
+  });
+
+  test("an in-checkout document under `..notes` keeps a root-relative `file=`", async () => {
+    // see packages/commands/src/families/validation.ts `annotate` - `..notes`
+    // is inside the checkout, but its relative spelling begins with `..`, so a
+    // prefix test would emit the absolute path a runner cannot resolve.
+    await withRepo({ "..notes/index.md": "[gone](absent.md)\n" }, async (dir) => {
+      const { stderr } = await runLintCapture(dir, { target: "..notes", type: "markdown", annotations: true });
+      const errors = stderr.filter((line) => line.startsWith("::error "));
+      expect(errors.length).toBeGreaterThan(0);
+      expect(errors.every((line) => line.startsWith("::error file=..notes/index.md"))).toBe(true);
+    });
   });
 });

@@ -83,6 +83,215 @@ const COMPASS_STACK_HEAD = `
 |---|---|---|---|---|---|---|
 `;
 
+const COMPASS_BUILD_HEAD = `
+## PR stack
+
+| # | Accountable plan | Repo / PR | Build |
+|---|---|---|---|
+`;
+
+describe("lintIterationCompass build column", () => {
+  test("a stack table with no Build column reports no build finding", () => {
+    const result = lintIterationCompass(`${COMPASS_HEAD}${COMPASS_STACK_HEAD}| s1 | p1-store | o/r #6 | layer <- main | a -> b | ready | pending |\n`);
+    expect(result).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a real-PR row with an empty Build cell is reported, naming the plan", () => {
+    const result = lintIterationCompass(`${COMPASS_HEAD}${COMPASS_BUILD_HEAD}| s1 | p1-store | o/r #6 | |\n`);
+    expect(result.violations.map((violation) => violation.code)).toEqual(["lint.iteration.pr-stack-missing-build"]);
+    expect(result.violations[0]?.severity).toBe("medium");
+    expect(result.violations[0]?.message).toContain('"p1-store"');
+    expect(result.violations[0]?.fix).toContain("pass (<command>)");
+  });
+
+  test("pass (cargo check) proves the build", () => {
+    const result = lintIterationCompass(`${COMPASS_HEAD}${COMPASS_BUILD_HEAD}| s1 | p1-store | o/r #6 | pass (cargo check) |\n`);
+    expect(result).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a fail verdict leaves the build unproven", () => {
+    const result = lintIterationCompass(`${COMPASS_HEAD}${COMPASS_BUILD_HEAD}| s1 | p1-store | o/r #6 | fail (cargo check) |\n`);
+    expect(result.violations.map((violation) => violation.code)).toEqual(["lint.iteration.pr-stack-missing-build"]);
+  });
+
+  test("an em-dash PR row needs no Build cell", () => {
+    const result = lintIterationCompass(`${COMPASS_HEAD}${COMPASS_BUILD_HEAD}| s1 | p1-store | \u2014 | |\n`);
+    expect(result).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a row whose Accountable plan is outside the window is ignored", () => {
+    const result = lintIterationCompass(
+      `${COMPASS_HEAD}${COMPASS_BUILD_HEAD}| s1 | p1-store | o/r #6 | pass |\n| s2 | p-unrelated | o/r #9 | |\n`,
+    );
+    expect(result).toEqual({ ok: true, violations: [] });
+  });
+
+  test("only the PASS verdict token is read, in any case", () => {
+    for (const cell of ["Pass", "PASS", "pass", "pass (cargo check)", "PASS (bun run typecheck)"]) {
+      const result = lintIterationCompass(`${COMPASS_HEAD}${COMPASS_BUILD_HEAD}| s1 | p1-store | o/r #6 | ${cell} |\n`);
+      expect(result).toEqual({ ok: true, violations: [] });
+    }
+    for (const cell of ["passing", "not pass", "passed (cargo check)"]) {
+      const result = lintIterationCompass(`${COMPASS_HEAD}${COMPASS_BUILD_HEAD}| s1 | p1-store | o/r #6 | ${cell} |\n`);
+      expect(result.violations.map((violation) => violation.code)).toEqual(["lint.iteration.pr-stack-missing-build"]);
+    }
+  });
+});
+
+/** A `Repo / PR` cell and the violation codes its single-row table must
+ * report. An empty range is a row without a PR; a pending row is not a record
+ * yet, so it publishes nothing.
+ * see skills/mstar-iteration/references/pr-stack.md \u00a7 Records */
+const CELL_CASES: ReadonlyArray<{ pr: string; build: string; codes: string[] }> = [
+  { pr: "N/A", build: "", codes: [] },
+  { pr: "n/a", build: "", codes: [] },
+  { pr: "None", build: "", codes: [] },
+  { pr: "\u2014", build: "", codes: [] },
+  { pr: "-", build: "", codes: [] },
+  { pr: "", build: "pass (cargo check)", codes: ["lint.iteration.pr-stack-missing-row"] },
+  { pr: "pending", build: "pass (cargo check)", codes: ["lint.iteration.pr-stack-missing-row"] },
+  { pr: " Pending ", build: "", codes: ["lint.iteration.pr-stack-missing-row"] },
+  { pr: "TBD", build: "", codes: ["lint.iteration.pr-stack-missing-row"] },
+  { pr: "todo", build: "", codes: ["lint.iteration.pr-stack-missing-row"] },
+  { pr: "o/r #6", build: "pass (cargo check)", codes: [] },
+  { pr: "o/r #6", build: "Pass", codes: [] },
+  { pr: "o/r #6", build: "PASS (bun run typecheck)", codes: [] },
+  { pr: "o/r #6", build: "", codes: ["lint.iteration.pr-stack-missing-build"] },
+  { pr: "o/r #6", build: "fail (cargo check)", codes: ["lint.iteration.pr-stack-missing-build"] },
+];
+
+describe("PR stack row cells that record no publication", () => {
+  for (const { pr, build, codes } of CELL_CASES) {
+    test(`Repo / PR ${JSON.stringify(pr)} with Build ${JSON.stringify(build)} reports ${JSON.stringify(codes)}`, () => {
+      const result = lintIterationCompass(`${COMPASS_HEAD}${COMPASS_BUILD_HEAD}| s1 | p1-store | ${pr} | ${build} |\n`);
+      expect(result.violations.map((violation) => violation.code)).toEqual(codes);
+    });
+  }
+
+  test("a table with no Repo / PR column keeps today's row obligation and its build silence", () => {
+    const result = lintIterationCompass(`${COMPASS_HEAD}
+## PR stack
+
+| # | Accountable plan | Build |
+|---|---|---|
+| s1 | p1-store | |
+`);
+    expect(result).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a superseded row is history, so it does not satisfy the plan's obligation", () => {
+    const result = lintIterationCompass(`${COMPASS_HEAD}
+## PR stack
+
+| # | Accountable plan | Repo / PR | Superseded by |
+|---|---|---|---|
+| s1 | p1-store | o/r #6 | o/r #7 |
+`);
+    expect(result.violations.map((violation) => violation.code)).toEqual(["lint.iteration.pr-stack-missing-row"]);
+    expect(result.violations[0]?.message).toContain('"p1-store"');
+  });
+
+  test("the absorbing row that names the plan satisfies it", () => {
+    const result = lintIterationCompass(`${COMPASS_HEAD}
+## PR stack
+
+| # | Accountable plan | Repo / PR | Superseded by |
+|---|---|---|---|
+| s1 | p1-store | o/r #6 | o/r #7 |
+| s2 | p1-store | o/r #7 | |
+`);
+    expect(result).toEqual({ ok: true, violations: [] });
+  });
+
+  test("a pending row records no publication, so the plan still owes its row", () => {
+    const result = lintIterationCompass(`${COMPASS_HEAD}
+## PR stack
+
+| # | Accountable plan | Repo / PR | Build |
+|---|---|---|---|
+| s1 | p1-store | pending | pass (cargo check) |
+`);
+    expect(result.violations.map((violation) => violation.code)).toEqual(["lint.iteration.pr-stack-missing-row"]);
+  });
+
+  test("a store-derived Done window still judges a lagging Status cell's build", () => {
+    const compass = `# Iteration compass
+
+## Plans
+
+| plan_id | Name | Status |
+|---|---|---|
+| p1-store | Store | InProgress |
+
+## PR stack
+
+| # | Accountable plan | Repo / PR | Build |
+|---|---|---|---|
+| s1 | p1-store | o/r #6 | |
+`;
+    expect(lintIterationCompass(compass).violations).toEqual([]);
+    const stored = lintIterationCompass(compass, { storedDonePlanIds: ["p1-store"] });
+    expect(stored.violations.map((violation) => violation.code)).toEqual(["lint.iteration.pr-stack-missing-build"]);
+  });
+
+  // A plan Done in the store owes a publication row even while its `Status`
+  // cell still lags, so the row obligation reads the store window too: the
+  // build check alone would let an unrecorded or unpublished row through.
+  // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+  const LAGGING_PLANS = `## Plans
+
+| plan_id | Name | Status |
+|---|---|---|
+| p1-store | Store | InProgress |
+`;
+
+  test("a store-Done plan with a lagging Status cell and no row owes its row", () => {
+    const compass = `# Iteration compass
+
+${LAGGING_PLANS}
+## PR stack
+
+| # | Accountable plan | Repo / PR | Build |
+|---|---|---|---|
+| s1 | p-unrelated | o/r #9 | pass (cargo check) |
+`;
+    expect(lintIterationCompass(compass).violations).toEqual([]);
+    const stored = lintIterationCompass(compass, { storedDonePlanIds: ["p1-store"] });
+    expect(stored.violations.map((violation) => violation.code)).toEqual(["lint.iteration.pr-stack-missing-row"]);
+    expect(stored.violations[0]?.message).toContain('"p1-store"');
+  });
+
+  test("a store-Done plan whose lagging-Status row is pending still owes its row", () => {
+    const compass = `# Iteration compass
+
+${LAGGING_PLANS}
+## PR stack
+
+| # | Accountable plan | Repo / PR | Build |
+|---|---|---|---|
+| s1 | p1-store | pending | pass (cargo check) |
+`;
+    expect(lintIterationCompass(compass).violations).toEqual([]);
+    const stored = lintIterationCompass(compass, { storedDonePlanIds: ["p1-store"] });
+    expect(stored.violations.map((violation) => violation.code)).toEqual(["lint.iteration.pr-stack-missing-row"]);
+  });
+
+  test("a store-Done plan whose lagging-Status row is superseded still owes its row", () => {
+    const compass = `# Iteration compass
+
+${LAGGING_PLANS}
+## PR stack
+
+| # | Accountable plan | Repo / PR | Superseded by |
+|---|---|---|---|
+| s1 | p1-store | o/r #6 | o/r #7 |
+`;
+    expect(lintIterationCompass(compass).violations).toEqual([]);
+    const stored = lintIterationCompass(compass, { storedDonePlanIds: ["p1-store"] });
+    expect(stored.violations.map((violation) => violation.code)).toEqual(["lint.iteration.pr-stack-missing-row"]);
+  });
+});
+
 describe("lintIterationCompass", () => {
   test("a Done plan with no PR stack row is reported, naming the plan", () => {
     const result = lintIterationCompass(`${COMPASS_HEAD}${COMPASS_STACK_HEAD}| s1 | p2-board | o/r #7 | layer <- main | a -> b | reviewing | pending |\n`);

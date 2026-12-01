@@ -155,6 +155,47 @@ After install, a host usually already has its launch configuration; see [`INSTAL
 
 Further detail: [`docs/runtime-reference.md`](docs/runtime-reference.md#mcp).
 
+## CI lint workflow
+
+For the complete caller workflow, input reference, corpus setup, and troubleshooting, see the [reusable lint workflow guide](docs/reusable-lint-workflow.md).
+
+A consumer repository runs the lint checks in its own CI with one job and gets a GitHub annotation on each violation:
+
+```yaml
+jobs:
+  lint:
+    uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
+    with:
+      checks: code      # comma-separated subset of the table below
+      version: 5.0.2    # exact published @mstar-harness/cli version
+```
+
+`uses:` sits on the job, not on a step — reusable workflows are referenced at job level only.
+
+`--annotations` is default-off in the CLI: a plain `mstar lint` run prints no `::error` line and its envelope, exit code and stderr count lines are unchanged. This workflow turns it on, because `annotations: true` is the input's default; passing `annotations: false` restores the plain run. The flag only adds one `::error file=<path>,line=<n>` workflow command per violation on stderr, and it never invents a `line` for a violation that has none. `--profile` / `--annotations` are public `mstar lint` options that the workflow passes only when the pinned CLI advertises them (a notice records the downgrade for an older CLI).
+
+| Input | Default | Meaning |
+|-------|---------|---------|
+| `checks` | required | Comma-separated subset of `code`, `adr`, `specs`, `knowledge`, `skill`, `markdown` |
+| `version` | required | Exact published CLI version, `X.Y.Z` or a prerelease `X.Y.Z-<ident>`. The call fetches `v<version>` and fails when its peeled commit differs from `job.workflow_sha`, not directly on version age or prerelease status. An older version normally fails because its tag points at another commit; multiple tags on the same commit can pass. `@v5` should track the current stable release. |
+| `profile` | `generic` | `generic` or `mstar` |
+| `target` | `.` | Target of `code`, `skill` and `markdown` only; `adr`, `specs` and `knowledge` resolve their corpus through the CLI |
+| `strict` | `false` | `false` judges the change against the merge base (checkout `fetch-depth: 0`); `true` judges the whole corpus |
+| `annotations` | `true` | Emit one `::error` annotation per violation |
+
+Each selected check runs one `mstar-harness lint` command, in this order, first failure fails the job (`[--diff-base <base>]` present only when `strict` is `false`):
+
+| Check | Command |
+|-------|---------|
+| `code` | `mstar-harness lint <target> --type code [--diff-base <base>]` |
+| `adr` | `mstar-harness lint --type adr [--diff-base <base>]` |
+| `specs` | `mstar-harness lint --type specs [--diff-base <base>]` |
+| `knowledge` | `mstar-harness lint --type knowledge [--diff-base <base>]` |
+| `skill` | `mstar-harness lint <target>/SKILL.md --type skill [--diff-base <base>]` — `target` must name one skill directory; the check lints exactly that directory's `SKILL.md` |
+| `markdown` | `mstar-harness lint <target> --type markdown [--diff-base <base>]` |
+
+A corpus a consumer does not have is an ordinary failure, so select only the checks whose corpus it has.
+
 ## Roles and skills
 
 | Agent ID | Responsibility |

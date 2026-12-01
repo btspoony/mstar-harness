@@ -35,6 +35,12 @@ export type ValidationResult = {
   fix?: string;
   missing?: readonly string[];
   /**
+   * see packages/engine/src/lint.ts `lintSpecsTree` — the document a tree
+   * finding is about, tree-relative, or `README.md` for an index-level one. A
+   * single-document check leaves it unset because its caller names the file.
+   */
+  file?: string;
+  /**
    * Backward-compat alias codes for the same violation, emitted by the
    * engine's single parser (e.g. the Slice-2 `assignment.presence.*`
    * namespace kept as aliases on the three core Assignment field

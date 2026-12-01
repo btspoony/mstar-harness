@@ -1719,7 +1719,7 @@ function readCompassBounded(path: string): string | undefined {
  * never invents a second refusal for a document it cannot read.
  *
  * Every refusal names the store-derived plans it blocks on, so the transport's
- * "each plan named by the refusal" recovery is true for all three reasons.
+ * "each plan named by the refusal" recovery is true for all four reasons.
  * see skills/mstar-iteration/references/pr-stack.md
  */
 function assertEarlierLayersPublished(context: ExecutionContext, snapshot: WorkflowSnapshot, planId: string): void {
@@ -1735,13 +1735,13 @@ function assertEarlierLayersPublished(context: ExecutionContext, snapshot: Workf
   }
   const obligation = earlierLayerObligation(text, { earlierPlanIds });
   if (obligation.ok) return;
-  const details = {
-    plan_id: planId,
-    workflow_id: snapshot.id,
-    compass_ref: ref,
-    reason: obligation.reason,
-    unpublished_plan_ids: earlierPlanIds,
-  };
+  const common = { plan_id: planId, workflow_id: snapshot.id, compass_ref: ref, reason: obligation.reason };
+  // An unreadable shape names no subset: the whole earlier window is the repair.
+  // see skills/mstar-iteration/references/pr-stack.md § Records
+  const planIds = "planIds" in obligation ? obligation.planIds : earlierPlanIds;
+  const details = obligation.reason === "build-unproven"
+    ? { ...common, build_unproven_plan_ids: planIds }
+    : { ...common, unpublished_plan_ids: planIds };
   const blocking = earlierPlanIds.map((id) => `"${id}"`).join(", ");
   if (obligation.reason === "header-missing") {
     // reachability: manual — the message names the runtime block ids, so no statically provable command can live in it; see skills/mstar-iteration/references/pr-stack.md
@@ -1759,6 +1759,15 @@ function assertEarlierLayersPublished(context: ExecutionContext, snapshot: Workf
       details,
     );
   }
+  if (obligation.reason === "build-unproven") {
+    const unproven = obligation.planIds.map((id) => `"${id}"`).join(", ");
+    // reachability: manual — the message names the runtime unproven plan ids, so no statically provable command can live in it; see skills/mstar-iteration/references/pr-stack.md
+    throw new CoordinationError(
+      "coordination.layer-build-unproven",
+      `An earlier Done plan of this iteration has a \`## PR stack\` row naming a real layer PR whose \`Build\` cell records no passing build, so the layer's build is unproven; fill that row's \`Build\` cell with \`pass (<command>)\` after the layer's build succeeds, then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --integration-base-sha <base> --integration-result-sha <result> (same --operation id). The plans with an unproven build are ${unproven}.`,
+      details,
+    );
+  }
   // Only the plans this reason leaves unrecorded; see skills/mstar-iteration/references/pr-stack.md
   const unrecorded = obligation.planIds.map((id) => `"${id}"`).join(", ");
   // reachability: manual — the message names the runtime unrecorded plan ids, so no statically provable command can live in it; see skills/mstar-iteration/references/pr-stack.md
@@ -1766,7 +1775,7 @@ function assertEarlierLayersPublished(context: ExecutionContext, snapshot: Workf
     "coordination.layer-unpublished",
     `An earlier Done plan of this iteration has no PR stack row, so no layer record names its publication; add that row to the compass \`## PR stack\` table, then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --integration-base-sha <base> --integration-result-sha <result> (same --operation id). The unrecorded plans are ${unrecorded}. ` +
       "The row names a real layer PR, or `\u2014` for an empty range, or the iteration's already-open aggregate PR; a compass without that section needs it added first, with one row per Done plan.",
-    { ...details, unpublished_plan_ids: obligation.planIds },
+    details,
   );
 }
 
