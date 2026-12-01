@@ -20,7 +20,13 @@ import {
   type CompositeIntent,
   type CompositeKey,
 } from "./collaboration-operations.js";
-import { openCollaborationStore, readCollaborationAuthority, readRemoteCacheAuthority, type CollaborationStamp } from "./collaboration-store.js";
+import {
+  openCollaborationStore,
+  readCollaborationAuthority,
+  readRemoteCacheAuthority,
+  withRemoteCacheWriteHeld,
+  type CollaborationStamp,
+} from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { prepareRemoteProjectWrite, readRemoteIntent, type RemoteIntentRead } from "./collaboration-remote.js";
 import {
@@ -311,6 +317,13 @@ export function setRegistrationSettlementGapForTest(
   callback: (() => void | Promise<void>) | undefined,
 ): void {
   registrationSettlementGapForTest = callback;
+}
+
+let registrationAbsenceGapForTest: (() => void | Promise<void>) | undefined;
+export function setRegistrationAbsenceGapForTest(
+  callback: (() => void | Promise<void>) | undefined,
+): void {
+  registrationAbsenceGapForTest = callback;
 }
 
 /**
@@ -1012,6 +1025,85 @@ function pendingRegistrationRefusal(
   );
 }
 
+type RegistrationJournal = Readonly<{ splitJournal: SplitJournal | null; checked: boolean }>;
+
+async function openRegistrationJournal(context: ExecutionContext): Promise<RegistrationJournal> {
+  try {
+    return { splitJournal: await openSplitJournal(context), checked: true };
+  } catch {
+    return { splitJournal: null, checked: false };
+  }
+}
+
+async function withRegistrationJournal<T>(
+  context: ExecutionContext,
+  run: (journal: RegistrationJournal) => Promise<T>,
+): Promise<T> {
+  const journal = await openRegistrationJournal(context);
+  try {
+    return await run(journal);
+  } finally {
+    journal.splitJournal?.close();
+  }
+}
+
+class RegistrationSettlementFailure {
+  constructor(readonly cause: unknown) {}
+}
+
+/**
+ * Hold the remote-cache write lane from the absence proof through the execution settlement commit.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+async function withAbsentReservationLane<T>(
+  context: ExecutionContext,
+  reservations: readonly RegistrationReservation[],
+  run: () => Promise<T>,
+): Promise<T> {
+  if (reservations.length === 0) return run();
+  try {
+    return await withRemoteCacheWriteHeld(context, async (handle) => {
+      const durable = reservations.filter(
+        (reservation) =>
+          handle.db
+            .prepare("select 1 as found from remote_outbox where operation_id = ?")
+            .get(reservation.remoteOperationId) !== undefined,
+      );
+      if (durable.length > 0) {
+        throw new StoreError(
+          "collaboration.operation-partial",
+          `unfrozen sibling ${durable.map((entry) => JSON.stringify(entry.operationId)).join(", ")} now holds a frozen ` +
+            `provider intent, so it cannot be declined as unfrozen. Nothing was settled.`,
+          {
+            operation_ids: durable.map((entry) => entry.operationId),
+            recovery:
+              "Reissue this registration after the frozen sibling is dispatched and confirmed or resolved; a frozen " +
+              "provider intent is never orphaned.",
+          },
+        );
+      }
+      try {
+        return await run();
+      } catch (error) {
+        throw new RegistrationSettlementFailure(error);
+      }
+    });
+  } catch (error) {
+    if (error instanceof RegistrationSettlementFailure) throw error.cause;
+    if (errorCode(error) === "collaboration.operation-partial") throw error;
+    throw new StoreError(
+      "collaboration.operation-partial",
+      `the remote-cache lane could not prove the unfrozen reservations absent (${errorCode(error) ?? "unreadable cache"}); ` +
+        `nothing was settled.`,
+      {
+        recovery:
+          "Repair the remote cache lane, then reissue this registration; a clean registration with no unfrozen " +
+          "reservation does not require this lane.",
+      },
+    );
+  }
+}
+
 async function prepareRemoteRegistration(
   context: ExecutionContext,
   request: CatalogExecutionRequest & { expected: ExecutionToken },
@@ -1029,10 +1121,10 @@ async function prepareRemoteRegistration(
 
   const pending = await preparedRegistrationReservations(context, workflowId);
   if (pending.length === 0) {
-    return {
+    return withRegistrationJournal(context, async (journal) => ({
       kind: "done",
-      receipt: await commitRemoteExecutionRegistration(context, request, identity, requestHash, replayHashes, []),
-    };
+      receipt: await commitRemoteExecutionRegistration(context, request, identity, requestHash, replayHashes, [], journal),
+    }));
   }
   const canonical = pending[0]!;
   if (canonical.operationId !== identity.operationId) {
@@ -1047,33 +1139,51 @@ async function prepareRemoteRegistration(
   for (const reservation of pending) {
     states.push({ reservation, state: await remoteEffectState(context, reservation.remoteOperationId) });
   }
+  await registrationAbsenceGapForTest?.();
   const requested = states[0]!;
-  const settlements: RegistrationSettlement[] = [];
+  const absentReservations: RegistrationReservation[] = [];
+  const absentSettlements: RegistrationSettlement[] = [];
+  const terminalSettlements: RegistrationSettlement[] = [];
   for (const sibling of states.slice(1)) {
     if (sibling.state === "absent") {
-      settlements.push({ reservation: sibling.reservation, cause: unfrozenRegistrationCause(sibling.reservation.operationId) });
+      absentReservations.push(sibling.reservation);
+      absentSettlements.push({
+        reservation: sibling.reservation,
+        cause: unfrozenRegistrationCause(sibling.reservation.operationId),
+      });
     } else if (sibling.state.state === "confirmed" || sibling.state.state === "abandoned") {
-      settlements.push({
+      terminalSettlements.push({
         reservation: sibling.reservation,
         cause: supersededRegistrationCause(sibling.reservation.operationId, canonical.operationId),
       });
     }
   }
   if (requested.state === "absent") {
-    settlements.unshift({ reservation: canonical, cause: unfrozenRegistrationCause(canonical.operationId) });
-    return {
+    absentReservations.unshift(canonical);
+    absentSettlements.unshift({ reservation: canonical, cause: unfrozenRegistrationCause(canonical.operationId) });
+    return withRegistrationJournal(context, async (journal) => ({
       kind: "done",
-      receipt: await commitRemoteExecutionRegistration(
-        context,
-        request,
-        identity,
-        requestHash,
-        replayHashes,
-        settlements,
+      receipt: await withAbsentReservationLane(context, absentReservations, () =>
+        commitRemoteExecutionRegistration(
+          context,
+          request,
+          identity,
+          requestHash,
+          replayHashes,
+          [...absentSettlements, ...terminalSettlements],
+          journal,
+        ),
       ),
-    };
+    }));
   }
-  return { kind: "resume", settlements, request: matchedForm.request };
+  if (absentReservations.length > 0) {
+    await withAbsentReservationLane(context, absentReservations, async () => {
+      await withExecutionTransaction(context, (tx) => {
+        declineRegistrationSettlements(tx, absentSettlements, new Date().toISOString());
+      });
+    });
+  }
+  return { kind: "resume", settlements: terminalSettlements, request: matchedForm.request };
 }
 
 /**
@@ -1091,6 +1201,7 @@ async function commitRemoteExecutionRegistration(
   requestHash: string,
   replayHashes: readonly string[],
   settlements: readonly RegistrationSettlement[],
+  journal: RegistrationJournal,
 ): Promise<CatalogExecutionReceipt> {
   if (request.expectedCatalogRevision !== 0) {
     throw new CatalogError(
@@ -1100,22 +1211,13 @@ async function commitRemoteExecutionRegistration(
         `nothing was registered.`,
     );
   }
-  let splitJournal: SplitJournal | null = null;
-  let journalChecked = true;
-  try {
-    splitJournal = await openSplitJournal(context);
-  } catch (error) {
-    if (errorCode(error) === "collaboration.not-initialized") journalChecked = false;
-    else throw error;
-  }
   await registrationSettlementGapForTest?.();
-  try {
-    return await withExecutionTransaction(context, (tx) => {
-      assertActiveExecutionAuthority(
-        tx,
-        `state: ${tx.execution.authorityState}; registration requires the active execution authority. ` +
-          `Upgrade required: mstar store upgrade --operator <name>.`,
-      );
+  return withExecutionTransaction(context, (tx) => {
+    assertActiveExecutionAuthority(
+      tx,
+      `state: ${tx.execution.authorityState}; registration requires the active execution authority. ` +
+        `Upgrade required: mstar store upgrade --operator <name>.`,
+    );
     const replayed = readOperationReplay<CatalogExecutionReceipt>(tx, {
       operationId: identity.operationId,
       requestHash,
@@ -1147,8 +1249,8 @@ async function commitRemoteExecutionRegistration(
       key: [],
       revision: tx.execution.revision,
     });
-    if (journalChecked) {
-      const pending = pendingRegistrationInTransaction(splitJournal, tx.db, plan.workflowId);
+    if (journal.checked) {
+      const pending = pendingRegistrationInTransaction(journal.splitJournal, tx.db, plan.workflowId);
       if (pending !== null) refusePendingRegistration(plan.workflowId, pending);
     }
     const now = new Date().toISOString();
@@ -1175,11 +1277,8 @@ async function commitRemoteExecutionRegistration(
       receipt: { data: result, token: executionRootTokenOf(tx), storeId: tx.storeId, epoch: tx.epoch },
       ...(settled.has(identity.operationId) ? { allowReservedIntent: true as const } : {}),
     });
-      return result;
-    });
-  } finally {
-    splitJournal?.close();
-  }
+    return result;
+  });
 }
 
 
