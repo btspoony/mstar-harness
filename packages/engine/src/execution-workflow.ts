@@ -2107,10 +2107,18 @@ export async function recoverExecutionCoordinator(
         if (!continuation) {
           throw new CoordinationError(
             "coordination.invalid-transition",
-            `workflow ${workflowId} holds the ACTIVE coordinator session ${live.ref.sessionId} at epoch ${tx.epoch}; recovery ` +
-              `may replace only the holder it names (${priorSessionId}). Ownership is not replaceable by another identity, ` +
-              `and a live holder resumes through its own reference. Nothing was recovered.`,
-            { workflow_id: workflowId, holder: live.ref.sessionId, named: priorSessionId },
+            `workflow ${workflowId} holds the ACTIVE coordinator session ${live.ref.sessionId} at epoch ${tx.epoch}; the named ` +
+              `prior holder ${priorSessionId} is not the live holder \u2014 from a distinct replacement session run mstar session ` +
+              `recover --workflow ${workflowId} --prior-session ${live.ref.sessionId} --reason <text> --operation <id> ` +
+              `--session-id <new-session-id>.`,
+            {
+              workflow_id: workflowId,
+              holder: live.ref.sessionId,
+              named: priorSessionId,
+              note:
+                `a recovery replaces only the holder it names: ownership is not replaceable by another identity, a live holder ` +
+                `resumes through its own reference, and nothing was recovered`,
+            },
           );
         }
         // Qualification for the exact remaining claim is checked below before

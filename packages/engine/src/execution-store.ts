@@ -3606,8 +3606,11 @@ export async function bindExecutionSession(
         code: "coordination.identity-mismatch",
         detail:
           `workflow ${bind.workflowId} already holds the ACTIVE coordinator session ${JSON.stringify(live.ref.sessionId)} at ` +
-          `epoch ${tx.epoch}. Ownership is not replaceable by a bind: resume that holder's own binding, or run ` +
-          `recoverExecutionCoordinator naming ${JSON.stringify(live.ref.sessionId)} with its stop/reload attestation. Nothing was bound.`,
+          `epoch ${tx.epoch}; from a distinct replacement session run mstar session recover --workflow ${bind.workflowId} ` +
+          `--prior-session ${JSON.stringify(live.ref.sessionId)} --reason <text> --operation <id> --session-id <new-session-id>.`,
+        semantics:
+          `Ownership is not replaceable by a bind: the holder's own live reference resumes it, and recoverExecutionCoordinator ` +
+          `replaces it only with the holder's stop/reload attestation.`,
         workflowId: bind.workflowId,
         sessionId: bind.sessionId,
         holder: live.ref.sessionId,
@@ -3622,9 +3625,12 @@ export async function bindExecutionSession(
         code: "execution.session-unavailable",
         detail:
           `workflow ${bind.workflowId} records session ${JSON.stringify(bind.sessionId)} in state ${mine.state} at epoch ` +
-          `${mine.ref.epoch}; the current epoch is ${tx.epoch}. A suspended, revoked or epoch-invalidated binding is never revived ` +
-          `by a normal bind \u2014 run recoverExecutionCoordinator, which takes the workflow token, an operation id, a reason and the ` +
-          `prior holder ${JSON.stringify(bind.sessionId)} with its stop/reload attestation. Nothing was bound.`,
+          `${mine.ref.epoch}; the current epoch is ${tx.epoch} \u2014 from a distinct replacement session run mstar session recover ` +
+          `--workflow ${bind.workflowId} --prior-session ${JSON.stringify(bind.sessionId)} --reason <text> --operation <id> ` +
+          `--session-id <new-session-id>.`,
+        semantics:
+          `A suspended, revoked or epoch-invalidated binding is never revived by a normal bind; recoverExecutionCoordinator ` +
+          `revives it only with the prior holder's stop/reload attestation.`,
         workflowId: bind.workflowId,
         sessionId: bind.sessionId,
         holder: bind.sessionId,
@@ -3643,14 +3649,16 @@ export async function bindExecutionSession(
       throw sessionBindRefusal({
         code: "coordination.identity-mismatch",
         detail:
-          `workflow ${bind.workflowId} was created by session ${JSON.stringify(header.creatorSessionId)}; the trusted caller is ` +
-          `${JSON.stringify(bind.sessionId)}. A coordinator session binds only through the creating identity` +
+          `workflow ${bind.workflowId} was created by session ${JSON.stringify(header.creatorSessionId)}; the caller ` +
+          `${JSON.stringify(bind.sessionId)} is not its creator \u2014 from a distinct replacement session run mstar session recover ` +
           (recorded === undefined
-            ? `, and this workflow records NO coordinator session row to recover \u2014 its supported route is recoverExecutionCoordinator ` +
-              `with priorSessionId: null, a reason and a valid activation attestation`
-            : `, or through recoverExecutionCoordinator naming the recorded coordinator ${JSON.stringify(recorded.ref.sessionId)} ` +
-              `(epoch ${recorded.ref.epoch}) with stop attestation`) +
-          `. Nothing was bound.`,
+            ? `--workflow ${bind.workflowId} --unowned --reason <text> --operation <id> --session-id <new-session-id>.`
+            : `--workflow ${bind.workflowId} --prior-session ${JSON.stringify(recorded.ref.sessionId)} --reason <text> ` +
+              `--operation <id> --session-id <new-session-id>.`),
+        semantics:
+          `A coordinator session binds only through the creating identity, and adoption is unavailable once any ` +
+          `coordinator record exists; recoverExecutionCoordinator installs the replacement with the prior holder's stop/reload ` +
+          `attestation.`,
         workflowId: bind.workflowId,
         sessionId: bind.sessionId,
         holder: recorded === undefined ? null : recorded.ref.sessionId,
@@ -3671,10 +3679,12 @@ export async function bindExecutionSession(
         throw sessionBindRefusal({
           code: "coordination.identity-mismatch",
           detail:
-            `workflow ${bind.workflowId} records ${String(rows.length)} coordinator session row(s) while its creator identity is ` +
-            `unset, so first-bind adoption is unavailable \u2014 use recoverExecutionCoordinator naming the recorded coordinator ` +
-            `${JSON.stringify(recorded.ref.sessionId)} (epoch ${recorded.ref.epoch}) with its stop/reload attestation, the current ` +
-            `workflow token, an operation id, a reason and a valid activation attestation. Nothing was bound.`,
+            `workflow ${bind.workflowId} records ${String(rows.length)} coordinator session row(s) with no creator identity \u2014 from ` +
+            `a distinct replacement session run mstar session recover --workflow ${bind.workflowId} --prior-session ` +
+            `${JSON.stringify(recorded.ref.sessionId)} --reason <text> --operation <id> --session-id <new-session-id>.`,
+          semantics:
+            `First-bind adoption is unavailable once coordinator records exist; recoverExecutionCoordinator installs the new ` +
+            `coordinator with the recorded holder's stop/reload attestation.`,
           workflowId: bind.workflowId,
           sessionId: bind.sessionId,
           holder: recorded.ref.sessionId,
@@ -3706,6 +3716,8 @@ export async function bindExecutionSession(
 function sessionBindRefusal(input: {
   code: CoordinationErrorCode | "execution.session-unavailable";
   detail: string;
+  // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: the message stays state plus next command; this ownership/attestation rule travels in details.
+  semantics: string;
   workflowId: string;
   sessionId: string;
   holder: string | null;
@@ -3717,7 +3729,7 @@ function sessionBindRefusal(input: {
     path: "session",
     code: input.code,
     sourcesTried: [`the coordinator session rows of workflow ${JSON.stringify(input.workflowId)}, read in this transaction`],
-    currentFacts: [input.detail],
+    currentFacts: [input.detail, input.semantics],
     needed:
       input.holder === null
         ? `the supported route for a workflow with no recorded coordinator row: recoverExecutionCoordinator with priorSessionId: null, ` +

@@ -2512,6 +2512,25 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     );
     expect(named.code).toBe("coordination.invalid-transition");
     expect(named.details.cause).toBe("no held integration claim remains");
+
+    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: a foreign identity naming the replaced holder while the new holder is live — the refusal states the live holder and the recovery that names it.
+    const third = await refusalOf(() =>
+      recoverExecutionCoordinator(domainContext(fixture.context, trustedCaller("host-third-live", "coordinator")), {
+        expected: workflowTokenOfRow(fixture.context),
+        operationId: "op-recover-live-third",
+        priorSessionId: COORDINATOR_ID,
+        reason: "replace the live holder from another identity",
+        attestation: attestation([COORDINATOR_ID]),
+      }),
+    );
+    expect(third.code).toBe("coordination.invalid-transition");
+    expect(third.message).toMatch(
+      new RegExp(`^workflow ${WORKFLOW_ID} holds the ACTIVE coordinator session ${RECOVERY_ID} at epoch ${fixture.epoch}`),
+    );
+    expect(third.message).toContain(`mstar session recover --workflow ${WORKFLOW_ID} --prior-session ${RECOVERY_ID}`);
+    expect(third.message).not.toContain("Ownership");
+    expect(third.details).toMatchObject({ workflow_id: WORKFLOW_ID, holder: RECOVERY_ID, named: COORDINATOR_ID });
+    expect(String(third.details.note)).toContain("ownership is not replaceable");
     expect(workflowFootprint(fixture.context)).toEqual(replacedBefore);
   });
 

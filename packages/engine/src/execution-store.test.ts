@@ -2540,6 +2540,114 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     }
   });
 
+  test("bind refusals state the state and the next command, with the ownership rule in details", async () => {
+    const fixture = await createdWorkflow("session-message-first");
+    const { context, epoch, workflowToken } = fixture;
+    const bindRefusal = async (ctx: StoreContext, caller: ExecutionCaller, request: SessionBind) => {
+      try {
+        await bindExecutionSession(domainContext(ctx, caller), request);
+      } catch (error) {
+        return error as { code: string; message: string; details: Record<string, unknown> };
+      }
+      throw new Error("the bind unexpectedly succeeded");
+    };
+    const currentToken = async () => (await readExecutionState(context)).data.workflows[0]!.workflowToken;
+
+    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: creator-mismatch case — the message names the creator, then the ownerless recovery; the bind-only-through-creator rule is details prose, not the message.
+    const foreignCreator = await bindRefusal(
+      context,
+      sessionCaller("wf-1", "creator-foreign"),
+      sessionBind("wf-1", workflowToken, "bind-creator-foreign"),
+    );
+    expect(foreignCreator.code).toBe("execution.session-unavailable");
+    expect(foreignCreator.message).toMatch(
+      /^\[execution\.session-unavailable\] workflow wf-1 was created by session "host-coord"; the caller "creator-foreign" is not its creator/,
+    );
+    expect(foreignCreator.message).toContain("mstar session recover --workflow wf-1 --unowned");
+    expect(foreignCreator.message).not.toContain("binds only through the creating identity");
+    expect(foreignCreator.details).toMatchObject({
+      creator_session_id: "host-coord",
+      caller_session_id: "creator-foreign",
+      recorded_coordinator_rows: 0,
+    });
+    expect((foreignCreator.details.current_facts as string[]).join(" ")).toContain("binds only through the creating identity");
+
+    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: live-holder case — the message states the holder and the recovery that replaces it; the ownership rule is details prose, not the message.
+    await bindExecutionSession(
+      domainContext(context, sessionCaller("wf-1", "host-coord")),
+      sessionBind("wf-1", workflowToken, "bind-creator"),
+    );
+    const foreign = await bindRefusal(context, sessionCaller("wf-1", "caller-b"), sessionBind("wf-1", await currentToken(), "bind-foreign"));
+    expect(foreign.code).toBe("execution.session-unavailable");
+    expect(foreign.message).toMatch(/^\[execution\.session-unavailable\] workflow wf-1 already holds the ACTIVE coordinator session "host-coord" at epoch \d+;/);
+    expect(foreign.message).toContain(`mstar session recover --workflow wf-1 --prior-session "host-coord"`);
+    expect(foreign.message).not.toContain("Ownership");
+    expect(foreign.details).toMatchObject({ holder: "host-coord", holder_epoch: epoch, current_epoch: epoch });
+    expect((foreign.details.current_facts as string[]).join(" ")).toContain("Ownership is not replaceable");
+
+    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: recorded-row case — the recovery names the recorded coordinator instead of claiming there is none.
+    const db2 = rawDb(storePath(context));
+    try {
+      db2.prepare("update execution_sessions set state = 'revoked' where session_id = 'host-coord'").run();
+    } finally {
+      db2.close();
+    }
+    const recordedCreator = await bindRefusal(
+      context,
+      sessionCaller("wf-1", "creator-foreign"),
+      sessionBind("wf-1", await currentToken(), "bind-creator-recorded"),
+    );
+    expect(recordedCreator.code).toBe("execution.session-unavailable");
+    expect(recordedCreator.message).toContain(`mstar session recover --workflow wf-1 --prior-session "host-coord"`);
+    expect(recordedCreator.details).toMatchObject({
+      creator_session_id: "host-coord",
+      recorded_coordinator_rows: 1,
+      holder: "host-coord",
+    });
+
+    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: suspended-row case — the message states the row state and the distinct-identity recovery; the never-revived rule is details prose.
+    const db = rawDb(storePath(context));
+    try {
+      session(db, { sessionId: "suspended-self", state: "suspended", epoch });
+    } finally {
+      db.close();
+    }
+    const suspended = await bindRefusal(
+      context,
+      sessionCaller("wf-1", "suspended-self"),
+      sessionBind("wf-1", await currentToken(), "bind-suspended"),
+    );
+    expect(suspended.code).toBe("execution.session-unavailable");
+    expect(suspended.message).toMatch(
+      /^\[execution\.session-unavailable\] workflow wf-1 records session "suspended-self" in state suspended at epoch \d+; the current epoch is \d+/,
+    );
+    expect(suspended.message).toContain(`mstar session recover --workflow wf-1 --prior-session "suspended-self"`);
+    expect(suspended.message).not.toContain("never revived by a normal bind");
+    expect(suspended.details).toMatchObject({ row_state: "suspended", row_epoch: epoch, current_epoch: epoch });
+    expect((suspended.details.current_facts as string[]).join(" ")).toContain("never revived by a normal bind");
+
+    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: unset-creator case — the recovery names the recorded coordinator; the no-first-bind-adoption rule is details prose.
+    const unowned = await createdWorkflow("session-message-unowned");
+    const db3 = rawDb(storePath(unowned.context));
+    try {
+      session(db3, { sessionId: "prior-row", state: "suspended", epoch: unowned.epoch });
+      db3.prepare("update execution_workflows set creator_session_id = null where workflow_id = 'wf-1'").run();
+    } finally {
+      db3.close();
+    }
+    const unsetCreator = await bindRefusal(
+      unowned.context,
+      sessionCaller("wf-1", "fresh-caller"),
+      sessionBind("wf-1", unowned.workflowToken, "bind-unset-creator"),
+    );
+    expect(unsetCreator.code).toBe("execution.session-unavailable");
+    expect(unsetCreator.message).toMatch(/^\[execution\.session-unavailable\] workflow wf-1 records 1 coordinator session row\(s\) with no creator identity/);
+    expect(unsetCreator.message).toContain(`mstar session recover --workflow wf-1 --prior-session "prior-row"`);
+    expect(unsetCreator.message).not.toContain("first-bind adoption is unavailable");
+    expect(unsetCreator.details).toMatchObject({ coordinator_rows: 1, holder: "prior-row" });
+    expect((unsetCreator.details.current_facts as string[]).join(" ")).toContain("First-bind adoption is unavailable");
+  });
+
   test("refuses a caller identity of another workflow without binding", async () => {
     const fixture = await createdWorkflow("session-caller-gate");
     const { context, workflowToken } = fixture;
