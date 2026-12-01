@@ -30,7 +30,7 @@ export { getCatalogCommandDefinitions } from "./families/catalog.js";
 export { getPlanboardCommandDefinitions } from "./families/planboard.js";
 export { getStoreCommandDefinitions } from "./families/store.js";
 export { getExecutionCommandDefinitions } from "./families/execution.js";
-export { getSddCommandDefinitions, failed as sddFailed } from "./families/sdd.js";
+export { getSddCommandDefinitions } from "./families/sdd.js";
 export { getCommandSchemas, getPayloadSchema, getSchemaCommandDefinitions } from "./families/schema.js";
 export { getValidationCommandDefinitions } from "./families/validation.js";
 export { getAuditCommandDefinitions } from "./families/audit.js";
