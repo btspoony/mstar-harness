@@ -1267,7 +1267,7 @@ describe("lint --diff-base ratchets every type", () => {
       // the increment is clean and no row names it.
       expect(result).toMatchObject({ status: "ok", exitCode: 0 });
       expect(lintFiles(result)).toEqual([join(dir, "docs", "specs")]);
-      expect(JSON.stringify(result.data)).not.toContain("bad.md");
+      expect(JSON.stringify(result)).not.toContain("bad.md");
     });
   });
 
