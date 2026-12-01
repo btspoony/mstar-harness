@@ -310,7 +310,41 @@ function resolveCorpusDir(context: InvocationContext, type: CorpusType): { ok: t
   const harnessDir = path.join(root, ".mstar");
   const entry = corpusDirs[type];
   const dir = entry.resolve(harnessDir, { create: false, repoRoot: root });
-  if (existsSync(dir)) return { ok: true, dir };
+  if (!existsSync(dir)) return absentCorpus(harnessDir, root, type, entry, dir);
+  // see packages/commands/src/families/validation.ts `resolveCorpusDir` — a
+  // resolved corpus is the TREE it names: a `.mstarc` pointing the key at one
+  // file must refuse here, never quietly become the single-document check that
+  // an explicitly passed file keeps.
+  if (!statSync(dir).isDirectory()) {
+    return {
+      ok: false,
+      envelope: refusal(
+        "lint",
+        "lint.corpus.absent",
+        `lint --type ${type} - the resolved corpus of --type ${type} is ${dir}, which is a file (\`.mstarc [config] ${entry.mstarcKey}\`); nothing was created`,
+        { type, key: entry.mstarcKey, resolved: dir, candidates: [dir] },
+        type === "adr"
+          ? "declare adr_dir in .mstarc as a directory, create the directory, or pass it as the target"
+          : type === "specs"
+            ? "declare specs_dir in .mstarc as a directory, create the directory, or pass it as the target"
+            : "declare knowledge_dir in .mstarc as a directory, create the directory, or pass it as the target",
+      ),
+    };
+  }
+  return { ok: true, dir };
+}
+
+/** The absent-corpus refusal: the resolved path, the candidates the resolver
+ * tried and the key the caller has to write.
+ *
+ * see skills/mstar-conventions/SKILL.md */
+function absentCorpus(
+  harnessDir: string,
+  root: string,
+  type: CorpusType,
+  entry: (typeof corpusDirs)[CorpusType],
+  dir: string,
+): { ok: false; envelope: CommandEnvelope<never> } {
   // see packages/engine/src/path.ts — a declared value skips the chain, so the
   // absence reports it instead of candidates the resolver never tried.
   const declared = loadMstarc(harnessDir, root)?.config[entry.key];
@@ -342,6 +376,7 @@ function fileRatchet(changed: { root: string; ranges: Map<string, [number, numbe
   const key = (file: string): string => path.relative(changed.root, canonicalPath(file)).split(path.sep).join("/");
   return {
     key,
+    keys: (): Iterable<string> => changed.ranges.keys(),
     file: (file: string): boolean => changed.ranges.has(key(file)),
     under: (dir: string): boolean => {
       const base = canonicalPath(dir);
@@ -363,7 +398,7 @@ function lintDocLayer(
   type: "specs" | "adr",
   target: string,
   isDir: boolean,
-  ratchet?: { readonly file: (file: string) => boolean; readonly under: (dir: string) => boolean },
+  ratchet?: { readonly key: (file: string) => string; readonly keys: () => Iterable<string>; readonly file: (file: string) => boolean; readonly under: (dir: string) => boolean },
 ): Violation[] | undefined {
   if (type === "specs" && isDir) {
     // see packages/engine/src/lint.ts — the tree check names documents in
@@ -375,7 +410,19 @@ function lintDocLayer(
   if (type === "specs") return lintSpecsDoc(readFileSync(target, "utf8"), target).violations;
   if (isDir) {
     const failures = lintAdrTree(target).failures;
-    return (ratchet === undefined ? failures : failures.filter((failure: AdrLintFailure) => ratchet.file(path.join(target, failure.file))))
+    // see packages/engine/src/lint.ts — a bucket/class failure names a DIRECTORY,
+    // so it is touched when any changed file lives under it; a record failure
+    // names its own file and matches exactly. Directory arms keep trailing-slash
+    // spellings (`docs/adr/<bucket>/`) so a sibling path never prefix-matches.
+    const touched = (failure: AdrLintFailure): boolean => {
+      const failurePath = path.join(target, failure.file);
+      if (failure.code !== "lint.adr.bucket-unknown" && failure.code !== "lint.adr.class-unknown") return ratchet!.file(failurePath);
+      const key = ratchet!.key(failurePath);
+      const prefix = key.endsWith("/") ? key : `${key}/`;
+      for (const changedPath of ratchet!.keys()) if (changedPath.startsWith(prefix)) return true;
+      return false;
+    };
+    return (ratchet === undefined ? failures : failures.filter(touched))
       .map((failure: AdrLintFailure) => ({
         ok: false as const, severity: "medium" as const, code: failure.code, message: failure.message, fix: failure.recovery,
       }));
@@ -995,9 +1042,12 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
         const repoRoot = changed?.root ?? (needsCode ? await gitTop(context) : undefined) ?? context.cwd;
         const pointerCache = new Map<string, boolean>();
         const results = targets.map((file) => {
+          const fileType = forced ?? lintType(file);
           // see skills/mstar-coding-behavior/references/comments.md § Ratchet —
           // document findings carry no line, so an untouched file reports nothing.
-          if (ratchet !== undefined && (forced ?? lintType(file)) !== "code" && !ratchet.file(file)) return undefined;
+          // A null type is NOT a document: it falls through to `lintOne`, whose
+          // unsupported-type refusal a ratchet run must keep (exit 2, not `ok`).
+          if (ratchet !== undefined && fileType !== null && fileType !== "code" && !ratchet.file(file)) return undefined;
           const touched = changed === undefined || ratchet === undefined
             ? undefined
             : (changed.ranges.get(ratchet.key(file)) ?? []);
@@ -1220,7 +1270,14 @@ async function changedLineRanges(context: InvocationContext, ref: string): Promi
   // and decoding the quoted form keeps the map key the caller's own repo
   // path; otherwise the lookup misses, defaults to an empty range list, and a
   // changed unclassified comment passes the ratchet.
-  const diff = await awaitSpawn(context, ["git", "-c", "core.quotePath=false", "diff", "--src-prefix=a/", "--dst-prefix=b/", "--unified=0", "--no-color", "--no-ext-diff", base.stdout, "--"]);
+  // see skills/mstar-coding-behavior/references/comments.md § Ratchet — `diff.autoRefreshIndex=false`
+  // keeps the ratchet read-only: a tracked file whose metadata moved (a stale
+  // stat, a fresh checkout, a touched mtime) would otherwise let `git diff`
+  // rewrite and lock `.git/index` as a side effect of a lint run.
+  // `--no-renames` makes a pure rename appear as delete + add, so a moved record
+  // carries a `+++ b/<new path>` header and its findings are not skipped as
+  // untouched; `+++ /dev/null` still seeds no key for the deleted side.
+  const diff = await awaitSpawn(context, ["git", "-c", "core.quotePath=false", "-c", "diff.autoRefreshIndex=false", "diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--unified=0", "--no-color", "--no-ext-diff", base.stdout, "--"]);
   if (!diff.ok) throw new SddScriptError(`usage: lint <target> --diff-base <ref> - git diff ${base.stdout} failed: ${diff.stderr}`, 2);
   const ranges = new Map<string, [number, number][]>();
   let file: string | undefined;
@@ -1263,7 +1320,7 @@ const contract: Record<(typeof verbs)[number], { path: string[]; args: { key: st
   "worktree.check": { path: ["worktree", "check"], args: [{ key: "planId", required: false, variadic: false }], options: [{ key: "plan", flags: "--plan <plan-id>" }, { key: "workflow", flags: "--workflow <id>" }, { key: "entry", flags: "--entry" }, { key: "harness", flags: "--harness <path>" }, { key: "integration", flags: "--integration <path>" }, { key: "mainBranch", flags: "--main-branch <branch>" }, { key: "control", flags: "--control <path>" }, { key: "l2", flags: "--l2" }, { key: "controlClean", flags: "--control-clean" }, { key: "tracks", flags: "--tracks <json>" }], effects: ["read", "validate", "process"], description: "Check engine-enforced workflow-entry facts, the L1/L2 worktree pre-dispatch gate, or the control root tracked-change gate (--control-clean: refuses while the Git main worktree carries committable changes; a repository without .mstar/ or .mstarc has no control-root contract and skips)." },
   "worktree.qc-alignment": { path: ["worktree", "qc-alignment"], args: [{ key: "files", required: true, variadic: true }], options: [], effects: ["read", "validate"], description: "Assert QC/QA Assignment alignment." },
   "review.seats": { path: ["review", "seats"], args: [{ key: "assignmentFile", required: true, variadic: false }], options: [{ key: "mode", flags: "--mode <mode>" }, { key: "reviewers", flags: "--reviewers <list>" }], effects: ["read", "validate"], description: "Map execution mode to QC seat count and assert tri identity." },
-  lint: { path: ["lint"], args: [{ key: "target", required: false, variadic: false }], options: [{ key: "type", flags: "--type <type>" }, { key: "prVariant", flags: "--pr-variant" }, { key: "diffBase", flags: "--diff-base <ref>" }], effects: ["read", "validate", "process"], description: "Lint harness artifacts by content type (plan | skill | strategy | report | code | finding | provenance | specs | adr | acceptance | iteration). A directory is walked; only `code`, `provenance` and `iteration` define a file selector (an extension set, and the `delivery-compass.md` name), so `--type` narrows that walk only for them (`--type code` is the form the comment gate runs), and `--type iteration` also selects nothing for a file that is not a `delivery-compass.md`, while every other type walks every collected file - except `specs` and `adr`, which run their own document-layer tree check instead. `--type acceptance` validates ONE PM acceptance report's front matter (plan_id, gate, verdict, generated_at) against the shared `pm-acceptance` document schema and refuses a directory target, naming the report file. An unclassified comment without `--diff-base` is an advisory marker, with one `unclassified comments: <n>` summary line on stderr; `--diff-base <ref>` turns it into a violation on any comment line the change adds or modifies (any line of a block counts), which refuses the run and exits 1. The ratchet applies to every type: `code` compares line ranges, and any other type reports a file the diff mentions at all (document findings carry no line). A corpus type (`specs` / `adr` / `knowledge`) resolves its directory when no target is given - the `.mstarc` `[config]` declaration or the documented candidate chain, never created - and an absent corpus refuses `lint.corpus.absent` instead of reporting a clean tree." },
+  lint: { path: ["lint"], args: [{ key: "target", required: false, variadic: false }], options: [{ key: "type", flags: "--type <type>" }, { key: "prVariant", flags: "--pr-variant" }, { key: "diffBase", flags: "--diff-base <ref>" }], effects: ["read", "validate", "process"], description: "Lint harness artifacts by content type (plan | skill | strategy | report | code | finding | provenance | specs | adr | acceptance | iteration). A directory is walked; only `code`, `provenance` and `iteration` define a file selector (an extension set, and the `delivery-compass.md` name), so `--type` narrows that walk only for them (`--type code` is the form the comment gate runs), and `--type iteration` also selects nothing for a file that is not a `delivery-compass.md`, while every other type walks every collected file - except `specs` and `adr`, which run their own document-layer tree check instead. `--type acceptance` validates ONE PM acceptance report's front matter (plan_id, gate, verdict, generated_at) against the shared `pm-acceptance` document schema and refuses a directory target, naming the report file. An unclassified comment without `--diff-base` is an advisory marker, with one `unclassified comments: <n>` summary line on stderr; `--diff-base <ref>` turns it into a violation on any comment line the change adds or modifies (any line of a block counts), which refuses the run and exits 1. The ratchet applies to every type: `code` compares line ranges, and any other type reports a file the diff mentions at all (document findings carry no line). A corpus type (`specs` / `adr`) resolves its directory when no target is given - the `.mstarc` `[config]` declaration or the documented candidate chain, never created, and a resolved corpus must be a directory - and an absent corpus refuses `lint.corpus.absent` instead of reporting a clean tree. `knowledge` joins that set once a later plan adds it as a lint type, so today `--type knowledge` alone is still refused as an unknown type." },
   "design-md.validate": { path: ["design-md", "validate"], args: [{ key: "dir", required: true, variadic: false }], options: [], effects: ["read", "validate"], description: "Validate DESIGN.md token frontmatter, parity and completeness." },
   "compound.validate": { path: ["compound", "validate"], args: [{ key: "docPath", required: true, variadic: false }], options: [{ key: "knowledgeDir", flags: "--knowledge-dir <dir>" }], effects: ["read", "validate"], description: "Validate a knowledge document and optional index scope." },
   "skill.lint": { path: ["skill", "lint"], args: [{ key: "skillDir", required: true, variadic: false }], options: [], effects: ["read", "validate"], description: "Lint a skill directory." },
