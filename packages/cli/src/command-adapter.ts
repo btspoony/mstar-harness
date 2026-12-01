@@ -1,6 +1,6 @@
 import { constants } from "node:os";
 import { Command, CommanderError } from "commander";
-import { BIND_NOOP_VALUE_REFUSALS, refusalEnvelope, safeReceivedValue, admitCommandInput, owningSkillFor, PROGRESS_RECOVERY, type RefusalDiagnostic } from "@mstar-harness/commands";
+import { BIND_NOOP_VALUE_REFUSALS, refusalEnvelope, safeReceivedValue, admitCommandInput, owningSkillFor, PROGRESS_RECOVERY, shellWord, type RefusalDiagnostic } from "@mstar-harness/commands";
 import {
   executeCommand,
   getCommandDefinitions,
@@ -125,14 +125,6 @@ function bindNoopValueRefusal(error: CommanderError, command: string, argv: read
       token,
     }],
   }, `Retry the same command with only ${token} removed: \`${retry}\`.`);
-}
-
-/**
- * Render one argv word so the retry stays the same command when pasted: a value
- * with spaces, quotes or shell metacharacters keeps its boundary as one argument.
- */
-function shellWord(word: string): string {
-  return /^[A-Za-z0-9_@%+,./:=-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 }
 
 /**

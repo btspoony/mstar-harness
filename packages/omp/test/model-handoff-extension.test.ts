@@ -1382,11 +1382,12 @@ describe("native coordinator tool on the ACTIVE route", () => {
     expect(String(bound.content[0]?.text)).not.toContain("sessions/");
     expect(await activeCoordinatorOf(repo, workflowId)).toBe(hostId);
 
-    // A second bind by the same live holder replays the committed binding instead
-    // of refusing, so exactly one owner remains and no second write commits.
+    // see packages/engine/src/execution-store.ts: the live holder's second bind
+    // replays; the foreign-holder refusal is covered by the next case.
     const operationsAfterFirst = executionOperationCount(repo);
     const again = await harness.runCoordinatorTool({ operation: "bind", workflowId });
     expect(again.isError).toBe(false);
+    expect(again.details.ok).toBe(true);
     expect(again.details.mstarCoordinator).toMatchObject({
       workflowId,
       sessionId: hostId,

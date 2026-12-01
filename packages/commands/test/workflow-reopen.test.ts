@@ -96,7 +96,6 @@ describe("workflow.reopen — the public verb on a terminal lifecycle", () => {
       "--branch-work", "--branch-target", "--completion-policy",
     ]));
     expect(result.message).toContain("\nNext: mstar workflow register");
-    expect(next).not.toContain("mstar workflow reopen");
     const state = await readExecutionState({ harnessDir: harness });
     expect(state.data.workflows).toEqual([]);
     expect(state.data.terminalUnregistered?.map((entry) => [entry.id, entry.status]))

@@ -97,11 +97,15 @@ function diagnosticSummary(diagnostics: readonly RefusalDiagnostic[]) {
   return { message: lines.join("\n"), counts: { total: diagnostics.length, shown, omitted } };
 }
 
+export function shellWord(word: string): string {
+  return /^[A-Za-z0-9_@%+,./:=-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
+}
+
 /** The one layout owner for the recovery lines a refused message ends with. */
 function refusalSuffix(helpRoute: string, recovery: string | undefined, next?: string[][]): string {
   const lines = `\nHelp: ${helpRoute}${recovery === undefined ? "" : `\nRecovery: ${recovery}`}`;
   if (next === undefined || next.length === 0) return lines;
-  return `${lines}\nNext: ${next.map((argv) => argv.join(" ")).join("\n  ")}`;
+  return `${lines}\nNext: ${next.map((argv) => argv.map(shellWord).join(" ")).join("\n  ")}`;
 }
 
 /**

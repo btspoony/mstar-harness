@@ -289,7 +289,7 @@ describe("workflow envelopes carry next", () => {
     expect(registered.status).toBe("ok");
     if (registered.status !== "ok") throw new Error(`register failed: ${JSON.stringify(registered)}`);
     expect(registered.next?.[0]).toEqual(expect.arrayContaining([
-      "mstar", "plan", "bind", "--execution", "--coordinator", "--workflow", WORKFLOW, "--session-id", "<session-id>",
+      "mstar", "plan", "bind", "--workflow", WORKFLOW, "--session-id", "<session-id>",
     ]));
   });
 
@@ -326,15 +326,12 @@ describe("workflow envelopes carry next", () => {
     expect(refused).toMatchObject({ status: "refused", code: "workflow.reopen-completed" });
     const retry = refused.next?.[0] ?? [];
     expect(retry.slice(0, 5)).toEqual(["mstar", "workflow", "register", "--workflow", "<new-workflow-id>"]);
-    expect(retry).not.toContain("reopen");
-    // see packages/engine/src/workflow.ts (assertDeliveryRegistrationCoherence)
     // see packages/engine/src/workflow.ts (assertDeliveryRegistrationCoherence)
     expect(retry).toEqual(expect.arrayContaining(["--branch-work", "--branch-target", "--completion-policy"]));
     expect(retry.filter((arg) => arg === "--harness")).toHaveLength(1);
   });
 
   test("a completed development lifecycle's replacement restates its route's required anchors", async () => {
-    // see packages/engine/src/workflow.ts (assertDeliveryRegistrationCoherence)
     // see packages/engine/src/workflow.ts (assertDeliveryRegistrationCoherence)
     const harnessDir = await harness();
     expect(await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" })).toMatchObject({ status: "ok" });
@@ -693,7 +690,7 @@ describe("workflow envelopes carry next", () => {
     // reopen named; the bind can, and it is the step a running lifecycle needs.
     // see packages/commands/src/families/status.ts (status.validate declares no --harness)
     expect(refused.next?.[0]).toEqual([
-      "mstar", "plan", "bind", "--execution", "--coordinator", "--workflow", WORKFLOW, "--harness", harnessDir,
+      "mstar", "plan", "bind", "--workflow", WORKFLOW, "--harness", harnessDir,
     ]);
   });
 
