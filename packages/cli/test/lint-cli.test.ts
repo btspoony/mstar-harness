@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runCli, withTempDir } from "./harness";
-import { cliEnvelope, expectUsageDiagnostic, lintResults, lintViolationCodes } from "./support/cli-assertions";
+import { cliEnvelope, lintResults, lintViolationCodes } from "./support/cli-assertions";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 
 /** why: the ratchet diffs the working tree against this commit, so each test
@@ -562,10 +562,10 @@ Check result: exit 0; changed scope line found.
     });
   });
 
-  test("missing <target> arg → usage, exit 2", () => {
+  test("missing <target> arg → usage, exit 2, naming both corpus types", () => {
     const result = runCli(["lint"]);
     expect(result.exitCode).toBe(2);
-    expectUsageDiagnostic(result, "target");
+    expect(cliEnvelope(result, "usage", "usage").message).toContain("--type adr | specs | knowledge");
   });
 
   test("existing unclassifiable file → usage, exit 2", () => {
@@ -675,6 +675,6 @@ describe("mstar lint --type provenance", () => {
   test("--type provenance without a target → usage, exit 2", () => {
     const result = runCli(["lint", "--type", "provenance"]);
     expect(result.exitCode).toBe(2);
-    expectUsageDiagnostic(result, "target");
+    expect(cliEnvelope(result, "usage", "usage").message).toContain("needs a target");
   });
 });
