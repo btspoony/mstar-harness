@@ -286,7 +286,7 @@ type BindingState =
 function unboundRecovery(state: BindingState, workflow: string): string {
   switch (state) {
     case "ownerless":
-      return `Bind a coordinator first: run mstar plan bind --execution --workflow ${workflow} --coordinator as the workflow's creator or through ownerless adoption, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
+      return `Bind a coordinator first: run mstar plan bind --workflow ${workflow} as the workflow's creator or through ownerless adoption, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
     case "stale-epoch":
       return `This workflow's coordinator row belongs to an earlier store epoch, so it no longer authorizes a launch. Under explicit operator authorization run the audited mstar session recover to rebind the coordinator at the current epoch, then launch under the recovered identity.`;
     case "foreign-holder":

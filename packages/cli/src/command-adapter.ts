@@ -1,6 +1,6 @@
 import { constants } from "node:os";
 import { Command, CommanderError } from "commander";
-import { refusalEnvelope, safeReceivedValue, admitCommandInput, owningSkillFor, PROGRESS_RECOVERY, type RefusalDiagnostic } from "@mstar-harness/commands";
+import { BIND_NOOP_VALUE_REFUSALS, refusalEnvelope, safeReceivedValue, admitCommandInput, owningSkillFor, PROGRESS_RECOVERY, type RefusalDiagnostic } from "@mstar-harness/commands";
 import {
   executeCommand,
   getCommandDefinitions,
@@ -85,7 +85,46 @@ export function commandIdFromArgv(argv: readonly string[]): string {
 export function mapParserError(error: unknown, argv: readonly string[]): CommandEnvelope | null {
   if (!(error instanceof CommanderError) || error.exitCode === 0) return null;
   const command = commandIdFromArgv(argv);
+  const noop = bindNoopValueRefusal(error, command, argv);
+  if (noop !== null) return noop;
   return usageEnvelope(command, error.message, { diagnostics: [parserDiagnostic(error, argv)] });
+}
+
+/**
+ * `--execution` and `--coordinator` render value-less, so commander reports
+ * `--execution=false` as an unknown option; the family's own refusal is the one
+ * a caller can act on. Only the parser-reported token is mapped, and the retry
+ * is the caller's own line minus that token, so identity, root and route survive.
+ * see packages/commands/src/families/plan.ts (BIND_NOOP_VALUE_REFUSALS)
+ */
+function bindNoopValueRefusal(error: CommanderError, command: string, argv: readonly string[]): CommandEnvelope | null {
+  if (command !== "plan.bind" || error.code !== "commander.unknownOption") return null;
+  const token = /'([^']+)'/.exec(error.message)?.[1];
+  const flag = token === "--execution=false" ? "execution" : token === "--coordinator=false" ? "coordinator" : undefined;
+  const definition = getCommandDefinitions().find((entry) => entry.id === command);
+  const index = definition === undefined || token === undefined
+    ? undefined
+    : scanArgv(argv, definition).positionals.find((at) => argv[at] === token);
+  if (flag === undefined || token === undefined || index === undefined) return null;
+  const refusal = BIND_NOOP_VALUE_REFUSALS[flag];
+  const retry = ["mstar", ...argv.slice(2).filter((_, offset) => offset + 2 !== index)].map(shellWord).join(" ");
+  return usageEnvelope(command, refusal.message, {
+    diagnostics: [{
+      code: "command.invalid-input",
+      message: refusal.message,
+      flag: `--${flag}`,
+      argvIndex: index,
+      token,
+    }],
+  }, `Retry the same command with only ${token} removed: \`${retry}\`.`);
+}
+
+/**
+ * Render one argv word so the retry stays the same command when pasted: a value
+ * with spaces, quotes or shell metacharacters keeps its boundary as one argument.
+ */
+function shellWord(word: string): string {
+  return /^[A-Za-z0-9_@%+,./:=-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 }
 
 /**
@@ -185,7 +224,12 @@ function scanArgv(argv: readonly string[], definition: CommandDefinition): ArgvS
       const name = token.split("=")[0]!;
       const known = options.find((entry) => entry.names.includes(name));
       if (known !== undefined) {
-        if (token.includes("=")) continue;
+        // A value-less option has no `=value` syntax; the parser reports the
+        // whole token as unknown, so it is not this option's argument.
+        if (token.includes("=")) {
+          if (!known.flags.includes("<") && !known.flags.includes("[")) positionals.push(index);
+          continue;
+        }
         if (known.flags.includes("<")) {
           if (argv[index + 1] === undefined) {
             danglingOptionIndex ??= index;
@@ -689,7 +733,12 @@ function addressedMintedScope(
   const sparseCoordinatorRoute = COORDINATOR_SEAT_ROUTES[commandId] === true &&
     commandId !== "workflow.register" && commandId !== "iteration.register" &&
     commandId !== "session.recover";
-  if (input.execution !== true && typeof input.expect !== "string" && !sparseCoordinatorRoute) return undefined;
+  // `plan.bind` is the coordinator bind on its command id alone: `--execution`
+  // is an accepted no-op, so an input-flag-keyed gate would let a short-form
+  // bind address a workflow the minted identity does not declare.
+  // see packages/commands/src/families/plan.ts (BIND_NOOP_VALUE_REFUSALS)
+  const bindRoute = commandId === "plan.bind";
+  if (!bindRoute && input.execution !== true && typeof input.expect !== "string" && !sparseCoordinatorRoute) return undefined;
   const workflowId = typeof input.workflow === "string" && input.workflow.trim() !== ""
     ? input.workflow
     : sparseCoordinatorRoute ? identity?.workflowId : undefined;

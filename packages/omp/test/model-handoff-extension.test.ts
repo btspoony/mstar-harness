@@ -1183,19 +1183,29 @@ describe("host session identity injection", () => {
     expect(plain.input.command).not.toContain("MSTAR_LEAF_SEAT");
   }, 30_000);
 
-  test("functions.bash revisions inject the host id once across re-fires", async () => {
+  test("a short-form bind through functions.bash is blocked, while its help form revises once", async () => {
     const repo = buildControlRepo();
     const harness = await createHarness({
       cwd: repo.main,
       sessionDir: scratchDir("unused-"),
       sessionManager: newSession(repo.main),
     });
-    const baseCommand = "mstar plan bind --workflow wf-a --plan plan-a";
+    const refused = await harness.emitToolCall({
+      type: "tool_call",
+      toolCallId: "call-functions-bash-bind",
+      toolName: "functions.bash",
+      input: { command: "mstar plan bind --workflow wf-a" },
+    });
+    expect(refused).toMatchObject({ block: true, reason: expect.stringContaining(COORDINATOR_TOOL_NAME) });
+
+    // `--help` writes nothing, so the informational form still receives the host
+    // identity prefix exactly once across re-fires.
+    const baseCommand = "mstar plan bind --workflow wf-a --help";
     let input: Record<string, unknown> = { command: baseCommand };
     for (let fire = 0; fire < 3; fire += 1) {
       const revision = await harness.emitToolCall({
         type: "tool_call",
-        toolCallId: `call-functions-bash-${fire}`,
+        toolCallId: `call-functions-bash-help-${fire}`,
         toolName: "functions.bash",
         input,
       });
@@ -1372,15 +1382,16 @@ describe("native coordinator tool on the ACTIVE route", () => {
     expect(String(bound.content[0]?.text)).not.toContain("sessions/");
     expect(await activeCoordinatorOf(repo, workflowId)).toBe(hostId);
 
-    // A second bind is the ENGINE's own ownership refusal — with the recorded
-    // holder and its structured recovery problem preserved — and nothing moves.
+    // A second bind by the same live holder replays the committed binding instead
+    // of refusing, so exactly one owner remains and no second write commits.
     const again = await harness.runCoordinatorTool({ operation: "bind", workflowId });
-    expect(again.isError).toBe(true);
-    expect(coordinatorCodeOf(again)).toBe("execution.session-unavailable");
-    const refusal = again.details.mstarCoordinator as Record<string, unknown>;
-    expect(refusal.holder).toBe(hostId);
-    expect(Array.isArray(refusal.available_work)).toBe(true);
-    expect(typeof refusal.loadedEntry).toBe("string");
+    expect(again.isError).toBe(false);
+    expect(again.details.mstarCoordinator).toMatchObject({
+      workflowId,
+      sessionId: hostId,
+      role: "coordinator",
+      replayed: true,
+    });
     expect(await activeCoordinatorOf(repo, workflowId)).toBe(hostId);
   }, 120_000);
 

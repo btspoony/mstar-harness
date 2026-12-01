@@ -438,7 +438,7 @@ describe("session.run bound identity", () => {
         label: "ownerless",
         fixture: () => runFixture("ownerless"),
         claimed: RUN_CLAIMED,
-        expected: `mstar plan bind --execution --workflow ${RUN_WORKFLOW} --coordinator`,
+        expected: `mstar plan bind --workflow ${RUN_WORKFLOW}`,
       },
       {
         label: "foreign live holder",

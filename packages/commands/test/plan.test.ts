@@ -236,7 +236,7 @@ describe("plan command family", () => {
     expect(denied).toMatchObject({ status: "refused", exitCode: 1 });
   });
 
-  test("plan bind without the execution route refuses, and its recovery names a working invocation", async () => {
+  test("plan bind short form: the ceremony flags are no-ops and an explicit false is refused", async () => {
     const data = activeFixture();
     const storeContext = { harnessDir: data.harness };
     (await initializeStore(storeContext)).close();
@@ -264,12 +264,30 @@ describe("plan command family", () => {
       operationId: "create-plan-workflow",
     });
 
-    // The retired file-route bind (no `--execution`) refuses.
-    const result = await definition("plan.bind").execute(
-      { coordinator: true, workflow: data.workflow, harness: data.harness } as never,
-      context(data.root, "coordinator-a"),
+    const ctx = context(data.root, "coordinator-a");
+
+    // `--workflow` alone is the whole coordinator bind; omitting the ceremony
+    // flags is not a usage refusal.
+    // see packages/commands/src/families/plan.ts (the active bind arm)
+    const short = await definition("plan.bind").execute(
+      { workflow: data.workflow, harness: data.harness, operation: "bind-short" } as never,
+      ctx,
     );
-    expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    expect(short.status).toBe("ok");
+
+    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (the no-op decision):
+    // a no-op that swallows a value contradicting the flag's only legal value
+    // hides a mistaken caller, so `false` is refused rather than ignored.
+    for (const flag of ["execution", "coordinator"] as const) {
+      const refused = await definition("plan.bind").execute(
+        { [flag]: false, workflow: data.workflow, harness: data.harness, operation: `bind-${flag}-false` } as never,
+        ctx,
+      );
+      expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+      expect(recoveryOf(refused)).toContain(`--${flag}=false`);
+      expect(recoveryOf(refused)).toContain(`Omit --${flag}`);
+      expect(recoveryOf(refused)).toContain("mstar plan bind --workflow <workflow-id>");
+    }
   });
 
   test("plan bind names a recovery per refusal cause", async () => {
@@ -311,19 +329,18 @@ describe("plan command family", () => {
     const first = await definition("plan.bind").execute(bind as never, ctx);
     expect(first.status).toBe("ok");
 
-    const noRoute = await definition("plan.bind").execute(
-      { coordinator: true, workflow: data.workflow, harness: data.harness } as never,
+    const shortForm = await definition("plan.bind").execute(
+      { workflow: data.workflow, harness: data.harness, operation: "bind-short-form" } as never,
       context(data.root, "coordinator-a"),
     );
-    expect(noRoute).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
-    expect(recoveryOf(noRoute)).toContain("mstar plan bind --execution --coordinator --workflow <workflow-id>");
+    expect(shortForm.status).toBe("ok");
 
     const staleToken = await definition("plan.bind").execute({ ...bind, operation: "bind-stale" } as never, ctx);
     expect(staleToken).toMatchObject({ status: "refused", code: "execution.stale-token", exitCode: 1 });
     // see packages/engine/src/execution-store.ts (assertExecutionToken): a stale token is repaired by re-reading.
     expect(recoveryOf(staleToken)).toContain("mstar status validate");
     expect(recoveryOf(staleToken)).toContain("--expect <current-token>");
-    expect(recoveryOf(staleToken)).toContain("mstar plan bind --execution --coordinator --workflow <workflow-id>");
+    expect(recoveryOf(staleToken)).toContain("mstar plan bind --workflow <workflow-id>");
     expect(recoveryOf(staleToken)).not.toContain("--resume-ref");
 
     // see packages/engine/src/execution-store.ts (readCommittedOperation): a reused id with a new request conflicts.
@@ -410,17 +427,6 @@ describe("plan command family", () => {
     expect(recoveryOf(rowlessCreator)).toContain("--session-id <new-session-id>");
     expect(rowlessCreator.next?.[0]).toContain("--unowned");
     expect(rowlessCreator.next?.[0]).not.toContain("--prior-session");
-  });
-
-  test("plan bind without --coordinator names the corrected command", async () => {
-    const data = activeFixture();
-    (await initializeStore({ harnessDir: data.harness })).close();
-    const result = await definition("plan.bind").execute(
-      { execution: true, workflow: data.workflow, harness: data.harness } as never,
-      context(data.root, "coordinator-a"),
-    );
-    expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
-    expect(recoveryOf(result)).toContain("mstar plan bind --execution --coordinator --workflow <workflow-id>");
   });
 
   test("plan bind names the lifecycle repair for a terminated workflow", async () => {

@@ -15,6 +15,11 @@
  * registration CAS, and the session reference, identity and workflow token
  * pass `workflow evidence`'s seat check and CAS (the operation commits).
  *
+ * The happy path is not the whole contract: a session that already holds the
+ * seat must not be refused the write it already performed, and a refusal's
+ * recovery must be a command that runs — not a sentence that looks like one.
+ * Two cases below execute exactly that.
+ *
  * Precondition: the engine/commands/cli dist bundles exist (`bun run
  * --cwd packages/cli build`).
  */
@@ -30,7 +35,9 @@ const CLI_ENTRY = path.join(import.meta.dir, "index.ts");
 
 type CliResult = { status: number; stdout: string; stderr: string };
 
-function runCli(args: readonly string[], cwd: string, keepHostSession = false): CliResult {
+/** see packages/cli/test/harness.ts (cliEnv): the ambient identity channels are
+ * scrubbed, so a case that wants a caller pins `hostSession` instead. */
+function runCli(args: readonly string[], cwd: string, hostSession?: string): CliResult {
   const env = { ...process.env };
   delete env.MSTAR_HARNESS_DIR;
   delete env.MSTAR_CONTROL_ROOT;
@@ -39,7 +46,8 @@ function runCli(args: readonly string[], cwd: string, keepHostSession = false): 
   delete env.SDD_DIR;
   delete env.MSTAR_LEAF_SEAT;
   delete env.DSH_MSTAR_LEAF_SEAT;
-  if (!keepHostSession) delete env.MSTAR_HOST_SESSION_ID;
+  delete env.MSTAR_HOST_SESSION_ID;
+  if (hostSession !== undefined) env.MSTAR_HOST_SESSION_ID = hostSession;
   try {
     const stdout = execFileSync(process.execPath, [CLI_ENTRY, ...args], {
       cwd,
@@ -54,8 +62,82 @@ function runCli(args: readonly string[], cwd: string, keepHostSession = false): 
   }
 }
 
-function envelope(stdout: string): { status: string; code: string; message: string; data: Record<string, unknown> } {
+type Envelope = {
+  status: string;
+  code: string;
+  message: string;
+  details?: Record<string, unknown>;
+  data: Record<string, unknown>;
+  next?: string[][];
+};
+
+function envelope(stdout: string): Envelope {
   return JSON.parse(stdout);
+}
+
+// see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (R3)
+// Both published surfaces are the contract: every `next[]` entry and every
+// command its Recovery text names must run. One placeholder names one value
+// per refusal, and a command named in both places is proven once.
+function recoveryArgv(refusal: Envelope): string[][] {
+  const recovery = String(refusal.details?.recovery ?? "");
+  return recovery
+    .split(/;|,\s|\band\b|\bthen\b|\bso\b/)
+    .flatMap((clause) => {
+      const at = clause.search(/\bmstar\b/);
+      return at < 0 ? [] : [clause.slice(at)];
+    })
+    .map((command) => command.replace(/`/g, "").trim().replace(/\.$/, "").split(/\s+/));
+}
+
+type Fixture = { root: string; scratch: string; harness: string; planFile: string };
+
+function fixtureStore(prefix: string): Fixture {
+  const root = mkdtempSync(path.join(tmpdir(), prefix));
+  const scratch = mkdtempSync(path.join(tmpdir(), `${prefix}scratch-`));
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
+  writeFixtureRepoId(root);
+  const harness = path.join(root, ".mstar");
+  mkdirSync(path.join(harness, "plans"), { recursive: true });
+  const planFile = path.join(harness, "plans", "p-walk.md");
+  writeFileSync(planFile, planFrontMatter("p-walk", "# Walk plan\n\nbody\n"));
+  const upgraded = envelope(runCli(["store", "upgrade", "--harness", harness, "--operator", "walkthrough"], scratch).stdout);
+  if (upgraded.status !== "ok") throw new Error(`fixture store upgrade refused: ${upgraded.code}`);
+  return { root, scratch, harness, planFile };
+}
+
+/** see packages/engine/src/execution-store.ts (sessionBindRefusal): a recorded
+ * creator makes the ownerless recovery arm the only lawful route for a later
+ * caller, so the creator id the fixture pins decides which arm a case reaches. */
+function registerFixtureWorkflow(fixture: Fixture, workflowId: string, creator: string): void {
+  const rootToken = envelope(runCli(["status", "validate"], fixture.root).stdout).data.token as string;
+  const registered = envelope(
+    runCli([
+      "workflow", "register",
+      "--workflow", workflowId,
+      "--plan-id", "p-walk",
+      "--plan-title", "Walk plan",
+      "--plan-file", fixture.planFile,
+      "--delivery-kind", "development",
+      "--branch-work", "feature/walk",
+      "--branch-target", "main",
+      "--session-id", creator,
+      "--expect", rootToken,
+      "--operation", `op-register-${workflowId}`,
+      "--harness", fixture.harness,
+    ], fixture.root).stdout,
+  );
+  if (registered.status !== "ok") throw new Error(`fixture workflow registration refused: ${registered.code}`);
+}
+
+/** see packages/commands/src/families/status.ts (status.validate): the workflow
+ * token is published at data.workflows[].token. */
+function workflowToken(fixture: Fixture, workflowId: string): string {
+  const read = envelope(runCli(["status", "validate"], fixture.root).stdout);
+  const workflows = read.data.workflows as Array<{ id: string; token: string }> | undefined;
+  const entry = workflows?.find((workflow) => workflow.id === workflowId);
+  if (entry === undefined) throw new Error("the fixture store published no workflow token");
+  return entry.token;
 }
 
 describe("#324 fixture discovery walkthrough", () => {
@@ -221,17 +303,40 @@ describe("#324 fixture discovery walkthrough", () => {
       );
       expect(wrongKind.status).toBe("refused");
       expect(wrongKind.code).toBe("execution.token-kind");
-      const workflows = secondRead.data.workflows;
-      if (!Array.isArray(workflows)) throw new Error("status validate did not expose workflow tokens");
-      const workflowEntry = workflows.find((entry) => entry.id === "wf-wrong");
-      if (!workflowEntry || typeof workflowEntry.token !== "string") throw new Error("addressed workflow token unavailable");
-      const retried = envelope(cli([
-        "plan", "bind", "--execution", "--workflow", "wf-wrong", "--coordinator",
-        "--session-id", "walk-coord", "--expect", workflowEntry.token,
-        "--operation", "op-bind-1", "--harness", wrongHarness,
-      ]).stdout);
-      expect(retried.status).toBe("ok");
-      expect(retried.data.data).toMatchObject({ workflowId: "wf-wrong", role: "coordinator", sessionId: "walk-coord" });
+      if (!Array.isArray(wrongKind.next) || wrongKind.next.length !== 2) {
+        throw new Error("the token-kind refusal published no read-then-retry continuation");
+      }
+      // No session exists to resume yet, so the published recovery names the token
+      // read instead of a resume reference.
+      const recovery = String(wrongKind.details?.recovery ?? "");
+      expect(recovery).not.toContain("--resume-ref");
+      expect(recovery).toContain("mstar status validate");
+      // Run the refusal's own continuation, consuming the token the read publishes:
+      // the workflow-token read, then the same bind with that token.
+      const [readArgv, retryArgv] = wrongKind.next as [string[], string[]];
+      const tokenRead = envelope(cli(readArgv.slice(1), wrongFixture).stdout);
+      expect(tokenRead.status).toBe("ok");
+      const workflows = tokenRead.data.workflows as Array<{ id: string; token: string }> | undefined;
+      const freshToken = workflows?.find((workflow) => workflow.id === "wf-wrong")?.token;
+      if (freshToken === undefined) throw new Error("the workflow-token read published no token for wf-wrong");
+      const retry = retryArgv.slice(1).map((token) => token === "<workflow-id>" ? "wf-wrong" : token === "<current-token>" ? freshToken : token);
+      const bound = envelope(cli(retry, wrongFixture).stdout);
+      expect({ command: retry.join(" "), status: bound.status }).toEqual({ command: retry.join(" "), status: "ok" });
+      expect(bound.data.data).toMatchObject({ workflowId: "wf-wrong", role: "coordinator", sessionId: "walk-coord" });
+      // The prose half of the contract names a read and a retry; both must run.
+      // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (R3)
+      const proseCommands = recoveryArgv(wrongKind);
+      expect(proseCommands.map((argv) => argv.slice(0, 3).join(" "))).toEqual(["mstar status validate", "mstar plan bind"]);
+      let currentToken = "";
+      for (const argv of proseCommands) {
+        const prose = argv.slice(1).map((token) =>
+          token === "<workflow-id>" ? "wf-wrong" : token === "<current-token>" ? currentToken : token);
+        const result = envelope(runCli(prose, wrongFixture, "walk-coord").stdout);
+        expect({ command: prose.join(" "), status: result.status }).toEqual({ command: prose.join(" "), status: "ok" });
+        const published = (result.data.workflows as Array<{ id: string; token: string }> | undefined)
+          ?.find((workflow) => workflow.id === "wf-wrong")?.token;
+        if (published !== undefined) currentToken = published;
+      }
     } finally {
       rmSync(wrongScratch, { recursive: true, force: true });
       rmSync(wrongFixture, { recursive: true, force: true });
@@ -267,14 +372,13 @@ describe("#324 fixture discovery walkthrough", () => {
           ]).stdout,
         ).status,
       ).toBe("ok");
-      // ACTIVE disposition: the legacy `--workflow`-only form is a usage
-      // refusal naming the executable `--execution` route; nothing binds.
+      // ACTIVE disposition: the short form is the whole coordinator bind, so the
+      // legacy `--workflow`-only spelling binds and its ceremony flags are no-ops.
+      // see packages/commands/src/families/plan.ts (the active bind arm)
       const coordinatorForm = envelope(
         cli(["plan", "bind", "--coordinator", "--workflow", "wf-legacy", "--session-id", "legacy-coord", "--harness", legacyHarness]).stdout,
       );
-      expect(coordinatorForm.status).toBe("usage");
-      expect(coordinatorForm.code).toBe("command.invalid-input");
-      expect(String(coordinatorForm.message)).toContain("--execution");
+      expect(coordinatorForm.status).toBe("ok");
       const retried = envelope(cli([
         "plan", "bind", "--execution", "--coordinator", "--workflow", "wf-legacy",
         "--session-id", "legacy-coord", "--harness", legacyHarness,
@@ -286,4 +390,141 @@ describe("#324 fixture discovery walkthrough", () => {
       rmSync(legacyFixture, { recursive: true, force: true });
     }
   }, 60000);
+
+  test("a repeated bind by the live holder replays instead of refusing", () => {
+    const fixture = fixtureStore("mstar-324-rebind-");
+    try {
+      registerFixtureWorkflow(fixture, "wf-rebind", "walk-holder");
+      const bind = (operation: string) => envelope(runCli([
+        "plan", "bind", "--workflow", "wf-rebind",
+        "--operation", operation, "--harness", fixture.harness,
+      ], fixture.root, "walk-holder").stdout);
+
+      const acquired = bind("op-bind-1");
+      expect(acquired.status).toBe("ok");
+      expect(acquired.data.replayed).toBe(false);
+
+      // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (R1)
+      for (const operation of ["op-bind-1", "op-bind-2"]) {
+        const replayed = bind(operation);
+        expect(replayed.status).toBe("ok");
+        expect(replayed.data.replayed).toBe(true);
+        expect(replayed.next?.[0]).toEqual(expect.arrayContaining(["mstar", "plan", "show", "--workflow", "wf-rebind"]));
+      }
+    } finally {
+      rmSync(fixture.scratch, { recursive: true, force: true });
+      rmSync(fixture.root, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  test("every recovery the fixture store emits runs verbatim to ok", () => {
+    const fixture = fixtureStore("mstar-324-recovery-");
+    const holder = "walk-holder";
+    const attestation = path.join(fixture.root, "recovery-attestation.json");
+    writeFileSync(attestation, JSON.stringify({
+      version: 1,
+      attestedAt: "2026-12-01T00:00:00Z",
+      operator: { actor: "fixture-operator", authorizationRef: "op-walk-recovery" },
+      consumers: [],
+      stoppedSessions: [{ sessionId: holder, host: "local", state: "stopped" }],
+    }));
+    const run = (args: readonly string[], session = holder) => envelope(runCli(args, fixture.root, session).stdout);
+    const bind = (extra: readonly string[], session = holder) => run([
+      "plan", "bind", "--workflow", "wf-walk", ...extra, "--harness", fixture.harness,
+    ], session);
+    let operations = 0;
+    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (R3)
+    const slots: Record<string, () => string> = {
+      "<workflow-id>": () => "wf-walk",
+      "<plan-id>": () => "p-walk",
+      "<current-token>": () => workflowToken(fixture, "wf-walk"),
+      "<new-operation-id>": () => `op-walk-${++operations}`,
+      "<id>": () => `op-walk-${++operations}`,
+      "<new-session-id>": () => "walk-replacement",
+      "<absolute-attestation.json>": () => attestation,
+      "<text>": () => "walkthrough",
+      "<holder-session-id>": () => holder,
+      "<this-session-id>": () => holder,
+    };
+    function fill(token: string): string {
+      const slot = slots[token];
+      return slot === undefined ? token : slot();
+    }
+    const covered: string[] = [];
+    const runRecovery = (refusal: Envelope, session = holder) => {
+      covered.push(refusal.code);
+      if (!Array.isArray(refusal.next) || refusal.next.length === 0) {
+        throw new Error(`refusal ${refusal.code} publishes no continuation`);
+      }
+      const values = new Map<string, string>();
+      const value = (token: string): string => {
+        const known = values.get(token);
+        if (known !== undefined) return known;
+        const filled = fill(token);
+        values.set(token, filled);
+        return filled;
+      };
+      const published = [...refusal.next, ...recoveryArgv(refusal)];
+      // A Recovery sentence that names no runnable command leaves the caller to guess.
+      expect({ code: refusal.code, runsFromProse: published.length > refusal.next.length }).toEqual({ code: refusal.code, runsFromProse: true });
+      const commands = new Map<string, string[]>();
+      for (const argv of published) {
+        const filled = argv.slice(1).map(value);
+        commands.set(filled.join("\u0000"), filled);
+      }
+      for (const filled of commands.values()) {
+        const result = run(filled, session);
+        expect({ command: filled.join(" "), status: result.status }).toEqual({ command: filled.join(" "), status: "ok" });
+      }
+    };
+    try {
+      registerFixtureWorkflow(fixture, "wf-walk", holder);
+      expect(bind(["--operation", "op-holder-bind"]).status).toBe("ok");
+
+      const conflicted = bind(["--operation", "op-holder-bind", "--expect", workflowToken(fixture, "wf-walk")]);
+      expect(conflicted).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+      expect(conflicted.next?.[0]).toEqual(expect.arrayContaining(["mstar", "plan", "bind", "--operation", "<new-operation-id>"]));
+      runRecovery(conflicted);
+
+      const staleToken = workflowToken(fixture, "wf-walk");
+      const evidence = path.join(fixture.root, "compound.json");
+      writeFileSync(evidence, JSON.stringify({ compound: { outcome: "created" } }));
+      expect(run([
+        "workflow", "evidence", "--workflow", "wf-walk", "--file", evidence,
+        "--expect", staleToken, "--operation", "op-evidence", "--harness", fixture.harness,
+      ]).status).toBe("ok");
+      const stale = bind(["--expect", staleToken, "--operation", "op-stale-probe"]);
+      expect(stale).toMatchObject({ status: "refused", code: "execution.stale-token" });
+      runRecovery(stale);
+
+      const foreign = bind([], "walk-intruder");
+      expect(foreign).toMatchObject({ status: "refused", code: "execution.session-unavailable" });
+      expect(foreign.next?.[0]).toEqual(expect.arrayContaining(["mstar", "session", "recover", "--prior-session", holder]));
+      runRecovery(foreign, "walk-replacement");
+
+      const paused = run([
+        "workflow", "lifecycle", "--workflow", "wf-walk", "--status", "paused",
+        "--reason", "walkthrough", "--harness", fixture.harness,
+      ], "walk-replacement");
+      expect(paused.status).toBe("ok");
+      const refusedBind = bind([], "walk-replacement");
+      expect(refusedBind).toMatchObject({ status: "refused", code: "coordination.invalid-transition" });
+      runRecovery(refusedBind, "walk-replacement");
+
+      const missing = run(["plan", "show", "--workflow", "wf-walk", "--plan", "no-such-plan", "--harness", fixture.harness], "walk-replacement");
+      expect(missing).toMatchObject({ status: "refused", code: "coordination.plan-not-found" });
+      runRecovery(missing, "walk-replacement");
+
+      expect(covered).toEqual([
+        "execution.operation-conflict",
+        "execution.stale-token",
+        "execution.session-unavailable",
+        "coordination.invalid-transition",
+        "coordination.plan-not-found",
+      ]);
+    } finally {
+      rmSync(fixture.scratch, { recursive: true, force: true });
+      rmSync(fixture.root, { recursive: true, force: true });
+    }
+  }, 120000);
 });

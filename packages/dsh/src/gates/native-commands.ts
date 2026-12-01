@@ -647,11 +647,11 @@ async function adoptNativeExecutionBinding(
   // incoming envelope unchanged BEFORE the bind-arm narrowing, so a refused
   // bind is never rewritten as a dsh-side adoption refusal.
   if (envelope.status !== 'ok') return envelope
-  // Both bind arms adopt: the execution bind (the engine minted the ref) and
-  // the resume bind (the caller supplied a reference). Any other command
-  // input never reaches the envelope's bind arms, so this narrow check is
-  // exact.
-  if (input.execution !== true && input.resumeRef === undefined) return envelope
+  // Every `plan.bind` arm adopts: the short form mints the ref, the resume arm
+  // echoes the caller's reference. The bind is identified by its own command
+  // id, never by an input flag — `--execution` is an accepted no-op, so a
+  // flag-keyed gate would skip the adoption of a short-form bind.
+  if (envelope.command !== NATIVE_COMMAND_ID) return envelope
   // `exec.agent.id` is guaranteed by `invocationContextOf` (it throws before
   // any admission without one); every refusal below names the holder it is
   // actually leaving bound.
