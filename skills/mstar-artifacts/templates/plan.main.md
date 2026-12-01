@@ -47,6 +47,8 @@ Semantics, routes, and failure behavior → `mstar-artifacts/references/plan-wor
 
 **Split point:** [where the task splits if it cannot close its Files and gates in one round — capacity criterion → `mstar-artifacts/references/plan-quality-bar.md` item 7 (Task shape / session fit)]
 
+**Compile cluster:** [optional name shared by tasks that must compile together, or omit when the layer split is left to the iteration's build probe]
+
 **Files:**
 - Create: `exact/path/to/file`
 - Modify: `exact/path/existing.py`
@@ -94,6 +96,7 @@ Reuse unaffected evidence with its original range and applicability; do not repe
 2. **Placeholder check:** task-owned paths/checks are concrete; executable tests have a real case, docs/policy have scoped evidence
 3. **Type consistency:** names match across tasks
 4. **Capacity (task shape / session fit):** every task closes its declared Files and verification gates in one implementer round — effort band declared, split point named, budget pressure never shortens verification (`mstar-artifacts/references/plan-quality-bar.md` item 7)
+5. **Compile clusters:** tasks sharing a compile cluster are not split into different publication layers, and an undeclared cluster leaves layer shape to the build probe (`mstar-iteration/references/pr-stack.md`「Sizing」)
 
 ## SDD runtime (ephemeral)
 
