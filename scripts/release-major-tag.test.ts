@@ -289,9 +289,12 @@ describe("readRemoteMajor", () => {
     expect(refs).toContain("FETCH_HEAD^{commit}");
   });
 
-  test("a vanished remote tag reads as missing so the lease can recreate it", () => {
+  test("a genuinely absent remote tag reads as missing so the lease can recreate it", () => {
+    // see scripts/release-major-tag.ts `readRemoteMajor` — `ls-remote --exit-code`
+    // answers 2 when the ref is gone, which is the only "absent" signal.
     const observation = readRemoteMajor("v5", {
       fetch: () => false,
+      lsRemoteTags: () => 2,
       revParseOid: () => {
         throw new Error("no ref to resolve after a failed fetch");
       },
@@ -300,5 +303,30 @@ describe("readRemoteMajor", () => {
       },
     });
     expect(observation).toEqual({ tagOid: null, commitOid: null, version: null });
+  });
+
+  test("a tag still listed but unfetchable fails closed instead of reading as absent", () => {
+    // see scripts/release-major-tag.ts `readRemoteMajor` — a transport failure is
+    // not an absence: leasing "absent" over a moved major would overwrite it.
+    let probed = 0;
+    expect(() => readRemoteMajor("v5", {
+      fetch: () => false,
+      lsRemoteTags: () => {
+        probed += 1;
+        return 0;
+      },
+      revParseOid: () => null,
+      readFile: () => null,
+    })).toThrow("could not read v5 from origin");
+    expect(probed).toBe(1);
+  });
+
+  test("an ls-remote transport failure fails closed too, never as absent", () => {
+    expect(() => readRemoteMajor("v5", {
+      fetch: () => false,
+      lsRemoteTags: () => 128,
+      revParseOid: () => null,
+      readFile: () => null,
+    })).toThrow("could not read v5 from origin");
   });
 });

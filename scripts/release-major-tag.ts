@@ -39,6 +39,8 @@ export type TagPlan = { createExact: boolean; moveMajor: boolean; reason: string
 export type Git = (argv: readonly string[]) => void;
 export type RemoteGit = {
   fetch(argv: readonly string[]): boolean;
+  /** see scripts/release-major-tag.ts `readRemoteMajor` — `git ls-remote --exit-code` answers 2 for an absent ref and any other non-zero for a transport failure. */
+  lsRemoteTags(argv: readonly string[]): number;
   revParseOid(ref: string): string | null;
   readFile(sha: string, path: string): string | null;
 };
@@ -96,7 +98,15 @@ export function planTagActions(version: string, facts: TagFacts): TagPlan {
  * missing, which re-creates it.
  */
 export function readRemoteMajor(majorTag: string, git: RemoteGit): MajorObservation {
-  if (!git.fetch(["fetch", "--no-tags", "origin", `refs/tags/${majorTag}`])) return { tagOid: null, commitOid: null, version: null };
+  if (!git.fetch(["fetch", "--no-tags", "origin", `refs/tags/${majorTag}`])) {
+    // see scripts/release-major-tag.ts `readRemoteMajor` — a failed fetch is NOT
+    // an absent tag: asking the remote directly separates "the ref is gone"
+    // (exit 2, re-create it) from a transport failure, which must fail closed
+    // rather than let the caller lease over a major that moved.
+    const absent = git.lsRemoteTags(["ls-remote", "--tags", "--exit-code", "origin", `refs/tags/${majorTag}`]) === 2;
+    if (absent) return { tagOid: null, commitOid: null, version: null };
+    throw new Error(`could not read ${majorTag} from origin: the fetch failed and the ref is still listed there; retry the run rather than treating it as absent`);
+  }
   const tagOid = git.revParseOid("FETCH_HEAD");
   const commitOid = tagOid === null ? null : git.revParseOid("FETCH_HEAD^{commit}");
   let version: string | null = null;
@@ -227,6 +237,7 @@ if (import.meta.main) {
     const plan = planTagActions(version, facts);
     const remoteMajor = (): MajorObservation => readRemoteMajor(majorTag, {
       fetch: (argv) => Bun.spawnSync(["git", ...argv], { stdout: "pipe", stderr: "pipe" }).exitCode === 0,
+      lsRemoteTags: (argv) => Bun.spawnSync(["git", ...argv], { stdout: "pipe", stderr: "pipe" }).exitCode ?? 1,
       revParseOid: refOid,
       readFile: showFile,
     });
