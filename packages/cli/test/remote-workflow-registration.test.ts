@@ -3,6 +3,7 @@
  * commits the local workflow with exit 0 and an empty provider outbox, and it
  * keeps working when the collaboration cache disappears after execution-store
  * initialization.
+ * see docs/specs/architecture/collaboration-authority.md
  */
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
