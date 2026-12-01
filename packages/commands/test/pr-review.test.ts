@@ -682,6 +682,29 @@ describe("pr-review command family", () => {
     expect(calls.filter((call) => call.argv[1] === "api" && !call.argv.includes("-H"))).toHaveLength(1);
   });
 
+  test("a signalled or parenthesized-422 POST failure is never classified as a rejection", async () => {
+    const failures = [
+      { label: "signalled", outcome: { exitCode: null, signal: "SIGTERM", stdout: "", stderr: 'gh: HTTP 422: Unprocessable Entity' } },
+      { label: "parenthesized", outcome: { exitCode: 1, signal: null, stdout: "", stderr: "gh: Validation Failed (HTTP 422)" } },
+    ] as const;
+    for (const { label, outcome } of failures) {
+      const { cwd, context, calls } = fixture();
+      const bodyFile = path.join(cwd, "body.md");
+      writeFileSync(bodyFile, "Review summary");
+      const findings = path.join(cwd, "findings.json");
+      // why: an inline comment is present, so only the classification stops a retry.
+      writeFileSync(findings, JSON.stringify([{ path: "src/x.ts", line: 3, body: "Off-by-one" }]));
+      context.effects.spawn = async (request) => {
+        calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
+        if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
+        return outcome;
+      };
+      const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+      expect(result, label).toMatchObject({ status: "error", code: "pr-review.post.unknown-outcome" });
+      expect(calls.filter((call) => call.argv[1] === "api" && !call.argv.includes("-H")), label).toHaveLength(1);
+    }
+  });
+
   test("a 422 retry after a pre-folded range folds the rest exactly once, in one section", async () => {
     const { cwd, context, calls } = fixture();
     const bodyFile = path.join(cwd, "body.md");
