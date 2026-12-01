@@ -140,6 +140,9 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
       id: "status.validate",
       cli: { path: ["status", "validate"], aliases: [], arguments: [], options: [
         { key: "path", flags: "--path <path>", required: false, help: "retired file-route input: naming a status.json/snapshot path is refused; the ACTIVE authority is read with no path" },
+        // The read reports the caller, so it takes the same identity transport as the write verbs.
+        // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity)
+        { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const },
       ] },
       input: z.object({ path: z.string().min(1).optional() }),
       output,

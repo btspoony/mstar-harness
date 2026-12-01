@@ -10,7 +10,7 @@
     "trackingIssue": "Rule #341"
   },
   {
-    "signature": "capability-unreachable:packages/commands/src/families/workflow.ts:751a9919ef73",
+    "signature": "capability-unreachable:packages/commands/src/families/workflow.ts:08287cd8fffc",
     "justification": "The selected workflow verb determines the recovery route; each branch is a registered command and workflow command tests cover the runtime-selected path.",
     "trackingIssue": "Rule #341"
   }

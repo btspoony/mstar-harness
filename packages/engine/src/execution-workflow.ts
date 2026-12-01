@@ -1684,6 +1684,7 @@ function applyLifecycleTransition(input: {
     }
     const violations = verifyDeliveryEvidence({ ...(header as unknown as WorkflowSnapshot), plans: [...rows] });
     if (violations.length > 0) {
+      const primary = violations[0];
       throw invalidWorkflowTransition(
         "The workflow cannot complete; inspect the workflow with mstar status validate.",
         {
@@ -1693,7 +1694,9 @@ function applyLifecycleTransition(input: {
           recovery: violations.flatMap((entry) => (entry.fix === undefined ? [] : [entry.fix])),
           // The FIRST violation's machine code. The close is the only consumer
           // of the delivery proof, so this code originates here.
-          code: violations[0]?.code,
+          code: primary?.code,
+          // see packages/engine/src/workflow.ts (consultDeliveryEvidence publishes the missing members)
+          ...(primary?.missing === undefined ? {} : { missing: primary.missing }),
           workflow_id: workflowId,
         },
       );
@@ -2111,13 +2114,14 @@ export async function recoverExecutionCoordinator(
           prior.state === "revoked" &&
           hasCoordinatorRecoveryChain(tx, workflowId, live, priorSessionId);
         if (!continuation) {
+          // reachability: manual — the message names the ACTIVE holder and the named prior holder it refuses, so the ids it states are runtime facts; its `mstar session recover` text keeps the literal argv with placeholders and the refusal details publish the concrete workflow/holder/named targets.
           throw new CoordinationError(
             "coordination.invalid-transition",
             `workflow ${workflowId} holds the ACTIVE coordinator session ${live.ref.sessionId} at epoch ${tx.epoch}; the named ` +
               `prior holder ${priorSessionId} is not the live holder \u2014 the live holder resumes through its own reference; to ` +
               `replace it, first stop or reload the recorded holder and obtain explicit operator authorization before the audited ` +
               `recovery (the recovery asserts the stop on the operator's authorization), then from a distinct replacement session ` +
-              `run mstar session recover --workflow ${workflowId} --prior-session ${live.ref.sessionId} --reason <text> ` +
+              `run mstar session recover --workflow <workflow-id> --prior-session <holder-session-id> --reason <text> ` +
               `--operation <id> --session-id <new-session-id>.`,
             {
               workflow_id: workflowId,

@@ -285,6 +285,15 @@ describe("status command family", () => {
     }
   });
 
+  test("status.validate declares the caller-identity selector the shipped transports resolve", () => {
+    // Both adapters key on the DECLARED option: the CLI resolves the caller only
+    // for a command with a `context: "sessionId"` option, and MCP publishes the
+    // selector only when the definition declares one.
+    // see packages/cli/src/command-adapter.ts and packages/cli/src/mcp/register.ts
+    const option = statusDefinition("status.validate").cli.options.find((entry) => entry.context === "sessionId");
+    expect(option).toMatchObject({ key: "sessionId", flags: "--session-id <value>", required: false });
+  });
+
   test("retired status verbs return stable refusals without mutating harness files", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "status-retired-"));
     try {

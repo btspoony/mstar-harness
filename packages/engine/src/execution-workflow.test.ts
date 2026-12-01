@@ -2527,7 +2527,8 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     expect(third.message).toMatch(
       new RegExp(`^workflow ${WORKFLOW_ID} holds the ACTIVE coordinator session ${RECOVERY_ID} at epoch ${fixture.epoch}`),
     );
-    expect(third.message).toContain(`mstar session recover --workflow ${WORKFLOW_ID} --prior-session ${RECOVERY_ID}`);
+    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (rule 2: the advertised command is literal, the concrete targets ride in details)
+    expect(third.message).toContain("mstar session recover --workflow <workflow-id> --prior-session <holder-session-id>");
     // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: regression — the suggested recovery auto-provisions its stop attestation, so the message must state the stop/reload and operator-authorization prerequisite before presenting it.
     expect(third.message).toContain("stop or reload the recorded holder");
     expect(third.message).toContain("explicit operator authorization before the audited recovery");

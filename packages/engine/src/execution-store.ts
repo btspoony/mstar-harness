@@ -51,6 +51,7 @@ import {
   type CoordinationErrorCode,
   type RowCoordination,
 } from "./coordination-write.js";
+import type { DeliveryRoute } from "./execution-coordination.js";
 import { storedCoordinationViolations } from "./coordination-transitions.js";
 import { resolveWorkflowDir } from "./path.js";
 import {
@@ -200,6 +201,8 @@ export type ExecutionPlanView = {
   coordination: RowCoordination | null;
   integrationLease: IntegrationMergeLease | null;
   frozenInput: CatalogExecutionPin | null;
+  // see packages/engine/src/workflow.ts (rowValidationRoute)
+  deliveryRoute: DeliveryRoute;
 };
 
 /** §3: the authoritative execution state — root register plus its active lifecycles. */
@@ -1061,9 +1064,11 @@ function readWorkflowView(
       );
     }
     // The row column is the revision; the stored block carries the rest (§2.2).
+    // see packages/engine/src/workflow.ts (rowValidationRoute: the same rule decides the route the view publishes)
+    const route = rowValidationRoute(routeSnapshot, planState as PlanRow);
     const coordinationViolations = storedCoordinationViolations(storedCoordination, {
       revision: planRevision,
-      route: rowValidationRoute(routeSnapshot, planState as PlanRow),
+      route,
       what: `execution_plans(${workflowId},${planId}).coordination_json`,
     });
     if (coordinationViolations.length > 0) {
@@ -1081,6 +1086,7 @@ function readWorkflowView(
       frozenInput: inputRow
         ? readFrozenInput(inputRow.catalog_pin_json, `execution_inputs(${workflowId},${planId}).catalog_pin_json`)
         : null,
+      deliveryRoute: route === "integration" ? "integration" : route === "standalone-development" ? "development" : "report-only",
     });
   }
 
