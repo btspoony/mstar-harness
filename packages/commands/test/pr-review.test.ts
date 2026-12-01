@@ -54,7 +54,6 @@ function diagnosticsOf(envelope: CommandEnvelope, label: string): readonly unkno
   return diagnostics;
 }
 
-/** The parsed payload of the last recorded gh call: every post fixture ends on its POST. */
 function lastPost(calls: ReadonlyArray<{ argv: readonly string[]; stdin?: string }>): { body: string; comments?: unknown[] } {
   return JSON.parse(calls[calls.length - 1]!.stdin ?? "") as { body: string; comments?: unknown[] };
 }
@@ -447,6 +446,7 @@ describe("pr-review command family", () => {
     expect(okResult.status).toBe("ok");
     expect(calls.map((call) => call.argv.includes("-H") ? "compare" : call.argv[1] === "pr" ? "view" : "post")).toEqual(["view", "compare", "post"]);
     const payload = JSON.parse(calls[2]!.stdin ?? "") as { body: string; comments?: unknown[] };
+    // see skills/mstar-audit/references/pr-review.md
     // why: only the cross-hunk anchor is unverifiable; the verified range keeps
     // its anchor and the single-line comment is untouched.
     expect(payload.body).toContain("## Inline comments folded into this summary");
@@ -478,6 +478,7 @@ describe("pr-review command family", () => {
     const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(okResult.status).toBe("ok");
     expect(lastPost(calls).comments).toEqual([{ path: "src/c.ts", line: 32, side: "RIGHT", start_line: 31, start_side: "RIGHT", body: "Content hijack" }]);
+    // see skills/mstar-audit/references/pr-review.md
     // why: the same span on src/a.ts is not in that file's 1-2 hunk, so it
     // folds into the summary instead of suppressing the whole review.
     writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 32, start_line: 31, start_side: "RIGHT", body: "Wrong file" }]));
@@ -509,6 +510,7 @@ describe("pr-review command family", () => {
       expect(okResult.status, file).toBe("ok");
       expect(lastPost(calls).comments, file).toEqual([{ path: file, line, side: "RIGHT", start_line: start, start_side: "RIGHT", body: "Quoted path" }]);
     }
+    // see skills/mstar-audit/references/pr-review.md
     // why: the wrong file owns no hunk for that span, so it folds rather than
     // blocking the summary and the verified comments above.
     writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 32, start_line: 31, start_side: "RIGHT", body: "Wrong file" }]));
@@ -561,6 +563,7 @@ describe("pr-review command family", () => {
     const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(okResult.status).toBe("ok");
     expect(lastPost(calls).comments).toEqual([{ path: 'src/q"uote.ts', line: 42, side: "RIGHT", start_line: 41, start_side: "RIGHT", body: "Rename destination" }]);
+    // see skills/mstar-audit/references/pr-review.md
     // why: the bare old-side name owns no right-side hunk in this diff, so its
     // range folds while the destination anchor above stayed inline.
     writeFileSync(findings, JSON.stringify([{ path: "legacy-name.ts", line: 42, start_line: 41, start_side: "RIGHT", body: "Rename source" }]));
@@ -612,6 +615,7 @@ describe("pr-review command family", () => {
     };
     const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(result.status).toBe("ok");
+    // see skills/mstar-audit/references/pr-review.md
     // why: no base means no verify diff, so the range folds instead of the
     // whole review and nothing is checked against a moving head.
     expect(calls.map((call) => call.argv.includes("-H") ? "compare" : call.argv[1] === "pr" ? "view" : "post")).toEqual(["view", "post"]);
@@ -647,6 +651,7 @@ describe("pr-review command family", () => {
     const bodyFile = path.join(cwd, "body.md");
     writeFileSync(bodyFile, "Review summary");
     const findings = path.join(cwd, "findings.json");
+    // see skills/mstar-audit/references/pr-review.md
     // why: with no base every range folds, so a 422 can only be about the body;
     // retrying would post the same review again.
     writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 4, start_line: 2, start_side: "RIGHT", body: "Range finding" }]));
@@ -669,6 +674,7 @@ describe("pr-review command family", () => {
     const bodyFile = path.join(cwd, "body.md");
     writeFileSync(bodyFile, "Review summary");
     const findings = path.join(cwd, "findings.json");
+    // see skills/mstar-audit/references/pr-review.md
     // why: an inline comment is present, so the only thing stopping a retry is
     // the publisher's classification — an interrupted request is not a rejection.
     writeFileSync(findings, JSON.stringify([{ path: "src/x.ts", line: 3, body: "Off-by-one" }]));
@@ -692,6 +698,7 @@ describe("pr-review command family", () => {
       const bodyFile = path.join(cwd, "body.md");
       writeFileSync(bodyFile, "Review summary");
       const findings = path.join(cwd, "findings.json");
+      // see skills/mstar-audit/references/pr-review.md
       // why: an inline comment is present, so only the classification stops a retry.
       writeFileSync(findings, JSON.stringify([{ path: "src/x.ts", line: 3, body: "Off-by-one" }]));
       context.effects.spawn = async (request) => {
@@ -730,6 +737,7 @@ describe("pr-review command family", () => {
     const [first, retry] = calls.filter((call) => call.argv[1] === "api" && !call.argv.includes("-H"));
     const firstPayload = JSON.parse(first!.stdin ?? "") as { body: string; comments?: unknown[] };
     const retryPayload = JSON.parse(retry!.stdin ?? "") as { body: string; comments?: unknown[] };
+    // see skills/mstar-audit/references/pr-review.md
     // why: the unverifiable range was folded before the first POST, so that
     // payload carries only the legal inline comments and one fold section.
     expect(firstPayload.comments).toEqual([
@@ -738,6 +746,7 @@ describe("pr-review command family", () => {
     ]);
     expect(firstPayload.body.split("## Inline comments folded into this summary")).toHaveLength(2);
     expect(firstPayload.body).toContain("`src/a.ts:4-31` — Cross-hunk folded");
+    // see skills/mstar-audit/references/pr-review.md
     // why: the retry folds the remaining anchors into the SAME section, once;
     // rebuilding from the pre-POST body is what keeps entries from duplicating.
     expect(retryPayload.comments).toBeUndefined();
