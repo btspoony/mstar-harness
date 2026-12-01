@@ -161,18 +161,15 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+      # Exact tag + floating major tag in one decision table
+      # (scripts/release-major-tag.ts): an existing exact tag no longer
+      # short-circuits the run — a stale or missing v<major> is repaired, a
+      # prerelease never moves v<major>, and an exact tag on another commit
+      # fails instead of being moved.
       - name: Create + push tag
         env:
           VERSION: ${{ steps.ver.outputs.version }}
-        run: |
-          set -euo pipefail
-          TAG="v${VERSION}"
-          if git rev-parse "$TAG" >/dev/null 2>&1; then
-            echo "Tag $TAG already exists; skipping tag creation."
-            exit 0
-          fi
-          git tag -a -m "Release ${TAG}" "$TAG"
-          git push origin "$TAG"
+        run: bun run scripts/release-major-tag.ts "$VERSION"
 
       # The Release body is capped by GitHub at 125000 characters; a large
       # release line exceeds it, so truncate with a pointer to CHANGELOG.md.

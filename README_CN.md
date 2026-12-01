@@ -156,6 +156,39 @@ mstar-harness dashboard
 
 命令细节见 [`docs/runtime-reference.md`](docs/runtime-reference.md#mcp)。
 
+## CI lint 工作流
+
+消费方仓库用一个步骤即可在自己的 CI 中运行这些 lint 检查，每个违规都会产生一条 GitHub annotation：
+
+```yaml
+- uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
+  with:
+    checks: code      # 逗号分隔的下表子集
+    version: 5.0.2    # 已发布的 @mstar-harness/cli 确切版本
+```
+
+| 输入 | 默认 | 含义 |
+|------|------|------|
+| `checks` | 必填 | `code`、`adr`、`specs`、`knowledge`、`skill`、`markdown` 的逗号分隔子集 |
+| `version` | 必填 | 已发布的 CLI 确切版本（`X.Y.Z`）；tag 未指向的 ref 会被拒绝 |
+| `profile` | `generic` | `generic` 或 `mstar` |
+| `target` | `.` | 仅 `code`、`skill` 与 `markdown` 的目标；`adr`、`specs` 与 `knowledge` 通过 CLI 解析自己的语料目录 |
+| `strict` | `false` | `false` 对照 merge base 判定本次变更（checkout `fetch-depth: 0`）；`true` 判定整个语料 |
+| `annotations` | `true` | 每个违规输出一条 `::error` annotation |
+
+每个选中的检查按此顺序运行一条 `mstar-harness lint` 命令，第一个失败即让 job 失败（仅当 `strict` 为 `false` 时带 `[--diff-base <base>]`）：
+
+| 检查 | 命令 |
+|------|------|
+| `code` | `mstar-harness lint <target> --type code [--diff-base <base>]` |
+| `adr` | `mstar-harness lint --type adr [--diff-base <base>]` |
+| `specs` | `mstar-harness lint --type specs [--diff-base <base>]` |
+| `knowledge` | `mstar-harness lint --type knowledge [--diff-base <base>]` |
+| `skill` | `mstar-harness lint <target> --type skill [--diff-base <base>]` —— `target` 必须指向一个 skill 目录 |
+| `markdown` | `mstar-harness lint <target> --type markdown [--diff-base <base>]` |
+
+消费方没有的语料就是一次普通失败，因此只选择自己拥有语料的检查。
+
 ## 角色与技能
 
 | Agent ID | 职责 |

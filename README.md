@@ -155,6 +155,39 @@ After install, a host usually already has its launch configuration; see [`INSTAL
 
 Further detail: [`docs/runtime-reference.md`](docs/runtime-reference.md#mcp).
 
+## CI lint workflow
+
+A consumer repository runs the lint checks in its own CI with one step and gets a GitHub annotation on each violation:
+
+```yaml
+- uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
+  with:
+    checks: code      # comma-separated subset of the table below
+    version: 5.0.2    # exact published @mstar-harness/cli version
+```
+
+| Input | Default | Meaning |
+|-------|---------|---------|
+| `checks` | required | Comma-separated subset of `code`, `adr`, `specs`, `knowledge`, `skill`, `markdown` |
+| `version` | required | Exact published CLI version (`X.Y.Z`); the call refuses a ref that tag does not point at |
+| `profile` | `generic` | `generic` or `mstar` |
+| `target` | `.` | Target of `code`, `skill` and `markdown` only; `adr`, `specs` and `knowledge` resolve their corpus through the CLI |
+| `strict` | `false` | `false` judges the change against the merge base (checkout `fetch-depth: 0`); `true` judges the whole corpus |
+| `annotations` | `true` | Emit one `::error` annotation per violation |
+
+Each selected check runs one `mstar-harness lint` command, in this order, first failure fails the job (`[--diff-base <base>]` present only when `strict` is `false`):
+
+| Check | Command |
+|-------|---------|
+| `code` | `mstar-harness lint <target> --type code [--diff-base <base>]` |
+| `adr` | `mstar-harness lint --type adr [--diff-base <base>]` |
+| `specs` | `mstar-harness lint --type specs [--diff-base <base>]` |
+| `knowledge` | `mstar-harness lint --type knowledge [--diff-base <base>]` |
+| `skill` | `mstar-harness lint <target> --type skill [--diff-base <base>]` — `target` must name one skill directory |
+| `markdown` | `mstar-harness lint <target> --type markdown [--diff-base <base>]` |
+
+A corpus a consumer does not have is an ordinary failure, so select only the checks whose corpus it has.
+
 ## Roles and skills
 
 | Agent ID | Responsibility |

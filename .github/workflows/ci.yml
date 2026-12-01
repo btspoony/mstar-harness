@@ -1055,7 +1055,7 @@ jobs:
         run: bun run cli:build
 
       - name: Test scripts
-        run: bun test scripts/adr-check.test.ts scripts/agent-shell-permission.test.ts scripts/ascii-literal-utils.test.ts scripts/build-zcode-hooks.test.ts scripts/ci-dep-guard.test.ts scripts/ci-packed-manifest-guard.test.ts scripts/drift-lint.test.ts scripts/dsh-contract-lint.test.ts scripts/dsh-workflow-files-contract.test.ts scripts/dsh-workflow-script-bounds.test.ts scripts/escape-dist-literals.test.ts scripts/extract-changelog-section.test.ts scripts/lint-ascii-literals.test.ts scripts/lint-hash-gates.test.ts scripts/lint-refusal-quality.test.ts scripts/lint-help-reachability.test.ts scripts/lint-overdesign-backtest.test.ts scripts/opencode-v2-smoke.test.ts scripts/prepare-release.test.ts scripts/release-preflight.test.ts scripts/rule-duplication.test.ts scripts/skill-budgets.test.ts scripts/skill-callout-contract.test.ts scripts/skill-eval/closure.test.ts scripts/skill-eval/runner.test.ts
+        run: bun test scripts/adr-check.test.ts scripts/agent-shell-permission.test.ts scripts/ascii-literal-utils.test.ts scripts/build-zcode-hooks.test.ts scripts/ci-dep-guard.test.ts scripts/ci-packed-manifest-guard.test.ts scripts/drift-lint.test.ts scripts/dsh-contract-lint.test.ts scripts/dsh-workflow-files-contract.test.ts scripts/dsh-workflow-script-bounds.test.ts scripts/escape-dist-literals.test.ts scripts/extract-changelog-section.test.ts scripts/lint-ascii-literals.test.ts scripts/lint-hash-gates.test.ts scripts/lint-refusal-quality.test.ts scripts/lint-help-reachability.test.ts scripts/lint-overdesign-backtest.test.ts scripts/opencode-v2-smoke.test.ts scripts/prepare-release.test.ts scripts/release-major-tag.test.ts scripts/release-preflight.test.ts scripts/rule-duplication.test.ts scripts/skill-budgets.test.ts scripts/skill-callout-contract.test.ts scripts/skill-eval/closure.test.ts scripts/skill-eval/runner.test.ts
 
       # Bundled artifacts and hand-written ZCode hook behavior/parse checks.
       - name: Test hooks
@@ -1234,3 +1234,25 @@ jobs:
       # renamed role/label/carrier reddens this job instead of drifting.
       - name: DSH contract validation
         run: bun run lint:dsh-contract
+
+  # End-to-end proof that the reusable lint workflow loads and its selected
+  # check runs. The CLI version comes from npm's `latest` dist-tag, so the
+  # self-test stays green on a release PR whose own version is not on npm
+  # yet; the same-repository `uses: ./...` call skips lint.yml's
+  # version/ref check by design.
+  lint-workflow-selftest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve the latest published CLI version
+        id: cli
+        run: echo "version=$(npm view @mstar-harness/cli version)" >> "$GITHUB_OUTPUT"
+      - name: Lint workflow self-test
+        uses: ./.github/workflows/lint.yml
+        with:
+          checks: code
+          target: scripts
+          version: ${{ steps.cli.outputs.version }}
