@@ -16,6 +16,10 @@ import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../t
 import { commandEnvelopeSchema } from "../envelope.js";
 
 const nonBlank = z.string().refine((value) => value.trim() !== "", "must be a non-empty string");
+const taskNumber = z.string().refine((value) => {
+  const task = Number(value);
+  return Number.isInteger(task) && task >= 1;
+}, "must be a positive integer");
 const absolutePath = z.string().superRefine((value, ctx) => {
   if (value.trim() === "") ctx.addIssue("must be a non-empty string");
   else if (!path.isAbsolute(value)) ctx.addIssue("must be an absolute path");
@@ -40,7 +44,7 @@ type SddInput = {
 const verbs = ["workspace", "task-brief", "review-package", "check-context"] as const;
 const inputSchemas: Record<(typeof verbs)[number], z.ZodType<SddInput>> = {
   workspace: z.object({ planId: nonBlank, controlRoot: z.string().optional() }) as z.ZodType<SddInput>,
-  "task-brief": z.object({ planFile: nonBlank, taskNumber: nonBlank, outfile: z.string().optional(), context: absolutePath.optional() }) as z.ZodType<SddInput>,
+  "task-brief": z.object({ planFile: nonBlank, taskNumber, outfile: z.string().optional(), context: absolutePath.optional() }) as z.ZodType<SddInput>,
   "review-package": z.object({ base: nonBlank, head: nonBlank, outfile: z.string().optional(), context: absolutePath.optional() }) as z.ZodType<SddInput>,
   "check-context": z.object({ context: absolutePath, kind: z.enum(["source", "artifact", "launch"]), target: z.string().optional() }) as z.ZodType<SddInput>,
 };

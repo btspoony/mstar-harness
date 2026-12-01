@@ -258,7 +258,8 @@ describe("mstar sdd task-brief — extract `## Task N` sections", () => {
       writeFileSync(planFile, SAMPLE_PLAN);
       const result = runCli(["sdd", "task-brief", planFile, "abc", join(root, "out.md")]);
       expect(result.exitCode).toBe(2);
-      expectEnvelopeMessage(result, "usage: mstar sdd task-brief");
+      const envelope = expectUsageDiagnostic(result, "taskNumber");
+      expect(envelope.details?.diagnostics?.find((entry) => entry.path === "taskNumber")?.message).toContain("positive integer");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

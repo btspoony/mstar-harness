@@ -192,6 +192,20 @@ describe("SDD command family", () => {
     }
   });
 
+  test("an invalid task number is refused with the other missing inputs", async () => {
+    const root = tempDir("commands-sdd-task-number-");
+    try {
+      const result = await executeCommand("sdd.task-brief", { taskNumber: "abc" }, invocation(root));
+      expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+      if (result.status !== "usage") throw new Error("expected usage");
+      const diagnostics = result.details?.diagnostics as { path?: string; message: string }[];
+      expect(diagnostics.map((entry) => entry.path).sort()).toEqual(["planFile", "taskNumber"]);
+      expect(diagnostics.find((entry) => entry.path === "taskNumber")?.message).toContain("positive integer");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("a context document reports every invalid field together", async () => {
     const root = tempDir("commands-sdd-context-shape-");
     try {
