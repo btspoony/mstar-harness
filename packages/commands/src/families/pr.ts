@@ -232,12 +232,12 @@ export function registeredReviewPublisherIds(): readonly string[] {
 
 /** why: gh prints `gh: HTTP <status>: <message>` — or the bare `HTTP <status>` line a
  * wrapper forwards — only when the server answered the request, which makes the
- * failure a definite rejection. The report must START the line: a status number
- * quoted inside an interrupted-request message leaves the outcome unknown. */
+ * failure a definite rejection. Only a status report that STARTS a line counts:
+ * parenthesized or mid-sentence numbers, and any signalled process, leave the
+ * outcome unknown. */
 function rejectedStatus(stderr: string): number | undefined {
-  const match = /^(?:gh: )?(?:HTTP (\d{3})\b|.*?\(HTTP (\d{3})\))/m.exec(stderr);
-  const digits = match?.[1] ?? match?.[2];
-  return digits === undefined ? undefined : Number(digits);
+  const match = /^(?:gh: )?HTTP (\d{3})\b/m.exec(stderr);
+  return match === null ? undefined : Number(match[1]);
 }
 
 const githubReviewPublisher: ReviewPublisher = {
@@ -279,12 +279,12 @@ const githubReviewPublisher: ReviewPublisher = {
     if (response.exitCode !== 0 || response.signal !== null) {
       // see skills/mstar-audit/references/pr-review.md
       // why: a server-reported HTTP status proves the review was rejected, so
-      // the call is safe to retry after correction; any other failure (spawn,
-      // timeout, crash) leaves the outcome unknown and must never be retried,
+      // the call is safe to retry after correction; a signalled or otherwise
+      // failed process leaves the outcome unknown and must never be retried,
       // because a review may already exist. `detail` is the message fragment the
       // command prints.
       const detail = response.stderr || "gh api review post failed";
-      const status = rejectedStatus(response.stderr);
+      const status = response.signal === null ? rejectedStatus(response.stderr) : undefined;
       return { ok: false, failure: status === undefined ? { cause: "unknown-outcome", detail, commitId } : { cause: "rejected", detail, status } };
     }
     let reviewUrl = response.stdout.trim();
