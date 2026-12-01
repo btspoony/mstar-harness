@@ -233,6 +233,63 @@ describe("PR stack row cells that record no publication", () => {
     const stored = lintIterationCompass(compass, { storedDonePlanIds: ["p1-store"] });
     expect(stored.violations.map((violation) => violation.code)).toEqual(["lint.iteration.pr-stack-missing-build"]);
   });
+
+  // A plan Done in the store owes a publication row even while its `Status`
+  // cell still lags, so the row obligation reads the store window too: the
+  // build check alone would let an unrecorded or unpublished row through.
+  // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+  const LAGGING_PLANS = `## Plans
+
+| plan_id | Name | Status |
+|---|---|---|
+| p1-store | Store | InProgress |
+`;
+
+  test("a store-Done plan with a lagging Status cell and no row owes its row", () => {
+    const compass = `# Iteration compass
+
+${LAGGING_PLANS}
+## PR stack
+
+| # | Accountable plan | Repo / PR | Build |
+|---|---|---|---|
+| s1 | p-unrelated | o/r #9 | pass (cargo check) |
+`;
+    expect(lintIterationCompass(compass).violations).toEqual([]);
+    const stored = lintIterationCompass(compass, { storedDonePlanIds: ["p1-store"] });
+    expect(stored.violations.map((violation) => violation.code)).toEqual(["lint.iteration.pr-stack-missing-row"]);
+    expect(stored.violations[0]?.message).toContain('"p1-store"');
+  });
+
+  test("a store-Done plan whose lagging-Status row is pending still owes its row", () => {
+    const compass = `# Iteration compass
+
+${LAGGING_PLANS}
+## PR stack
+
+| # | Accountable plan | Repo / PR | Build |
+|---|---|---|---|
+| s1 | p1-store | pending | pass (cargo check) |
+`;
+    expect(lintIterationCompass(compass).violations).toEqual([]);
+    const stored = lintIterationCompass(compass, { storedDonePlanIds: ["p1-store"] });
+    expect(stored.violations.map((violation) => violation.code)).toEqual(["lint.iteration.pr-stack-missing-row"]);
+  });
+
+  test("a store-Done plan whose lagging-Status row is superseded still owes its row", () => {
+    const compass = `# Iteration compass
+
+${LAGGING_PLANS}
+## PR stack
+
+| # | Accountable plan | Repo / PR | Superseded by |
+|---|---|---|---|
+| s1 | p1-store | o/r #6 | o/r #7 |
+`;
+    expect(lintIterationCompass(compass).violations).toEqual([]);
+    const stored = lintIterationCompass(compass, { storedDonePlanIds: ["p1-store"] });
+    expect(stored.violations.map((violation) => violation.code)).toEqual(["lint.iteration.pr-stack-missing-row"]);
+  });
 });
 
 describe("lintIterationCompass", () => {

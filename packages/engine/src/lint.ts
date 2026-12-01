@@ -1832,10 +1832,14 @@ export function lintIterationCompass(text: string, options: IterationCompassOpti
   const donePlanIds: string[] = [];
   const idColumn = columnIndex(plans.header, "plan_id");
   const statusColumn = columnIndex(plans.header, "Status");
+  const storedDone = options.storedDonePlanIds === undefined ? undefined : new Set(options.storedDonePlanIds);
   for (const row of plans.rows) {
     const planId = cellText(row[idColumn] ?? "");
     if (options.untilPlanId !== undefined && planId === options.untilPlanId) break;
-    if (planId === "" || cellText(row[statusColumn] ?? "").toLowerCase() !== "done") continue;
+    const done = storedDone === undefined
+      ? cellText(row[statusColumn] ?? "").toLowerCase() === "done"
+      : storedDone.has(planId);
+    if (planId === "" || !done) continue;
     donePlanIds.push(planId);
     if (accountable?.has(planId) === true) continue;
     found.push(planId);
