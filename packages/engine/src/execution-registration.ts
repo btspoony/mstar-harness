@@ -783,7 +783,10 @@ type RegistrationSettlement = Readonly<{
   cause: RegistrationCause;
 }>;
 
-/** Decline the given prepared reservations inside the caller's transaction; returns the ids actually settled. */
+/**
+ * Decline the given prepared reservations inside the caller's transaction; returns the ids actually settled.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
 function declineRegistrationSettlements(
   tx: ExecutionTransaction,
   settlements: readonly RegistrationSettlement[],
@@ -967,6 +970,7 @@ async function prepareRemoteRegistration(
  * local lifecycle and its receipt without a catalog delta, a composite
  * reservation, a catalog binding or a provider intent. Prepared reservations
  * that froze no provider effect are settled in the same transaction.
+ * see docs/specs/architecture/collaboration-authority.md
  */
 async function commitRemoteExecutionRegistration(
   context: ExecutionContext,
@@ -1489,9 +1493,12 @@ export async function registerShippedCatalogExecution(
     },
   );
   if ("replayed" in replay) return replay.replayed;
-  // Remote registration is execution-only: no local catalog is read, and the
-  // receipt records the absent catalog as revision 0. A supplied non-zero
-  // expectation is refused instead of being overwritten.
+  /*
+   * Remote registration is execution-only: no local catalog is read, and the
+   * receipt records the absent catalog as revision 0. A supplied non-zero
+   * expectation is refused instead of being overwritten.
+   * see docs/specs/architecture/collaboration-authority.md
+   */
   if (remote) {
     if (input.expectedCatalogRevision !== undefined && input.expectedCatalogRevision !== 0) {
       throw new CatalogError(
