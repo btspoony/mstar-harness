@@ -2865,6 +2865,10 @@ function liveSession(tx: ExecutionTransaction, address: SessionAddress): Session
   const store: StoreIdentity = { storeId: tx.storeId, epoch: tx.epoch };
   const rows = readSessionRows(tx.db, store, address.workflowId);
   const mine = rows.find((row) => row.ref.sessionId === address.sessionId);
+  // The workflow's CURRENT holder, whichever row this reference named: a stale
+  // reference must never advertise a recovery that the live holder would refuse.
+  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  const holder = rows.find((row) => row.state === "active" && row.ref.epoch === tx.epoch);
   if (mine === undefined || mine.state !== "active" || mine.ref.epoch !== tx.epoch) {
     const problem: RecoveryProblem = {
       component: "session",
@@ -2915,6 +2919,7 @@ function liveSession(tx: ExecutionTransaction, address: SessionAddress): Session
           role: address.role,
           current_epoch: tx.epoch,
           ...(mine === undefined ? {} : { row_state: mine.state, row_epoch: mine.ref.epoch }),
+          ...(holder === undefined ? {} : { holder: holder.ref.sessionId }),
         },
       }),
     );

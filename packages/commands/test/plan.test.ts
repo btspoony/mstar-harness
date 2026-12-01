@@ -606,6 +606,76 @@ describe("plan command family", () => {
     expect(refused.next?.[0]).not.toContain("--unowned");
   });
 
+  test("resuming a revoked reference while a different holder is live names that holder, never a bind", async () => {
+    // A stale reference to a replaced predecessor is refused by the live holder's
+    // own recovery, and the caller's flag identity is not appended a second time.
+    // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+    const data = activeFixture();
+    const storeContext = { harnessDir: data.harness };
+    (await initializeStore(storeContext)).close();
+    const initialized = await readExecutionAuthority(storeContext);
+    const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
+    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+      entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
+      snapshot: {
+        schema_version: 1, id: data.workflow, type: "iteration", status: "running",
+        started_at: "2026-09-26T00:00:00Z", updated_at: "2026-09-26T00:00:00Z", branch: { base: "main" },
+        plans: [{ id: data.plan, plan_id: data.plan, title: "Plan A", file: `plans/${data.plan}.md`, status: "Todo", metadata: { project_id: "_default" } }],
+      } as never,
+      expected: initialized.token,
+      operationId: "create-live-holder",
+    });
+    const ctx = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
+    const bound = await definition("plan.bind").execute(
+      { execution: true, coordinator: true, workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: "bind-live-holder" } as never,
+      ctx,
+    );
+    if (bound.status !== "ok") throw new Error(`bind failed: ${JSON.stringify(bound)}`);
+    const predecessor = encodeExecutionSessionRef((bound.data as { data: never }).data);
+    // The recorded predecessor is revoked and a DIFFERENT session now holds the
+    // workflow: the live holder is a fact of the store, not of this reference.
+    // see packages/engine/src/execution-store.ts (liveSession)
+    const replaced = new DatabaseSync(storeDbPath(storeContext));
+    try {
+      replaced.prepare("update execution_sessions set state = 'revoked' where workflow_id = ?").run(data.workflow);
+      replaced.prepare("insert into execution_sessions(workflow_id, role, session_id, epoch, revision, state, bound_at) values (?, 'coordinator', 'coordinator-b', 1, 1, 'active', ?)")
+        .run(data.workflow, "2026-09-26T00:00:00Z");
+    } finally {
+      replaced.close();
+    }
+    const refused = await definition("plan.bind").execute(
+      { resumeRef: predecessor, harness: data.harness } as never,
+      { ...context(data.root, "coordinator-a"), controlRoot: data.harness, sessionIdSource: "flag" },
+    );
+    expect(refused).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { holder: "coordinator-b", row_state: "revoked" } });
+    // The audited recovery names the LIVE holder, never the revoked row it replaced.
+    // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+    expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--prior-session", "coordinator-b"]));
+    expect(refused.next?.[0]).not.toContain("coordinator-a");
+    // The recovery states its own replacement identity; the caller's flag id is not a second one.
+    // see packages/commands/src/families/session.ts (session.recover --session-id)
+    expect(refused.next?.[0]?.filter((arg) => arg === "--session-id")).toHaveLength(1);
+  });
+
+  test("a completion conflict on the integration route restates the merge pair it omitted", async () => {
+    // The route is read from the authority, not from the refused request: a
+    // receipt-first conflict returns before the missing-pair refusal, and the
+    // retry must still state the performed merge.
+    // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
+    const data = await residualFixture("conflict-integration-route");
+    // The fixture's own creation id is committed for a different request, so this
+    // completion conflicts on the READ route before any evidence is consulted.
+    // see packages/engine/src/execution-store.ts (readOperationReplay)
+    const conflicted = await definition("plan.complete").execute({
+      workflow: data.workflow, plan: data.plan, harness: data.harness, operation: "create-conflict-integration-route",
+      evidence: { qc: { decision: "Approve", reports: [], consolidated: "x" }, acceptance: { gate: "pm-acceptance", decision: "pass", report: "y" } },
+    } as never, data.ctx);
+    expect(conflicted).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+    expect(conflicted.next?.[0]).toEqual(expect.arrayContaining([
+      "--integration-base-sha", "<integration-base-sha>", "--integration-result-sha", "<integration-result-sha>",
+    ]));
+  });
+
   test("a continuation restates a flag-supplied identity and the named harness", async () => {
     const data = activeFixture();
     const storeContext = { harnessDir: data.harness };

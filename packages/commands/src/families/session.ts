@@ -39,10 +39,20 @@ function engineRefusal(id: string, error: unknown): CommandEnvelope<never> {
   const fallbackRecovery = id === "session.run"
     ? "Correct the reported executable or working directory, then rerun mstar session run."
     : "Correct the workflow or recovery inputs, then rerun mstar session recover.";
+  // A recovery refused because a DIFFERENT session holds the workflow continues at
+  // that holder's own audited recovery; this call never reaches it.
+  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  const holder = typeof details?.holder === "string" && details.holder !== "" ? details.holder : undefined;
+  const workflowId = typeof details?.workflow_id === "string" && details.workflow_id !== "" ? details.workflow_id : undefined;
+  const next = id === "session.recover" && holder !== undefined && workflowId !== undefined
+    ? [["mstar", "session", "recover", "--workflow", workflowId, "--prior-session", holder,
+      "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>"]]
+    : undefined;
   return refusalEnvelope({
     command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1, message,
     details: details ?? {},
     recovery: recovery ?? fallbackRecovery,
+    ...(next === undefined ? {} : { next }),
   });
 }
 

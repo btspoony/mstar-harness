@@ -280,13 +280,17 @@ describe("workflow family advisories", () => {
 });
 
 describe("workflow envelopes carry next", () => {
-  test("workflow.register ok names the bind as its first next", async () => {
+  test("an anonymous workflow.register names the bind with the identity it still needs", async () => {
+    // Registration admits an unset identity; the bind never does, so the emitted
+    // argv states the identity the caller has yet to supply.
+    // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity)
     const harnessDir = await harness();
     const registered = await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" });
     expect(registered.status).toBe("ok");
     if (registered.status !== "ok") throw new Error(`register failed: ${JSON.stringify(registered)}`);
-    expect(registered.next?.[0]?.slice(0, 5)).toEqual(["mstar", "plan", "bind", "--execution", "--coordinator"]);
-    expect(registered.next?.[0]).toContain(WORKFLOW);
+    expect(registered.next?.[0]).toEqual(expect.arrayContaining([
+      "mstar", "plan", "bind", "--execution", "--coordinator", "--workflow", WORKFLOW, "--session-id", "<session-id>",
+    ]));
   });
 
   test("a paused lifecycle's ok envelope names its resume, not a row read", async () => {
@@ -298,6 +302,49 @@ describe("workflow envelopes carry next", () => {
     }, sessionContext());
     expect(paused).toMatchObject({ status: "ok", code: "workflow.lifecycle.ok" });
     expect(paused.next?.[0]).toEqual(["mstar", "workflow", "lifecycle", "--workflow", WORKFLOW, "--status", "running", "--reason", "<text>", "--harness", harnessDir]);
+  });
+
+  test("a completed lifecycle's continuation is a new registration, never a reopen", async () => {
+    // A completed id is create-only: reopening it is refused, so the lawful next
+    // step registers a replacement under a new id.
+    // see packages/engine/src/execution-store.ts (resolveCreateWorkflow)
+    const harnessDir = await harness();
+    const store = await openStore({ harnessDir }, "write");
+    try {
+      store.db.prepare(
+        "insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values (?, 1, null, ?, ?, ?)",
+      ).run("wf-completed", JSON.stringify({
+        id: "wf-completed", schema_version: 1, type: "plan", status: "completed",
+        started_at: "2026-10-01T00:00:00.000Z", ended_at: "2026-10-01T01:00:00.000Z", updated_at: "2026-10-01T01:00:00.000Z",
+      }), "2026-10-01T00:00:00.000Z", "2026-10-01T01:00:00.000Z");
+    } finally {
+      store.close();
+    }
+    const refused = await executeCommand("workflow.reopen", {
+      workflow: "wf-completed", reason: "fixture reopen of a completed lifecycle", harness: harnessDir,
+    }, sessionContext());
+    expect(refused).toMatchObject({ status: "refused", code: "workflow.reopen-completed" });
+    expect(refused.next?.[0]?.slice(0, 5)).toEqual(["mstar", "workflow", "register", "--workflow", "<new-workflow-id>"]);
+    expect(refused.next?.[0]).not.toContain("reopen");
+  });
+
+  test("a reopen from another operator names the preserved holder's recovery, never a bind it cannot win", async () => {
+    // Reopening preserves the pre-existing coordinator binding: a different
+    // operator's bind is refused against that live holder, so the next step is
+    // the audited recovery naming it.
+    // see packages/engine/src/execution-workflow.ts (reopenExecutionWorkflow)
+    const harnessDir = await harness();
+    expect(await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" })).toMatchObject({ status: "ok" });
+    await bind(harnessDir);
+    expect(await executeCommand("workflow.lifecycle", {
+      workflow: WORKFLOW, status: "failed", reason: "fixture terminal", harness: harnessDir,
+    }, sessionContext())).toMatchObject({ status: "ok" });
+    const reopened = await executeCommand("workflow.reopen", {
+      workflow: WORKFLOW, reason: "fixture reopen", harness: harnessDir,
+    }, { ...context(), sessionId: "other-operator" });
+    expect(reopened).toMatchObject({ status: "ok" });
+    expect(reopened.next?.[0]).toEqual(expect.arrayContaining(["mstar", "session", "recover", "--prior-session", SESSION]));
+    expect(reopened.next?.[0]).not.toContain("plan");
   });
 
   test("a refused reopen of a paused lifecycle names its resume and one Next suffix", async () => {
@@ -335,11 +382,71 @@ describe("workflow envelopes carry next", () => {
       harness: harnessDir,
     }, context());
     expect(refused).toMatchObject({ status: "refused", code: "workflow.register.title-constraint" });
-    expect(refused.next?.[0]).toEqual(expect.arrayContaining([
-      "mstar", "workflow", "register", "--workflow", "wf-title-next", "--plan-id", "<plan-id>",
-      "--plan-title", "<plan-title>", "--plan-file", "<plan-file>", "--delivery-kind", "<delivery-kind>", "--harness", harnessDir,
-    ]));
+    // The retry restates this request with the document's own H1, so only the
+    // title changes and no document edit is implied.
+    // see packages/engine/src/workflow.ts (derivePlanRegistration)
+    expect(refused.next?.[0]).toEqual([
+      "mstar", "workflow", "register", "--workflow", "wf-title-next", "--plan-id", "plan-anchor",
+      "--plan-title", "Anchor plan", "--plan-file", "plans/plan-anchor.md", "--delivery-kind", "development",
+      "--branch-base", "main", "--branch-work", "feature/plan-anchor", "--branch-target", "main", "--harness", harnessDir,
+    ]);
     expect(refused.status === "refused" ? refused.message : "").toContain("\nNext: mstar workflow register");
+  });
+
+  test("a close before its rows are Done names the row read the refusal lists", async () => {
+    // see packages/engine/src/execution-workflow.ts (applyLifecycleTransition publishes not_done)
+    const harnessDir = await harness();
+    expect(await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" })).toMatchObject({ status: "ok" });
+    await bind(harnessDir);
+    const refused = await executeCommand("workflow.lifecycle", {
+      workflow: WORKFLOW, status: "completed", reason: "fixture close", harness: harnessDir,
+    }, sessionContext());
+    expect(refused).toMatchObject({ status: "refused", code: "coordination.invalid-transition" });
+    expect(refused.details?.not_done).toEqual([`${PLAN} (Todo)`]);
+    expect(refused.next?.[0]).toEqual([
+      "mstar", "plan", "show", "--workflow", WORKFLOW, "--plan", "<plan-id>", "--harness", harnessDir,
+    ]);
+  });
+
+  test("an adoption refusal keeps the supplied attestation, so its retry never generates the proof", async () => {
+    // see packages/engine/src/execution-store.ts (adoptTerminalWorkflow: omitted --attestation generates the settlement document)
+    const harnessDir = await harness();
+    const root = dirname(harnessDir);
+    const store = await openStore({ harnessDir }, "write");
+    try {
+      store.db.prepare(
+        "insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values (?, 1, null, ?, ?, ?)",
+      ).run("wf-adopt", JSON.stringify({
+        id: "wf-adopt", schema_version: 1, type: "plan", status: "running",
+        started_at: "2026-10-01T00:00:00.000Z", updated_at: "2026-10-01T01:00:00.000Z",
+      }), "2026-10-01T00:00:00.000Z", "2026-10-01T01:00:00.000Z");
+      const epoch = (store.db.prepare("select authority_epoch as epoch from store_meta where id = 1").get() as { epoch: number }).epoch;
+      store.db.prepare(
+        "insert into execution_sessions(workflow_id, role, session_id, epoch, revision, state, bound_at) values (?, 'coordinator', ?, ?, 1, 'active', ?)",
+      ).run("wf-adopt", "stranded-holder", epoch, "2026-10-01T00:00:00.000Z");
+    } finally {
+      store.close();
+    }
+    const attestationPath = join(root, "adoption-attestation.json");
+    // One installed current consumer is the attestation's own precondition, so
+    // the refusal under test is the uncovered holder, not a malformed document.
+    // see packages/commands/src/activation-attestation.ts (consumers)
+    writeFileSync(attestationPath, JSON.stringify({
+      version: 1, attestedAt: "2026-10-08T00:00:00.000Z",
+      operator: { actor: "recovery-operator", authorizationRef: "operator-authorization-fixture" },
+      consumers: [{
+        entryId: "mstar-cli", kind: "coordinator", entrypoint: "packages/cli/src/index.ts",
+        runtime: "node", runtimeVersion: "24.18.0", version: "0.0.0-synthetic", current: true, disposition: "reloaded",
+      }],
+      stoppedSessions: [{ sessionId: "some-other-session", host: "fixture-host", state: "stopped" }],
+    }));
+    const refused = await executeCommand("workflow.adopt-terminal", {
+      workflow: "wf-adopt", harness: harnessDir, expect: "1", operation: "adopt-uncovered", reason: "fixture",
+      attestation: attestationPath,
+    }, sessionContext());
+    expect(refused).toMatchObject({ status: "refused", code: "execution.adoption-refused" });
+    expect(refused.details?.adoption_refusal).toBe("active-session-proof-incomplete");
+    expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--attestation", attestationPath]));
   });
 
   test("a development close missing its compound disposition names the evidence recording", async () => {

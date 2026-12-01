@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   bindExecutionSession,
   createFsStore,
+  readExecutionAuthority,
   decodeExecutionSessionRef,
   executionContextFor,
   mutateExecutionPlan,
@@ -117,12 +118,19 @@ function showNext(workflowId: unknown): string[][] {
   return [["mstar", "plan", "show", "--workflow", workflow, "--plan", "<plan-id>"]];
 }
 
-type Call = Readonly<{ context: InvocationContext; input: PlanInput }>;
+/** `integration` is the route a receipt-less plan.complete refusal could not read itself.
+ * see packages/engine/src/execution-coordination.ts (deliveryRouteOf) */
+type Call = Readonly<{ context: InvocationContext; input: PlanInput; integration?: boolean }>;
 
 // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity): a flag-supplied identity does not survive into the next process.
 function scoped(argv: string[], call: Call): string[] {
   const args = [...argv];
-  if (call.context.sessionIdSource === "flag" && call.context.sessionId !== undefined) args.push("--session-id", call.context.sessionId);
+  // A recovery names its own replacement identity; the caller's flag-supplied id
+  // is never a second one.
+  // see packages/commands/src/families/session.ts (session.recover --session-id)
+  if (call.context.sessionIdSource === "flag" && call.context.sessionId !== undefined && !argv.includes("--session-id")) {
+    args.push("--session-id", call.context.sessionId);
+  }
   // see packages/commands/src/families/status.ts (status.validate declares no --harness)
   if (call.input.harness !== undefined && !(argv[1] === "status" && argv[2] === "validate")) args.push("--harness", call.input.harness);
   return args;
@@ -139,6 +147,31 @@ function planOkNext(id: string, data: unknown, call: Call): string[][] | undefin
   const workflowId = typeof view.workflow?.id === "string" ? view.workflow.id : "<workflow-id>";
   const planId = typeof view.plan?.id === "string" ? view.plan.id : "<plan-id>";
   return scopedNext(rowNext(workflowId, planId, view.plan?.status, view.deliveryRoute === "integration"), call);
+}
+
+// A completed lifecycle's id is create-only, so its replacement is a new registration.
+// see packages/engine/src/execution-store.ts (resolveCreateWorkflow)
+const REGISTER_NEW = ["mstar", "workflow", "register", "--workflow", "<new-workflow-id>", "--plan-id", "<plan-id>",
+  "--plan-title", "<plan-title>", "--plan-file", "<plan-file>", "--delivery-kind", "<delivery-kind>"];
+
+/**
+ * The route a `plan complete` reaches, read from the authority when the refusal
+ * carried no receipt: on the integration route the performed merge must be
+ * restated by any retry, and the caller's own request is not the authority.
+ * see packages/engine/src/execution-coordination.ts (deliveryRouteOf)
+ */
+async function completionIsIntegration(call: Call): Promise<boolean> {
+  const root = resolveProcessHarnessDir(call.context.cwd, call.input.harness);
+  const workflowId = call.input.workflow;
+  if (root === null || workflowId === undefined) return false;
+  try {
+    const authority = await readExecutionAuthority({ harnessDir: root }, { workflowId });
+    const rows = "workflows" in authority.data ? authority.data.workflows : [];
+    return rows.some((entry) => entry.state.id === workflowId
+      && entry.plans.some((row) => row.plan.id === call.input.plan && row.deliveryRoute === "integration"));
+  } catch {
+    return false;
+  }
 }
 
 const PLAN_SHOW = ["mstar", "plan", "show", "--workflow", "<workflow-id>", "--plan", "<plan-id>"];
@@ -168,14 +201,17 @@ function planRefusedNext(id: string, code: string, details: Record<string, unkno
     ...(prior === undefined ? ["--unowned"] : ["--prior-session", prior]),
     "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>"]];
   const bindArgv = ["mstar", "plan", "bind", "--execution", "--coordinator", "--workflow", workflow];
+  // A recovery naming a revoked predecessor is refused while a DIFFERENT live
+  // holder owns the workflow: that holder's own audited recovery is the way back,
+  // and no bind replays here.
+  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  if (typeof details?.holder === "string" && details.holder !== "") return scopedNext(recover(details.holder), call);
   if (id === "plan.bind") {
     if (code === "execution.session-unavailable") {
-      // A suspended/revoked own row and a resumed stale reference both carry
-      // `row_state` + `session_id` and no `holder`; only that row is replaceable.
+      // A revoked predecessor names its own row here: the workflow's live holder,
+      // when one exists, was answered above and is never rebound.
       // see packages/engine/src/execution-store.ts (liveSession)
-      const prior = typeof details?.holder === "string"
-        ? details.holder
-        : typeof details?.row_state === "string" && typeof details?.session_id === "string" ? details.session_id : undefined;
+      const prior = typeof details?.row_state === "string" && typeof details?.session_id === "string" ? details.session_id : undefined;
       if (prior !== undefined) return scopedNext(recover(prior), call);
       // A creator-recorded workflow with no coordinator row is the one ownerless case.
       // see packages/engine/src/execution-store.ts (sessionBindRefusal)
@@ -187,7 +223,7 @@ function planRefusedNext(id: string, code: string, details: Record<string, unkno
     if (code === "coordination.invalid-transition") {
       switch (details?.status) {
         case "completed":
-          return [["mstar", "workflow", "register"]];
+          return [[...REGISTER_NEW]];
         case "failed":
         case "stopped":
           return [["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]];
@@ -210,7 +246,15 @@ function planRefusedNext(id: string, code: string, details: Record<string, unkno
   // see packages/engine/src/execution-store.ts (assertExecutionToken, readCommittedOperation)
   if (code === "execution.stale-token") return scopedNext([PLAN_SHOW], call);
   if (code === "execution.operation-conflict") {
-    const retry = retryArgv(id, call, ["--operation", "<new-operation-id>", ...(id === "plan.complete" ? integrationArgs(call.input) : [])]);
+    // A retry states the merge pair whenever the route needs one, including when
+    // the conflicted request itself omitted it.
+    // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
+    const pair = id !== "plan.complete"
+      ? []
+      : call.input.integrationBaseSha === undefined || call.input.integrationResultSha === undefined
+        ? call.integration === true ? ["--integration-base-sha", "<integration-base-sha>", "--integration-result-sha", "<integration-result-sha>"] : []
+        : integrationArgs(call.input);
+    const retry = retryArgv(id, call, ["--operation", "<new-operation-id>", ...pair]);
     return retry === undefined ? undefined : scopedNext([retry], call);
   }
   if (code === "coordination.progress-transition") return scopedNext([PLAN_SHOW], call);
@@ -605,7 +649,9 @@ async function execute(id: string, input: PlanInput, context: InvocationContext)
     });
     return ok(id, receipt, planOkNext(id, receipt, call));
   } catch (error) {
-    return failure(id, error, call);
+    const routeLess = id === "plan.complete"
+      && error !== null && typeof error === "object" && "code" in error && error.code === "execution.operation-conflict";
+    return failure(id, error, routeLess ? { ...call, integration: await completionIsIntegration(call) } : call);
   }
 }
 
