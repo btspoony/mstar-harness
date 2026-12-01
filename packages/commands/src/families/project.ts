@@ -95,7 +95,7 @@ const RECOVERY: Record<string, string> = {
   "linear.mode-refused":
     'Only `mode=mirror` is supported this iteration: set `mode=mirror` in the .mstarc `[linear]` block.',
   "linear.revision-conflict":
-    "The store moved since the revision you observed. Re-read it (`mstar status show`), pass the current --expect-store, and retry with a fresh --operation.",
+    "The store moved since the revision you observed. Re-read it (`mstar project show --project <id>`), pass the current --expect-store, and retry with a fresh --operation.",
   "store.operation-conflict":
     "The --operation id was already used for a different request. Retry with a new operation id.",
   "linear.binding-conflict":
@@ -144,8 +144,8 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
     facts.recovery ??
     RECOVERY[code] ??
     (code.startsWith("store.")
-      ? "The store refused this operation on its own condition, named in the message. Retrying cannot change it — inspect `mstar status show` and follow the store's named condition."
-      : "Inspect the recorded binding with `mstar project show`, correct the named condition, then retry.");
+      ? "The store refused this operation on its own condition, named in the message. Retrying cannot change it — inspect `mstar project show --project <id>` and follow the store's named condition."
+      : "Inspect the recorded binding with `mstar project show --project <id>`, correct the named condition, then retry.");
   if (error instanceof SddScriptError) {
     return refusalEnvelope({ command: id, status: "usage", code: "usage", exitCode: 2, message, details: { operation: id }, recovery });
   }
