@@ -46,6 +46,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { getCatalog, listCatalog, registerCatalogEntity, updateCatalogEntity, type CatalogLinkInput } from "./catalog.js";
 import {
+  abandonRemoteIntent,
   bindRemoteAuthority,
   ingestRemoteObservation,
   prepareRemoteProjectWrite,
@@ -2374,6 +2375,12 @@ async function expectSettledMismatch(
   const fresh = await readExecutionState(fixture.context);
   const refused = await refusalOf(() => commitExecutionRegistration(context, { ...request, expected: fresh.token }));
   expect(refused.code).toBe("remote.effect-mismatch");
+  const copy = `${refused.message} ${String(detailsOf(refused).recovery)}`;
+  expect(copy).toContain("NEW operation id");
+  expect(copy).toContain("local execution only");
+  expect(copy).not.toContain("catalog.duplicate");
+  expect(copy).not.toContain("re-observe");
+  expect(copy).not.toContain("mstar catalog update");
   expect(await bindingOf(fixture.context, request.workflow.workflowId)).toBeUndefined();
   expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
   expect(
@@ -2442,6 +2449,49 @@ describe("remotely bound registration settled-effect mismatches", () => {
         to: { kind: "iteration", id: iterationId },
       },
     });
+  });
+});
+
+describe("remotely bound registration abandoned legacy intent", () => {
+  test("an abandoned legacy intent declines and a new operation id registers locally", async () => {
+    const fixture = await remoteFixture("remote-legacy-abandoned");
+    const planId = "20260921-legacy-abandoned";
+    const request = legacyRemoteRequest(fixture, "op-legacy-abandoned", planId, "Legacy abandoned");
+    const seeded = await seedPreparedRemoteRegistration(fixture, request);
+    await abandonRemoteIntent(fixture.context, { operationId: seeded.remoteOperationId, reason: "superseded by review" });
+    const context = registrationContext(fixture, WORKFLOW_ID);
+
+    const refused = await refusalOf(() => commitExecutionRegistration(context, request));
+    expect(refused.code).toBe("remote.effect-abandoned");
+    const copy = `${refused.message} ${String(detailsOf(refused).recovery)}`;
+    expect(copy).toContain("no provider action is required");
+    expect(copy).toContain("local execution only");
+    expect(copy).not.toContain("correct the named cause");
+    expect(copy).not.toContain("catalog.duplicate");
+    expect(await bindingOf(fixture.context, WORKFLOW_ID)).toBeUndefined();
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+    expect(
+      await one(
+        fixture.context,
+        "select phase, cause_code from execution_collaboration_intents where operation_id = ?",
+        request.operationId,
+      ),
+    ).toMatchObject({ phase: "declined", cause_code: "remote.effect-abandoned" });
+
+    const fresh = await readExecutionState(fixture.context);
+    const retried = await commitExecutionRegistration(context, {
+      ...request,
+      operationId: "op-legacy-abandoned-2",
+      expected: fresh.token,
+    });
+    expect(retried).toMatchObject({
+      operationId: "op-legacy-abandoned-2",
+      workflowId: WORKFLOW_ID,
+      catalogRevision: 0,
+      recovered: false,
+    });
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 1 });
+    expect(outboxRows(fixture.context)).toHaveLength(1);
   });
 });
 

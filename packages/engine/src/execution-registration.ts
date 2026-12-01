@@ -531,7 +531,7 @@ export async function commitExecutionRegistration(
     },
     finalize(tx, receipt) {
       const facts = remote
-        ? remoteRegistrationFacts(receipt.facts, plan.request.delta, journalProject as string)
+        ? remoteRegistrationFacts(receipt.facts, plan.request.delta)
         : registrationEffectFacts(receipt.facts);
       const binding = plan.request.delta.binding;
       const bound = facts.entities.find(
@@ -572,6 +572,9 @@ export async function commitExecutionRegistration(
       return result;
     },
     remoteIds: () => [remoteCompositeOperationId(prepared.intent.key)],
+    abandonedRetry:
+      `reissue this registration for the same workflow under a NEW operation id; remote registration is local execution ` +
+      `only, so the new operation creates the local lifecycle without applying the abandoned provider effect`,
   });
 }
 
@@ -786,17 +789,15 @@ function remoteEffectMismatch(
   settled: ReadonlyArray<{ operationId: string; recordId: string | null }>,
   what: string,
   details: Record<string, unknown>,
-  recovery?: string,
 ): StoreError {
   const operations = settled.map((entry) => entry.operationId).join(", ") || "(unrecorded)";
   const records = settled.map((entry) => entry.recordId).filter((id): id is string => id !== null);
   const route =
-    recovery ??
     `Inspect the settled effect with \`mstar store collaboration remote outbox-show --harness <abs> --operation ` +
-      `${settled[0]?.operationId ?? "<uuid>"}\`, then re-observe the project with ` +
-      `\`mstar store collaboration remote observe --harness <abs> --input <file|->\` and reissue this SAME registration ` +
-      `for the SAME workflow under a NEW operation id: rows the settlement already carries identically are adopted, only ` +
-      `the missing work is published, and the settled effect is never re-sent.`;
+    `${settled[0]?.operationId ?? "<uuid>"}\`. This legacy registration is declined and no execution binding is written. ` +
+    `Remote registration is local execution only: reissue this registration for the same workflow under a NEW ` +
+    `operation id; the new operation creates the local lifecycle without settling provider catalog fields or ` +
+    `re-sending the settled effect.`;
   return new StoreError(
     "remote.effect-mismatch",
     `the confirmed provider effect ${operations}${records.length === 0 ? "" : ` (record ${records.join(", ")})`} ${what}, ` +
@@ -815,7 +816,6 @@ function remoteEffectMismatch(
 function remoteRegistrationFacts(
   facts: string,
   delta: CatalogExecutionCatalogDelta,
-  projectId: string,
 ): { catalogRevision: number; entities: PublishedRegistrationEntity[] } {
   let parsed: unknown;
   try {
@@ -875,25 +875,6 @@ function remoteRegistrationFacts(
         settled,
         `publishes ${entity.kind} ${JSON.stringify(entity.id)} with different portable content than the reviewed delta`,
         { mismatched_entity: { kind: entity.kind, id: entity.id } },
-        `Inspect the settled effect with \`mstar store collaboration remote outbox-show --harness <abs> --operation ` +
-          `${settled[0]?.operationId ?? "<uuid>"}\`; re-observe the settled project with ` +
-          `\`mstar store collaboration remote observe --harness <abs> --input <file|->\`; settle the reviewed field in ` +
-          `that journal with \`mstar catalog update ${entity.kind} ${entity.id} --project ${projectId} ` +
-          `--expect <observed-revision> --operation-id <uuid> --actor <role>\` plus the reviewed ` +
-          `--title/--description/--document-kind/--lifecycle; dispatch and confirm that write with ` +
-          `\`mstar store collaboration remote outbox-dispatch\` and \`outbox-receipt\`; re-observe the confirmed journal ` +
-          `again. That write leaves the provider on a new head, so this binding can no longer dispatch the ` +
-          `registration, and the supported order from here is: (1) an authorized lane owner publishes the reviewed ` +
-          `fenced successor for the selector - no lane verb performs that publication, so it happens outside this CLI; ` +
-          `(2) run \`mstar store collaboration remote bind --harness <abs> --input <file|->\` against that successor, ` +
-          `which is the only step that advances this checkout's lane: binding the selector this checkout already ` +
-          `records replays that binding and does not advance the generation; (3) record a complete observation of the ` +
-          `new generation with \`mstar store collaboration remote observe --harness <abs> --input <file|->\`; (4) prepare ` +
-          `this registration ONCE under a NEW operation id - reissue this SAME registration for the SAME workflow ` +
-          `under that new operation id, and the old operation id stays declined and is never reused; ` +
-          `(5) \`mstar store collaboration remote outbox-dispatch\` then \`outbox-receipt\` that registration under the ` +
-          `new generation; (6) replay the same verb with that SAME new operation id until it reports the terminal ` +
-          `outcome. A settled row is adopted as-is and is never rewritten.`,
       );
     }
   }
