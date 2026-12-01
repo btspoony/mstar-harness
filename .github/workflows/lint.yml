@@ -186,13 +186,15 @@ jobs:
           echo "merge=$merge" >> "$GITHUB_OUTPUT"
 
       # A call at @v5 must BE the commit v<version> points at, so a consumer
-      # never runs unreleased code. job.workflow_ref / job.workflow_sha
-      # describe the reusable workflow itself; github.workflow_* would
-      # describe the caller.
+      # never runs unreleased code. The identity is read from the runner's own
+      # environment: in a reusable workflow `github.workflow_ref` /
+      # `github.workflow_sha` name the CALLER's file and commit, and the `job`
+      # context does not define them at all, while `GITHUB_WORKFLOW_REF` /
+      # `GITHUB_WORKFLOW_SHA` name the called workflow file and commit.
       - name: Check the CLI version against the called ref
         env:
-          WORKFLOW_REF: ${{ job.workflow_ref }}
-          WORKFLOW_SHA: ${{ job.workflow_sha }}
+          WORKFLOW_REF: ${{ env.GITHUB_WORKFLOW_REF }}
+          WORKFLOW_SHA: ${{ env.GITHUB_WORKFLOW_SHA }}
           REPOSITORY: ${{ github.repository }}
           VERSION: ${{ inputs.version }}
           SERVER_URL: ${{ github.server_url }}

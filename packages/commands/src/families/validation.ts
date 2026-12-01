@@ -523,6 +523,8 @@ function lintDocLayer(
   target: string,
   isDir: boolean,
   profile: LintProfile,
+  /** see packages/commands/src/families/validation.ts `lintDocLayer` — the checkout a message's display path is relative to, so both profiles spell a document the same way. */
+  displayRoot: string,
   ratchet?: { readonly root: string; readonly key: (file: string) => string; readonly keys: () => Iterable<string>; readonly file: (file: string) => boolean; readonly under: (dir: string) => boolean },
 ): DocRow[] | undefined {
   if (type === "specs" && isDir) {
@@ -599,7 +601,12 @@ function lintDocLayer(
   // harness's layout.
   // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
   if (profile === "generic") {
-    const violations = lintAdrDoc(readFileSync(target, "utf8"), target).map((failure) => ({
+    // see packages/engine/src/lint.ts `unclosedFenceFailure` — the message carries
+    // the name it is given, so the generic arm reports the checkout-relative
+    // spelling the mstar arm's corpus-relative path already uses; the row's
+    // `file` stays the absolute path the envelope has always carried.
+    const display = path.relative(displayRoot, target).split(path.sep).join("/");
+    const violations = lintAdrDoc(readFileSync(target, "utf8"), display === "" ? path.basename(target) : display).map((failure) => ({
       ok: false as const, severity: "medium" as const, code: failure.code, message: failure.message, fix: failure.recovery,
     }));
     return [{ file: target, violations: namedUntouched ? [] : violations }];
@@ -1252,7 +1259,7 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
           : probeCheckoutRoot(context.cwd) ?? (await gitTop(context)) ?? context.cwd;
         if (forced === "specs" || forced === "adr") {
           // Document layers: a directory is the tree check, a file is one document.
-          const rows = lintDocLayer(forced, abs, isDir, profile as LintProfile, ratchet);
+          const rows = lintDocLayer(forced, abs, isDir, profile as LintProfile, annotationRoot, ratchet);
           const results = (rows ?? []).map((row) => ({ ...row, markers: [] as string[] }));
           return annotate(results.some((result) => result.violations.length) ? refusal(id, results.flatMap((r) => r.violations)[0]?.code ?? "lint.violations", "lint violations found", { results }, rerun) : ok(id, { results }), annotations, annotationRoot);
         }
