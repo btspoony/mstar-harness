@@ -1682,6 +1682,14 @@ export type IterationCompassOptions = {
    * see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
    */
   untilPlanId?: string;
+  /**
+   * The Done plan ids the caller derived from the execution store. When given
+   * they replace the `Status`-derived window both layer rules read, because a
+   * cell lagging behind the store would otherwise drop the last plan from its
+   * layer obligation.
+   * see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+   */
+  storedDonePlanIds?: readonly string[];
 };
 
 /** The `## Plans` columns both layer rules read by name. A table that renames
@@ -1696,6 +1704,24 @@ function missingPlansColumns(plans: CompassTable): string[] {
   return PLANS_REQUIRED_COLUMNS.filter((name) => columnIndex(plans.header, name) < 0);
 }
 
+/** `Repo / PR` cells that record an empty integration range instead of a real
+ * layer PR.
+ * see skills/mstar-iteration/references/pr-stack.md § Records */
+const EMPTY_RANGE_CELLS: Record<string, true> = { "\u2014": true, "-": true, none: true, "n/a": true };
+
+/** `Repo / PR` cells that name no PR yet: a row is written pending before the
+ * push that publishes it, and an empty cell states nothing at all.
+ * see skills/mstar-iteration/references/pr-stack.md § Records */
+const PENDING_PR_CELLS: Record<string, true> = { "": true, pending: true, tbd: true, todo: true };
+
+/** A row that records a publication: it is not the retraction history of a
+ * layer folded into another one, and its `Repo / PR` cell is past pending.
+ * see skills/mstar-iteration/references/pr-stack.md § Records */
+function isPublicationRow(row: readonly string[], pr: number, superseded: number): boolean {
+  if (pr >= 0 && PENDING_PR_CELLS[cellText(row[pr] ?? "").toLowerCase()] === true) return false;
+  return superseded < 0 || cellText(row[superseded] ?? "") === "";
+}
+
 /** The plan ids a `## PR stack` table accounts for, or `null` when its table
  * has no `Accountable plan` column: a row under another header accounts for
  * nothing. An absent section accounts for nothing either, as an empty set.
@@ -1704,23 +1730,53 @@ function accountablePlanIds(stack: CompassTable | null): Set<string> | null {
   if (stack === null) return new Set();
   const column = columnIndex(stack.header, "Accountable plan");
   if (column < 0) return null;
-  return new Set(stack.rows.map((row) => cellText(row[column] ?? "")));
+  const pr = columnIndex(stack.header, "Repo / PR");
+  const superseded = columnIndex(stack.header, "Superseded by");
+  return new Set(
+    stack.rows.filter((row) => isPublicationRow(row, pr, superseded)).map((row) => cellText(row[column] ?? "")),
+  );
+}
+
+/** The plan ids among `window` whose `## PR stack` row records a real-PR
+ * publication with no passing `Build` cell. A table without a `Build` column
+ * states no build contract, so it is not a finding; a row outside `window` is
+ * never parsed.
+ * see skills/mstar-iteration/references/pr-stack.md § Records */
+function buildUnprovenPlanIds(stack: CompassTable | null, window: ReadonlySet<string>): string[] {
+  if (stack === null) return [];
+  const build = columnIndex(stack.header, "Build");
+  const pr = columnIndex(stack.header, "Repo / PR");
+  const accountable = columnIndex(stack.header, "Accountable plan");
+  if (build < 0 || pr < 0 || accountable < 0) return [];
+  const superseded = columnIndex(stack.header, "Superseded by");
+  const ids = new Set<string>();
+  for (const row of stack.rows) {
+    const planId = cellText(row[accountable] ?? "");
+    if (!window.has(planId) || !isPublicationRow(row, pr, superseded)) continue;
+    const prCell = cellText(row[pr] ?? "").toLowerCase();
+    if (prCell !== "" && EMPTY_RANGE_CELLS[prCell] === true) continue;
+    const verdict = cellText(row[build] ?? "");
+    const end = verdict.search(/\s/);
+    if ((end < 0 ? verdict : verdict.slice(0, end)).toLowerCase() !== "pass") ids.add(planId);
+  }
+  return [...ids];
 }
 
 /** What an iteration compass says about layer publication for one window.
  *
  * Completion reads `earlierPlanIds` from the execution store — registration
- * order and stored row status — so the compass supplies row existence only: a
- * publication delayed by a size stop stays visible after the row is `Done`
- * while its Status cell still lags. Completion therefore reads no `## Plans`
- * column at all; the lint reads the compass status instead, because a
- * file-only check has no store.
+ * order and stored row status — so the compass supplies row existence and the
+ * `Build` cell only: a publication delayed by a size stop stays visible after
+ * the row is `Done` while its Status cell still lags. Completion therefore
+ * reads no `## Plans` column at all; the lint reads the compass status instead,
+ * because a file-only check has no store.
  * see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md */
 export type EarlierLayerObligation =
   | { ok: true }
   | { ok: false; reason: "section-missing" }
   | { ok: false; reason: "header-missing" }
-  | { ok: false; reason: "unpublished"; planIds: readonly string[] };
+  | { ok: false; reason: "unpublished"; planIds: readonly string[] }
+  | { ok: false; reason: "build-unproven"; planIds: readonly string[] };
 
 /** Judge the layer obligation of the plans that precede a completing plan.
  * see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md */
@@ -1733,17 +1789,20 @@ export function earlierLayerObligation(
   const accountable = accountablePlanIds(stack);
   if (accountable === null) return { ok: false, reason: "header-missing" };
   const planIds = input.earlierPlanIds.filter((planId) => !accountable.has(planId));
-  if (planIds.length === 0) return { ok: true };
-  return stack === null ? { ok: false, reason: "section-missing" } : { ok: false, reason: "unpublished", planIds };
+  if (planIds.length > 0) {
+    return stack === null ? { ok: false, reason: "section-missing" } : { ok: false, reason: "unpublished", planIds };
+  }
+  const unproven = buildUnprovenPlanIds(stack, new Set(input.earlierPlanIds));
+  return unproven.length === 0 ? { ok: true } : { ok: false, reason: "build-unproven", planIds: unproven };
 }
 
 /**
  * Lint an iteration delivery compass (`skills/mstar-iteration/references/
- * pr-stack.md` § Records): every plan whose `## Plans` status is `Done` has a
- * `## PR stack` row whose `Accountable plan` cell names it. Nothing else is
- * inspected — not readiness, not the PR column's shape, not repo columns, not
- * row order. A `—` PR cell still counts as a row (an empty integration range
- * needs no PR).
+ * pr-stack.md` § Records): every Done plan — from the compass `## Plans` status,
+ * or from the caller-supplied store window — has a `## PR stack` row that
+ * publishes its layer, and when the table carries a
+ * `Build` column that row also records a passing build. A row still pending or
+ * retracted by `Superseded by` is history, not a publication.
  *
  * A `## Plans` table that cannot be read by column name verifies nothing, so it
  * is a named violation rather than an empty obligation.
@@ -1771,12 +1830,18 @@ export function lintIterationCompass(text: string, options: IterationCompassOpti
   const accountable = accountablePlanIds(stack);
   const headerMissing = accountable === null;
   const found: string[] = [];
+  const donePlanIds: string[] = [];
   const idColumn = columnIndex(plans.header, "plan_id");
   const statusColumn = columnIndex(plans.header, "Status");
+  const storedDone = options.storedDonePlanIds === undefined ? undefined : new Set(options.storedDonePlanIds);
   for (const row of plans.rows) {
     const planId = cellText(row[idColumn] ?? "");
     if (options.untilPlanId !== undefined && planId === options.untilPlanId) break;
-    if (planId === "" || cellText(row[statusColumn] ?? "").toLowerCase() !== "done") continue;
+    const done = storedDone === undefined
+      ? cellText(row[statusColumn] ?? "").toLowerCase() === "done"
+      : storedDone.has(planId);
+    if (planId === "" || !done) continue;
+    donePlanIds.push(planId);
     if (accountable?.has(planId) === true) continue;
     found.push(planId);
   }
@@ -1809,6 +1874,17 @@ export function lintIterationCompass(text: string, options: IterationCompassOpti
         headerMissing
           ? "restore the `## PR stack` table's `| # | Accountable plan | Repo / PR | ... |` header, then add one row per plan layer"
           : `add a PR stack row whose Accountable plan cell is "${planId}" and record the layer ref, witnessed base and head`,
+      ),
+    );
+  }
+  const unproven = buildUnprovenPlanIds(stack, new Set(options.storedDonePlanIds ?? donePlanIds));
+  if (unproven.length > 0) {
+    violations.push(
+      violation(
+        "medium",
+        "lint.iteration.pr-stack-missing-build",
+        `the \`## PR stack\` row of ${unproven.map((planId) => `"${planId}"`).join(", ")} names a real layer PR but its \`Build\` cell records no passing build (pr-stack.md \u00a7 Records)`,
+        `fill each named row's \`Build\` cell with \`pass (<command>)\` \u2014 for example \`pass (cargo check)\` \u2014 after the layer's build succeeds`,
       ),
     );
   }

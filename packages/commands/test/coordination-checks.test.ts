@@ -66,7 +66,14 @@ function deliveryCheckout(root: string): string {
   return root;
 }
 
-async function activeWorkflow(cwd: string, workflowId: string, rowDone = false, planWorktree?: string) {
+async function activeWorkflow(
+  cwd: string,
+  workflowId: string,
+  rowDone = false,
+  planWorktree?: string,
+  type: "plan" | "iteration" = "plan",
+  extraDonePlans: readonly string[] = [],
+) {
   const harness = path.join(cwd, ".mstar");
   mkdirSync(harness, { recursive: true });
   const storeContext = { harnessDir: harness };
@@ -83,15 +90,20 @@ async function activeWorkflow(cwd: string, workflowId: string, rowDone = false, 
   const identity = { source: "local" as const, sessionId: `coordinator-${workflowId}`, role: "coordinator" as const, workflowId };
   const execution = executionContextFor(storeContext, identity);
   const created = await createExecutionWorkflow(execution, {
-    entry: { id: workflowId, type: "plan", started_at: "2026-09-01T00:00:00.000Z", dir: `workflows/${workflowId}` },
+    entry: { id: workflowId, type, started_at: "2026-09-01T00:00:00.000Z", dir: `workflows/${workflowId}` },
     snapshot: {
-      schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: "2026-09-01T00:00:00.000Z",
+      schema_version: 1, id: workflowId, type, status: "running", started_at: "2026-09-01T00:00:00.000Z",
       updated_at: "2026-09-01T00:00:00.000Z", phase: "phase-2-execute",
       plans: [{
         id: planId, title: planId, file: `${planId}.md`, status: rowDone ? "Done" : "InProgress",
         // The close's merge proof reads the checkout the row records.
         ...(planWorktree === undefined ? {} : { metadata: { worktree_path: planWorktree } }),
-      }],
+      },
+      // see skills/mstar-iteration/references/pr-stack.md — the layer window is
+      // read from these store rows, so a fixture that expects one reported must
+      // store it.
+      ...extraDonePlans.map((id) => ({ id, title: id, file: `${id}.md`, status: "Done" })),
+      ],
       delivery_kind: "development",
       branch: { base: "main", source: "feature/test", target: "main", integration: "integration/test" },
     } as unknown as WorkflowSnapshot,
@@ -436,7 +448,7 @@ plans:
 
   test("the phase-2 window reports a Done plan with no PR stack row without blocking execution", async () => {
     const cwd = tempRoot();
-    const { harness, planId } = await activeWorkflow(cwd, "wf-layers-phase2");
+    const { harness, planId } = await activeWorkflow(cwd, "wf-layers-phase2", false, undefined, "iteration", ["p-earlier"]);
     const compass = path.join(cwd, "delivery-compass.md");
     layerCompass(compass, {
       frontmatterPlans: [planId],
@@ -461,7 +473,7 @@ plans:
 
   test("the phase-3 window refuses on the same missing PR stack row", async () => {
     const cwd = tempRoot();
-    const { harness, planId } = await activeWorkflow(cwd, "wf-layers-phase3", true);
+    const { harness, planId } = await activeWorkflow(cwd, "wf-layers-phase3", true, undefined, "iteration");
     const compass = path.join(cwd, "delivery-compass.md");
     layerCompass(compass, {
       frontmatterPlans: [planId],
@@ -484,7 +496,7 @@ plans:
 
   test("a compass with no PR stack section blocks the phase-3 window and names the Done plan", async () => {
     const cwd = tempRoot();
-    const { harness, planId } = await activeWorkflow(cwd, "wf-layers-section-phase3", true);
+    const { harness, planId } = await activeWorkflow(cwd, "wf-layers-section-phase3", true, undefined, "iteration");
     const compass = path.join(cwd, "delivery-compass.md");
     layerCompass(compass, {
       frontmatterPlans: [planId],
@@ -507,7 +519,7 @@ plans:
 
   test("a compass with no PR stack section reports in the phase-2 window without blocking", async () => {
     const cwd = tempRoot();
-    const { harness, planId } = await activeWorkflow(cwd, "wf-layers-section-phase2");
+    const { harness, planId } = await activeWorkflow(cwd, "wf-layers-section-phase2", false, undefined, "iteration", ["p-earlier"]);
     const compass = path.join(cwd, "delivery-compass.md");
     layerCompass(compass, {
       frontmatterPlans: [planId],
@@ -532,7 +544,7 @@ plans:
 
   test("a Plans table with an unreadable header refuses in the phase-2 window too", async () => {
     const cwd = tempRoot();
-    const { harness, planId } = await activeWorkflow(cwd, "wf-layers-plans-header");
+    const { harness, planId } = await activeWorkflow(cwd, "wf-layers-plans-header", false, undefined, "iteration");
     const compass = path.join(cwd, "delivery-compass.md");
     layerCompass(compass, {
       frontmatterPlans: [planId],
@@ -561,7 +573,7 @@ plans:
 
   test("a complete PR stack passes the phase-3 window", async () => {
     const cwd = tempRoot();
-    const { harness, planId } = await activeWorkflow(cwd, "wf-layers-complete", true);
+    const { harness, planId } = await activeWorkflow(cwd, "wf-layers-complete", true, undefined, "iteration");
     const compass = path.join(cwd, "delivery-compass.md");
     layerCompass(compass, {
       frontmatterPlans: [planId],
@@ -574,6 +586,75 @@ plans:
       context(cwd),
     );
     expect(result).toMatchObject({ status: "ok", data: { transition: "phase-3-close", entry: { ok: true }, exit: { ok: true } } });
+  });
+
+  test("a plan Done in the store but not in the compass still owes its Build cell", async () => {
+    const cwd = tempRoot();
+    const { harness, storeContext, planId } = await activeWorkflow(cwd, "wf-layers-lagging-build", true);
+    // The build check reads the store's Done window: a lagging compass cell
+    // would otherwise drop the last plan from its own layer's obligation.
+    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+    const store = await openStore(storeContext, "write");
+    try {
+      const row = store.db.prepare("select state_json from execution_workflows where workflow_id = ?")
+        .get("wf-layers-lagging-build") as { state_json: string };
+      const state = JSON.parse(row.state_json) as Record<string, unknown>;
+      state.type = "iteration";
+      store.db.prepare("update execution_workflows set state_json = ? where workflow_id = ?")
+        .run(JSON.stringify(state), "wf-layers-lagging-build");
+    } finally {
+      store.close();
+    }
+    const compass = path.join(cwd, "delivery-compass.md");
+    writeFileSync(compass, [
+      "---",
+      "iteration_id: iter-lagging-build",
+      'start_date: "2026-09-01"',
+      "status: active",
+      "iteration_base_branch: integration/test",
+      "target_branch: main",
+      "plans:",
+      `  - ${planId}`,
+      "---",
+      "",
+      "## Plans",
+      "",
+      "| plan_id | Name | Status | Notes |",
+      "|---|---|---|---|",
+      `| ${planId} | ${planId} title | InProgress | |`,
+      "",
+      "## PR stack",
+      "",
+      "| # | Accountable plan | Repo / PR | Build |",
+      "|---|---|---|---|",
+      `| s1 | ${planId} | o/r #6 | |`,
+      "",
+    ].join("\n"));
+    const result = await definition("iteration.gate").execute(
+      { workflow: "wf-layers-lagging-build", compass, harness } as never,
+      context(cwd),
+    );
+    const entry = result.status === "ok"
+      ? result.data.entry
+      : (result.details?.gate as { entry: { violations: Array<{ code: string }> } }).entry;
+    expect(entry.violations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "lint.iteration.pr-stack-missing-build" }),
+    ]));
+  });
+
+  test("a standalone workflow owes no PR stack row for its own Done plan", async () => {
+    const cwd = tempRoot();
+    const { harness, planId } = await activeWorkflow(cwd, "wf-layers-standalone", true);
+    const compass = path.join(cwd, "delivery-compass.md");
+    layerCompass(compass, { frontmatterPlans: [planId], tablePlans: [[planId, "Done"]], stack: null });
+    const result = await definition("iteration.gate").execute(
+      { workflow: "wf-layers-standalone", compass, harness, branch: "integration/test", integration: "integration/test", target: "main" } as never,
+      context(cwd),
+    );
+    const violations = result.status === "ok"
+      ? result.data.entry.violations
+      : (result.details?.gate as { violations: Array<{ code: string }> }).violations;
+    expect(violations.map((violation) => violation.code).filter((code) => code.startsWith("lint.iteration."))).toEqual([]);
   });
 
 describe("coordination checks command family", () => {

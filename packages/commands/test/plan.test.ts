@@ -514,4 +514,58 @@ describe("plan residual-add / residual-close composite commands", () => {
     expect(recovery).toContain("--integration-result-sha");
     expect(recovery).toContain("same --operation id");
   });
+
+  test("a coordination.layer-build-unproven refusal maps to the Build-cell repair", async () => {
+    const data = await residualFixture("layer-build-unproven-recovery", { earlierPlans: ["p-earlier"] });
+    // The earlier plan's row exists and names a real PR, so only the Build cell
+    // is owed; the transport must not send the caller back for a row or evidence.
+    // see skills/mstar-iteration/references/pr-stack.md \u00a7 Records
+    const compassRef = "iterations/iter-layer/delivery-compass.md";
+    const compassPath = path.join(data.harness, compassRef);
+    mkdirSync(path.dirname(compassPath), { recursive: true });
+    writeFileSync(compassPath, [
+      "## Plans",
+      "",
+      "| plan_id | Name | Status | Notes |",
+      "|---|---|---|---|",
+      "| p-earlier | Earlier | Done | |",
+      `| ${data.plan} | Plan A | InProgress | |`,
+      "",
+      "## PR stack",
+      "",
+      "| # | Accountable plan | Repo / PR | Build |",
+      "|---|---|---|---|",
+      "| s1 | p-earlier | o/r #6 | |",
+      "",
+    ].join("\n"));
+    const storeContext = { harnessDir: data.harness };
+    const store = await openStore(storeContext, "write");
+    try {
+      store.db.prepare("update execution_workflows set state_json = json_set(state_json, '$.compass_ref', ?)").run(compassRef);
+    } finally {
+      store.close();
+    }
+    const refused = await definition("plan.complete").execute({
+      workflow: data.workflow,
+      plan: data.plan,
+      harness: data.harness,
+      operation: "layer-build-unproven-1",
+      integrationBaseSha: "a".repeat(40),
+      integrationResultSha: "b".repeat(40),
+      evidence: {
+        qc: { decision: "Approve", reports: ["/tmp/qc.md"], consolidated: "/tmp/qc-consolidated.md" },
+        acceptance: { gate: "pm-acceptance", decision: "pass", report: "/tmp/qa.md" },
+      },
+    } as never, data.ctx);
+    expect(refused).toMatchObject({ status: "refused", code: "coordination.layer-build-unproven" });
+    const details = refused.status === "refused" ? refused.details : undefined;
+    const recovery = typeof details?.recovery === "string" ? details.recovery : "";
+    expect(recovery).toContain("`Build` cell");
+    expect(recovery).toContain("pass (<command>)");
+    expect(recovery).toContain("retry mstar plan complete");
+    expect(recovery).toContain("--integration-base-sha");
+    expect(recovery).toContain("--integration-result-sha");
+    expect(recovery).toContain("same --operation id");
+    expect(recovery).not.toContain("Delivery-route evidence");
+  });
 });
