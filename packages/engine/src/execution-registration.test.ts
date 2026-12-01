@@ -78,7 +78,12 @@ import {
   type CatalogExecutionWorkflow,
 } from "./catalog-registration.js";
 import { readExecutionAuthority } from "./execution-read.js";
-import { commitExecutionRegistration, registerShippedCatalogExecution, setRegistrationJournalGapForTest } from "./execution-registration.js";
+import {
+  commitExecutionRegistration,
+  registerShippedCatalogExecution,
+  setRegistrationJournalGapForTest,
+  setRegistrationSettlementGapForTest,
+} from "./execution-registration.js";
 import {
   bindExecutionSession,
   executionRootTokenOf,
@@ -2570,6 +2575,77 @@ describe("remotely bound registration reservation safety", () => {
     expect(refusal.code).toBe("execution.operation-conflict");
     expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
     expect(await intentPhases(fixture.context, "op-requested-changed")).toEqual(["prepared"]);
+  });
+
+  test("a zero-row requested settlement does not borrow receipt ownership", async () => {
+    const fixture = await remoteFixture("remote-zero-row-settlement");
+    const request = legacyRemoteRequest(fixture, "op-zero-row", "20260921-zero-row", "Zero row");
+    await seedPreparedRemoteRegistration(fixture, request, { freeze: false });
+    const context = registrationContext(fixture, WORKFLOW_ID);
+    setRegistrationSettlementGapForTest(async () => {
+      await withExecutionTransaction(fixture.context, (tx) => {
+        tx.db
+          .prepare(
+            "update execution_collaboration_intents set phase = 'declined', cause_code = ?, cause_message = ?, " +
+              "cause_details_json = null, updated_at = ? where execution_store_id = ? and execution_epoch = ? " +
+              "and operation_id = ? and phase = 'prepared'",
+          )
+          .run(
+            "collaboration.operation-partial",
+            "raced by another replay",
+            new Date().toISOString(),
+            tx.storeId,
+            tx.epoch,
+            "op-zero-row",
+          );
+      });
+    });
+    try {
+      const refusal = await refusalOf(() => commitExecutionRegistration(context, request));
+      expect(refusal.code).toBe("execution.operation-conflict");
+    } finally {
+      setRegistrationSettlementGapForTest(undefined);
+    }
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+    expect(await intentPhases(fixture.context, "op-zero-row")).toEqual(["declined"]);
+  });
+
+  test("two concurrent confirmed replays settle exactly one workflow", async () => {
+    const fixture = await remoteFixture("remote-concurrent-confirmed");
+    const first = legacyRemoteRequest(fixture, "op-concurrent-a", "20260921-concurrent-a", "Concurrent A");
+    const second = legacyRemoteRequest(fixture, "op-concurrent-b", "20260921-concurrent-b", "Concurrent B");
+    const seededA = await seedPreparedRemoteRegistration(fixture, first);
+    await confirmFrozenIntent(fixture.context, seededA.remoteOperationId);
+    await reobserveConfirmed(fixture, seededA.remoteOperationId);
+    const seededB = await seedPreparedRemoteRegistration(fixture, second);
+    await confirmFrozenIntent(fixture.context, seededB.remoteOperationId);
+
+    const results = await Promise.allSettled([
+      commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), first),
+      commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), second),
+    ]);
+    const fulfilled = results.filter((result) => result.status === "fulfilled");
+    const rejected = results.filter((result) => result.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    const reason = rejected[0]!.status === "rejected" ? rejected[0]!.reason : null;
+    expect(reason).toMatchObject({ code: "collaboration.operation-partial" });
+
+    const phases = [
+      ...(await intentPhases(fixture.context, "op-concurrent-a")),
+      ...(await intentPhases(fixture.context, "op-concurrent-b")),
+    ].sort();
+    expect(phases).toEqual(["confirmed", "declined"]);
+    const declinedId = (await intentPhases(fixture.context, "op-concurrent-a"))[0] === "declined" ? "op-concurrent-a" : "op-concurrent-b";
+    const winnerId = declinedId === "op-concurrent-a" ? "op-concurrent-b" : "op-concurrent-a";
+    const superseded = await one<{ cause_details_json: string }>(
+      fixture.context,
+      "select cause_details_json from execution_collaboration_intents where operation_id = ?",
+      declinedId,
+    );
+    expect(JSON.parse(superseded!.cause_details_json)).toMatchObject({ superseded_by: winnerId });
+    expect(outboxRows(fixture.context).map((row) => row.state)).toEqual(["confirmed", "confirmed"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 1 });
   });
 
   test("a confirmed sibling is superseded so the requested confirmed sibling can finalize", async () => {
