@@ -178,9 +178,13 @@ function annotate(envelope: CommandEnvelope, write: ((line: string) => void) | u
     : isPlainRecord(envelope.details) && Array.isArray(envelope.details.results)
       ? envelope.details.results
       : [];
+  // see packages/commands/src/families/validation.ts `containsPath` — a
+  // relative spelling cannot answer containment: an in-checkout `..notes/x.md`
+  // reads `..notes/x.md`, which a `..` prefix test calls an escape.
   const relative = (file: string): string => {
-    const rel = path.relative(root, file);
-    return rel === "" || rel.startsWith("..") || path.isAbsolute(rel) ? file : rel.split(path.sep).join("/");
+    if (!containsPath(root, file)) return file;
+    const rel = path.relative(canonicalPath(root), canonicalPath(file));
+    return rel === "" ? file : rel.split(path.sep).join("/");
   };
   for (const row of rows) {
     if (!isPlainRecord(row) || typeof row.file !== "string" || !Array.isArray(row.violations)) continue;
