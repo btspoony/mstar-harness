@@ -190,7 +190,12 @@ function sameRegistrationDelta(supplied: CatalogExecutionCatalogDelta, generated
   return suppliedLinks.every((link, index) => link === generatedLinks[index]);
 }
 
-function registrationReplayHashes(caller: ExecutionCaller, identity: CatalogExecutionRequest): string[] {
+type RegistrationReplayForm = Readonly<{ hash: string; request: CatalogExecutionRequest }>;
+
+function registrationReplayForms(
+  caller: ExecutionCaller,
+  identity: CatalogExecutionRequest,
+): RegistrationReplayForm[] {
   const knownUpgrade =
     identity.workflow.kind === "iteration" &&
     sameRegistrationDelta(identity.delta, catalogDeltaFor(identity.workflow));
@@ -201,15 +206,29 @@ function registrationReplayHashes(caller: ExecutionCaller, identity: CatalogExec
   } catch {
     normalized = null;
   }
-  const candidates: Array<string | null> = [
-    registrationRequestHash(caller, identity),
-    legacyRegistrationRequestHash(caller, identity),
-    priorDelta === null ? null : registrationRequestHash(caller, { ...identity, delta: priorDelta }),
-    priorDelta === null || normalized === null
-      ? null
-      : registrationRequestHash(caller, { ...normalized, delta: priorDelta }),
+  const candidates: Array<{ hash: string | null; request: CatalogExecutionRequest }> = [
+    { hash: registrationRequestHash(caller, identity), request: identity },
+    { hash: legacyRegistrationRequestHash(caller, identity), request: normalized ?? identity },
   ];
-  return [...new Set(candidates.filter((hash): hash is string => typeof hash === "string"))];
+  if (priorDelta !== null) {
+    candidates.push(
+      { hash: registrationRequestHash(caller, { ...identity, delta: priorDelta }), request: { ...identity, delta: priorDelta } },
+    );
+    if (normalized !== null) {
+      candidates.push({
+        hash: registrationRequestHash(caller, { ...normalized, delta: priorDelta }),
+        request: { ...normalized, delta: priorDelta },
+      });
+    }
+  }
+  const seen = new Set<string>();
+  const forms: RegistrationReplayForm[] = [];
+  for (const candidate of candidates) {
+    if (typeof candidate.hash !== "string" || seen.has(candidate.hash)) continue;
+    seen.add(candidate.hash);
+    forms.push({ hash: candidate.hash, request: candidate.request });
+  }
+  return forms;
 }
 
 /** The operation id a registration derives from its intent: the intent's stable form, hashed. */
@@ -349,7 +368,8 @@ export async function commitExecutionRegistration(
   // once its target is deleted (PR #578). The stored pointer and the
   // new-registration proof below stay canonical.
   const identity = canonicalRegistrationIdentity(request);
-  const replayHashes = registrationReplayHashes(context.caller, identity);
+  const replayForms = registrationReplayForms(context.caller, identity);
+  const replayHashes = replayForms.map((form) => form.hash);
   const requestHash = replayHashes[0]!;
   const legacyRequestHash = replayHashes[1] ?? null;
 
@@ -381,10 +401,12 @@ export async function commitExecutionRegistration(
 
   const remote = resolveCollaborationLocation(context).mode === "remote";
   let remoteSettlements: readonly RegistrationSettlement[] = [];
+  let remoteResumeRequest: CatalogExecutionRequest | null = null;
   if (remote) {
-    const decision = await prepareRemoteRegistration(context, request, identity, requestHash, replayHashes);
+    const decision = await prepareRemoteRegistration(context, request, identity, requestHash, replayForms);
     if (decision.kind === "done") return decision.receipt;
     remoteSettlements = decision.settlements;
+    remoteResumeRequest = decision.request;
   }
   const journalProject = remote ? remoteRegistrationProject(request.workflow) : null;
   if (remote && journalProject === null) {
@@ -410,7 +432,7 @@ export async function commitExecutionRegistration(
       });
       if (replayed !== null) return { kind: "replay" as const, receipt: replayed };
 
-      const plan = resolveCatalogExecutionPlan(context, request);
+      const plan = resolveCatalogExecutionPlan(context, remoteResumeRequest ?? request);
       const operationId = plan.request.operationId;
       const creation = resolveCreateWorkflow(context.caller, workflowEntryOf(plan, plan.snapshot), plan.snapshot, operationId);
       if (remote) {
@@ -995,10 +1017,12 @@ async function prepareRemoteRegistration(
   request: CatalogExecutionRequest & { expected: ExecutionToken },
   identity: CatalogExecutionRequest,
   requestHash: string,
-  replayHashes: readonly string[],
+  replayForms: readonly RegistrationReplayForm[],
 ): Promise<
-  { kind: "done"; receipt: CatalogExecutionReceipt } | { kind: "resume"; settlements: readonly RegistrationSettlement[] }
+  | { kind: "done"; receipt: CatalogExecutionReceipt }
+  | { kind: "resume"; settlements: readonly RegistrationSettlement[]; request: CatalogExecutionRequest }
 > {
+  const replayHashes = replayForms.map((form) => form.hash);
   const workflowId = identity.workflow.workflowId;
   const declined = await declinedRegistrationReservation(context, workflowId, identity.operationId);
   if (declined !== null) throw declinedRegistrationReplay(identity.operationId, declined, replayHashes);
@@ -1014,7 +1038,8 @@ async function prepareRemoteRegistration(
   if (canonical.operationId !== identity.operationId) {
     throw pendingRegistrationRefusal(workflowId, canonical.operationId, identity.operationId);
   }
-  if (!replayHashes.includes(canonical.requestHash)) {
+  const matchedForm = replayForms.find((form) => form.hash === canonical.requestHash);
+  if (matchedForm === undefined) {
     throw registrationIntentConflict(identity.operationId, canonical.requestHash, replayHashes[0] ?? null);
   }
 
@@ -1048,7 +1073,7 @@ async function prepareRemoteRegistration(
       ),
     };
   }
-  return { kind: "resume", settlements };
+  return { kind: "resume", settlements, request: matchedForm.request };
 }
 
 /**
@@ -1075,13 +1100,22 @@ async function commitRemoteExecutionRegistration(
         `nothing was registered.`,
     );
   }
+  let splitJournal: SplitJournal | null = null;
+  let journalChecked = true;
+  try {
+    splitJournal = await openSplitJournal(context);
+  } catch (error) {
+    if (errorCode(error) === "collaboration.not-initialized") journalChecked = false;
+    else throw error;
+  }
   await registrationSettlementGapForTest?.();
-  return withExecutionTransaction(context, (tx) => {
-    assertActiveExecutionAuthority(
-      tx,
-      `state: ${tx.execution.authorityState}; registration requires the active execution authority. ` +
-        `Upgrade required: mstar store upgrade --operator <name>.`,
-    );
+  try {
+    return await withExecutionTransaction(context, (tx) => {
+      assertActiveExecutionAuthority(
+        tx,
+        `state: ${tx.execution.authorityState}; registration requires the active execution authority. ` +
+          `Upgrade required: mstar store upgrade --operator <name>.`,
+      );
     const replayed = readOperationReplay<CatalogExecutionReceipt>(tx, {
       operationId: identity.operationId,
       requestHash,
@@ -1113,6 +1147,10 @@ async function commitRemoteExecutionRegistration(
       key: [],
       revision: tx.execution.revision,
     });
+    if (journalChecked) {
+      const pending = pendingRegistrationInTransaction(splitJournal, tx.db, plan.workflowId);
+      if (pending !== null) refusePendingRegistration(plan.workflowId, pending);
+    }
     const now = new Date().toISOString();
     const settled = declineRegistrationSettlements(tx, settlements, now);
     assertNoOtherPreparedRegistration(tx, plan.workflowId, plan.request.operationId);
@@ -1137,8 +1175,11 @@ async function commitRemoteExecutionRegistration(
       receipt: { data: result, token: executionRootTokenOf(tx), storeId: tx.storeId, epoch: tx.epoch },
       ...(settled.has(identity.operationId) ? { allowReservedIntent: true as const } : {}),
     });
-    return result;
-  });
+      return result;
+    });
+  } finally {
+    splitJournal?.close();
+  }
 }
 
 
@@ -1483,7 +1524,8 @@ export async function registerShippedCatalogExecution(
     expectedCatalogRevision: 0,
   };
   const identity = canonicalRegistrationIdentity(request);
-  const replayHashes = registrationReplayHashes(context.caller, identity);
+  const replayForms = registrationReplayForms(context.caller, identity);
+  const replayHashes = replayForms.map((form) => form.hash);
   const requestHash = replayHashes[0]!;
   // Only a DERIVED id moved with the identity and delta forms: a caller-supplied
   // id keeps its single lookup plus the legacy fingerprints.
