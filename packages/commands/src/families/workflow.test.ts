@@ -1,15 +1,20 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { ensureCollaborationAuthority, initializeStore, readExecutionAuthority } from "@mstar-harness/engine";
+import {
+  ensureCollaborationAuthority, initializeCollaborationStore, initializeStore, openStore, readCollaborationAuthority,
+  readExecutionAuthority, resolveCollaborationLocation, writeCollaborationBinding,
+} from "@mstar-harness/engine";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { dirname, join } from "node:path";
 import { executeCommand } from "../definitions.js";
 import { refusalMessageBody } from "../envelope.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 import { planFrontMatter } from "../plan-frontmatter.test-support.js";
 
 const WORKFLOW = "wf-anchor";
+const PLAN = "plan-anchor";
 const SESSION = "anchor-session";
 
 /**
@@ -52,6 +57,8 @@ async function harness(): Promise<string> {
   const root = mkdtempSync(join(tmpdir(), "workflow-family-"));
   roots.push(root);
   execFileSync("git", ["init", "-q"], { cwd: root, stdio: ["ignore", "ignore", "ignore"] });
+  // A born HEAD keeps the control-branch probe and `git worktree add` usable.
+  execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: root });
   writeFileSync(
     join(root, ".mstarc"),
     `[collaboration]\nmode=local\nrepo_id=fixture-${root.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`,
@@ -90,14 +97,14 @@ function warningsOf(envelope: CommandEnvelope<unknown>): string[] {
 }
 
 /** Bind the registering identity as coordinator so the repair verb is admitted. */
-async function bind(harnessDir: string): Promise<void> {
-  const authority = await readExecutionAuthority({ harnessDir }, { workflowId: WORKFLOW });
+async function bind(harnessDir: string, workflow: string = WORKFLOW): Promise<void> {
+  const authority = await readExecutionAuthority({ harnessDir }, { workflowId: workflow });
   if (!("workflows" in authority.data)) throw new Error("registration did not produce a workflow view");
-  const workflow = authority.data.workflows.find((entry) => entry.state.id === WORKFLOW);
-  if (workflow === undefined) throw new Error("registered workflow was absent from the execution view");
+  const boundWorkflow = authority.data.workflows.find((entry) => entry.state.id === workflow);
+  if (boundWorkflow === undefined) throw new Error("registered workflow was absent from the execution view");
   const bound = await executeCommand("plan.bind", {
-    execution: true, workflow: WORKFLOW, coordinator: true,
-    expect: workflow.workflowToken, operation: "anchor-bind", harness: harnessDir,
+    execution: true, workflow, coordinator: true,
+    expect: boundWorkflow.workflowToken, operation: "anchor-bind", harness: harnessDir,
   }, sessionContext());
   expect(bound).toMatchObject({ status: "ok" });
 }
@@ -120,6 +127,39 @@ function deliverAnchors(harnessDir: string, anchors: { base?: string; work?: str
     reason: "anchor repair under test",
     harness: harnessDir,
   }, sessionContext());
+}
+
+/** plan.complete's findings gate reads the collaboration lane; activate it. */
+async function activateCollaboration(harnessDir: string): Promise<void> {
+  const storeContext = { harnessDir };
+  const location = resolveCollaborationLocation(storeContext);
+  await initializeCollaborationStore(location);
+  const db = new DatabaseSync(location.dbPath);
+  try {
+    db.prepare("update collaboration_meta set authority_state = 'active', activated_at = ? where id = 1").run(new Date().toISOString());
+  } finally {
+    db.close();
+  }
+  writeCollaborationBinding(storeContext, await readCollaborationAuthority(storeContext));
+}
+
+/** The recorded progress deltas completion admits: the row reaches InReview. */
+async function stepToReview(harnessDir: string, workflow: string): Promise<void> {
+  for (const status of ["InProgress", "InReview"] as const) {
+    const stepped = await executeCommand("plan.progress", {
+      workflow, plan: PLAN, progress: { status, summary: "fixture step", evidence_paths: [] }, harness: harnessDir,
+    }, sessionContext());
+    expect(stepped).toMatchObject({ status: "ok" });
+  }
+}
+
+/** Review evidence the plan-area rule accepts: real files inside {PLAN_DIR}. */
+function writeEvidenceFiles(harnessDir: string): { qc: string; consolidated: string; acceptance: string } {
+  const qc = join(harnessDir, "plans", "qc.md");
+  const consolidated = join(harnessDir, "plans", "qc-consolidated.md");
+  const acceptance = join(harnessDir, "plans", "acceptance.md");
+  for (const file of [qc, consolidated, acceptance]) writeFileSync(file, "# fixture evidence\n");
+  return { qc, consolidated, acceptance };
 }
 
 describe("workflow family advisories", () => {
@@ -297,5 +337,110 @@ describe("workflow envelopes carry next", () => {
     expect(refused).toMatchObject({ status: "refused", code: "workflow.register.title-constraint" });
     expect(refused.next).toBeUndefined();
     expect(refused.message).not.toContain("Next:");
+  });
+
+  test("a development close missing its compound disposition names the evidence recording", async () => {
+    // The close's delivery gate refuses before the merge proof: the compound
+    // disposition is the missing report, and recording it as evidence is the
+    // continuation. The row is completed through the public verbs so the gate,
+    // not the not-Done guard, is the refusal under test.
+    // see packages/engine/src/workflow.ts (consultDeliveryEvidence)
+    const harnessDir = await harness();
+    await activateCollaboration(harnessDir);
+    const root = dirname(harnessDir);
+    // The control checkout stays on its default branch; the delivery branch
+    // gets its own worktree, which is the checkout plan.complete's Git proof
+    // reads. see packages/engine/src/execution-coordination.ts (assertWorkingBranchIsFeature)
+    const worktree = join(root, "delivery-checkout");
+    execFileSync("git", ["worktree", "add", "-q", "-b", "feature/plan-anchor", worktree], { cwd: root });
+    expect(await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" })).toMatchObject({ status: "ok" });
+    await bind(harnessDir);
+    expect(await executeCommand("plan.prepare", {
+      workflow: WORKFLOW, plan: PLAN, worktreePath: worktree, workingBranch: "feature/plan-anchor",
+      acceptanceGate: "pm-acceptance", harness: harnessDir,
+    }, sessionContext())).toMatchObject({ status: "ok" });
+    await stepToReview(harnessDir, WORKFLOW);
+    const files = writeEvidenceFiles(harnessDir);
+    expect(await executeCommand("plan.complete", {
+      workflow: WORKFLOW, plan: PLAN, harness: harnessDir, operation: "dev-complete",
+      evidence: {
+        qc: { decision: "Approve", reports: [files.qc], consolidated: files.consolidated },
+        acceptance: { gate: "pm-acceptance", decision: "pass", report: files.acceptance },
+      },
+    }, sessionContext())).toMatchObject({ status: "ok" });
+    const refused = await executeCommand("workflow.lifecycle", {
+      workflow: WORKFLOW, status: "completed", reason: "fixture close", harness: harnessDir,
+    }, sessionContext());
+    expect(refused).toMatchObject({
+      status: "refused",
+      code: "coordination.invalid-transition",
+      details: { code: "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE" },
+    });
+    expect(refused.next?.[0]).toEqual(["mstar", "workflow", "evidence", "--workflow", WORKFLOW, "--file", "<absolute-json>"]);
+  });
+
+  test("a report-only close missing its completion policy names the replacement registration, not evidence", async () => {
+    // completion_policy is fixed at registration, so no evidence payload can
+    // supply it: the continuation is the honest failed close that precedes the
+    // replacement workflow. Registration enforces the policy today, so the
+    // fixture registers one legally and then strips the header field to stand
+    // for a workflow registered before that enforcement.
+    // see packages/engine/src/workflow.ts (consultDeliveryEvidence)
+    const harnessDir = await harness();
+    await activateCollaboration(harnessDir);
+    const registered = await executeCommand("workflow.register", {
+      workflow: "wf-report-next", planId: PLAN, planTitle: "Anchor plan",
+      planFile: "plans/plan-anchor.md", deliveryKind: "verification/report-only",
+      project: "engine", completionPolicy: "report: plans/plan-anchor-report.md", harness: harnessDir,
+    }, context());
+    expect(registered).toMatchObject({ status: "ok" });
+    const store = await openStore({ harnessDir }, "write");
+    try {
+      store.db.prepare("update execution_workflows set state_json = json_remove(state_json, '$.completion_policy') where workflow_id = ?").run("wf-report-next");
+    } finally {
+      store.close();
+    }
+    await bind(harnessDir, "wf-report-next");
+    await stepToReview(harnessDir, "wf-report-next");
+    const files = writeEvidenceFiles(harnessDir);
+    expect(await executeCommand("plan.complete", {
+      workflow: "wf-report-next", plan: PLAN, harness: harnessDir, operation: "report-complete",
+      evidence: {
+        qc: { decision: "Approve", reports: [files.qc], consolidated: files.consolidated },
+        acceptance: { gate: "pm-acceptance", decision: "pass", report: files.acceptance },
+      },
+    }, sessionContext())).toMatchObject({ status: "ok" });
+    const refused = await executeCommand("workflow.lifecycle", {
+      workflow: "wf-report-next", status: "completed", reason: "fixture close", harness: harnessDir,
+    }, sessionContext());
+    expect(refused).toMatchObject({
+      status: "refused",
+      code: "coordination.invalid-transition",
+      details: { code: "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE" },
+    });
+    expect(refused.next?.[0]).toEqual([
+      "mstar", "workflow", "lifecycle", "--workflow", "wf-report-next", "--status", "failed", "--reason", "<text>",
+    ]);
+    expect(JSON.stringify(refused.next)).not.toContain("workflow evidence");
+  });
+
+  test("a refused reopen attestation names the same verb without --attestation", async () => {
+    // The engine refuses a SUPPLIED document on its version before anything
+    // else, and the verb's own generated document is the supported recovery.
+    // see packages/engine/src/store-activation.ts (attestationHeader)
+    const harnessDir = await harness();
+    expect(await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" })).toMatchObject({ status: "ok" });
+    await bind(harnessDir);
+    expect(await executeCommand("workflow.lifecycle", {
+      workflow: WORKFLOW, status: "failed", reason: "fixture terminal", harness: harnessDir,
+    }, sessionContext())).toMatchObject({ status: "ok" });
+    const attestationPath = join(dirname(harnessDir), "attestation.json");
+    writeFileSync(attestationPath, JSON.stringify({ version: 2 }));
+    const refused = await executeCommand("workflow.reopen", {
+      workflow: WORKFLOW, reason: "fixture reopen", attestation: attestationPath, harness: harnessDir,
+    }, sessionContext());
+    expect(refused).toMatchObject({ status: "refused", code: "store.attestation-invalid" });
+    expect(refused.next?.[0]).toEqual(["mstar", "workflow", "reopen", "--workflow", WORKFLOW, "--reason", "<text>"]);
+    expect(JSON.stringify(refused.next)).not.toContain("--attestation");
   });
 });

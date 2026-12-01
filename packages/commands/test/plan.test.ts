@@ -854,6 +854,9 @@ describe("plan residual-add / residual-close composite commands", () => {
       },
     } as never, data.ctx);
     expect(refused).toMatchObject({ status: "refused", code: "coordination.layer-unpublished" });
+    // The compass edit is the prerequisite, so the refusal carries no next: the
+    // same completion argv would only recreate the refusal.
+    expect(refused.next).toBeUndefined();
     const details = refused.status === "refused" ? refused.details : undefined;
     const recovery = typeof details?.recovery === "string" ? details.recovery : "";
     expect(recovery).toContain("## PR stack");
@@ -866,5 +869,24 @@ describe("plan residual-add / residual-close composite commands", () => {
     expect(recovery).toContain("--integration-base-sha");
     expect(recovery).toContain("--integration-result-sha");
     expect(recovery).toContain("same --operation id");
+  });
+
+  test("a refusal cause with no derived continuation carries no same-write retry", async () => {
+    // An unrecognized cause's repair is whatever its refusal states; the old
+    // default repeated the refused write, which only recreated the refusal.
+    // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
+    const data = await residualFixture("unknown-cause-next");
+    const refused = await definition("plan.complete").execute({
+      workflow: data.workflow,
+      plan: data.plan,
+      harness: data.harness,
+      operation: "unknown-cause-1",
+      evidence: {
+        qc: { decision: "Approve", reports: ["/tmp/qc.md"], consolidated: "/tmp/qc-consolidated.md" },
+        acceptance: { gate: "pm-acceptance", decision: "pass", report: "/tmp/qa.md" },
+      },
+    } as never, data.ctx);
+    expect(refused).toMatchObject({ status: "refused", code: "coordination.invalid-input" });
+    expect(refused.next).toBeUndefined();
   });
 });

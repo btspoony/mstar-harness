@@ -176,24 +176,22 @@ function planRefusedNext(id: string, code: string, details: Record<string, unkno
       ? [["mstar", "workflow", "delivery-anchors", "--workflow", "<workflow-id>", "--branch-work", "<branch>", "--reason", "<text>"]]
       : [PLAN_PREPARE];
   }
-  // see packages/engine/src/workflow.ts (consultDeliveryEvidence)
+  // The delivery-evidence consultation gates the workflow close, never a plan
+  // verb, so its PHASE6 details are the workflow family's continuations.
+  // see packages/engine/src/execution-workflow.ts (applyLifecycleTransition)
   if (id === "plan.complete" && code === "coordination.invalid-transition") {
-    // The missing delivery evidence is the prerequisite; the same completion then
-    // succeeds. see packages/engine/src/workflow.ts (consultDeliveryEvidence)
-    if (details?.code === "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE") {
-      return [["mstar", "workflow", "evidence", "--workflow", "<workflow-id>", "--file", "<absolute-json>"]];
-    }
-    if (details?.code === "PHASE6_DELIVERY_KIND_UNREGISTERED") {
-      return [["mstar", "workflow", "lifecycle", "--workflow", "<workflow-id>", "--status", "failed", "--reason", "<text>"]];
-    }
     if (typeof details?.required === "string") return [[...PLAN_PREPARE, "--acceptance-gate", "pm-acceptance"]];
     return undefined;
   }
   // The provider lane settles the effect; no plan argv repeats it.
   // see packages/engine/src/execution-coordination.ts (runCollaborationComposite)
   if (code.startsWith("collaboration.")) return undefined;
-  const retry = PLAN_RETRY[id];
-  return retry === undefined ? undefined : [retry];
+  // A compass row is coordination.layer-unpublished's prerequisite, and an
+  // unrecognized cause's repair is whatever its refusal states: no unknown
+  // non-bind cause defaults to a retry of the refused write, which would only
+  // recreate the refusal.
+  // see packages/engine/src/execution-coordination.ts (assertEarlierLayersPublished)
+  return undefined;
 }
 
 function ok<T>(id: string, data: T, next?: string[][]): CommandEnvelope<T> {

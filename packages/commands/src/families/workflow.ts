@@ -55,8 +55,10 @@ function workflowNext(id: string, workflowId: unknown, data?: unknown): string[]
 }
 
 // see packages/engine/src/execution-workflow.ts (reopenExecutionWorkflow guards): the continuation keys on the structured cause, and undefined means the repair is not argv — the recovery states it.
-function workflowRefusedNext(id: string, code: string, details: Record<string, unknown> | undefined): string[][] | undefined {
-  const workflow = typeof details?.workflow_id === "string" && details.workflow_id !== "" ? details.workflow_id : "<workflow-id>";
+function workflowRefusedNext(id: string, code: string, details: Record<string, unknown> | undefined, addressedWorkflow?: unknown): string[][] | undefined {
+  const workflow = typeof details?.workflow_id === "string" && details.workflow_id !== ""
+    ? details.workflow_id
+    : typeof addressedWorkflow === "string" && addressedWorkflow !== "" ? addressedWorkflow : "<workflow-id>";
   if (code === "workflow.reopen-completed") return [["mstar", "workflow", "register"]];
   if (code === "workflow.reopen-not-terminal") {
     return details?.status === "paused"
@@ -66,6 +68,37 @@ function workflowRefusedNext(id: string, code: string, details: Record<string, u
   // The selected document's H1 is the title authority; no argv repairs it.
   // see packages/engine/src/workflow.ts (derivePlanRegistration)
   if (code === "workflow.register.title-constraint") return undefined;
+  // The delivery-evidence consultation is the workflow close's own gate. A
+  // development workflow records its missing report as evidence; a missing
+  // report-only completion policy is fixed at registration and has no
+  // fulfilment payload, so the close continues through a replacement
+  // registration after an honest failed close, and an unregistered kind is
+  // closed the same way.
+  // see packages/engine/src/workflow.ts (consultDeliveryEvidence)
+  if (code === "coordination.invalid-transition" && typeof details?.code === "string" && details.code.startsWith("PHASE6_")) {
+    if (details.code === "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE") {
+      const recoveries = Array.isArray(details.recovery) ? details.recovery.join(" ") : "";
+      return recoveries.includes("completion_policy")
+        ? [["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "failed", "--reason", "<text>"]]
+        : [["mstar", "workflow", "evidence", "--workflow", workflow, "--file", "<absolute-json>"]];
+    }
+    if (details.code === "PHASE6_DELIVERY_KIND_UNREGISTERED") {
+      return [["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "failed", "--reason", "<text>"]];
+    }
+    return undefined;
+  }
+  // The engine refused the SUPPLIED attestation or blocked the activation on
+  // it; the same verb without --attestation lets the engine generate the
+  // document from its own recorded facts.
+  // see packages/engine/src/execution-store.ts (adoptTerminalWorkflow) and
+  // packages/engine/src/store-activation.ts (attestationRefusal)
+  if (code === "store.attestation-invalid" || code === "store.activation-blocked") {
+    return id === "workflow.reopen"
+      ? [["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]]
+      : id === "workflow.adopt-terminal"
+        ? [["mstar", "workflow", "adopt-terminal", "--workflow", workflow, "--reason", "<text>"]]
+        : undefined;
+  }
   const attestationRefused = code === `${id}.attestation-unreadable` || code === `${id}.attestation-malformed` || /^E[A-Z0-9]+$/.test(code);
   if (attestationRefused) {
     return id === "workflow.reopen"
@@ -106,7 +139,7 @@ const attestationRules = activationAttestationDocumentConstraints
 
 
 class WorkflowInputError extends Error {}
-function engineRefusal(id: string, error: unknown): CommandEnvelope<never> {
+function engineRefusal(id: string, error: unknown, workflow?: unknown): CommandEnvelope<never> {
   if (error instanceof WorkflowInputError) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: error.message });
   const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : `${id}.refused`;
   const details = error !== null && typeof error === "object" && "details" in error
@@ -184,7 +217,7 @@ function engineRefusal(id: string, error: unknown): CommandEnvelope<never> {
     message,
     details: refusalDetails ?? {},
     recovery: supportedRecovery,
-    next: workflowRefusedNext(id, code, details),
+    next: workflowRefusedNext(id, code, details, workflow),
   });
 }
 function absolute(value: string | undefined, field: string): string {
@@ -802,7 +835,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
           });
           return ok(id, adopted, workflowNext(id, workflowId, adopted));
         } catch (error) {
-          return engineRefusal(id, error);
+          return engineRefusal(id, error, input.workflow);
         }
       },
       [{ key: "sessionId", context: "sessionId" }],
@@ -853,7 +886,9 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
             operationId: input.operation ?? randomUUID(),
           }), workflowNext(id, workflowId));
         } catch (error) {
-          return engineRefusal(id, error);
+          // input.workflow is the catch-visible selector; undefined falls back
+          // to the placeholder in workflowRefusedNext.
+          return engineRefusal(id, error, input.workflow);
         }
       },
       [{ key: "sessionId", context: "sessionId" }],
