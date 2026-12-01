@@ -1684,9 +1684,9 @@ export type IterationCompassOptions = {
   untilPlanId?: string;
   /**
    * The Done plan ids the caller derived from the execution store. When given
-   * they replace the `Status`-derived window the `Build` check reads, because a
+   * they replace the `Status`-derived window both layer rules read, because a
    * cell lagging behind the store would otherwise drop the last plan from its
-   * layer's build obligation.
+   * layer obligation.
    * see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
    */
   storedDonePlanIds?: readonly string[];
@@ -1798,8 +1798,9 @@ export function earlierLayerObligation(
 
 /**
  * Lint an iteration delivery compass (`skills/mstar-iteration/references/
- * pr-stack.md` § Records): every plan whose `## Plans` status is `Done` has a
- * `## PR stack` row that publishes its layer, and when the table carries a
+ * pr-stack.md` § Records): every Done plan — from the compass `## Plans` status,
+ * or from the caller-supplied store window — has a `## PR stack` row that
+ * publishes its layer, and when the table carries a
  * `Build` column that row also records a passing build. A row still pending or
  * retracted by `Superseded by` is history, not a publication.
  *

@@ -1,6 +1,6 @@
 ---
 category: Changed
-packages: root
+packages: root, engine, commands
 ---
 
 - Added an optional **`Build` column** to the compass `## PR stack` layer record: a row naming a real layer PR must declare `pass (<command>)`, and the completing plan is refused with `coordination.layer-build-unproven` while an earlier `Done` plan's layer has no passing declaration.
