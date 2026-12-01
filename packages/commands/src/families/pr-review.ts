@@ -226,10 +226,11 @@ function rightSideHunks(diff: string): Map<string, Array<{ start: number; end: n
   return hunks;
 }
 
-/** why: GitHub anchors a `start_line`…`line` pair to one right-side hunk, so a
- * range the verified diff cannot show there stays inline-unsafe and folds into
- * the summary; a single line needs no hunk proof, and an unverified diff
- * (`undefined`) proves no range at all. */
+/** see skills/mstar-audit/references/pr-review.md — GitHub anchors a
+ * `start_line`…`line` pair to one right-side hunk, so a range the verified diff
+ * cannot show there stays inline-unsafe and folds into the summary; a single
+ * line needs no hunk proof, and an unverified diff (`undefined`) proves no range
+ * at all. */
 function rangeFitsHunk(hunks: Map<string, Array<{ start: number; end: number }>> | undefined, comment: ReviewPostPlan["inlineComments"][number]): boolean {
   const startLine = comment.start_line;
   if (startLine === undefined) return true;
@@ -443,6 +444,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
         return refusalEnvelope({ command: id, status: "refused", code: `${id}.wrong-target`, exitCode: 1, message: `resolved PR ${plan.pr} does not match requested PR ${input.pr}` , recovery: "Select the pull request matching the resolved review target. Run mstar pr-review post --pr <number> --body-file <review.md>."});
       }
       const [owner = "", repo = ""] = plan.ownerRepo.split("/", 2);
+      // see skills/mstar-audit/references/pr-review.md
       // why: GitHub accepts `start_line` + `line` only when both ends sit in
       // one diff hunk, so an unverifiable range would 422-fold the whole review
       // (suggestion included). Verify against the SAME head the POST names as
@@ -468,6 +470,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
         context,
       );
       let response = await send(inline, folded);
+      // see skills/mstar-audit/references/pr-review.md
       // why: only the publisher's definite rejection with a 422 status proves
       // the review was not created. An unknown outcome must never be retried,
       // even when its text mentions 422, because a review may already exist.
@@ -481,6 +484,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
             details: { outcome: "unknown", pr: plan.pr, commitId: postFailure.commitId },
           };
         }
+        // see skills/mstar-audit/references/pr-review.md
         // why: a definite rejection proves the review was NOT created, so the
         // caller may correct the payload and post again; an auth-flavoured
         // recovery here would misname a payload rejection.
