@@ -2572,7 +2572,7 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     });
     expect((foreignCreator.details.current_facts as string[]).join(" ")).toContain("binds only through the creating identity");
 
-    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: live-holder case — the message states the holder and the recovery that replaces it; the ownership rule is details prose, not the message.
+    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: live-holder case — the message states the holder, the recovery that replaces it, and that recovery's stop/operator-authorization precondition (the recovery auto-provisions its stop attestation, so a live holder must be stopped/reloaded and the operator authorized first); the ownership rule is details prose, not the message.
     await bindExecutionSession(
       domainContext(context, sessionCaller("wf-1", "host-coord")),
       sessionBind("wf-1", workflowToken, "bind-creator"),
@@ -2581,6 +2581,10 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     expect(foreign.code).toBe("execution.session-unavailable");
     expect(foreign.message).toMatch(/^\[execution\.session-unavailable\] workflow wf-1 already holds the ACTIVE coordinator session "host-coord" at epoch \d+;/);
     expect(foreign.message).toContain(`mstar session recover --workflow wf-1 --prior-session "host-coord"`);
+    // regression: the suggested recovery auto-provisions its stop attestation, so the message must state the stop/reload and operator-authorization prerequisite before presenting it.
+    expect(foreign.message).toContain("stop or reload the recorded holder");
+    expect(foreign.message).toContain("explicit operator authorization before the audited recovery");
+    expect(foreign.message).toContain("from a distinct replacement session run mstar session recover");
     expect(foreign.message).not.toContain("Ownership");
     expect(foreign.details).toMatchObject({ holder: "host-coord", holder_epoch: epoch, current_epoch: epoch });
     expect((foreign.details.current_facts as string[]).join(" ")).toContain("Ownership is not replaceable");
@@ -2622,6 +2626,8 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
       /^\[execution\.session-unavailable\] workflow wf-1 records session "suspended-self" in state suspended at epoch \d+; the current epoch is \d+/,
     );
     expect(suspended.message).toContain(`mstar session recover --workflow wf-1 --prior-session "suspended-self"`);
+    expect(suspended.message).toContain("stop or reload the recorded holder");
+    expect(suspended.message).toContain("explicit operator authorization before the audited recovery");
     expect(suspended.message).not.toContain("never revived by a normal bind");
     expect(suspended.details).toMatchObject({ row_state: "suspended", row_epoch: epoch, current_epoch: epoch });
     expect((suspended.details.current_facts as string[]).join(" ")).toContain("never revived by a normal bind");

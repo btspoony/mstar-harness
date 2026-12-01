@@ -1957,6 +1957,7 @@ export async function recoverExecutionCoordinator(
       `the caller ${JSON.stringify(caller.sessionId)} names itself as the prior holder this recovery replaces; a recovery replaces ` +
         `a DIFFERENT recorded session, so no recovery may settle the identity making the call. Recovery: acquire a distinct ` +
         `replacement session and rerun this recovery from it \u2014 pass a different --session-id, or set MSTAR_HOST_SESSION_ID to it; ` +
+        `first stop or reload the recorded holder and obtain explicit operator authorization before the audited recovery; ` +
         `the prior holder stays the session being replaced.`,
       {
         workflow_id: workflowId,
@@ -1964,7 +1965,8 @@ export async function recoverExecutionCoordinator(
         prior_session_id: priorSessionId,
         recovery_refusal: "self-settlement",
         recovery:
-          `Acquire a distinct replacement session and run the recovery from it: mstar session recover --workflow ${workflowId} ` +
+          `Acquire a distinct replacement session, then after the recorded holder is stopped or reloaded and with explicit ` +
+          `operator authorization for the audited recovery, run the recovery from it: mstar session recover --workflow ${workflowId} ` +
           `--prior-session ${priorSessionId} --reason <text> --session-id <new-session-id> --operation <id> (or set ` +
           `MSTAR_HOST_SESSION_ID to the new session). The prior holder stays named as the session this recovery replaces.`,
       },
@@ -2108,9 +2110,11 @@ export async function recoverExecutionCoordinator(
           throw new CoordinationError(
             "coordination.invalid-transition",
             `workflow ${workflowId} holds the ACTIVE coordinator session ${live.ref.sessionId} at epoch ${tx.epoch}; the named ` +
-              `prior holder ${priorSessionId} is not the live holder \u2014 from a distinct replacement session run mstar session ` +
-              `recover --workflow ${workflowId} --prior-session ${live.ref.sessionId} --reason <text> --operation <id> ` +
-              `--session-id <new-session-id>.`,
+              `prior holder ${priorSessionId} is not the live holder \u2014 the live holder resumes through its own reference; to ` +
+              `replace it, first stop or reload the recorded holder and obtain explicit operator authorization before the audited ` +
+              `recovery (the recovery asserts the stop on the operator's authorization), then from a distinct replacement session ` +
+              `run mstar session recover --workflow ${workflowId} --prior-session ${live.ref.sessionId} --reason <text> ` +
+              `--operation <id> --session-id <new-session-id>.`,
             {
               workflow_id: workflowId,
               holder: live.ref.sessionId,
@@ -2757,7 +2761,8 @@ function requireLiveCoordinator(tx: ExecutionTransaction, workflowId: string, se
     throw new ExecutionError(
       "execution.session-unavailable",
       `workflow ${workflowId} holds no ACTIVE coordinator session ${sessionId} in epoch ${tx.epoch}; the recovery this call ` +
-        `replays is no longer the binding the store records`,
+        `replays is no longer the binding the store records \u2014 inspect the workflow with mstar status validate, then, from a ` +
+        `distinct replacement session, run the audited recovery that names the holder the store records`,
     );
   }
 }
