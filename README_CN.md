@@ -158,14 +158,18 @@ mstar-harness dashboard
 
 ## CI lint 工作流
 
-消费方仓库用一个步骤即可在自己的 CI 中运行这些 lint 检查，每个违规都会产生一条 GitHub annotation：
+消费方仓库用一个 job 即可在自己的 CI 中运行这些 lint 检查，每个违规都会产生一条 GitHub annotation：
 
 ```yaml
-- uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
-  with:
-    checks: code      # 逗号分隔的下表子集
-    version: 5.0.2    # 已发布的 @mstar-harness/cli 确切版本
+jobs:
+  lint:
+    uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
+    with:
+      checks: code      # 逗号分隔的下表子集
+      version: 5.0.2    # 已发布的 @mstar-harness/cli 确切版本
 ```
+
+`uses:` 写在 job 上而不是 step 上 —— 可复用 workflow 只能在 job 级引用。annotation 在既有违规 code 上携带的 `line` 字段是有意的增量字段：JSON envelope、退出码与 stderr 计数行不变；`--profile` / `--annotations` 是 `mstar lint` 的公开选项，workflow 只在所钉住的 CLI 支持它们时才传递（对较旧 CLI 会输出一条 notice 记录降级）。
 
 | 输入 | 默认 | 含义 |
 |------|------|------|

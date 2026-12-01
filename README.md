@@ -157,14 +157,18 @@ Further detail: [`docs/runtime-reference.md`](docs/runtime-reference.md#mcp).
 
 ## CI lint workflow
 
-A consumer repository runs the lint checks in its own CI with one step and gets a GitHub annotation on each violation:
+A consumer repository runs the lint checks in its own CI with one job and gets a GitHub annotation on each violation:
 
 ```yaml
-- uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
-  with:
-    checks: code      # comma-separated subset of the table below
-    version: 5.0.2    # exact published @mstar-harness/cli version
+jobs:
+  lint:
+    uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
+    with:
+      checks: code      # comma-separated subset of the table below
+      version: 5.0.2    # exact published @mstar-harness/cli version
 ```
+
+`uses:` sits on the job, not on a step — reusable workflows are referenced at job level only. The `line` field an annotation carries on existing violation codes is an intentional additive field: the JSON envelope, the exit code and the stderr count lines are unchanged, and `--profile` / `--annotations` are public `mstar lint` options that the workflow passes only when the pinned CLI advertises them (a notice records the downgrade for an older CLI).
 
 | Input | Default | Meaning |
 |-------|---------|---------|

@@ -1238,21 +1238,25 @@ jobs:
   # End-to-end proof that the reusable lint workflow loads and its selected
   # check runs. The CLI version comes from npm's `latest` dist-tag, so the
   # self-test stays green on a release PR whose own version is not on npm
-  # yet; the same-repository `uses: ./...` call skips lint.yml's
-  # version/ref check by design.
-  lint-workflow-selftest:
+  # yet; the same-repository call skips lint.yml's version/ref check by
+  # design, and lint.yml probes the pinned CLI for --profile/--annotations,
+  # so the pre-release CLI (which lacks them) still passes.
+  #
+  # `uses:` is a JOB-level key on reusable workflows, never a step key: one
+  # job resolves the version, and the caller job below is the reusable call.
+  lint-workflow-selftest-version:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.cli.outputs.version }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - name: Resolve the latest published CLI version
         id: cli
         run: echo "version=$(npm view @mstar-harness/cli version)" >> "$GITHUB_OUTPUT"
-      - name: Lint workflow self-test
-        uses: ./.github/workflows/lint.yml
-        with:
-          checks: code
-          target: scripts
-          version: ${{ steps.cli.outputs.version }}
+
+  lint-workflow-selftest:
+    needs: lint-workflow-selftest-version
+    uses: ./.github/workflows/lint.yml
+    with:
+      checks: code
+      target: scripts
+      version: ${{ needs.lint-workflow-selftest-version.outputs.version }}

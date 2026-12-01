@@ -1,9 +1,9 @@
 /**
- * release-major-tag.test.ts — the floating-major-tag decision table
- * (plan 20261201-lint-workflow-delivery Task 3) and the git command shapes.
+ * see scripts/release-major-tag.ts — the decision table and the git command
+ * shapes these specs pin, including the major-tag lease and its conflict path.
  */
 import { describe, expect, test } from "bun:test";
-import { majorTagFor, performTagActions, planTagActions, type TagFacts } from "./release-major-tag.ts";
+import { majorTagFor, performTagActions, planTagActions, type Git, type TagFacts } from "./release-major-tag.ts";
 
 const HEAD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -40,20 +40,17 @@ describe("planTagActions", () => {
     });
   });
 
-  test("a rerun repairs a missing or stale v5 without touching the exact tag", () => {
-    // exact already on this commit, major still missing
+  test("a rerun repairs a missing, unreadable or stale v5 without touching the exact tag", () => {
     expect(planTagActions("5.0.2", facts({ exactSha: HEAD }))).toEqual({
       createExact: false,
       moveMajor: true,
       reason: "exact tag already on this commit; v5 missing",
     });
-    // exact present, major stale (an older release's commit)
     expect(planTagActions("5.0.2", facts({ exactSha: HEAD, majorSha: "bbbb", majorVersion: "4.9.9" }))).toEqual({
       createExact: false,
       moveMajor: true,
       reason: `exact tag already on this commit; v5 unreadable or stale → moved to ${HEAD}`,
     });
-    // exact present, major readable but its package.json has no version
     expect(planTagActions("5.0.2", facts({ exactSha: HEAD, majorSha: "bbbb", majorVersion: null })).moveMajor).toBe(true);
   });
 
@@ -63,7 +60,6 @@ describe("planTagActions", () => {
       moveMajor: false,
       reason: "exact tag already on this commit; v5 already at a newer release → left alone",
     });
-    // v5 sits on this very commit already
     expect(planTagActions("5.0.2", facts({ exactSha: HEAD, majorSha: HEAD, majorVersion: "5.0.2" })).moveMajor).toBe(false);
   });
 
@@ -74,23 +70,86 @@ describe("planTagActions", () => {
 });
 
 describe("performTagActions", () => {
-  test("a full release tags and pushes the exact tag, then force-moves v5", () => {
+  test("a full release tags and pushes the exact tag, then force-moves v5 under its lease", () => {
     const calls: string[][] = [];
-    performTagActions("5.0.2", planTagActions("5.0.2", facts()), HEAD, (argv) => void calls.push([...argv]));
+    const plan = performTagActions("5.0.2", facts(), (argv) => void calls.push([...argv]), () => ({ sha: null, version: null }));
     expect(calls).toEqual([
       ["tag", "-a", "-m", "Release v5.0.2", "v5.0.2"],
       ["push", "origin", "v5.0.2"],
       ["tag", "-f", "v5", HEAD],
-      ["push", "origin", "refs/tags/v5", "--force"],
+      ["push", "origin", "refs/tags/v5", "--force-with-lease=refs/tags/v5:"],
+    ]);
+    expect(plan.moveMajor).toBe(true);
+  });
+
+  test("a lease push observes the sha it saw before tagging", () => {
+    const calls: string[][] = [];
+    performTagActions("5.0.2", facts({ majorSha: "bbbb", majorVersion: "4.9.9" }), (argv) => void calls.push([...argv]), () => ({ sha: "bbbb", version: "4.9.9" }));
+    expect(calls).toEqual([
+      ["tag", "-a", "-m", "Release v5.0.2", "v5.0.2"],
+      ["push", "origin", "v5.0.2"],
+      ["tag", "-f", "v5", HEAD],
+      ["push", "origin", "refs/tags/v5", "--force-with-lease=refs/tags/v5:bbbb"],
     ]);
   });
 
   test("a prerelease push touches only its exact tag", () => {
     const calls: string[][] = [];
-    performTagActions("5.1.0-alpha.1", planTagActions("5.1.0-alpha.1", facts({ majorSha: HEAD, majorVersion: "5.0.2" })), HEAD, (argv) => void calls.push([...argv]));
+    const plan = performTagActions("5.1.0-alpha.1", facts({ majorSha: HEAD, majorVersion: "5.0.2" }), (argv) => void calls.push([...argv]), () => ({ sha: HEAD, version: "5.0.2" }));
     expect(calls).toEqual([
       ["tag", "-a", "-m", "Release v5.1.0-alpha.1", "v5.1.0-alpha.1"],
       ["push", "origin", "v5.1.0-alpha.1"],
     ]);
+    expect(plan.moveMajor).toBe(false);
+  });
+
+  test("a lease conflict against a newer v5 leaves it alone and stops pushing", () => {
+    const calls: string[][] = [];
+    let majorPushes = 0;
+    const git: Git = (argv) => {
+      if (argv[0] === "push" && argv[2] === "refs/tags/v5") {
+        majorPushes += 1;
+        throw new Error("rejected (lease conflict)");
+      }
+      calls.push([...argv]);
+    };
+    const final = performTagActions("5.0.2", facts({ majorSha: "bbbb", majorVersion: "4.9.9" }), git, () => ({ sha: "cccc", version: "5.1.0" }));
+    expect(majorPushes).toBe(1);
+    expect(final.moveMajor).toBe(false);
+    expect(final.reason).toBe("exact tag absent; v5 already at a newer release → left alone");
+    expect(calls).toEqual([
+      ["tag", "-a", "-m", "Release v5.0.2", "v5.0.2"],
+      ["push", "origin", "v5.0.2"],
+      ["tag", "-f", "v5", HEAD],
+    ]);
+  });
+
+  test("a conflict against a still-stale v5 retries with the fresh lease and succeeds", () => {
+    const calls: string[][] = [];
+    let majorPushes = 0;
+    const git: Git = (argv) => {
+      if (argv[0] === "push" && argv[2] === "refs/tags/v5") {
+        majorPushes += 1;
+        if (majorPushes === 1) throw new Error("rejected (lease conflict)");
+      }
+      calls.push([...argv]);
+    };
+    const final = performTagActions("5.0.2", facts({ majorSha: "bbbb", majorVersion: "4.9.9" }), git, () => ({ sha: "dddd", version: "4.9.9" }));
+    expect(majorPushes).toBe(2);
+    expect(final.moveMajor).toBe(true);
+    expect(calls.at(-1)).toEqual(["push", "origin", "refs/tags/v5", "--force-with-lease=refs/tags/v5:dddd"]);
+  });
+
+  test("a persistent conflict fails after the attempts run out", () => {
+    let majorPushes = 0;
+    const git: Git = (argv) => {
+      if (argv[0] === "push" && argv[2] === "refs/tags/v5") {
+        majorPushes += 1;
+        throw new Error("rejected (lease conflict)");
+      }
+    };
+    expect(() => performTagActions("5.0.2", facts({ majorSha: "bbbb", majorVersion: "4.9.9" }), git, () => ({ sha: "eeee", version: "4.9.9" })))
+      .toThrow("v5 lease conflicted on every attempt; re-run the release step to repair it");
+    expect(majorPushes).toBe(3);
   });
 });

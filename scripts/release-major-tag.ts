@@ -21,10 +21,11 @@
 import { compareSemver, isPrereleaseVersion, RELEASE_VERSION_RE } from "./release-surfaces.ts";
 
 export type TagFacts = { head: string; exactSha: string | null; majorSha: string | null; majorVersion: string | null };
+export type MajorObservation = { sha: string | null; version: string | null };
 export type TagPlan = { createExact: boolean; moveMajor: boolean; reason: string };
 export type Git = (argv: readonly string[]) => void;
 
-/** `v<major>` for a release version; guards its input with the same RELEASE_VERSION_RE as `release:validate`. */
+/** see scripts/validate-release-version.ts — the same RELEASE_VERSION_RE guards argv there before any tag is pushed. */
 export function majorTagFor(version: string): string {
   if (!RELEASE_VERSION_RE.test(version)) throw new Error(`invalid release version "${version}"`);
   return `v${version.split("-", 1)[0]!.split(".")[0]!}`;
@@ -64,18 +65,49 @@ export function planTagActions(version: string, facts: TagFacts): TagPlan {
   return { createExact, moveMajor, reason: reasons.join("; ") };
 }
 
-/** Exact tag first (today's annotated form), then the lightweight major tag. */
-export function performTagActions(version: string, plan: TagPlan, head: string, git: Git): void {
+/**
+ * see scripts/release-major-tag.test.ts — the exact tag is created first
+ * (today's annotated form), then the lightweight major tag is pushed under a
+ * lease on the OBSERVED remote tag object
+ * (`--force-with-lease=refs/tags/<major>:<observed-sha>`, an empty observed
+ * sha asserting the remote ref does not exist yet), so a stalled older
+ * release cannot regress a newer major that landed in between. On a lease
+ * conflict the remote tag is re-read and the decision re-evaluated: a newer
+ * release's major is left alone, a still-stale or missing one is retried
+ * with the fresh lease, and only a persistent conflict fails the run.
+ */
+export function performTagActions(
+  version: string,
+  facts: TagFacts,
+  git: Git,
+  rereadMajor: () => MajorObservation,
+  attempts = 3,
+): TagPlan {
   const exactTag = `v${version}`;
   const majorTag = majorTagFor(version);
+  const plan = planTagActions(version, facts);
   if (plan.createExact) {
     git(["tag", "-a", "-m", `Release ${exactTag}`, exactTag]);
     git(["push", "origin", exactTag]);
   }
-  if (plan.moveMajor) {
-    git(["tag", "-f", majorTag, head]);
-    git(["push", "origin", `refs/tags/${majorTag}`, "--force"]);
+  let current = plan;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (!current.moveMajor) return current;
+    const observed = facts.majorSha;
+    const lease = `--force-with-lease=refs/tags/${majorTag}:${observed ?? ""}`;
+    git(["tag", "-f", majorTag, facts.head]);
+    try {
+      git(["push", "origin", `refs/tags/${majorTag}`, lease]);
+      return current;
+    } catch {
+      const fresh = rereadMajor();
+      facts = { ...facts, majorSha: fresh.sha, majorVersion: fresh.version };
+      const redecided = planTagActions(version, facts);
+      if (!redecided.moveMajor) return redecided;
+      current = redecided;
+    }
   }
+  throw new Error(`${majorTag} lease conflicted on every attempt; re-run the release step to repair it`);
 }
 
 if (import.meta.main) {
@@ -85,29 +117,36 @@ if (import.meta.main) {
     if (proc.exitCode !== 0) throw new Error(`git ${argv.join(" ")} failed: ${proc.stderr.toString().trim()}`);
     return proc.stdout.toString().trim();
   };
-  // `git rev-parse -q --verify <tag>^{commit}` on an absent tag exits nonzero with no output.
   const tagCommit = (tag: string): string | null => {
     const proc = Bun.spawnSync(["git", "rev-parse", "-q", "--verify", `${tag}^{commit}`], { stdout: "pipe", stderr: "pipe" });
     const sha = proc.stdout.toString().trim();
     return proc.exitCode === 0 && sha !== "" ? sha : null;
   };
+  const versionAtCommit = (sha: string | null): string | null => {
+    if (sha === null) return null;
+    try {
+      const manifest = JSON.parse(gitOrDie(["show", `${sha}:package.json`])) as { version?: unknown };
+      return typeof manifest.version === "string" ? manifest.version : null;
+    } catch {
+      return null;
+    }
+  };
   try {
-    const majorTag = majorTagFor(version); // guards argv with the same RELEASE_VERSION_RE
+    const majorTag = majorTagFor(version);
     const head = gitOrDie(["rev-parse", "HEAD"]);
     const exactSha = tagCommit(`v${version}`);
     const majorSha = tagCommit(majorTag);
-    let majorVersion: string | null = null;
-    if (majorSha !== null) {
-      try {
-        const manifest = JSON.parse(gitOrDie(["show", `${majorSha}:package.json`])) as { version?: unknown };
-        majorVersion = typeof manifest.version === "string" ? manifest.version : null;
-      } catch {
-        majorVersion = null;
-      }
-    }
-    const plan = planTagActions(version, { head, exactSha, majorSha, majorVersion });
+    const facts: TagFacts = { head, exactSha, majorSha, majorVersion: versionAtCommit(majorSha) };
+    const plan = planTagActions(version, facts);
     console.log(`v${version}: ${plan.reason}`);
-    performTagActions(version, plan, head, (argv) => void gitOrDie(argv));
+    const remoteMajor = (): MajorObservation => {
+      const proc = Bun.spawnSync(["git", "ls-remote", "origin", `refs/tags/${majorTag}`], { stdout: "pipe", stderr: "pipe" });
+      const out = proc.exitCode === 0 ? proc.stdout.toString().trim() : "";
+      const sha = out === "" ? null : out.split("\t")[0]!;
+      return { sha, version: versionAtCommit(sha) };
+    };
+    const final = performTagActions(version, facts, (argv) => void gitOrDie(argv), remoteMajor);
+    if (final.reason !== plan.reason) console.log(`v${version}: ${final.reason}`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);
