@@ -460,6 +460,29 @@ describe("workflow envelopes carry next", () => {
     expect(refused.status === "refused" ? refused.message : "").toContain("\nNext: mstar workflow register");
   });
 
+  test("a title repair also supplies the delivery evidence its kind requires", async () => {
+    // see packages/engine/src/workflow.ts (assertDeliveryRegistrationCoherence)
+    const harnessDir = await harness();
+    const base = {
+      workflow: "wf-title-next", planId: "plan-anchor", planTitle: "A title the document does not state",
+      planFile: "plans/plan-anchor.md", harness: harnessDir,
+    };
+    const development = await executeCommand("workflow.register", { ...base, deliveryKind: "development" }, context());
+    expect(development).toMatchObject({ status: "refused", code: "workflow.register.title-constraint" });
+    expect(development.next?.[0]).toEqual([
+      "mstar", "workflow", "register", "--workflow", "wf-title-next", "--plan-id", "plan-anchor",
+      "--plan-title", "Anchor plan", "--plan-file", "plans/plan-anchor.md", "--delivery-kind", "development",
+      "--branch-work", "<branch>", "--branch-target", "<branch>", "--harness", harnessDir,
+    ]);
+    const reportOnly = await executeCommand("workflow.register", { ...base, deliveryKind: "verification/report-only" }, context());
+    expect(reportOnly).toMatchObject({ status: "refused", code: "workflow.register.title-constraint" });
+    expect(reportOnly.next?.[0]).toEqual([
+      "mstar", "workflow", "register", "--workflow", "wf-title-next", "--plan-id", "plan-anchor",
+      "--plan-title", "Anchor plan", "--plan-file", "plans/plan-anchor.md", "--delivery-kind", "verification/report-only",
+      "--completion-policy", "<completion-policy>", "--harness", harnessDir,
+    ]);
+  });
+
   test("a close before its rows are Done names the row read the refusal lists", async () => {
     // see packages/engine/src/execution-workflow.ts (applyLifecycleTransition publishes not_done)
     const harnessDir = await harness();

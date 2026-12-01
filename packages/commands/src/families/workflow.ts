@@ -92,6 +92,15 @@ function registerArgv(workflow: string, facts: RegisterFacts | undefined, title:
     ["--branch-target", facts?.branchTarget], ["--completion-policy", facts?.completionPolicy],
   ] as const;
   for (const [flag, value] of restated) if (value !== undefined) argv.push(flag, value);
+  // The kind's own required evidence is fixed at registration, so a repair that
+  // leaves it out cannot be admitted even with the title corrected.
+  // see packages/engine/src/workflow.ts (assertDeliveryRegistrationCoherence)
+  if (facts?.deliveryKind === "development") {
+    if (facts.branchWork === undefined) argv.push("--branch-work", "<branch>");
+    if (facts.branchTarget === undefined) argv.push("--branch-target", "<branch>");
+  } else if (facts?.deliveryKind === "verification/report-only" && facts.completionPolicy === undefined) {
+    argv.push("--completion-policy", "<completion-policy>");
+  }
   if (facts?.startedAt !== undefined) argv.push("--started-at", facts.startedAt);
   if (facts?.expect !== undefined) argv.push("--expect", facts.expect);
   if (facts?.operation !== undefined) argv.push("--operation", facts.operation);
