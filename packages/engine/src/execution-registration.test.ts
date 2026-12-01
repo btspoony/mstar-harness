@@ -2120,6 +2120,7 @@ function legacyRemoteRequest(
   operationId: string,
   planId: string,
   title: string,
+  workflowId = WORKFLOW_ID,
 ): CatalogExecutionRequest & { expected: ExecutionToken } {
   return {
     operationId,
@@ -2127,8 +2128,8 @@ function legacyRemoteRequest(
     expectedCatalogRevision: 0,
     workflow: {
       kind: "plan",
-      workflowId: WORKFLOW_ID,
-      options: remotePlanWorkflow(fixture.context, { planId, title, workflowId: WORKFLOW_ID }),
+      workflowId,
+      options: remotePlanWorkflow(fixture.context, { planId, title, workflowId }),
     },
     delta: {
       entities: [{ kind: "plan", id: planId, title, rootKind: "plans", relativePath: `${planId}.md` }],
@@ -2151,7 +2152,7 @@ async function seedPreparedRemoteRegistration(
 ): Promise<{ operationId: string; remoteOperationId: string }> {
   const plan = resolveCatalogExecutionPlan(fixture.context, request);
   const identity = canonicalRegistrationIdentity(request);
-  const requestHash = registrationHashForTest(fixture.caller, identity);
+  const requestHash = registrationHashForTest({ ...fixture.caller, workflowId: plan.workflowId }, identity);
   const authority = await readRemoteCacheAuthority(fixture.context);
   const target = { repoKey: authority.repoKey, mode: "remote" as const, storeId: authority.storeId, epoch: authority.epoch };
   const frozenPayload = stableJson({
@@ -2477,6 +2478,123 @@ describe("remotely bound registration reservation reconciliation", () => {
     expect(refusal.code).toBe("catalog.revision-conflict");
     expect(refusal.message).toContain("execution-only");
     expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+  });
+});
+
+describe("remotely bound registration reservation safety", () => {
+  test("a new registration cannot borrow an operation id reserved by another workflow", async () => {
+    const fixture = await remoteFixture("remote-cross-workflow-reserved");
+    const foreign = legacyRemoteRequest(
+      fixture,
+      "op-cross-reserved",
+      "20260921-cross-foreign",
+      "Cross foreign",
+      "wf-foreign",
+    );
+    await seedPreparedRemoteRegistration(fixture, foreign, { freeze: false });
+    const request = legacyRemoteRequest(fixture, "op-cross-reserved", "20260921-cross-local", "Cross local");
+
+    const refusal = await refusalOf(() =>
+      commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), request),
+    );
+    expect(refusal.code).toBe("execution.operation-conflict");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+    expect(await intentPhases(fixture.context, "op-cross-reserved")).toEqual(["prepared"]);
+  });
+
+  test("a declined operation with a changed actor conflicts instead of replaying", async () => {
+    const fixture = await remoteFixture("remote-declined-changed-intent");
+    const request = legacyRemoteRequest(fixture, "op-declined-changed", "20260921-declined-changed", "Declined changed");
+    const seeded = await seedPreparedRemoteRegistration(fixture, request);
+    await abandonRemoteIntent(fixture.context, { operationId: seeded.remoteOperationId, reason: "superseded by review" });
+    const context = registrationContext(fixture, WORKFLOW_ID);
+
+    const declined = await refusalOf(() => commitExecutionRegistration(context, request));
+    expect(declined.code).toBe("remote.effect-abandoned");
+    const changed = await refusalOf(() =>
+      commitExecutionRegistration(context, { ...request, actor: "another-actor" }),
+    );
+    expect(changed.code).toBe("execution.operation-conflict");
+  });
+
+  test("the shipped entry reports the recorded decline before a stale root token", async () => {
+    const fixture = await remoteFixture("remote-shipped-stale-decline");
+    const planId = "20260921-shipped-stale-decline";
+    const title = "Shipped stale decline";
+    const request = legacyRemoteRequest(fixture, "op-shipped-stale-decline", planId, title);
+    const seeded = await seedPreparedRemoteRegistration(fixture, request);
+    await abandonRemoteIntent(fixture.context, { operationId: seeded.remoteOperationId, reason: "superseded by review" });
+    const context = registrationContext(fixture, WORKFLOW_ID);
+    const stale = fixture.token;
+    expect((await refusalOf(() => commitExecutionRegistration(context, request))).code).toBe("remote.effect-abandoned");
+
+    const advance = legacyRemoteRequest(fixture, "op-advance-root", "20260921-advance-root", "Advance root", "wf-advance");
+    await commitExecutionRegistration(registrationContext(fixture, "wf-advance"), advance);
+
+    const shipped = await refusalOf(() =>
+      registerShippedCatalogExecution(context, {
+        actor: "project-manager",
+        workflow: {
+          kind: "plan",
+          workflowId: WORKFLOW_ID,
+          options: remotePlanWorkflow(fixture.context, { planId, title, workflowId: WORKFLOW_ID }),
+        },
+        operationId: "op-shipped-stale-decline",
+        expected: stale,
+        expectedCatalogRevision: 0,
+      }),
+    );
+    expect(shipped.code).toBe("remote.effect-abandoned");
+    expect(shipped.message).toContain("NEW operation id");
+    expect(shipped.message).not.toContain("stale-token");
+  });
+
+  test("the shipped entry refuses a non-zero catalog expectation in remote mode", async () => {
+    const fixture = await remoteFixture("remote-shipped-nonzero-catalog");
+    const planId = "20260921-shipped-nonzero";
+    const refusal = await refusalOf(() =>
+      registerShippedCatalogExecution(registrationContext(fixture, WORKFLOW_ID), {
+        actor: "project-manager",
+        workflow: {
+          kind: "plan",
+          workflowId: WORKFLOW_ID,
+          options: remotePlanWorkflow(fixture.context, { planId, title: "Shipped nonzero", workflowId: WORKFLOW_ID }),
+        },
+        operationId: "op-shipped-nonzero",
+        expected: fixture.token,
+        expectedCatalogRevision: 2,
+      }),
+    );
+    expect(refusal.code).toBe("catalog.revision-conflict");
+    expect(refusal.message).toContain("execution-only");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+  });
+
+  test("a confirmed sibling stays prepared until another reservation declines", async () => {
+    const fixture = await remoteFixture("remote-confirmed-sibling");
+    const first = legacyRemoteRequest(fixture, "op-sibling-a", "20260921-sibling-a", "Sibling A");
+    const second = legacyRemoteRequest(fixture, "op-sibling-b", "20260921-sibling-b", "Sibling B");
+    const seededA = await seedPreparedRemoteRegistration(fixture, first);
+    const seededB = await seedPreparedRemoteRegistration(fixture, second);
+    const contextA = registrationContext(fixture, WORKFLOW_ID);
+    const contextB = registrationContext(fixture, WORKFLOW_ID);
+    await confirmFrozenIntent(fixture.context, seededA.remoteOperationId);
+
+    const blocked = await refusalOf(() => commitExecutionRegistration(contextA, first));
+    expect(blocked.code).toBe("collaboration.operation-partial");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+    expect(await intentPhases(fixture.context, "op-sibling-a")).toEqual(["prepared"]);
+    expect(await intentPhases(fixture.context, "op-sibling-b")).toEqual(["prepared"]);
+
+    await abandonRemoteIntent(fixture.context, { operationId: seededB.remoteOperationId, reason: "superseded by review" });
+    const declinedB = await refusalOf(() => commitExecutionRegistration(contextB, second));
+    expect(declinedB.code).toBe("remote.effect-abandoned");
+    expect(await intentPhases(fixture.context, "op-sibling-b")).toEqual(["declined"]);
+
+    const receipt = await commitExecutionRegistration(contextA, first);
+    expect(receipt).toMatchObject({ operationId: "op-sibling-a", workflowId: WORKFLOW_ID, recovered: false });
+    expect(await intentPhases(fixture.context, "op-sibling-a")).toEqual(["confirmed"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 1 });
   });
 });
 
