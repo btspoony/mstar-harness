@@ -874,6 +874,8 @@ export function classifyCoordinatorShellCall(event: Readonly<{ toolName: string;
     reason:
       "a managed coordinator bind is not performed through the shell. Call the host-owned `mstar_coordinator` tool with " +
       '{operation:"bind", workflowId} instead \u2014 it derives the native session id and the canonical control root. A ' +
-      "`plan bind --coordinator` through `bash` no longer carries an authorized identity.",
+      "`plan bind --coordinator` through `bash` no longer carries an authorized identity. If this session already holds " +
+      "the workflow's coordinator seat, the bind has nothing to add: continue with " +
+      "`mstar plan show --workflow <workflow-id> --plan <plan-id>`.",
   };
 }

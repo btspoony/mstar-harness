@@ -307,6 +307,14 @@ describe("prerequisite identity — managed coordinator bind transport classifie
     }
   });
 
+  test("a managed bind on an observed `cd … &&` line is refused, and the reason names the already-bound case", () => {
+    const command =
+      "cd /repo && mstar plan bind --workflow W --file F --worktree-path P --working-branch B --execution --coordinator";
+    const refusal = classifyCoordinatorShellCall({ toolName: "bash", input: { command } });
+    expect(refusal?.block).toBe(true);
+    expect(refusal?.reason).toContain("plan show");
+  });
+
   test("the same words as data — a quoted argument, a comment, a doc line — are left untouched", () => {
     for (const command of [
       'echo "plan bind --coordinator"',
