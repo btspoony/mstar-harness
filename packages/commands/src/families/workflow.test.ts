@@ -377,6 +377,39 @@ describe("workflow envelopes carry next", () => {
     expect(reopened.next?.[0]).not.toContain("plan");
   });
 
+  test("a reopen after terminal adoption names the revoked holder's recovery, never a bind that must refuse", async () => {
+    // Adoption terminalizes the header and REVOKES the former holder's row
+    // without deleting it, so no live coordinator is projected. The ordinary
+    // bind then refuses that revoked row (and the creator fence refuses every
+    // other caller), leaving the recovery that names the recorded row as the one
+    // step that installs this operator.
+    // see packages/engine/src/execution-store.ts (adoptTerminalWorkflow revokes the holder row)
+    const harnessDir = await harness();
+    const store = await openStore({ harnessDir }, "write");
+    try {
+      store.db.prepare(
+        "insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values (?, 1, ?, ?, ?, ?)",
+      ).run("wf-adopted", "former-holder", JSON.stringify({
+        id: "wf-adopted", schema_version: 1, type: "plan", status: "stopped",
+        started_at: "2026-10-01T00:00:00.000Z", ended_at: "2026-10-01T01:00:00.000Z", updated_at: "2026-10-01T01:00:00.000Z",
+      }), "2026-10-01T00:00:00.000Z", "2026-10-01T01:00:00.000Z");
+      store.db.prepare(
+        "insert into execution_sessions(workflow_id, role, session_id, epoch, revision, state, bound_at) " +
+          "values (?, 'coordinator', ?, (select authority_epoch from store_meta where id = 1), 1, 'revoked', ?)",
+      ).run("wf-adopted", "former-holder", "2026-10-01T00:00:00.000Z");
+    } finally {
+      store.close();
+    }
+    const reopened = await executeCommand("workflow.reopen", {
+      workflow: "wf-adopted", reason: "fixture reopen after adoption", harness: harnessDir,
+    }, sessionContext());
+    expect(reopened).toMatchObject({ status: "ok" });
+    expect(reopened.next?.[0]).toEqual(expect.arrayContaining([
+      "mstar", "session", "recover", "--prior-session", "former-holder",
+    ]));
+    expect(reopened.next?.[0]).not.toContain("plan");
+  });
+
   test("a refused reopen of a paused lifecycle names its resume and one Next suffix", async () => {
     const harnessDir = await harness();
     expect(await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" })).toMatchObject({ status: "ok" });
@@ -625,7 +658,7 @@ describe("workflow envelopes carry next", () => {
     expect(stale.next?.[0]).toEqual(["mstar", "workflow", "reopen", "--workflow", WORKFLOW, "--reason", "<text>", "--harness", harnessDir]);
   });
 
-  test("a refused reopen of a running lifecycle names the row read", async () => {
+  test("a refused reopen of a running lifecycle names the bind that resolves the same root", async () => {
     const harnessDir = await harness();
     expect(await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" })).toMatchObject({ status: "ok" });
     await bind(harnessDir);
@@ -633,7 +666,12 @@ describe("workflow envelopes carry next", () => {
       workflow: WORKFLOW, reason: "fixture reopen", harness: harnessDir,
     }, sessionContext());
     expect(refused).toMatchObject({ status: "refused", code: "workflow.reopen-not-terminal", details: { status: "running" } });
-    expect(refused.next?.[0]).toEqual(["mstar", "status", "validate"]);
+    // `status validate` declares no --harness, so it cannot reach the root this
+    // reopen named; the bind can, and it is the step a running lifecycle needs.
+    // see packages/commands/src/families/status.ts (status.validate declares no --harness)
+    expect(refused.next?.[0]).toEqual([
+      "mstar", "plan", "bind", "--execution", "--coordinator", "--workflow", WORKFLOW, "--harness", harnessDir,
+    ]);
   });
 
   test("a development close missing a registered anchor names the anchor repair, not evidence", async () => {

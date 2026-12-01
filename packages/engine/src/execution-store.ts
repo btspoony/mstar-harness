@@ -3181,6 +3181,24 @@ export function bindRecoveredSession(
 }
 
 /**
+ * §2.2 the coordinator session ids one workflow records that the CURRENT epoch
+ * cannot authorize — the revoked, suspended and previous-epoch rows the
+ * registry projection never publishes. A continuation that must name the row a
+ * recovery replaces reads them here, so it never states an id the caller
+ * cannot discover for itself (`status validate` redacts live ids).
+ */
+export async function readInactiveCoordinatorSessions(context: StoreContext, workflowId: string): Promise<readonly string[]> {
+  if (!isNonEmptyString(workflowId)) {
+    throw invalidInput("Invalid workflowId: provide a non-empty value. Inspect registered workflows with mstar status validate.");
+  }
+  return withExecutionReadTransaction(context, (tx) =>
+    readSessionRows(tx.db, { storeId: tx.storeId, epoch: tx.epoch }, workflowId)
+      .filter((row) => row.state !== "active" || row.ref.epoch !== tx.epoch)
+      .map((row) => row.ref.sessionId),
+  );
+}
+
+/**
  * §3/§E release the workflow's integration merge lease, recording who held it,
  * who released it and why. The row is NOT deleted: it keeps its revision and
  * owner epoch as the §3.1 ABA guard, and reads as unclaimed (`null`) exactly as

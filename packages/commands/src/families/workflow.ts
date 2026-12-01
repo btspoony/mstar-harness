@@ -6,7 +6,7 @@ import {
   PLAN_PARALLELISM_VALUES,
   WORKFLOW_COMPOUND_OUTCOMES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES,
   adoptTerminalWorkflow, createFsStore, decodeExecutionSessionRef, derivePlanRegistration,
-  executionContextFor, mutateExecutionWorkflow, registerShippedCatalogExecution,
+  executionContextFor, mutateExecutionWorkflow, readInactiveCoordinatorSessions, registerShippedCatalogExecution,
   reopenExecutionWorkflow, resolveProcessHarnessDir, setArtifactStore,
   type ActivationAttestation,
   type CatalogExecutionWorkflow, type ExecutionIdentity, type ExecutionToken, type WorkflowCompoundOutcome,
@@ -113,6 +113,24 @@ function canonicalTitle(facts: RegisterFacts | undefined): string | undefined {
   }
 }
 
+/**
+ * The recorded coordinator row a reopen left unusable: adoption revokes the
+ * former holder WITHOUT deleting its row, and neither the ordinary bind nor the
+ * creator fence can install a later caller — only the recovery naming it can.
+ * see packages/engine/src/execution-store.ts (bindExecutionSession, adoptTerminalWorkflow)
+ */
+async function recordedHolder(call: Call, workflow: string): Promise<string | undefined> {
+  if (workflow.startsWith("<")) return undefined;
+  const root = resolveProcessHarnessDir(call.context.cwd, call.harness);
+  if (root === null) return undefined;
+  try {
+    return (await readInactiveCoordinatorSessions({ harnessDir: root }, workflow)).at(-1);
+  } catch {
+    // The reopen just committed against this root; an unreadable row set leaves the bind fallback.
+    return undefined;
+  }
+}
+
 // see packages/engine/src/execution-workflow.ts (applyWorkflowOperation): the step is the one the resulting lifecycle reaches
 async function workflowNext(id: string, workflowId: unknown, data: unknown, call: Call): Promise<string[][] | undefined> {
   const workflow = typeof workflowId === "string" && workflowId !== "" ? workflowId : "<workflow-id>";
@@ -121,17 +139,25 @@ async function workflowNext(id: string, workflowId: unknown, data: unknown, call
   // already bind elsewhere.
   // see packages/engine/src/execution-store.ts (bindExecutionSession)
   if (id === "workflow.register" || id === "workflow.reopen") {
-    // An anonymous caller has no identity to bind with, and the bind refuses
-    // without one; the identity step comes first.
-    // see packages/commands/src/families/plan.ts (plan.bind requires an acquired identity)
-    if (call.context.sessionId === undefined) return scopedNext([bindArgv(workflow, "<session-id>")], call);
     // A different LIVE holder keeps the seat across a reopen: only recovery replaces it.
     // see packages/engine/src/execution-workflow.ts (reopenExecutionWorkflow preserves the coordinator binding)
     const held = (data as { data?: { workflows?: Array<{ state?: { id?: unknown }; coordinator?: { sessionId?: unknown } | null }> } } | null)
       ?.data?.workflows?.find((entry) => entry.state?.id === workflowId)?.coordinator?.sessionId;
-    return scopedNext([typeof held === "string" && held !== "" && held !== call.context.sessionId
-      ? recoverArgv(workflow, held)
-      : bindArgv(workflow)], call);
+    if (typeof held === "string" && held !== "" && held !== call.context.sessionId) return scopedNext([recoverArgv(workflow, held)], call);
+    // No projection means no live seat: adoption kept the former holder's
+    // revoked row, which the bind and the creator fence both refuse.
+    // see packages/engine/src/execution-store.ts (adoptTerminalWorkflow revokes the holder row)
+    const revoked = id === "workflow.reopen" && (held === undefined || held === "")
+      ? await recordedHolder(call, workflow)
+      : undefined;
+    // Lawful from a distinct replacement identity, states a NEW --session-id.
+    // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator: self-settlement)
+    if (revoked !== undefined) return scopedNext([recoverArgv(workflow, revoked)], call);
+    // An anonymous caller has no identity to bind with, and the bind refuses
+    // without one; the identity step comes first.
+    // see packages/commands/src/families/plan.ts (plan.bind requires an acquired identity)
+    if (call.context.sessionId === undefined) return scopedNext([bindArgv(workflow, "<session-id>")], call);
+    return scopedNext([bindArgv(workflow)], call);
   }
   // A terminal close leaves the registry, so its status comes from the terminal projection.
   // see packages/engine/src/execution-store.ts (ExecutionState: the receipt carries the resulting lifecycle)
@@ -193,8 +219,12 @@ function workflowRefusedNext(
   }
   if (code === "workflow.reopen-not-terminal") {
     if (details?.status === "paused") return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "running", "--reason", "<text>"]], call);
-    // see packages/engine/src/execution-workflow.ts (the reopen guard)
-    return details?.status === "running" ? scopedNext([["mstar", "status", "validate"]], call) : undefined;
+    // A running lifecycle needs no reopen: the seat is taken by the ordinary
+    // bind, which resolves the root this call named. `status validate` declares
+    // no --harness, so it would answer about whatever root the next process
+    // happens to sit in.
+    // see packages/commands/src/families/status.ts (status.validate declares no --harness)
+    return details?.status === "running" ? scopedNext([["mstar", "plan", "bind", "--execution", "--coordinator", "--workflow", workflow]], call) : undefined;
   }
   // The selected document's H1 is the title authority; the correction restates it
   // on the same registration, which is why the retry reads that document.

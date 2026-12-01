@@ -160,6 +160,9 @@ describe("session and workflow command families", () => {
     expect(recovery).toContain("explicit operator authorization");
     expect(recovery).toContain("never generates the stop proof");
     expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--attestation", "<absolute-attestation.json>"]));
+    // The retry reaches the authority this call resolved, not whatever root the
+    // next process happens to sit in.
+    expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--harness", harness]));
   });
 
   test("workflow references cannot be re-scoped to a different workflow", async () => {

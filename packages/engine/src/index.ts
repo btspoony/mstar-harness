@@ -811,6 +811,7 @@ export {
   readActiveLifecycleBranchDocs,
   readExecutionPlan,
   readExecutionState,
+  readInactiveCoordinatorSessions,
   serializeExecutionValue,
 } from "./execution-store.js";
 export type { ExecutionBinding } from "./execution-session.js";
