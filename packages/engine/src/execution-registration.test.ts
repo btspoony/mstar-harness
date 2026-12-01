@@ -2505,6 +2505,51 @@ describe("remotely bound registration reservation reconciliation", () => {
     expect(receipt).toMatchObject({ operationId: "op-prior-iteration", workflowId: iterationId, recovered: false });
     expect(await intentPhases(fixture.context, "op-prior-iteration")).toEqual(["confirmed"]);
     expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", iterationId)).toEqual({ n: 1 });
+    expect(await commitExecutionRegistration(registrationContext(fixture, iterationId), request)).toEqual(receipt);
+  });
+
+  test("a changed iteration delta under a prior-release id conflicts instead of replaying", async () => {
+    const fixture = await remoteFixture("remote-prior-changed-delta");
+    const iterationId = "20260921-prior-changed-delta";
+    const planIds = [`${iterationId}-row-a`];
+    const request = legacyIterationRequest(fixture, "op-prior-changed-delta", iterationId, planIds);
+    const identity = canonicalRegistrationIdentity(request);
+    const priorDelta = {
+      entities: [
+        { kind: "iteration" as const, id: iterationId, title: iterationId, rootKind: "iterations" as const, relativePath: iterationId },
+      ],
+      binding: { catalogKind: "iteration" as const, catalogId: iterationId },
+    };
+    const priorHash = registrationHashForTest(
+      { ...fixture.caller, workflowId: iterationId },
+      { ...identity, delta: priorDelta },
+    );
+    const seeded = await seedPreparedRemoteRegistration(fixture, request, { requestHash: priorHash });
+    await confirmFrozenIntent(fixture.context, seeded.remoteOperationId);
+    const context = registrationContext(fixture, iterationId);
+    await commitExecutionRegistration(context, request);
+    const fresh = await readExecutionState(fixture.context);
+
+    const changedLinks = {
+      ...request.delta,
+      links: (request.delta.links ?? []).map((link, index) => (index === 0 ? { ...link, ordinal: 1 } : link)),
+    };
+    const linkRefusal = await refusalOf(() =>
+      commitExecutionRegistration(context, { ...request, delta: changedLinks, expected: fresh.token }),
+    );
+    expect(linkRefusal.code).toBe("execution.operation-conflict");
+
+    const changedEntities = {
+      ...request.delta,
+      entities: request.delta.entities.map((entity, index) =>
+        index === 1 ? { ...entity, title: "Changed entity title" } : entity,
+      ),
+    };
+    const entityRefusal = await refusalOf(() =>
+      commitExecutionRegistration(context, { ...request, delta: changedEntities, expected: fresh.token }),
+    );
+    expect(entityRefusal.code).toBe("execution.operation-conflict");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", iterationId)).toEqual({ n: 1 });
   });
 
   test("a prior-release iteration reservation refuses a changed intent or another id", async () => {
@@ -2537,6 +2582,47 @@ describe("remotely bound registration reservation reconciliation", () => {
     expect(different.message).toContain("op-prior-refusal");
     expect(await intentPhases(fixture.context, "op-prior-refusal")).toEqual(["prepared"]);
     expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", iterationId)).toEqual({ n: 0 });
+  });
+
+  test("a foreign-store reservation neither blocks nor settles the local canonical operation", async () => {
+    const fixture = await remoteFixture("remote-foreign-store-reservation");
+    const request = legacyRemoteRequest(fixture, "op-local-canonical", "20260921-local-canonical", "Local canonical");
+    await seedPreparedRemoteRegistration(fixture, request, { freeze: false });
+    const now = new Date().toISOString();
+    await withExecutionTransaction(fixture.context, (tx) => {
+      const insert = tx.db.prepare(
+        "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, " +
+          "request_hash, workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, " +
+          "phase, cause_code, cause_message, cause_details_json, created_at, updated_at) " +
+          "values (?, ?, ?, 'execution-register', ?, ?, null, 'fixture', 'foreign-token', 1, ?, '{}', ?, ?, ?, ?, ?, ?)",
+      );
+      const target = JSON.stringify({ repoKey: "foreign", mode: "remote", storeId: "foreign", epoch: 1 });
+      insert.run("foreign-store", tx.epoch, "op-foreign-prepared", "foreign-hash", WORKFLOW_ID, target, "prepared", null, null, null, now, now);
+      insert.run("foreign-store", tx.epoch, "op-local-canonical", "foreign-hash", WORKFLOW_ID, target, "declined", "collaboration.operation-partial", "foreign declined", null, now, now);
+    });
+
+    const receipt = await commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), request);
+    expect(receipt).toMatchObject({ operationId: "op-local-canonical", workflowId: WORKFLOW_ID, recovered: false });
+    expect(
+      await one(
+        fixture.context,
+        "select phase from execution_collaboration_intents where operation_id = ? and execution_store_id != 'foreign-store'",
+        "op-local-canonical",
+      ),
+    ).toEqual({ phase: "declined" });
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 1 });
+    expect(
+      await one(
+        fixture.context,
+        "select phase from execution_collaboration_intents where execution_store_id = 'foreign-store' and operation_id = 'op-foreign-prepared'",
+      ),
+    ).toEqual({ phase: "prepared" });
+    expect(
+      await one(
+        fixture.context,
+        "select phase from execution_collaboration_intents where execution_store_id = 'foreign-store' and operation_id = 'op-local-canonical'",
+      ),
+    ).toEqual({ phase: "declined" });
   });
 
   test("multiple unfrozen reservations are all settled before one local lifecycle is created", async () => {
