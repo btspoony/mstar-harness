@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveProjectRoot } from "./paths.js";
+import { HARNESS_MARKERS, resolveProjectRoot } from "./paths.js";
 
 /** The marketplace identity the doctor validates and the adapter writes. */
 export const MARKETPLACE_ID = "mstar-local";
@@ -11,7 +11,6 @@ const PLUGIN_NAME = "morning-star-harness";
 const ZCODE_PLUGIN_MARKER = ".zcode-plugin/plugin.json";
 const ZCODE_PLUGIN_CHECKOUT_PROJECT = ".zcode/plugin-checkout";
 const ZCODE_AGENT_SMOKE_NAMES = ["fullstack-dev", "qc-specialist"];
-const HARNESS_MARKERS = [".codex-plugin/plugin.json", ZCODE_PLUGIN_MARKER, ".omp-plugin/plugin.json"];
 
 type ZcodeScope = "global" | "project";
 export type ZcodeDoctorResult = { location: string; errors: string[] };

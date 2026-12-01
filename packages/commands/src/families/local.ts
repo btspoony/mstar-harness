@@ -55,6 +55,7 @@ import {
   diagnoseMcpTarget,
   diagnoseOmpHost,
   diagnoseZcodeHost,
+  HARNESS_MARKERS,
   formatPluginVersionDoctorNote,
   parseOmpPluginList,
   probePathNodeRuntime,
@@ -86,7 +87,6 @@ const hostSignals = [
 ] as const;
 const hostIds = ["opencode", "omp", "pi", "dsh", "cursor", "codex", "kimi", "zcode", "devin", "agy"] as const;
 const harnessRepoPath = path.join(os.homedir(), ".mstar", "harness");
-const harnessMarkers = [".codex-plugin/plugin.json", ".zcode-plugin/plugin.json", ".omp-plugin/plugin.json", ".antigravity-plugin/plugin.json"];
 const agentsTemplate = `# AGENTS.md — .agents/ (harness layer)
 
 - Path symbols. The values below are the **bootstrap default** layout — the paths
@@ -149,9 +149,9 @@ function agyProjectCommandLinkErrors(projectRoot: string): string[] {
 
 function localHarnessErrors(): string[] {
   if (!fs.existsSync(harnessRepoPath)) return [`Missing local harness repo: ${harnessRepoPath}`];
-  const marker = harnessMarkers.map((entry) => path.join(harnessRepoPath, entry)).find((entry) => fs.existsSync(entry));
+  const marker = HARNESS_MARKERS.map((entry) => path.join(harnessRepoPath, entry)).find((entry) => fs.existsSync(entry));
   return marker === undefined
-    ? [`Local harness repo is missing a plugin marker (expected one of: ${harnessMarkers.join(", ")}).`]
+    ? [`Local harness repo is missing a plugin marker (expected one of: ${HARNESS_MARKERS.join(", ")}).`]
     : [];
 }
 

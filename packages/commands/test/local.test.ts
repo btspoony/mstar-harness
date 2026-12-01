@@ -8,6 +8,7 @@ import {
   dshFallbacksSpec,
   dshFallbacksVersion,
   diagnoseZcodeHost,
+  HARNESS_MARKERS,
   diagnoseOpencodeHost,
   diagnoseCodexHost,
   diagnoseCursorHost,
@@ -1084,6 +1085,36 @@ describe("zcode host health", () => {
       `Missing plugin agents directory: ${path.join(harnessRepoPath, "agents")}`,
       `Missing ZCode marketplace: ${path.join(pluginsRoot, "marketplaces", "mstar-local", "marketplace.json")}`,
     ]);
+  });
+
+  test("accepts a harness checkout that carries any one shared plugin marker", () => {
+    const root = fixture();
+    const pluginsRoot = path.join(root, "plugins");
+    const harnessRepoPath = path.join(root, "harness");
+    mkdirSync(path.join(harnessRepoPath, "agents"), { recursive: true });
+    for (const agent of ["fullstack-dev", "qc-specialist"]) {
+      writeText(harnessRepoPath, `agents/${agent}.md`, `agent: ${agent}`);
+    }
+    writeJson(pluginsRoot, "known_marketplaces.json", {
+      marketplaces: [{ id: "mstar-local", source: { source: "github", repo: "btspoony/mstar-harness" } }],
+    });
+    writeJson(pluginsRoot, "marketplaces/mstar-local/marketplace.json", {
+      name: "mstar-local",
+      plugins: [{ name: "morning-star-harness", source: { source: "github", repo: "btspoony/mstar-harness" } }],
+    });
+
+    expect(HARNESS_MARKERS.length).toBeGreaterThan(0);
+    for (const marker of HARNESS_MARKERS) {
+      const markerPath = path.join(harnessRepoPath, marker);
+      mkdirSync(path.dirname(markerPath), { recursive: true });
+      writeFileSync(markerPath, "{}");
+      expect(diagnoseZcodeHost("global", { pluginsRoot, harnessRepoPath }).errors).toEqual([]);
+      rmSync(markerPath);
+    }
+
+    const missing = diagnoseZcodeHost("global", { pluginsRoot, harnessRepoPath }).errors;
+    expect(missing).toHaveLength(1);
+    for (const marker of HARNESS_MARKERS) expect(missing[0]).toContain(marker);
   });
 });
 describe("trusted root, author.declared ignore, and host capability", () => {
