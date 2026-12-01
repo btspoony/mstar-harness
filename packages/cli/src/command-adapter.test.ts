@@ -1,8 +1,9 @@
 import { encodeExecutionSessionRef, serializeExecutionValue, type ExecutionIdentity } from "@mstar-harness/engine";
 import { executeCommand, getCommandDefinitions, getCommandSchemas, type InvocationContext } from "@mstar-harness/commands";
-import { mintedIdentityScopeProblem, readStdinPayload, renderCommandContract, resolveCliSessionIdentity } from "./command-adapter";
+import { mintedIdentityScopeProblem, readStdinPayload, registerCliCommands, renderCommandContract, resolveCliSessionIdentity } from "./command-adapter";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, test } from "bun:test";
+import { Command } from "commander";
 test("issue payload help uses registry field requiredness", () => {
   const definitions = getCommandDefinitions();
   const close = definitions.find((definition) => definition.id === "issue.close");
@@ -248,5 +249,52 @@ describe("stdin payload reader", () => {
     stream.write("typed\n");
     stream.end();
     await expect(read).resolves.toBe("typed\n");
+  });
+});
+
+async function runRegisteredCli(argv: readonly string[]): Promise<Record<string, unknown>> {
+  const program = new Command();
+  program.name("mstar").exitOverride();
+  registerCliCommands(program, getCommandDefinitions(), {
+    cwd: process.cwd(),
+    controlRoot: process.cwd(),
+    versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+  });
+  const lines: string[] = [];
+  const log = console.log;
+  const previousExitCode = process.exitCode;
+  console.log = (...values: unknown[]) => { lines.push(values.map(String).join(" ")); };
+  process.exitCode = 0;
+  try {
+    await program.parseAsync(["node", "mstar", ...argv], { from: "node" });
+  } finally {
+    console.log = log;
+    process.exitCode = previousExitCode;
+  }
+  return JSON.parse(lines.join("")) as Record<string, unknown>;
+}
+
+describe("the inline CLI progress payload refusal carries the object-shape recovery", () => {
+  const recoveryFacts = [
+    "JSON progress object (status, summary, evidence_paths)",
+    "mstar plan progress --workflow <workflow-id> --plan <plan-id> --progress '<json-progress-object>'",
+  ];
+
+  test("a free-text --progress value refuses at payload decode with the recovery", async () => {
+    const envelope = await runRegisteredCli(["plan", "progress", "--workflow", "wf-plan", "--plan", "plan-a", "--progress", "started the work"]);
+    expect(envelope).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    const recovery = envelope.details !== null && typeof envelope.details === "object" && "recovery" in envelope.details
+      ? String(envelope.details.recovery)
+      : "";
+    for (const fact of recoveryFacts) expect(recovery).toContain(fact);
+  });
+
+  test("a JSON-encoded non-object --progress value refuses at shared admission with the same recovery", async () => {
+    const envelope = await runRegisteredCli(["plan", "progress", "--workflow", "wf-plan", "--plan", "plan-a", "--progress", '"started the work"']);
+    expect(envelope).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    const recovery = envelope.details !== null && typeof envelope.details === "object" && "recovery" in envelope.details
+      ? String(envelope.details.recovery)
+      : "";
+    for (const fact of recoveryFacts) expect(recovery).toContain(fact);
   });
 });

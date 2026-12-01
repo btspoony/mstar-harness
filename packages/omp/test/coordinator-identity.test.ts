@@ -364,6 +364,33 @@ describe("prerequisite identity — the active coordinator forms call the DB ver
     expect(engine.calls.bind[0]).not.toHaveProperty("expected");
   });
 
+  test("both bind receipts name the next step and state that no further bind is needed", async () => {
+    const bound = fakeAuthority();
+    const first = await bindCoordinatorIdentity(
+      { operation: "bind", workflowId: "wf-a", operationId: OPERATION_ID },
+      FACTS,
+      bound.deps,
+    );
+    expect({ ok: first.ok, code: first.code }).toEqual({ ok: true, code: "bound" });
+    expect(first.text).toContain("mstar plan show --workflow wf-a --plan <plan-id>");
+    expect(first.text).toContain("no further bind is needed");
+
+    const replayed = fakeAuthority({
+      bind: async () => receiptOf({ sessionId: "native-session-a", workflowId: "wf-a", operationId: OPERATION_ID }, true),
+    });
+    const again = await bindCoordinatorIdentity(
+      { operation: "bind", workflowId: "wf-a", operationId: OPERATION_ID },
+      FACTS,
+      replayed.deps,
+    );
+    expect({ ok: again.ok, code: again.code }).toEqual({ ok: true, code: "replayed" });
+    expect(again.text).toContain("mstar plan show --workflow wf-a --plan <plan-id>");
+    expect(again.text).toContain("no further bind is needed");
+    expect(again.text).not.toContain(OPERATION_ID);
+    expect(again.text).not.toContain("recorded");
+    expect(again.text).toContain("nothing was written");
+  });
+
   test("the ACTIVE bind still forwards an explicit expected as a strict CAS", async () => {
     const engine = fakeAuthority();
     const result = await bindCoordinatorIdentity(

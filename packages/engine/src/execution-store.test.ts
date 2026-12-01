@@ -2381,6 +2381,45 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     expect(executionFootprint(context)).toEqual(footprint);
   });
 
+  test("holder rebind: the live holder replays its own binding under a new operation id without writing", async () => {
+    const fixture = await createdWorkflow("session-holder-rebind", "A");
+    const { context, storeId, epoch } = fixture;
+    const caller = sessionCaller("wf-1", "A");
+    const first = await bindExecutionSession(domainContext(context, caller), sessionBind("wf-1", fixture.workflowToken, "rebind-first"));
+    expect(first.replayed).toBe(false);
+    expect(first.data.sessionId).toBe("A");
+
+    const footprint = executionFootprint(context);
+    const currentToken = (await readExecutionState(context)).data.workflows[0]!.workflowToken;
+    const second = await bindExecutionSession(domainContext(context, caller), sessionBind("wf-1", currentToken, "rebind-second"));
+    expect(second.replayed).toBe(true);
+    expect(second.operationId).toBe("rebind-second");
+    expect(second.data).toEqual({ storeId, epoch, workflowId: "wf-1", role: "coordinator", sessionId: "A" });
+    expect(second.token).toBe(executionToken("session", storeId, epoch, ["wf-1", "coordinator", "A"], 1));
+    expect(executionFootprint(context)).toEqual(footprint);
+
+    const third = await bindExecutionSession(domainContext(context, caller), { workflowId: "wf-1", operationId: "rebind-third" });
+    expect(third.replayed).toBe(true);
+    expect(third.data.sessionId).toBe("A");
+    expect(executionFootprint(context)).toEqual(footprint);
+  });
+
+  test("holder rebind reads the live row's own revision, as a recovered holder returns it", async () => {
+    const fixture = await createdWorkflow("session-holder-rebind-revision", "A");
+    const { context, storeId, epoch } = fixture;
+    const caller = sessionCaller("wf-1", "A");
+    await bindExecutionSession(domainContext(context, caller), sessionBind("wf-1", fixture.workflowToken, "rebind-revision-first"));
+    const bump = rawDb(storePath(context));
+    try {
+      bump.prepare("update execution_sessions set revision = 3 where workflow_id = 'wf-1'").run();
+    } finally {
+      bump.close();
+    }
+    const replayed = await bindExecutionSession(domainContext(context, caller), { workflowId: "wf-1", operationId: "rebind-revision-second" });
+    expect(replayed.replayed).toBe(true);
+    expect(replayed.token).toBe(executionToken("session", storeId, epoch, ["wf-1", "coordinator", "A"], 3));
+  });
+
   test("an omitted expected is resolved from the header and an identical retry replays without a conflict", async () => {
     const fixture = await createdWorkflow("session-omitted-freshness");
     const { context, storeId, epoch } = fixture;
@@ -2550,6 +2589,22 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
       sessions: 1,
       operations: (footprint.operations as number) + 1,
     });
+  });
+
+  test("holder rebind: a second identity against the live holder is still refused", async () => {
+    const fixture = await createdWorkflow("session-holder-rebind-foreign", "A");
+    const { context, workflowToken } = fixture;
+    const bound = await bindExecutionSession(
+      domainContext(context, sessionCaller("wf-1", "A")),
+      sessionBind("wf-1", workflowToken, "rebind-owner"),
+    );
+    expect(bound.replayed).toBe(false);
+    await expect(
+      bindExecutionSession(
+        domainContext(context, sessionCaller("wf-1", "B")),
+        sessionBind("wf-1", (await readExecutionState(context)).data.workflows[0]!.workflowToken, "rebind-foreign"),
+      ),
+    ).rejects.toMatchObject({ code: "execution.session-unavailable", details: { holder: "A" } });
   });
 
   test("adopts an unowned workflow on the first coordinator bind and keeps the holder fence", async () => {

@@ -9,7 +9,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import ts from "typescript5";
-import { applyAllowlist, countViolations, exitCodeFor, formatStaleAllowlist, parseAllowlist, extractCliGrammar, findRefusalWrappers, objectAlternatives, recoveryFailure, type AllowlistEntry, type CliGrammar, type RefusalFinding, type RefusalWrapperDescriptor } from "./lint-refusal-quality";
+import { applyAllowlist, argvFailure, countViolations, exitCodeFor, formatStaleAllowlist, parseAllowlist, extractCliGrammar, findRefusalWrappers, objectAlternatives, recoveryFailure, type AllowlistEntry, type CliGrammar, type RefusalFinding, type RefusalWrapperDescriptor } from "./lint-refusal-quality";
 
 export type HelpReachabilityFinding = RefusalFinding;
 
@@ -249,17 +249,45 @@ export function scanRecoveryText(sourceText: string, file: string, grammar: CliG
     const failure = recoveryFailure(text, grammar);
     if (failure !== undefined) reportFailure(node, failure);
   };
+  // see .mstar/plans/20261201-bind-navigation.md Task 5: each `next[]` entry is one argv
+  // array, so it is checked AS argv — never rejoined into prose, where an argument value
+  // such as `for` would end the scan and hide a later illegal flag.
+  // shortcut: only a literal array-of-arrays resolves; a helper-derived entry is skipped.
+  // upgrade: check a helper-derived entry once the plan derives next[] through one helper.
+  const nextArgvEntries = (node: ts.Expression, bindings: Map<string, ts.Expression>): string[][] | undefined => {
+    const bound = resolveBound(node, bindings);
+    if (!ts.isArrayLiteralExpression(bound)) return undefined;
+    const entries: string[][] = [];
+    for (const element of bound.elements) {
+      if (!ts.isArrayLiteralExpression(element)) return undefined;
+      const parts = element.elements.map((part) => value(part, scopeByNode.get(bound), new Set(), bindings));
+      if (parts.some((part) => part === undefined)) return undefined;
+      entries.push(parts as string[]);
+    }
+    return entries;
+  };
   const inspectEnvelope = (node: ts.Node, input: ts.Expression | undefined, bindings = new Map<string, ts.Expression>()): void => {
     if (!input) return;
     const alternatives = objectAlternatives(resolveBound(input, bindings));
     const failures = alternatives.flatMap(({ fields }) => {
+      const failures: string[] = [];
       const recovery = fields.get("recovery");
-      if (!recovery) return [];
-      if (hasUnresolvedTemplate(recovery, scopeByNode.get(recovery), new Set(), bindings)) return [unresolvedTemplateReason];
-      const text = value(recovery, scopeByNode.get(recovery), new Set(), bindings);
-      if (text === undefined) return [];
-      const failure = recoveryFailure(text, grammar);
-      return failure === undefined ? [] : [failure];
+      if (recovery) {
+        if (hasUnresolvedTemplate(recovery, scopeByNode.get(recovery), new Set(), bindings)) failures.push(unresolvedTemplateReason);
+        else {
+          const text = value(recovery, scopeByNode.get(recovery), new Set(), bindings);
+          const failure = text === undefined ? undefined : recoveryFailure(text, grammar);
+          if (failure !== undefined) failures.push(failure);
+        }
+      }
+      const next = fields.get("next");
+      if (next) {
+        for (const argv of nextArgvEntries(next, bindings) ?? []) {
+          const failure = argvFailure(argv, grammar);
+          if (failure !== undefined) failures.push(`next command ${failure}`);
+        }
+      }
+      return failures;
     });
     if (failures.length > 0) reportFailure(node, failures[0]!);
   };

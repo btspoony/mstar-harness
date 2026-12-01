@@ -4,6 +4,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import ts from "typescript5";
 import { getCommandDefinitions } from "../packages/commands/src/definitions";
+import { inputFields } from "../packages/cli/src/schema-branches";
 import { getCommandSchemas } from "../packages/commands/src/families/schema";
 
 export type RefusalClassification = "missing-cause-code" | "missing-recovery" | "unreachable-recovery" | "capability-unreachable" | "allowlisted" | "manual-recovery" | "invalid-manual-marker";
@@ -14,6 +15,7 @@ export interface CliGrammar {
   flagsByVerb: Map<string, Set<string>>;
   positionalsByVerb?: Map<string, readonly { key: string; required: boolean; variadic: boolean; choices?: readonly string[] }[]>;
   optionsByVerb?: Map<string, readonly { flags: readonly string[]; required: boolean; takesValue: boolean }[]>;
+  booleanFlagsByVerb?: Map<string, ReadonlySet<string>>;
 }
 
 
@@ -28,37 +30,61 @@ export function extractCliGrammar(): CliGrammar {
   const flagsByVerb = new Map<string, Set<string>>();
   const positionalsByVerb = new Map<string, readonly { key: string; required: boolean; variadic: boolean; choices?: readonly string[] }[]>();
   const optionsByVerb = new Map<string, readonly { flags: readonly string[]; required: boolean; takesValue: boolean }[]>();
+  const booleanFlagsByVerb = new Map<string, Set<string>>();
+  // A boolean option's value token is stripped by the CLI, so the accepted spelling comes
+  // from the input schema rather than the declared flags string — see
+  // packages/cli/src/command-adapter.ts (`cliOptionFlags`).
+  const hasBooleanType = (schema: Readonly<Record<string, unknown>>): boolean => {
+    if (schema.type === "boolean") return true;
+    const alternatives = schema.anyOf ?? schema.oneOf;
+    return Array.isArray(alternatives) && alternatives.some((part) => part !== null && typeof part === "object" && hasBooleanType(part as Readonly<Record<string, unknown>>));
+  };
+  const recordBooleanFlags = (verb: string, options: readonly { key: string; flags: string }[], input: unknown): void => {
+    const fields = inputFields(input);
+    const flags = booleanFlagsByVerb.get(verb) ?? new Set<string>();
+    for (const option of options) {
+      const field = fields.get(option.key);
+      if (!field || !hasBooleanType(field)) continue;
+      for (const flag of option.flags.match(/--?[A-Za-z][A-Za-z0-9-]*/g) ?? []) flags.add(flag);
+    }
+    booleanFlagsByVerb.set(verb, flags);
+  };
+  const optionsFor = (verb: string, options: readonly { key: string; flags: string; required: boolean }[]) => {
+    const booleans = booleanFlagsByVerb.get(verb) ?? new Set<string>();
+    return options.map((option) => {
+      const names = option.flags.match(/--?[A-Za-z][A-Za-z0-9-]*/g) ?? [];
+      return {
+        flags: names,
+        required: option.required,
+        takesValue: /(?:<[^>]+>|\[[^\]]+\])/.test(option.flags) && !names.some((flag) => booleans.has(flag)),
+      };
+    });
+  };
   for (const definition of definitions) {
     const verb = definition.cli.path.join(" ");
     verbs.add(verb);
+    recordBooleanFlags(verb, definition.cli.options, definition.input.toJSONSchema());
     const flags = flagsByVerb.get(verb) ?? new Set<string>();
     for (const option of definition.cli.options) for (const flag of option.flags.split(/[ ,|]+/).filter((token) => /^--?/.test(token))) flags.add(flag);
     flagsByVerb.set(verb, flags);
     positionalsByVerb.set(verb, definition.cli.arguments.map(({ key, required, variadic, choices }) => ({ key, required, variadic, ...(choices ? { choices } : {}) })));
-    optionsByVerb.set(verb, definition.cli.options.map((option) => ({
-      flags: option.flags.match(/--?[A-Za-z][A-Za-z0-9-]*/g) ?? [],
-      required: option.required,
-      takesValue: /(?:<[^>]+>|\[[^\]]+\])/.test(option.flags),
-    })));
+    optionsByVerb.set(verb, optionsFor(verb, definition.cli.options));
   }
   for (const schema of schemas) {
     const verb = schema.cli.path.join(" ");
     verbs.add(verb);
+    recordBooleanFlags(verb, schema.cli.options, schema.input);
     const flags = flagsByVerb.get(verb) ?? new Set<string>();
     for (const option of schema.cli.options) for (const flag of option.flags.split(/[ ,|]+/).filter((token) => /^--?/.test(token))) flags.add(flag);
     flagsByVerb.set(verb, flags);
     positionalsByVerb.set(verb, schema.cli.arguments.map(({ key, required, variadic, choices }) => ({ key, required, variadic, ...(choices ? { choices } : {}) })));
-    optionsByVerb.set(verb, schema.cli.options.map((option) => ({
-      flags: option.flags.match(/--?[A-Za-z][A-Za-z0-9-]*/g) ?? [],
-      required: option.required,
-      takesValue: /(?:<[^>]+>|\[[^\]]+\])/.test(option.flags),
-    })));
+    optionsByVerb.set(verb, optionsFor(verb, schema.cli.options));
   }
   for (const [verb, flags] of flagsByVerb) {
     flags.add("--help");
     optionsByVerb.set(verb, [...(optionsByVerb.get(verb) ?? []), { flags: ["--help"], required: false, takesValue: false }]);
   }
-  return { verbs, flagsByVerb, positionalsByVerb, optionsByVerb };
+  return { verbs, flagsByVerb, positionalsByVerb, optionsByVerb, booleanFlagsByVerb };
 }
 
 export interface ObjectAlternative {
@@ -216,72 +242,109 @@ export function objectAlternatives(expression: ts.Expression): ObjectAlternative
 function walkFiles(path: string): string[] {
   return readdirSync(path).flatMap((name) => { const child = resolve(path, name); return statSync(child).isDirectory() ? walkFiles(child) : child.endsWith(".ts") && !child.endsWith(".test.ts") ? [child] : []; });
 }
-export function recoveryFailure(recovery: string, grammar: CliGrammar): string | undefined {
-  const stopClause = (text: string): string => {
-    const boundary = text.search(/[.;,!?\uFF0C]|\b(?:or|and|then|with|instead|otherwise|before|after|via)\b(?!\s+(?:(?:and|then)\s+)*--?[A-Za-z])/i);
-    return boundary < 0 ? text : text.slice(0, boundary);
-  };
-  const commandFailure = (text: string): string | undefined => {
-    const clause = stopClause(text.trim().replace(/`/g, "").replace(/^mstar\s+/i, "")).trim();
-    const tokens = clause.split(/\s+/).filter(Boolean);
-    const isOption = (token: string): boolean => /^--?[A-Za-z][A-Za-z0-9-]*(?:=[^\s,;.)!?]*)?$/.test(token.replace(/[,.)]+$/, ""));
-    const isBoundary = (token: string): boolean => /^(?:to|for|with|and|or|then|instead|otherwise|after|before|via)$/i.test(token);
-    const normalize = (token: string): string => token.replace(/[,.)]+$/, "");
-    const pathTokens: string[] = [];
-    for (const token of tokens) {
-      if (isOption(token) || isBoundary(token)) break;
-      pathTokens.push(normalize(token));
+/**
+ * see scripts/lint-refusal-quality.test.ts ("counts a required variadic positional"):
+ * parse one command's tokens against the grammar. `literal` marks an argv array that
+ * was never prose: its tokens keep their exact spelling and its values are never read
+ * as connectors, so no token can end the scan early and hide a later flag.
+ */
+function commandFailure(tokens: readonly string[], literal: boolean, grammar: CliGrammar): string | undefined {
+  const isOption = (token: string): boolean => /^--?[A-Za-z][A-Za-z0-9-]*(?:=[^\s,;.)!?]*)?$/.test(token.replace(/[,.)]+$/, ""));
+  const isBoundary = (token: string): boolean => !literal && /^(?:to|for|with|and|or|then|instead|otherwise|after|before|via)$/i.test(token);
+  const normalize = (token: string): string => literal ? token : token.replace(/[,.)]+$/, "");
+  const pathTokens: string[] = [];
+  for (const token of tokens) {
+    // see scripts/lint-refusal-quality.test.ts ("`--` terminates the argv"): a terminator before
+    // the command path leaves the root command, so the remaining tokens are operands.
+    if (token === "--" || isOption(token) || isBoundary(token)) break;
+    pathTokens.push(normalize(token));
+  }
+  let verb: string | undefined;
+  let verbLength = 0;
+  for (let end = pathTokens.length; end > 0; end -= 1) {
+    const candidate = pathTokens.slice(0, end).join(" ");
+    if (!grammar.verbs.has(candidate)) continue;
+    verb = candidate;
+    verbLength = end;
+    break;
+  }
+  if (!verb) return "recovery command path is absent from the help grammar";
+  const positionals = grammar.positionalsByVerb?.get(verb) ?? [];
+  // see packages/commands/src/families/session.ts (`session run` declares a required
+  // variadic argv): every required positional counts, so omitting it is not executable.
+  const requiredPositionals = positionals.filter(({ required }) => required).length;
+  const maxArgs = positionals.at(-1)?.variadic ? Number.POSITIVE_INFINITY : positionals.length;
+  const options = grammar.optionsByVerb?.get(verb) ?? [];
+  const flags = grammar.flagsByVerb.get(verb) ?? new Set<string>();
+  const supplied = new Set<string>();
+  const args: string[] = [];
+  // see scripts/lint-refusal-quality.test.ts "`--` terminates the argv": a lone `--` is the
+  // argv terminator, not an operand, and every token after it is an operand value, so it can
+  // neither satisfy a positional nor be read as a parent-command option.
+  let terminated = false;
+  for (let index = verbLength; index < tokens.length; index += 1) {
+    const token = tokens[index]!;
+    if (terminated) {
+      args.push(normalize(token));
+      continue;
     }
-    let verb: string | undefined;
-    let verbLength = 0;
-    for (let end = pathTokens.length; end > 0; end -= 1) {
-      const candidate = pathTokens.slice(0, end).join(" ");
-      if (!grammar.verbs.has(candidate)) continue;
-      verb = candidate;
-      verbLength = end;
+    if (token === "--") {
+      terminated = true;
+      continue;
+    }
+    if (isBoundary(token)) {
+      if (/^(?:and|or|then)$/i.test(token)) continue;
       break;
     }
-    if (!verb) return "recovery command path is absent from the help grammar";
-    const positionals = grammar.positionalsByVerb?.get(verb) ?? [];
-    const requiredPositionals = positionals.filter(({ required }) => required).length;
-    const maxArgs = positionals.at(-1)?.variadic ? Number.POSITIVE_INFINITY : positionals.length;
-    const options = grammar.optionsByVerb?.get(verb) ?? [];
-    const flags = grammar.flagsByVerb.get(verb) ?? new Set<string>();
-    const supplied = new Set<string>();
-    const args: string[] = [];
-    for (let index = verbLength; index < tokens.length; index += 1) {
-      const token = tokens[index]!;
-      if (isBoundary(token)) {
-        if (/^(?:and|or|then)$/i.test(token)) continue;
-        break;
-      }
-      if (!isOption(token)) {
-        args.push(normalize(token));
-        continue;
-      }
-      const equalsIndex = token.indexOf("=");
-      const flag = (equalsIndex < 0 ? token : token.slice(0, equalsIndex)).replace(/[,.)]+$/, "");
-      if (!flags.has(flag)) return `recovery command references unsupported option ${flag}`;
-      supplied.add(flag);
-      const option = options.find(({ flags: aliases }) => aliases.includes(flag));
-      const attachedValue = equalsIndex >= 0 && token.slice(equalsIndex + 1).length > 0;
-      if (option?.takesValue && !attachedValue) {
-        const next = equalsIndex >= 0 ? "" : tokens[index + 1];
-        if (!next || isOption(next)) return `${option.required ? "missing required option" : "option"} value for ${flag}`;
-        if (equalsIndex < 0) index += 1;
-      }
+    if (!isOption(token)) {
+      args.push(normalize(token));
+      continue;
     }
-    if (args.length < requiredPositionals) return `recovery command is missing a required positional argument for ${verb}`;
-    if (args.length > maxArgs) return `recovery command has too many positional arguments for ${verb}`;
-    for (const [index, argument] of positionals.entries()) {
-      if (argument.choices && args[index] !== undefined && !argument.choices.includes(args[index]!)) {
-        return `positional value is not in declared choices for ${argument.key} in ${verb}`;
-      }
+    const equalsIndex = token.indexOf("=");
+    const flag = (equalsIndex < 0 ? token : token.slice(0, equalsIndex)).replace(/[,.)]+$/, "");
+    if (!flags.has(flag)) return `recovery command references unsupported option ${flag}`;
+    supplied.add(flag);
+    const option = options.find(({ flags: aliases }) => aliases.includes(flag));
+    const attachedValue = equalsIndex >= 0 && token.slice(equalsIndex + 1).length > 0;
+    // Commander strips a boolean option's value token, so `--flag true`, `--flag=true` and
+    // `--flag=` all refuse as excess input; the accepted spelling names the flag alone — see
+    // packages/cli/src/command-adapter.ts (`cliOptionFlags`).
+    if (!option?.takesValue && (equalsIndex >= 0 || /^(?:true|false)$/i.test(tokens[index + 1] ?? ""))) return `recovery command supplies a value for boolean flag ${flag}`;
+    if (option?.takesValue && !attachedValue) {
+      const next = equalsIndex >= 0 ? "" : tokens[index + 1];
+      // see scripts/lint-refusal-quality.test.ts "`--` is never an option value": the terminator
+      // is never consumed as a value, so the option is left without one.
+      if (!next || next === "--" || isOption(next)) return `${option.required ? "missing required option" : "option"} value for ${flag}`;
+      if (equalsIndex < 0) index += 1;
     }
-    for (const option of options.filter(({ required }) => required)) {
-      if (!option.flags.some((flag) => supplied.has(flag))) return `recovery command is missing required option ${option.flags.join("/")}`;
+  }
+  if (args.length < requiredPositionals) return `recovery command is missing a required positional argument for ${verb}`;
+  if (args.length > maxArgs) return `recovery command has too many positional arguments for ${verb}`;
+  for (const [index, argument] of positionals.entries()) {
+    if (argument.choices && args[index] !== undefined && !argument.choices.includes(args[index]!)) {
+      return `positional value is not in declared choices for ${argument.key} in ${verb}`;
     }
-    return undefined;
+  }
+  for (const option of options.filter(({ required }) => required)) {
+    if (!option.flags.some((flag) => supplied.has(flag))) return `recovery command is missing required option ${option.flags.join("/")}`;
+  }
+  return undefined;
+}
+/** The argv form: a literal navigation array, checked token for token. */
+export function argvFailure(argv: readonly string[], grammar: CliGrammar): string | undefined {
+  // see scripts/lint-help-reachability.test.ts ("next argv"): a navigation array names its own command.
+  return commandFailure(argv[0] === "mstar" ? argv.slice(1) : argv, true, grammar);
+}
+export function recoveryFailure(recovery: string, grammar: CliGrammar): string | undefined {
+  // see scripts/lint-refusal-quality.test.ts "does not end a candidate at the dot
+  // inside a path value": prose breaks only at a real boundary — a period before
+  // whitespace or end, an opening parenthesis, or a connector that is a whole token.
+  const PROSE_CONNECTORS = /(?<=\s)(?:to|for|with|and|or|then|instead|otherwise|after|before|via|in|as|at|from|on|into|through)\b(?!\s+(?:(?:and|then)\s+)*--?[A-Za-z])/i;
+  const stopClause = (text: string): string => {
+    const boundary = text.search(/[;,!?\uFF0C]|\.(?=\s|$)|(?<=\s)\(/);
+    const connector = text.search(PROSE_CONNECTORS);
+    const end = boundary < 0 ? connector : connector < 0 ? boundary : Math.min(boundary, connector);
+    return end < 0 ? text : text.slice(0, end);
   };
   const candidates: string[] = [];
   const references = [...recovery.matchAll(/\bmstar\s+([A-Za-z][A-Za-z0-9.-]*)/gi)];
@@ -291,7 +354,17 @@ export function recoveryFailure(recovery: string, grammar: CliGrammar): string |
     candidates.push(`${match[1]} ${recovery.slice(start, next?.index ?? recovery.length)}`);
   }
   const firstWords = new Set([...grammar.verbs].map((verb) => verb.split(" ")[0]!));
+  // see scripts/lint-refusal-quality.test.ts "trailing action-word": a verb whose path ends in an
+  // action word ("mstar session recover --flags") is the referenced command itself, not prose
+  // introducing a second command, so only an action word directly continuing a referenced
+  // command's path tokens is skipped.
   for (const action of recovery.matchAll(/\b(?:run|use|supply|provide|resume|restore|recover|retry|invoke)\s+/gi)) {
+    const actionStart = action.index ?? 0;
+    const continuesCommandPath = references.some((match) => {
+      const captureEnd = (match.index ?? 0) + match[0].length;
+      return captureEnd <= actionStart && recovery.slice(captureEnd, actionStart).trim() === "";
+    });
+    if (continuesCommandPath) continue;
     const start = (action.index ?? 0) + action[0].length;
     let phrase = recovery.slice(start);
     const explicit = /^mstar\s+/i.test(phrase);
@@ -302,13 +375,23 @@ export function recoveryFailure(recovery: string, grammar: CliGrammar): string |
   }
   if (candidates.length === 0) return "recovery text names no CLI operation (manual-escape recovery)";
   for (const candidate of candidates) {
-    const failure = commandFailure(candidate);
+    const failure = commandFailure(stopClause(candidate.trim().replace(/`/g, "").replace(/^mstar\s+/i, "")).trim().split(/\s+/).filter(Boolean), false, grammar);
     if (failure !== undefined) return failure;
   }
   return undefined;
 }
 export function recoveryIsReachable(recovery: string, grammar: CliGrammar): boolean {
   return recoveryFailure(recovery, grammar) === undefined;
+}
+// see scripts/lint-refusal-quality.test.ts "recovery executability at the repository
+// gate": this gate owns exactly the argv classes. A path absent from the grammar or
+// a manual-escape recovery is the help gate's class 4, so one owner per failure is kept.
+// A flag left without its value (`--workflow --`, `--workflow=`) is as unexecutable as a
+// missing positional, so both required-option spellings belong to the argv classes.
+const ARGV_CLASS = /^(?:recovery command references unsupported option|recovery command supplies a value for boolean flag|recovery command is missing a required positional argument|(?:missing required )?option value for)\b/;
+function argvViolation(recovery: string, grammar: CliGrammar): string | undefined {
+  const failure = recoveryFailure(recovery, grammar);
+  return failure !== undefined && ARGV_CLASS.test(failure) ? failure : undefined;
 }
 export interface RefusalWrapperDescriptor {
   parameters: readonly ts.ParameterDeclaration[];
@@ -916,6 +999,30 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
             ? `Rule #341 class 3 (recovery): wrapper parameter \`${parameter.text}\` does not prove reachable recovery text.${predicateNote(missingRecovery)}`
             : `Rule #341 class 3 (recovery): provide a nonempty supported \`recovery\` field on every refusal branch.${predicateNote(missingRecovery)}`,
       );
+    }
+    // see scripts/lint-refusal-quality.test.ts "recovery executability at the repository
+    // gate": presence is not executability, so every proven recovery text is parsed as
+    // prose and every literal `next[]` entry as the argv array it is.
+    const argvTexts: string[] = [];
+    const argvEntries: string[][] = [];
+    for (const { fields } of variants) {
+      const recovery = fields.get("recovery");
+      const proven = recovery ? recoveryTextOf(recovery, recoveryContext(bindings, bindingScope)) : undefined;
+      if (proven && hasOnlyText(proven) && proven.text!.trim() !== "") argvTexts.push(proven.text!);
+      const next = fields.get("next");
+      const nextArray = next && resolveBound(next, bindings, new Set(), unprovenParameters);
+      if (nextArray && ts.isArrayLiteralExpression(nextArray)) {
+        for (const entry of nextArray.elements) {
+          if (!ts.isArrayLiteralExpression(entry)) continue;
+          const parts = entry.elements.map((part) => recoveryTextOf(part, recoveryContext(bindings, bindingScope)));
+          if (parts.length > 0 && parts.every((part) => part && hasOnlyText(part))) argvEntries.push(parts.map((part) => part!.text!));
+        }
+      }
+    }
+    const failure = argvTexts.map((text) => argvViolation(text, getGrammar())).find((value) => value !== undefined)
+      ?? argvEntries.map((argv) => argvFailure(argv, getGrammar())).find((value) => value !== undefined);
+    if (failure !== undefined) {
+      addFinding(node, "unreachable-recovery", `Rule #341 class 4 (discoverability): advertised command is not executable — ${failure}.`);
     }
   };
   const checkCoordinationError = (

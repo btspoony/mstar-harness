@@ -1,6 +1,6 @@
 import { constants } from "node:os";
 import { Command, CommanderError } from "commander";
-import { refusalEnvelope, safeReceivedValue, admitCommandInput, owningSkillFor, type RefusalDiagnostic } from "@mstar-harness/commands";
+import { refusalEnvelope, safeReceivedValue, admitCommandInput, owningSkillFor, PROGRESS_RECOVERY, type RefusalDiagnostic } from "@mstar-harness/commands";
 import {
   executeCommand,
   getCommandDefinitions,
@@ -48,7 +48,7 @@ export function surfaceAssignmentRecovery(
   };
 }
 
-export function usageEnvelope(command: string, message: string, details?: Record<string, unknown>): CommandEnvelope {
+export function usageEnvelope(command: string, message: string, details?: Record<string, unknown>, recovery?: string): CommandEnvelope {
   const diagnostics = Array.isArray(details?.diagnostics) ? details.diagnostics as Array<Record<string, unknown> & { path?: string; code: string; message: string; helpRoute?: string }> : [];
   const rootCommand = command === "mstar";
   const route = diagnostics.find((entry) => entry.helpRoute !== undefined)?.helpRoute ??
@@ -58,7 +58,7 @@ export function usageEnvelope(command: string, message: string, details?: Record
   const rejected = diagnostics.find((entry) => entry.path !== undefined && entry.expected !== undefined && entry.received !== undefined);
   return refusalEnvelope({
     command, status: "usage", code: "command.invalid-input", exitCode: 2, message,
-    helpRoute: route, recovery: `Review ${route} and correct the reported input.${recoveryUsage}`, diagnostics,
+    helpRoute: route, recovery: recovery ?? `Review ${route} and correct the reported input.${recoveryUsage}`, diagnostics,
     ...(rejected === undefined ? {} : { rejected: { path: String(rejected.path), expected: String(rejected.expected), received: String(rejected.received) } }),
     ...(details === undefined ? {} : { details }),
   });
@@ -895,7 +895,7 @@ export function registerCliCommands(
               ));
           writeEnvelope(usageEnvelope(definition.id, "Invalid command payload.", {
             diagnostics: [...payload.diagnostics, ...admissionDiagnostics],
-          }));
+          }, definition.id === "plan.progress" ? PROGRESS_RECOVERY : undefined));
           return;
         }
         const input = definition.decodeCliInput?.(payload.input);
