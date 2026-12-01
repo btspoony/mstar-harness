@@ -2505,8 +2505,9 @@ describe("remotely bound registration reservation reconciliation", () => {
     expect(refusal.code).toBe("collaboration.operation-partial");
     const recovery = String(detailsOf(refusal).recovery);
     expect(recovery).toContain("outbox-show");
-    expect(recovery).toContain("outbox-abandon");
-    expect(detailsOf(refusal).pending_operations).toHaveLength(2);
+    expect(recovery).toContain("outbox-dispatch");
+    expect(recovery).toContain("outbox-receipt");
+    expect(detailsOf(refusal).pending_operations).toEqual(["op-multi-live-two"]);
     expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
     expect(await intentPhases(fixture.context, "op-multi-live-one")).toEqual(["prepared"]);
     expect(await intentPhases(fixture.context, "op-multi-live-two")).toEqual(["prepared"]);
@@ -2725,31 +2726,81 @@ describe("remotely bound registration reservation safety", () => {
     expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
   });
 
-  test("a confirmed sibling stays prepared until another reservation declines", async () => {
-    const fixture = await remoteFixture("remote-confirmed-sibling");
+  test("an abandoned sibling blocks the canonical finalize", async () => {
+    const fixture = await remoteFixture("remote-abandoned-sibling");
     const first = legacyRemoteRequest(fixture, "op-sibling-a", "20260921-sibling-a", "Sibling A");
     const second = legacyRemoteRequest(fixture, "op-sibling-b", "20260921-sibling-b", "Sibling B");
     const seededA = await seedPreparedRemoteRegistration(fixture, first);
     const seededB = await seedPreparedRemoteRegistration(fixture, second);
-    const contextA = registrationContext(fixture, WORKFLOW_ID);
-    const contextB = registrationContext(fixture, WORKFLOW_ID);
     await confirmFrozenIntent(fixture.context, seededA.remoteOperationId);
+    await abandonRemoteIntent(fixture.context, { operationId: seededB.remoteOperationId, reason: "superseded by review" });
 
-    const blocked = await refusalOf(() => commitExecutionRegistration(contextA, first));
+    const blocked = await refusalOf(() => commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), first));
     expect(blocked.code).toBe("collaboration.operation-partial");
-    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+    expect(detailsOf(blocked).pending_operations).toContain("op-sibling-b");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 0 });
     expect(await intentPhases(fixture.context, "op-sibling-a")).toEqual(["prepared"]);
     expect(await intentPhases(fixture.context, "op-sibling-b")).toEqual(["prepared"]);
+    expect(outboxRows(fixture.context).map((row) => row.state).sort()).toEqual(["abandoned", "confirmed"]);
+  });
 
-    await abandonRemoteIntent(fixture.context, { operationId: seededB.remoteOperationId, reason: "superseded by review" });
-    const declinedB = await refusalOf(() => commitExecutionRegistration(contextB, second));
-    expect(declinedB.code).toBe("remote.effect-abandoned");
-    expect(await intentPhases(fixture.context, "op-sibling-b")).toEqual(["declined"]);
+  test("a stale-token non-canonical replay is refused before the token check", async () => {
+    const fixture = await remoteFixture("remote-stale-noncanonical");
+    const canonical = legacyRemoteRequest(fixture, "op-canonical", "20260921-canonical", "Canonical");
+    const other = legacyRemoteRequest(fixture, "op-noncanonical", "20260921-noncanonical", "Non canonical");
+    await seedPreparedRemoteRegistration(fixture, canonical, { freeze: false });
+    await seedPreparedRemoteRegistration(fixture, other, { freeze: false });
+    const stale = fixture.token;
+    const advance = legacyRemoteRequest(fixture, "op-stale-advance", "20260921-stale-advance", "Stale advance", "wf-stale-advance");
+    await commitExecutionRegistration(registrationContext(fixture, "wf-stale-advance"), advance);
 
-    const receipt = await commitExecutionRegistration(contextA, first);
-    expect(receipt).toMatchObject({ operationId: "op-sibling-a", workflowId: WORKFLOW_ID, recovered: false });
-    expect(await intentPhases(fixture.context, "op-sibling-a")).toEqual(["confirmed"]);
-    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 1 });
+    const refusal = await refusalOf(() =>
+      registerShippedCatalogExecution(registrationContext(fixture, WORKFLOW_ID), {
+        actor: "project-manager",
+        workflow: { kind: "plan", workflowId: WORKFLOW_ID, options: remotePlanWorkflow(fixture.context, {
+          planId: "20260921-noncanonical",
+          title: "Non canonical",
+          workflowId: WORKFLOW_ID,
+        }) },
+        operationId: "op-noncanonical",
+        expected: stale,
+        expectedCatalogRevision: 0,
+      }),
+    );
+    expect(refusal.code).toBe("collaboration.operation-partial");
+    expect(refusal.message).toContain("op-canonical");
+    expect(await intentPhases(fixture.context, "op-canonical")).toEqual(["prepared"]);
+    expect(await intentPhases(fixture.context, "op-noncanonical")).toEqual(["prepared"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 0 });
+  });
+
+  test("a stale-token canonical replay reaches the token check without touching state", async () => {
+    const fixture = await remoteFixture("remote-stale-canonical");
+    const canonical = legacyRemoteRequest(fixture, "op-canonical", "20260921-canonical", "Canonical");
+    const other = legacyRemoteRequest(fixture, "op-noncanonical", "20260921-noncanonical", "Non canonical");
+    await seedPreparedRemoteRegistration(fixture, canonical, { freeze: false });
+    await seedPreparedRemoteRegistration(fixture, other, { freeze: false });
+    const stale = fixture.token;
+    const advance = legacyRemoteRequest(fixture, "op-stale-advance", "20260921-stale-advance", "Stale advance", "wf-stale-advance");
+    await commitExecutionRegistration(registrationContext(fixture, "wf-stale-advance"), advance);
+
+    const refusal = await refusalOf(() =>
+      registerShippedCatalogExecution(registrationContext(fixture, WORKFLOW_ID), {
+        actor: "project-manager",
+        workflow: { kind: "plan", workflowId: WORKFLOW_ID, options: remotePlanWorkflow(fixture.context, {
+          planId: "20260921-canonical",
+          title: "Canonical",
+          workflowId: WORKFLOW_ID,
+        }) },
+        operationId: "op-canonical",
+        expected: stale,
+        expectedCatalogRevision: 0,
+      }),
+    );
+    expect(refusal.code).toBe("execution.stale-token");
+    expect(await intentPhases(fixture.context, "op-canonical")).toEqual(["prepared"]);
+    expect(await intentPhases(fixture.context, "op-noncanonical")).toEqual(["prepared"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 0 });
   });
 });
 
