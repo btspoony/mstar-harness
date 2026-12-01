@@ -17,7 +17,7 @@ Complete **`references/_shared/plan-mode-bridge-core.md` § Before the first pla
 
 ## CreatePlan specifics
 
-Bootstrap todos `harness-init` / `spec-register` / `mirror-plan` (emit first, in order, before any implement todos) → core.
+Bootstrap todos `harness-init` / `mirror-plan` / `spec-register` (emit first, in order, before any implement todos) → core.
 
 ### `spec-register` minimum fields
 
@@ -65,8 +65,8 @@ Use this structure in CreatePlan `plan` markdown; mirror the same sections into 
 ### Bootstrap (fixed prefix — complete before implement)
 
 1. harness-init — initialize harness directories and process-artifact gitignore (`mstar harness scaffold`), then create/activate the store (`mstar store init`, or `mstar store upgrade` for historical file state)
-2. spec-register — register workflow/plan rows through the authorized engine producer; spec stub if applicable
-3. mirror-plan — write .mstar/plans/<plan-id>-<short-name>.md
+2. mirror-plan — write .mstar/plans/<plan-id>-<short-name>.md
+3. spec-register — register workflow/plan rows through the authorized engine producer; the plan document already exists, because registration reads it
 
 ### Implement
 
@@ -128,7 +128,7 @@ When starting a **new iteration** under Cursor Plan mode (host command may orche
 
 **Single CreatePlan URI (HARD)**: one CreatePlan per Phase 1 Plan session; updates use file edit tools on that returned path. The iteration-package HTML is a separate **prototype**, not a second plan. Consolidate accidental duplicate carriers into the original and remove duplicates only when permissions allow; keep View Plan on the original.
 
-**Bootstrap relationship**: ordinary per-plan `harness-init` / `spec-register` / `mirror-plan` is unchanged. Phase 1 uses `harness-init` → `direction-lock-arm` → prototype preparation/confirmation → `finalize-compass-plans` → selected review-edit seats → mandatory writer → `pm-lock` → `integration-branch`. No formal snapshot plan rows before current-design approval; no writes beyond actual Plan permissions. Shared core defines supported recovery and design-vs-Build separation.
+**Bootstrap relationship**: ordinary per-plan `harness-init` / `mirror-plan` / `spec-register` is unchanged. Phase 1 uses `harness-init` → `direction-lock-arm` → prototype preparation/confirmation → `finalize-compass-plans` → selected review-edit seats → mandatory writer → `pm-lock` → `integration-branch`. No formal snapshot plan rows before current-design approval; no writes beyond actual Plan permissions. Shared core defines supported recovery and design-vs-Build separation.
 
 **Helpers**: third-party interview helpers are **not** named here; host **command** layer may use them only after feedback-close when gaps remain.
 

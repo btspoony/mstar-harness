@@ -48,8 +48,8 @@ Not allowed in the parent Build session: product implementation, test authoring,
 | Todo ID (use in title) | Goal | On-disk outcome |
 |------------------------|------|-----------------|
 | **`harness-init`** | Bootstrap harness tree | `{HARNESS_DIR}/`, `{PLAN_DIR}/`, process-artifact gitignore via `mstar harness scaffold`, then `mstar store init` for the ACTIVE store |
-| **`spec-register`** | Register plan in SSOT | ACTIVE registry/workflow/plan rows via `mstar workflow register`, prepared inputs via `mstar plan prepare`; authored spec/plan linkage |
 | **`mirror-plan`** | SSOT main plan file | `{PLAN_DIR}/<plan-id>-<name>.md` with task checkboxes aligned to the host plan body |
+| **`spec-register`** | Register plan in SSOT | ACTIVE registry/workflow/plan rows via `mstar workflow register`, prepared inputs via `mstar plan prepare`; the plan document already exists, because registration reads it |
 
 `spec-register` is an authorized domain operation (engine producer primitives), declares the workflow's delivery kind, and blocks implementation until complete — plan-mode resumes owe the same registration obligation. Semantics → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`.
 

@@ -18,8 +18,8 @@ When the Morning Star harness plugin or `/pm` is active and Cursor **Plan mode**
 Before any implement/code todo, CreatePlan **must** list these three bootstrap todos (in order) and complete them on disk:
 
 1. **`harness-init`** — `{HARNESS_DIR}/`, `{PLAN_DIR}/`, process-artifact gitignore via `mstar harness scaffold`, then `mstar store init` for the ACTIVE store (or `mstar store upgrade` for historical file state)
-2. **`spec-register`** — ACTIVE registry/workflow/plan rows via `mstar workflow register`; prepared inputs via `mstar plan prepare`
-3. **`mirror-plan`** — write the SSOT main plan markdown under `.mstar/plans/` (or resolved `{PLAN_DIR}`)
+2. **`mirror-plan`** — write the SSOT main plan markdown under `.mstar/plans/` (or resolved `{PLAN_DIR}`)
+3. **`spec-register`** — ACTIVE registry/workflow/plan rows via `mstar workflow register`; prepared inputs via `mstar plan prepare`
 
 ## Implement todo done gate
 
@@ -60,4 +60,4 @@ When the user clicks **Build** or Cursor switches from Plan mode to Agent mode:
 
 ## Detail
 
-Shared contract → **`references/_shared/plan-mode-bridge-core.md`**. Cursor specifics → **`mstar-host`** → `references/cursor-plan-mode-bridge.md`. Conflict with harness invariants → **`mstar-harness-core`** wins.
+Shared contract → **`mstar-host`** → `references/_shared/plan-mode-bridge-core.md`. Cursor specifics → **`mstar-host`** → `references/cursor-plan-mode-bridge.md`. Conflict with harness invariants → **`mstar-harness-core`** wins.
