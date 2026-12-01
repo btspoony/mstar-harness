@@ -1,0 +1,354 @@
+# Reusable lint workflow. A consumer repository adds one caller step:
+#
+#   - uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
+#     with:
+#       checks: code
+#       version: 5.0.2
+#
+# The input table and the check -> command mapping are documented in
+# README.md ("CI lint workflow"). Every check runs `mstar-harness lint` with
+# `--profile <profile>` and, unless `annotations` is false, `--annotations`,
+# so each violation lands as a GitHub annotation on the files view. Under the
+# default `strict: false` the run judges the CHANGE against the merge base
+# (checkout fetch-depth: 0); `strict: true` judges the whole corpus instead.
+name: Lint
+
+on:
+  workflow_call:
+    inputs:
+      checks:
+        description: Comma-separated subset of code, adr, specs, knowledge, skill, markdown
+        required: true
+        type: string
+      version:
+        description: Exact published @mstar-harness/cli version (X.Y.Z, no v prefix, no range)
+        required: true
+        type: string
+      profile:
+        description: Rule profile, generic (default) or mstar
+        required: false
+        type: string
+        default: generic
+      target:
+        description: Target of the code, skill and markdown checks only
+        required: false
+        type: string
+        default: "."
+      strict:
+        description: Lint the whole corpus instead of the change against the merge base
+        required: false
+        type: boolean
+        default: false
+      annotations:
+        description: Emit one ::error annotation per violation
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      # Refuses a malformed version, an unknown check or profile (naming the
+      # allowed set) and a `skill` check without a concrete target, before
+      # anything is installed. Input values echoed into the runner log are
+      # escaped first (% before the control characters), so a physical newline
+      # in an input cannot change how the log command parses.
+      - name: Validate inputs
+        id: validate
+        env:
+          CHECKS: ${{ inputs.checks }}
+          PROFILE: ${{ inputs.profile }}
+          TARGET: ${{ inputs.target }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          log_escape() {
+            local s="${1//%/%25}"
+            s="${s//$'\r'/%0D}"
+            s="${s//$'\n'/%0A}"
+            printf '%s' "$s"
+          }
+          # Anchored on the WHOLE string ([[ =~ ]], not grep): a physical
+          # newline inside the input must not let one matching line through.
+          # Each prerelease identifier follows the same rule the release
+          # validator enforces: numeric segments have NO leading zero unless
+          # the segment is exactly 0, and every segment needs at least one
+          # alphanumeric character ("5.0.2-.." / "5.0.2-alpha.01" refuse).
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-([0-9]|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.([0-9]|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$ ]]; then
+            echo "::error::version must be an exact published @mstar-harness/cli version like 5.0.2 (X.Y.Z, optionally X.Y.Z-<prerelease>); got \"$(log_escape "$VERSION")\""
+            exit 1
+          fi
+          # A physical newline is NOT a separator: items split on commas only.
+          case "$CHECKS" in
+            *$'\n'*|*$'\r'*)
+              echo "::error::checks must be a subset of code, adr, specs, knowledge, skill, markdown; got \"$(log_escape "$CHECKS")\""
+              exit 1
+              ;;
+          esac
+          selected=""
+          while IFS= read -r value || [ -n "$value" ]; do
+            # Surrounding whitespace only; any INTERNAL whitespace fails the
+            # exact match below, so "code adr" is refused instead of matching
+            # two checks through substring containment.
+            value="${value#"${value%%[![:space:]]*}"}"
+            value="${value%"${value##*[![:space:]]}"}"
+            if [ -z "$value" ]; then continue; fi
+            case "$value" in
+              code|adr|specs|knowledge|skill|markdown) ;;
+              *)
+                echo "::error::checks must be a subset of code, adr, specs, knowledge, skill, markdown; got \"$(log_escape "$CHECKS")\""
+                exit 1
+                ;;
+            esac
+            case " $selected " in
+              *" $value "*) ;;
+              *) selected="$selected $value" ;;
+            esac
+          done < <(printf '%s' "$CHECKS" | tr ',' '\n')
+          if [ -z "$selected" ]; then
+            echo "::error::checks must be a subset of code, adr, specs, knowledge, skill, markdown; got \"$(log_escape "$CHECKS")\""
+            exit 1
+          fi
+          case "$PROFILE" in
+            generic|mstar) ;;
+            *)
+              echo "::error::profile must be generic or mstar; got \"$(log_escape "$PROFILE")\""
+              exit 1
+              ;;
+          esac
+          case " $selected " in
+            *" skill "*)
+              trimmed_target="${TARGET//[[:space:]]/}"
+              if [ -z "$trimmed_target" ] || [ "$trimmed_target" = "." ]; then
+                echo "::error::skill needs a target naming one skill directory that contains SKILL.md"
+                exit 1
+              fi
+              ;;
+          esac
+          # The checks run in the README table's order regardless of input order.
+          ordered=""
+          for value in code adr specs knowledge skill markdown; do
+            case " $selected " in
+              *" $value "*) ordered="$ordered $value" ;;
+            esac
+          done
+          # Padded so the per-check `contains(...)` conditions below match whole names.
+          echo "checks=$ordered " >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Every candidate base (and origin/<default>) must be reachable for merge-base.
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      # Mirrors the comment gate's base resolution in ci.yml: PR base ->
+      # merge-group base -> push `before` (unless all zeros) ->
+      # origin/<default branch>. Skipped under `strict: true`, which judges
+      # the whole corpus and passes no --diff-base.
+      - name: Resolve lint base
+        id: base
+        if: inputs.strict == false
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          base="${PR_BASE:-${MERGE_GROUP_BASE:-${PUSH_BEFORE:-}}}"
+          case "$base" in *[!0]*) ;; *) base="" ;; esac  # an all-zero sha is no commit
+          if [ -n "$base" ] && git merge-base "$base" HEAD >/dev/null 2>&1; then
+            merge="$(git merge-base "$base" HEAD)"
+          else
+            # A new branch has no pushed-from commit, so the branch point is the comparison.
+            merge="$(git merge-base "origin/${DEFAULT_BRANCH:-main}" HEAD 2>/dev/null || true)"
+          fi
+          if [ -z "$merge" ]; then
+            echo "::error::no merge base resolves for lint - the checkout needs fetch-depth: 0 (base ${base:-<none>})"
+            exit 1
+          fi
+          echo "merge=$merge" >> "$GITHUB_OUTPUT"
+
+      # A call at @v5 must BE the commit v<version> points at, so a consumer
+      # never runs unreleased code. job.workflow_ref / job.workflow_sha
+      # describe the reusable workflow itself; github.workflow_* would
+      # describe the caller.
+      - name: Check the CLI version against the called ref
+        env:
+          WORKFLOW_REF: ${{ job.workflow_ref }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+          REPOSITORY: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          caller="${WORKFLOW_REF%%@*}"
+          caller="${caller%/.github/workflows/lint.yml}"
+          if [ "$caller" = "$REPOSITORY" ]; then
+            # The same-repository `uses: ./...` self-test (ci.yml) calls this
+            # file at the PR head, which no published tag can point at yet.
+            echo "::notice::same-repository call at ${WORKFLOW_REF#*@}; the version/ref check is skipped"
+            exit 0
+          fi
+          if ! git fetch --depth=1 "https://github.com/${caller}.git" "refs/tags/v${VERSION}"; then
+            echo "::error::v${VERSION} is not a published tag"
+            exit 1
+          fi
+          tagged="$(git rev-parse "FETCH_HEAD^{commit}")"
+          if [ "$tagged" != "$WORKFLOW_SHA" ]; then
+            echo "::error::lint.yml was called at ${WORKFLOW_REF#*@} (${WORKFLOW_SHA}) but v${VERSION} is tagged at ${tagged}; set version to the release that tag points at"
+            exit 1
+          fi
+
+      # Fails on an unpublished version; npx reuses the cache in every check
+      # below. The probe keeps the workflow loadable against a CLI published
+      # before --profile / --annotations existed (the current `latest` at
+      # pre-release time): those flags are passed only when `lint --help`
+      # advertises them, and a notice records the downgrade — so a caller
+      # pinned to the previous release still passes, and the flags switch on
+      # with the release that carries them.
+      - name: Install the CLI
+        id: install
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          npx -y "@mstar-harness/cli@${VERSION}" --version
+          help="$(npx -y "@mstar-harness/cli@${VERSION}" lint --help 2>&1 || true)"
+          if printf '%s' "$help" | grep -q -- '--profile'; then
+            echo "profile=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::@mstar-harness/cli@${VERSION} does not advertise --profile; running without it"
+            echo "profile=false" >> "$GITHUB_OUTPUT"
+          fi
+          if printf '%s' "$help" | grep -q -- '--annotations'; then
+            echo "annotations=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::@mstar-harness/cli@${VERSION} does not advertise --annotations; running without it"
+            echo "annotations=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # One step per check, in the README table's order; the first failing
+      # check fails the job (fail-fast, no continue-on-error). adr / specs /
+      # knowledge resolve their corpus through the CLI and never read `target`.
+      - name: Lint code
+        if: contains(steps.validate.outputs.checks, ' code ')
+        env:
+          VERSION: ${{ inputs.version }}
+          TARGET: ${{ inputs.target }}
+          PROFILE: ${{ inputs.profile }}
+          ANNOTATIONS: ${{ inputs.annotations }}
+          HAS_PROFILE: ${{ steps.install.outputs.profile }}
+          HAS_ANNOTATIONS: ${{ steps.install.outputs.annotations }}
+          BASE: ${{ steps.base.outputs.merge }}
+        run: |
+          set -euo pipefail
+          args=(--type code)
+          if [ "$HAS_PROFILE" = "true" ]; then args+=(--profile "$PROFILE"); fi
+          if [ -n "$BASE" ]; then args+=(--diff-base "$BASE"); fi
+          if [ "$ANNOTATIONS" = "true" ] && [ "$HAS_ANNOTATIONS" = "true" ]; then args+=(--annotations); fi
+          npx -y "@mstar-harness/cli@${VERSION}" lint "$TARGET" "${args[@]}"
+
+      - name: Lint adr
+        if: contains(steps.validate.outputs.checks, ' adr ')
+        env:
+          VERSION: ${{ inputs.version }}
+          PROFILE: ${{ inputs.profile }}
+          ANNOTATIONS: ${{ inputs.annotations }}
+          HAS_PROFILE: ${{ steps.install.outputs.profile }}
+          HAS_ANNOTATIONS: ${{ steps.install.outputs.annotations }}
+          BASE: ${{ steps.base.outputs.merge }}
+        run: |
+          set -euo pipefail
+          args=(--type adr)
+          if [ "$HAS_PROFILE" = "true" ]; then args+=(--profile "$PROFILE"); fi
+          if [ -n "$BASE" ]; then args+=(--diff-base "$BASE"); fi
+          if [ "$ANNOTATIONS" = "true" ] && [ "$HAS_ANNOTATIONS" = "true" ]; then args+=(--annotations); fi
+          npx -y "@mstar-harness/cli@${VERSION}" lint "${args[@]}"
+
+      - name: Lint specs
+        if: contains(steps.validate.outputs.checks, ' specs ')
+        env:
+          VERSION: ${{ inputs.version }}
+          PROFILE: ${{ inputs.profile }}
+          ANNOTATIONS: ${{ inputs.annotations }}
+          HAS_PROFILE: ${{ steps.install.outputs.profile }}
+          HAS_ANNOTATIONS: ${{ steps.install.outputs.annotations }}
+          BASE: ${{ steps.base.outputs.merge }}
+        run: |
+          set -euo pipefail
+          args=(--type specs)
+          if [ "$HAS_PROFILE" = "true" ]; then args+=(--profile "$PROFILE"); fi
+          if [ -n "$BASE" ]; then args+=(--diff-base "$BASE"); fi
+          if [ "$ANNOTATIONS" = "true" ] && [ "$HAS_ANNOTATIONS" = "true" ]; then args+=(--annotations); fi
+          npx -y "@mstar-harness/cli@${VERSION}" lint "${args[@]}"
+
+      - name: Lint knowledge
+        if: contains(steps.validate.outputs.checks, ' knowledge ')
+        env:
+          VERSION: ${{ inputs.version }}
+          PROFILE: ${{ inputs.profile }}
+          ANNOTATIONS: ${{ inputs.annotations }}
+          HAS_PROFILE: ${{ steps.install.outputs.profile }}
+          HAS_ANNOTATIONS: ${{ steps.install.outputs.annotations }}
+          BASE: ${{ steps.base.outputs.merge }}
+        run: |
+          set -euo pipefail
+          args=(--type knowledge)
+          if [ "$HAS_PROFILE" = "true" ]; then args+=(--profile "$PROFILE"); fi
+          if [ -n "$BASE" ]; then args+=(--diff-base "$BASE"); fi
+          if [ "$ANNOTATIONS" = "true" ] && [ "$HAS_ANNOTATIONS" = "true" ]; then args+=(--annotations); fi
+          npx -y "@mstar-harness/cli@${VERSION}" lint "${args[@]}"
+
+      - name: Lint skill
+        if: contains(steps.validate.outputs.checks, ' skill ')
+        env:
+          VERSION: ${{ inputs.version }}
+          TARGET: ${{ inputs.target }}
+          PROFILE: ${{ inputs.profile }}
+          ANNOTATIONS: ${{ inputs.annotations }}
+          HAS_PROFILE: ${{ steps.install.outputs.profile }}
+          HAS_ANNOTATIONS: ${{ steps.install.outputs.annotations }}
+          BASE: ${{ steps.base.outputs.merge }}
+        run: |
+          set -euo pipefail
+          # One skill, not a directory of them: the caller names one skill
+          # directory and this check lints exactly its SKILL.md, so a valid
+          # SKILL.md beside helper files is judged alone and an empty
+          # directory cannot pass silently.
+          if [ ! -f "$TARGET/SKILL.md" ]; then
+            echo "::error::skill needs a target naming one skill directory that contains SKILL.md"
+            exit 1
+          fi
+          args=(--type skill)
+          if [ "$HAS_PROFILE" = "true" ]; then args+=(--profile "$PROFILE"); fi
+          if [ -n "$BASE" ]; then args+=(--diff-base "$BASE"); fi
+          if [ "$ANNOTATIONS" = "true" ] && [ "$HAS_ANNOTATIONS" = "true" ]; then args+=(--annotations); fi
+          npx -y "@mstar-harness/cli@${VERSION}" lint "$TARGET/SKILL.md" "${args[@]}"
+
+      - name: Lint markdown
+        if: contains(steps.validate.outputs.checks, ' markdown ')
+        env:
+          VERSION: ${{ inputs.version }}
+          TARGET: ${{ inputs.target }}
+          PROFILE: ${{ inputs.profile }}
+          ANNOTATIONS: ${{ inputs.annotations }}
+          HAS_PROFILE: ${{ steps.install.outputs.profile }}
+          HAS_ANNOTATIONS: ${{ steps.install.outputs.annotations }}
+          BASE: ${{ steps.base.outputs.merge }}
+        run: |
+          set -euo pipefail
+          args=(--type markdown)
+          if [ "$HAS_PROFILE" = "true" ]; then args+=(--profile "$PROFILE"); fi
+          if [ -n "$BASE" ]; then args+=(--diff-base "$BASE"); fi
+          if [ "$ANNOTATIONS" = "true" ] && [ "$HAS_ANNOTATIONS" = "true" ]; then args+=(--annotations); fi
+          npx -y "@mstar-harness/cli@${VERSION}" lint "$TARGET" "${args[@]}"

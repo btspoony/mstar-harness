@@ -1375,3 +1375,65 @@ describe("lint names every candidate path a corpus refusal tried", () => {
     });
   });
 });
+
+describe("lint --annotations", () => {
+  /** see packages/commands/src/families/validation.ts annotate — runLint with a stderr capture (and the real spawn seam the diff/pointer rules need). */
+  async function runLintCapture(cwd: string, input: Record<string, unknown>) {
+    const stderr: string[] = [];
+    const definition = lintDefinition();
+    const base = invocation(cwd);
+    const envelope = await definition.execute(definition.input.parse({ profile: "mstar", ...input }), {
+      ...base,
+      effects: { ...base.effects, spawn: realSpawn, writeStderr: (line: string) => stderr.push(line) },
+    });
+    return { envelope, stderr };
+  }
+
+  test("one stderr command per violation, and the default envelope and count lines are unchanged", async () => {
+    await withTree({ "scan.ts": "// shortcut: one queue\nconst a = 1;\n" }, async (dir) => {
+      const without = await runLintCapture(dir, { target: "scan.ts" });
+      const withFlag = await runLintCapture(dir, { target: "scan.ts", annotations: true });
+      expect(JSON.stringify(withFlag.envelope)).toBe(JSON.stringify(without.envelope));
+      expect(without.stderr).toEqual(["unclassified comments: 0"]);
+      const file = join(dir, "scan.ts");
+      expect(withFlag.stderr).toEqual([
+        "unclassified comments: 0",
+        `::error file=${file},line=1::lint.simplify.no-upgrade-path - shortcut marker at line 1 records no bound - state when to upgrade or where its removal is tracked (comments.md \u00a7 Markers)`,
+      ]);
+    });
+  });
+
+  test("a violation with no line omits line= and never invents one", async () => {
+    await withTree({ "bad/SKILL.md": "# Body\n" }, async (dir) => {
+      const { envelope, stderr } = await runLintCapture(dir, { target: "bad/SKILL.md", annotations: true });
+      if (envelope.status !== "refused") throw new Error(`expected a refusal envelope, got ${envelope.status}`);
+      expect(stderr).toEqual([`::error file=${join(dir, "bad/SKILL.md")}::lint.frontmatter.missing - no YAML frontmatter block found \u2014 a skill file must open with a \`---\` fenced frontmatter (mstar-skill-authoring \u00a7 Frontmatter Contract)`]);
+    });
+  });
+
+  test("%, comma and colon escaping follows the workflow-command grammar", async () => {
+    await withRepo({ "docs/esc,a:b.md": "[x](missing%20target.md)\n" }, async (dir) => {
+      const { stderr } = await runLintCapture(dir, { target: "docs", type: "markdown", annotations: true });
+      expect(stderr).toEqual([
+        `::error file=${join(dir, "docs")}/esc%2Ca%3Ab.md,line=1::lint.markdown.link-missing-target - link "missing%2520target.md" is missing-target at line 1`,
+      ]);
+    });
+  });
+
+  test("comment ratchet violations carry their line under --diff-base", async () => {
+    await withRepo({ "scan.ts": "const a = 1;\n" }, async (dir) => {
+      const git = (...args: string[]): void => {
+        execFileSync("git", ["-c", "user.email=lint-test@example.com", "-c", "user.name=Lint Test", "-c", "commit.gpgsign=false", ...args], { cwd: dir, stdio: "ignore" });
+      };
+      writeFileSync(join(dir, "scan.ts"), "// some remark\nconst b = 2;\n// see docs/absent.md\nconst c = 3;\n");
+      git("add", "-A");
+      git("commit", "-q", "-m", "change");
+      const { stderr } = await runLintCapture(dir, { target: "scan.ts", diffBase: "HEAD~1", annotations: true });
+      const errors = stderr.filter((line) => line.startsWith("::error "));
+      expect(errors).toEqual([
+        expect.stringContaining(`file=${join(dir, "scan.ts")},line=1::lint.comment.unclassified`),
+        expect.stringContaining(`file=${join(dir, "scan.ts")},line=3::lint.comment.pointer-unresolved`),
+      ]);
+    });
+  });
+});
