@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import path, { dirname, join } from "node:path";
 import type { CommandEffects, CommandEnvelope, InvocationContext } from "../types.js";
 import { getCommandDefinitions } from "../definitions.js";
 import { getCommandSchemas } from "./schema.js";
@@ -37,7 +37,8 @@ function lintDefinition() {
 
 /** Every fixture in this file states this harness's methodology contract
  * (plan bar, ADR buckets, spec skeleton, acceptance/iteration schemas), so a
- * run names `--profile mstar`; a case asking the generic question overrides it. */
+ * run names `--profile mstar`; a case asking the generic question overrides it.
+ * see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles */
 async function runLint(cwd: string, input: Record<string, unknown>) {
   const definition = lintDefinition();
   return definition.execute(definition.input.parse({ profile: "mstar", ...input }), invocation(cwd));
@@ -200,6 +201,40 @@ describe("lint generic matrix", () => {
       (dir) => runLint(dir, { target: "knowledge", type: "knowledge", profile: "generic" }),
     );
     expect(lintCodes(generic)).toEqual(["compound.schema.missing-frontmatter"]);
+  });
+
+  test("an explicit single file of an mstar-only type keeps its row and carries no generic violation", async () => {
+    const result = await withTree(
+      { "STRATEGY.md": "# Strategy\n\nNo sections here.\n" },
+      (dir) => runLint(dir, { target: "STRATEGY.md", profile: "generic" }),
+    );
+    expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+    expect(lintFiles(result)).toHaveLength(1);
+    expect(lintCodes(result)).toEqual([]);
+  });
+
+  test("a non-Markdown file under plans/ is code, so a walk and --type code agree", async () => {
+    const tree = { "plans/scan.ts": "// shortcut: one queue\nconst a = 1;\n" };
+    const walked = await withTree(tree, (dir) => runLint(dir, { target: dir, profile: "generic" }));
+    const forced = await withTree(tree, (dir) => runLint(dir, { target: "plans", type: "code", profile: "generic" }));
+    expect(lintCodes(walked)).toEqual(["lint.simplify.no-upgrade-path"]);
+    expect(lintFiles(walked).map((file) => path.basename(file))).toEqual(lintFiles(forced).map((file) => path.basename(file)));
+  });
+
+  test("a template inside a bucket keeps the fence check under generic", async () => {
+    const tree = { "adr/implemented/architecture/TEMPLATE.md": `${ADR}\n\`\`\`\nunclosed\n` };
+    const generic = await withTree(tree, (dir) => runLint(dir, { target: "adr", type: "adr", profile: "generic" }));
+    expect(lintCodes(generic)).toEqual(["lint.adr.fence-unclosed"]);
+  });
+
+  test("the refusal recovery keeps the profile and the type that selected the check", async () => {
+    const result = await withTree(
+      { "review/pm-acceptance.md": ACCEPTANCE_REPORT.replace("gate: pm-acceptance\n", "") },
+      (dir) => runLint(dir, { target: "review/pm-acceptance.md", type: "acceptance" }),
+    );
+    const recovery = result.status === "ok" ? "" : String(result.details?.recovery ?? "");
+    expect(recovery).toContain("--type acceptance");
+    expect(recovery).toContain("--profile mstar");
   });
 
   test("code: the comment rules are identical under both profiles", async () => {
@@ -666,7 +701,8 @@ function lintFiles(envelope: CommandEnvelope): string[] {
   return rows.flatMap((row: unknown) => row !== null && typeof row === "object" && "file" in row && typeof row.file === "string" ? [row.file] : []);
 }
 
-/** Every violation code across an envelope's `results[]` rows, in row order. */
+/** Every violation code across an envelope's `results[]` rows, in row order.
+ * see packages/commands/src/families/validation.ts `lintOne` */
 function lintCodes(envelope: CommandEnvelope): string[] {
   const rows: unknown = envelope.details?.results ?? (envelope.status === "ok" && envelope.data !== null && typeof envelope.data === "object" && "results" in envelope.data ? envelope.data.results : undefined);
   if (!Array.isArray(rows)) return [];

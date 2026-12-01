@@ -186,8 +186,9 @@ describe("mstar lint --type finding", () => {
   });
 
   test("--type without a target → usage, exit 2", () => {
-    // `target` is optional on this branch (a corpus type resolves its own
+    // why: `target` is optional on this branch (a corpus type resolves its own
     // directory), so the missing-target refusal is the command's own usage.
+    // see packages/commands/src/families/validation.ts `lint` case
     const result = runCli(["lint", "--type", "finding", "--profile", "mstar"]);
     expect(result.exitCode).toBe(2);
     expect(envelope(result)).toMatchObject({ command: "lint", status: "usage", code: "usage" });

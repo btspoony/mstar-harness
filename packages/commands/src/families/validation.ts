@@ -279,18 +279,24 @@ const skipDirs: Record<string, true> = { node_modules: true, ".git": true, dist:
 type LintType = "plan" | "skill" | "strategy" | "report" | "code" | "finding" | "provenance" | "specs" | "adr" | "acceptance" | "iteration" | "knowledge";
 /** The types whose whole rule set is this harness's methodology: the generic
  * profile has no rule for them, so an explicit `--type` refuses and a walk
- * skips the file. */
+ * skips the file.
+ * see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles */
 const MSTAR_ONLY_TYPES: readonly LintType[] = ["plan", "strategy", "report", "finding", "acceptance", "iteration", "provenance"];
 const MSTAR_ONLY_TYPES_LIST = MSTAR_ONLY_TYPES.join(" | ");
 function lintType(file: string): LintType | null {
   const base = path.basename(file);
+  // why: the dialect rules belong to code, so a non-Markdown file is code no
+  // matter which directory it sits in - `plans/scan.ts` is not a plan.
+  // see packages/commands/src/families/validation.ts `lintType`
+  const ext = path.extname(base).toLowerCase();
+  if (ext !== ".md" && codeExtensions[ext] === true) return "code";
   if (base === "delivery-compass.md") return "iteration";
   if (base === "STRATEGY.md") return "strategy";
   if (base === "SKILL.md") return "skill";
   if (/^task-\d+-report\.md$/i.test(base)) return "report";
   const dir = path.dirname(file);
   if (dir.includes(`${path.sep}plans${path.sep}`) || dir.endsWith(`${path.sep}plans`) || /^\d{8}-[a-z0-9.-]+\.md$/i.test(base)) return "plan";
-  return codeExtensions[path.extname(base).toLowerCase()] ? "code" : null;
+  return null;
 }
 /** The ADR root a record file belongs to: walk `{bucket}/{class}/` upward.
  * A file outside that shape has no root, so no record check applies. */
@@ -438,6 +444,7 @@ function lintDocLayer(
   // why: under `generic` a named ADR file earns only the fence check — the
   // `{bucket}/{class}/` usage refusal and the record contract are this
   // harness's layout.
+  // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
   if (profile === "generic") {
     return lintAdrDoc(readFileSync(target, "utf8"), target).map((failure) => ({
       ok: false as const, severity: "medium" as const, code: failure.code, message: failure.message, fix: failure.recovery,
@@ -601,16 +608,23 @@ function pointerResolves(target: string, cwd: string): boolean {
 }
 /** why: the two arms are not the same question - `undefined` means no ratchet
  * (every comment is reported), an empty list means the diff does not touch this
- * file, so it reports none. */
+ * file, so it reports none.
+ * see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles */
 type TouchedLines = readonly (readonly [number, number])[];
 function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, type?: LintType, prVariant = false, touched?: TouchedLines, profile: LintProfile = "mstar"): { violations: Violation[]; markers: string[] } {
+  const resolved = type ?? lintType(file);
+  // why: the generic profile has no rule for an mstar-only type, whether a
+  // walk inferred it or the caller named one file - the row stays (an MCP
+  // caller reads the file it named) and carries no violation.
+  // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
+  if (resolved !== null && profile === "generic" && (MSTAR_ONLY_TYPES as readonly string[]).includes(resolved)) return { violations: [], markers: [] };
   const text = readFileSync(file, "utf8");
   // why: the comment rules are the language's, so the file name picks the
   // dialect - a Python `//` is floor division and a `#` opens its comment.
   const dialect = sourceDialect(file);
   const violations: Violation[] = [];
   const markers: string[] = [];
-  switch (type ?? lintType(file)) {
+  switch (resolved) {
     case "plan": violations.push(...planQualityBar(text).violations); break;
     case "skill":
       // why: under `generic` only the frontmatter PRESENCE rule holds; the name
@@ -1024,6 +1038,7 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
         // why: an explicit mstar-only type under the default profile would run
         // no rule and answer a convincing empty verdict, so it is a usage
         // refusal naming the profile that has rules for it.
+        // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
         if (profile === "generic" && forced !== undefined && (MSTAR_ONLY_TYPES as readonly string[]).includes(forced)) {
           throw new SddScriptError(`usage: lint --type ${forced} runs mstar rules only - pass --profile mstar (generic has no rule for ${MSTAR_ONLY_TYPES_LIST})`, 2);
         }
@@ -1052,14 +1067,16 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
           // see docs/knowledge/conventions/brief-acceptance-declarations.md
           throw new SddScriptError(`usage: lint <report.md> --type acceptance — the acceptance type validates one PM acceptance report and does not walk a directory; name the report file`, 2);
         }
-        // why: the recovery must rerun the SAME check, and `acceptance` is the
-        // one type whose filename inference never reproduces it, so that arm
-        // names its flag verbatim. Both arms stay literal: the refusal prover
-        // evaluates recovery text statically and cannot read `--type ${forced}`.
-        // see docs/knowledge/conventions/brief-acceptance-declarations.md
+        // why: the rerun must reproduce the SAME check - a dropped --profile
+        // would refuse an mstar-only type or silently judge by the generic
+        // column instead. Every arm stays literal: the refusal prover evaluates
+        // recovery text statically.
+        // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
         const rerun = forced === "acceptance"
-          ? "Resolve each reported lint violation, then rerun mstar lint <target> --type acceptance."
-          : "Resolve each reported lint violation, then rerun mstar lint <target>, repeating the same --type value if you supplied one.";
+          ? "Resolve each reported lint violation, then rerun mstar lint <target> --type acceptance --profile mstar."
+          : profile === "mstar"
+            ? "Resolve each reported lint violation, then rerun mstar lint <target> --profile mstar, repeating the same --type value if you supplied one."
+            : "Resolve each reported lint violation, then rerun mstar lint <target>, repeating the same --type value if you supplied one.";
         // see skills/mstar-coding-behavior/references/comments.md § Ratchet — one
         // diff map serves the line-level code arm and the file-level document arms.
         const changed = input.diffBase === undefined ? undefined : await changedLineRanges(context, input.diffBase);
@@ -1162,9 +1179,9 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
         const walked = selected ?? (!isDir ? [abs] : accept === undefined ? collectTargets(abs) : collectTargets(abs, accept));
         // why: an inferred mstar-only type has no rule under the default
         // profile, so a WALKED directory reports no row for it instead of an
-        // empty verdict a caller would read as a pass. A name the caller gave
-        // is judged as itself, and an explicit type keeps its own selection:
-        // its generic column decides what runs.
+        // empty verdict a caller would read as a pass; a name the caller gave
+        // keeps its row and `lintOne` returns it empty.
+        // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
         const targets = forced !== undefined || profile === "mstar" || !isDir
           ? walked
           : walked.filter((file) => {

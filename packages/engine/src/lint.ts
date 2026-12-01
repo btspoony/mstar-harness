@@ -2142,6 +2142,7 @@ export function lintSpecsTree(dir: string, options: LintProfileOptions = {}): Ga
   }
   // why: the two `lint.specs.link-missing` branches share a code, so the
   // mstar-only "not linked" arm is separated here, at the source.
+  // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
   if (generic) return { ok: violations.length === 0, violations };
   for (const doc of specs) {
     if (linked.has(doc.rel)) continue;
@@ -2242,7 +2243,8 @@ const ADR_BUCKET_STATUS: Record<AdrBucket, string> = {
   archived: "implemented",
 };
 
-/** Every line before the first level-2 ATX heading. */
+/** Every line before the first level-2 ATX heading, outside fences.
+ * see packages/engine/src/lint.ts `unfencedLines` */
 function adrHeaderLines(text: string): string[] {
   const lines = unfencedLines(text);
   const end = lines.findIndex((line) => line.startsWith("## "));
@@ -2269,6 +2271,10 @@ export function lintAdrDoc(document: string, name: string): AdrLintFailure[] {
   return toggles.length % 2 === 1 ? [unclosedFenceFailure(name, toggles)] : [];
 }
 
+/** The mstar record contract: bucket and class membership, the `Status` and
+ * `Archived:` lines, the per-bucket sections, the filename shape and fence
+ * closure.
+ * see skills/mstar-doc-corpus/references/adr.md § Directory shape */
 function checkAdrRecord(path: string, relPath: string, bucket: AdrBucket, push: (failure: AdrLintFailure) => void): void {
   if (!ADR_RECORD_NAME.test(basename(path))) {
     push({
@@ -2396,9 +2402,8 @@ function checkAdrRecord(path: string, relPath: string, bucket: AdrBucket, push: 
  * non-record files (`README.md`, `{bucket}/TEMPLATE.md`, `.gitkeep`) are
  * ignored; a missing directory passes with zero records.
  *
- * Under `generic` only the fence check runs: bucket and class membership, the
- * `Status`/`Archived:` lines, the per-bucket sections, the filename shape and
- * the `INDEX.md` ban are this harness's ADR contract.
+ * Under `generic` only the fence check runs, per the published rule profile.
+ * see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
  */
 export function lintAdrTree(dir: string, options: LintProfileOptions = {}): AdrLintResult {
   const result: AdrLintResult = { records: 0, failures: [] };
@@ -2408,9 +2413,12 @@ export function lintAdrTree(dir: string, options: LintProfileOptions = {}): AdrL
 
   if (options.profile === "generic") {
     for (const doc of collectMarkdown(dir)) {
-      // A template is deliberately partial and an index is prose; neither is a
-      // record, so neither is fence-checked.
-      if (doc.rel === "README.md" || basename(doc.path) === "TEMPLATE.md") continue;
+      // why: the record walk covers `{bucket}/{class}/`, so only the bucket-root
+      // template and the tree index sit outside it; a deeper template keeps the
+      // fence check.
+      // see docs/adr/README.md
+      const segments = doc.rel.split("/");
+      if (doc.rel === "README.md" || (segments.length === 2 && segments[1] === "TEMPLATE.md")) continue;
       result.records++;
       const toggles = fenceLines(readFileSync(doc.path, "utf8"));
       if (toggles.length % 2 === 1) result.failures.push(unclosedFenceFailure(doc.rel, toggles));
