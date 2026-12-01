@@ -947,6 +947,22 @@ describe("lint --diff-base writes no Git state", () => {
 });
 
 describe("lint names every candidate path a corpus refusal tried", () => {
+  test("`.agents/specs` existing as a FILE still names the whole chain", async () => {
+    // see packages/engine/src/path.ts trackedDirCandidates — the resolver stops
+    // at `.agents/specs` because the path exists, then the directory check
+    // refuses; that branch must report the same chain, not only the one path.
+    await withRepo({ ".agents/specs": "a file, not a corpus\n" }, async (dir) => {
+      const result = await runLintInRepo(dir, { type: "specs" });
+      if (result.status !== "refused") throw new Error(`expected a refusal envelope, got ${result.status}`);
+      expect(result.code).toBe("lint.corpus.absent");
+      expect(result.message).toContain(`is ${join(dir, ".agents", "specs")}, which is a file`);
+      for (const candidate of [".agents/specs", "docs/specs", "specs"]) {
+        expect(result.message).toContain(join(dir, candidate));
+      }
+      expect(result.details?.recovery).toContain("declare specs_dir in .mstarc as a directory");
+    });
+  });
+
   test("a candidate that exists as a file is named alongside the resolved path", async () => {
     // see packages/engine/src/path.ts trackedDirCandidates — the chain is one
     // list; the refusal must not collapse it to the single resolved path.

@@ -247,17 +247,20 @@ export type ResolveSpecsDirOptions = {
  * The directories a corpus resolver tests, in order, WITHOUT touching the
  * filesystem beyond the `.mstarc` read: the declared value when one is in
  * scope (resolved against the config's own directory, and the only path tried),
- * else the documented candidate chain. Read-only, so `create` never applies.
- * Callers that must NAME what was tried (a refusal) and the resolvers that
- * actually try it read this one list, so the two cannot drift.
+ * else the documented candidate chain anchored at `repoRoot` — the checkout the
+ * caller knows, or the harness dir's parent when it omits one. Read-only, so
+ * `create` never applies. Callers that must NAME what was tried (a refusal) and
+ * the resolvers that actually try it read this one list, so the two cannot
+ * drift.
  */
 export function trackedDirCandidates(
   harnessDir: string,
   key: "specsDir" | "knowledgeDir" | "adrDir",
+  repoRoot?: string,
 ): { declared: string | null; candidates: readonly string[] } {
   const declared = mstarcDirOverride(harnessDir, key);
   if (declared !== null) return { declared, candidates: [declared] };
-  const repoRoot = dirname(resolve(harnessDir));
+  const root = repoRoot === undefined ? dirname(resolve(harnessDir)) : resolve(repoRoot);
   const chain = key === "specsDir"
     ? [[".agents", "specs"], ["docs", "specs"], ["specs"]]
     : key === "adrDir"
@@ -265,7 +268,7 @@ export function trackedDirCandidates(
       : [[".agents", "knowledge"]];
   // see packages/engine/src/path.ts resolveTrackedDir — the list is deduped, so a
   // `.agents` harness tests its own directory once.
-  return { declared: null, candidates: [...new Set(chain.map((segments) => join(repoRoot, ...segments)))] };
+  return { declared: null, candidates: [...new Set(chain.map((segments) => join(root, ...segments)))] };
 }
 
 /**
@@ -293,14 +296,12 @@ export function trackedDirCandidates(
  * repository is expected to carry pre-move specs there.
  */
 export function resolveSpecsDir(harnessDir: string, opts: ResolveSpecsDirOptions = {}): string {
-  const declared = mstarcDirOverride(harnessDir, "specsDir");
+  const repoRoot = opts.repoRoot === undefined ? dirname(resolve(harnessDir)) : resolve(opts.repoRoot);
+  const { declared, candidates } = trackedDirCandidates(harnessDir, "specsDir", repoRoot);
   if (declared !== null) {
     if (opts.create !== false) mkdirSync(declared, { recursive: true });
     return declared;
   }
-  const harness = resolve(harnessDir);
-  const repoRoot = opts.repoRoot === undefined ? dirname(harness) : resolve(opts.repoRoot);
-  const { candidates } = trackedDirCandidates(harness, "specsDir");
   for (const candidate of candidates) {
     if (isDirectory(candidate) && hasFiles(candidate)) return candidate;
   }
@@ -489,15 +490,13 @@ function resolveTrackedDir(
   key: MstarcStringKey,
   name: string,
 ): string {
-  const declared = mstarcDirOverride(harnessDir, key);
+  const repoRoot = opts.repoRoot === undefined ? dirname(resolve(harnessDir)) : resolve(opts.repoRoot);
+  const { declared, candidates } = trackedDirCandidates(harnessDir, key as "knowledgeDir" | "adrDir", repoRoot);
   if (declared !== null) return declared;
-  const harness = resolve(harnessDir);
-  const repoRoot = opts.repoRoot === undefined ? dirname(harness) : resolve(opts.repoRoot);
-  const preferred = join(repoRoot, ".agents", name);
-  const { candidates } = trackedDirCandidates(harness, key as "knowledgeDir" | "adrDir");
   for (const candidate of candidates) {
     if (isDirectory(candidate) && hasFiles(candidate)) return candidate;
   }
+  const preferred = join(repoRoot, ".agents", name);
   if (opts.create !== false) mkdirSync(preferred, { recursive: true });
   return preferred;
 }

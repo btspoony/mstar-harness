@@ -309,57 +309,50 @@ function resolveCorpusDir(context: InvocationContext, type: CorpusType): { ok: t
   if (root === null) throw new SddScriptError(`usage: lint --type ${type} without a target needs a git checkout - ${context.cwd} is not inside one; pass the directory`, 2);
   const harnessDir = path.join(root, ".mstar");
   const entry = corpusDirs[type];
+  // see packages/engine/src/path.ts trackedDirCandidates — ONE fact serves both
+  // the resolution and the refusal, so every path the resolver could have picked
+  // is named whatever branch the run ends in.
+  const fact = trackedDirCandidates(harnessDir, entry.key, root);
   const dir = entry.resolve(harnessDir, { create: false, repoRoot: root });
-  if (!existsSync(dir)) return absentCorpus(harnessDir, type, entry, dir);
+  if (!existsSync(dir)) return corpusRefusal(type, entry, fact, dir, "absent");
   // see packages/commands/src/families/validation.ts `resolveCorpusDir` — a
   // resolved corpus is the TREE it names: a `.mstarc` pointing the key at one
   // file must refuse here, never quietly become the single-document check that
   // an explicitly passed file keeps.
-  if (!statSync(dir).isDirectory()) {
-    return {
-      ok: false,
-      envelope: refusal(
-        "lint",
-        "lint.corpus.absent",
-        `lint --type ${type} - the resolved corpus of --type ${type} is ${dir}, which is a file (\`.mstarc [config] ${entry.mstarcKey}\`); nothing was created`,
-        { type, key: entry.mstarcKey, resolved: dir, candidates: [dir] },
-        type === "adr"
-          ? "declare adr_dir in .mstarc as a directory, create the directory, or pass it as the target"
-          : type === "specs"
-            ? "declare specs_dir in .mstarc as a directory, create the directory, or pass it as the target"
-            : "declare knowledge_dir in .mstarc as a directory, create the directory, or pass it as the target",
-      ),
-    };
-  }
+  if (!statSync(dir).isDirectory()) return corpusRefusal(type, entry, fact, dir, "not-directory");
   return { ok: true, dir };
 }
 
-/** The absent-corpus refusal: the resolved path, the candidates the resolver
- * tried and the key the caller has to write.
+/** The corpus refusal: the resolved path, the declaration when one is in scope,
+ * every candidate the resolver tested, and the key the caller has to write.
  *
  * see skills/mstar-conventions/SKILL.md */
-function absentCorpus(
-  harnessDir: string,
+function corpusRefusal(
   type: CorpusType,
   entry: (typeof corpusDirs)[CorpusType],
+  fact: { declared: string | null; candidates: readonly string[] },
   dir: string,
+  cause: "absent" | "not-directory",
 ): { ok: false; envelope: CommandEnvelope<never> } {
-  // see packages/engine/src/path.ts trackedDirCandidates — the refusal names the
-  // list the resolver itself tests, so a candidate that exists as a FILE (or a
-  // non-empty directory elsewhere in the chain) is not hidden behind one path.
-  const { declared, candidates } = trackedDirCandidates(harnessDir, entry.key);
-  // see scripts/lint-refusal-quality.ts — the prover reads literals only.
+  const { declared, candidates } = fact;
+  const tried = candidates.join(", ");
+  const scope = declared === null ? `no .mstarc [config] ${entry.mstarcKey}` : `.mstarc [config] ${entry.mstarcKey} = ${declared}`;
+  // see scripts/lint-refusal-quality.ts — the prover reads literals only, and a
+  // `not-directory` cause names the shape the declaration has to have.
+  const asDirectory = cause === "not-directory" ? " as a directory" : "";
   const recovery = type === "adr"
-    ? "declare adr_dir in .mstarc, create the directory, or pass it as the target"
+    ? `declare adr_dir in .mstarc${asDirectory}, create the directory, or pass it as the target`
     : type === "specs"
-      ? "declare specs_dir in .mstarc, create the directory, or pass it as the target"
-      : "declare knowledge_dir in .mstarc, create the directory, or pass it as the target";
+      ? `declare specs_dir in .mstarc${asDirectory}, create the directory, or pass it as the target`
+      : `declare knowledge_dir in .mstarc${asDirectory}, create the directory, or pass it as the target`;
   return {
     ok: false,
     envelope: refusal(
       "lint",
       "lint.corpus.absent",
-      `lint --type ${type} - no ${type} corpus at ${dir} (${declared ? `.mstarc [config] ${entry.mstarcKey} = ${declared}` : `no .mstarc [config] ${entry.mstarcKey}`}; candidates tried: ${candidates.join(", ")}); nothing was created`,
+      cause === "absent"
+        ? `lint --type ${type} - no ${type} corpus at ${dir} (${scope}; candidates tried: ${tried}); nothing was created`
+        : `lint --type ${type} - the resolved corpus of --type ${type} is ${dir}, which is a file (${scope}; candidates tried: ${tried}); nothing was created`,
       { type, key: entry.mstarcKey, resolved: dir, candidates },
       recovery,
     ),
