@@ -78,11 +78,12 @@ fetches that tag, and fails unless the tag's commit is the called workflow
 commit. Therefore a call at `@v5` must name the exact release currently pointed
 to by `v5`; an older `version` hard-fails by design.
 
-When `v5` moves to a new stable release, update `version` in the same change as
-the caller ref. The release flow creates the exact `vX.Y.Z` tag first and moves
-`v<major>` only for stable releases. Prereleases publish their exact tag and do
-not move the major tag, so do not pair `@v5` with a prerelease version unless
-that major tag actually points at it.
+When `v5` moves to a new stable release, callers using `@v5` must update
+`version` to that new stable release. Callers that pin an exact workflow ref
+keep that ref and its matching `version` paired. The release flow creates the
+exact `vX.Y.Z` tag first and moves `v<major>` only for stable releases.
+Prereleases publish their exact tag and do not move the major tag, so `@v5`
+must not be paired with a prerelease.
 
 ## Inputs
 
