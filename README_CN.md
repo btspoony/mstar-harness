@@ -169,7 +169,7 @@ jobs:
       version: 5.0.2    # 已发布的 @mstar-harness/cli 确切版本
 ```
 
-`uses:` 写在 job 上而不是 step 上 —— 可复用 workflow 只能在 job 级引用。annotation 在既有违规 code 上携带的 `line` 字段是有意的增量字段：JSON envelope、退出码与 stderr 计数行不变；`--profile` / `--annotations` 是 `mstar lint` 的公开选项，workflow 只在所钉住的 CLI 支持它们时才传递（对较旧 CLI 会输出一条 notice 记录降级）。
+`uses:` 写在 job 上而不是 step 上 —— 可复用 workflow 只能在 job 级引用。关闭开关时 envelope 形状不变，退出码与 stderr 计数行完全一致；既有违规 code 新增可选的 `line` 字段，这是有意的增量字段。`--profile` / `--annotations` 是 `mstar lint` 的公开选项，workflow 只在所钉住的 CLI 列出它们时才传递（对较旧 CLI 会输出一条 notice 记录降级）。
 
 | 输入 | 默认 | 含义 |
 |------|------|------|

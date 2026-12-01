@@ -168,7 +168,7 @@ jobs:
       version: 5.0.2    # exact published @mstar-harness/cli version
 ```
 
-`uses:` sits on the job, not on a step — reusable workflows are referenced at job level only. The `line` field an annotation carries on existing violation codes is an intentional additive field: the JSON envelope, the exit code and the stderr count lines are unchanged, and `--profile` / `--annotations` are public `mstar lint` options that the workflow passes only when the pinned CLI advertises them (a notice records the downgrade for an older CLI).
+`uses:` sits on the job, not on a step — reusable workflows are referenced at job level only. With the flag off the envelope shape is unchanged and the exit code and stderr count lines are identical; existing violation codes gain an optional `line` field, an intentional additive field. `--profile` / `--annotations` are public `mstar lint` options that the workflow passes only when the pinned CLI advertises them (a notice records the downgrade for an older CLI).
 
 | Input | Default | Meaning |
 |-------|---------|---------|

@@ -24,6 +24,11 @@ export type TagFacts = { head: string; exactSha: string | null; majorSha: string
 export type MajorObservation = { sha: string | null; version: string | null };
 export type TagPlan = { createExact: boolean; moveMajor: boolean; reason: string };
 export type Git = (argv: readonly string[]) => void;
+export type RemoteGit = {
+  fetch(argv: readonly string[]): boolean;
+  revParseCommit(ref: string): string | null;
+  readFile(sha: string, path: string): string | null;
+};
 
 /** see scripts/validate-release-version.ts — the same RELEASE_VERSION_RE guards argv there before any tag is pushed. */
 export function majorTagFor(version: string): string {
@@ -63,6 +68,28 @@ export function planTagActions(version: string, facts: TagFacts): TagPlan {
     reasons.push(`${majorTag} already at a newer release → left alone`);
   }
   return { createExact, moveMajor, reason: reasons.join("; ") };
+}
+
+/**
+ * see scripts/release-major-tag.test.ts — the conflict re-read FETCHES the
+ * remote tag's object before reading it: the newer commit may be absent from
+ * the local checkout, and reading package.json from an unfetched sha would
+ * read nothing, report `version: null`, and let the fresh lease overwrite a
+ * NEWER major. A vanished remote tag reads as missing, which re-creates it.
+ */
+export function readRemoteMajor(majorTag: string, git: RemoteGit): MajorObservation {
+  if (!git.fetch(["fetch", "--no-tags", "origin", `refs/tags/${majorTag}`])) return { sha: null, version: null };
+  const sha = git.revParseCommit("FETCH_HEAD^{commit}");
+  let version: string | null = null;
+  if (sha !== null) {
+    try {
+      const manifest = JSON.parse(git.readFile(sha, "package.json") ?? "") as { version?: unknown };
+      version = typeof manifest.version === "string" ? manifest.version : null;
+    } catch {
+      version = null;
+    }
+  }
+  return { sha, version };
 }
 
 /**
@@ -122,10 +149,14 @@ if (import.meta.main) {
     const sha = proc.stdout.toString().trim();
     return proc.exitCode === 0 && sha !== "" ? sha : null;
   };
-  const versionAtCommit = (sha: string | null): string | null => {
+  const showFile = (sha: string, path: string): string | null => {
+    const proc = Bun.spawnSync(["git", "show", `${sha}:${path}`], { stdout: "pipe", stderr: "pipe" });
+    return proc.exitCode === 0 ? proc.stdout.toString() : null;
+  };
+  const versionAt = (sha: string | null): string | null => {
     if (sha === null) return null;
     try {
-      const manifest = JSON.parse(gitOrDie(["show", `${sha}:package.json`])) as { version?: unknown };
+      const manifest = JSON.parse(showFile(sha, "package.json") ?? "") as { version?: unknown };
       return typeof manifest.version === "string" ? manifest.version : null;
     } catch {
       return null;
@@ -136,15 +167,18 @@ if (import.meta.main) {
     const head = gitOrDie(["rev-parse", "HEAD"]);
     const exactSha = tagCommit(`v${version}`);
     const majorSha = tagCommit(majorTag);
-    const facts: TagFacts = { head, exactSha, majorSha, majorVersion: versionAtCommit(majorSha) };
+    const facts: TagFacts = { head, exactSha, majorSha, majorVersion: versionAt(majorSha) };
     const plan = planTagActions(version, facts);
     console.log(`v${version}: ${plan.reason}`);
-    const remoteMajor = (): MajorObservation => {
-      const proc = Bun.spawnSync(["git", "ls-remote", "origin", `refs/tags/${majorTag}`], { stdout: "pipe", stderr: "pipe" });
-      const out = proc.exitCode === 0 ? proc.stdout.toString().trim() : "";
-      const sha = out === "" ? null : out.split("\t")[0]!;
-      return { sha, version: versionAtCommit(sha) };
-    };
+    const remoteMajor = (): MajorObservation => readRemoteMajor(majorTag, {
+      fetch: (argv) => Bun.spawnSync(["git", ...argv], { stdout: "pipe", stderr: "pipe" }).exitCode === 0,
+      revParseCommit: (ref) => {
+        const proc = Bun.spawnSync(["git", "rev-parse", "--quiet", ref], { stdout: "pipe", stderr: "pipe" });
+        const sha = proc.stdout.toString().trim();
+        return proc.exitCode === 0 && sha !== "" ? sha : null;
+      },
+      readFile: showFile,
+    });
     const final = performTagActions(version, facts, (argv) => void gitOrDie(argv), remoteMajor);
     if (final.reason !== plan.reason) console.log(`v${version}: ${final.reason}`);
   } catch (error) {

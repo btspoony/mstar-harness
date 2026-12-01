@@ -3,7 +3,7 @@
  * shapes these specs pin, including the major-tag lease and its conflict path.
  */
 import { describe, expect, test } from "bun:test";
-import { majorTagFor, performTagActions, planTagActions, type Git, type TagFacts } from "./release-major-tag.ts";
+import { majorTagFor, performTagActions, planTagActions, readRemoteMajor, type Git, type RemoteGit, type TagFacts } from "./release-major-tag.ts";
 
 const HEAD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -151,5 +151,52 @@ describe("performTagActions", () => {
     expect(() => performTagActions("5.0.2", facts({ majorSha: "bbbb", majorVersion: "4.9.9" }), git, () => ({ sha: "eeee", version: "4.9.9" })))
       .toThrow("v5 lease conflicted on every attempt; re-run the release step to repair it");
     expect(majorPushes).toBe(3);
+  });
+
+  test("a conflict re-read goes through the fetch path and leaves a newer major alone", () => {
+    const calls: string[][] = [];
+    let majorPushes = 0;
+    const git: Git = (argv) => {
+      if (argv[0] === "push" && argv[2] === "refs/tags/v5") {
+        majorPushes += 1;
+        throw new Error("rejected (lease conflict)");
+      }
+      calls.push([...argv]);
+    };
+    // see scripts/release-major-tag.ts readRemoteMajor — the remote commit is
+    // absent locally, so the read FETCHES the tag's object before the git-show.
+    const reread = () => readRemoteMajor("v5", {
+      fetch: (argv) => {
+        calls.push(["reread:fetch", ...argv]);
+        return true;
+      },
+      revParseCommit: () => "cccc",
+      readFile: (sha, path) => {
+        calls.push(["reread:show", `${sha}:${path}`]);
+        return JSON.stringify({ version: "5.1.0" });
+      },
+    } satisfies RemoteGit);
+    const final = performTagActions("5.0.2", facts({ majorSha: "bbbb", majorVersion: "4.9.9" }), git, reread);
+    expect(majorPushes).toBe(1);
+    expect(final.moveMajor).toBe(false);
+    expect(final.reason).toBe("exact tag absent; v5 already at a newer release → left alone");
+    expect(calls[0]).toEqual(["tag", "-a", "-m", "Release v5.0.2", "v5.0.2"]);
+    expect(calls).toContainEqual(["reread:fetch", "fetch", "--no-tags", "origin", "refs/tags/v5"]);
+    expect(calls).toContainEqual(["reread:show", "cccc:package.json"]);
+  });
+});
+
+describe("readRemoteMajor", () => {
+  test("a vanished remote tag reads as missing so the lease can recreate it", () => {
+    const observation = readRemoteMajor("v5", {
+      fetch: () => false,
+      revParseCommit: () => {
+        throw new Error("no ref to resolve after a failed fetch");
+      },
+      readFile: () => {
+        throw new Error("no object to read after a failed fetch");
+      },
+    });
+    expect(observation).toEqual({ sha: null, version: null });
   });
 });

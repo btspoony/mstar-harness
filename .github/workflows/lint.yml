@@ -74,18 +74,29 @@ jobs:
           }
           # Anchored on the WHOLE string ([[ =~ ]], not grep): a physical
           # newline inside the input must not let one matching line through.
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          # Each prerelease identifier needs at least one alphanumeric
+          # character, so "5.0.2-.." (empty/punctuation-only segments) refuses.
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
             echo "::error::version must be an exact published @mstar-harness/cli version like 5.0.2 (X.Y.Z, optionally X.Y.Z-<prerelease>); got \"$(log_escape "$VERSION")\""
             exit 1
           fi
+          # A physical newline is NOT a separator: items split on commas only.
+          case "$CHECKS" in
+            *$'\n'*|*$'\r'*)
+              echo "::error::checks must be a subset of code, adr, specs, knowledge, skill, markdown; got \"$(log_escape "$CHECKS")\""
+              exit 1
+              ;;
+          esac
           selected=""
           while IFS= read -r value || [ -n "$value" ]; do
-            # Surrounding whitespace only; an internal space never matches the whitelist.
+            # Surrounding whitespace only; any INTERNAL whitespace fails the
+            # exact match below, so "code adr" is refused instead of matching
+            # two checks through substring containment.
             value="${value#"${value%%[![:space:]]*}"}"
             value="${value%"${value##*[![:space:]]}"}"
             if [ -z "$value" ]; then continue; fi
-            case " code adr specs knowledge skill markdown " in
-              *" $value "*) ;;
+            case "$value" in
+              code|adr|specs|knowledge|skill|markdown) ;;
               *)
                 echo "::error::checks must be a subset of code, adr, specs, knowledge, skill, markdown; got \"$(log_escape "$CHECKS")\""
                 exit 1
