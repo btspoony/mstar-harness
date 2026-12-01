@@ -193,6 +193,7 @@ jobs:
           WORKFLOW_SHA: ${{ job.workflow_sha }}
           REPOSITORY: ${{ github.repository }}
           VERSION: ${{ inputs.version }}
+          SERVER_URL: ${{ github.server_url }}
         run: |
           set -euo pipefail
           caller="${WORKFLOW_REF%%@*}"
@@ -203,8 +204,29 @@ jobs:
             echo "::notice::same-repository call at ${WORKFLOW_REF#*@}; the version/ref check is skipped"
             exit 0
           fi
-          if ! git fetch --depth=1 "https://github.com/${caller}.git" "refs/tags/v${VERSION}"; then
-            echo "::error::v${VERSION} is not a published tag"
+          # see README.md ("CI lint workflow") - the tag existence check and the
+          # fetch are separate: an absent tag is the unpublished-version error,
+          # while a failed `git ls-remote` (network, credentials, unreachable
+          # host) is its own error naming the cause, never "unpublished".
+          remote="${SERVER_URL%/}/${caller}.git"
+          # `--exit-code` answers 2 when no ref matches, so the two failures
+          # separate cleanly; the exit status is captured because `set -e`
+          # would otherwise stop on the 2 before the case runs.
+          rc=0
+          git ls-remote --tags --exit-code "$remote" "refs/tags/v${VERSION}" >/dev/null 2>&1 || rc=$?
+          case "$rc" in
+            0) ;;
+            2)
+              echo "::error::v${VERSION} is not a published tag"
+              exit 1
+              ;;
+            *)
+              echo "::error::git ls-remote --tags against ${remote} failed (exit ${rc}); the tag check could not run - check network access and credentials for ${SERVER_URL%/}"
+              exit 1
+              ;;
+          esac
+          if ! git fetch --depth=1 "$remote" "refs/tags/v${VERSION}"; then
+            echo "::error::git fetch of refs/tags/v${VERSION} from ${remote} failed after the tag was listed; retry the run"
             exit 1
           fi
           tagged="$(git rev-parse "FETCH_HEAD^{commit}")"

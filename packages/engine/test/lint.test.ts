@@ -2164,6 +2164,30 @@ describe("lintAdrTree", () => {
     expect(result).toEqual({ records: 0, failures: [] });
   });
 
+  test("generic ignores the sanctioned non-record files instead of fence-checking them", () => {
+    // see packages/engine/src/lint.ts `lintAdrTree` (generic branch) - the tree
+    // index, any README.md and the bucket-root template are sanctioned and carry
+    // no fence obligation, so an unclosed fence in one of them reports nothing.
+    const sanctioned = withTree(
+      {
+        "README.md": "# ADR\n\n```\nunclosed\n",
+        "implemented/TEMPLATE.md": "# Template\n\n```\nunclosed\n",
+        "implemented/architecture/README.md": "# Class readme\n\n```\nunclosed\n",
+        "implemented/architecture/2026-01-01-kept.md": adrRecord("implemented", ADR_IMPLEMENTED),
+      },
+      (dir) => lintAdrTree(dir, { profile: "generic" }),
+    );
+    expect(sanctioned.failures).toEqual([]);
+    expect(sanctioned.records).toBe(1);
+    // a DEEP template keeps its fence check but stays out of the record count.
+    const deepTemplate = withTree(
+      { "implemented/architecture/TEMPLATE.md": "# Template\n\n```\nunclosed\n" },
+      (dir) => lintAdrTree(dir, { profile: "generic" }),
+    );
+    expect(deepTemplate.records).toBe(0);
+    expect(deepTemplate.failures.map((failure) => failure.code)).toEqual(["lint.adr.fence-unclosed"]);
+  });
+
   test("generic counts records the way mstar does: no index, no template, nothing off the record walk", () => {
     // see packages/engine/src/lint.ts `lintAdrTree` (generic branch) - the two
     // profiles must agree on what a record is, or the same tree reports two
