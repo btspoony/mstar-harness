@@ -2151,7 +2151,10 @@ function derivedOperationIdForTest(
   return `op-${createHash("sha256").update(stableJson({ actor, workflow, delta }), "utf8").digest("hex").slice(0, 24)}`;
 }
 
-/** The producer's request fingerprint, reproduced so a seeded legacy reservation carries the live hash. */
+/**
+ * The producer's request fingerprint, reproduced so a seeded legacy reservation carries the live hash.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
 function registrationHashForTest(caller: ExecutionCaller, request: CatalogExecutionRequest): string {
   return semanticRequestHash({
     operation: "commitExecutionRegistration",
@@ -2190,6 +2193,7 @@ function legacyRemoteRequest(
  * `execution-register` reservation plus its frozen provider intent. Production
  * primitives build both rows, so the seeded reservation is the real on-disk
  * shape the resume path must settle.
+ * see docs/specs/architecture/collaboration-authority.md
  */
 async function seedPreparedRemoteRegistration(
   fixture: RemoteFixture,
@@ -2381,7 +2385,10 @@ function legacyIterationRequest(
   };
 }
 
-/** Settle a conflicted registration intent with a reviewed replacement whose project differs. */
+/**
+ * Settle a conflicted registration intent with a reviewed replacement whose project differs.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
 async function confirmMutatedResolution(
   context: StoreContext,
   registrationOperationId: string,
@@ -2407,7 +2414,10 @@ async function confirmMutatedResolution(
   await confirmFrozenIntent(context, resolutionId);
 }
 
-/** Resume the seeded registration against a mismatched settled effect and prove no binding is written. */
+/**
+ * Resume the seeded registration against a mismatched settled effect and prove no binding is written.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
 async function expectSettledMismatch(
   fixture: RemoteFixture,
   request: CatalogExecutionRequest & { expected: ExecutionToken },
