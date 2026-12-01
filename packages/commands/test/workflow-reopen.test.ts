@@ -86,6 +86,9 @@ describe("workflow.reopen — the public verb on a terminal lifecycle", () => {
       workflow: WORKFLOW_ID, harness, reason: "reopen a completed lifecycle", attestation,
     }, invocation(root));
     expect(result).toMatchObject({ status: "refused", code: "workflow.reopen-completed", exitCode: 1 });
+    expect(result.next?.[0]).toEqual(["mstar", "workflow", "register"]);
+    expect(result.message).toContain("\nNext: mstar workflow register");
+    expect(result.next?.[0]).not.toContain("mstar workflow reopen");
     const state = await readExecutionState({ harnessDir: harness });
     expect(state.data.workflows).toEqual([]);
     expect(state.data.terminalUnregistered?.map((entry) => [entry.id, entry.status]))

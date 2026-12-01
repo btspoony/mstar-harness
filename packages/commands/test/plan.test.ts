@@ -407,6 +407,8 @@ describe("plan command family", () => {
       "mstar session recover --workflow <workflow-id> --unowned --reason <text> --operation <id>",
     );
     expect(recoveryOf(rowlessCreator)).toContain("--session-id <new-session-id>");
+    expect(rowlessCreator.next?.[0]).toContain("--unowned");
+    expect(rowlessCreator.next?.[0]).not.toContain("--prior-session");
   });
 
   test("plan bind without --coordinator names the corrected command", async () => {
@@ -465,6 +467,9 @@ describe("plan command family", () => {
           : "mstar workflow reopen --workflow <workflow-id> --reason <text>",
       );
       expect(recoveryOf(refused), status).not.toContain("mstar plan bind");
+      expect(refused.next?.[0]?.join(" "), status).not.toContain("mstar plan show");
+      expect(refused.next?.[0]?.join(" "), status).not.toContain("mstar plan bind");
+      expect(refused.next?.[0]?.slice(0, 2), status).toEqual(["mstar", "workflow"]);
     }
   });
 
@@ -557,6 +562,8 @@ describe("plan command family", () => {
     expect(foreign).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { holder: "coordinator-a" } });
     expect(foreign.next?.[0]?.slice(0, 3)).toEqual(["mstar", "session", "recover"]);
     expect(foreign.next?.[0]).toContain("coordinator-a");
+    expect(foreign.next?.[0]).toContain("--prior-session");
+    expect(foreign.next?.[0]).not.toContain("--unowned");
     expect(foreign.message).toContain("\nRecovery: ");
     expect(foreign.message.trimEnd().split("\n").at(-1)).toContain("mstar session recover");
   });
@@ -589,6 +596,59 @@ describe("plan command family", () => {
     expect(again.status).toBe("ok");
     if (again.status !== "ok") throw new Error(`second show failed: ${JSON.stringify(again)}`);
     expect(again.next).toEqual(shown.next);
+  });
+
+  test("a receipt whose row reached InReview names the completion as next", async () => {
+    const data = activeFixture();
+    const storeContext = { harnessDir: data.harness };
+    (await initializeStore(storeContext)).close();
+    const initialized = await readExecutionAuthority(storeContext);
+    const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
+    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+      entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
+      snapshot: {
+        schema_version: 1, id: data.workflow, type: "iteration", status: "running",
+        started_at: "2026-09-26T00:00:00Z", updated_at: "2026-09-26T00:00:00Z", branch: { base: "main" },
+        plans: [{ id: data.plan, plan_id: data.plan, title: "Plan A", file: `plans/${data.plan}.md`, status: "Todo", metadata: { project_id: "_default" } }],
+      } as never,
+      expected: initialized.token,
+      operationId: "create-review-next",
+    });
+    const ctx = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
+    expect((await definition("plan.bind").execute({ execution: true, coordinator: true, workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: "bind-review-next" } as never, ctx)).status).toBe("ok");
+    const started = await definition("plan.progress").execute({ workflow: data.workflow, plan: data.plan, progress: { status: "InProgress", summary: "started", evidence_paths: [] } } as never, ctx);
+    expect(started.status).toBe("ok");
+    if (started.status !== "ok") throw new Error(`progress failed: ${JSON.stringify(started)}`);
+    expect(started.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "progress"]);
+    const reviewed = await definition("plan.progress").execute({ workflow: data.workflow, plan: data.plan, progress: { status: "InReview", summary: "reviewed", evidence_paths: [] } } as never, ctx);
+    expect(reviewed.status).toBe("ok");
+    if (reviewed.status !== "ok") throw new Error(`review progress failed: ${JSON.stringify(reviewed)}`);
+    expect(reviewed.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "complete"]);
+    expect(reviewed.next?.[0]).toEqual(expect.arrayContaining(["--workflow", data.workflow, "--plan", data.plan]));
+  });
+
+  test("plan.progress's transition refusal names the row read, not the refused write", async () => {
+    const data = activeFixture();
+    const storeContext = { harnessDir: data.harness };
+    (await initializeStore(storeContext)).close();
+    const initialized = await readExecutionAuthority(storeContext);
+    const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
+    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+      entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
+      snapshot: {
+        schema_version: 1, id: data.workflow, type: "iteration", status: "running",
+        started_at: "2026-09-26T00:00:00Z", updated_at: "2026-09-26T00:00:00Z", branch: { base: "main" },
+        plans: [{ id: data.plan, plan_id: data.plan, title: "Plan A", file: `plans/${data.plan}.md`, status: "Todo", metadata: { project_id: "_default" } }],
+      } as never,
+      expected: initialized.token,
+      operationId: "create-transition-next",
+    });
+    const ctx = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
+    expect((await definition("plan.bind").execute({ execution: true, coordinator: true, workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: "bind-transition-next" } as never, ctx)).status).toBe("ok");
+    const refused = await definition("plan.progress").execute({ workflow: data.workflow, plan: data.plan, progress: { status: "InReview", summary: "x", evidence_paths: [] } } as never, ctx);
+    expect(refused).toMatchObject({ status: "refused", code: "coordination.progress-transition" });
+    expect(refused.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "show"]);
+    expect(refused.next?.[0]).not.toContain("mstar plan progress");
   });
 });
 
@@ -704,6 +764,8 @@ describe("plan residual-add / residual-close composite commands", () => {
     if (added.status !== "ok") throw new Error(`plan.issue-add failed: ${JSON.stringify(added)}`);
     const receipt = added.data as { replayed: boolean; token: string };
     expect(receipt.replayed).toBe(false);
+    expect(added.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "progress"]);
+    expect(added.next?.[0]).not.toContain("issue-close");
 
     const replayed = await definition("plan.issue-add").execute(request as never, data.ctx);
     expect(replayed.status).toBe("ok");

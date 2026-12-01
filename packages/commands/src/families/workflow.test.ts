@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { executeCommand } from "../definitions.js";
+import { refusalMessageBody } from "../envelope.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 import { planFrontMatter } from "../plan-frontmatter.test-support.js";
 
@@ -235,5 +236,66 @@ describe("workflow family advisories", () => {
     if (refused.status === "ok") throw new Error("the body-label plan registered; the front matter comparison did not run");
     expect(refused.message).toContain("front matter");
     expect(refused.message).toContain("plan_id: line inside the front matter fence");
+  });
+});
+
+describe("workflow envelopes carry next", () => {
+  test("workflow.register ok names the bind as its first next", async () => {
+    const harnessDir = await harness();
+    const registered = await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" });
+    expect(registered.status).toBe("ok");
+    if (registered.status !== "ok") throw new Error(`register failed: ${JSON.stringify(registered)}`);
+    expect(registered.next?.[0]?.slice(0, 5)).toEqual(["mstar", "plan", "bind", "--execution", "--coordinator"]);
+    expect(registered.next?.[0]).toContain(WORKFLOW);
+  });
+
+  test("a paused lifecycle's ok envelope names its resume, not a row read", async () => {
+    const harnessDir = await harness();
+    expect(await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" })).toMatchObject({ status: "ok" });
+    await bind(harnessDir);
+    const paused = await executeCommand("workflow.lifecycle", {
+      workflow: WORKFLOW, status: "paused", reason: "fixture pause", harness: harnessDir,
+    }, sessionContext());
+    expect(paused).toMatchObject({ status: "ok", code: "workflow.lifecycle.ok" });
+    expect(paused.next?.[0]).toEqual(["mstar", "workflow", "lifecycle", "--workflow", WORKFLOW, "--status", "running", "--reason", "<text>"]);
+  });
+
+  test("a refused reopen of a paused lifecycle names its resume and one Next suffix", async () => {
+    const harnessDir = await harness();
+    expect(await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" })).toMatchObject({ status: "ok" });
+    await bind(harnessDir);
+    expect(await executeCommand("workflow.lifecycle", {
+      workflow: WORKFLOW, status: "paused", reason: "fixture pause", harness: harnessDir,
+    }, sessionContext())).toMatchObject({ status: "ok" });
+    const refused = await executeCommand("workflow.reopen", {
+      workflow: WORKFLOW, reason: "fixture reopen of a paused lifecycle", harness: harnessDir,
+    }, sessionContext());
+    expect(refused).toMatchObject({ status: "refused", code: "workflow.reopen-not-terminal", details: { status: "paused" } });
+    if (refused.status === "ok") throw new Error("the paused lifecycle reopened; the guard did not run");
+    expect(refused.next?.[0]).toEqual(["mstar", "workflow", "lifecycle", "--workflow", WORKFLOW, "--status", "running", "--reason", "<text>"]);
+    expect(refused.message).toContain("\nNext: mstar workflow lifecycle");
+    expect(refused.message.trimEnd().split("\n").at(-1)).toContain("mstar workflow lifecycle");
+
+    const again = await executeCommand("workflow.reopen", {
+      workflow: WORKFLOW, reason: "fixture reopen of a paused lifecycle", harness: harnessDir,
+    }, sessionContext());
+    expect(again.next).toEqual(refused.next);
+
+    const details = refused.details ?? {};
+    expect(refusalMessageBody(refused.message, String(details.helpRoute), String(details.recovery), refused.next))
+      .not.toContain("Next:");
+  });
+
+  test("a title the plan document contradicts carries no invented next", async () => {
+    const harnessDir = await harness();
+    const refused = await executeCommand("workflow.register", {
+      workflow: "wf-title-next", planId: "plan-anchor", planTitle: "A title the document does not state",
+      planFile: "plans/plan-anchor.md", deliveryKind: "development",
+      branchBase: "main", branchWork: "feature/plan-anchor", branchTarget: "main",
+      harness: harnessDir,
+    }, context());
+    expect(refused).toMatchObject({ status: "refused", code: "workflow.register.title-constraint" });
+    expect(refused.next).toBeUndefined();
+    expect(refused.message).not.toContain("Next:");
   });
 });

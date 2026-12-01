@@ -114,60 +114,86 @@ function showNext(workflowId: unknown): string[][] {
   return [["mstar", "plan", "show", "--workflow", workflow, "--plan", "<plan-id>"]];
 }
 
+// see packages/engine/src/coordination-write.ts (PROGRESS_TRANSITIONS: the receipt's own row decides the verb)
 function planOkNext(id: string, data: unknown): string[][] | undefined {
   const view = (data as { data?: { workflowId?: unknown; workflow?: { id?: unknown }; plan?: { id?: unknown; status?: unknown } } } | null)?.data;
   if (view === undefined) return undefined;
   if (id === "plan.bind") return showNext(view.workflowId);
   const workflowId = typeof view.workflow?.id === "string" ? view.workflow.id : "<workflow-id>";
   const planId = typeof view.plan?.id === "string" ? view.plan.id : "<plan-id>";
-  switch (id) {
-    case "plan.show":
-      return rowNext(workflowId, planId, view.plan?.status);
-    case "plan.issue-add":
-      return [["mstar", "plan", "issue-close", "--workflow", workflowId, "--plan", planId, "--issue", "<issue-id>", "--disposition", "<disposition>", "--expect-issue", "<issue-revision>", "--file", "<absolute-evidence.json>"]];
-    case "plan.complete":
-      return rowNext(workflowId, planId, view.plan?.status);
-    default:
-      return [["mstar", "plan", "progress", "--workflow", workflowId, "--plan", planId, "--progress", "<json-progress-object>"]];
-  }
+  return rowNext(workflowId, planId, view.plan?.status);
 }
 
-// Every bind refusal shares one code and carries its cause as a detail.
-// see packages/engine/src/execution-store.ts
-function planRefusedNext(id: string, code: string, details: Record<string, unknown> | undefined): string[][] {
-  if (id !== "plan.bind") {
-    switch (id) {
-      case "plan.show":
-        return [["mstar", "plan", "show", "--workflow", "<workflow-id>", "--plan", "<plan-id>"]];
-      case "plan.prepare":
-        return [["mstar", "plan", "prepare", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--worktree-path", "<absolute-path>", "--working-branch", "<branch>"]];
-      case "plan.issue-add":
-        return [["mstar", "plan", "issue-add", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--entries", "<json-array>"]];
-      case "plan.issue-close":
-        return [["mstar", "plan", "issue-close", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--issue", "<issue-id>", "--disposition", "<disposition>", "--expect-issue", "<issue-revision>", "--file", "<absolute-evidence.json>"]];
-      case "plan.complete":
-        return [["mstar", "plan", "complete", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--file", "<absolute-evidence.json>"]];
-      default:
-        return [["mstar", "plan", "progress", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--progress", "<json-progress-object>"]];
+const PLAN_SHOW = ["mstar", "plan", "show", "--workflow", "<workflow-id>", "--plan", "<plan-id>"];
+const PLAN_PREPARE = ["mstar", "plan", "prepare", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--worktree-path", "<absolute-path>", "--working-branch", "<branch>"];
+const PLAN_BIND = ["mstar", "plan", "bind", "--execution", "--coordinator", "--workflow", "<workflow-id>"];
+const PLAN_RETRY: Readonly<Record<string, string[] | undefined>> = {
+  "plan.show": PLAN_SHOW,
+  "plan.prepare": PLAN_PREPARE,
+  "plan.issue-add": ["mstar", "plan", "issue-add", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--entries", "<json-array>"],
+  "plan.issue-close": ["mstar", "plan", "issue-close", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--issue", "<issue-id>", "--disposition", "<disposition>", "--expect-issue", "<issue-revision>", "--file", "<absolute-evidence.json>"],
+  "plan.complete": ["mstar", "plan", "complete", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--file", "<absolute-evidence.json>"],
+  "plan.progress": ["mstar", "plan", "progress", "--workflow", "<workflow-id>", "--plan", "<plan-id>", "--progress", "<json-progress-object>"],
+};
+
+// see packages/engine/src/execution-store.ts (sessionBindRefusal, readCommittedOperation, assertExecutionToken) and packages/engine/src/coordination-transitions.ts: the continuation keys on the structured cause, and undefined means the repair is not argv — the refusal's recovery states it.
+function planRefusedNext(id: string, code: string, details: Record<string, unknown> | undefined): string[][] | undefined {
+  if (id === "plan.bind") {
+    if (code === "execution.session-unavailable") {
+      const source = typeof details?.holder === "string" ? ["--prior-session", details.holder] : ["--unowned"];
+      return [["mstar", "session", "recover", "--workflow", "<workflow-id>", ...source, "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>"]];
     }
+    // Only a running lifecycle binds; a completed one is superseded, never bound.
+    // see packages/engine/src/execution-workflow.ts (the reopen guard)
+    if (code === "coordination.invalid-transition") {
+      switch (details?.status) {
+        case "completed":
+          return [["mstar", "workflow", "register"]];
+        case "failed":
+        case "stopped":
+          return [["mstar", "workflow", "reopen", "--workflow", "<workflow-id>", "--reason", "<text>"]];
+        case "paused":
+          return [["mstar", "workflow", "lifecycle", "--workflow", "<workflow-id>", "--status", "running", "--reason", "<text>"]];
+        default:
+          return undefined;
+      }
+    }
+    if (code === "execution.stale-token") return [[...PLAN_BIND, "--expect", "<current-token>"]];
+    if (code === "execution.operation-conflict") return [[...PLAN_BIND, "--operation", "<new-operation-id>"]];
+    return undefined;
   }
-  // see packages/engine/src/execution-store.ts (the four bind refusals share one code)
-  if (code === "execution.session-unavailable") {
-    const prior = typeof details?.holder === "string" ? details.holder : "<this-session-id>";
-    return [["mstar", "session", "recover", "--workflow", "<workflow-id>", "--prior-session", prior, "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>"]];
-  }
-  if (code === "coordination.invalid-transition") {
-    return details?.status === "failed" || details?.status === "stopped"
-      ? [["mstar", "workflow", "reopen", "--workflow", "<workflow-id>", "--reason", "<text>"]]
-      : [["mstar", "workflow", "lifecycle", "--workflow", "<workflow-id>", "--status", "running", "--reason", "<text>"]];
-  }
-  if (code === "execution.stale-token") {
-    return [["mstar", "plan", "bind", "--execution", "--coordinator", "--workflow", "<workflow-id>", "--expect", "<current-token>"]];
-  }
+  // see packages/engine/src/execution-store.ts (assertExecutionToken, readCommittedOperation)
+  if (code === "execution.stale-token") return [PLAN_SHOW];
   if (code === "execution.operation-conflict") {
-    return [["mstar", "plan", "bind", "--execution", "--coordinator", "--workflow", "<workflow-id>", "--operation", "<new-operation-id>"]];
+    const retry = PLAN_RETRY[id];
+    return retry === undefined ? undefined : [[...retry, "--operation", "<new-operation-id>"]];
   }
-  return [["mstar", "plan", "bind", "--execution", "--coordinator", "--workflow", "<workflow-id>"]];
+  if (code === "coordination.progress-transition") return [PLAN_SHOW];
+  if (code === "coordination.prepare-status") return [["mstar", "status", "validate"]];
+  // see packages/engine/src/execution-coordination.ts (planScopeOf)
+  if (code === "coordination.scope-mismatch") {
+    return details !== undefined && "expected" in details && "actual" in details
+      ? [["mstar", "workflow", "delivery-anchors", "--workflow", "<workflow-id>", "--branch-work", "<branch>", "--reason", "<text>"]]
+      : [PLAN_PREPARE];
+  }
+  // see packages/engine/src/workflow.ts (consultDeliveryEvidence)
+  if (id === "plan.complete" && code === "coordination.invalid-transition") {
+    // The missing delivery evidence is the prerequisite; the same completion then
+    // succeeds. see packages/engine/src/workflow.ts (consultDeliveryEvidence)
+    if (details?.code === "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE") {
+      return [["mstar", "workflow", "evidence", "--workflow", "<workflow-id>", "--file", "<absolute-json>"]];
+    }
+    if (details?.code === "PHASE6_DELIVERY_KIND_UNREGISTERED") {
+      return [["mstar", "workflow", "lifecycle", "--workflow", "<workflow-id>", "--status", "failed", "--reason", "<text>"]];
+    }
+    if (typeof details?.required === "string") return [[...PLAN_PREPARE, "--acceptance-gate", "pm-acceptance"]];
+    return undefined;
+  }
+  // The provider lane settles the effect; no plan argv repeats it.
+  // see packages/engine/src/execution-coordination.ts (runCollaborationComposite)
+  if (code.startsWith("collaboration.")) return undefined;
+  const retry = PLAN_RETRY[id];
+  return retry === undefined ? undefined : [retry];
 }
 
 function ok<T>(id: string, data: T, next?: string[][]): CommandEnvelope<T> {
