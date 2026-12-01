@@ -1388,6 +1388,7 @@ async function withExecutionReadTransaction<T>(
  * #912: the activation route of one non-active authority state, appended by every
  * gate that refuses against that state, so staged/legacy refusals stay identical
  * across the write and read gates.
+ * see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2
  */
 function authorityActivationPointer(authorityState: string): string {
   return authorityState === "staged"
@@ -3695,12 +3696,15 @@ export async function bindExecutionSession(
         code: "coordination.identity-mismatch",
         detail:
           `workflow ${bind.workflowId} was created by session ${JSON.stringify(header.creatorSessionId)}; the caller ` +
-          `${JSON.stringify(bind.sessionId)} is not its creator \u2014 from a distinct replacement session` +
+          `${JSON.stringify(bind.sessionId)} is not its creator \u2014 ` +
           (recorded === undefined
-            ? `, with explicit operator authorization for the audited recovery, run mstar session recover ` +
+            ? `no coordinator session row exists (the creator identity holds no binding), so there is no held session to ` +
+              `stop or reload and the audited recovery is the only route: with explicit operator authorization, from a ` +
+              `distinct replacement session, run mstar session recover ` +
               `--workflow ${bind.workflowId} --unowned --reason <text> --operation <id> --session-id <new-session-id>.`
-            : `, only after stopping or reloading the recorded holder ${JSON.stringify(recorded.ref.sessionId)} and obtaining ` +
-              `explicit operator authorization for the audited recovery, run mstar session recover ` +
+            : `only after stopping or reloading the recorded holder ${JSON.stringify(recorded.ref.sessionId)} and obtaining ` +
+              `explicit operator authorization for the audited recovery, from a distinct replacement session run ` +
+              `mstar session recover ` +
               `--workflow ${bind.workflowId} --prior-session ${JSON.stringify(recorded.ref.sessionId)} --reason <text> ` +
               `--operation <id> --session-id <new-session-id>.`),
         semantics:

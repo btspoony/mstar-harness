@@ -2564,6 +2564,9 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
       /^\[execution\.session-unavailable\] workflow wf-1 was created by session "host-coord"; the caller "creator-foreign" is not its creator/,
     );
     expect(foreignCreator.message).toContain("mstar session recover --workflow wf-1 --unowned");
+    expect(foreignCreator.message).toContain("no coordinator session row exists (the creator identity holds no binding)");
+    expect(foreignCreator.message).toContain("no held session to stop or reload and the audited recovery is the only route");
+    expect(foreignCreator.message).toContain("with explicit operator authorization, from a distinct replacement session, run mstar session recover");
     expect(foreignCreator.message).not.toContain("binds only through the creating identity");
     expect(foreignCreator.details).toMatchObject({
       creator_session_id: "host-coord",
@@ -2581,7 +2584,7 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
     expect(foreign.code).toBe("execution.session-unavailable");
     expect(foreign.message).toMatch(/^\[execution\.session-unavailable\] workflow wf-1 already holds the ACTIVE coordinator session "host-coord" at epoch \d+;/);
     expect(foreign.message).toContain(`mstar session recover --workflow wf-1 --prior-session "host-coord"`);
-    // regression: the suggested recovery auto-provisions its stop attestation, so the message must state the stop/reload and operator-authorization prerequisite before presenting it.
+    // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: regression — the suggested recovery auto-provisions its stop attestation, so the message must state the stop/reload and operator-authorization prerequisite before presenting it.
     expect(foreign.message).toContain("stop or reload the recorded holder");
     expect(foreign.message).toContain("explicit operator authorization before the audited recovery");
     expect(foreign.message).toContain("from a distinct replacement session run mstar session recover");

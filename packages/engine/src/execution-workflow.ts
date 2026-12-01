@@ -531,7 +531,11 @@ function replayedWorkflowReceipt(
       applied: [],
       commitState: "committed",
       resolvedFrom: [{ path: "operationId", source: "execution_operations receipt" }],
-      warnings: [...input.warnings, { code: "execution.receipt-replayed", message: "the recorded receipt of this operation id is served; nothing was written." }],
+      warnings: [...input.warnings, {
+        code: "execution.receipt-replayed",
+        message: "the recorded receipt of this operation id is served; nothing was written and no further command is needed " +
+          "\u2014 the served receipt is this operation's committed result.",
+      }],
     }),
   };
 }
@@ -2754,15 +2758,25 @@ function recoveredHolderLiveWarning(
 
 /** §2.3 a replay's authority revalidation: the caller must still hold its binding. */
 function requireLiveCoordinator(tx: ExecutionTransaction, workflowId: string, sessionId: string): void {
-  const live = readCoordinatorRows(tx, workflowId).find(
+  const rows = readCoordinatorRows(tx, workflowId);
+  const live = rows.find(
     (row) => row.ref.sessionId === sessionId && row.state === "active" && row.ref.epoch === tx.epoch,
   );
   if (live === undefined) {
+    const recorded = rows.find((row) => row.state === "active" && row.ref.epoch === tx.epoch) ??
+      rows.find((row) => row.ref.sessionId === sessionId) ?? rows[0];
     throw new ExecutionError(
       "execution.session-unavailable",
       `workflow ${workflowId} holds no ACTIVE coordinator session ${sessionId} in epoch ${tx.epoch}; the recovery this call ` +
-        `replays is no longer the binding the store records \u2014 inspect the workflow with mstar status validate, then, from a ` +
-        `distinct replacement session, run the audited recovery that names the holder the store records`,
+        `replays is no longer the binding the store records \u2014 ` +
+        (recorded === undefined
+          ? `no coordinator session is recorded, so there is no held session to stop or reload and the audited recovery is ` +
+            `the only route: with explicit operator authorization, from a distinct replacement session, run mstar session ` +
+            `recover --workflow ${workflowId} --unowned --reason <text> --operation <id> --session-id <new-session-id>.`
+          : `first stop or reload the held session ${JSON.stringify(recorded.ref.sessionId)} and obtain explicit operator ` +
+            `authorization before the audited recovery (the recovery asserts the stop on that authorization), then from a ` +
+            `distinct replacement session run mstar session recover --workflow ${workflowId} --prior-session ` +
+            `${JSON.stringify(recorded.ref.sessionId)} --reason <text> --operation <id> --session-id <new-session-id>.`),
     );
   }
 }
