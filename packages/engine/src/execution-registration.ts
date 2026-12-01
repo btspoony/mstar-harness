@@ -225,6 +225,13 @@ export function setRegistrationJournalGapForTest(callback: (() => void) | undefi
   registrationJournalGapForTest = callback;
 }
 
+let registrationSettlementGapForTest: (() => void | Promise<void>) | undefined;
+export function setRegistrationSettlementGapForTest(
+  callback: (() => void | Promise<void>) | undefined,
+): void {
+  registrationSettlementGapForTest = callback;
+}
+
 /**
  * §7 register one execution lifecycle together with its reviewed catalog delta,
  * atomically, on an ACTIVE execution authority.
@@ -733,38 +740,61 @@ function unfrozenRegistrationCause(operationId: string): Readonly<{
   };
 }
 
-async function declineSupersededRegistrations(
+/**
+ * Atomically supersede confirmed siblings behind one requested reservation.
+ * The transaction first proves the requested reservation is still prepared for
+ * the same fingerprint; a concurrent replay that already settled it makes this
+ * call a no-op, so two replays can never decline each other.
+ */
+async function supersedeConfirmedSiblings(
   context: ExecutionContext,
-  reservations: readonly RegistrationReservation[],
-  supersededBy: string,
-): Promise<void> {
-  if (reservations.length === 0) return;
-  await withExecutionTransaction(context, (tx) => {
+  workflowId: string,
+  requested: RegistrationReservation,
+  siblings: readonly RegistrationReservation[],
+): Promise<boolean> {
+  return withExecutionTransaction(context, (tx) => {
+    const row = tx.db
+      .prepare(
+        "select phase, request_hash from execution_collaboration_intents where execution_store_id = ? " +
+          "and execution_epoch = ? and operation_id = ? and kind = 'execution-register' and workflow_id = ?",
+      )
+      .get(tx.storeId, tx.epoch, requested.operationId, workflowId) as
+      | { phase?: unknown; request_hash?: unknown }
+      | undefined;
+    if (
+      row === undefined ||
+      row.phase !== "prepared" ||
+      typeof row.request_hash !== "string" ||
+      row.request_hash !== requested.requestHash
+    ) {
+      return false;
+    }
     const now = new Date().toISOString();
     const update = tx.db.prepare(
       "update execution_collaboration_intents set phase = 'declined', cause_code = ?, cause_message = ?, " +
         "cause_details_json = ?, updated_at = ? where execution_store_id = ? and execution_epoch = ? " +
         "and operation_id = ? and phase = 'prepared'",
     );
-    for (const reservation of reservations) {
+    for (const sibling of siblings) {
       update.run(
         "collaboration.operation-partial",
-        `Registration operation ${reservation.operationId} is superseded by ${supersededBy}; its confirmed provider ` +
-          `effect is durable and is never re-sent.`,
+        `Registration operation ${sibling.operationId} is superseded by ${requested.operationId}; its confirmed ` +
+          `provider effect is durable and is never re-sent.`,
         JSON.stringify({
-          operation_id: reservation.operationId,
-          superseded_by: supersededBy,
+          operation_id: sibling.operationId,
+          superseded_by: requested.operationId,
           recovery:
-            `Registration operation ${supersededBy} owns this workflow. The confirmed provider effect of ` +
-            `${reservation.operationId} remains durable and is never re-sent; use a NEW operation id only for a ` +
+            `Registration operation ${requested.operationId} owns this workflow. The confirmed provider effect of ` +
+            `${sibling.operationId} remains durable and is never re-sent; use a NEW operation id only for a ` +
             `different workflow.`,
         }),
         now,
         tx.storeId,
         tx.epoch,
-        reservation.operationId,
+        sibling.operationId,
       );
     }
+    return true;
   });
 }
 
@@ -935,13 +965,37 @@ async function prepareRemoteRegistration(
   }
   if (requested !== undefined && requested.state !== "absent") {
     if (requested.state.state === "confirmed") {
-      await declineSupersededRegistrations(
+      const superseded = await supersedeConfirmedSiblings(
         context,
+        workflowId,
+        requested.reservation,
         others
           .filter((entry) => entry.state !== "absent" && entry.state.state === "confirmed")
           .map((entry) => entry.reservation),
-        identity.operationId,
       );
+      if (!superseded) {
+        const racedDecline = await declinedRegistrationReservation(context, workflowId, identity.operationId);
+        if (racedDecline !== null) {
+          throw declinedRegistrationReplay(identity.operationId, racedDecline, [requestHash, legacyRequestHash]);
+        }
+        const replayed = await withExecutionTransaction(context, (tx) =>
+          readOperationReplay<CatalogExecutionReceipt>(tx, {
+            operationId: identity.operationId,
+            requestHash,
+            legacyRequestHash,
+            workflowId,
+            planId: null,
+            token: { kind: "root", key: [] },
+          }),
+        );
+        if (replayed !== null) return { kind: "done", receipt: replayed.data };
+        throw new ExecutionError(
+          "execution.operation-conflict",
+          `registration operation ${JSON.stringify(identity.operationId)} changed concurrently and neither holds ` +
+            `a recorded receipt nor a declined reason. Re-read the registration state and retry.`,
+          { operation_id: identity.operationId },
+        );
+      }
     }
     await declineUnfrozenRegistrations(
       context,
@@ -988,6 +1042,7 @@ async function commitRemoteExecutionRegistration(
         `nothing was registered.`,
     );
   }
+  await registrationSettlementGapForTest?.();
   return withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
       tx,
@@ -1026,6 +1081,7 @@ async function commitRemoteExecutionRegistration(
       revision: tx.execution.revision,
     });
     const now = new Date().toISOString();
+    let settledRequestedReservation = false;
     if (declinedReservations.length > 0) {
       const update = tx.db.prepare(
         "update execution_collaboration_intents set phase = 'declined', cause_code = ?, cause_message = ?, " +
@@ -1034,7 +1090,18 @@ async function commitRemoteExecutionRegistration(
       );
       for (const reservation of declinedReservations) {
         const cause = unfrozenRegistrationCause(reservation.operationId);
-        update.run(cause.code, cause.message, JSON.stringify(cause.details), now, tx.storeId, tx.epoch, reservation.operationId);
+        const updated = update.run(
+          cause.code,
+          cause.message,
+          JSON.stringify(cause.details),
+          now,
+          tx.storeId,
+          tx.epoch,
+          reservation.operationId,
+        ) as { changes?: number | bigint };
+        if (reservation.operationId === identity.operationId && Number(updated.changes) > 0) {
+          settledRequestedReservation = true;
+        }
       }
     }
     writeExecutionCreation(tx, {
@@ -1056,9 +1123,7 @@ async function commitRemoteExecutionRegistration(
       planId: null,
       now,
       receipt: { data: result, token: executionRootTokenOf(tx), storeId: tx.storeId, epoch: tx.epoch },
-      ...(declinedReservations.some((reservation) => reservation.operationId === identity.operationId)
-        ? { allowReservedIntent: true as const }
-        : {}),
+      ...(settledRequestedReservation ? { allowReservedIntent: true as const } : {}),
     });
     return result;
   });
