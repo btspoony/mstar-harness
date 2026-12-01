@@ -35,6 +35,8 @@ For a move between projects with different authorities, apply the same cutover r
 
 Operations that span execution and collaboration use idempotent, recoverable orchestration with durable intent and separately confirmed effects. A provider call does not join a SQLite transaction. An interruption between effects must leave recoverable partial progress, not a successful composite operation; a replay must resume from recorded evidence rather than redo a confirmed effect.
 
+**Keep execution registration local.** Registering a workflow or an iteration is an execution-state write, so it never becomes a provider operation: `mstar workflow register` and `mstar iteration register` commit the workflow or iteration row, its plan rows and their receipt in one ACTIVE execution-store transaction. In `remote` mode that transaction is the whole registration — no catalog delta, no frozen provider intent and no catalog binding — because the provider keeps catalog authority and catalog rows are published only by explicit catalog writes through the outbox. Registration therefore consults no provider access and needs no provider authorization. A prepared registration reservation written by an earlier release still owns its frozen provider intent: it is resumed only under its own operation id, a different operation id cannot create a workflow or iteration for that identity until the reservation is settled, and settling a confirmed reservation finalizes its local lifecycle without re-sending the confirmed effect.
+
 This decision authorizes no cloud coordinator, distributed workflow leases, a generic queue or CRDT, a self-hosted service, or moving execution state.
 
 ## Alternatives considered
@@ -58,6 +60,8 @@ Each criterion below is proven by the owning scenarios that `docs/specs/architec
 - **Migration and rebinding.** Stage, resume and one-time activation are proven on a combined source.
 - **Cross-authority moves and relations.** Proven on one checkout inside the controlled-host boundary (`I-001235`, PR #834).
 - **Provider isolation.** The CLI and engine hold and use no provider credential, client or transport at rest or during operation.
+
+Remote execution registration is execution-only as decided above: it writes the local lifecycle and a `catalogRevision: 0` receipt with an empty outbox, and only a reservation a previous release prepared resumes through the provider half, under its own operation id. This is established by the registration tests rather than by one of the eight criteria above.
 
 All eight are proven within local SQLite, real local Git and the controlled host fixture only; live Linear permissions, field fidelity, the exact event round-trip, Git server protection policy and operational sender exclusion remain unverified until a separately authorized release or operational acceptance, and this record claims no provider round-trip.
 
