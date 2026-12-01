@@ -2198,11 +2198,12 @@ function legacyRemoteRequest(
 async function seedPreparedRemoteRegistration(
   fixture: RemoteFixture,
   request: CatalogExecutionRequest,
-  options: { freeze?: boolean } = {},
+  options: { freeze?: boolean; requestHash?: string } = {},
 ): Promise<{ operationId: string; remoteOperationId: string }> {
   const plan = resolveCatalogExecutionPlan(fixture.context, request);
   const identity = canonicalRegistrationIdentity(request);
-  const requestHash = registrationHashForTest({ ...fixture.caller, workflowId: plan.workflowId }, identity);
+  const requestHash =
+    options.requestHash ?? registrationHashForTest({ ...fixture.caller, workflowId: plan.workflowId }, identity);
   const authority = await readRemoteCacheAuthority(fixture.context);
   const target = { repoKey: authority.repoKey, mode: "remote" as const, storeId: authority.storeId, epoch: authority.epoch };
   const frozenPayload = stableJson({
@@ -2479,6 +2480,63 @@ describe("remotely bound registration reservation reconciliation", () => {
     expect(await intentPhases(fixture.context, "op-unfrozen")).toEqual(["declined"]);
     await withExecutionTransaction(fixture.context, (tx) => assertNoPendingCompositeForWorkflow(tx, WORKFLOW_ID));
     expect(await commitExecutionRegistration(context, request)).toEqual(receipt);
+  });
+
+  test("a prior-release iteration reservation resumes under the same id", async () => {
+    const fixture = await remoteFixture("remote-prior-iteration");
+    const iterationId = "20260921-prior-iteration";
+    const planIds = [`${iterationId}-row-a`, `${iterationId}-row-b`];
+    const request = legacyIterationRequest(fixture, "op-prior-iteration", iterationId, planIds);
+    const identity = canonicalRegistrationIdentity(request);
+    const priorDelta = {
+      entities: [
+        { kind: "iteration" as const, id: iterationId, title: iterationId, rootKind: "iterations" as const, relativePath: iterationId },
+      ],
+      binding: { catalogKind: "iteration" as const, catalogId: iterationId },
+    };
+    const priorHash = registrationHashForTest(
+      { ...fixture.caller, workflowId: iterationId },
+      { ...identity, delta: priorDelta },
+    );
+    const seeded = await seedPreparedRemoteRegistration(fixture, request, { requestHash: priorHash });
+    await confirmFrozenIntent(fixture.context, seeded.remoteOperationId);
+
+    const receipt = await commitExecutionRegistration(registrationContext(fixture, iterationId), request);
+    expect(receipt).toMatchObject({ operationId: "op-prior-iteration", workflowId: iterationId, recovered: false });
+    expect(await intentPhases(fixture.context, "op-prior-iteration")).toEqual(["confirmed"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", iterationId)).toEqual({ n: 1 });
+  });
+
+  test("a prior-release iteration reservation refuses a changed intent or another id", async () => {
+    const fixture = await remoteFixture("remote-prior-iteration-refusal");
+    const iterationId = "20260921-prior-iteration-refusal";
+    const planIds = [`${iterationId}-row-a`];
+    const request = legacyIterationRequest(fixture, "op-prior-refusal", iterationId, planIds);
+    const identity = canonicalRegistrationIdentity(request);
+    const priorDelta = {
+      entities: [
+        { kind: "iteration" as const, id: iterationId, title: iterationId, rootKind: "iterations" as const, relativePath: iterationId },
+      ],
+      binding: { catalogKind: "iteration" as const, catalogId: iterationId },
+    };
+    const priorHash = registrationHashForTest(
+      { ...fixture.caller, workflowId: iterationId },
+      { ...identity, delta: priorDelta },
+    );
+    await seedPreparedRemoteRegistration(fixture, request, { freeze: false, requestHash: priorHash });
+    const context = registrationContext(fixture, iterationId);
+
+    const changed = await refusalOf(() =>
+      commitExecutionRegistration(context, { ...request, actor: "another-actor" }),
+    );
+    expect(changed.code).toBe("execution.operation-conflict");
+    const different = await refusalOf(() =>
+      commitExecutionRegistration(context, { ...request, operationId: "op-prior-other" }),
+    );
+    expect(different.code).toBe("collaboration.operation-partial");
+    expect(different.message).toContain("op-prior-refusal");
+    expect(await intentPhases(fixture.context, "op-prior-refusal")).toEqual(["prepared"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", iterationId)).toEqual({ n: 0 });
   });
 
   test("multiple unfrozen reservations are all settled before one local lifecycle is created", async () => {
