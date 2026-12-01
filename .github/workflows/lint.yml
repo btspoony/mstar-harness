@@ -27,7 +27,7 @@ on:
         required: true
         type: string
       version:
-        description: Exact published @mstar-harness/cli version (X.Y.Z, no v prefix, no range)
+        description: Exact published @mstar-harness/cli version (X.Y.Z or a prerelease X.Y.Z-<ident>, no v prefix, no range) that the referenced tag resolves to
         required: true
         type: string
       profile:

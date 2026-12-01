@@ -186,10 +186,16 @@ function annotate(envelope: CommandEnvelope, write: ((line: string) => void) | u
   // was linted, not at the target its link resolves to.
   const relative = (file: string): string => {
     if (!containsPath(root, file)) return file;
-    const rel = path.relative(root, file);
-    return rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)
-      ? file
-      : rel.split(path.sep).join("/");
+    const lexical = path.relative(root, file);
+    if (lexical !== "" && lexical !== ".." && !lexical.startsWith(`..${path.sep}`) && !path.isAbsolute(lexical)) {
+      return lexical.split(path.sep).join("/");
+    }
+    // see packages/commands/src/families/validation.ts `containsPath` — a
+    // checkout root reached through a symlink leaves a lexical spelling that
+    // climbs out while containment still holds, so the same row is emitted from
+    // the canonical pair rather than falling back to an absolute path.
+    const canonical = path.relative(canonicalPath(root), canonicalPath(file));
+    return canonical === "" ? file : canonical.split(path.sep).join("/");
   };
   for (const row of rows) {
     if (!isPlainRecord(row) || typeof row.file !== "string" || !Array.isArray(row.violations)) continue;
@@ -520,12 +526,18 @@ function lintDocLayer(
   ratchet?: { readonly root: string; readonly key: (file: string) => string; readonly keys: () => Iterable<string>; readonly file: (file: string) => boolean; readonly under: (dir: string) => boolean },
 ): DocRow[] | undefined {
   if (type === "specs" && isDir) {
-    // see packages/engine/src/lint.ts — the tree check names documents in
-    // messages only, so one touched member judges the whole tree.
-    if (ratchet !== undefined && !ratchet.under(target)) return undefined;
     // see packages/engine/src/lint.ts `lintSpecsTree` — each finding names its
-    // document, so the tree's findings group into one row per document.
-    return treeRows(target, lintSpecsTree(target, { profile }).violations.map((violation) => ({ file: violation.file, violation })));
+    // document, so the tree's findings group into one row per document AND the
+    // ratchet judges them per document: a document the diff does not touch
+    // reports nothing even when another member of the same tree changed. A
+    // tree-level finding carries no `file` and stays gated by the tree itself.
+    const findings = lintSpecsTree(target, { profile }).violations;
+    const kept = ratchet === undefined
+      ? findings
+      : findings.filter((violation) => violation.file === undefined
+        ? ratchet.under(target)
+        : ratchet.file(path.join(target, violation.file)));
+    return treeRows(target, kept.map((violation) => ({ file: violation.file, violation })));
   }
   if (!isDir && ratchet !== undefined && !ratchet.file(target)) return undefined;
   if (type === "specs") return [{ file: target, violations: lintSpecsDoc(readFileSync(target, "utf8"), target, { profile }).violations }];
