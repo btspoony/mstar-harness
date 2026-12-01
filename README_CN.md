@@ -158,6 +158,8 @@ mstar-harness dashboard
 
 ## CI lint 工作流
 
+完整的调用 workflow、输入参考、语料配置与故障排查见[可复用 lint workflow 指南](docs/reusable-lint-workflow.md)。
+
 消费方仓库用一个 job 即可在自己的 CI 中运行这些 lint 检查，每个违规都会产生一条 GitHub annotation：
 
 ```yaml
@@ -176,7 +178,7 @@ jobs:
 | 输入 | 默认 | 含义 |
 |------|------|------|
 | `checks` | 必填 | `code`、`adr`、`specs`、`knowledge`、`skill`、`markdown` 的逗号分隔子集 |
-| `version` | 必填 | 必须是所引用 tag 解析到的、已发布的 CLI 确切版本（`X.Y.Z` 或预发布 `X.Y.Z-<ident>`）：调用会拉取 `v<version>`，其提交不是 workflow 提交即失败，因此 `@v5` 调用必须写 `v5` 当前指向的那个 release —— 写更旧的 `version` 会按设计直接失败 |
+| `version` | 必填 | 已发布的 CLI 确切版本（`X.Y.Z` 或预发布 `X.Y.Z-<ident>`）。调用会拉取 `v<version>`，当该 tag 的 peeled commit 与 `job.workflow_sha` 不同即失败；guard 不直接比较版本新旧或预发布状态。较旧版本通常因为 tag 指向另一提交而失败；同一提交上的多个 tag 可以通过。`@v5` 应跟踪当前稳定版。 |
 | `profile` | `generic` | `generic` 或 `mstar` |
 | `target` | `.` | 仅 `code`、`skill` 与 `markdown` 的目标；`adr`、`specs` 与 `knowledge` 通过 CLI 解析自己的语料目录 |
 | `strict` | `false` | `false` 对照 merge base 判定本次变更（checkout `fetch-depth: 0`）；`true` 判定整个语料 |
