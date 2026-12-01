@@ -101,6 +101,14 @@ describe("help reachability lint", () => {
     expect(findings[0]?.reason).toMatch(/manual-escape/i);
   });
 
+  test("rejects a boolean flag spelled with a value in the extracted grammar", () => {
+    const surface = extractCliGrammar();
+    const findings = scanRecoveryText(envelope("Run mstar plan bind --execution true --workflow plan-1"), "packages/commands/src/fixture.ts", surface);
+    expect(findings.map(({ classification }) => classification)).toEqual(["capability-unreachable"]);
+    expect(findings[0]?.reason).toMatch(/boolean flag --execution/);
+    expect(scanRecoveryText(envelope("Run mstar plan bind --execution --workflow plan-1"), "packages/commands/src/fixture.ts", surface)).toEqual([]);
+  });
+
   test("accepts Commander's built-in help flag in extracted grammar", () => {
     const surface = extractCliGrammar();
     expect([...surface.flagsByVerb.values()].every((flags) => flags.has("--help"))).toBe(true);

@@ -4,6 +4,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import ts from "typescript5";
 import { getCommandDefinitions } from "../packages/commands/src/definitions";
+import { inputFields } from "../packages/cli/src/schema-branches";
 import { getCommandSchemas } from "../packages/commands/src/families/schema";
 
 export type RefusalClassification = "missing-cause-code" | "missing-recovery" | "unreachable-recovery" | "capability-unreachable" | "allowlisted" | "manual-recovery" | "invalid-manual-marker";
@@ -14,6 +15,7 @@ export interface CliGrammar {
   flagsByVerb: Map<string, Set<string>>;
   positionalsByVerb?: Map<string, readonly { key: string; required: boolean; variadic: boolean; choices?: readonly string[] }[]>;
   optionsByVerb?: Map<string, readonly { flags: readonly string[]; required: boolean; takesValue: boolean }[]>;
+  booleanFlagsByVerb?: Map<string, ReadonlySet<string>>;
 }
 
 
@@ -28,37 +30,61 @@ export function extractCliGrammar(): CliGrammar {
   const flagsByVerb = new Map<string, Set<string>>();
   const positionalsByVerb = new Map<string, readonly { key: string; required: boolean; variadic: boolean; choices?: readonly string[] }[]>();
   const optionsByVerb = new Map<string, readonly { flags: readonly string[]; required: boolean; takesValue: boolean }[]>();
+  const booleanFlagsByVerb = new Map<string, Set<string>>();
+  // A boolean option's value token is stripped by the CLI, so the accepted spelling comes
+  // from the input schema rather than the declared flags string — see
+  // packages/cli/src/command-adapter.ts (`cliOptionFlags`).
+  const hasBooleanType = (schema: Readonly<Record<string, unknown>>): boolean => {
+    if (schema.type === "boolean") return true;
+    const alternatives = schema.anyOf ?? schema.oneOf;
+    return Array.isArray(alternatives) && alternatives.some((part) => part !== null && typeof part === "object" && hasBooleanType(part as Readonly<Record<string, unknown>>));
+  };
+  const recordBooleanFlags = (verb: string, options: readonly { key: string; flags: string }[], input: unknown): void => {
+    const fields = inputFields(input);
+    const flags = booleanFlagsByVerb.get(verb) ?? new Set<string>();
+    for (const option of options) {
+      const field = fields.get(option.key);
+      if (!field || !hasBooleanType(field)) continue;
+      for (const flag of option.flags.match(/--?[A-Za-z][A-Za-z0-9-]*/g) ?? []) flags.add(flag);
+    }
+    booleanFlagsByVerb.set(verb, flags);
+  };
+  const optionsFor = (verb: string, options: readonly { key: string; flags: string; required: boolean }[]) => {
+    const booleans = booleanFlagsByVerb.get(verb) ?? new Set<string>();
+    return options.map((option) => {
+      const names = option.flags.match(/--?[A-Za-z][A-Za-z0-9-]*/g) ?? [];
+      return {
+        flags: names,
+        required: option.required,
+        takesValue: /(?:<[^>]+>|\[[^\]]+\])/.test(option.flags) && !names.some((flag) => booleans.has(flag)),
+      };
+    });
+  };
   for (const definition of definitions) {
     const verb = definition.cli.path.join(" ");
     verbs.add(verb);
+    recordBooleanFlags(verb, definition.cli.options, definition.input.toJSONSchema());
     const flags = flagsByVerb.get(verb) ?? new Set<string>();
     for (const option of definition.cli.options) for (const flag of option.flags.split(/[ ,|]+/).filter((token) => /^--?/.test(token))) flags.add(flag);
     flagsByVerb.set(verb, flags);
     positionalsByVerb.set(verb, definition.cli.arguments.map(({ key, required, variadic, choices }) => ({ key, required, variadic, ...(choices ? { choices } : {}) })));
-    optionsByVerb.set(verb, definition.cli.options.map((option) => ({
-      flags: option.flags.match(/--?[A-Za-z][A-Za-z0-9-]*/g) ?? [],
-      required: option.required,
-      takesValue: /(?:<[^>]+>|\[[^\]]+\])/.test(option.flags),
-    })));
+    optionsByVerb.set(verb, optionsFor(verb, definition.cli.options));
   }
   for (const schema of schemas) {
     const verb = schema.cli.path.join(" ");
     verbs.add(verb);
+    recordBooleanFlags(verb, schema.cli.options, schema.input);
     const flags = flagsByVerb.get(verb) ?? new Set<string>();
     for (const option of schema.cli.options) for (const flag of option.flags.split(/[ ,|]+/).filter((token) => /^--?/.test(token))) flags.add(flag);
     flagsByVerb.set(verb, flags);
     positionalsByVerb.set(verb, schema.cli.arguments.map(({ key, required, variadic, choices }) => ({ key, required, variadic, ...(choices ? { choices } : {}) })));
-    optionsByVerb.set(verb, schema.cli.options.map((option) => ({
-      flags: option.flags.match(/--?[A-Za-z][A-Za-z0-9-]*/g) ?? [],
-      required: option.required,
-      takesValue: /(?:<[^>]+>|\[[^\]]+\])/.test(option.flags),
-    })));
+    optionsByVerb.set(verb, optionsFor(verb, schema.cli.options));
   }
   for (const [verb, flags] of flagsByVerb) {
     flags.add("--help");
     optionsByVerb.set(verb, [...(optionsByVerb.get(verb) ?? []), { flags: ["--help"], required: false, takesValue: false }]);
   }
-  return { verbs, flagsByVerb, positionalsByVerb, optionsByVerb };
+  return { verbs, flagsByVerb, positionalsByVerb, optionsByVerb, booleanFlagsByVerb };
 }
 
 export interface ObjectAlternative {
@@ -265,6 +291,10 @@ export function recoveryFailure(recovery: string, grammar: CliGrammar): string |
       supplied.add(flag);
       const option = options.find(({ flags: aliases }) => aliases.includes(flag));
       const attachedValue = equalsIndex >= 0 && token.slice(equalsIndex + 1).length > 0;
+      // Commander strips a boolean option's value token, so `--flag true` and `--flag=true`
+      // both refuse as excess input; the accepted spelling names the flag alone — see
+      // packages/cli/src/command-adapter.ts (`cliOptionFlags`).
+      if (!option?.takesValue && (attachedValue || /^(?:true|false)$/i.test(tokens[index + 1] ?? ""))) return `recovery command supplies a value for boolean flag ${flag}`;
       if (option?.takesValue && !attachedValue) {
         const next = equalsIndex >= 0 ? "" : tokens[index + 1];
         if (!next || isOption(next)) return `${option.required ? "missing required option" : "option"} value for ${flag}`;

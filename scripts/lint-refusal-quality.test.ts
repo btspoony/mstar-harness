@@ -1,4 +1,34 @@
-import { applyAllowlist, countViolations, exitCodeFor, formatStaleAllowlist, normalizeSnippet, parseAllowlist, scanSource, signatureFor, validateAllowlistEntries } from "./lint-refusal-quality";
+import { applyAllowlist, countViolations, exitCodeFor, formatStaleAllowlist, normalizeSnippet, parseAllowlist, recoveryFailure, scanSource, signatureFor, validateAllowlistEntries, type CliGrammar } from "./lint-refusal-quality";
+
+describe("recovery executability", () => {
+  const grammar: CliGrammar = {
+    verbs: new Set(["plan bind", "status findings-cleanup"]),
+    flagsByVerb: new Map([
+      ["plan bind", new Set(["--execution", "--workflow"])],
+      ["status findings-cleanup", new Set<string>()],
+    ]),
+    positionalsByVerb: new Map([["status findings-cleanup", [{ key: "planId", required: true, variadic: false }]]]),
+    optionsByVerb: new Map([
+      ["plan bind", [
+        { flags: ["--execution"], required: false, takesValue: false },
+        { flags: ["--workflow"], required: false, takesValue: true },
+      ]],
+      ["status findings-cleanup", []],
+    ]),
+    booleanFlagsByVerb: new Map([["plan bind", new Set(["--execution"])]]),
+  };
+
+  test("reports unknown flags, values on boolean flags and missing required arguments", () => {
+    expect(recoveryFailure("Run mstar plan bind --bogus --workflow plan-1", grammar)).toMatch(/unsupported option --bogus/);
+    expect(recoveryFailure("Run mstar plan bind --execution true --workflow plan-1", grammar)).toMatch(/boolean flag --execution/);
+    expect(recoveryFailure("Run mstar plan bind --execution=true --workflow plan-1", grammar)).toMatch(/boolean flag --execution/);
+    expect(recoveryFailure("Run mstar status findings-cleanup", grammar)).toMatch(/missing a required positional argument/);
+  });
+
+  test("accepts the boolean flag spelled without a value", () => {
+    expect(recoveryFailure("Run mstar plan bind --execution --workflow plan-1", grammar)).toBeUndefined();
+  });
+});
 
 describe("refusal quality scanner", () => {
   test("finds missing cause codes without enforcing recovery reachability", () => {
