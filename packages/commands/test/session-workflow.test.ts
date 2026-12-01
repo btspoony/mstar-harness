@@ -129,6 +129,42 @@ describe("session and workflow command families", () => {
     expect(result).toMatchObject({ status: "error", exitCode: 143, code: "session.child-exit", details: { signal: "SIGTERM" } });
   });
 
+  test("a refused recovery states the stop and operator-authorization gate it cannot produce", async () => {
+    // The proof a recovery needs is the operator's own document. A continuation
+    // that named no attestation would let the engine generate that proof from the
+    // request's own facts, which is exactly the silent takeover the transition
+    // must not perform.
+    // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+    const { harness } = await runFixture("recovery-gate", { bind: RUN_HOLDER });
+    const holder = executionContextFor(
+      { harnessDir: harness },
+      { source: "local", sessionId: RUN_HOLDER, workflowId: RUN_WORKFLOW, role: "coordinator" },
+    );
+    await bindExecutionSession(holder, { workflowId: RUN_WORKFLOW, operationId: "gate-holder-bind" });
+    // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator replaces only the holder it names)
+    const store = await openStore({ harnessDir: harness }, "write");
+    try {
+      store.db.prepare("update execution_sessions set state = 'revoked' where workflow_id = ?").run(RUN_WORKFLOW);
+      store.db.prepare("insert into execution_sessions(workflow_id, role, session_id, epoch, revision, state, bound_at) values (?, 'coordinator', ?, 1, 1, 'active', ?)")
+        .run(RUN_WORKFLOW, "run-live-holder", RUN_TS);
+    } finally {
+      store.close();
+    }
+    const refused = await executeCommand("session.recover", {
+      workflow: RUN_WORKFLOW, priorSession: RUN_HOLDER, reason: "reload the revoked predecessor",
+      operation: "gate-recover", harness,
+    }, testContext({ sessionId: RUN_CLAIMED }));
+    expect(refused).toMatchObject({ status: "refused", details: { holder: "run-live-holder" } });
+    const recovery = recoveryOf(refused);
+    expect(recovery).toContain("must already be stopped or reloaded");
+    expect(recovery).toContain("explicit operator authorization");
+    expect(recovery).toContain("never generates the stop proof");
+    expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--attestation", "<absolute-attestation.json>"]));
+    // The retry reaches the authority this call resolved, not whatever root the
+    // next process happens to sit in.
+    expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--harness", harness]));
+  });
+
   test("workflow references cannot be re-scoped to a different workflow", async () => {
     const wire = encodeExecutionSessionRef({ storeId: "00000000-0000-4000-8000-000000000000", epoch: 1, workflowId: "wf-other", role: "coordinator", sessionId: "other-session" });
     const result = await definition("workflow.phase").execute({ workflow: "wf-target", sessionRef: wire, expect: "token", operation: "op", phase: "phase-1", compass: "/tmp/compass.md" }, testContext({ sessionId: "main-session" }));

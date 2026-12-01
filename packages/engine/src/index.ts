@@ -811,6 +811,7 @@ export {
   readActiveLifecycleBranchDocs,
   readExecutionPlan,
   readExecutionState,
+  readInactiveCoordinatorSessions,
   serializeExecutionValue,
 } from "./execution-store.js";
 export type { ExecutionBinding } from "./execution-session.js";
@@ -823,7 +824,7 @@ export {
   resumeExecutionSession,
 } from "./execution-session.js";
 // Coordinator-only direct plan operation union and transition entrypoint.
-export type { CoordinationOperation } from "./execution-coordination.js";
+export type { CoordinationOperation, DeliveryRoute } from "./execution-coordination.js";
 export { mutateExecutionPlan } from "./execution-coordination.js";
 export type {
   CollaborationCompositeEffects,

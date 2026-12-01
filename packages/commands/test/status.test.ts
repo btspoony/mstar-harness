@@ -5,7 +5,7 @@ import * as nodeOs from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { COLLABORATION_MIGRATIONS, MIGRATIONS, encodeExecutionSessionRef, ensureCollaborationAuthority, initializeStore, resolveCollaborationLocation } from "@mstar-harness/engine";
+import { COLLABORATION_MIGRATIONS, MIGRATIONS, bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, ensureCollaborationAuthority, executionContextFor, initializeStore, readExecutionState, resolveCollaborationLocation, type ExecutionIdentity } from "@mstar-harness/engine";
 import { getCommandDefinitions } from "../src/index.js";
 import { workflowCloseRecovery } from "../src/families/status.js";
 import type { InvocationContext } from "../src/types.js";
@@ -221,6 +221,77 @@ describe("status command family", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  /**
+   * see packages/commands/src/session-redaction.ts: the caller block carries the
+   * caller's OWN ids and is the one Q2 answer a redacted read cannot give, so it
+   * stays outside the walker while every foreign id in `authority` is rewritten.
+   */
+  test("the caller block reports this session's own identity and binding beside the redacted authority", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "status-caller-"));
+    try {
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
+      const harness = path.join(dir, ".mstar");
+      mkdirSync(harness, { recursive: true });
+      (await initializeStore({ harnessDir: harness })).close();
+      const identity = { source: "local" as const, sessionId: "caller-session", role: "coordinator" as const, workflowId: "wf-caller" };
+      const execution = executionContextFor({ harnessDir: harness }, identity);
+      const initialized = await readExecutionState({ harnessDir: harness });
+      await createExecutionWorkflow(execution, {
+        entry: { id: "wf-caller", type: "plan", started_at: "2026-12-01T00:00:00.000Z", dir: "workflows/wf-caller" },
+        snapshot: {
+          schema_version: 1, id: "wf-caller", type: "plan", status: "running",
+          started_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z",
+          plans: [{ id: "plan-caller", title: "Caller plan", file: "plans/plan-caller.md", status: "Todo" }],
+        } as never,
+        expected: initialized.token,
+        operationId: "create-caller",
+      });
+      await bindExecutionSession(execution, { workflowId: "wf-caller", operationId: "bind-caller" });
+
+      const callerOf = async (ctx: InvocationContext) => {
+        const result = await statusDefinition("status.validate").execute({}, ctx);
+        if (result.status !== "ok") throw new Error(`expected an ok envelope, got ${result.code}`);
+        return result.data as {
+          caller?: unknown;
+          authority?: { workflows?: Array<{ coordinator?: { sessionId?: string } | null }> };
+        };
+      };
+
+      const bound = await callerOf({ ...context(dir), sessionId: "caller-session" });
+      expect(bound.caller).toEqual({ sessionId: "caller-session", role: "coordinator", workflowId: "wf-caller", bound: true, holder: "caller-session" });
+      expect(bound.authority?.workflows?.[0]?.coordinator?.sessionId).toBe("[redacted]");
+
+      // A launcher-minted identity is the scope fact: its workflow wins over the
+      // bound row, while `bound`/`holder` still follow the raw session comparison.
+      const scoped: ExecutionIdentity = { source: "local", sessionId: "caller-session", workflowId: "wf-other", role: "coordinator" };
+      const scopedCaller = await callerOf({ ...context(dir), sessionId: "caller-session", executionIdentity: scoped });
+      expect(scopedCaller.caller).toEqual({ sessionId: "caller-session", role: "coordinator", workflowId: "wf-other", bound: true, holder: "caller-session" });
+
+      // An unbound session carrying a minted identity still publishes the
+      // identity's declared workflow, not a binding that does not exist.
+      const minted: ExecutionIdentity = { source: "host", sessionId: "other-session", workflowId: "wf-other", role: "coordinator" };
+      const mintedCaller = await callerOf({ ...context(dir), sessionId: "other-session", executionIdentity: minted });
+      expect(mintedCaller.caller).toEqual({ sessionId: "other-session", role: "coordinator", workflowId: "wf-other", bound: false, holder: null });
+
+      const foreign = await callerOf({ ...context(dir), sessionId: "other-session" });
+      expect(foreign.caller).toEqual({ sessionId: "other-session", role: "coordinator", workflowId: null, bound: false, holder: null });
+
+      const anonymous = await callerOf(context(dir));
+      expect(anonymous.caller).toEqual({ sessionId: null, role: null, workflowId: null, bound: false, holder: null });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("status.validate declares the caller-identity selector the shipped transports resolve", () => {
+    // Both adapters key on the DECLARED option: the CLI resolves the caller only
+    // for a command with a `context: "sessionId"` option, and MCP publishes the
+    // selector only when the definition declares one.
+    // see packages/cli/src/command-adapter.ts and packages/cli/src/mcp/register.ts
+    const option = statusDefinition("status.validate").cli.options.find((entry) => entry.context === "sessionId");
+    expect(option).toMatchObject({ key: "sessionId", flags: "--session-id <value>", required: false });
   });
 
   test("retired status verbs return stable refusals without mutating harness files", async () => {

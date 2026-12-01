@@ -140,11 +140,14 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
       id: "status.validate",
       cli: { path: ["status", "validate"], aliases: [], arguments: [], options: [
         { key: "path", flags: "--path <path>", required: false, help: "retired file-route input: naming a status.json/snapshot path is refused; the ACTIVE authority is read with no path" },
+        // The read reports the caller, so it takes the same identity transport as the write verbs.
+        // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity)
+        { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const },
       ] },
       input: z.object({ path: z.string().min(1).optional() }),
       output,
       effects: ["read", "validate"],
-      description: "Validate the control root's ACTIVE execution authority (the pre-activation status.json / snapshot file route is retired). The output carries the execution CAS tokens a caller records as --expect: the store's root token at data.token, each workflow's token at data.workflows[].token, and each plan's token at data.authority.workflows[].planTokens[<planId>]. Closed lifecycles are published as identity rows only — { id, status, revision } in data.authority.terminalUnregistered[] or data.authority.terminalAdoptions[], never their token, plan rows or session attribution: a CAS-guarded terminal transition (workflow reopen, workflow adopt-terminal, the session recover held-lease release) derives its own expectation when the explicit option is omitted.",
+      description: "Validate the control root's ACTIVE execution authority (the pre-activation status.json / snapshot file route is retired). The output carries the execution CAS tokens a caller records as --expect: the store's root token at data.token, each workflow's token at data.workflows[].token, and each plan's token at data.authority.workflows[].planTokens[<planId>]. Closed lifecycles are published as identity rows only — { id, status, revision } in data.authority.terminalUnregistered[] or data.authority.terminalAdoptions[], never their token, plan rows or session attribution: a CAS-guarded terminal transition (workflow reopen, workflow adopt-terminal, the session recover held-lease release) derives its own expectation when the explicit option is omitted. data.caller answers for the calling session itself: { sessionId, role, workflowId, bound, holder } where bound says the caller's sessionId holds that workflow's coordinator seat and holder repeats that session id; with no session identity every member is null/false.",
       async execute(input, context) {
         const parsed = z.object({ path: z.string().min(1).optional() }).safeParse(input);
         if (!parsed.success) return invalid("status.validate", parsed.error);
@@ -163,11 +166,25 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
           try {
             const authority = await resolveCurrentAuthority({ harnessDir });
             const read = await readExecutionAuthority({ harnessDir });
+            const callerSessionId = context.sessionId === undefined || context.sessionId.trim() === "" ? null : context.sessionId;
+            const boundWorkflow = callerSessionId === null || !("workflows" in read.data)
+              ? undefined
+              : read.data.workflows.find((entry) => entry.coordinator?.sessionId === callerSessionId);
+            const acquired = callerSessionId === null ? undefined : context.executionIdentity;
+            const caller = callerSessionId === null
+              ? { sessionId: null, role: null, workflowId: null, bound: false, holder: null }
+              : {
+                  sessionId: acquired?.sessionId ?? callerSessionId,
+                  role: acquired?.role ?? "coordinator",
+                  workflowId: acquired?.workflowId ?? boundWorkflow?.state.id ?? null,
+                  bound: boundWorkflow !== undefined,
+                  holder: boundWorkflow === undefined ? null : callerSessionId,
+                };
             // The WHOLE envelope goes through the walker, not only `authority`:
             // an ACTIVE workflow's coordinator session id is a live session id
             // inside the subtree, and a per-key allow-list is what let one
             // through three times before.
-            return ok("status.validate", redactSessionIds({
+            const redacted = redactSessionIds({
               // Terminal headers are identity rows only: their CAS token, plan
               // rows, reason and adoption attribution stay in the store read.
               authority: {
@@ -178,7 +195,11 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
               token: read.token,
               workflows: "workflows" in read.data ? read.data.workflows.map((entry) => ({ id: entry.state.id, token: entry.workflowToken })) : [],
               state: authority.route,
-            }) as Record<string, unknown>);
+            }) as Record<string, unknown>;
+            // see packages/commands/src/session-redaction.ts: the walker rewrites
+            // `sessionId` and `holder`, and every `caller` value is the caller's
+            // own id, so moving this block inside it would erase the answer.
+            return ok("status.validate", { ...redacted, caller });
           } catch (error) {
             const code = engineCode(error, "status.authority-unreadable");
             const cause = messageOf(error);

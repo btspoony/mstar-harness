@@ -33,6 +33,7 @@ export type ValidationResult = {
   code: string;
   message: string;
   fix?: string;
+  missing?: readonly string[];
   /**
    * Backward-compat alias codes for the same violation, emitted by the
    * engine's single parser (e.g. the Slice-2 `assignment.presence.*`

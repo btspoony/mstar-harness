@@ -531,7 +531,11 @@ function replayedWorkflowReceipt(
       applied: [],
       commitState: "committed",
       resolvedFrom: [{ path: "operationId", source: "execution_operations receipt" }],
-      warnings: [...input.warnings, { code: "execution.receipt-replayed", message: "the recorded receipt of this operation id is served; nothing was written." }],
+      warnings: [...input.warnings, {
+        code: "execution.receipt-replayed",
+        message: "the recorded receipt of this operation id is served; nothing was written and no further command is needed " +
+          "\u2014 the served receipt is this operation's committed result.",
+      }],
     }),
   };
 }
@@ -1680,6 +1684,7 @@ function applyLifecycleTransition(input: {
     }
     const violations = verifyDeliveryEvidence({ ...(header as unknown as WorkflowSnapshot), plans: [...rows] });
     if (violations.length > 0) {
+      const primary = violations[0];
       throw invalidWorkflowTransition(
         "The workflow cannot complete; inspect the workflow with mstar status validate.",
         {
@@ -1689,7 +1694,9 @@ function applyLifecycleTransition(input: {
           recovery: violations.flatMap((entry) => (entry.fix === undefined ? [] : [entry.fix])),
           // The FIRST violation's machine code. The close is the only consumer
           // of the delivery proof, so this code originates here.
-          code: violations[0]?.code,
+          code: primary?.code,
+          // see packages/engine/src/workflow.ts (consultDeliveryEvidence publishes the missing members)
+          ...(primary?.missing === undefined ? {} : { missing: primary.missing }),
           workflow_id: workflowId,
         },
       );
@@ -1957,6 +1964,7 @@ export async function recoverExecutionCoordinator(
       `the caller ${JSON.stringify(caller.sessionId)} names itself as the prior holder this recovery replaces; a recovery replaces ` +
         `a DIFFERENT recorded session, so no recovery may settle the identity making the call. Recovery: acquire a distinct ` +
         `replacement session and rerun this recovery from it \u2014 pass a different --session-id, or set MSTAR_HOST_SESSION_ID to it; ` +
+        `first stop or reload the recorded holder and obtain explicit operator authorization before the audited recovery; ` +
         `the prior holder stays the session being replaced.`,
       {
         workflow_id: workflowId,
@@ -1964,7 +1972,8 @@ export async function recoverExecutionCoordinator(
         prior_session_id: priorSessionId,
         recovery_refusal: "self-settlement",
         recovery:
-          `Acquire a distinct replacement session and run the recovery from it: mstar session recover --workflow ${workflowId} ` +
+          `Acquire a distinct replacement session, then after the recorded holder is stopped or reloaded and with explicit ` +
+          `operator authorization for the audited recovery, run the recovery from it: mstar session recover --workflow ${workflowId} ` +
           `--prior-session ${priorSessionId} --reason <text> --session-id <new-session-id> --operation <id> (or set ` +
           `MSTAR_HOST_SESSION_ID to the new session). The prior holder stays named as the session this recovery replaces.`,
       },
@@ -2105,12 +2114,23 @@ export async function recoverExecutionCoordinator(
           prior.state === "revoked" &&
           hasCoordinatorRecoveryChain(tx, workflowId, live, priorSessionId);
         if (!continuation) {
+          // reachability: manual — the message names the ACTIVE holder and the named prior holder it refuses, so the ids it states are runtime facts; its `mstar session recover` text keeps the literal argv with placeholders and the refusal details publish the concrete workflow/holder/named targets.
           throw new CoordinationError(
             "coordination.invalid-transition",
-            `workflow ${workflowId} holds the ACTIVE coordinator session ${live.ref.sessionId} at epoch ${tx.epoch}; recovery ` +
-              `may replace only the holder it names (${priorSessionId}). Ownership is not replaceable by another identity, ` +
-              `and a live holder resumes through its own reference. Nothing was recovered.`,
-            { workflow_id: workflowId, holder: live.ref.sessionId, named: priorSessionId },
+            `workflow ${workflowId} holds the ACTIVE coordinator session ${live.ref.sessionId} at epoch ${tx.epoch}; the named ` +
+              `prior holder ${priorSessionId} is not the live holder \u2014 the live holder resumes through its own reference; to ` +
+              `replace it, first stop or reload the recorded holder and obtain explicit operator authorization before the audited ` +
+              `recovery (the recovery asserts the stop on the operator's authorization), then from a distinct replacement session ` +
+              `run mstar session recover --workflow <workflow-id> --prior-session <holder-session-id> --reason <text> ` +
+              `--operation <id> --session-id <new-session-id>.`,
+            {
+              workflow_id: workflowId,
+              holder: live.ref.sessionId,
+              named: priorSessionId,
+              note:
+                `a recovery replaces only the holder it names: ownership is not replaceable by another identity, a live holder ` +
+                `resumes through its own reference, and nothing was recovered`,
+            },
           );
         }
         // Qualification for the exact remaining claim is checked below before
@@ -2742,14 +2762,25 @@ function recoveredHolderLiveWarning(
 
 /** §2.3 a replay's authority revalidation: the caller must still hold its binding. */
 function requireLiveCoordinator(tx: ExecutionTransaction, workflowId: string, sessionId: string): void {
-  const live = readCoordinatorRows(tx, workflowId).find(
+  const rows = readCoordinatorRows(tx, workflowId);
+  const live = rows.find(
     (row) => row.ref.sessionId === sessionId && row.state === "active" && row.ref.epoch === tx.epoch,
   );
   if (live === undefined) {
+    const recorded = rows.find((row) => row.state === "active" && row.ref.epoch === tx.epoch) ??
+      rows.find((row) => row.ref.sessionId === sessionId) ?? rows[0];
     throw new ExecutionError(
       "execution.session-unavailable",
       `workflow ${workflowId} holds no ACTIVE coordinator session ${sessionId} in epoch ${tx.epoch}; the recovery this call ` +
-        `replays is no longer the binding the store records`,
+        `replays is no longer the binding the store records \u2014 ` +
+        (recorded === undefined
+          ? `no coordinator session is recorded, so there is no held session to stop or reload and the audited recovery is ` +
+            `the only route: with explicit operator authorization, from a distinct replacement session, run mstar session ` +
+            `recover --workflow ${workflowId} --unowned --reason <text> --operation <id> --session-id <new-session-id>.`
+          : `first stop or reload the held session ${JSON.stringify(recorded.ref.sessionId)} and obtain explicit operator ` +
+            `authorization before the audited recovery (the recovery asserts the stop on that authorization), then from a ` +
+            `distinct replacement session run mstar session recover --workflow ${workflowId} --prior-session ` +
+            `${JSON.stringify(recorded.ref.sessionId)} --reason <text> --operation <id> --session-id <new-session-id>.`),
     );
   }
 }

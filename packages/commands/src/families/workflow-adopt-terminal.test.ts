@@ -70,8 +70,12 @@ test("adoption attestation read refusals retain distinct POSIX codes", async () 
 });
 function expectAdoptionRefusal(result: CommandEnvelope, firstLine: string, recovery: string): void {
   if (result.status !== "refused") throw new Error(`expected refusal, received ${result.status}`);
+  // A refusal with a lawful continuation appends its Next line; the message body
+  // and recovery are what this contract pins.
+  // see packages/commands/src/envelope.ts (refusalSuffix)
   expect(result.message).toBe(
-    `${firstLine}\nHelp: mstar workflow adopt-terminal --help\nRecovery: ${recovery}`,
+    [`${firstLine}`, "Help: mstar workflow adopt-terminal --help", `Recovery: ${recovery}`,
+      ...(result.next === undefined ? [] : [`Next: ${result.next.map((argv) => argv.join(" ")).join("\n  ")}`])].join("\n"),
   );
   expect(result.details).toMatchObject({
     helpRoute: "mstar workflow adopt-terminal --help",
@@ -252,7 +256,8 @@ test("legacy authority refusal names the supported status recovery", async () =>
   }, invocation(root));
   expectAdoptionRefusal(
     refused,
-    "[execution.not-active] the execution authority is legacy; terminal adoption requires an active authority",
+    "[execution.not-active] the execution authority is legacy; terminal adoption requires an active authority. " +
+      "Activate the legacy authority with `mstar store upgrade --operator <name>`.",
     "mstar status validate.",
   );
 });

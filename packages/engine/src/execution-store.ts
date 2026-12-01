@@ -51,6 +51,7 @@ import {
   type CoordinationErrorCode,
   type RowCoordination,
 } from "./coordination-write.js";
+import type { DeliveryRoute } from "./execution-coordination.js";
 import { storedCoordinationViolations } from "./coordination-transitions.js";
 import { resolveWorkflowDir } from "./path.js";
 import {
@@ -200,6 +201,8 @@ export type ExecutionPlanView = {
   coordination: RowCoordination | null;
   integrationLease: IntegrationMergeLease | null;
   frozenInput: CatalogExecutionPin | null;
+  // see packages/engine/src/workflow.ts (rowValidationRoute)
+  deliveryRoute: DeliveryRoute;
 };
 
 /** §3: the authoritative execution state — root register plus its active lifecycles. */
@@ -285,7 +288,7 @@ export type ExecutionReceipt<T> = ExecutionRead<T> & {
 // ---------------------------------------------------------------------------
 
 function canonicalRefusal(detail: string): ExecutionError {
-  return new ExecutionError("execution.canonical-value", `${detail} is not a canonical execution value`);
+  return new ExecutionError("execution.canonical-value", `${detail} is not a canonical execution value \u2014 canonical form is never normalized; supply a canonical value and retry`);
 }
 
 /** Unpaired UTF-16 surrogates are not canonical JSON text and are never normalized away. */
@@ -578,9 +581,10 @@ function parseTokenForAddress(
   if (parsed.storeId !== expected.storeId || !sameKey) {
     throw new ExecutionError(
       "execution.scope-mismatch",
-      parsed.storeId !== expected.storeId
+      (parsed.storeId !== expected.storeId
         ? `the token belongs to store ${parsed.storeId}, not to ${expected.storeId}`
-        : `the token addresses ${JSON.stringify(parsed.key)}, not ${JSON.stringify(expected.key)}`,
+        : `the token addresses ${JSON.stringify(parsed.key)}, not ${JSON.stringify(expected.key)}`) +
+        `.${tokenKindReadPointer(expected) || " Re-read the correct token of the addressed record before retrying."}`,
       { expected: expected.key, actual: parsed.key },
     );
   }
@@ -655,7 +659,8 @@ export function assertAuthorityGeneration(
   if (input.referenceStoreId !== tx.storeId) {
     throw new ExecutionError(
       "execution.scope-mismatch",
-      `the session reference belongs to store ${input.referenceStoreId}, not to ${tx.storeId}`,
+      `the session reference belongs to store ${input.referenceStoreId}, not to ${tx.storeId} \u2014 point the operation at ` +
+        `${input.referenceStoreId}, or re-acquire the session reference from ${tx.storeId} before retrying`,
     );
   }
   if (input.referenceEpoch !== tx.epoch) {
@@ -1059,9 +1064,11 @@ function readWorkflowView(
       );
     }
     // The row column is the revision; the stored block carries the rest (§2.2).
+    // see packages/engine/src/workflow.ts (rowValidationRoute: the same rule decides the route the view publishes)
+    const route = rowValidationRoute(routeSnapshot, planState as PlanRow);
     const coordinationViolations = storedCoordinationViolations(storedCoordination, {
       revision: planRevision,
-      route: rowValidationRoute(routeSnapshot, planState as PlanRow),
+      route,
       what: `execution_plans(${workflowId},${planId}).coordination_json`,
     });
     if (coordinationViolations.length > 0) {
@@ -1079,6 +1086,7 @@ function readWorkflowView(
       frozenInput: inputRow
         ? readFrozenInput(inputRow.catalog_pin_json, `execution_inputs(${workflowId},${planId}).catalog_pin_json`)
         : null,
+      deliveryRoute: route === "integration" ? "integration" : route === "standalone-development" ? "development" : "report-only",
     });
   }
 
@@ -1235,7 +1243,8 @@ export function withExecutionTransaction<T>(
     throw new ExecutionError(
       "execution.reentrant",
       `this async context already owns a transaction on ${dbPath}. A domain operation opens exactly one ` +
-        `transaction; a nested call would commit or roll back the outer one's work and is refused before anything runs.`,
+        `transaction; a nested call would commit or roll back the outer one's work and is refused before anything runs \u2014 ` +
+        `finish the outer operation first, or express the nested work inside the outer transition body.`,
     );
   }
   return ownedTransactions.run(new Set([...(held ?? []), dbPath]), async () => {
@@ -1245,7 +1254,8 @@ export function withExecutionTransaction<T>(
         throw new ExecutionError(
           "execution.not-active",
           `the store at ${dbPath} predates the execution schema (migration ${handle.schemaVersion} applied). ` +
-            `There is no execution authority to transact against; nothing was written.`,
+            `There is no execution authority to transact against \u2014 upgrade the store and initialize the execution domain ` +
+            `before writing execution state; nothing was written.`,
         );
       }
       handle.db.exec("begin immediate");
@@ -1262,7 +1272,8 @@ export function withExecutionTransaction<T>(
           throw new ExecutionError(
             "execution.reentrant",
             "the transition body returned a promise. An execution transaction body is synchronous: nothing " +
-              "awaits, launches or reads outside the transaction between BEGIN and COMMIT.",
+              "awaits, launches or reads outside the transaction between BEGIN and COMMIT \u2014 move the awaited or async work " +
+              "outside the body, before it opens or after it commits.",
           );
         }
         handle.db.exec("commit");
@@ -1359,7 +1370,7 @@ async function withExecutionReadTransaction<T>(
         throw new ExecutionError(
           "execution.not-active",
           `the execution authority is ${meta.authorityState}; ${requires}. ` +
-            `A staged store is inspectable only through migration diagnostics.`,
+            `A staged store is inspectable only through migration diagnostics.${authorityActivationPointer(meta.authorityState)}`,
         );
       }
       const store = readStoreIdentity(db);
@@ -1380,13 +1391,23 @@ async function withExecutionReadTransaction<T>(
 }
 
 /**
+ * #912: the activation route of one non-active authority state, appended by every
+ * gate that refuses against that state, so staged/legacy refusals stay identical
+ * across the write and read gates.
+ * see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2
+ */
+function authorityActivationPointer(authorityState: string): string {
+  return ` Activate the ${authorityState} authority with \`mstar store upgrade --operator <name>\`.`;
+}
+
+/**
  * The ACTIVE-authority precondition of every execution WRITE verb. The verb
  * supplies its own sentence, so each refusal keeps the vocabulary of the action
  * the caller attempted; the code and the authority state are the same for all.
  */
 export function assertActiveExecutionAuthority(tx: ExecutionTransaction, message: string): void {
   if (tx.execution.authorityState !== "active") {
-    throw new ExecutionError("execution.not-active", message);
+    throw new ExecutionError("execution.not-active", `${message}${authorityActivationPointer(tx.execution.authorityState)}`);
   }
 }
 
@@ -1689,7 +1710,8 @@ function assertExecutionDomainEmpty(db: StoreDb, meta: ExecutionMeta): void {
     throw new ExecutionError(
       "execution.not-empty",
       "the execution authority is already active. Initialization is create-only and never resets a live " +
-        "execution domain; nothing was modified.",
+        "execution domain; nothing was modified \u2014 initialization has no continuation against an active domain, so operate it " +
+        "through its own verbs.",
     );
   }
   const tables = [
@@ -1710,7 +1732,8 @@ function assertExecutionDomainEmpty(db: StoreDb, meta: ExecutionMeta): void {
       throw new ExecutionError(
         "execution.not-empty",
         `${table} already holds ${count} row(s). Initialization creates an empty execution authority and never ` +
-          `clears or adopts existing records; nothing was modified.`,
+          `clears or adopts existing records; nothing was modified \u2014 inspect the pre-existing records first: initialization ` +
+          `is lawful only on a genuinely empty domain.`,
       );
     }
   }
@@ -1899,12 +1922,18 @@ export function resolveCreateWorkflow(
   const workflowId = workflow.id;
 
   if (caller.role !== "coordinator") {
-    throw new ExecutionError("execution.scope-mismatch", "creating a workflow is a coordinator operation");
+    throw new ExecutionError(
+      "execution.scope-mismatch",
+      `creating a workflow is a coordinator operation, and the caller is role ${JSON.stringify(caller.role)} \u2014 ` +
+        `rerun through the coordinator identity of the transport that creates the workflow`,
+    );
   }
   if (caller.workflowId !== workflowId) {
     throw new ExecutionError(
       "execution.scope-mismatch",
-      `the caller belongs to workflow ${caller.workflowId}, not to the workflow ${workflowId} this request creates`,
+      `the caller belongs to workflow ${caller.workflowId}, not to the workflow ${workflowId} this request creates \u2014 ` +
+        `a creation is addressed by the creating caller's own workflow id: rerun with a coordinator caller whose workflowId is ` +
+        `${JSON.stringify(workflowId)}`,
     );
   }
   for (const field of ["id", "type", "started_at"] as const) {
@@ -1919,13 +1948,13 @@ export function resolveCreateWorkflow(
     throw notNewLifecycle(
       `snapshot ${workflowId} already carries a coordinator binding, an integration merge lease or delivery evidence. ` +
         `Creation writes a NEW, unbound, unleased lifecycle that owns no accepted evidence; an existing lifecycle ` +
-        `belongs on the staged migration route. Nothing was created.`,
+        `is never created over \u2014 read it with mstar status validate and continue it through its own verbs. Nothing was created.`,
     );
   }
   if (isTerminalSnapshot(doc)) {
     throw notNewLifecycle(
       `snapshot ${workflowId} is ${doc.status}. Registry membership selects an ACTIVE lifecycle, so a terminal snapshot ` +
-        `is never created into the root register; nothing was created.`,
+        `is never created into the root register; nothing was created \u2014 read the recorded terminal result with mstar status validate.`,
     );
   }
 
@@ -1943,7 +1972,8 @@ export function resolveCreateWorkflow(
     if (row.execution_lease !== undefined || row.coordination !== undefined) {
       throw notNewLifecycle(
         `plan ${planId} of snapshot ${workflowId} already carries a coordination block or an execution lease. ` +
-          `Creation writes unbound, unleased rows that own no accepted evidence; nothing was created.`,
+        `Creation writes unbound, unleased rows that own no accepted evidence; nothing was created \u2014 read the workflow ` +
+        `that already holds the plan with mstar status validate and continue its existing rows.`,
       );
     }
     plans.push({ planId, row, pin: suppliedCatalogPin(row, workflowId, planId) });
@@ -2302,11 +2332,21 @@ export async function adoptTerminalWorkflow(
 ): Promise<ExecutionReceipt<ExecutionState>> {
   const caller = context.caller;
   if (caller.role !== "coordinator" || caller.workflowId !== input.workflowId || !isNonEmptyString(caller.sessionId)) {
-    throw new ExecutionError("execution.scope-mismatch", "terminal adoption requires an acquired coordinator identity addressing the selected workflow");
+    throw new ExecutionError(
+      "execution.scope-mismatch",
+      `terminal adoption requires an acquired coordinator identity addressing the selected workflow, and the caller is role ` +
+        `${JSON.stringify(caller.role)} of workflow ${JSON.stringify(caller.workflowId ?? null)} (session ` +
+        `${isNonEmptyString(caller.sessionId) ? JSON.stringify(caller.sessionId) : "none"}) \u2014 rerun from the acquired ` +
+        `coordinator session of ${JSON.stringify(input.workflowId)}`,
+    );
   }
   if (!isNonEmptyString(input.workflowId) || (input.expectedRevision !== undefined && (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1)) ||
       !isNonEmptyString(input.reason) || !isNonEmptyString(input.operationId)) {
-    throw new ExecutionError("execution.adoption-invalid", "workflowId, an optional positive expectedRevision, non-empty reason, and operationId are required");
+    throw new ExecutionError(
+      "execution.adoption-invalid",
+      "workflowId, an optional positive expectedRevision, non-empty reason, and operationId are required \u2014 " +
+        "supply them and rerun the terminal adoption",
+    );
   }
   // An explicitly supplied proof document is validated by the SAME validator
   // the activation barrier and coordinator recovery use, BEFORE any store
@@ -2338,7 +2378,7 @@ export async function adoptTerminalWorkflow(
   return withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
       tx,
-      `the execution authority is ${tx.execution.authorityState}; terminal adoption requires an active authority`,
+      `the execution authority is ${tx.execution.authorityState}; terminal adoption requires an active authority.`,
     );
     const replay = readOperationReplay<ExecutionState>(tx, {
       operationId: input.operationId,
@@ -2652,7 +2692,12 @@ function resolveBindRequest(caller: ExecutionCaller, input: unknown): ResolvedBi
   const operationId = assertOperationId(input.operationId);
   if (!isNonEmptyString(workflowId)) throw invalidInput("Invalid session bind: provide a non-empty workflowId. Inspect registered workflows with mstar status validate.");
   if (caller.role !== "coordinator" || caller.workflowId !== workflowId) {
-    throw new ExecutionError("execution.scope-mismatch", "the session bind must address the trusted caller's coordinator workflow");
+    throw new ExecutionError(
+      "execution.scope-mismatch",
+      `the caller is role ${JSON.stringify(caller.role)} of workflow ${JSON.stringify(caller.workflowId ?? null)}, but the bind ` +
+        `addresses ${JSON.stringify(workflowId)} \u2014 rerun with workflowId ${JSON.stringify(caller.workflowId ?? null)} or from ` +
+        `a caller acquired for ${JSON.stringify(workflowId)}`,
+    );
   }
   return { role: "coordinator", workflowId, sessionId: caller.sessionId, operationId };
 }
@@ -2818,6 +2863,10 @@ function liveSession(tx: ExecutionTransaction, address: SessionAddress): Session
   const store: StoreIdentity = { storeId: tx.storeId, epoch: tx.epoch };
   const rows = readSessionRows(tx.db, store, address.workflowId);
   const mine = rows.find((row) => row.ref.sessionId === address.sessionId);
+  // The workflow's CURRENT holder, whichever row this reference named: a stale
+  // reference must never advertise a recovery that the live holder would refuse.
+  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  const holder = rows.find((row) => row.state === "active" && row.ref.epoch === tx.epoch);
   if (mine === undefined || mine.state !== "active" || mine.ref.epoch !== tx.epoch) {
     const problem: RecoveryProblem = {
       component: "session",
@@ -2857,7 +2906,8 @@ function liveSession(tx: ExecutionTransaction, address: SessionAddress): Session
       `workflow ${address.workflowId} holds no ACTIVE coordinator session ${address.sessionId} in epoch ${tx.epoch}` +
         `${mine === undefined ? "" : ` (its row is ${mine.state} in epoch ${mine.ref.epoch})`}. An execution session ` +
         `reference authorizes only the binding the store records at the current epoch; a legacy session envelope is ` +
-        `never consulted.`,
+        `never consulted \u2014 ${mine === undefined ? "bind the coordinator session first" : "run the recorded recovery route"}; ` +
+        `details.available_work carries the exact steps.`,
       sessionRefusalDetails({
         problem,
         target: { workflowId: address.workflowId },
@@ -2867,6 +2917,7 @@ function liveSession(tx: ExecutionTransaction, address: SessionAddress): Session
           role: address.role,
           current_epoch: tx.epoch,
           ...(mine === undefined ? {} : { row_state: mine.state, row_epoch: mine.ref.epoch }),
+          ...(holder === undefined ? {} : { holder: holder.ref.sessionId }),
         },
       }),
     );
@@ -3127,6 +3178,24 @@ export function bindRecoveredSession(
     "update execution_sessions set state='active', epoch=?, revision=?, bound_at=? where workflow_id=? and role='coordinator' and session_id=?",
   ).run(input.epoch, revision, input.now, input.workflowId, input.sessionId);
   return revision;
+}
+
+/**
+ * §2.2 the coordinator session ids one workflow records that the CURRENT epoch
+ * cannot authorize — the revoked, suspended and previous-epoch rows the
+ * registry projection never publishes. A continuation that must name the row a
+ * recovery replaces reads them here, so it never states an id the caller
+ * cannot discover for itself (`status validate` redacts live ids).
+ */
+export async function readInactiveCoordinatorSessions(context: StoreContext, workflowId: string): Promise<readonly string[]> {
+  if (!isNonEmptyString(workflowId)) {
+    throw invalidInput("Invalid workflowId: provide a non-empty value. Inspect registered workflows with mstar status validate.");
+  }
+  return withExecutionReadTransaction(context, (tx) =>
+    readSessionRows(tx.db, { storeId: tx.storeId, epoch: tx.epoch }, workflowId)
+      .filter((row) => row.state !== "active" || row.ref.epoch !== tx.epoch)
+      .map((row) => row.ref.sessionId),
+  );
 }
 
 /**
@@ -3606,8 +3675,14 @@ export async function bindExecutionSession(
         code: "coordination.identity-mismatch",
         detail:
           `workflow ${bind.workflowId} already holds the ACTIVE coordinator session ${JSON.stringify(live.ref.sessionId)} at ` +
-          `epoch ${tx.epoch}. Ownership is not replaceable by a bind: resume that holder's own binding, or run ` +
-          `recoverExecutionCoordinator naming ${JSON.stringify(live.ref.sessionId)} with its stop/reload attestation. Nothing was bound.`,
+          `epoch ${tx.epoch}; the holder's own live reference resumes it while it stays live \u2014 to replace it, first stop or reload ` +
+          `the recorded holder and obtain explicit operator authorization before the audited recovery (the recovery asserts the stop ` +
+          `on the operator's authorization), then from a distinct replacement session run mstar session recover --workflow ` +
+          `${bind.workflowId} --prior-session ${JSON.stringify(live.ref.sessionId)} --reason <text> --operation <id> ` +
+          `--session-id <new-session-id>.`,
+        semantics:
+          `Ownership is not replaceable by a bind: the holder's own live reference resumes it, and recoverExecutionCoordinator ` +
+          `replaces it only with the holder's stop/reload attestation.`,
         workflowId: bind.workflowId,
         sessionId: bind.sessionId,
         holder: live.ref.sessionId,
@@ -3622,9 +3697,13 @@ export async function bindExecutionSession(
         code: "execution.session-unavailable",
         detail:
           `workflow ${bind.workflowId} records session ${JSON.stringify(bind.sessionId)} in state ${mine.state} at epoch ` +
-          `${mine.ref.epoch}; the current epoch is ${tx.epoch}. A suspended, revoked or epoch-invalidated binding is never revived ` +
-          `by a normal bind \u2014 run recoverExecutionCoordinator, which takes the workflow token, an operation id, a reason and the ` +
-          `prior holder ${JSON.stringify(bind.sessionId)} with its stop/reload attestation. Nothing was bound.`,
+          `${mine.ref.epoch}; the current epoch is ${tx.epoch} \u2014 first stop or reload the recorded holder and obtain explicit ` +
+          `operator authorization before the audited recovery, then from a distinct replacement session run mstar session recover ` +
+          `--workflow ${bind.workflowId} --prior-session ${JSON.stringify(bind.sessionId)} --reason <text> --operation <id> ` +
+          `--session-id <new-session-id>.`,
+        semantics:
+          `A suspended, revoked or epoch-invalidated binding is never revived by a normal bind; recoverExecutionCoordinator ` +
+          `revives it only with the prior holder's stop/reload attestation.`,
         workflowId: bind.workflowId,
         sessionId: bind.sessionId,
         holder: bind.sessionId,
@@ -3643,14 +3722,22 @@ export async function bindExecutionSession(
       throw sessionBindRefusal({
         code: "coordination.identity-mismatch",
         detail:
-          `workflow ${bind.workflowId} was created by session ${JSON.stringify(header.creatorSessionId)}; the trusted caller is ` +
-          `${JSON.stringify(bind.sessionId)}. A coordinator session binds only through the creating identity` +
+          `workflow ${bind.workflowId} was created by session ${JSON.stringify(header.creatorSessionId)}; the caller ` +
+          `${JSON.stringify(bind.sessionId)} is not its creator \u2014 ` +
           (recorded === undefined
-            ? `, and this workflow records NO coordinator session row to recover \u2014 its supported route is recoverExecutionCoordinator ` +
-              `with priorSessionId: null, a reason and a valid activation attestation`
-            : `, or through recoverExecutionCoordinator naming the recorded coordinator ${JSON.stringify(recorded.ref.sessionId)} ` +
-              `(epoch ${recorded.ref.epoch}) with stop attestation`) +
-          `. Nothing was bound.`,
+            ? `no coordinator session row exists (the creator identity holds no binding), so there is no held session to ` +
+              `stop or reload and the audited recovery is the only route: with explicit operator authorization, from a ` +
+              `distinct replacement session, run mstar session recover ` +
+              `--workflow ${bind.workflowId} --unowned --reason <text> --operation <id> --session-id <new-session-id>.`
+            : `only after stopping or reloading the recorded holder ${JSON.stringify(recorded.ref.sessionId)} and obtaining ` +
+              `explicit operator authorization for the audited recovery, from a distinct replacement session run ` +
+              `mstar session recover ` +
+              `--workflow ${bind.workflowId} --prior-session ${JSON.stringify(recorded.ref.sessionId)} --reason <text> ` +
+              `--operation <id> --session-id <new-session-id>.`),
+        semantics:
+          `A coordinator session binds only through the creating identity, and adoption is unavailable once any ` +
+          `coordinator record exists; recoverExecutionCoordinator installs the replacement with the prior holder's stop/reload ` +
+          `attestation.`,
         workflowId: bind.workflowId,
         sessionId: bind.sessionId,
         holder: recorded === undefined ? null : recorded.ref.sessionId,
@@ -3671,10 +3758,13 @@ export async function bindExecutionSession(
         throw sessionBindRefusal({
           code: "coordination.identity-mismatch",
           detail:
-            `workflow ${bind.workflowId} records ${String(rows.length)} coordinator session row(s) while its creator identity is ` +
-            `unset, so first-bind adoption is unavailable \u2014 use recoverExecutionCoordinator naming the recorded coordinator ` +
-            `${JSON.stringify(recorded.ref.sessionId)} (epoch ${recorded.ref.epoch}) with its stop/reload attestation, the current ` +
-            `workflow token, an operation id, a reason and a valid activation attestation. Nothing was bound.`,
+            `workflow ${bind.workflowId} records ${String(rows.length)} coordinator session row(s) with no creator identity \u2014 ` +
+            `first stop or reload the recorded holder and obtain explicit operator authorization before the audited recovery, then ` +
+            `from a distinct replacement session run mstar session recover --workflow ${bind.workflowId} --prior-session ` +
+            `${JSON.stringify(recorded.ref.sessionId)} --reason <text> --operation <id> --session-id <new-session-id>.`,
+          semantics:
+            `First-bind adoption is unavailable once coordinator records exist; recoverExecutionCoordinator installs the new ` +
+            `coordinator with the recorded holder's stop/reload attestation.`,
           workflowId: bind.workflowId,
           sessionId: bind.sessionId,
           holder: recorded.ref.sessionId,
@@ -3706,6 +3796,8 @@ export async function bindExecutionSession(
 function sessionBindRefusal(input: {
   code: CoordinationErrorCode | "execution.session-unavailable";
   detail: string;
+  // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2: the message stays state plus next command; this ownership/attestation rule travels in details.
+  semantics: string;
   workflowId: string;
   sessionId: string;
   holder: string | null;
@@ -3717,7 +3809,7 @@ function sessionBindRefusal(input: {
     path: "session",
     code: input.code,
     sourcesTried: [`the coordinator session rows of workflow ${JSON.stringify(input.workflowId)}, read in this transaction`],
-    currentFacts: [input.detail],
+    currentFacts: [input.detail, input.semantics],
     needed:
       input.holder === null
         ? `the supported route for a workflow with no recorded coordinator row: recoverExecutionCoordinator with priorSessionId: null, ` +
@@ -3851,7 +3943,13 @@ export type ResolvedWorkflowWrite = {
  * this gate sits relative to its own store access.
  */
 export function resolveWorkflowWrite(caller: ExecutionCaller, session: unknown, workflowId: unknown): ResolvedWorkflowWrite {
-  if (caller?.role !== "coordinator") throw new ExecutionError("execution.scope-mismatch", "workflow writes require the coordinator identity");
+  if (caller?.role !== "coordinator") {
+    throw new ExecutionError(
+      "execution.scope-mismatch",
+      `workflow writes require the coordinator identity, and the caller is role ${JSON.stringify(caller?.role ?? null)} \u2014 ` +
+        `rerun from the addressed workflow's acquired coordinator session`,
+    );
+  }
   if (!isNonEmptyString(caller.sessionId)) throw invalidInput("Invalid execution caller: provide a non-empty session identity. Inspect workflow authority with mstar status validate.");
   if (!isNonEmptyString(workflowId)) throw invalidInput("Invalid workflow operation: provide the non-empty workflow id it addresses. Inspect registered workflows with mstar status validate.");
   if (!isPlainObject(session)) throw invalidInput("Invalid workflow operation: provide an execution session reference. Inspect workflow authority with mstar status validate.");
@@ -3861,9 +3959,21 @@ export function resolveWorkflowWrite(caller: ExecutionCaller, session: unknown, 
     throw invalidInput("Invalid workflow operation: provide a valid coordinator session reference. Inspect workflow authority with mstar status validate.");
   }
   if (caller.sessionId !== sessionId || caller.workflowId !== boundWorkflowId) {
-    throw new ExecutionError("execution.scope-mismatch", "the trusted caller does not match the supplied coordinator reference");
+    throw new ExecutionError(
+      "execution.scope-mismatch",
+      `the trusted caller (session ${JSON.stringify(caller.sessionId)} of workflow ${JSON.stringify(caller.workflowId)}) does not ` +
+        `match the supplied coordinator reference (session ${JSON.stringify(sessionId)} of workflow ${JSON.stringify(boundWorkflowId)}) ` +
+        `\u2014 present the reference issued for the trusted caller; inspect the recorded binding with mstar status validate`,
+    );
   }
-  if (caller.workflowId !== workflowId) throw new ExecutionError("execution.scope-mismatch", "the caller does not own the addressed workflow");
+  if (caller.workflowId !== workflowId) {
+    throw new ExecutionError(
+      "execution.scope-mismatch",
+      `the caller coordinates workflow ${JSON.stringify(caller.workflowId)}, not the addressed workflow ${JSON.stringify(workflowId)} ` +
+        `\u2014 address ${JSON.stringify(caller.workflowId)} from this caller, or rerun from the acquired coordinator session of ` +
+        `${JSON.stringify(workflowId)}`,
+    );
+  }
   return { workflowId, sessionId, referenceStoreId: storeId, referenceEpoch: epoch };
 }
 

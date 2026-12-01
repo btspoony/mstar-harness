@@ -22,6 +22,7 @@ type RefusalInputFields = Readonly<{
   diagnostics?: readonly RefusalDiagnostic[];
   rejected?: Readonly<{ path: string; expected: string; received: string }>;
   details?: Record<string, unknown>;
+  next?: string[][];
 }>;
 
 export type RefusalInput = RefusalInputFields & (
@@ -97,18 +98,21 @@ function diagnosticSummary(diagnostics: readonly RefusalDiagnostic[]) {
 }
 
 /** The one layout owner for the recovery lines a refused message ends with. */
-function refusalSuffix(helpRoute: string, recovery: string | undefined): string {
-  return `\nHelp: ${helpRoute}${recovery === undefined ? "" : `\nRecovery: ${recovery}`}`;
+function refusalSuffix(helpRoute: string, recovery: string | undefined, next?: string[][]): string {
+  const lines = `\nHelp: ${helpRoute}${recovery === undefined ? "" : `\nRecovery: ${recovery}`}`;
+  if (next === undefined || next.length === 0) return lines;
+  return `${lines}\nNext: ${next.map((argv) => argv.join(" ")).join("\n  ")}`;
 }
 
 /**
- * The message body a refusal publishes before this module appends its Help and
- * Recovery lines. A caller that re-publishes a refusal (the MCP surface rebuilds
- * one per response) reads the body here instead of restating the layout: an
- * already-suffixed message loses exactly that suffix, so the call is idempotent.
+ * The message body a refusal publishes before this module appends its Help,
+ * Recovery and Next lines. A caller that re-publishes a refusal (the MCP surface
+ * rebuilds one per response) reads the body here instead of restating the
+ * layout: an already-suffixed message loses exactly that suffix, so the call is
+ * idempotent.
  */
-export function refusalMessageBody(message: string, helpRoute: string, recovery?: string): string {
-  const suffix = refusalSuffix(helpRoute, recovery);
+export function refusalMessageBody(message: string, helpRoute: string, recovery?: string, next?: string[][]): string {
+  const suffix = refusalSuffix(helpRoute, recovery, next);
   return message.endsWith(suffix) ? message.slice(0, -suffix.length) : message;
 }
 
@@ -133,12 +137,14 @@ export function refusalEnvelope(input: RefusalInput): CommandEnvelope<never> {
     helpRoute,
     ...(skill === undefined ? {} : { skill }),
     ...(recovery === undefined ? {} : { recovery }),
+    ...(input.next === undefined ? {} : { next: input.next }),
   };
   if (input.status === "refused") {
     return {
       version: 1, command: input.command, status: "refused", code: input.code, exitCode: input.exitCode,
-      message: `${input.message}${refusalSuffix(helpRoute, recovery)}`,
+      message: `${input.message}${refusalSuffix(helpRoute, recovery, input.next)}`,
       details: envelopeDetails,
+      ...(input.next === undefined ? {} : { next: input.next }),
     };
   }
   return {
