@@ -66,7 +66,14 @@ function deliveryCheckout(root: string): string {
   return root;
 }
 
-async function activeWorkflow(cwd: string, workflowId: string, rowDone = false, planWorktree?: string, type: "plan" | "iteration" = "plan") {
+async function activeWorkflow(
+  cwd: string,
+  workflowId: string,
+  rowDone = false,
+  planWorktree?: string,
+  type: "plan" | "iteration" = "plan",
+  extraDonePlans: readonly string[] = [],
+) {
   const harness = path.join(cwd, ".mstar");
   mkdirSync(harness, { recursive: true });
   const storeContext = { harnessDir: harness };
@@ -91,7 +98,11 @@ async function activeWorkflow(cwd: string, workflowId: string, rowDone = false, 
         id: planId, title: planId, file: `${planId}.md`, status: rowDone ? "Done" : "InProgress",
         // The close's merge proof reads the checkout the row records.
         ...(planWorktree === undefined ? {} : { metadata: { worktree_path: planWorktree } }),
-      }],
+      },
+      // A store-Done row the compass also records: the layer window is read
+      // from these rows, so a fixture that expects one reported must store it.
+      ...extraDonePlans.map((id) => ({ id, title: id, file: `${id}.md`, status: "Done" })),
+      ],
       delivery_kind: "development",
       branch: { base: "main", source: "feature/test", target: "main", integration: "integration/test" },
     } as unknown as WorkflowSnapshot,
@@ -436,7 +447,7 @@ plans:
 
   test("the phase-2 window reports a Done plan with no PR stack row without blocking execution", async () => {
     const cwd = tempRoot();
-    const { harness, planId } = await activeWorkflow(cwd, "wf-layers-phase2", false, undefined, "iteration");
+    const { harness, planId } = await activeWorkflow(cwd, "wf-layers-phase2", false, undefined, "iteration", ["p-earlier"]);
     const compass = path.join(cwd, "delivery-compass.md");
     layerCompass(compass, {
       frontmatterPlans: [planId],
@@ -507,7 +518,7 @@ plans:
 
   test("a compass with no PR stack section reports in the phase-2 window without blocking", async () => {
     const cwd = tempRoot();
-    const { harness, planId } = await activeWorkflow(cwd, "wf-layers-section-phase2", false, undefined, "iteration");
+    const { harness, planId } = await activeWorkflow(cwd, "wf-layers-section-phase2", false, undefined, "iteration", ["p-earlier"]);
     const compass = path.join(cwd, "delivery-compass.md");
     layerCompass(compass, {
       frontmatterPlans: [planId],
