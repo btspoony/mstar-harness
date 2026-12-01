@@ -892,7 +892,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
           },
         );
         const warnings = deliveryAnchorWarnings(input.deliveryKind!, input.branchBase, branchWork, input.branchTarget);
-        return ok("workflow.register", warnings.length === 0 ? result : { ...result, warnings }, await workflowNext("workflow.register", input.workflow, result, call));
+        return ok("workflow.register", warnings.length === 0 ? result : { ...result, warnings }, await workflowNext("workflow.register", input.workflow, result, call).catch(() => undefined));
       } catch (error) {
         return await engineRefusal("workflow.register", error, call, input.workflow);
       }
