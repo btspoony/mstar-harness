@@ -74,9 +74,11 @@ jobs:
           }
           # Anchored on the WHOLE string ([[ =~ ]], not grep): a physical
           # newline inside the input must not let one matching line through.
-          # Each prerelease identifier needs at least one alphanumeric
-          # character, so "5.0.2-.." (empty/punctuation-only segments) refuses.
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+          # Each prerelease identifier follows the same rule the release
+          # validator enforces: numeric segments have NO leading zero unless
+          # the segment is exactly 0, and every segment needs at least one
+          # alphanumeric character ("5.0.2-.." / "5.0.2-alpha.01" refuse).
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-([0-9]|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.([0-9]|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$ ]]; then
             echo "::error::version must be an exact published @mstar-harness/cli version like 5.0.2 (X.Y.Z, optionally X.Y.Z-<prerelease>); got \"$(log_escape "$VERSION")\""
             exit 1
           fi

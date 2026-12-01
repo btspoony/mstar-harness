@@ -1,6 +1,7 @@
 /**
  * see scripts/release-major-tag.ts — the decision table and the git command
- * shapes these specs pin, including the major-tag lease and its conflict path.
+ * shapes these specs pin, including the major-tag lease on the tag OBJECT oid
+ * and its conflict path.
  */
 import { describe, expect, test } from "bun:test";
 import { majorTagFor, performTagActions, planTagActions, readRemoteMajor, type Git, type RemoteGit, type TagFacts } from "./release-major-tag.ts";
@@ -8,7 +9,7 @@ import { majorTagFor, performTagActions, planTagActions, readRemoteMajor, type G
 const HEAD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 function facts(overrides: Partial<TagFacts> = {}): TagFacts {
-  return { head: HEAD, exactSha: null, majorSha: null, majorVersion: null, ...overrides };
+  return { head: HEAD, exactSha: null, majorTagOid: null, majorCommitSha: null, majorVersion: null, ...overrides };
 }
 
 describe("majorTagFor", () => {
@@ -46,25 +47,25 @@ describe("planTagActions", () => {
       moveMajor: true,
       reason: "exact tag already on this commit; v5 missing",
     });
-    expect(planTagActions("5.0.2", facts({ exactSha: HEAD, majorSha: "bbbb", majorVersion: "4.9.9" }))).toEqual({
+    expect(planTagActions("5.0.2", facts({ exactSha: HEAD, majorTagOid: "bbbb", majorCommitSha: "bbbb", majorVersion: "4.9.9" }))).toEqual({
       createExact: false,
       moveMajor: true,
       reason: `exact tag already on this commit; v5 unreadable or stale → moved to ${HEAD}`,
     });
-    expect(planTagActions("5.0.2", facts({ exactSha: HEAD, majorSha: "bbbb", majorVersion: null })).moveMajor).toBe(true);
+    expect(planTagActions("5.0.2", facts({ exactSha: HEAD, majorTagOid: "bbbb", majorCommitSha: "bbbb", majorVersion: null })).moveMajor).toBe(true);
   });
 
   test("a rerun of an older stable release leaves a newer v5 alone", () => {
-    expect(planTagActions("5.0.2", facts({ exactSha: HEAD, majorSha: "cccc", majorVersion: "5.1.0" }))).toEqual({
+    expect(planTagActions("5.0.2", facts({ exactSha: HEAD, majorTagOid: "cccc", majorCommitSha: "cccc", majorVersion: "5.1.0" }))).toEqual({
       createExact: false,
       moveMajor: false,
       reason: "exact tag already on this commit; v5 already at a newer release → left alone",
     });
-    expect(planTagActions("5.0.2", facts({ exactSha: HEAD, majorSha: HEAD, majorVersion: "5.0.2" })).moveMajor).toBe(false);
+    expect(planTagActions("5.0.2", facts({ exactSha: HEAD, majorTagOid: HEAD, majorCommitSha: HEAD, majorVersion: "5.0.2" })).moveMajor).toBe(false);
   });
 
   test("an exact tag on another commit fails instead of moving it", () => {
-    expect(() => planTagActions("5.0.2", facts({ exactSha: "dddd", majorSha: HEAD, majorVersion: "5.0.1" })))
+    expect(() => planTagActions("5.0.2", facts({ exactSha: "dddd", majorTagOid: HEAD, majorCommitSha: HEAD, majorVersion: "5.0.1" })))
       .toThrow(`v5.0.2 already tags dddd, not the release commit ${HEAD}; an exact tag is never moved`);
   });
 });
@@ -72,7 +73,7 @@ describe("planTagActions", () => {
 describe("performTagActions", () => {
   test("a full release tags and pushes the exact tag, then force-moves v5 under its lease", () => {
     const calls: string[][] = [];
-    const plan = performTagActions("5.0.2", facts(), (argv) => void calls.push([...argv]), () => ({ sha: null, version: null }));
+    const plan = performTagActions("5.0.2", facts(), (argv) => void calls.push([...argv]), () => ({ tagOid: null, commitOid: null, version: null }));
     expect(calls).toEqual([
       ["tag", "-a", "-m", "Release v5.0.2", "v5.0.2"],
       ["push", "origin", "v5.0.2"],
@@ -82,9 +83,14 @@ describe("performTagActions", () => {
     expect(plan.moveMajor).toBe(true);
   });
 
-  test("a lease push observes the sha it saw before tagging", () => {
+  test("a lease push observes the tag OBJECT oid it saw before tagging", () => {
     const calls: string[][] = [];
-    performTagActions("5.0.2", facts({ majorSha: "bbbb", majorVersion: "4.9.9" }), (argv) => void calls.push([...argv]), () => ({ sha: "bbbb", version: "4.9.9" }));
+    performTagActions(
+      "5.0.2",
+      facts({ majorTagOid: "bbbb", majorCommitSha: "bbbb", majorVersion: "4.9.9" }),
+      (argv) => void calls.push([...argv]),
+      () => ({ tagOid: "bbbb", commitOid: "bbbb", version: "4.9.9" }),
+    );
     expect(calls).toEqual([
       ["tag", "-a", "-m", "Release v5.0.2", "v5.0.2"],
       ["push", "origin", "v5.0.2"],
@@ -93,9 +99,25 @@ describe("performTagActions", () => {
     ]);
   });
 
+  test("an ANNOTATED remote major leases its tag object oid, not the peeled commit", () => {
+    const pushes: string[][] = [];
+    performTagActions(
+      "5.0.2",
+      facts({ majorTagOid: "1111", majorCommitSha: "2222", majorVersion: "4.9.9" }),
+      (argv) => void pushes.push([...argv]),
+      () => ({ tagOid: "1111", commitOid: "2222", version: "4.9.9" }),
+    );
+    expect(pushes.at(-1)).toEqual(["push", "origin", "refs/tags/v5", "--force-with-lease=refs/tags/v5:1111"]);
+  });
+
   test("a prerelease push touches only its exact tag", () => {
     const calls: string[][] = [];
-    const plan = performTagActions("5.1.0-alpha.1", facts({ majorSha: HEAD, majorVersion: "5.0.2" }), (argv) => void calls.push([...argv]), () => ({ sha: HEAD, version: "5.0.2" }));
+    const plan = performTagActions(
+      "5.1.0-alpha.1",
+      facts({ majorTagOid: HEAD, majorCommitSha: HEAD, majorVersion: "5.0.2" }),
+      (argv) => void calls.push([...argv]),
+      () => ({ tagOid: HEAD, commitOid: HEAD, version: "5.0.2" }),
+    );
     expect(calls).toEqual([
       ["tag", "-a", "-m", "Release v5.1.0-alpha.1", "v5.1.0-alpha.1"],
       ["push", "origin", "v5.1.0-alpha.1"],
@@ -113,7 +135,12 @@ describe("performTagActions", () => {
       }
       calls.push([...argv]);
     };
-    const final = performTagActions("5.0.2", facts({ majorSha: "bbbb", majorVersion: "4.9.9" }), git, () => ({ sha: "cccc", version: "5.1.0" }));
+    const final = performTagActions(
+      "5.0.2",
+      facts({ majorTagOid: "bbbb", majorCommitSha: "bbbb", majorVersion: "4.9.9" }),
+      git,
+      () => ({ tagOid: "cccc", commitOid: "cccc", version: "5.1.0" }),
+    );
     expect(majorPushes).toBe(1);
     expect(final.moveMajor).toBe(false);
     expect(final.reason).toBe("exact tag absent; v5 already at a newer release → left alone");
@@ -134,7 +161,12 @@ describe("performTagActions", () => {
       }
       calls.push([...argv]);
     };
-    const final = performTagActions("5.0.2", facts({ majorSha: "bbbb", majorVersion: "4.9.9" }), git, () => ({ sha: "dddd", version: "4.9.9" }));
+    const final = performTagActions(
+      "5.0.2",
+      facts({ majorTagOid: "bbbb", majorCommitSha: "bbbb", majorVersion: "4.9.9" }),
+      git,
+      () => ({ tagOid: "dddd", commitOid: "dddd", version: "4.9.9" }),
+    );
     expect(majorPushes).toBe(2);
     expect(final.moveMajor).toBe(true);
     expect(calls.at(-1)).toEqual(["push", "origin", "refs/tags/v5", "--force-with-lease=refs/tags/v5:dddd"]);
@@ -148,8 +180,12 @@ describe("performTagActions", () => {
         throw new Error("rejected (lease conflict)");
       }
     };
-    expect(() => performTagActions("5.0.2", facts({ majorSha: "bbbb", majorVersion: "4.9.9" }), git, () => ({ sha: "eeee", version: "4.9.9" })))
-      .toThrow("v5 lease conflicted on every attempt; re-run the release step to repair it");
+    expect(() => performTagActions(
+      "5.0.2",
+      facts({ majorTagOid: "bbbb", majorCommitSha: "bbbb", majorVersion: "4.9.9" }),
+      git,
+      () => ({ tagOid: "eeee", commitOid: "eeee", version: "4.9.9" }),
+    )).toThrow("v5 lease conflicted on every attempt; re-run the release step to repair it");
     expect(majorPushes).toBe(3);
   });
 
@@ -170,13 +206,13 @@ describe("performTagActions", () => {
         calls.push(["reread:fetch", ...argv]);
         return true;
       },
-      revParseCommit: () => "cccc",
+      revParseOid: (ref) => (ref === "FETCH_HEAD" ? "cccc" : "cccc"),
       readFile: (sha, path) => {
         calls.push(["reread:show", `${sha}:${path}`]);
         return JSON.stringify({ version: "5.1.0" });
       },
     } satisfies RemoteGit);
-    const final = performTagActions("5.0.2", facts({ majorSha: "bbbb", majorVersion: "4.9.9" }), git, reread);
+    const final = performTagActions("5.0.2", facts({ majorTagOid: "bbbb", majorCommitSha: "bbbb", majorVersion: "4.9.9" }), git, reread);
     expect(majorPushes).toBe(1);
     expect(final.moveMajor).toBe(false);
     expect(final.reason).toBe("exact tag absent; v5 already at a newer release → left alone");
@@ -187,16 +223,34 @@ describe("performTagActions", () => {
 });
 
 describe("readRemoteMajor", () => {
+  test("an ANNOTATED tag keeps both oids: the raw tag object for the lease, the peeled commit for the version", () => {
+    const refs: string[] = [];
+    const observation = readRemoteMajor("v5", {
+      fetch: (argv) => {
+        refs.push(...argv);
+        return true;
+      },
+      revParseOid: (ref) => {
+        refs.push(ref);
+        return ref === "FETCH_HEAD" ? "1111" : "2222";
+      },
+      readFile: (sha, path) => (sha === "2222" && path === "package.json" ? JSON.stringify({ version: "5.1.0" }) : null),
+    } satisfies RemoteGit);
+    expect(observation).toEqual({ tagOid: "1111", commitOid: "2222", version: "5.1.0" });
+    expect(refs).toContain("FETCH_HEAD");
+    expect(refs).toContain("FETCH_HEAD^{commit}");
+  });
+
   test("a vanished remote tag reads as missing so the lease can recreate it", () => {
     const observation = readRemoteMajor("v5", {
       fetch: () => false,
-      revParseCommit: () => {
+      revParseOid: () => {
         throw new Error("no ref to resolve after a failed fetch");
       },
       readFile: () => {
         throw new Error("no object to read after a failed fetch");
       },
     });
-    expect(observation).toEqual({ sha: null, version: null });
+    expect(observation).toEqual({ tagOid: null, commitOid: null, version: null });
   });
 });
