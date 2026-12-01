@@ -171,7 +171,7 @@ describe("mstar plan — ACTIVE coordinator operations", () => {
   });
   test("ACTIVE authority accepts the ceremony flags as no-ops and refuses retired verbs", async () => {
     const f = await fixture(); await register(f);
-    // compass D10: --execution/--coordinator are accepted no-ops; only =false is refused.
+    // see packages/commands/src/families/plan.ts (active bind accepts --execution/--coordinator as no-ops; only =false is refused)
     const legacy = cli(["plan", "bind", "--coordinator", "--workflow", WF, "--session-id", "legacy"], f); expect(legacy.json.status).not.toBe("usage");
     const retired = cli(["plan", "handoff"], f, identity()); expect(retired.code).not.toBe(0); expect(retired.stdout + retired.stderr).toMatch(/unknown|retired|usage/i);
   });

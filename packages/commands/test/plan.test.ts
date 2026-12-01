@@ -753,7 +753,7 @@ describe("plan command family", () => {
 
     const shown = await definition("plan.show").execute({ workflow: data.workflow, plan: data.plan, harness: data.harness } as never, ctx);
     expect(shown.status).toBe("ok");
-    expect(shown.next?.[0]).toEqual(planRead);
+    expect(shown.next).toBeUndefined();
 
     const prepared = await definition("plan.prepare").execute(
       { workflow: data.workflow, plan: data.plan, harness: data.harness, worktreePath: scratch, workingBranch: "main" } as never,

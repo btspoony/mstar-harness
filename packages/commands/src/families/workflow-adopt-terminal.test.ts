@@ -8,6 +8,7 @@ import { z } from "zod";
 import { initializeStore, openStore, readExecutionState, type StoreDb } from "@mstar-harness/engine";
 import { activationAttestationDocumentSchema } from "../activation-attestation.js";
 import { executeCommand } from "../definitions.js";
+import { shellWord } from "../envelope.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 
 /** Injected current runtime for a `node` consumer: at/above the declared floor. */
@@ -75,7 +76,7 @@ function expectAdoptionRefusal(result: CommandEnvelope, firstLine: string, recov
   // see packages/commands/src/envelope.ts (refusalSuffix)
   expect(result.message).toBe(
     [`${firstLine}`, "Help: mstar workflow adopt-terminal --help", `Recovery: ${recovery}`,
-      ...(result.next === undefined ? [] : [`Next: ${result.next.map((argv) => argv.join(" ")).join("\n  ")}`])].join("\n"),
+      ...(result.next === undefined ? [] : [`Next: ${result.next.map((argv) => argv.map(shellWord).join(" ")).join("\n  ")}`])].join("\n"),
   );
   expect(result.details).toMatchObject({
     helpRoute: "mstar workflow adopt-terminal --help",

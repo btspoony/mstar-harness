@@ -99,7 +99,7 @@ class PlanInputError extends Error {}
 
 // The row statuses a plan admits are the engine's own progress set.
 // see packages/engine/src/coordination-write.ts
-function rowNext(workflowId: string, planId: string, status: unknown, integration: boolean, call: Call): string[][] {
+function rowNext(workflowId: string, planId: string, status: unknown, integration: boolean, call: Call): string[][] | undefined {
   const address = ["mstar", "plan"];
   switch (status) {
     case "InReview":
@@ -108,7 +108,7 @@ function rowNext(workflowId: string, planId: string, status: unknown, integratio
       return [[...address, "complete", "--workflow", workflowId, "--plan", planId, "--file", "<absolute-evidence.json>",
         ...(integration ? ["--integration-base-sha", "<integration-base-sha>", "--integration-result-sha", "<integration-result-sha>"] : [])]];
     case "Done":
-      return statusRead(call, [...address, "show", "--workflow", workflowId, "--plan", planId]);
+      return undefined;
     default:
       return [[...address, "progress", "--workflow", workflowId, "--plan", planId, "--progress", "<json-progress-object>"]];
   }
