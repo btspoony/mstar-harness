@@ -5,7 +5,7 @@ import * as nodeOs from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { COLLABORATION_MIGRATIONS, MIGRATIONS, bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, ensureCollaborationAuthority, executionContextFor, initializeStore, readExecutionState, resolveCollaborationLocation } from "@mstar-harness/engine";
+import { COLLABORATION_MIGRATIONS, MIGRATIONS, bindExecutionSession, createExecutionWorkflow, encodeExecutionSessionRef, ensureCollaborationAuthority, executionContextFor, initializeStore, readExecutionState, resolveCollaborationLocation, type ExecutionIdentity } from "@mstar-harness/engine";
 import { getCommandDefinitions } from "../src/index.js";
 import { workflowCloseRecovery } from "../src/families/status.js";
 import type { InvocationContext } from "../src/types.js";
@@ -262,6 +262,18 @@ describe("status command family", () => {
       const bound = await callerOf({ ...context(dir), sessionId: "caller-session" });
       expect(bound.caller).toEqual({ sessionId: "caller-session", role: "coordinator", workflowId: "wf-caller", bound: true, holder: "caller-session" });
       expect(bound.authority?.workflows?.[0]?.coordinator?.sessionId).toBe("[redacted]");
+
+      // A launcher-minted identity is the scope fact: its workflow wins over the
+      // bound row, while `bound`/`holder` still follow the raw session comparison.
+      const scoped: ExecutionIdentity = { source: "local", sessionId: "caller-session", workflowId: "wf-other", role: "coordinator" };
+      const scopedCaller = await callerOf({ ...context(dir), sessionId: "caller-session", executionIdentity: scoped });
+      expect(scopedCaller.caller).toEqual({ sessionId: "caller-session", role: "coordinator", workflowId: "wf-other", bound: true, holder: "caller-session" });
+
+      // An unbound session carrying a minted identity still publishes the
+      // identity's declared workflow, not a binding that does not exist.
+      const minted: ExecutionIdentity = { source: "host", sessionId: "other-session", workflowId: "wf-other", role: "coordinator" };
+      const mintedCaller = await callerOf({ ...context(dir), sessionId: "other-session", executionIdentity: minted });
+      expect(mintedCaller.caller).toEqual({ sessionId: "other-session", role: "coordinator", workflowId: "wf-other", bound: false, holder: null });
 
       const foreign = await callerOf({ ...context(dir), sessionId: "other-session" });
       expect(foreign.caller).toEqual({ sessionId: "other-session", role: "coordinator", workflowId: null, bound: false, holder: null });
