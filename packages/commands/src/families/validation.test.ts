@@ -1548,6 +1548,36 @@ describe("lint --annotations", () => {
     });
   });
 
+  test("a tracked in-checkout symlink annotates as the document that was linted", async () => {
+    // see packages/commands/src/families/validation.ts `annotate` - `file=` is
+    // the LINTED document's lexical path, so the alias annotates as the alias,
+    // never at the file its link resolves to.
+    await withRepo({
+      // see packages/commands/src/families/validation.ts `lint` — the wrap rule
+      // judges the symlink's readable content, so the violation lands on the
+      // alias row and the annotation must name it.
+      "docs/real.md": "# Real\n\nA paragraph that runs\nacross two lines.\n",
+      "docs/index.md": "[alias](alias.md)\n",
+    }, async (dir) => {
+      symlinkSync(join(dir, "docs", "real.md"), join(dir, "docs", "alias.md"));
+      execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+      const { stderr, envelope } = await runLintCapture(dir, { target: "docs", type: "markdown", wrap: true, annotations: true });
+      const errors = stderr.filter((line) => line.startsWith("::error "));
+      expect(errors.length).toBeGreaterThan(0);
+      // see packages/commands/src/families/validation.ts `annotate` - the alias
+      // row annotates as the alias, and no line spells the resolved target.
+      expect(errors.some((line) => line.includes("file=docs/alias.md"))).toBe(true);
+      expect(errors.every((line) => !line.includes(`file=${join(dir, "docs", "real.md")}`))).toBe(true);
+      // see packages/commands/src/families/validation.ts `annotate` - the
+      // envelope keeps the LEXICAL spelling of the row that was linted, which is
+      // the alias, never the file its link resolves to.
+      const data = envelope.status === "ok" ? envelope.data as { results: { file: string }[] } : envelope.details as { results: { file: string }[] };
+      const spellings = data.results.map((row) => row.file.replace(/\\/g, "/"));
+      expect(spellings.some((file) => file.endsWith("/docs/alias.md"))).toBe(true);
+      expect(spellings.some((file) => file.endsWith("/docs/real.md"))).toBe(true);
+    });
+  });
+
   test("a clean corpus tree emits no annotation at all", async () => {
     await withRepo({
       "docs/specs/README.md": SPECS_README,
