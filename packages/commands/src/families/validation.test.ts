@@ -895,6 +895,34 @@ describe("lint --type markdown", () => {
     }
   });
 
+  test("--wrap does not judge a readable external symlink's own paragraphs", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "lint-markdown-external-"));
+    try {
+      // see packages/engine/src/markdown-links.ts `readSources` — a READABLE
+      // multi-paragraph document: a wrap pass that re-opened the rejected source
+      // would report its wrapped paragraphs as this repository's.
+      writeFileSync(
+        join(outside, "external.md"),
+        "# External\n\nA paragraph that runs\nacross two lines.\n\nAnother paragraph that also runs\nacross two lines.\n",
+      );
+      await withRepo({ "docs/index.md": "[alias](alias.md)\n" }, async (dir) => {
+        symlinkSync(join(outside, "external.md"), join(dir, "docs", "alias.md"));
+        execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+        // see packages/engine/src/markdown-links.ts `readSources` — the wrap pass
+        // takes the sources that scan read, so external content is never parsed.
+        const result = await runLintInRepo(dir, { target: "docs", type: "markdown", wrap: true });
+        expect(result.status).toBe("refused");
+        expect(JSON.stringify(result.details)).toContain("lint.markdown.link-escapes-root");
+        expect(JSON.stringify(result.details)).not.toContain("lint.markdown.paragraph-wrapped");
+        const details = result.details as { results: { file: string; violations: { code: string }[] }[] };
+        expect(details.results.find(({ file }) => file.endsWith("/docs/alias.md"))?.violations.map(({ code }) => code))
+          .toEqual(["lint.markdown.link-escapes-root"]);
+      });
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   test("an in-checkout `..notes/` directory is accepted", async () => {
     await withRepo({ "..notes/index.md": "# Notes\n\nA paragraph that runs\nacross lines.\n" }, async (dir) => {
       const result = await runLintInRepo(dir, { target: "..notes", type: "markdown", wrap: true });
