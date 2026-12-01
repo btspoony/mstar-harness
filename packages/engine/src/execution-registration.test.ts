@@ -45,12 +45,19 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { getCatalog, listCatalog, registerCatalogEntity, updateCatalogEntity, type CatalogLinkInput } from "./catalog.js";
-import { bindRemoteAuthority, ingestRemoteObservation, prepareRemoteProjectWrite } from "./collaboration-remote.js";
+import {
+  bindRemoteAuthority,
+  ingestRemoteObservation,
+  prepareRemoteProjectWrite,
+  prepareRemoteResolution,
+  readRemoteIntent,
+} from "./collaboration-remote.js";
 import { initializeCollaborationStore, readRemoteCacheAuthority, writeCollaborationBinding } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { assertNoPendingCompositeForWorkflow, remoteCompositeOperationId, reserveCompositeIntent } from "./collaboration-operations.js";
 import {
   completeSnapshot,
+  conflictFrozenIntent,
   confirmFrozenIntent,
   createRemoteScope,
   positiveCheck,
@@ -2279,6 +2286,162 @@ describe("remotely bound registration with a prepared legacy reservation", () =>
     expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 1 });
     expect(await one(fixture.context, "select count(*) as n from execution_operations")).toEqual({ n: 1 });
     expect(await one(fixture.context, "select count(*) as n from catalog_execution_bindings")).toEqual({ n: 1 });
+  });
+});
+
+function legacyIterationRequest(
+  fixture: RemoteFixture,
+  operationId: string,
+  iterationId: string,
+  planIds: readonly string[],
+): CatalogExecutionRequest & { expected: ExecutionToken } {
+  const rows = planIds.map((planId) => ({ planId, title: `Plan ${planId}` }));
+  const options = remoteIterationWorkflow(fixture.context, { iterationId, rows });
+  return {
+    operationId,
+    actor: "project-manager",
+    expectedCatalogRevision: 0,
+    workflow: { kind: "iteration", workflowId: iterationId, options },
+    delta: {
+      entities: [
+        { kind: "iteration", id: iterationId, title: iterationId, rootKind: "iterations", relativePath: iterationId },
+        ...rows.map((row) => ({
+          kind: "plan" as const,
+          id: row.planId,
+          title: row.title,
+          rootKind: "plans" as const,
+          relativePath: `${row.planId}.md`,
+        })),
+      ],
+      links: [
+        ...rows.map((row) => ({
+          from: { kind: "plan" as const, id: row.planId },
+          relation: "belongs-to" as const,
+          to: { kind: "iteration" as const, id: iterationId },
+        })),
+        {
+          from: { kind: "iteration" as const, id: iterationId },
+          relation: "belongs-to" as const,
+          to: { kind: "project" as const, id: REMOTE_IDS.projectId },
+        },
+      ],
+      binding: { catalogKind: "iteration", catalogId: iterationId },
+    },
+    expected: fixture.token,
+  };
+}
+
+/** Settle a conflicted registration intent with a reviewed replacement whose project differs. */
+async function confirmMutatedResolution(
+  context: StoreContext,
+  registrationOperationId: string,
+  resolutionId: string,
+  mutateProject: (project: Record<string, unknown>) => Record<string, unknown>,
+): Promise<void> {
+  const heads = await conflictFrozenIntent(context, registrationOperationId);
+  const original = await readRemoteIntent(context, registrationOperationId);
+  if (original.event === null || original.event.change.kind !== "project-replace") {
+    throw new Error(`fixture: operation ${registrationOperationId} discloses no frozen journal`);
+  }
+  await prepareRemoteResolution(context, registrationOperationId, {
+    operationId: resolutionId,
+    operator: "ops-engineer",
+    reason: "settle the fork with a reviewed but mismatched journal",
+    event: {
+      ...original.event,
+      operationId: resolutionId,
+      parents: heads,
+      change: { kind: "project-replace", project: mutateProject(original.event.change.project) },
+    },
+  });
+  await confirmFrozenIntent(context, resolutionId);
+}
+
+/** Resume the seeded registration against a mismatched settled effect and prove no binding is written. */
+async function expectSettledMismatch(
+  fixture: RemoteFixture,
+  request: CatalogExecutionRequest & { expected: ExecutionToken },
+  mutateProject: (project: Record<string, unknown>) => Record<string, unknown>,
+): Promise<{ code: string; message: string; details?: unknown }> {
+  const seeded = await seedPreparedRemoteRegistration(fixture, request);
+  await confirmMutatedResolution(
+    fixture.context,
+    seeded.remoteOperationId,
+    "00000000-0000-4000-8000-000000000901",
+    mutateProject,
+  );
+  const context = { ...fixture.context, caller: { ...fixture.caller, workflowId: request.workflow.workflowId } };
+  const fresh = await readExecutionState(fixture.context);
+  const refused = await refusalOf(() => commitExecutionRegistration(context, { ...request, expected: fresh.token }));
+  expect(refused.code).toBe("remote.effect-mismatch");
+  expect(await bindingOf(fixture.context, request.workflow.workflowId)).toBeUndefined();
+  expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+  expect(
+    await one(
+      fixture.context,
+      "select phase, cause_code from execution_collaboration_intents where operation_id = ?",
+      request.operationId,
+    ),
+  ).toMatchObject({ phase: "declined", cause_code: "remote.effect-mismatch" });
+  return refused;
+}
+
+describe("remotely bound registration settled-effect mismatches", () => {
+  test("a confirmed effect that omits a reviewed entity writes no execution binding", async () => {
+    const fixture = await remoteFixture("remote-settled-missing-entity");
+    const planId = "20260921-settled-missing-entity";
+    const request = legacyRemoteRequest(fixture, "op-settled-missing-entity", planId, "Settled missing entity");
+    const refused = await expectSettledMismatch(fixture, request, (project) => {
+      const entities = project.catalogEntities as Array<Record<string, unknown>>;
+      return { ...project, catalogEntities: entities.filter((row) => !(row.kind === "plan" && row.id === planId)) };
+    });
+    expect(detailsOf(refused)).toMatchObject({ missing_entity: { kind: "plan", id: planId } });
+  });
+
+  test("a confirmed effect that changes a reviewed field writes no execution binding", async () => {
+    const fixture = await remoteFixture("remote-settled-changed-field");
+    const planId = "20260921-settled-changed-field";
+    const request = legacyRemoteRequest(fixture, "op-settled-changed-field", planId, "Settled changed field");
+    const refused = await expectSettledMismatch(fixture, request, (project) => {
+      const entities = project.catalogEntities as Array<Record<string, unknown>>;
+      return {
+        ...project,
+        catalogEntities: entities.map((row) =>
+          row.kind === "plan" && row.id === planId ? { ...row, title: "Settled title" } : row,
+        ),
+      };
+    });
+    expect(detailsOf(refused)).toMatchObject({ mismatched_entity: { kind: "plan", id: planId } });
+  });
+
+  test("a confirmed effect that drops a reviewed link writes no execution binding", async () => {
+    const fixture = await remoteFixture("remote-settled-missing-link");
+    const iterationId = "20260921-settled-missing-link";
+    const planIds = [`${iterationId}-row-a`, `${iterationId}-row-b`];
+    const request = legacyIterationRequest(fixture, "op-settled-missing-link", iterationId, planIds);
+    const refused = await expectSettledMismatch(fixture, request, (project) => {
+      const links = project.catalogLinks as Array<Record<string, unknown>>;
+      return {
+        ...project,
+        catalogLinks: links.filter(
+          (link) =>
+            !(
+              link.fromKind === "plan" &&
+              link.fromId === planIds[0] &&
+              link.relation === "belongs-to" &&
+              link.toKind === "iteration" &&
+              link.toId === iterationId
+            ),
+        ),
+      };
+    });
+    expect(detailsOf(refused)).toMatchObject({
+      missing_link: {
+        from: { kind: "plan", id: planIds[0] },
+        relation: "belongs-to",
+        to: { kind: "iteration", id: iterationId },
+      },
+    });
   });
 });
 
