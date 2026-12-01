@@ -256,7 +256,8 @@ test("legacy authority refusal names the supported status recovery", async () =>
   }, invocation(root));
   expectAdoptionRefusal(
     refused,
-    "[execution.not-active] the execution authority is legacy; terminal adoption requires an active authority",
+    "[execution.not-active] the execution authority is legacy; terminal adoption requires an active authority. " +
+      "Activate the legacy authority with `mstar store upgrade --operator <name>`.",
     "mstar status validate.",
   );
 });

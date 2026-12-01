@@ -1397,9 +1397,7 @@ async function withExecutionReadTransaction<T>(
  * see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2
  */
 function authorityActivationPointer(authorityState: string): string {
-  return authorityState === "staged"
-    ? " Activate the staged authority with `mstar store upgrade --operator <name>`."
-    : " A legacy execution domain is activated only by the engine's create-only initializeExecutionAuthority, which has no CLI surface.";
+  return ` Activate the ${authorityState} authority with \`mstar store upgrade --operator <name>\`.`;
 }
 
 /**
@@ -2380,7 +2378,7 @@ export async function adoptTerminalWorkflow(
   return withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
       tx,
-      `the execution authority is ${tx.execution.authorityState}; terminal adoption requires an active authority`,
+      `the execution authority is ${tx.execution.authorityState}; terminal adoption requires an active authority.`,
     );
     const replay = readOperationReplay<ExecutionState>(tx, {
       operationId: input.operationId,
