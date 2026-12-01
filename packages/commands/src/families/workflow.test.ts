@@ -714,6 +714,31 @@ describe("workflow envelopes carry next", () => {
     expect(refused.next?.[0]).not.toContain("bind");
   });
 
+  test("a refused reopen of a running lifecycle emits no bind when the seat cannot be read", async () => {
+    const harnessDir = await harness();
+    expect(await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" })).toMatchObject({ status: "ok" });
+    await bind(harnessDir);
+    // One unrelated damaged registry row refuses the whole graph read, so the
+    // seat is unprovable — not free — and only this workflow's own header row is
+    // still readable by the reopen.
+    // see packages/engine/src/execution-store.ts (readExecutionGraph reads every registry row)
+    const store = await openStore({ harnessDir }, "write");
+    try {
+      const now = new Date().toISOString();
+      store.db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values('wf-damaged', 1, null, ?, ?, ?)")
+        .run(JSON.stringify({ status: "running" }), now, now);
+      store.db.prepare("insert into execution_registry(workflow_id, entry_json) values('wf-damaged', 'not-json')").run();
+    } finally {
+      store.close();
+    }
+    await expect(readExecutionAuthority({ harnessDir }, { workflowId: WORKFLOW })).rejects.toThrow();
+    const refused = await executeCommand("workflow.reopen", {
+      workflow: WORKFLOW, reason: "fixture reopen", harness: harnessDir,
+    }, sessionContext());
+    expect(refused).toMatchObject({ status: "refused", code: "workflow.reopen-not-terminal", details: { status: "running" } });
+    expect(refused.next).toBeUndefined();
+  });
+
   test("a development close missing a registered anchor names the anchor repair, not evidence", async () => {
     const harnessDir = await harness();
     await activateCollaboration(harnessDir);

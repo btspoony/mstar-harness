@@ -141,25 +141,26 @@ async function recordedHolder(call: Call, workflow: string): Promise<string | un
   }
 }
 
-/**
- * The coordinator the workflow currently projects, or undefined when the seat is
- * free: a bind is lawful only towards a free seat, and a caller who is not the
- * holder can only replace it through the recovery naming that holder.
- * see packages/engine/src/execution-store.ts (readWorkflowView: coordinator is the ACTIVE session row)
- */
-async function liveHolder(call: Call, workflow: string): Promise<string | undefined> {
-  if (workflow.startsWith("<")) return undefined;
+/** The seat a running lifecycle projects: a caller who is not the holder can only
+ * replace it through the recovery naming that holder, a free seat takes the bind,
+ * and an unreadable authority proves neither — it is never read as free.
+ * see packages/engine/src/execution-store.ts (readWorkflowView: coordinator is the ACTIVE session row) */
+type Seat = "free" | "unreadable" | Readonly<{ holder: string }>;
+
+async function coordinatorSeat(call: Call, workflow: string): Promise<Seat> {
+  if (workflow.startsWith("<")) return "unreadable";
   const root = resolveProcessHarnessDir(call.context.cwd, call.harness);
-  if (root === null) return undefined;
+  if (root === null) return "unreadable";
   try {
     const authority = await readExecutionAuthority({ harnessDir: root }, { workflowId: workflow });
     const held = "workflows" in authority.data
       ? authority.data.workflows.find((entry) => entry.state.id === workflow)?.coordinator?.sessionId
       : undefined;
-    return typeof held === "string" && held !== "" ? held : undefined;
+    return typeof held === "string" && held !== "" ? { holder: held } : "free";
   } catch {
-    // see packages/engine/src/execution-read.ts (readExecutionAuthority): an unreadable seat leaves the bind, whose own refusal carries the recovery for this caller.
-    return undefined;
+    // A failed read is not an empty seat: one unrelated damaged row refuses the whole graph.
+    // see packages/engine/src/execution-read.ts (readExecutionAuthority)
+    return "unreadable";
   }
 }
 
@@ -259,8 +260,9 @@ async function workflowRefusedNext(
     // holder can only be replaced by the audited recovery naming it, and a bind
     // from this identity would be refused.
     // see packages/engine/src/execution-store.ts (bindExecutionSession: a live holder is never replaced by a bind)
-    const held = await liveHolder(call, workflow);
-    if (held !== undefined && held !== call.context.sessionId) return scopedNext([recoverArgv(workflow, held)], call);
+    const seat = await coordinatorSeat(call, workflow);
+    if (seat === "unreadable") return undefined;
+    if (seat !== "free" && seat.holder !== call.context.sessionId) return scopedNext([recoverArgv(workflow, seat.holder)], call);
     return scopedNext([bindArgv(workflow)], call);
   }
   // The selected document's H1 is the title authority; the correction restates it
