@@ -72,6 +72,10 @@ import {
   validateQcReport,
   validateRoleMapping,
   validateSchemaYaml,
+  checkMarkdownLinks,
+  checkParagraphAnchoring,
+  readTrackedMarkdown,
+  type MarkdownLinkDiagnostic,
   type AssignmentSourceResult,
   type GateResult,
   type ActiveLifecycleBranch,
@@ -105,10 +109,11 @@ const tracksSchema = z.array(
 type Input = {
   assignmentFile?: string; branch?: string; planId?: string; plan?: string; workflow?: string; harness?: string; integration?: string;
   mainBranch?: string; control?: string; entry?: boolean; l2?: boolean; controlClean?: boolean; tracks?: { worktreePath: string; workingBranch: string }[]; files?: string[]; mode?: string; reviewers?: string[];
-  target?: string; type?: string; prVariant?: boolean; diffBase?: string; dir?: string; docPath?: string; knowledgeDir?: string;
+  target?: string; type?: string; prVariant?: boolean; diffBase?: string; wrap?: boolean; dir?: string; docPath?: string; knowledgeDir?: string;
   skillDir?: string; rolesDir?: string; skillsDir?: string; reportFile?: string;
 };
-type Violation = GateResult["violations"][number];
+/** see packages/commands/src/families/validation.ts `lintOne` — `line` is 1-based; a rule that computes one sets it so the annotation output can locate the finding. */
+type Violation = GateResult["violations"][number] & { line?: number };
 
 const verbs = ["dispatch.validate", "worktree.check", "worktree.qc-alignment", "review.seats", "lint", "design-md.validate", "compound.validate", "skill.lint", "roles.validate", "qc.validate-report"] as const;
 const schemas: Record<(typeof verbs)[number], z.ZodType<Input>> = {
@@ -116,7 +121,7 @@ const schemas: Record<(typeof verbs)[number], z.ZodType<Input>> = {
   "worktree.check": z.object({ planId: z.string().optional(), plan: z.string().optional(), workflow: z.string().optional(), harness: z.string().optional(), integration: z.string().optional(), mainBranch: z.string().optional(), control: z.string().optional(), entry: z.boolean().optional(), l2: z.boolean().optional(), controlClean: z.boolean().optional(), tracks: tracksSchema.optional() }),
   "worktree.qc-alignment": z.object({ files: z.array(z.string()).optional() }),
   "review.seats": z.object({ assignmentFile: z.string().optional(), mode: z.string().optional(), reviewers: z.array(z.string()).optional() }),
-  lint: z.object({ target: z.string().optional(), type: z.string().optional(), prVariant: z.boolean().optional(), diffBase: z.string().optional() }),
+  lint: z.object({ target: z.string().optional(), type: z.string().optional(), prVariant: z.boolean().optional(), diffBase: z.string().optional(), wrap: z.boolean().optional() }),
   "design-md.validate": z.object({ dir: z.string().optional() }),
   "compound.validate": z.object({ docPath: z.string().optional(), knowledgeDir: z.string().optional() }),
   "skill.lint": z.object({ skillDir: z.string().optional() }),
@@ -263,10 +268,13 @@ const typeAccept: Partial<Record<LintType, (file: string) => boolean>> = {
   code: (file) => codeExtensions[path.extname(file).toLowerCase()] === true,
   provenance: (file) => provenanceExtensions[path.extname(file).toLowerCase()] === true,
   iteration: isCompass,
+  // see skills/mstar-harness-core/SKILL.md — {KNOWLEDGE_DIR}/README.md is a prose
+  // guide with no registration duty, so it is never a schema document.
+  knowledge: (file) => /\.md$/i.test(file) && path.basename(file).toLowerCase() !== "readme.md",
 };
 /** why: `fixtures` is pruned from EVERY walk this collector feeds (comment, provenance, any `--type`), not just the comment one: those trees hold deliberately broken artifacts (a `broken-skill` SKILL.md among them), so walking them would report the fixtures' own defects as the tree's, and a narrower prune would only add that noise. Other entries are build output no walk reads. The provenance guard in `scripts/drift-lint.ts` keeps its own exempt set for its own walk. */
 const skipDirs: Record<string, true> = { node_modules: true, ".git": true, dist: true, coverage: true, ".turbo": true, fixtures: true };
-type LintType = "plan" | "skill" | "strategy" | "report" | "code" | "finding" | "provenance" | "specs" | "adr" | "acceptance" | "iteration";
+type LintType = "plan" | "skill" | "strategy" | "report" | "code" | "finding" | "provenance" | "specs" | "adr" | "acceptance" | "iteration" | "knowledge";
 function lintType(file: string): LintType | null {
   const base = path.basename(file);
   if (base === "delivery-compass.md") return "iteration";
@@ -670,6 +678,10 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
       break;
     case "finding": violations.push(...validateFindingDoc(text, prVariant ? { prVariant: true } : {}).violations); break;
     case "iteration": violations.push(...lintIterationCompass(text).violations); break;
+    // see packages/engine/src/compound.ts validateSchemaYaml — the knowledge
+    // entry applies the document schema the `compound validate` verb already
+    // owns; catalog completeness is a store.db query and is not part of it.
+    case "knowledge": violations.push(...validateSchemaYaml(text).violations); break;
     case "provenance":
       for (const citation of findProvenanceCitations(text)) violations.push({ ok: false, severity: "medium", code: `lint.provenance.${citation.kind}`, message: `provenance ${citation.kind} citation at line ${citation.line}: "${citation.match}" — tracked content must not disclose local plan/iteration ids or dated harness deep paths`, fix: `rewrite "${citation.match}" as a placeholder form (e.g. task-N-report, <plan-id>) or a synthetic example slug (any -example- segment)` });
       break;
@@ -981,12 +993,10 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
       }
       case "lint": {
         const forced = input.type?.trim().toLowerCase();
-        const known = ["plan", "skill", "strategy", "report", "code", "finding", "provenance", "specs", "adr", "acceptance", "iteration"];
+        const known = ["plan", "skill", "strategy", "report", "code", "finding", "provenance", "specs", "adr", "acceptance", "iteration", "knowledge", "markdown"];
         if (forced !== undefined && !known.includes(forced)) throw new SddScriptError(`usage: lint --type must be one of ${known.join(" | ")}, got ${JSON.stringify(input.type)}`, 2);
         const named = input.target === undefined || input.target.trim() === "" ? undefined : input.target;
         const corpus = named === undefined && forced !== undefined && forced in corpusDirs ? forced as CorpusType : undefined;
-        // see packages/commands/src/families/validation.ts `known` — knowledge is
-        // not a lint type yet, so its resolver arm stays unreachable.
         const resolved = corpus === undefined ? undefined : resolveCorpusDir(context, corpus);
         if (resolved !== undefined && !resolved.ok) return resolved.envelope;
         const abs = resolved !== undefined ? resolved.dir : named !== undefined ? absolute(context.cwd, named) : undefined;
@@ -997,6 +1007,11 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
         }
         if (!existsSync(abs)) throw new Error(`lint target not found: ${abs}`);
         const isDir = statSync(abs).isDirectory();
+        // see packages/engine/src/compound.ts validateSchemaYaml — one document
+        // per `compound validate`; the corpus type walks the resolved tree.
+        if (forced === "knowledge" && !isDir) {
+          throw new SddScriptError(`usage: lint --type knowledge <dir> - the knowledge type walks a directory; compound validate <doc> checks one document`, 2);
+        }
         if (forced === "acceptance" && isDir) {
           // One report, one check: an acceptance sweep has no selector (no
           // extension or tree check applies), so a directory would either
@@ -1022,6 +1037,60 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
           const violations = lintDocLayer(forced, abs, isDir, ratchet);
           const results = violations === undefined ? [] : [{ file: abs, violations, markers: [] as string[] }];
           return results.some((result) => result.violations.length) ? refusal(id, results[0]!.violations[0]?.code ?? "lint.violations", "lint violations found", { results }, rerun) : ok(id, { results });
+        }
+        if (forced === "markdown") {
+          // see packages/engine/src/markdown-links.ts — a link resolves against
+          // the CHECKOUT's tracked set, so the scan needs the checkout root and
+          // the named directory only selects which sources are reported.
+          const root = probeCheckoutRoot(context.cwd);
+          if (root === null) throw new SddScriptError(`usage: lint <dir> --type markdown needs a git checkout - ${context.cwd} is not inside one; markdown links resolve against the checkout's tracked files`, 2);
+          if (!isDir) throw new SddScriptError(`usage: lint <dir> --type markdown - the markdown type walks a directory; name the directory that holds ${abs}`, 2);
+          const read = readTrackedMarkdown(root);
+          if (read.failures.length > 0) return refusal(id, "lint.markdown.untracked", `lint --type markdown - git ls-files failed at ${root}, so no tracked Markdown set exists to resolve links against`, { root }, "From inside a git checkout that tracks those files, run mstar lint <dir> --type markdown.");
+          const scope = path.relative(root, abs).split(path.sep).join("/");
+          const prefix = scope === "" || scope === "." ? "" : `${scope}/`;
+          // see packages/commands/src/families/validation.ts fileRatchet — the
+          // ratchet is file-level for this type too, so an untouched source is
+          // not judged even when it holds a dead link.
+          const kept = [...read.tracked]
+            .filter((source) => prefix === "" || source.startsWith(prefix))
+            .filter((source) => ratchet === undefined || ratchet.file(path.join(root, source)))
+            .sort();
+          const codes: Record<MarkdownLinkDiagnostic["kind"], string> = {
+            "missing-target": "lint.markdown.link-missing-target",
+            "escapes-root": "lint.markdown.link-escapes-root",
+            "invalid-encoding": "lint.markdown.link-invalid-encoding",
+            unreadable: "lint.markdown.link-unreadable",
+            "missing-anchor": "lint.markdown.anchor-missing",
+            "unsupported-fragment": "lint.markdown.anchor-unsupported-fragment",
+          };
+          const rows = new Map<string, Violation[]>(kept.map((source) => [source, []]));
+          for (const diagnostic of checkMarkdownLinks(root, read.tracked).diagnostics) {
+            const row = rows.get(diagnostic.source);
+            if (row === undefined) continue;
+            row.push({
+              ok: false,
+              severity: "medium",
+              code: codes[diagnostic.kind],
+              line: diagnostic.line,
+              message: `link "${diagnostic.rawTarget}" is ${diagnostic.kind} at line ${diagnostic.line}`,
+              fix: "point the link at a tracked target that resolves inside the checkout, or correct the anchor to a heading it holds",
+            });
+          }
+          if (input.wrap === true) {
+            for (const violation of checkParagraphAnchoring(root, kept).violations) {
+              rows.get(violation.file)?.push({
+                ok: false,
+                severity: "low",
+                code: "lint.markdown.paragraph-wrapped",
+                line: violation.startLine,
+                message: `paragraph spans lines ${violation.startLine}-${violation.endLine} - one paragraph is one logical block, so wrap it onto one physical line`,
+                fix: "join the paragraph onto one line so an edit to it is not a whole-block diff",
+              });
+            }
+          }
+          const results = kept.map((source) => ({ file: path.join(root, source), violations: rows.get(source) ?? [], markers: [] as string[] }));
+          return results.some((result) => result.violations.length) ? refusal(id, results.flatMap((r) => r.violations)[0]?.code ?? "lint.violations", "lint violations found", { results }, rerun) : ok(id, { results });
         }
         const accept = forced === undefined ? undefined : typeAccept[forced as LintType];
         // why: `iteration` names ONE document, so a file the caller names is
@@ -1323,7 +1392,7 @@ const contract: Record<(typeof verbs)[number], { path: string[]; args: { key: st
   "worktree.check": { path: ["worktree", "check"], args: [{ key: "planId", required: false, variadic: false }], options: [{ key: "plan", flags: "--plan <plan-id>" }, { key: "workflow", flags: "--workflow <id>" }, { key: "entry", flags: "--entry" }, { key: "harness", flags: "--harness <path>" }, { key: "integration", flags: "--integration <path>" }, { key: "mainBranch", flags: "--main-branch <branch>" }, { key: "control", flags: "--control <path>" }, { key: "l2", flags: "--l2" }, { key: "controlClean", flags: "--control-clean" }, { key: "tracks", flags: "--tracks <json>" }], effects: ["read", "validate", "process"], description: "Check engine-enforced workflow-entry facts, the L1/L2 worktree pre-dispatch gate, or the control root tracked-change gate (--control-clean: refuses while the Git main worktree carries committable changes; a repository without .mstar/ or .mstarc has no control-root contract and skips)." },
   "worktree.qc-alignment": { path: ["worktree", "qc-alignment"], args: [{ key: "files", required: true, variadic: true }], options: [], effects: ["read", "validate"], description: "Assert QC/QA Assignment alignment." },
   "review.seats": { path: ["review", "seats"], args: [{ key: "assignmentFile", required: true, variadic: false }], options: [{ key: "mode", flags: "--mode <mode>" }, { key: "reviewers", flags: "--reviewers <list>" }], effects: ["read", "validate"], description: "Map execution mode to QC seat count and assert tri identity." },
-  lint: { path: ["lint"], args: [{ key: "target", required: false, variadic: false }], options: [{ key: "type", flags: "--type <type>" }, { key: "prVariant", flags: "--pr-variant" }, { key: "diffBase", flags: "--diff-base <ref>" }], effects: ["read", "validate", "process"], description: "Lint harness artifacts by content type (plan | skill | strategy | report | code | finding | provenance | specs | adr | acceptance | iteration). A directory is walked; only `code`, `provenance` and `iteration` define a file selector (an extension set, and the `delivery-compass.md` name), so `--type` narrows that walk only for them (`--type code` is the form the comment gate runs), and `--type iteration` also selects nothing for a file that is not a `delivery-compass.md`, while every other type walks every collected file - except `specs` and `adr`, which run their own document-layer tree check instead. `--type acceptance` validates ONE PM acceptance report's front matter (plan_id, gate, verdict, generated_at) against the shared `pm-acceptance` document schema and refuses a directory target, naming the report file. An unclassified comment without `--diff-base` is an advisory marker, with one `unclassified comments: <n>` summary line on stderr; `--diff-base <ref>` turns it into a violation on any comment line the change adds or modifies (any line of a block counts), which refuses the run and exits 1. The ratchet applies to every type: `code` compares line ranges, and any other type reports a file the diff mentions at all (document findings carry no line). A corpus type (`specs` / `adr`) resolves its directory when no target is given - the `.mstarc` `[config]` declaration or the documented candidate chain, never created, and a resolved corpus must be a directory - and an absent corpus refuses `lint.corpus.absent` instead of reporting a clean tree. `knowledge` joins that set once a later plan adds it as a lint type, so today `--type knowledge` alone is still refused as an unknown type." },
+  lint: { path: ["lint"], args: [{ key: "target", required: false, variadic: false }], options: [{ key: "type", flags: "--type <type>" }, { key: "prVariant", flags: "--pr-variant" }, { key: "diffBase", flags: "--diff-base <ref>" }, { key: "wrap", flags: "--wrap" }], effects: ["read", "validate", "process"], description: "Lint harness artifacts by content type (plan | skill | strategy | report | code | finding | provenance | specs | adr | acceptance | iteration | knowledge | markdown). A directory is walked; only `code`, `provenance` and `iteration` define a file selector (an extension set, and the `delivery-compass.md` name), so `--type` narrows that walk only for them (`--type code` is the form the comment gate runs), and `--type iteration` also selects nothing for a file that is not a `delivery-compass.md`, while every other type walks every collected file - except `specs` and `adr`, which run their own document-layer tree check instead. `--type acceptance` validates ONE PM acceptance report's front matter (plan_id, gate, verdict, generated_at) against the shared `pm-acceptance` document schema and refuses a directory target, naming the report file. An unclassified comment without `--diff-base` is an advisory marker, with one `unclassified comments: <n>` summary line on stderr; `--diff-base <ref>` turns it into a violation on any comment line the change adds or modifies (any line of a block counts), which refuses the run and exits 1. The ratchet applies to every type: `code` compares line ranges, and any other type reports a file the diff mentions at all (document findings carry no line). A corpus type (`specs` / `adr`) resolves its directory when no target is given - the `.mstarc` `[config]` declaration or the documented candidate chain, never created, and a resolved corpus must be a directory - and an absent corpus refuses `lint.corpus.absent` instead of reporting a clean tree. `knowledge` joins that set and validates every `**/*.md` under the resolved directory with the knowledge schema (`compound validate`'s document check), skipping a basename `README.md`; it never reads `store.db`, so catalog completeness is not part of it, and a FILE target is a usage refusal naming `compound validate`. `--type markdown` requires a directory target inside a git checkout: it resolves every link and heading anchor of the tracked Markdown under that directory against the checkout's whole tracked set, reporting `lint.markdown.link-missing-target` / `link-escapes-root` / `link-invalid-encoding` / `link-unreadable` / `anchor-missing` / `anchor-unsupported-fragment` with a 1-based `line`, and a `git ls-files` failure is `lint.markdown.untracked`. `--wrap` (off by default) additionally reports `lint.markdown.paragraph-wrapped` for each paragraph spanning more than one physical line; wrapping is a house style, not a defect, so it is opt-in. Under `--diff-base` a markdown source is judged only when the diff touches it." },
   "design-md.validate": { path: ["design-md", "validate"], args: [{ key: "dir", required: true, variadic: false }], options: [], effects: ["read", "validate"], description: "Validate DESIGN.md token frontmatter, parity and completeness." },
   "compound.validate": { path: ["compound", "validate"], args: [{ key: "docPath", required: true, variadic: false }], options: [{ key: "knowledgeDir", flags: "--knowledge-dir <dir>" }], effects: ["read", "validate"], description: "Validate a knowledge document and optional index scope." },
   "skill.lint": { path: ["skill", "lint"], args: [{ key: "skillDir", required: true, variadic: false }], options: [], effects: ["read", "validate"], description: "Lint a skill directory." },

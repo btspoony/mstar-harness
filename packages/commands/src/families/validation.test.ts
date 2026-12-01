@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { CommandEffects, CommandEnvelope, InvocationContext } from "../types.js";
@@ -703,13 +703,6 @@ describe("lint --type adr|specs resolves its directory", () => {
     }
   });
 
-  test("knowledge is not a lint type yet, so the resolver arm stays unreachable", async () => {
-    await withRepo({ "README.md": "# Repo\n" }, async (dir) => {
-      const result = await runLintInRepo(dir, { type: "knowledge" });
-      if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
-      expect(result.message).toContain("--type must be one of");
-    });
-  });
 
   test("the published contract requires no field, and --type specs needs no target", async () => {
     expect(getCommandSchemas([lintDefinition()])[0]!.required).toEqual([]);
@@ -718,6 +711,123 @@ describe("lint --type adr|specs resolves its directory", () => {
       expect(result).toMatchObject({ status: "ok", exitCode: 0 });
       expect(lintFiles(result)).toEqual([join(dir, "docs", "specs")]);
     });
+  });
+});
+
+const knowledgeDoc = "---\nmodule: lint\ndate: 2026-01-01\nproblem_type: convention\ncategory: conventions\nseverity: low\n---\n\n# Doc\n";
+
+describe("lint --type knowledge", () => {
+  test("a missing required field is refused under the engine's schema code", async () => {
+    await withRepo({ "docs/knowledge/conventions/example.md": knowledgeDoc.replace("severity: low\n", "") }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "docs/knowledge", type: "knowledge" });
+      expect(result.status).toBe("refused");
+      expect(lintFiles(result)).toEqual([join(dir, "docs", "knowledge", "conventions", "example.md")]);
+      expect(JSON.stringify(result.details)).toContain("compound.schema.missing-field");
+    });
+  });
+
+  test("every document is validated and a README is skipped", async () => {
+    const missing = knowledgeDoc.replace("severity: low", "");
+    await withRepo({
+      "docs/knowledge/README.md": "No frontmatter - this guide carries no schema.\n",
+      "docs/knowledge/conventions/good.md": knowledgeDoc,
+      "docs/knowledge/conventions/bad.md": missing,
+      "docs/knowledge/readme.md": "lowercase basename is skipped too\n",
+    }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "docs/knowledge", type: "knowledge" });
+      expect(result.status).toBe("refused");
+      expect(lintFiles(result)).toEqual([join(dir, "docs", "knowledge", "conventions", "good.md"), join(dir, "docs", "knowledge", "conventions", "bad.md")]);
+      const details = result.details as { results: { file: string; violations: { code: string }[] }[] };
+      expect(details.results[0]!.violations).toEqual([]);
+      expect(details.results[1]!.violations.map(({ code }) => code)).toEqual(["compound.schema.missing-field"]);
+    });
+  });
+
+  test("a file target refuses, naming compound validate", async () => {
+    await withRepo({ "docs/knowledge/conventions/good.md": knowledgeDoc }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "docs/knowledge/conventions/good.md", type: "knowledge" });
+      if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
+      expect(result.message).toContain("compound validate <doc> checks one document");
+    });
+  });
+
+  test("an absent knowledge root refuses lint.corpus.absent", async () => {
+    await withRepo({ "README.md": "# Repo\n" }, async (dir) => {
+      const result = await runLintInRepo(dir, { type: "knowledge" });
+      if (result.status !== "refused") throw new Error(`expected a refusal envelope, got ${result.status}`);
+      expect(result.code).toBe("lint.corpus.absent");
+      expect(existsSync(join(dir, ".agents"))).toBe(false);
+    });
+  });
+});
+
+const MARKDOWN_LINK_TREE = {
+  "docs/guide.md": "# Guide\n\n## Target\n\nText.\n",
+  "docs/index.md": "[dead](absent.md)\n[anchor](guide.md#nope)\n[good](guide.md#target)\n",
+};
+
+describe("lint --type markdown", () => {
+  test("a dead link and a missing anchor each carry their code and line", async () => {
+    await withRepo(MARKDOWN_LINK_TREE, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+      expect(result.status).toBe("refused");
+      const details = result.details as { results: { file: string; violations: { code: string; line?: number }[] }[] };
+      // see packages/commands/src/families/validation.ts — one row per kept source, in tracked-path order.
+      expect(details.results.map(({ file }) => file)).toEqual([join(dir, "docs", "guide.md"), join(dir, "docs", "index.md")]);
+      expect(details.results[0]!.violations).toEqual([]);
+      expect(details.results[1]!.violations.map(({ code, line }) => ({ code, line }))).toEqual([
+        { code: "lint.markdown.link-missing-target", line: 1 },
+        { code: "lint.markdown.anchor-missing", line: 2 },
+      ]);
+    });
+  });
+
+  test("a link that leaves the checkout is link-escapes-root", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "lint-markdown-outside-"));
+    try {
+      writeFileSync(join(outside, "far.md"), "# Far\n");
+      await withRepo({
+        "docs/index.md": "[far](link.md)\n",
+      }, async (dir) => {
+        // see packages/engine/src/markdown-links.ts — a symlink whose real path
+        // leaves the checkout is the escape the canonical-path check catches.
+        symlinkSync(join(outside, "far.md"), join(dir, "docs", "link.md"));
+        execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+        const result = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+        expect(result.status).toBe("refused");
+        expect(JSON.stringify(result.details)).toContain("lint.markdown.link-escapes-root");
+      });
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("a clean tree is ok with no violations", async () => {
+    await withRepo({ "docs/index.md": "[good](guide.md#target)\n", "docs/guide.md": "# Guide\n\n## Target\n" }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+    });
+  });
+
+  test("wrapping is off by default and reported only under --wrap", async () => {
+    const wrapped = "# Guide\n\nA paragraph that runs\nacross two physical lines.\n";
+    await withRepo({ "docs/guide.md": wrapped }, async (dir) => {
+      const off = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+      expect(off).toMatchObject({ status: "ok", exitCode: 0 });
+      const on = await runLintInRepo(dir, { target: "docs", type: "markdown", wrap: true });
+      expect(on.status).toBe("refused");
+      const details = on.details as { results: { violations: { code: string; line?: number; message: string }[] }[] };
+      expect(details.results[0]!.violations).toEqual([
+        expect.objectContaining({ code: "lint.markdown.paragraph-wrapped", line: 3 }),
+      ]);
+      expect(details.results[0]!.violations[0]!.message).toContain("3-4");
+    });
+  });
+
+  test("the definition description names both new types", () => {
+    expect(lintDefinition().description).toContain("knowledge");
+    expect(lintDefinition().description).toContain("markdown");
+    expect(lintDefinition().description).toContain("--wrap");
   });
 });
 

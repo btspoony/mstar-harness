@@ -1,5 +1,5 @@
 /**
- * scripts/markdown-wrap.ts — Guard 11 semantics. Pins the paragraph-anchoring
+ * see packages/engine/src/markdown-wrap.ts — Guard 11 semantics. Pins the paragraph-anchoring
  * contract: a paragraph split across physical lines is reported with its
  * `startLine`/`endLine`; width is not judged (a long single line passes);
  * lists, tables, fenced code and YAML frontmatter are never reported; and a
@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { checkParagraphAnchoring } from "./markdown-wrap.ts";
+import { checkParagraphAnchoring } from "./markdown-wrap.js";
 
 const FILE = "skills/sample/SKILL.md";
 

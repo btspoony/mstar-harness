@@ -38,22 +38,6 @@ type SyntaxNode = {
   label?: string;
 };
 
-const EXCLUDED_PREFIXES = [
-  "packages/omp/skills/", "packages/omp/commands/", "packages/omp/agents/", "packages/omp/assets/",
-  "packages/omp/harness-skills/", "packages/omp/harness-commands/", "packages/omp/harness-agents/",
-  "packages/dsh/harness-skills/", "packages/dsh/harness-commands/", "packages/dsh/harness-agents/",
-  "packages/opencode/harness-skills/", "packages/opencode/harness-commands/", "packages/opencode/harness-agents/",
-];
-
-function excluded(path: string): boolean {
-  return EXCLUDED_PREFIXES.some((prefix) => path.startsWith(prefix)) ||
-    path === "CHANGELOG.md" || path === "CHANGELOG_CN.md" || /^packages\/[^/]+\/CHANGELOG\.md$/i.test(path);
-}
-
-function markdownPaths(tracked: ReadonlySet<string>): string[] {
-  return [...tracked].filter((path) => /\.md$/i.test(path) && !excluded(path)).sort();
-}
-
 function walk(node: SyntaxNode, visit: (node: SyntaxNode) => void): void {
   visit(node);
   for (const child of node.children ?? []) walk(child, visit);
@@ -199,7 +183,8 @@ function directoryReadme(root: string, dir: string, tracked: ReadonlySet<string>
   return candidates.length === 1 ? candidates[0] : undefined;
 }
 
-export function checkMarkdownLinks(repoRoot: string, tracked: ReadonlySet<string>): MarkdownLinkResult {
+/** `opts.exclude` replaces the module-level `excluded` and defaults to excluding nothing — it is the only repository-hardcoded part of the move, and `scripts/drift-lint.ts` keeps passing it. */
+export function checkMarkdownLinks(repoRoot: string, tracked: ReadonlySet<string>, opts: { exclude?: (path: string) => boolean } = {}): MarkdownLinkResult {
   const root = realpathSync(repoRoot);
   const result: MarkdownLinkResult = { filesScanned: 0, linksChecked: 0, anchorsChecked: 0, skipped: {}, diagnostics: [] };
   const cache = new Map<string, ParsedDocument>();
@@ -218,7 +203,8 @@ export function checkMarkdownLinks(repoRoot: string, tracked: ReadonlySet<string
     result.diagnostics.push({ source, line, rawTarget, kind });
   };
 
-  const sources = markdownPaths(tracked);
+  const excluded = opts.exclude ?? (() => false);
+  const sources = [...tracked].filter((path) => /\.md$/i.test(path) && !excluded(path)).sort();
   for (const source of sources) {
     result.filesScanned++;
     try {
@@ -326,10 +312,12 @@ export function checkMarkdownLinks(repoRoot: string, tracked: ReadonlySet<string
   return result;
 }
 
-export function readTrackedMarkdown(repoRoot: string): { tracked: Set<string>; failures: MarkdownLinkDiagnostic[] } {
+export function readTrackedMarkdown(repoRoot: string, opts: { exclude?: (path: string) => boolean } = {}): { tracked: Set<string>; failures: MarkdownLinkDiagnostic[] } {
+  const exclude = opts.exclude ?? (() => false);
   try {
     const output = execFileSync("git", ["ls-files", "-z"], { cwd: repoRoot, encoding: "buffer", stdio: ["ignore", "pipe", "ignore"] }) as Buffer;
-    const tracked = new Set(output.toString("utf8").split("\0").filter(Boolean).filter((path) => /\.md$/i.test(path) && !excluded(path)));
+    // see packages/engine/src/markdown-links.ts checkMarkdownLinks — one exclusion rule for both readers.
+    const tracked = new Set(output.toString("utf8").split("\0").filter(Boolean).filter((path) => /\.md$/i.test(path) && !exclude(path)));
     return { tracked, failures: [] };
   } catch {
     return { tracked: new Set(), failures: [{ source: "", line: 0, rawTarget: "git ls-files -z", kind: "unreadable" }] };
