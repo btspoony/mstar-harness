@@ -29,7 +29,7 @@ A registered workflow is one row in `execution_workflows` with its phase/status,
 
 ### Bootstrap and pre-activation state
 
-Bootstrap is `mstar harness scaffold` (authored directories; no store) followed by `mstar store init` (creates and activates the execution store). Legacy harnesses use `mstar store upgrade --operator <name>` to import recognized file-era state; a reviewed migration apply that has not been activated leaves a **staged store** (`store activate` is the separate activation step). Both verbs establish the repository's collaboration authority first — created or reused, never cleared — so a checkout always names the repository lane before its execution half reports state; a combined store still holding collaboration rows refuses with the cutover route instead. File-era execution state — `status.json`, `workflows/<id>/snapshot.json`, session envelopes — is pre-activation transport or an engine-absent fallback only; historical files are read-only direct inputs to `store upgrade`, with no staging writer or live file-state fallback on the ACTIVE route (`CONCEPTS.md` "Workflow lifecycle", "Staged store").
+Bootstrap is `mstar harness scaffold` (authored directories; no store) followed by `mstar store init` (creates and activates the execution store). Legacy harnesses use `mstar store upgrade --operator <name>` to import recognized file-era state; a reviewed migration apply that has not been activated leaves a **staged store** (`store activate` is the separate activation step). Both verbs establish the repository's collaboration authority first — created or reused, never cleared — so a checkout always names the repository lane before its execution half reports state; a combined store still holding collaboration rows refuses with the cutover route instead. File-era execution state — `status.json`, `workflows/<id>/snapshot.json`, session envelopes — is a read-only migration input to `store upgrade`, with no staging writer and no live file-state route (`CONCEPTS.md` "Workflow lifecycle", "Staged store"). `mstar harness scaffold` does not write `status.json`.
 
 ### Read/write refusal surface
 
@@ -46,7 +46,7 @@ The store refuses rather than guessing; its stable codes are declared in `packag
 - **Two domains, two owners.** Execution state is this store; collaboration state is the repository's user-level database. Neither authority serves the other's facts, and no execution handle reads collaboration tables after cutover.
 - **ACTIVE means the store only.** Once a store is active, execution authority reads come from the `execution_*` tables; no root file, snapshot, or session envelope becomes a live fallback.
 - **Refusal over guessing.** A missing, inactive, unreachable, or legacy-combined store produces a named refusal code, never an empty result or a silent write.
-- **File-era state is transport or history.** `status.json` and snapshots are read-only migration inputs, not a writable mirror.
+- **File-era state is a read-only migration input.** `status.json`, workflow snapshots, and session envelopes are not a writable execution route.
 - **Staged is not active.** An applied but unactivated execution store refuses ordinary mutations until activation; the collaboration lane has its own staged-to-active lifecycle.
 - **Schema changes are versioned migrations.** `schema_version` and `migration_receipts` record what ran; there is no ad-hoc DDL path, and the cutover's fence commits its own durable schema advance.
 

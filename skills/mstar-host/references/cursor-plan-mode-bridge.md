@@ -143,6 +143,6 @@ When starting a **new iteration** under Cursor Plan mode (host command may orche
 ## Related skills
 
 - `mstar-conventions` — discovery, init, plan-writing path gate
-- `mstar-artifacts` — `status.json`, review bundle summaries, checkboxes, residual
+- `mstar-artifacts` — ACTIVE store summary (`mstar status validate` / `mstar plan show`), review bundle summaries, checkboxes, residual
 - `mstar-phase-gates` — Prepare / Execute order
 - `mstar-roles/references/project-manager/dispatch-and-assignment.md` — Checkpoint: commit → Completion Report → Status Update
