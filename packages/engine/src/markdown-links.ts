@@ -24,6 +24,8 @@ export type MarkdownLinkResult = {
   anchorsChecked: number;
   skipped: Record<string, number>;
   diagnostics: MarkdownLinkDiagnostic[];
+  /** see packages/engine/src/markdown-links.ts `checkMarkdownLinks` — sources this pass read and accepted, so a second pass (wrapping) reuses them instead of re-reading a path this scan already rejected. */
+  readSources: string[];
 };
 
 type OutgoingLink = { destination: string; raw: string; line: number; template?: boolean };
@@ -186,7 +188,7 @@ function directoryReadme(root: string, dir: string, tracked: ReadonlySet<string>
 /** `opts.exclude` replaces the module-level `excluded` and defaults to excluding nothing — it is the only repository-hardcoded part of the move, and `scripts/drift-lint.ts` keeps passing it. */
 export function checkMarkdownLinks(repoRoot: string, tracked: ReadonlySet<string>, opts: { exclude?: (path: string) => boolean } = {}): MarkdownLinkResult {
   const root = realpathSync(repoRoot);
-  const result: MarkdownLinkResult = { filesScanned: 0, linksChecked: 0, anchorsChecked: 0, skipped: {}, diagnostics: [] };
+  const result: MarkdownLinkResult = { filesScanned: 0, linksChecked: 0, anchorsChecked: 0, skipped: {}, diagnostics: [], readSources: [] };
   const cache = new Map<string, ParsedDocument>();
   const parsed = (path: string): ParsedDocument | undefined => {
     const cached = cache.get(path);
@@ -222,6 +224,7 @@ export function checkMarkdownLinks(repoRoot: string, tracked: ReadonlySet<string
       diagnostic(source, 1, source, "unreadable");
       continue;
     }
+    result.readSources.push(source);
     for (const link of document.links) {
       const raw = link.raw;
       const target = link.destination;

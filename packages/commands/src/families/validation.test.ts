@@ -870,6 +870,54 @@ describe("lint --type markdown", () => {
     });
   });
 
+  test("--wrap never reads a source the link scan rejected", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "lint-markdown-wrap-"));
+    try {
+      // see packages/engine/src/markdown-links.ts `readSources` — a 0000 mode
+      // makes any read of the escaping symlink fail loudly, so a wrap pass that
+      // re-opened it would surface a crash instead of the scan's own row.
+      writeFileSync(join(outside, "far.md"), "# Far\nA paragraph that runs\nacross lines.\n", { mode: 0o000 });
+      await withRepo({ "docs/index.md": "[alias](alias.md)\n" }, async (dir) => {
+        symlinkSync(join(outside, "far.md"), join(dir, "docs", "alias.md"));
+        execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+        // see packages/engine/src/markdown-links.ts `readSources` — the wrap pass
+        // judges the sources that scan read, never re-reading a rejected path.
+        const result = await runLintInRepo(dir, { target: "docs", type: "markdown", wrap: true });
+        expect(result.status).toBe("refused");
+        // see packages/engine/src/markdown-links.ts `readSources` — the scan
+        // rejects the source it cannot open, so its own row is the proof the
+        // wrap pass never re-opened it.
+        expect(JSON.stringify(result.details)).toContain("lint.markdown.link-unreadable");
+        expect(JSON.stringify(result.details)).not.toContain("paragraph-wrapped");
+      });
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("an in-checkout `..notes/` directory is accepted", async () => {
+    await withRepo({ "..notes/index.md": "# Notes\n\nA paragraph that runs\nacross lines.\n" }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "..notes", type: "markdown", wrap: true });
+      expect(result.status).toBe("refused");
+      const details = result.details as { results: { violations: { code: string }[] }[] };
+      expect(details.results[0]!.violations.map(({ code }) => code)).toEqual(["lint.markdown.paragraph-wrapped"]);
+    });
+  });
+
+  test("a directory reached through an in-checkout symlink resolves without a false refusal", async () => {
+    await withRepo({ "real/index.md": "[gone](absent.md)\n", "other/keep.md": "# Keep\n" }, async (dir) => {
+      symlinkSync(join(dir, "real"), join(dir, "alias"), "dir");
+      execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+      // see packages/commands/src/families/validation.ts canonicalScope — both
+      // the containment test and the tracked prefix read the real path, so an
+      // alias inside the checkout is judged under `real/`, never refused.
+      const result = await runLintInRepo(dir, { target: "alias", type: "markdown" });
+      expect(result.status).toBe("refused");
+      expect(JSON.stringify(result.details)).toContain("lint.markdown.link-missing-target");
+      expect(JSON.stringify(result.details)).not.toContain("other/keep.md");
+    });
+  });
+
   test("a directory outside the checkout is refused, never reported ok", async () => {
     const outside = mkdtempSync(join(tmpdir(), "lint-markdown-target-"));
     try {

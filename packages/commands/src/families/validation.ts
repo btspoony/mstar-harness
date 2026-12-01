@@ -1050,12 +1050,20 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
           // target index is every tracked path, so the TARGET named here must
           // itself be tracked: a path outside the checkout has no tracked key,
           // and reporting it `ok` would answer for a directory this type cannot see.
-          if (scope !== "" && scope !== "." && (scope.startsWith("..") || path.isAbsolute(scope))) {
+          // The containment test reads the CANONICAL path (a symlinked directory
+          // inside the checkout must not refuse); only `..` or `../` escapes, so
+          // an in-checkout `..notes/` is a legal name.
+          const canonicalScope = path.relative(root, canonicalPath(abs));
+          if (canonicalScope === ".." || canonicalScope.startsWith(`..${path.sep}`) || path.isAbsolute(canonicalScope)) {
             throw new SddScriptError(`usage: lint <dir> --type markdown - ${abs} is outside the checkout at ${root}; name a directory the checkout tracks`, 2);
           }
           const read = readTrackedMarkdown(root);
           if (read.failures.length > 0) return refusal(id, "lint.markdown.untracked", `lint --type markdown - git ls-files failed at ${root}, so no tracked Markdown set exists to resolve links against`, { root }, "From inside a git checkout that tracks those files, run mstar lint <dir> --type markdown.");
-          const prefix = scope === "" || scope === "." ? "" : `${scope}/`;
+          // see packages/commands/src/families/validation.ts canonicalScope —
+          // the prefix selects TRACKED sources, so it is spelled from the canonical
+          // scope: an in-checkout symlink has no tracked alias path to match.
+          const tracked = canonicalScope.split(path.sep).join("/");
+          const prefix = tracked === "" || tracked === "." ? "" : `${tracked}/`;
           // see packages/commands/src/families/validation.ts fileRatchet — the
           // ratchet is file-level for this type too, so an untouched source is
           // not judged even when it holds a dead link. The diff keys the path
@@ -1079,7 +1087,8 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
             "unsupported-fragment": "lint.markdown.anchor-unsupported-fragment",
           };
           const rows = new Map<string, Violation[]>(kept.map((source) => [source, []]));
-          for (const diagnostic of checkMarkdownLinks(root, read.tracked).diagnostics) {
+          const links = checkMarkdownLinks(root, read.tracked);
+          for (const diagnostic of links.diagnostics) {
             const row = rows.get(diagnostic.source);
             if (row === undefined) continue;
             row.push({
@@ -1091,18 +1100,13 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
               fix: "point the link at a tracked target that resolves inside the checkout, or correct the anchor to a heading it holds",
             });
           }
-          // see packages/engine/src/markdown-wrap.ts — the pass skips an
-          // unreadable file on its own; this filter keeps it off a source the
-          // link pass already reported.
+          // see packages/engine/src/markdown-links.ts `readSources` — the wrap
+          // pass judges exactly the sources the link scan proved readable, in
+          // row order: a path that scan rejected (an escaping symlink, a deleted
+          // file) is never opened a second time.
           if (input.wrap === true) {
-            const readable = kept.filter((source) => {
-              try {
-                readFileSync(path.join(root, source));
-                return true;
-              } catch {
-                return false;
-              }
-            });
+            const readSources = new Set(links.readSources);
+            const readable = kept.filter((source) => readSources.has(source));
             for (const violation of checkParagraphAnchoring(root, readable).violations) {
               rows.get(violation.file)?.push({
                 ok: false,
