@@ -96,8 +96,12 @@ coupled the execution lifecycle to the provider for bookkeeping it does not own.
   `commitExecutionRegistration` delegates to `commitRemoteExecutionRegistration`: one ACTIVE
   execution transaction writes the workflow or iteration rows, the plan rows and the receipt
   (`catalogRevision: 0`). No catalog delta, `execution_collaboration_intents` reservation, catalog
-  binding or provider intent is written, and no collaboration database is opened. A plan carrying a
-  pin from a local catalog store refuses `collaboration.mode-unavailable`.
+  binding or provider intent is written, and the registration writes no collaboration state. Looking
+  for legacy prepared reservations is best effort: an absent or unreadable cache does not block a
+  clean execution-only registration. A settlement that is needed re-reads the outbox inside the
+  remote-cache write lane and holds that lane through the durable decline commit, so a provider
+  freeze starting later cannot slip past it. A plan carrying a pin from a local catalog store
+  refuses `collaboration.mode-unavailable`.
 - **A prepared reservation is settled by its own state, oldest first.** `preparedRegistrationReservations` reads every `prepared` `execution-register` intent for the workflow, so a reservation written by an earlier release cannot be dropped. Only the oldest reservation's operation id resumes it: when it froze a provider intent, that operation id resumes it through the composite path until the confirmed effect is recorded; when it froze no provider effect, that same operation id settles it inside the execution-only transaction that creates the local lifecycle, with no provider call. A sibling operation id refuses through `pendingRegistrationRefusal` (`collaboration.operation-partial`) before a local row is created until the older reservation is settled, and a settlement that still has a sibling reservation enqueued, unconfirmed or conflicted refuses until that sibling is settled.
 - **Local and mirror keep the composite.** Their registration still commits the catalog effect and the execution rows in two phases, reporting `collaboration.operation-partial` while a half is outstanding; only a new remote registration became execution-only.
 
