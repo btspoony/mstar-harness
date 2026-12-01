@@ -29,7 +29,7 @@ describe("mstar lint — content-type lints", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const file = join(dir, "20260808-bad-plan.md");
       writeFileSync(file, "# Plan\n\n## Goal\nShip TBD module.\n");
-      const result = runCli(["lint", file]);
+      const result = runCli(["lint", file, "--profile", "mstar"]);
       expect(result.exitCode).toBe(1);
       expect(lintViolationCodes(result)).toContain("lint.plan-quality.placeholder");
     });
@@ -39,7 +39,7 @@ describe("mstar lint — content-type lints", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const file = join(dir, "20260808-good-plan.md");
       writeFileSync(file, planFrontMatter("20260808-good-plan", "# Plan\n\n## Goal\nShip the module.\n"));
-      const result = runCli(["lint", file]);
+      const result = runCli(["lint", file, "--profile", "mstar"]);
       expect(result.exitCode).toBe(0);
       expect(lintResults(result)[0]?.violations).toEqual([]);
     });
@@ -49,7 +49,7 @@ describe("mstar lint — content-type lints", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const file = join(dir, "STRATEGY.md");
       writeFileSync(file, "# Strategy\n\nNo sections here.\n");
-      const result = runCli(["lint", file]);
+      const result = runCli(["lint", file, "--profile", "mstar"]);
       expect(result.exitCode).toBe(1);
       expect(lintViolationCodes(result)).toContain("lint.strategy.missing-section");
       expect(lintResults(result)[0]?.violations.map(({ message }) => message).join("\n")).toContain('"Vision"');
@@ -73,7 +73,7 @@ describe("mstar lint — content-type lints", () => {
           "",
         ].join("\n"),
       );
-      const result = runCli(["lint", file]);
+      const result = runCli(["lint", file, "--profile", "mstar"]);
       expect(result.exitCode).toBe(0);
       expect(lintResults(result)[0]?.violations).toEqual([]);
     });
@@ -83,7 +83,7 @@ describe("mstar lint — content-type lints", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const file = join(dir, "SKILL.md");
       writeFileSync(file, "---\nname: My-Skill\n---\n\n# Body\n");
-      const result = runCli(["lint", file]);
+      const result = runCli(["lint", file, "--profile", "mstar"]);
       expect(result.exitCode).toBe(1);
       expect(lintViolationCodes(result)).toEqual(expect.arrayContaining(["lint.frontmatter.name.format", "lint.frontmatter.description.missing"]));
     });
@@ -106,7 +106,7 @@ describe("mstar lint — content-type lints", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const file = join(dir, "task-1-report.md");
       writeFileSync(file, "Did the work. Output looked fine.\n");
-      const result = runCli(["lint", file]);
+      const result = runCli(["lint", file, "--profile", "mstar"]);
       expect(result.exitCode).toBe(0);
       expect(lintResults(result)[0]?.violations).toEqual([]);
     });
@@ -116,7 +116,7 @@ describe("mstar lint — content-type lints", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       const file = join(dir, "task-1-report.md");
       writeFileSync(file, "Tests: N/A\nDid the work.\n");
-      const result = runCli(["lint", file]);
+      const result = runCli(["lint", file, "--profile", "mstar"]);
       expect(result.exitCode).toBe(1);
       expect(lintViolationCodes(result)).toContain("lint.sdd-evidence.bare-tests-na");
     });
@@ -133,7 +133,7 @@ Reason: ${reason}
 Check command: rg -n 'scope' skills/example/SKILL.md
 Check result: exit 0; changed scope line found.
 `);
-        const result = runCli(["lint", file]);
+        const result = runCli(["lint", file, "--profile", "mstar"]);
         expect(result.exitCode).toBe(reason === "TBD" ? 1 : 0);
         if (reason === "TBD") expect(lintViolationCodes(result)).toContain("lint.sdd-evidence.reason");
         else expect(lintResults(result)[0]?.violations).toEqual([]);
@@ -148,7 +148,7 @@ Check result: exit 0; changed scope line found.
         file,
         "## Evidence\n\nCovering test file(s): test/foo.test.ts\nCommand run: bun test test/foo.test.ts\n12 pass / 0 fail\n",
       );
-      const result = runCli(["lint", file]);
+      const result = runCli(["lint", file, "--profile", "mstar"]);
       expect(result.exitCode).toBe(0);
       expect(lintResults(result)[0]?.violations).toEqual([]);
     });
@@ -535,7 +535,7 @@ Check result: exit 0; changed scope line found.
     withTempDir("mstar-slice4-cli-", (dir) => {
       writeFileSync(join(dir, "20260808-bad-plan.md"), planFrontMatter("20260808-bad-plan", "# Plan\n\n## Goal\nShip TBD.\n"));
       writeFileSync(join(dir, "20260808-good-plan.md"), planFrontMatter("20260808-good-plan", "# Plan\n\n## Goal\nShip it.\n"));
-      const result = runCli(["lint", dir]);
+      const result = runCli(["lint", dir, "--profile", "mstar"]);
       expect(result.exitCode).toBe(1);
       const results = lintResults(result);
       expect(results.find(({ file }) => file.endsWith("20260808-good-plan.md"))?.violations).toEqual([]);
@@ -605,7 +605,7 @@ describe("mstar lint --type provenance", () => {
           "",
         ].join("\n"),
       );
-      const result = runCli(["lint", "--type", "provenance", file]);
+      const result = runCli(["lint", "--type", "provenance", file, "--profile", "mstar"]);
       expect(result.exitCode).toBe(1);
       const violations = lintResults(result)[0]?.violations ?? [];
       expect(violations.map(({ code }) => code)).toEqual(expect.arrayContaining(["lint.provenance.plan-id", "lint.provenance.harness-path"]));
@@ -627,7 +627,7 @@ describe("mstar lint --type provenance", () => {
           "layout lines: .mstar/plans/, .mstar/status.json",
         ].join("\n"),
       );
-      const result = runCli(["lint", "--type", "provenance", file]);
+      const result = runCli(["lint", "--type", "provenance", file, "--profile", "mstar"]);
       expect(result.exitCode).toBe(0);
       expect(lintResults(result)[0]?.violations).toEqual([]);
     });
@@ -637,7 +637,7 @@ describe("mstar lint --type provenance", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       writeFileSync(join(dir, "20991231-real-plan.md"), "# Plan\n\n## Goal\nTracked in 20991231-sample-plan.\n");
       writeFileSync(join(dir, "20991231-clean-plan.md"), "# Plan\n\n## Goal\nPlaceholder <plan-id> only.\n");
-      const result = runCli(["lint", "--type", "provenance", dir]);
+      const result = runCli(["lint", "--type", "provenance", dir, "--profile", "mstar"]);
       expect(result.exitCode).toBe(1);
       const results = lintResults(result);
       expect(results.find(({ file }) => file.endsWith("20991231-real-plan.md"))?.violations.map(({ code }) => code)).toContain("lint.provenance.plan-id");
@@ -653,7 +653,7 @@ describe("mstar lint --type provenance", () => {
       writeFileSync(join(dir, "README.md"), "removal tracked in plan 20991231-sample-plan\n");
       writeFileSync(join(dir, "notes.md"), "clean prose\n");
       writeFileSync(join(dir, "notes.txt"), "tracked in plan 20991231-sample-plan\n");
-      const result = runCli(["lint", "--type", "provenance", dir]);
+      const result = runCli(["lint", "--type", "provenance", dir, "--profile", "mstar"]);
       expect(result.exitCode).toBe(1);
       const results = lintResults(result);
       expect(results.find(({ file }) => file.endsWith("README.md"))?.violations.map(({ code }) => code)).toContain("lint.provenance.plan-id");
@@ -673,7 +673,7 @@ describe("mstar lint --type provenance", () => {
   });
 
   test("--type provenance without a target → usage, exit 2", () => {
-    const result = runCli(["lint", "--type", "provenance"]);
+    const result = runCli(["lint", "--type", "provenance", "--profile", "mstar"]);
     expect(result.exitCode).toBe(2);
     expect(cliEnvelope(result, "usage", "usage").message).toContain("needs a target");
   });
