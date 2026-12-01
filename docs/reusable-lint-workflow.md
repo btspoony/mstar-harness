@@ -11,8 +11,10 @@ The authoritative input and command contract is
 
 ## What the workflow does
 
-- Validates `checks`, `version`, `profile`, and the `skill` target before it
-  installs anything.
+- Validates `checks`, `version`, and `profile`, and rejects a blank or `.`
+  `skill` target before it installs anything.
+- After installation, the `skill` step requires `<target>/SKILL.md` to exist
+  and lints exactly that file.
 - Checks out the caller with full Git history and sets up Node 24.
 - Installs the exact CLI release named by `version`.
 - Runs each selected check once, in a fixed order, and fails on the first
@@ -74,16 +76,15 @@ or a range.
 
 For a foreign caller, the workflow reads the called workflow identity from
 `job.workflow_ref` and `job.workflow_sha`. It verifies that `v<version>` exists,
-fetches that tag, and fails unless the tag's commit is the called workflow
-commit. Therefore a call at `@v5` must name the exact release currently pointed
-to by `v5`; an older `version` hard-fails by design.
+fetches that tag, and fails when the tag's peeled commit differs from
+`job.workflow_sha`. The guard does not directly compare version age or
+prerelease status. An older version normally fails because its tag points at
+another commit, while multiple tags on the same commit can pass.
 
-When `v5` moves to a new stable release, callers using `@v5` must update
-`version` to that new stable release. Callers that pin an exact workflow ref
-keep that ref and its matching `version` paired. The release flow creates the
-exact `vX.Y.Z` tag first and moves `v<major>` only for stable releases.
-Prereleases publish their exact tag and do not move the major tag, so `@v5`
-must not be paired with a prerelease.
+The release flow creates the exact `vX.Y.Z` tag first and moves `v<major>` only
+for stable releases. As a policy, `@v5` should track the current stable
+release. To pin a prerelease, use its exact prerelease workflow ref with the
+matching `version`.
 
 ## Inputs
 
@@ -92,7 +93,7 @@ must not be paired with a prerelease.
 | `checks` | yes | none | string | Non-empty comma-separated subset of `code`, `adr`, `specs`, `knowledge`, `skill`, `markdown`. Surrounding whitespace is ignored, duplicates are removed, and physical newlines are rejected. |
 | `version` | yes | none | string | Exact published CLI version, `X.Y.Z` or `X.Y.Z-<ident>`, with no `v` prefix or range. `v<version>` must resolve to the called workflow commit. |
 | `profile` | no | `generic` | string | Must be `generic` or `mstar`. |
-| `target` | no | `.` | string | Used only by `code`, `skill`, and `markdown`. For `skill`, it must name one concrete skill directory containing `SKILL.md`; `.` is rejected. |
+| `target` | no | `.` | string | Used only by `code`, `skill`, and `markdown`. For `skill`, pre-install validation rejects blank or `.`, and the later skill step requires `<target>/SKILL.md` after installation. |
 | `strict` | no | `false` | boolean | `false` lints the change against the merge base; `true` lints the whole selected corpus. |
 | `annotations` | no | `true` | boolean | Emits one `::error` annotation per violation when the pinned CLI supports `--annotations`. |
 
@@ -177,10 +178,13 @@ required.
 
 ## Diff-base versus strict mode
 
-With the default `strict: false`, the workflow resolves a comparison base in
-this order: pull request base, merge-group base, push `before`, then
-`origin/<default branch>`. It passes that merge base as `--diff-base` to every
-selected check. Code findings are line-level; document findings are file-level.
+With the default `strict: false`, the workflow takes the first nonempty pull
+request base, merge-group base, or push `before`. An absent, all-zero, or
+unreachable candidate falls back to `origin/<default branch>` (`main` when the
+default-branch field is empty). That branch point determines what a new-branch
+push is judged against. The workflow passes the resulting merge base as
+`--diff-base` to every selected check. Code findings are line-level; document
+findings are file-level.
 
 With `strict: true`, the workflow does not resolve a base and does not pass
 `--diff-base`. Each selected check judges its whole target or corpus, so
@@ -229,6 +233,7 @@ The release flow creates the exact `v<version>` tag first, then moves the
 floating major tag for stable releases under a lease; prereleases do not move
 the major tag.
 
-The same-repository CI self-test is the current runtime evidence for the
-called-workflow identity check. Cross-repository consumer runtime behavior
-remains unverified pending post-release external-caller verification.
+The same-repository CI self-test proves only that `job.workflow_ref` and
+`job.workflow_sha` are nonempty and that the same-repository branch skips the
+version/ref comparison. The foreign-caller tag lookup, fetch, and SHA comparison
+remain unverified pending post-release external-caller verification.

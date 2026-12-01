@@ -177,7 +177,7 @@ jobs:
 | Input | Default | Meaning |
 |-------|---------|---------|
 | `checks` | required | Comma-separated subset of `code`, `adr`, `specs`, `knowledge`, `skill`, `markdown` |
-| `version` | required | Exact published CLI version, `X.Y.Z` or a prerelease `X.Y.Z-<ident>`, that the referenced tag resolves to: the call fetches `v<version>` and fails unless its commit IS the workflow commit, so a `@v5` call must name the release `v5` currently points at — an older `version` hard-fails by design |
+| `version` | required | Exact published CLI version, `X.Y.Z` or a prerelease `X.Y.Z-<ident>`. The call fetches `v<version>` and fails when its peeled commit differs from `job.workflow_sha`, not directly on version age or prerelease status. An older version normally fails because its tag points at another commit; multiple tags on the same commit can pass. `@v5` should track the current stable release. |
 | `profile` | `generic` | `generic` or `mstar` |
 | `target` | `.` | Target of `code`, `skill` and `markdown` only; `adr`, `specs` and `knowledge` resolve their corpus through the CLI |
 | `strict` | `false` | `false` judges the change against the merge base (checkout `fetch-depth: 0`); `true` judges the whole corpus |
