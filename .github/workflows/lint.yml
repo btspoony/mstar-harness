@@ -186,27 +186,27 @@ jobs:
           echo "merge=$merge" >> "$GITHUB_OUTPUT"
 
       # A call at @v5 must BE the commit v<version> points at, so a consumer
-      # never runs unreleased code. The identity is read from the runner's own
-      # environment: in a reusable workflow `github.workflow_ref` /
-      # `github.workflow_sha` name the CALLER's file and commit, and the `job`
-      # context does not define them at all, while `GITHUB_WORKFLOW_REF` /
-      # `GITHUB_WORKFLOW_SHA` name the called workflow file and commit.
+      # never runs unreleased code. `job.workflow_ref` / `job.workflow_sha` are
+      # the only properties that name the CALLED reusable workflow and its
+      # commit; `github.workflow_ref` / `github.workflow_sha` and the runner's
+      # GITHUB_WORKFLOW_REF / GITHUB_WORKFLOW_SHA all name the CALLER's file.
+      # see github.com/orgs/community/discussions/31054
       - name: Check the CLI version against the called ref
         env:
           REPOSITORY: ${{ github.repository }}
           VERSION: ${{ inputs.version }}
           SERVER_URL: ${{ github.server_url }}
+          WORKFLOW_REF: ${{ job.workflow_ref }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: |
           set -euo pipefail
           # see .github/workflows/lint.yml "Check the CLI version against the
-          # called ref" — the runner, not the `env:` mapping, exports these for
-          # the called workflow: an expression value in `env:` would be the
-          # literal string, and `${GITHUB_WORKFLOW_REF}` is expanded only by the
-          # shell. An empty value must fail as itself, never become `.git`.
-          ref="${GITHUB_WORKFLOW_REF:-}"
-          sha="${GITHUB_WORKFLOW_SHA:-}"
+          # called ref" - an empty identity must fail as itself, never become
+          # `.git`.
+          ref="${WORKFLOW_REF:-}"
+          sha="${WORKFLOW_SHA:-}"
           if [ -z "$ref" ] || [ -z "$sha" ]; then
-            echo "::error::GITHUB_WORKFLOW_REF / GITHUB_WORKFLOW_SHA are empty, so the called workflow's file and commit are unknown; the version/ref check cannot run"
+            echo "::error::the called workflow identity is empty, so the version/ref check cannot run"
             exit 1
           fi
           caller="${ref%%@*}"
