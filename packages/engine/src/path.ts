@@ -266,34 +266,23 @@ export function trackedDirCandidates(
     : key === "adrDir"
       ? [[".agents", "adr"], ["docs", "adr"]]
       : [[".agents", "knowledge"]];
-  // see packages/engine/src/path.ts resolveTrackedDir — the list is deduped, so a
-  // `.agents` harness tests its own directory once.
   return { declared: null, candidates: [...new Set(chain.map((segments) => join(root, ...segments)))] };
 }
 
 /**
- * Resolve `{SPECS_DIR}` per plan-conventions § {SPECS_DIR} 解析: a
- * `.mstarc` `[config] specs_dir` declaration is authoritative — returned
- * directly (resolved against the config file's directory; created when
- * `create` is not false; no candidate chain, no empty-dir rule). Otherwise
- * the first non-empty candidate wins — `<repoRoot>/.agents/specs/` →
- * `docs/specs/` → repo-root `specs/` (`repoRoot` is the checkout the
- * `.agents/` default belongs to: `opts.repoRoot` when the caller knows it,
- * else the harness dir's parent), then the legacy read-only `designs/`
- * candidates
- * (`{HARNESS_DIR}/designs/` → repo-root `designs/`, § {SPECS_DIR} 解析
- * Legacy — 兼容读 only, never created by init). The `.agents/` rung is a
- * default, not a claim: it is what a repository without a `.mstarc` gets, so
- * a tracked corpus survives a fully gitignored `.mstar/`; when the harness
- * dir IS `.agents` the candidate list dedupes the repeat. A candidate that
- * exists but holds no files is treated as absent (empty-dir rule,
- * recursive). When all candidates are absent, `<repoRoot>/.agents/specs/`
- * is created and returned (unless `create: false`).
- *
- * `{HARNESS_DIR}/specs/` is a legacy read source only, at the END of the
- * chain: it is never created, never returned as the fallback, and no
- * document presents it as a place specs live. Delete that rung once no
- * repository is expected to carry pre-move specs there.
+ * Resolve `{SPECS_DIR}` per `skills/mstar-conventions/SKILL.md`
+ * § {SPECS_DIR} 解析: a `.mstarc` `[config] specs_dir` declaration is
+ * authoritative — returned directly (resolved against the config file's
+ * directory; created when `create` is not false; no candidate chain, no
+ * empty-dir rule). Otherwise the first non-empty candidate wins —
+ * `<repoRoot>/.agents/specs/` → `docs/specs/` → repo-root `specs/`
+ * (`repoRoot` is the checkout the `.agents/` default belongs to:
+ * `opts.repoRoot` when the caller knows it, else the harness dir's parent).
+ * The `.agents/` rung is a default, not a claim: it is what a repository
+ * without a `.mstarc` gets, so a tracked corpus survives a fully gitignored
+ * `.mstar/`. A candidate that exists but holds no files is treated as absent
+ * (empty-dir rule, recursive). When all candidates are absent,
+ * `<repoRoot>/.agents/specs/` is created and returned (unless `create: false`).
  */
 export function resolveSpecsDir(harnessDir: string, opts: ResolveSpecsDirOptions = {}): string {
   const repoRoot = opts.repoRoot === undefined ? dirname(resolve(harnessDir)) : resolve(opts.repoRoot);
@@ -415,8 +404,7 @@ export type ResolveTrackedDirOptions = ResolveSpecsDirOptions;
  * `<repoRoot>/.agents/knowledge/` (a default, so tracked knowledge survives
  * a fully gitignored `.mstar/`) — with the empty-dir rule applied; when it
  * holds no files the fallback `<repoRoot>/.agents/knowledge/` is created
- * (unless `create: false`). `{HARNESS_DIR}/knowledge/` is a legacy read
- * source only: last in the chain, never created, never the fallback.
+ * (unless `create: false`).
  */
 export function resolveKnowledgeDir(harnessDir: string, opts: ResolveTrackedDirOptions = {}): string {
   return resolveTrackedDir(harnessDir, opts, "knowledgeDir", "knowledge");
@@ -428,8 +416,7 @@ export function resolveKnowledgeDir(harnessDir: string, opts: ResolveTrackedDirO
  * the first non-empty candidate wins — `<repoRoot>/.agents/adr/` (default) →
  * `<repoRoot>/docs/adr/` — both subject to the empty-dir rule; when neither
  * holds files the fallback `<repoRoot>/.agents/adr/` is created (unless
- * `create: false`). `{HARNESS_DIR}/adr/` is a legacy read source only:
- * last in the chain, never created, never the fallback.
+ * `create: false`).
  */
 export function resolveAdrDir(harnessDir: string, opts: ResolveTrackedDirOptions = {}): string {
   return resolveTrackedDir(harnessDir, opts, "adrDir", "adr");
