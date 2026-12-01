@@ -2179,7 +2179,8 @@ describe("lintAdrTree", () => {
     );
     expect(sanctioned.failures).toEqual([]);
     expect(sanctioned.records).toBe(1);
-    // a DEEP template keeps its fence check but stays out of the record count.
+    // see packages/engine/src/lint.ts `lintAdrTree` (generic branch) — a deep
+    // template keeps its fence check but stays out of the record count.
     const deepTemplate = withTree(
       { "implemented/architecture/TEMPLATE.md": "# Template\n\n```\nunclosed\n" },
       (dir) => lintAdrTree(dir, { profile: "generic" }),
