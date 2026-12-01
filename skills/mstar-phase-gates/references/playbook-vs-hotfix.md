@@ -21,8 +21,13 @@
 
 ## Hotfix 例外（full）
 
-- 允许路径：`specify(min) -> plan(min) -> implement`
-- 必须补记：
-  - 事后 `clarify/RCA`
-  - 触发条件、影响范围、修复与回滚摘要
+通道选择与注册时机的唯一陈述在 **`mstar-phase-gates`** § Hotfix 例外；本节只给该通道的边界：
+
+- **gets**：先做一次最小的 workflow/plan 注册（`specify(min) -> plan(min)`），随后修复 commit 落盘、其 draft PR 立即开出（开出不等于进入 PR delivery；合并门禁不变，见 `plan-management.md` § Stage Transitions）——base 按路线：standalone 的 head 是登记的修复分支、base 是登记的 target 分支；iteration 的修复并入该迭代的 layer ref，按 **`mstar-iteration/references/pr-stack.md`** 随层交付，不另开面向 target 的独立 hotfix PR。
+- **skips**：PR 前的完整仪式（任务分解、QC tri），不是注册；压缩路径的其余门禁不变。
+- **owed**：plan 细节与事后补记最迟在该行进入 `InReview` 时落地，任何情况下都在 `Done` 之前；QC / review 义务不变（`QC mode: single`）。PR bot 的 review 时序不设定这个截止点 —— **延后，从不豁免**。
+
+**必须补记**：事后 `clarify/RCA`；触发条件、影响范围、修复与回滚摘要。
+
+**示例**：既有分支上出现几行的 CI 修复（例如一处 lint 失败）。先登记 workflow/plan 行，再落修复 commit 并立即开出 draft PR（standalone：登记的修复分支 → 登记的 target 分支；iteration：修复并入该迭代的 layer ref，随层开出，不另开独立 PR），无需预 PR 的任务分解与 QC tri；随后补记 `clarify/RCA` 与触发条件 / 影响范围 / 修复 / 回滚摘要，最迟在该行进入 `InReview` 前完成；QC 与 `Done` 前义务照常。
 
