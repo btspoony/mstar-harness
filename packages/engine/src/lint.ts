@@ -1878,6 +1878,17 @@ function hasSectionName(headings: readonly string[], name: string): boolean {
   return headings.some((heading) => heading.startsWith(name) && !/\w/.test(heading.charAt(name.length)));
 }
 
+/**
+ * Rule profile. `generic` reports only the rules that hold for any repository;
+ * `mstar` adds the methodology rules (ADR buckets, spec skeletons, plan bar …)
+ * that assume this harness's conventions. The engine default is `mstar`, so a
+ * direct caller keeps every check it had; the CLI passes its resolved profile.
+ */
+export type LintProfile = "generic" | "mstar";
+
+/** Options of a document-layer check; an absent profile is `mstar`. */
+export type LintProfileOptions = { profile?: LintProfile };
+
 /** Required `{SPECS_DIR}` sections (knowledge-and-designs.md: a spec is the
  * current state, so its shape is fixed and reviewable). */
 export const SPECS_REQUIRED_SECTIONS = [
@@ -1936,11 +1947,16 @@ const SPECS_LOCAL_PATHS = [
  *
  * Factual accuracy — whether the described state still matches the code — is
  * not checkable here and stays a same-PR review duty.
+ *
+ * Under `generic` only the fence check runs: the skeleton, the banned ADR
+ * sections, the filename shape and the local-path disclosure are this
+ * harness's conventions.
  */
-export function lintSpecsDoc(document: string, name?: string): GateResult {
+export function lintSpecsDoc(document: string, name?: string, options: LintProfileOptions = {}): GateResult {
   const violations: ValidationResult[] = [];
+  const generic = options.profile === "generic";
 
-  if (name !== undefined) {
+  if (name !== undefined && !generic) {
     const base = basename(name);
     for (const shape of SPEC_NAMES) {
       if (!shape.re.test(base)) continue;
@@ -1968,6 +1984,8 @@ export function lintSpecsDoc(document: string, name?: string): GateResult {
     );
     return { ok: false, violations };
   }
+
+  if (generic) return { ok: violations.length === 0, violations };
 
   const headings = sectionNames(document);
   for (const required of SPECS_REQUIRED_SECTIONS) {
@@ -2054,9 +2072,14 @@ function relativeLinks(text: string): string[] {
  * index link is dead. Each spec document is then checked by `lintSpecsDoc`.
  *
  * A missing or empty directory passes — an empty corpus is not a violation.
+ *
+ * Under `generic` the tree keeps only each document's fence check and a dead
+ * index link: the `{class}/` layout, the index requirement and the "not
+ * linked" branch are this harness's conventions.
  */
-export function lintSpecsTree(dir: string): GateResult {
+export function lintSpecsTree(dir: string, options: LintProfileOptions = {}): GateResult {
   const violations: ValidationResult[] = [];
+  const generic = options.profile === "generic";
   const docs = collectMarkdown(dir);
   if (docs.length === 0) return { ok: true, violations };
 
@@ -2064,7 +2087,7 @@ export function lintSpecsTree(dir: string): GateResult {
   for (const doc of specs) {
     const segments = doc.rel.split("/");
     const history = segments.slice(0, -1).find((segment) => SPECS_HISTORY_DIRS[segment] === true);
-    if (history !== undefined) {
+    if (!generic && history !== undefined) {
       violations.push(
         violation(
           "medium",
@@ -2073,7 +2096,7 @@ export function lintSpecsTree(dir: string): GateResult {
           "move it to {SPECS_DIR}/<class>/<topic>.md; an old version belongs in {HARNESS_DIR}/archived/specs/ (local) or nowhere",
         ),
       );
-    } else if (segments.length < 2) {
+    } else if (!generic && segments.length < 2) {
       violations.push(
         violation(
           "medium",
@@ -2083,14 +2106,14 @@ export function lintSpecsTree(dir: string): GateResult {
         ),
       );
     }
-    for (const found of lintSpecsDoc(readFileSync(doc.path, "utf8"), doc.rel).violations) {
+    for (const found of lintSpecsDoc(readFileSync(doc.path, "utf8"), doc.rel, options).violations) {
       violations.push({ ...found, message: `${doc.rel}: ${found.message}` });
     }
   }
 
   const index = docs.find((doc) => doc.rel === "README.md");
   if (index === undefined) {
-    if (specs.length > 0) {
+    if (specs.length > 0 && !generic) {
       violations.push(
         violation(
           "medium",
@@ -2117,6 +2140,10 @@ export function lintSpecsTree(dir: string): GateResult {
       ),
     );
   }
+  // why: the two `lint.specs.link-missing` branches share a code, so the
+  // mstar-only "not linked" arm is separated here, at the source.
+  // see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
+  if (generic) return { ok: violations.length === 0, violations };
   for (const doc of specs) {
     if (linked.has(doc.rel)) continue;
     violations.push(
@@ -2216,13 +2243,39 @@ const ADR_BUCKET_STATUS: Record<AdrBucket, string> = {
   archived: "implemented",
 };
 
-/** Every line before the first level-2 ATX heading. */
+/** Every line before the first level-2 ATX heading, outside fences.
+ * see packages/engine/src/lint.ts `unfencedLines` */
 function adrHeaderLines(text: string): string[] {
   const lines = unfencedLines(text);
   const end = lines.findIndex((line) => line.startsWith("## "));
   return end === -1 ? lines : lines.slice(0, end);
 }
 
+/** The one `fence-unclosed` row: an unterminated fence runs to the document
+ * end, so every later heading would vanish from any heading check.
+ * see skills/mstar-doc-corpus/references/adr.md § Directory shape */
+function unclosedFenceFailure(relPath: string, toggles: readonly number[]): AdrLintFailure {
+  return {
+    file: relPath,
+    code: "lint.adr.fence-unclosed",
+    message: `${relPath}:${toggles[toggles.length - 1]} unbalanced fences (${toggles.length} fence lines) - the record's tail is hidden from every heading check`,
+    recovery:
+      "add the closing fence on its own line - the same fence character, as long as the opening one or longer (a four-space indented block is not a fence to this check)",
+  };
+}
+
+/** Fence closure of one ADR document, for a caller with no tree root: a
+ * `generic` profile asserts no `{bucket}/{class}/` layout, so this is the whole
+ * check a named file earns. */
+export function lintAdrDoc(document: string, name: string): AdrLintFailure[] {
+  const toggles = fenceLines(document);
+  return toggles.length % 2 === 1 ? [unclosedFenceFailure(name, toggles)] : [];
+}
+
+/** The mstar record contract: bucket and class membership, the `Status` and
+ * `Archived:` lines, the per-bucket sections, the filename shape and fence
+ * closure.
+ * see skills/mstar-doc-corpus/references/adr.md § Directory shape */
 function checkAdrRecord(path: string, relPath: string, bucket: AdrBucket, push: (failure: AdrLintFailure) => void): void {
   if (!ADR_RECORD_NAME.test(basename(path))) {
     push({
@@ -2241,13 +2294,7 @@ function checkAdrRecord(path: string, relPath: string, bucket: AdrBucket, push: 
   // a truncated document.
   const toggles = fenceLines(text);
   if (toggles.length % 2 === 1) {
-    push({
-      file: relPath,
-      code: "lint.adr.fence-unclosed",
-      message: `${relPath}:${toggles[toggles.length - 1]} unbalanced fences (${toggles.length} fence lines) - the record's tail is hidden from every heading check`,
-      recovery:
-        "add the closing fence on its own line - the same fence character, as long as the opening one or longer (a four-space indented block is not a fence to this check)",
-    });
+    push(unclosedFenceFailure(relPath, toggles));
     return;
   }
 
@@ -2355,12 +2402,30 @@ function checkAdrRecord(path: string, relPath: string, bucket: AdrBucket, push: 
  * `dir` is the ADR root itself; failure paths are relative to it. Sanctioned
  * non-record files (`README.md`, `{bucket}/TEMPLATE.md`, `.gitkeep`) are
  * ignored; a missing directory passes with zero records.
+ *
+ * Under `generic` only the fence check runs, per the published rule profile.
+ * see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles
  */
-export function lintAdrTree(dir: string): AdrLintResult {
+export function lintAdrTree(dir: string, options: LintProfileOptions = {}): AdrLintResult {
   const result: AdrLintResult = { records: 0, failures: [] };
   if (!existsSync(dir)) return result;
 
   const rel = (path: string): string => relative(dir, path).split(sep).join("/");
+
+  if (options.profile === "generic") {
+    for (const doc of collectMarkdown(dir)) {
+      // why: the record walk covers `{bucket}/{class}/`, so only the bucket-root
+      // template and the tree index sit outside it; a deeper template keeps the
+      // fence check.
+      // see docs/adr/README.md
+      const segments = doc.rel.split("/");
+      if (doc.rel === "README.md" || (segments.length === 2 && segments[1] === "TEMPLATE.md")) continue;
+      result.records++;
+      const toggles = fenceLines(readFileSync(doc.path, "utf8"));
+      if (toggles.length % 2 === 1) result.failures.push(unclosedFenceFailure(doc.rel, toggles));
+    }
+    return result;
+  }
 
   for (const doc of collectMarkdown(dir)) {
     if (basename(doc.path) !== "INDEX.md") continue;

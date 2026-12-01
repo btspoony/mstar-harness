@@ -746,7 +746,11 @@ export function registerMcpCommands(
       // The composed contract's `required` is the published authority: the
       // command's own required fields plus the unpinned-connection root-selector
       // rule. The input schema's own copy predates both.
-      input: { ...(descriptor.input as Readonly<Record<string, unknown>>), required: contract.jsonSchema.required },
+      // why: the composed contract's `properties` carry the published defaults
+      // (`contract.jsonSchema` copies `descriptor.defaults`); the raw descriptor
+      // input predates them, so publishing it alone loses the default.
+      // see packages/commands/src/families/schema.ts `commandSchemaDescriptor`
+      input: { ...(descriptor.input as Readonly<Record<string, unknown>>), required: contract.jsonSchema.required, properties: contract.jsonSchema.properties },
       ...(selector === undefined || !callerIdentity ? {} : { selector: { key: selector.key } }),
     };
   });

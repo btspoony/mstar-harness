@@ -85,7 +85,15 @@ export function commandIdFromArgv(argv: readonly string[]): string {
 export function mapParserError(error: unknown, argv: readonly string[]): CommandEnvelope | null {
   if (!(error instanceof CommanderError) || error.exitCode === 0) return null;
   const command = commandIdFromArgv(argv);
-  return usageEnvelope(command, error.message, { diagnostics: [parserDiagnostic(error, argv)] });
+  // why: a parse refusal carries the same `defaults` an executed refusal does,
+  // so a caller reading only this envelope still sees the safe default.
+  // see packages/commands/src/families/schema.ts `commandSchemaDescriptor`
+  const definition = getCommandDefinitions().find((entry) => entry.id === command);
+  const defaults = definition === undefined ? undefined : getCommandSchemas([definition])[0]!.defaults;
+  return usageEnvelope(command, error.message, {
+    diagnostics: [parserDiagnostic(error, argv)],
+    ...(defaults === undefined || Object.keys(defaults).length === 0 ? {} : { defaults }),
+  });
 }
 
 /**

@@ -62,7 +62,7 @@ Six required sections — Vision / What we build / What we don't build / Guiding
 
 ### Six-section validation
 
-The six required headings must all be present before this phase reports done; `mstar lint <STRATEGY.md>` (`lintStrategySections`, optional validator) checks them for you → `references/strategy-document.md` § Validation.
+The six required headings must all be present before this phase reports done; `mstar lint <STRATEGY.md> --profile mstar` (`lintStrategySections`, optional validator) checks them for you → `references/strategy-document.md` § Validation.
 
 ### Creation interview
 
