@@ -849,8 +849,20 @@ function declinedRegistrationReplay(
   if (!hashes.includes(declined.requestHash)) {
     throw registrationIntentConflict(operationId, declined.requestHash, hashes[0] ?? null);
   }
-  const recovery = localRegistrationRetryRecovery();
-  const error = new Error(`${declined.message} ${recovery}`) as Error & {
+  const supersededBy = typeof declined.details.superseded_by === "string" ? declined.details.superseded_by : null;
+  const recovery =
+    supersededBy === null
+      ? localRegistrationRetryRecovery()
+      : `This reservation was superseded by canonical registration operation ${JSON.stringify(supersededBy)}, which ` +
+        `created the workflow. Operation ${JSON.stringify(operationId)} is closed; its provider intent record is ` +
+        `retained and is never re-sent. No further action is required for this operation id.`;
+  const message =
+    supersededBy === null
+      ? `${declined.message} ${recovery}`
+      : `Registration operation ${JSON.stringify(operationId)} was superseded by canonical operation ` +
+        `${JSON.stringify(supersededBy)}, which created the workflow. This operation id is closed and cannot create ` +
+        `or finalize another lifecycle.`;
+  const error = new Error(message) as Error & {
     code: string;
     details: Record<string, unknown>;
   };
