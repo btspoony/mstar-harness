@@ -64,7 +64,7 @@ import {
   type ExecutionToken,
   type ExecutionTransaction,
 } from "./execution-store.js";
-import { StoreError } from "./store-db.js";
+import { StoreError, openStore } from "./store-db.js";
 import { selectSemanticFields, type SemanticSelection } from "./recovery-intent.js";
 import { createHash } from "node:crypto";
 import { derivePlanRegistration, stableJson } from "./workflow.js";
@@ -310,6 +310,15 @@ export async function commitExecutionRegistration(
   }
 
   const remote = resolveCollaborationLocation(context).mode === "remote";
+  if (remote) {
+    const pending = await pendingRegistrationReservation(context, identity.workflow.workflowId);
+    if (pending === null) {
+      return commitRemoteExecutionRegistration(context, request, identity, requestHash, legacyRequestHash);
+    }
+    if (pending.operationId !== identity.operationId) {
+      throw pendingRegistrationRefusal(identity.workflow.workflowId, pending.operationId, identity.operationId);
+    }
+  }
   const journalProject = remote ? remoteRegistrationProject(request.workflow) : null;
   if (remote && journalProject === null) {
     throw new CatalogError(
@@ -570,6 +579,127 @@ type PublishedRegistrationEntity = Readonly<{
   reviewed: CatalogKey;
   published: Readonly<{ kind: string; id: string; revision: number }>;
 }>;
+
+/**
+ * The one prepared registration reservation this workflow already holds, if
+ * any. A reservation left by a previous release still owns its provider intent:
+ * it is resumed under its own operation id, never replaced by a new local
+ * lifecycle.
+ */
+async function pendingRegistrationReservation(
+  context: ExecutionContext,
+  workflowId: string,
+): Promise<Readonly<{ operationId: string }> | null> {
+  const handle = await openStore(context, "read");
+  try {
+    const row = handle.db
+      .prepare(
+        "select operation_id from execution_collaboration_intents where execution_epoch = ? and phase = 'prepared' " +
+          "and kind = 'execution-register' and workflow_id = ? order by created_at limit 1",
+      )
+      .get(handle.epoch, workflowId) as { operation_id?: unknown } | undefined;
+    return typeof row?.operation_id === "string" ? { operationId: row.operation_id } : null;
+  } finally {
+    handle.close();
+  }
+}
+
+function pendingRegistrationRefusal(
+  workflowId: string,
+  pendingOperationId: string,
+  requestedOperationId: string,
+): StoreError {
+  return new StoreError(
+    "collaboration.operation-partial",
+    `workflow ${JSON.stringify(workflowId)} still has prepared registration operation ` +
+      `${JSON.stringify(pendingOperationId)}; a different operation id (${JSON.stringify(requestedOperationId)}) ` +
+      `cannot start another lifecycle for it. Reissue this same registration with --operation ` +
+      `${pendingOperationId}: that resumes the frozen provider intent until it is confirmed, and no second workflow ` +
+      `is created. Nothing was registered.`,
+    {
+      operation_id: pendingOperationId,
+      requested_operation_id: requestedOperationId,
+      recovery:
+        `Reissue the same registration with --operation ${pendingOperationId}, dispatch and confirm its frozen provider ` +
+        `intent, then reissue it again under that same operation id to finalize the local lifecycle.`,
+    },
+  );
+}
+
+/**
+ * The execution-only remote registration: a remote checkout keeps its catalog
+ * on the provider, so a registration with no prepared reservation commits the
+ * local lifecycle and its receipt without a catalog delta, a composite
+ * reservation, a catalog binding or a provider intent.
+ */
+async function commitRemoteExecutionRegistration(
+  context: ExecutionContext,
+  request: CatalogExecutionRequest & { expected: ExecutionToken },
+  identity: CatalogExecutionRequest,
+  requestHash: string,
+  legacyRequestHash: string | null,
+): Promise<CatalogExecutionReceipt> {
+  return withExecutionTransaction(context, (tx) => {
+    assertActiveExecutionAuthority(
+      tx,
+      `state: ${tx.execution.authorityState}; registration requires the active execution authority. ` +
+        `Upgrade required: mstar store upgrade --operator <name>.`,
+    );
+    const replayed = readOperationReplay<CatalogExecutionReceipt>(tx, {
+      operationId: identity.operationId,
+      requestHash,
+      legacyRequestHash,
+      workflowId: identity.workflow.workflowId,
+      planId: null,
+      token: { kind: "root", key: [] },
+    });
+    if (replayed !== null) return replayed.data;
+
+    const plan = resolveCatalogExecutionPlan(context, request);
+    const operationId = plan.request.operationId;
+    const creation = resolveCreateWorkflow(context.caller, workflowEntryOf(plan, plan.snapshot), plan.snapshot, operationId);
+    const pinned = creation.plans.filter((entry) => entry.pin !== null);
+    if (pinned.length > 0) {
+      throw new StoreError(
+        "collaboration.mode-unavailable",
+        `Plan ${pinned.map((entry) => entry.planId).join(", ")} carries a catalog pin from a local catalog store, which a ` +
+          `remote registration cannot satisfy. Re-register these plans against the provider project, or drop the pin. ` +
+          `Nothing was reserved.`,
+      );
+    }
+    assertRegisteredCompassDocument(plan.request.workflow);
+    assertRegisteredPlanDocuments(plan.request.workflow);
+    assertExecutionToken(request.expected, {
+      kind: "root",
+      storeId: tx.storeId,
+      epoch: tx.epoch,
+      key: [],
+      revision: tx.execution.revision,
+    });
+    const now = new Date().toISOString();
+    writeExecutionCreation(tx, {
+      caller: context.caller,
+      creation,
+      catalog: { storeId: null, planIds: [] },
+      now,
+    });
+    const result: CatalogExecutionReceipt = {
+      operationId,
+      workflowId: plan.workflowId,
+      catalogRevision: 0,
+      recovered: false,
+    };
+    writeOperationReceipt(tx, {
+      operationId,
+      requestHash,
+      workflowId: plan.workflowId,
+      planId: null,
+      now,
+      receipt: { data: result, token: executionRootTokenOf(tx), storeId: tx.storeId, epoch: tx.epoch },
+    });
+    return result;
+  });
+}
 
 function frozenCatalogExpectation(tx: ExecutionTransaction, key: CompositeKey): number | null {
   const row = tx.db
@@ -1014,10 +1144,13 @@ export async function registerShippedCatalogExecution(
     },
   );
   if ("replayed" in replay) return replay.replayed;
-  const authority =
-    resolveCollaborationLocation(context).mode === "remote"
-      ? await readRemoteCacheAuthority(context)
-      : await readCollaborationAuthority(context);
+  // Remote registration is execution-only: no local catalog is read, and the
+  // receipt records the absent catalog as revision 0. A prepared reservation
+  // still resumes through the composite path inside the producer.
+  if (resolveCollaborationLocation(context).mode === "remote") {
+    return commitExecutionRegistration(context, { ...request, expectedCatalogRevision: 0, expected: replay.expected });
+  }
+  const authority = await readCollaborationAuthority(context);
   if (!replay.resuming && input.expectedCatalogRevision !== undefined && input.expectedCatalogRevision !== authority.catalogRevision) {
     throw new CatalogError(
       "catalog.revision-conflict",
