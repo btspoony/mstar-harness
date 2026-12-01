@@ -452,6 +452,22 @@ async function plantPendingLegacyOperation(context: StoreContext, operationId: s
   );
 }
 
+async function plantPendingJournal(context: StoreContext, operationId: string, workflowId: string): Promise<void> {
+  const handle = await openStore(context, "read");
+  const combined = tableNamesOn(handle.db).has("catalog_operations");
+  handle.close();
+  const dbPath = combined ? join(context.harnessDir, "store.db") : resolveCollaborationLocation(context).dbPath;
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.prepare(
+      "insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, " +
+        "after_versions_json, result_json, created_at, updated_at) values (?, 'hash', 'prepared', ?, '{}', '{}', null, ?, ?)",
+    ).run(operationId, JSON.stringify({ version: 1, workflow: { kind: "plan", workflowId } }), TS, TS);
+  } finally {
+    db.close();
+  }
+}
+
 async function refusalOf(run: () => Promise<unknown>): Promise<{ code: string; message: string; details?: unknown }> {
   try {
     await run();
@@ -2482,23 +2498,32 @@ describe("remotely bound registration reservation reconciliation", () => {
     expect(await commitExecutionRegistration(context, request)).toEqual(receipt);
   });
 
+  test("a pre-existing pending catalog journal blocks the remote execution-only path", async () => {
+    const fixture = await remoteFixture("remote-pending-journal");
+    const request = legacyRemoteRequest(fixture, "op-pending-journal", "20260921-pending-journal", "Pending journal");
+    await plantPendingJournal(fixture.context, "op-pending-journal-legacy", WORKFLOW_ID);
+    const fresh = await readExecutionState(fixture.context);
+
+    const refusal = await refusalOf(() =>
+      commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), { ...request, expected: fresh.token }),
+    );
+    expect(refusal.code).toBe("catalog.registration-pending");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 0 });
+    expect(await one(fixture.context, "select count(*) as n from execution_operations where operation_id = ?", "op-pending-journal")).toEqual({ n: 0 });
+  });
+
   test("a prior-release iteration reservation resumes under the same id", async () => {
     const fixture = await remoteFixture("remote-prior-iteration");
     const iterationId = "20260921-prior-iteration";
     const planIds = [`${iterationId}-row-a`, `${iterationId}-row-b`];
     const request = legacyIterationRequest(fixture, "op-prior-iteration", iterationId, planIds);
-    const identity = canonicalRegistrationIdentity(request);
     const priorDelta = {
       entities: [
         { kind: "iteration" as const, id: iterationId, title: iterationId, rootKind: "iterations" as const, relativePath: iterationId },
       ],
       binding: { catalogKind: "iteration" as const, catalogId: iterationId },
     };
-    const priorHash = registrationHashForTest(
-      { ...fixture.caller, workflowId: iterationId },
-      { ...identity, delta: priorDelta },
-    );
-    const seeded = await seedPreparedRemoteRegistration(fixture, request, { requestHash: priorHash });
+    const seeded = await seedPreparedRemoteRegistration(fixture, { ...request, delta: priorDelta });
     await confirmFrozenIntent(fixture.context, seeded.remoteOperationId);
 
     const receipt = await commitExecutionRegistration(registrationContext(fixture, iterationId), request);
@@ -2513,18 +2538,13 @@ describe("remotely bound registration reservation reconciliation", () => {
     const iterationId = "20260921-prior-changed-delta";
     const planIds = [`${iterationId}-row-a`];
     const request = legacyIterationRequest(fixture, "op-prior-changed-delta", iterationId, planIds);
-    const identity = canonicalRegistrationIdentity(request);
     const priorDelta = {
       entities: [
         { kind: "iteration" as const, id: iterationId, title: iterationId, rootKind: "iterations" as const, relativePath: iterationId },
       ],
       binding: { catalogKind: "iteration" as const, catalogId: iterationId },
     };
-    const priorHash = registrationHashForTest(
-      { ...fixture.caller, workflowId: iterationId },
-      { ...identity, delta: priorDelta },
-    );
-    const seeded = await seedPreparedRemoteRegistration(fixture, request, { requestHash: priorHash });
+    const seeded = await seedPreparedRemoteRegistration(fixture, { ...request, delta: priorDelta });
     await confirmFrozenIntent(fixture.context, seeded.remoteOperationId);
     const context = registrationContext(fixture, iterationId);
     await commitExecutionRegistration(context, request);
@@ -2557,18 +2577,13 @@ describe("remotely bound registration reservation reconciliation", () => {
     const iterationId = "20260921-prior-iteration-refusal";
     const planIds = [`${iterationId}-row-a`];
     const request = legacyIterationRequest(fixture, "op-prior-refusal", iterationId, planIds);
-    const identity = canonicalRegistrationIdentity(request);
     const priorDelta = {
       entities: [
         { kind: "iteration" as const, id: iterationId, title: iterationId, rootKind: "iterations" as const, relativePath: iterationId },
       ],
       binding: { catalogKind: "iteration" as const, catalogId: iterationId },
     };
-    const priorHash = registrationHashForTest(
-      { ...fixture.caller, workflowId: iterationId },
-      { ...identity, delta: priorDelta },
-    );
-    await seedPreparedRemoteRegistration(fixture, request, { freeze: false, requestHash: priorHash });
+    await seedPreparedRemoteRegistration(fixture, { ...request, delta: priorDelta }, { freeze: false });
     const context = registrationContext(fixture, iterationId);
 
     const changed = await refusalOf(() =>
