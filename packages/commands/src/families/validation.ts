@@ -1045,16 +1045,30 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
           const root = probeCheckoutRoot(context.cwd);
           if (root === null) throw new SddScriptError(`usage: lint <dir> --type markdown needs a git checkout - ${context.cwd} is not inside one; markdown links resolve against the checkout's tracked files`, 2);
           if (!isDir) throw new SddScriptError(`usage: lint <dir> --type markdown - the markdown type walks a directory; name the directory that holds ${abs}`, 2);
+          const scope = path.relative(root, abs).split(path.sep).join("/");
+          // see packages/engine/src/markdown-links.ts readTrackedMarkdown — the
+          // target index is every tracked path, so the TARGET named here must
+          // itself be tracked: a path outside the checkout has no tracked key,
+          // and reporting it `ok` would answer for a directory this type cannot see.
+          if (scope !== "" && scope !== "." && (scope.startsWith("..") || path.isAbsolute(scope))) {
+            throw new SddScriptError(`usage: lint <dir> --type markdown - ${abs} is outside the checkout at ${root}; name a directory the checkout tracks`, 2);
+          }
           const read = readTrackedMarkdown(root);
           if (read.failures.length > 0) return refusal(id, "lint.markdown.untracked", `lint --type markdown - git ls-files failed at ${root}, so no tracked Markdown set exists to resolve links against`, { root }, "From inside a git checkout that tracks those files, run mstar lint <dir> --type markdown.");
-          const scope = path.relative(root, abs).split(path.sep).join("/");
           const prefix = scope === "" || scope === "." ? "" : `${scope}/`;
           // see packages/commands/src/families/validation.ts fileRatchet — the
           // ratchet is file-level for this type too, so an untouched source is
-          // not judged even when it holds a dead link.
+          // not judged even when it holds a dead link. The diff keys the path
+          // GIT records, never the resolved realpath: a newly tracked symlink
+          // is `+++ b/alias.md` while its realpath lives elsewhere.
+          const touchedSource = (source: string): boolean =>
+            changed === undefined || ratchet === undefined
+              ? true
+              : changed.ranges.has(path.relative(changed.root, path.join(root, source)).split(path.sep).join("/"));
           const kept = [...read.tracked]
+            .filter((source) => /\.md$/i.test(source))
             .filter((source) => prefix === "" || source.startsWith(prefix))
-            .filter((source) => ratchet === undefined || ratchet.file(path.join(root, source)))
+            .filter(touchedSource)
             .sort();
           const codes: Record<MarkdownLinkDiagnostic["kind"], string> = {
             "missing-target": "lint.markdown.link-missing-target",
@@ -1077,8 +1091,19 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
               fix: "point the link at a tracked target that resolves inside the checkout, or correct the anchor to a heading it holds",
             });
           }
+          // see packages/engine/src/markdown-wrap.ts — the pass skips an
+          // unreadable file on its own; this filter keeps it off a source the
+          // link pass already reported.
           if (input.wrap === true) {
-            for (const violation of checkParagraphAnchoring(root, kept).violations) {
+            const readable = kept.filter((source) => {
+              try {
+                readFileSync(path.join(root, source));
+                return true;
+              } catch {
+                return false;
+              }
+            });
+            for (const violation of checkParagraphAnchoring(root, readable).violations) {
               rows.get(violation.file)?.push({
                 ok: false,
                 severity: "low",

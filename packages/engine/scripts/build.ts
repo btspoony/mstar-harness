@@ -32,7 +32,7 @@
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const PACKAGE_ROOT = join(import.meta.dir, "..");
@@ -52,7 +52,7 @@ const esmAliasPlugin: Bun.BunPlugin = {
     // see packages/engine/src/markdown-links.ts — `yaml`'s `node` export
     // condition is the CommonJS build; its `default` (browser) build is ESM
     // and parses identically for the document reader.
-    build.onResolve({ filter: /^yaml$/ }, () => ({ path: join(PACKAGE_ROOT, "..", "..", "node_modules", "yaml", "browser", "index.js") }));
+    build.onResolve({ filter: /^yaml$/ }, () => ({ path: join(dirname(Bun.resolveSync("yaml/package.json", PACKAGE_ROOT)), "browser", "index.js") }));
   },
 };
 

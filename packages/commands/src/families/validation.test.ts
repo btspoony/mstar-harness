@@ -824,6 +824,66 @@ describe("lint --type markdown", () => {
     });
   });
 
+  test("a tracked non-Markdown target resolves, and a fragment on it is unsupported", async () => {
+    await withRepo({
+      "docs/index.md": "[logo](assets/logo.svg) [shot](assets/shot.png) [src](../src/a.ts) [frag](assets/shot.png#id)\\n",
+      "docs/assets/logo.svg": "<svg></svg>\n",
+      "docs/assets/shot.png": "not really a png\n",
+      "src/a.ts": "const a = 1;\n",
+    }, async (dir) => {
+      // see packages/engine/src/markdown-links.ts readTrackedMarkdown — the
+      // target index is every tracked path, so an image or a source file is
+      // never a dead link merely because it is not Markdown.
+      const result = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+      const details = result.details as { results: { file: string; violations: { code: string; line?: number }[] }[] };
+      expect(details.results[0]!.violations.map(({ code }) => code)).toEqual(["lint.markdown.anchor-unsupported-fragment"]);
+    });
+  });
+
+  test("a newly tracked symlink is judged under --diff-base by its Git path", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "lint-markdown-alias-"));
+    try {
+      writeFileSync(join(outside, "far.md"), "# Far\n");
+      await withRepo({ "docs/index.md": "[alias](alias.md)\n" }, async (dir) => {
+        symlinkSync(join(outside, "far.md"), join(dir, "docs", "alias.md"));
+        execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+        const strict = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+        expect(JSON.stringify(strict.details)).toContain("lint.markdown.link-escapes-root");
+        // see packages/commands/src/families/validation.ts `touchedSource` — the
+        // diff records `b/docs/alias.md`, never the realpath outside the tree.
+        const ratcheted = await runLintInRepo(dir, { target: "docs", type: "markdown", diffBase: "HEAD" });
+        expect(JSON.stringify(ratcheted.details)).toContain("lint.markdown.link-escapes-root");
+      });
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("--wrap keeps a deleted tracked source's link-unreadable and does not crash", async () => {
+    await withRepo({ "docs/guide.md": "# Guide\n\nA paragraph that runs\nacross two lines.\n" }, async (dir) => {
+      rmSync(join(dir, "docs", "guide.md"));
+      const without = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+      expect(JSON.stringify(without.details)).toContain("lint.markdown.link-unreadable");
+      const wrapped = await runLintInRepo(dir, { target: "docs", type: "markdown", wrap: true });
+      expect(JSON.stringify(wrapped.details)).toContain("lint.markdown.link-unreadable");
+      expect(wrapped.status).toBe("refused");
+    });
+  });
+
+  test("a directory outside the checkout is refused, never reported ok", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "lint-markdown-target-"));
+    try {
+      writeFileSync(join(outside, "note.md"), "# Note\n");
+      await withRepo({ "docs/index.md": "# Docs\n" }, async (dir) => {
+        const result = await runLintInRepo(dir, { target: outside, type: "markdown" });
+        if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
+        expect(result.message).toContain("is outside the checkout at");
+      });
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   test("the definition description names both new types", () => {
     expect(lintDefinition().description).toContain("knowledge");
     expect(lintDefinition().description).toContain("markdown");

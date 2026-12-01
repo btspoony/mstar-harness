@@ -312,12 +312,17 @@ export function checkMarkdownLinks(repoRoot: string, tracked: ReadonlySet<string
   return result;
 }
 
+/**
+ * Every tracked path at `repoRoot`, not only Markdown: a link may point at any
+ * tracked file, so the target index must be the whole set while
+ * `checkMarkdownLinks` selects the `.md` SOURCES it scans.
+ */
 export function readTrackedMarkdown(repoRoot: string, opts: { exclude?: (path: string) => boolean } = {}): { tracked: Set<string>; failures: MarkdownLinkDiagnostic[] } {
   const exclude = opts.exclude ?? (() => false);
   try {
     const output = execFileSync("git", ["ls-files", "-z"], { cwd: repoRoot, encoding: "buffer", stdio: ["ignore", "pipe", "ignore"] }) as Buffer;
     // see packages/engine/src/markdown-links.ts checkMarkdownLinks — one exclusion rule for both readers.
-    const tracked = new Set(output.toString("utf8").split("\0").filter(Boolean).filter((path) => /\.md$/i.test(path) && !exclude(path)));
+    const tracked = new Set(output.toString("utf8").split("\0").filter(Boolean).filter((path) => !exclude(path)));
     return { tracked, failures: [] };
   } catch {
     return { tracked: new Set(), failures: [{ source: "", line: 0, rawTarget: "git ls-files -z", kind: "unreadable" }] };
