@@ -468,10 +468,10 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
         context,
       );
       let response = await send(inline, folded);
-      // why: a 422 caused by the remaining inline anchors folds them exactly
-      // once, in one fold section; with no inline comment left a second POST
-      // would only post the same review again.
-      if (!response.ok && /HTTP\s+422|"status"\s*:\s*422/.test("probe" in response.failure ? response.failure.probe : response.failure.detail) && inline.length) response = await send([], [...folded, ...inline]);
+      // why: only the publisher's definite rejection with a 422 status proves
+      // the review was not created. An unknown outcome must never be retried,
+      // even when its text mentions 422, because a review may already exist.
+      if (!response.ok && response.failure.cause === "rejected" && response.failure.status === 422 && inline.length) response = await send([], [...folded, ...inline]);
       if (!response.ok) {
         const postFailure: ReviewPostFailure = response.failure;
         if (postFailure.cause === "unknown-outcome") {
@@ -480,6 +480,14 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
             message: `GitHub review post outcome is unknown; inspect PR ${plan.pr} before retrying: ${postFailure.detail}`,
             details: { outcome: "unknown", pr: plan.pr, commitId: postFailure.commitId },
           };
+        }
+        // why: a definite rejection proves the review was NOT created, so the
+        // caller may correct the payload and post again; an auth-flavoured
+        // recovery here would misname a payload rejection.
+        if (postFailure.cause === "rejected") {
+          return refusalEnvelope({ command: id, status: "refused", code: `${id}.rejected`, exitCode: 1, message: postFailure.detail,
+            details: { status: postFailure.status, pr: plan.pr, commitId: plan.commitId },
+            recovery: `The forge rejected this review payload (HTTP ${postFailure.status}) and no review was created. Correct the body or inline anchors named in the rejection, then rerun. Run mstar pr-review post --pr <number> --body-file <review.md>.` });
         }
         return refusalEnvelope({ command: id, status: "refused", code: `${id}.${postFailure.cause}`, exitCode: 1, message: postFailure.detail,
           recovery: "GitHub authentication and access to the requested pull request must be valid. Run mstar pr-review post --pr <number> --body-file <review.md>." });
