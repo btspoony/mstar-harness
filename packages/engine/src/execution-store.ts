@@ -3591,6 +3591,16 @@ export async function bindExecutionSession(
     const rows = readSessionRows(tx.db, { storeId: tx.storeId, epoch: tx.epoch }, bind.workflowId);
     // (a) a live holder is never replaced by a bind.
     const live = rows.find((row) => row.state === "active" && row.ref.epoch === tx.epoch);
+    if (live !== undefined && live.ref.sessionId === bind.sessionId) {
+      return {
+        data: live.ref,
+        token: executionToken("session", tx.storeId, tx.epoch, [bind.workflowId, "coordinator", bind.sessionId], live.revision),
+        storeId: tx.storeId,
+        epoch: tx.epoch,
+        operationId: bind.operationId,
+        replayed: true,
+      };
+    }
     if (live !== undefined) {
       throw sessionBindRefusal({
         code: "coordination.identity-mismatch",

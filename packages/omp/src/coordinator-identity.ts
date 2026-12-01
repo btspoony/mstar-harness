@@ -569,13 +569,14 @@ async function bindActiveCoordinator(
     // The DB session reference is an identity, not a credential: the text
     // names the already-public workflow/session ids and the store epoch, and
     // never a token or a path.
+    const continuation = `Next step: read the plan row with \`mstar plan show --workflow ${workflowId} --plan <plan-id>\`; this receipt is the coordinator's binding, so no further bind is needed.`;
     return {
       ok: true,
       isError: false,
       code: bound.replayed ? "replayed" : "bound",
       text: bound.replayed
-        ? `workflow ${workflowId} already recorded this bind as operation ${bound.operationId}: session ${bound.data.sessionId} is still its coordinator in store epoch ${bound.epoch}; nothing was written.`
-        : `workflow ${workflowId} is bound to coordinator session ${bound.data.sessionId} in store epoch ${bound.epoch} (operation ${bound.operationId}). This binding is one-shot; recovery is the only transition that replaces a recorded holder.`,
+        ? `workflow ${workflowId} already holds coordinator session ${bound.data.sessionId} in store epoch ${bound.epoch}; the binding is live and nothing was written for this call. ${continuation}`
+        : `workflow ${workflowId} is bound to coordinator session ${bound.data.sessionId} in store epoch ${bound.epoch} (operation ${bound.operationId}). This binding is one-shot; recovery is the only transition that replaces a recorded holder. ${continuation}`,
       details: {
         workflowId,
         sessionId: bound.data.sessionId,

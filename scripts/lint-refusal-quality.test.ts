@@ -1,4 +1,151 @@
-import { applyAllowlist, countViolations, exitCodeFor, formatStaleAllowlist, normalizeSnippet, parseAllowlist, scanSource, signatureFor, validateAllowlistEntries } from "./lint-refusal-quality";
+import { applyAllowlist, argvFailure, countViolations, exitCodeFor, extractCliGrammar, formatStaleAllowlist, normalizeSnippet, parseAllowlist, recoveryFailure, scanSource, signatureFor, validateAllowlistEntries, type CliGrammar } from "./lint-refusal-quality";
+
+describe("recovery executability", () => {
+  const grammar: CliGrammar = {
+    verbs: new Set(["plan bind", "status findings-cleanup"]),
+    flagsByVerb: new Map([
+      ["plan bind", new Set(["--execution", "--workflow"])],
+      ["status findings-cleanup", new Set<string>()],
+    ]),
+    positionalsByVerb: new Map([["status findings-cleanup", [{ key: "planId", required: true, variadic: false }]]]),
+    optionsByVerb: new Map([
+      ["plan bind", [
+        { flags: ["--execution"], required: false, takesValue: false },
+        { flags: ["--workflow"], required: false, takesValue: true },
+      ]],
+      ["status findings-cleanup", []],
+    ]),
+    booleanFlagsByVerb: new Map([["plan bind", new Set(["--execution"])]]),
+  };
+
+  test("reports an unknown flag", () => {
+    expect(recoveryFailure("Run mstar plan bind --bogus --workflow plan-1", grammar)).toMatch(/unsupported option --bogus/);
+  });
+
+  test("counts a required variadic positional as a required argument", () => {
+    const surface = extractCliGrammar();
+    expect(recoveryFailure("Run mstar session run --workflow wf --role coordinator", surface)).toMatch(/missing a required positional argument/);
+    expect(recoveryFailure("Run mstar session run --workflow wf --role coordinator -- <argv>", surface)).toBeUndefined();
+  });
+
+  test("`--` terminates the argv: it is not an operand and its tokens are never parent options", () => {
+    const surface = extractCliGrammar();
+    // see scripts/lint-refusal-quality.ts (commandFailure): the terminator satisfies nothing, so the required variadic positional stays missing.
+    expect(recoveryFailure("Run mstar session run --workflow wf --role coordinator --", surface)).toMatch(/missing a required positional argument/);
+    expect(argvFailure(["mstar", "session", "run", "--workflow", "wf", "--role", "coordinator", "--"], surface)).toMatch(/missing a required positional argument/);
+    // see scripts/lint-refusal-quality.ts (commandFailure): after the terminator an option-looking token is an operand value.
+    expect(argvFailure(["mstar", "session", "run", "--workflow", "wf", "--role", "coordinator", "--", "--bogus"], surface)).toBeUndefined();
+    expect(recoveryFailure("Run mstar session run --workflow wf --role coordinator -- --bogus", surface)).toBeUndefined();
+  });
+
+  test("`--` is never an option value: the option is left without one", () => {
+    const surface = extractCliGrammar();
+    // see scripts/lint-refusal-quality.ts (commandFailure): a terminator directly after a
+    // value-taking option still terminates the argv, so the option is missing its value rather
+    // than swallowing `--`.
+    expect(recoveryFailure("Run mstar plan bind --workflow --", grammar)).toMatch(/option value for --workflow/);
+    expect(argvFailure(["mstar", "plan", "bind", "--workflow", "--"], grammar)).toMatch(/option value for --workflow/);
+    expect(recoveryFailure("Run mstar session run --role coordinator --workflow --", surface)).toMatch(/option value for --workflow/);
+  });
+
+  test("reports a missing required positional argument", () => {
+    expect(recoveryFailure("Run mstar status findings-cleanup", grammar)).toMatch(/missing a required positional argument/);
+  });
+
+  test("rejects a value supplied to a boolean flag", () => {
+    for (const recovery of [
+      "Run mstar plan bind --execution true --workflow plan-1",
+      "Run mstar plan bind --execution=true --workflow plan-1",
+      "Run mstar plan bind --execution= --workflow plan-1",
+    ]) {
+      expect(recoveryFailure(recovery, grammar)).toMatch(/boolean flag --execution/);
+    }
+  });
+
+  test("accepts the boolean flag spelled without a value", () => {
+    expect(recoveryFailure("Run mstar plan bind --execution --workflow plan-1", grammar)).toBeUndefined();
+  });
+
+  test("does not read a command's own trailing action-word verb as a second command's lead-in", () => {
+    const recoverGrammar: CliGrammar = {
+      ...grammar,
+      verbs: new Set([...grammar.verbs, "session recover"]),
+      flagsByVerb: new Map([...grammar.flagsByVerb, ["session recover", new Set(["--workflow", "--reason", "--operation"])]]),
+      optionsByVerb: new Map([...grammar.optionsByVerb, ["session recover", [
+        { flags: ["--workflow"], required: true, takesValue: true },
+        { flags: ["--reason"], required: true, takesValue: true },
+        { flags: ["--operation"], required: true, takesValue: true },
+      ]]]),
+    };
+    expect(recoveryFailure("Run mstar session recover --workflow <workflow-id> --reason <text> --operation <id>, then bind.", recoverGrammar)).toBeUndefined();
+  });
+
+  test("does not end a candidate at the dot inside a path value", () => {
+    const surface = extractCliGrammar();
+    expect(recoveryFailure("Run mstar plan complete --workflow wf --plan p --file /tmp/evidence.json --bogus", surface)).toMatch(/unsupported option --bogus/);
+    expect(recoveryFailure("Run mstar plan complete --workflow wf --plan p --file /tmp/evidence.json", surface)).toBeUndefined();
+  });
+});
+
+describe("recovery executability at the repository gate", () => {
+  const envelope = (fields: string) => `refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", ${fields} });`;
+  const failures = (source: string) => scanSource(source, "packages/commands/src/fixture.ts");
+
+  test("rejects an unknown flag in envelope recovery text", () => {
+    const findings = failures(envelope('recovery: "Run mstar status validate --bogus"'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
+  });
+
+  test("rejects a value supplied to a boolean flag in envelope recovery text", () => {
+    const findings = failures(envelope('recovery: "Run mstar plan bind --execution true --workflow plan-1"'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/boolean flag --execution/);
+  });
+
+  test("rejects a recovery missing a required positional argument", () => {
+    const findings = failures(envelope('recovery: "Run mstar status findings-cleanup"'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/missing a required positional argument/);
+  });
+
+  test("rejects a required option left without a value by the `--` terminator", () => {
+    // see scripts/lint-refusal-quality.ts (ARGV_CLASS): a terminator is never an option value,
+    // so this recovery is as unexecutable as a missing positional and must reach this gate.
+    const findings = failures(envelope('recovery: "Run mstar plan bind --workflow --"'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/option value for --workflow/);
+  });
+
+  test("rejects an empty attached value on a boolean flag", () => {
+    const findings = failures(envelope('recovery: "Run mstar plan bind --execution= --workflow plan-1"'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/boolean flag --execution/);
+  });
+
+  test("rejects an unknown flag after a dotted path value", () => {
+    const findings = failures(envelope('recovery: "Run mstar plan complete --workflow wf --plan p --file /tmp/evidence.json --bogus"'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
+  });
+
+  test("rejects an unknown flag in a next argv entry beside a valid recovery", () => {
+    const findings = failures(envelope('recovery: "Run mstar status validate", next: [["mstar", "plan", "show", "--workflow", "wf", "--bogus"]]'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
+  });
+
+  test("checks a next argv value that is a prose connector without truncating it", () => {
+    // see scripts/lint-refusal-quality.ts (argvFailure): rejoining prose would stop at `for` and hide --bogus.
+    const findings = failures(envelope('recovery: "Run mstar status validate", next: [["mstar", "status", "findings-cleanup", "for", "--bogus"]]'));
+    expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
+    expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
+  });
+
+  test("accepts a valid recovery and a valid next argv entry", () => {
+    expect(failures(envelope('recovery: "Run mstar status validate", next: [["mstar", "status", "validate"]]'))).toEqual([]);
+  });
+});
 
 describe("refusal quality scanner", () => {
   test("finds missing cause codes without enforcing recovery reachability", () => {
@@ -291,7 +438,7 @@ describe("refusal quality scanner", () => {
       function unboundRecovery(state: string, workflow: string): string {
         switch (state) {
           case "paused":
-            return \`Resume the lifecycle first with mstar workflow lifecycle --workflow \${workflow} --status running, then retry mstar session run.\`;
+            return \`Resume the lifecycle first with mstar workflow lifecycle --workflow \${workflow} --status running, then retry mstar session run --workflow \${workflow} --role coordinator <argv>.\`;
           case "unregistered":
             return "Register the workflow first with mstar workflow register.";
         }
@@ -341,7 +488,7 @@ describe("refusal quality scanner", () => {
   test("keeps failing a shadowed helper that shares the proven helper's name", () => {
     const findings = scanSource(`
       function provenRecovery(workflow: string): string {
-        return \`Rerun mstar session run --workflow \${workflow} --role coordinator.\`;
+        return \`Rerun mstar session run --workflow \${workflow} --role coordinator <argv>.\`;
       }
       function localConstant(workflow: string) {
         const provenRecovery = () => "";
@@ -364,7 +511,7 @@ describe("refusal quality scanner", () => {
   test("keeps failing uninitialized, destructured and catch-clause shadows of the proven helper", () => {
     const findings = scanSource(`
       function provenRecovery(workflow: string): string {
-        return \`Rerun mstar session run --workflow \${workflow} --role coordinator.\`;
+        return \`Rerun mstar session run --workflow \${workflow} --role coordinator <argv>.\`;
       }
       function uninitializedLocal(workflow: string) {
         let provenRecovery: () => string;
@@ -390,7 +537,7 @@ describe("refusal quality scanner", () => {
   test("keeps failing a named function expression that reuses the proven helper's name", () => {
     const findings = scanSource(`
       function provenRecovery(workflow: string): string {
-        return \`Rerun mstar session run --workflow \${workflow} --role coordinator.\`;
+        return \`Rerun mstar session run --workflow \${workflow} --role coordinator <argv>.\`;
       }
       const localRecovery = function provenRecovery(flag: boolean): string {
         refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
@@ -404,7 +551,7 @@ describe("refusal quality scanner", () => {
   test("keeps failing a class expression whose own name reuses the proven helper's name", () => {
     const findings = scanSource(`
       function provenRecovery(workflow: string): string {
-        return \`Rerun mstar session run --workflow \${workflow} --role coordinator.\`;
+        return \`Rerun mstar session run --workflow \${workflow} --role coordinator <argv>.\`;
       }
       const Local = class provenRecovery {
         static refusal(flag: boolean) {
@@ -419,13 +566,13 @@ describe("refusal quality scanner", () => {
   test("fails every interpolation outside the declared-safe identifier set", () => {
     const findings = scanSource(`
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Rerun mstar session run --workflow \${userInput} --role coordinator.\` });
+        recovery: \`Rerun mstar session run --workflow \${userInput} --role coordinator <argv>.\` });
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Rerun mstar session run --workflow \${someLocalVar} --role coordinator.\` });
+        recovery: \`Rerun mstar session run --workflow \${someLocalVar} --role coordinator <argv>.\` });
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Rerun mstar session run --workflow \${obj.field} --role coordinator.\` });
+        recovery: \`Rerun mstar session run --workflow \${obj.field} --role coordinator <argv>.\` });
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Rerun mstar session run --workflow \${workflow} --role coordinator.\` });
+        recovery: \`Rerun mstar session run --workflow \${workflow} --role coordinator <argv>.\` });
     `, "packages/commands/src/fixture.ts");
     expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery", "missing-recovery", "missing-recovery"]);
   });
@@ -433,7 +580,7 @@ describe("refusal quality scanner", () => {
   test("proves concatenated recovery text only when both operands are provable", () => {
     const proven = scanSource(`
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Rerun mstar session run --workflow \${workflow} --role coordinator. \` + "Then retry." });
+        recovery: \`Rerun mstar session run --workflow \${workflow} --role coordinator <argv>. \` + "Then retry." });
     `, "packages/commands/src/fixture.ts");
     expect(proven).toEqual([]);
     const unproven = scanSource(`
@@ -445,7 +592,7 @@ describe("refusal quality scanner", () => {
 
   test("requires both operands of a coalescing recovery to be provable", () => {
     const proven = scanSource(`
-      const chosen = flag ? \`Rerun mstar session run --workflow \${workflow} --role coordinator.\` : undefined;
+      const chosen = flag ? \`Rerun mstar session run --workflow \${workflow} --role coordinator <argv>.\` : undefined;
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: chosen ?? "Run mstar status validate." });
     `, "packages/commands/src/fixture.ts");
