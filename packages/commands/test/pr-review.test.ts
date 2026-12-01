@@ -660,6 +660,48 @@ describe("pr-review command family", () => {
     expect(payload.body).toContain("`src/a.ts:2-4` — Range finding");
   });
 
+  test("a 422 retry after a pre-folded range folds the rest exactly once, in one section", async () => {
+    const { cwd, context, calls } = fixture();
+    const bodyFile = path.join(cwd, "body.md");
+    writeFileSync(bodyFile, "Review summary");
+    const findings = path.join(cwd, "findings.json");
+    writeFileSync(findings, JSON.stringify([
+      { path: "src/a.ts", line: 31, start_line: 4, start_side: "RIGHT", body: "Cross-hunk folded" },
+      { path: "src/a.ts", line: 4, start_line: 2, start_side: "RIGHT", body: "Verified range inline" },
+      { path: "src/b.ts", line: 4, body: "Single line inline" },
+    ]));
+    let posts = 0;
+    context.effects.spawn = async (request) => {
+      calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
+      if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456", baseRefOid: "1234567" }), stderr: "" };
+      if (request.argv.includes("-H")) return { exitCode: 0, signal: null, stdout: RANGE_DIFF, stderr: "" };
+      posts += 1;
+      if (posts === 1) return { exitCode: 1, signal: null, stdout: "", stderr: 'HTTP 422: "line" must be part of the diff' };
+      return { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-2" }), stderr: "" };
+    };
+    const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    expect(result.status).toBe("ok");
+    expect(posts).toBe(2);
+    const [first, retry] = calls.filter((call) => call.argv[1] === "api" && !call.argv.includes("-H"));
+    const firstPayload = JSON.parse(first!.stdin ?? "") as { body: string; comments?: unknown[] };
+    const retryPayload = JSON.parse(retry!.stdin ?? "") as { body: string; comments?: unknown[] };
+    // why: the unverifiable range was folded before the first POST, so that
+    // payload carries only the legal inline comments and one fold section.
+    expect(firstPayload.comments).toEqual([
+      { path: "src/a.ts", line: 4, side: "RIGHT", start_line: 2, start_side: "RIGHT", body: "Verified range inline" },
+      { path: "src/b.ts", line: 4, side: "RIGHT", body: "Single line inline" },
+    ]);
+    expect(firstPayload.body.split("## Inline comments folded into this summary")).toHaveLength(2);
+    expect(firstPayload.body).toContain("`src/a.ts:4-31` — Cross-hunk folded");
+    // why: the retry folds the remaining anchors into the SAME section, once;
+    // rebuilding from the pre-POST body is what keeps entries from duplicating.
+    expect(retryPayload.comments).toBeUndefined();
+    expect(retryPayload.body.split("## Inline comments folded into this summary")).toHaveLength(2);
+    for (const marker of ["Cross-hunk folded", "Verified range inline", "Single line inline"]) {
+      expect(retryPayload.body.split(marker)).toHaveLength(2);
+    }
+  });
+
   test("a lone range field is a usage refusal, never a silent drop", async () => {
     const { cwd, context, calls } = fixture();
     const bodyFile = path.join(cwd, "body.md");
