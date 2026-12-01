@@ -321,7 +321,17 @@ export function recoveryFailure(recovery: string, grammar: CliGrammar): string |
     candidates.push(`${match[1]} ${recovery.slice(start, next?.index ?? recovery.length)}`);
   }
   const firstWords = new Set([...grammar.verbs].map((verb) => verb.split(" ")[0]!));
+  // see scripts/lint-refusal-quality.test.ts "trailing action-word": a verb whose path ends in an
+  // action word ("mstar session recover --flags") is the referenced command itself, not prose
+  // introducing a second command, so only an action word directly continuing a referenced
+  // command's path tokens is skipped.
   for (const action of recovery.matchAll(/\b(?:run|use|supply|provide|resume|restore|recover|retry|invoke)\s+/gi)) {
+    const actionStart = action.index ?? 0;
+    const continuesCommandPath = references.some((match) => {
+      const captureEnd = (match.index ?? 0) + match[0].length;
+      return captureEnd <= actionStart && recovery.slice(captureEnd, actionStart).trim() === "";
+    });
+    if (continuesCommandPath) continue;
     const start = (action.index ?? 0) + action[0].length;
     let phrase = recovery.slice(start);
     const explicit = /^mstar\s+/i.test(phrase);

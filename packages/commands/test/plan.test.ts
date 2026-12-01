@@ -185,7 +185,8 @@ describe("plan command family", () => {
     expect(rejectedPlanBind).toMatchObject({ status: "usage", code: "command.invalid-input" });
     const resumeWithoutIdentity = await bindDefinition.execute({ resumeRef: "exec-session-v1:e30", harness: data.harness } as never, context(data.root));
     expect(resumeWithoutIdentity).toMatchObject({ status: "usage", code: "command.invalid-input" });
-    expect(recoveryOf(resumeWithoutIdentity)).toContain(IDENTITY_SUPPLIES);
+    expect(resumeWithoutIdentity.message).toContain(IDENTITY_SUPPLIES);
+    expect(recoveryOf(resumeWithoutIdentity)).toContain("mstar plan bind --resume-ref <session-ref>");
 
     // The ACTIVE route: one active store, one running workflow, one coordinator.
     const storeContext = { harnessDir: data.harness };
@@ -313,11 +314,11 @@ describe("plan command family", () => {
       context(data.root, "coordinator-a"),
     );
     expect(noRoute).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
-    expect(recoveryOf(noRoute)).toContain("mstar plan bind --execution true --coordinator true --workflow <workflow-id>");
+    expect(recoveryOf(noRoute)).toContain("mstar plan bind --execution --coordinator --workflow <workflow-id>");
 
     const staleToken = await definition("plan.bind").execute({ ...bind, operation: "bind-stale" } as never, ctx);
     expect(staleToken).toMatchObject({ status: "refused", code: "execution.stale-token", exitCode: 1 });
-    expect(recoveryOf(staleToken)).toContain("mstar plan bind --execution true --coordinator true --workflow <workflow-id>");
+    expect(recoveryOf(staleToken)).toContain("mstar plan bind --execution --coordinator --workflow <workflow-id>");
 
     const current = await readExecutionAuthority(storeContext, { workflowId: data.workflow });
     const live = { ...bind, expect: current.token };
@@ -328,7 +329,7 @@ describe("plan command family", () => {
     );
     expect(foreignHolder).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { holder: "coordinator-a" } });
     expect(recoveryOf(foreignHolder)).toContain("mstar session recover");
-    expect(recoveryOf(foreignHolder)).toContain('"coordinator-a"');
+    expect(recoveryOf(foreignHolder)).toContain("--prior-session <holder-session-id>");
 
     const suspended = new DatabaseSync(storeDbPath(storeContext));
     try {
@@ -346,7 +347,7 @@ describe("plan command family", () => {
     );
     expect(foreignCreator).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { creator_session_id: "coordinator-a" } });
     expect(recoveryOf(foreignCreator)).toContain(
-      'mstar session recover --workflow <workflow-id> --prior-session "coordinator-a" --reason <text> --operation <id>',
+      'mstar session recover --workflow <workflow-id> --prior-session <holder-session-id> --reason <text> --operation <id>',
     );
     expect(recoveryOf(foreignCreator)).not.toContain("--unowned");
 
@@ -362,7 +363,7 @@ describe("plan command family", () => {
     );
     expect(noCreator).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { coordinator_rows: 1, holder: "coordinator-a" } });
     expect(recoveryOf(noCreator)).toContain(
-      'mstar session recover --workflow <workflow-id> --prior-session "coordinator-a" --reason <text> --operation <id>',
+      'mstar session recover --workflow <workflow-id> --prior-session <holder-session-id> --reason <text> --operation <id>',
     );
     expect(recoveryOf(noCreator)).not.toContain("--unowned");
 

@@ -28,6 +28,20 @@ describe("recovery executability", () => {
   test("accepts the boolean flag spelled without a value", () => {
     expect(recoveryFailure("Run mstar plan bind --execution --workflow plan-1", grammar)).toBeUndefined();
   });
+
+  test("does not read a command's own trailing action-word verb as a second command's lead-in", () => {
+    const recoverGrammar: CliGrammar = {
+      ...grammar,
+      verbs: new Set([...grammar.verbs, "session recover"]),
+      flagsByVerb: new Map([...grammar.flagsByVerb, ["session recover", new Set(["--workflow", "--reason", "--operation"])]]),
+      optionsByVerb: new Map([...grammar.optionsByVerb, ["session recover", [
+        { flags: ["--workflow"], required: true, takesValue: true },
+        { flags: ["--reason"], required: true, takesValue: true },
+        { flags: ["--operation"], required: true, takesValue: true },
+      ]]]),
+    };
+    expect(recoveryFailure("Run mstar session recover --workflow <workflow-id> --reason <text> --operation <id>, then bind.", recoverGrammar)).toBeUndefined();
+  });
 });
 
 describe("refusal quality scanner", () => {

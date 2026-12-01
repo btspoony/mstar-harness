@@ -21,6 +21,7 @@ export {
 } from "./coordinator-seat.js";
 export { isCliOnlyCommand } from "./cli-only.js";
 export { getPlanCommandDefinitions } from "./families/plan.js";
+export { PROGRESS_RECOVERY } from "./families/plan.js";
 export { getSessionCommandDefinitions } from "./families/session.js";
 export { getWorkflowCommandDefinitions } from "./families/workflow.js";
 export { getIssueCommandDefinitions } from "./families/issue.js";

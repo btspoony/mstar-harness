@@ -5,7 +5,7 @@ import type { CommandDefinition, CommandEnvelope, CommandRequirement, Invocation
 import { getStatusCommandDefinitions } from "./families/status.js";
 import { getCoordinationChecksCommandDefinitions } from "./families/coordination-checks.js";
 import { getPersistCommandDefinitions } from "./families/persist.js";
-import { getPlanCommandDefinitions } from "./families/plan.js";
+import { getPlanCommandDefinitions, PROGRESS_RECOVERY } from "./families/plan.js";
 import { getSessionCommandDefinitions } from "./families/session.js";
 import { getWorkflowCommandDefinitions } from "./families/workflow.js";
 import { getStoreCommandDefinitions } from "./families/store.js";
@@ -434,6 +434,7 @@ export function admitCommandInput(
         requirements: contract.requirements,
         conditionalRequirements: conditionalRequirementFacts,
       },
+      ...(definition.id === "plan.progress" ? { recovery: PROGRESS_RECOVERY } : {}),
       ...(rejected === undefined ? {} : { rejected }),
     }) };
   }
