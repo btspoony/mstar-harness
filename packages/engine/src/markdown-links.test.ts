@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import GithubSlugger from "github-slugger";
-import { checkMarkdownLinks, readTrackedMarkdown } from "./markdown-links.ts";
+import { checkMarkdownLinks, readTrackedMarkdown } from "./markdown-links.js";
 
 function fixture(files: Record<string, string>): { root: string; tracked: Set<string>; close: () => void } {
   const root = mkdtempSync(join(tmpdir(), "markdown-links-"));
@@ -37,11 +37,11 @@ describe("markdown-links behavior groups", () => {
 
   test("markdown-links follows canonical slugs for duplicate, colliding, slash and Unicode headings", () => {
     const slugger = new GithubSlugger();
-    const expected = [slugger.slug("Foo"), slugger.slug("Foo"), slugger.slug("Foo-1"), slugger.slug("/command"), slugger.slug("你好 café")];
-    const repo = fixture({ "index.md": "# Foo\n# Foo\n# Foo-1\n# /command\n# 你好 café\n" });
+    const expected = [slugger.slug("Foo"), slugger.slug("Foo"), slugger.slug("Foo-1"), slugger.slug("/command"), slugger.slug("\u4F60\u597D caf\u00E9")];
+    const repo = fixture({ "index.md": "# Foo\n# Foo\n# Foo-1\n# /command\n# \u4F60\u597D caf\u00E9\n" });
     try {
       const links = expected.map((anchor) => `[x](#${encodeURIComponent(anchor)})`).join("\n");
-      writeFileSync(join(repo.root, "index.md"), `# Foo\n# Foo\n# Foo-1\n# /command\n# 你好 café\n${links}\n`);
+      writeFileSync(join(repo.root, "index.md"), `# Foo\n# Foo\n# Foo-1\n# /command\n# \u4F60\u597D caf\u00E9\n${links}\n`);
       const result = checkMarkdownLinks(repo.root, repo.tracked);
       expect(result.diagnostics).toEqual([]);
       expect(result.anchorsChecked).toBe(expected.length);
@@ -65,9 +65,9 @@ describe("markdown-links behavior groups", () => {
   test("markdown-links resolves directories and encoded paths, and rejects malformed or escaping paths", () => {
     const outside = mkdtempSync(join(tmpdir(), "markdown-links-outside-"));
     const repo = fixture({
-      "index.md": "[dir](docs) [slash](docs/) [anchor](docs#readme)\n[space](a%20b.md#café) [hash](hash%23file.md)\n[bad](bad%ZZ.md) [traverse](%2e%2e/outside.md) [escape](escape.md)\n",
+      "index.md": "[dir](docs) [slash](docs/) [anchor](docs#readme)\n[space](a%20b.md#caf\u00E9) [hash](hash%23file.md)\n[bad](bad%ZZ.md) [traverse](%2e%2e/outside.md) [escape](escape.md)\n",
       "docs/README.md": "# Readme\n",
-      "a b.md": "# café\n",
+      "a b.md": "# caf\u00E9\n",
       "hash#file.md": "local file\n",
       "outside.md": "# Outside\n",
     });
@@ -155,19 +155,22 @@ describe("markdown-links behavior groups", () => {
   });
 
   test("markdown-links uses tracked canonical inputs and rejects unreadable sources and untracked targets", () => {
+    // see packages/engine/src/markdown-links.ts readTrackedMarkdown — the
+    // module excludes nothing; a caller passes its own generated-tree rule.
+    const excludeGenerated = (path: string): boolean => path.startsWith("packages/omp/skills/");
     const repo = fixture({
       "index.md": "[untracked](generated.md)\n",
       "packages/omp/skills/copy.md": "[missing](missing.md)\n",
       "skills/source.md": "[missing](missing.md)\n",
-      "odd name\nwith-ü.md": "# Unicode filename\n",
+      "odd name\nwith-\u00FC.md": "# Unicode filename\n",
     });
     try {
       writeFileSync(join(repo.root, "generated.md"), "# Generated\n");
-      const parsed = readTrackedMarkdown(repo.root);
+      const parsed = readTrackedMarkdown(repo.root, { exclude: excludeGenerated });
       expect(parsed.failures).toEqual([]);
       expect(parsed.tracked.has("packages/omp/skills/copy.md")).toBe(false);
-      expect(parsed.tracked.has("odd name\nwith-ü.md")).toBe(true);
-      expect(checkMarkdownLinks(repo.root, parsed.tracked).diagnostics).toEqual([
+      expect(parsed.tracked.has("odd name\nwith-\u00FC.md")).toBe(true);
+      expect(checkMarkdownLinks(repo.root, parsed.tracked, { exclude: excludeGenerated }).diagnostics).toEqual([
         { source: "index.md", line: 1, rawTarget: "generated.md", kind: "missing-target" },
         { source: "skills/source.md", line: 1, rawTarget: "missing.md", kind: "missing-target" },
       ]);
