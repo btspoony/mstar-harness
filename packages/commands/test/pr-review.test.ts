@@ -712,6 +712,38 @@ describe("pr-review command family", () => {
     }
   });
 
+  test("only a 4xx server status is a definite rejection", async () => {
+    const cases = [
+      { status: 500, outcome: "unknown" },
+      { status: 502, outcome: "unknown" },
+      { status: 504, outcome: "unknown" },
+      { status: 400, outcome: "rejected" },
+      { status: 401, outcome: "rejected" },
+      { status: 403, outcome: "rejected" },
+      { status: 404, outcome: "rejected" },
+    ] as const;
+    for (const { status, outcome } of cases) {
+      const { cwd, context, calls } = fixture();
+      const bodyFile = path.join(cwd, "body.md");
+      writeFileSync(bodyFile, "Review summary");
+      const findings = path.join(cwd, "findings.json");
+      // see skills/mstar-audit/references/pr-review.md
+      // why: the inline comment would allow a 422 retry, so only the status
+      // classification can stop a second POST here.
+      writeFileSync(findings, JSON.stringify([{ path: "src/x.ts", line: 3, body: `${status} finding` }]));
+      context.effects.spawn = async (request) => {
+        calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
+        if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
+        return { exitCode: 1, signal: null, stdout: "", stderr: `gh: HTTP ${status}: status text` };
+      };
+      const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+      expect(result, `HTTP ${status}`).toMatchObject(outcome === "unknown"
+        ? { status: "error", code: "pr-review.post.unknown-outcome" }
+        : { status: "refused", code: "pr-review.post.rejected", exitCode: 1 });
+      expect(calls.filter((call) => call.argv[1] === "api" && !call.argv.includes("-H")), `HTTP ${status}`).toHaveLength(1);
+    }
+  });
+
   test("a 422 retry after a pre-folded range folds the rest exactly once, in one section", async () => {
     const { cwd, context, calls } = fixture();
     const bodyFile = path.join(cwd, "body.md");

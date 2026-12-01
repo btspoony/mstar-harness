@@ -232,13 +232,15 @@ export function registeredReviewPublisherIds(): readonly string[] {
 
 /** see skills/mstar-audit/references/pr-review.md — gh prints
  * `gh: HTTP <status>: <message>` — or the bare `HTTP <status>` line a wrapper
- * forwards — only when the server answered the request, which makes the failure
- * a definite rejection. Only a status report that STARTS a line counts:
- * parenthesized or mid-sentence numbers, and any signalled process, leave the
- * outcome unknown. */
+ * forwards — only when the server answered the request, and only a 4xx proves
+ * that answer refused it without creating the review. Only a status report that
+ * STARTS a line counts: parenthesized or mid-sentence numbers, 5xx (which may
+ * hide a review that was created), other statuses, and any signalled process
+ * leave the outcome unknown. */
 function rejectedStatus(stderr: string): number | undefined {
   const match = /^(?:gh: )?HTTP (\d{3})\b/m.exec(stderr);
-  return match === null ? undefined : Number(match[1]);
+  const status = match === null ? undefined : Number(match[1]);
+  return status !== undefined && status >= 400 && status <= 499 ? status : undefined;
 }
 
 const githubReviewPublisher: ReviewPublisher = {
@@ -279,11 +281,11 @@ const githubReviewPublisher: ReviewPublisher = {
     const response = await spawn(context, ["gh", "api", "--method", "POST", apiPath, "--input", "-"], { stdin: payload, env: { GH_HOST: host } });
     if (response.exitCode !== 0 || response.signal !== null) {
       // see skills/mstar-audit/references/pr-review.md
-      // why: a server-reported HTTP status proves the review was rejected, so
-      // the call is safe to retry after correction; a signalled or otherwise
-      // failed process leaves the outcome unknown and must never be retried,
-      // because a review may already exist. `detail` is the message fragment the
-      // command prints.
+      // why: only a 4xx server status proves the request was refused without
+      // creating the review, so only that is safe to retry after correction; a
+      // 5xx, any other status, or a signalled/failed process leaves the outcome
+      // unknown and must never be retried, because a review may already exist.
+      // `detail` is the message fragment the command prints.
       const detail = response.stderr || "gh api review post failed";
       const status = response.signal === null ? rejectedStatus(response.stderr) : undefined;
       return { ok: false, failure: status === undefined ? { cause: "unknown-outcome", detail, commitId } : { cause: "rejected", detail, status } };
