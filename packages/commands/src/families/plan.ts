@@ -142,7 +142,7 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
       : id === "plan.complete" && code === "coordination.layer-build-unproven"
         // The row exists but its build is unproven, so the repair is that cell;
         // the same completion then succeeds.
-        // see docs/adr/proposed/process/2026-12-01-layer-build-and-landing-gates.md
+        // see docs/adr/implemented/process/2026-12-01-layer-build-and-landing-gates.md
         ? "Fill the `Build` cell of each plan named by the refusal in the compass `## PR stack` table with `pass (<command>)` after that layer's build succeeds. Then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> with the same --operation id, reusing the --integration-base-sha and --integration-result-sha pair you already supplied; this is the same completion, never a bare retry that re-triggers the SHA validation."
       : id === "plan.complete" && code === "coordination.invalid-transition" && details?.code === "PHASE6_DELIVERY_KIND_UNREGISTERED"
         ? "The workflow declares no delivery kind, and the kind is fixed at registration. Close it honestly with mstar workflow lifecycle --workflow <workflow-id> --status failed --reason <text>, then register a replacement workflow with the correct declared delivery kind."
