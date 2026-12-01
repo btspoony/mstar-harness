@@ -109,15 +109,20 @@ export function getCoordinationChecksCommandDefinitions(): readonly CommandDefin
             prBaseBranch: input.target,
           });
           // The layer-publication reminder joins this gate's checks rather than
-          // opening a second one: every Done plan of the compass needs a
-          // `## PR stack` row. It rides the entry checklist, so the phase-2
-          // window reports it without blocking execution while the phase-3
-          // window, whose verdict is entry+exit, refuses on it. A compass with
-          // no `## PR stack` table at all is the same missing rows — the table
-          // is one row per plan layer, so its absence leaves every Done plan
-          // unrecorded and is refused the same way.
+          // opening a second one, and only an iteration has layers: a standalone
+          // workflow's compass owes no `## PR stack` row. The reminder rides the
+          // entry checklist, so the phase-2 window reports it without blocking
+          // execution while the phase-3 window, whose verdict is entry+exit,
+          // refuses on it. The owed window is the store's `Done` rows, because a
+          // `Status` cell lagging behind the store would drop the last plan.
           // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-          const layerViolations = lintIterationCompass(compassText).violations;
+          const storedDonePlanIds = snapshot.plans.flatMap((row) => {
+            const storedId = typeof row.id === "string" ? row.id : row.plan_id;
+            return row.status === "Done" && typeof storedId === "string" && storedId !== "" ? [storedId] : [];
+          });
+          const layerViolations = snapshot.type === "iteration"
+            ? lintIterationCompass(compassText, { storedDonePlanIds }).violations
+            : [];
           const entryViolations = [...base.entry.violations, ...layerViolations];
           const entry = { ...base.entry, ok: entryViolations.length === 0, violations: entryViolations };
           // A `## Plans` header the rule cannot read verifies nothing at all, so

@@ -5138,6 +5138,10 @@ describe("execution-workflow: iteration layer publication on complete", () => {
       workflow_id: WORKFLOW_ID,
       build_unproven_plan_ids: ["p-earlier"],
     });
+    // The earlier plans HAVE rows, so none of them is unpublished: a shared key
+    // would report every one of them as a missing record.
+    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+    expect(refusal.details).not.toHaveProperty("unpublished_plan_ids");
     expect(typeof refusal.details.compass_ref).toBe("string");
     expect(refusal.message).toContain('"p-earlier"');
     expect(refusal.message).toContain("`Build` cell");
