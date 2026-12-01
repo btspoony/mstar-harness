@@ -100,7 +100,7 @@ per-plan Done 是 per-plan 的闭环终点；compound 是每个 **development pl
 
 ## Hotfix 例外
 
-**热修通道（hotfix lane）**：既有分支上的几行修复、且其 PR 先于任何 workflow/plan 注册开出时走既有压缩路径；注册随后事补记偿还、从不豁免 —— gets / skips / owed 与证据要求 → **`references/playbook-vs-hotfix.md`** § Hotfix 例外（full）。
+**热修通道（hotfix lane）**：既有分支上的几行修复走既有压缩路径 —— 先做一次最小的 workflow/plan 注册，再落修复与 PR；预 PR 的完整仪式（任务分解、QC tri）不欠。gets / skips / owed 与证据要求 → **`references/playbook-vs-hotfix.md`** § Hotfix 例外（full）。
 
 ## 最小证据要求
 
