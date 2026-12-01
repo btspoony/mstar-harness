@@ -218,6 +218,7 @@ export {
   resolveScaffoldDirs,
   resolveSddDir,
   resolveSpecsDir,
+  trackedDirCandidates,
   REVIEW_RUN_LEVELS,
   resolveTrackedResultDir,
   resolveWorkflowDir,
