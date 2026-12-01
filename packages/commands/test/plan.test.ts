@@ -657,6 +657,80 @@ describe("plan command family", () => {
     expect(refused.next?.[0]?.filter((arg) => arg === "--session-id")).toHaveLength(1);
   });
 
+  test("a revoked reference beside a live holder points at that holder's own recovery", async () => {
+    // The recovery replaces only the holder it NAMES, so a continuation over the
+    // revoked predecessor would be refused by the live holder.
+    // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+    const data = activeFixture();
+    const storeContext = { harnessDir: data.harness };
+    (await initializeStore(storeContext)).close();
+    const initialized = await readExecutionAuthority(storeContext);
+    const identity = { source: "local" as const, sessionId: "coordinator-a", workflowId: data.workflow, role: "coordinator" as const };
+    const created = await createExecutionWorkflow(executionContextFor(storeContext, identity), {
+      entry: { id: data.workflow, type: "iteration", status: "running", started_at: "2026-09-26T00:00:00Z", dir: `workflows/${data.workflow}` } as never,
+      snapshot: {
+        schema_version: 1, id: data.workflow, type: "iteration", status: "running",
+        started_at: "2026-09-26T00:00:00Z", updated_at: "2026-09-26T00:00:00Z", branch: { base: "main" },
+        plans: [{ id: data.plan, plan_id: data.plan, title: "Plan A", file: `plans/${data.plan}.md`, status: "Todo", metadata: { project_id: "_default" } }],
+      } as never,
+      expected: initialized.token,
+      operationId: "create-revoked-beside-holder",
+    });
+    const ctx = { ...context(data.root, "coordinator-a"), controlRoot: data.harness };
+    const bound = await definition("plan.bind").execute(
+      { execution: true, coordinator: true, workflow: data.workflow, harness: data.harness, expect: workflowTokenOf(created), operation: "bind-revoked-beside-holder" } as never,
+      ctx,
+    );
+    if (bound.status !== "ok") throw new Error(`bind failed: ${JSON.stringify(bound)}`);
+    const predecessor = encodeExecutionSessionRef((bound.data as { data: never }).data);
+    const replaced = new DatabaseSync(storeDbPath(storeContext));
+    try {
+      replaced.prepare("update execution_sessions set state = 'revoked' where workflow_id = ?").run(data.workflow);
+      replaced.prepare("insert into execution_sessions(workflow_id, role, session_id, epoch, revision, state, bound_at) values (?, 'coordinator', 'coordinator-b', 1, 1, 'active', ?)")
+        .run(data.workflow, "2026-09-26T00:00:00Z");
+    } finally {
+      replaced.close();
+    }
+    const refused = await definition("plan.bind").execute(
+      { resumeRef: predecessor, harness: data.harness } as never,
+      { ...context(data.root, "coordinator-a"), controlRoot: data.harness, sessionIdSource: "flag" },
+    );
+    expect(refused).toMatchObject({ status: "refused", code: "execution.session-unavailable", details: { holder: "coordinator-b", row_state: "revoked" } });
+    const recovery = recoveryOf(refused);
+    // see packages/engine/src/execution-store.ts (coordinatorRecoveryWork: the recovery names the live holder)
+    expect(recovery).toContain("live holder session <holder-session-id>");
+    expect(recovery).toContain("--prior-session <holder-session-id>");
+    expect(recovery).toContain("--attestation <absolute-attestation.json>");
+    expect(recovery).not.toContain("--unowned");
+    // see packages/engine/src/execution-workflow.ts (the caller-supplied attestation is the stop evidence)
+    expect(recovery).toContain("your attestation document is that authorization");
+    expect(recovery).not.toContain("the recovery records the operator authorization");
+  });
+
+  test("a complete invoked through --session-ref still restates both integration anchors", async () => {
+    // A public call may address the workflow only through its session reference;
+    // the operation-conflict retry still has to name the workflow it retries.
+    // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
+    const data = await residualFixture("conflict-by-session-ref");
+    const authority = await readExecutionAuthority({ harnessDir: data.harness }, { workflowId: data.workflow });
+    if (!("workflows" in authority.data)) throw new Error("fixture: registration produced no workflow view");
+    const view = authority.data.workflows.find((entry) => entry.state.id === data.workflow);
+    if (view?.coordinator === undefined || view.coordinator === null) throw new Error("fixture: coordinator never bound");
+    const sessionRef = encodeExecutionSessionRef(view.coordinator);
+    // see packages/engine/src/execution-store.ts (readOperationReplay: the committed id conflicts before evidence is read)
+    const conflicted = await definition("plan.complete").execute({
+      sessionRef, plan: data.plan, harness: data.harness, operation: `create-conflict-by-session-ref`,
+      evidence: { qc: { decision: "Approve", reports: [], consolidated: "x" }, acceptance: { gate: "pm-acceptance", decision: "pass", report: "y" } },
+    } as never, data.ctx);
+    expect(conflicted).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
+    const retry = conflicted.next?.[0] ?? [];
+    // see packages/commands/src/families/plan.ts (retryArgv restates the resolved workflow)
+    expect(retry).toEqual(expect.arrayContaining(["--workflow", data.workflow, "--plan", data.plan]));
+    expect(retry).toEqual(expect.arrayContaining([
+      "--integration-base-sha", "<integration-base-sha>", "--integration-result-sha", "<integration-result-sha>",
+    ]));
+  });
+
   test("a completion conflict on the integration route restates the merge pair it omitted", async () => {
     // The route is read from the authority, not from the refused request: a
     // receipt-first conflict returns before the missing-pair refusal, and the
@@ -997,8 +1071,7 @@ describe("plan residual-add / residual-close composite commands", () => {
       },
     } as never, data.ctx);
     expect(refused).toMatchObject({ status: "refused", code: "coordination.layer-unpublished" });
-    // The compass edit is the prerequisite, so the refusal carries no next: the
-    // same completion argv would only recreate the refusal.
+    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
     expect(refused.next).toBeUndefined();
     const details = refused.status === "refused" ? refused.details : undefined;
     const recovery = typeof details?.recovery === "string" ? details.recovery : "";

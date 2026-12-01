@@ -44,14 +44,25 @@ function engineRefusal(id: string, error: unknown): CommandEnvelope<never> {
   // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
   const holder = typeof details?.holder === "string" && details.holder !== "" ? details.holder : undefined;
   const workflowId = typeof details?.workflow_id === "string" && details.workflow_id !== "" ? details.workflow_id : undefined;
+  // The stop/reload proof is the operator's: naming the document keeps this
+  // continuation from letting the engine generate one.
+  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
   const next = id === "session.recover" && holder !== undefined && workflowId !== undefined
     ? [["mstar", "session", "recover", "--workflow", workflowId, "--prior-session", holder,
-      "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>"]]
+      "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>",
+      "--attestation", "<absolute-attestation.json>"]]
     : undefined;
+  // A recovery replaces an observed-dead holder: the stop and the operator's
+  // authorization are callers' preconditions, not facts this route can produce,
+  // and the named attestation file is where that authorization is recorded.
+  // see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
+  const gate = id === "session.recover" && next !== undefined
+    ? "Precondition: the prior holder must already be stopped or reloaded, and the recovery must run under explicit operator authorization recorded in the --attestation document you supply — the engine validates that document and never generates the stop proof for you. "
+    : "";
   return refusalEnvelope({
     command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1, message,
     details: details ?? {},
-    recovery: recovery ?? fallbackRecovery,
+    recovery: gate + (recovery ?? fallbackRecovery),
     ...(next === undefined ? {} : { next }),
   });
 }

@@ -324,8 +324,38 @@ describe("workflow envelopes carry next", () => {
       workflow: "wf-completed", reason: "fixture reopen of a completed lifecycle", harness: harnessDir,
     }, sessionContext());
     expect(refused).toMatchObject({ status: "refused", code: "workflow.reopen-completed" });
-    expect(refused.next?.[0]?.slice(0, 5)).toEqual(["mstar", "workflow", "register", "--workflow", "<new-workflow-id>"]);
-    expect(refused.next?.[0]).not.toContain("reopen");
+    const retry = refused.next?.[0] ?? [];
+    expect(retry.slice(0, 5)).toEqual(["mstar", "workflow", "register", "--workflow", "<new-workflow-id>"]);
+    expect(retry).not.toContain("reopen");
+    // see packages/engine/src/workflow.ts (assertDeliveryRegistrationCoherence)
+    // see packages/engine/src/workflow.ts (assertDeliveryRegistrationCoherence)
+    expect(retry).toEqual(expect.arrayContaining(["--branch-work", "--branch-target", "--completion-policy"]));
+    expect(retry.filter((arg) => arg === "--harness")).toHaveLength(1);
+  });
+
+  test("a completed development lifecycle's replacement restates its route's required anchors", async () => {
+    // see packages/engine/src/workflow.ts (assertDeliveryRegistrationCoherence)
+    // see packages/engine/src/workflow.ts (assertDeliveryRegistrationCoherence)
+    const harnessDir = await harness();
+    expect(await register(harnessDir, { base: "main", work: "feature/plan-anchor", target: "main" })).toMatchObject({ status: "ok" });
+    await bind(harnessDir);
+    const store = await openStore({ harnessDir }, "write");
+    try {
+      // see packages/engine/src/execution-store.ts (readExecutionCleanupSnapshots serves the closed header)
+      store.db.prepare("update execution_workflows set state_json = json_set(state_json, '$.status', 'completed', '$.ended_at', '2026-10-01T01:00:00.000Z') where workflow_id = ?").run(WORKFLOW);
+    } finally {
+      store.close();
+    }
+    const refused = await executeCommand("workflow.reopen", {
+      workflow: WORKFLOW, reason: "fixture reopen of a completed lifecycle", harness: harnessDir,
+    }, sessionContext());
+    expect(refused).toMatchObject({ status: "refused", code: "workflow.reopen-completed" });
+    const retry = refused.next?.[0] ?? [];
+    // see packages/commands/src/replacement-registration.ts (the closed header supplies the route)
+    expect(retry).toEqual(expect.arrayContaining([
+      "--delivery-kind", "development", "--branch-work", "feature/plan-anchor", "--branch-target", "main",
+    ]));
+    expect(retry).not.toContain("--completion-policy");
   });
 
   test("a reopen from another operator names the preserved holder's recovery, never a bind it cannot win", async () => {
@@ -380,6 +410,8 @@ describe("workflow envelopes carry next", () => {
       planFile: "plans/plan-anchor.md", deliveryKind: "development",
       branchBase: "main", branchWork: "feature/plan-anchor", branchTarget: "main",
       harness: harnessDir,
+      // see packages/commands/src/families/workflow.ts (registerArgv restates these request facts)
+      startedAt: "2026-10-01T00:00:00.000Z", expect: "stale-root-token", operation: "register-title-repair",
     }, context());
     expect(refused).toMatchObject({ status: "refused", code: "workflow.register.title-constraint" });
     // The retry restates this request with the document's own H1, so only the
@@ -388,7 +420,9 @@ describe("workflow envelopes carry next", () => {
     expect(refused.next?.[0]).toEqual([
       "mstar", "workflow", "register", "--workflow", "wf-title-next", "--plan-id", "plan-anchor",
       "--plan-title", "Anchor plan", "--plan-file", "plans/plan-anchor.md", "--delivery-kind", "development",
-      "--branch-base", "main", "--branch-work", "feature/plan-anchor", "--branch-target", "main", "--harness", harnessDir,
+      "--branch-base", "main", "--branch-work", "feature/plan-anchor", "--branch-target", "main",
+      "--started-at", "2026-10-01T00:00:00.000Z", "--expect", "stale-root-token", "--operation", "register-title-repair",
+      "--harness", harnessDir,
     ]);
     expect(refused.status === "refused" ? refused.message : "").toContain("\nNext: mstar workflow register");
   });

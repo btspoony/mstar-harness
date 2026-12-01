@@ -17,6 +17,7 @@ import { activationAttestationDocumentConstraints, activationAttestationDocument
 import { commandEnvelopeSchema } from "../envelope.js";
 import { refusalEnvelope } from "../envelope.js";
 import { IDENTITY_SUPPLIES, SESSION_REF_SUPPLIES, TOKEN_SUPPLIES, withLeafSeat } from "../identity-supplies.js";
+import { closedReplacementFacts, replacementRegistrationArgv, type ReplacementFacts } from "../replacement-registration.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
 const transitions = [
@@ -35,6 +36,9 @@ type RegisterFacts = Readonly<{
   branchWork?: string;
   branchTarget?: string;
   completionPolicy?: string;
+  startedAt?: string;
+  expect?: string;
+  operation?: string;
 }>;
 type Call = Readonly<{
   context: InvocationContext;
@@ -55,7 +59,8 @@ function scoped(argv: string[], call: Call): string[] {
     args.push("--session-id", call.context.sessionId);
   }
   // see packages/commands/src/families/status.ts (status.validate declares no --harness)
-  if (call.harness !== undefined && !(argv[1] === "status" && argv[2] === "validate")) args.push("--harness", call.harness);
+  if (call.harness !== undefined && !argv.includes("--harness")
+    && !(argv[1] === "status" && argv[2] === "validate")) args.push("--harness", call.harness);
   return args;
 }
 function scopedNext(next: string[][] | undefined, call: Call): string[][] | undefined {
@@ -65,13 +70,12 @@ function scopedNext(next: string[][] | undefined, call: Call): string[][] | unde
 // see packages/commands/src/families/plan.ts (plan.bind requires an acquired identity; a recovery names the live holder it replaces)
 const bindArgv = (workflow: string, identity?: string): string[] => ["mstar", "plan", "bind", "--execution", "--coordinator",
   "--workflow", workflow, ...(identity === undefined ? [] : ["--session-id", identity])];
+// The stop/reload proof is the operator's own document: naming the file keeps the
+// engine from generating the attestation this continuation is supposed to require.
+// see packages/engine/src/execution-workflow.ts (recoverExecutionCoordinator)
 const recoverArgv = (workflow: string, prior: string): string[] => ["mstar", "session", "recover", "--workflow", workflow,
-  "--prior-session", prior, "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>"];
-// A lifecycle that ENDED is superseded, never revived: its id is create-only.
-// see packages/engine/src/execution-store.ts (resolveCreateWorkflow)
-const REGISTER_NEW_ARGV = ["mstar", "workflow", "register", "--workflow", "<new-workflow-id>", "--plan-id", "<plan-id>",
-  "--plan-title", "<plan-title>", "--plan-file", "<plan-file>", "--delivery-kind", "<delivery-kind>"];
-
+  "--prior-session", prior, "--reason", "<text>", "--operation", "<id>", "--session-id", "<new-session-id>",
+  "--attestation", "<absolute-attestation.json>"];
 /**
  * The registration a refusal continues with, restating the caller's own delivery
  * inputs so no placeholder but the title has to be substituted.
@@ -88,6 +92,9 @@ function registerArgv(workflow: string, facts: RegisterFacts | undefined, title:
     ["--branch-target", facts?.branchTarget], ["--completion-policy", facts?.completionPolicy],
   ] as const;
   for (const [flag, value] of restated) if (value !== undefined) argv.push(flag, value);
+  if (facts?.startedAt !== undefined) argv.push("--started-at", facts.startedAt);
+  if (facts?.expect !== undefined) argv.push("--expect", facts.expect);
+  if (facts?.operation !== undefined) argv.push("--operation", facts.operation);
   return argv;
 }
 
@@ -107,7 +114,7 @@ function canonicalTitle(facts: RegisterFacts | undefined): string | undefined {
 }
 
 // see packages/engine/src/execution-workflow.ts (applyWorkflowOperation): the step is the one the resulting lifecycle reaches
-function workflowNext(id: string, workflowId: unknown, data: unknown, call: Call): string[][] | undefined {
+async function workflowNext(id: string, workflowId: unknown, data: unknown, call: Call): Promise<string[][] | undefined> {
   const workflow = typeof workflowId === "string" && workflowId !== "" ? workflowId : "<workflow-id>";
   // Registration and reopen leave a running lifecycle whose seat may already be
   // held: the bind is lawful only for an identified caller the store does not
@@ -155,21 +162,35 @@ function workflowNext(id: string, workflowId: unknown, data: unknown, call: Call
     case "failed":
     case "stopped":
       return scopedNext([["mstar", "workflow", "reopen", "--workflow", workflow, "--reason", "<text>"]], call);
-    case "completed":
-      return scopedNext([REGISTER_NEW_ARGV], call);
+    case "completed": {
+      // The closed header's own kind and anchors decide what its replacement
+      // must restate; a bare register refuses an incomplete declaration.
+      // see packages/engine/src/workflow.ts (assertDeliveryRegistrationCoherence)
+      const facts = await closedReplacementFacts(call.context.cwd, call.harness, workflow === "<workflow-id>" ? undefined : workflow);
+      return scopedNext([replacementRegistrationArgv("<new-workflow-id>", facts)], call);
+    }
     default:
       return undefined;
   }
 }
 
 // see packages/engine/src/execution-workflow.ts (reopenExecutionWorkflow guards): the continuation keys on the structured cause, and undefined means the repair is not argv — the recovery states it.
-function workflowRefusedNext(id: string, code: string, details: Record<string, unknown> | undefined, addressedWorkflow: unknown, call: Call): string[][] | undefined {
+function workflowRefusedNext(
+  id: string,
+  code: string,
+  details: Record<string, unknown> | undefined,
+  addressedWorkflow: unknown,
+  call: Call,
+  replacement: ReplacementFacts | undefined,
+): string[][] | undefined {
   const workflow = typeof details?.workflow_id === "string" && details.workflow_id !== ""
     ? details.workflow_id
     : typeof addressedWorkflow === "string" && addressedWorkflow !== "" ? addressedWorkflow : "<workflow-id>";
   const evidenceArgv = (verb: "evidence" | "execution-policy"): string[][] =>
     [["mstar", "workflow", verb, "--workflow", workflow, "--file", "<absolute-json>"]];
-  if (code === "workflow.reopen-completed") return scopedNext([REGISTER_NEW_ARGV], call);
+  if (code === "workflow.reopen-completed") {
+    return scopedNext([replacementRegistrationArgv("<new-workflow-id>", replacement)], call);
+  }
   if (code === "workflow.reopen-not-terminal") {
     if (details?.status === "paused") return scopedNext([["mstar", "workflow", "lifecycle", "--workflow", workflow, "--status", "running", "--reason", "<text>"]], call);
     // see packages/engine/src/execution-workflow.ts (the reopen guard)
@@ -286,7 +307,7 @@ const attestationRules = activationAttestationDocumentConstraints
 
 
 class WorkflowInputError extends Error {}
-function engineRefusal(id: string, error: unknown, call: Call, workflow?: unknown): CommandEnvelope<never> {
+async function engineRefusal(id: string, error: unknown, call: Call, workflow?: unknown): Promise<CommandEnvelope<never>> {
   if (error instanceof WorkflowInputError) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: error.message });
   const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : `${id}.refused`;
   const details = error !== null && typeof error === "object" && "details" in error
@@ -359,12 +380,19 @@ function engineRefusal(id: string, error: unknown, call: Call, workflow?: unknow
     : code === "workflow.reopen-not-terminal"
       ? "Read `mstar status validate`: only a failed or stopped lifecycle is reopened, and a running or paused one is already active."
       : "mstar status validate.");
+  // The completed-lifecycle case is the one refusal whose continuation needs the
+  // closed header's own registration facts; reading them here keeps the refusal
+  // builders synchronous, so every literal argv stays statically checkable.
+  // see packages/commands/src/replacement-registration.ts
+  const replacement = code === "workflow.reopen-completed"
+    ? await closedReplacementFacts(call.context.cwd, call.harness, typeof workflow === "string" ? workflow : undefined)
+    : undefined;
   return refusalEnvelope({
     command: id, status: "refused", code, exitCode: 1,
     message,
     details: refusalDetails ?? {},
     recovery: supportedRecovery,
-    next: workflowRefusedNext(id, code, details, workflow, call),
+    next: workflowRefusedNext(id, code, details, workflow, call, replacement),
   });
 }
 function absolute(value: string | undefined, field: string): string {
@@ -748,6 +776,9 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
           ...((input.branchWork ?? input.branchSource) === undefined ? {} : { branchWork: input.branchWork ?? input.branchSource }),
           ...(input.branchTarget === undefined ? {} : { branchTarget: input.branchTarget }),
           ...(input.completionPolicy === undefined ? {} : { completionPolicy: input.completionPolicy }),
+          ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }),
+          ...(typeof input.expect === "string" ? { expect: input.expect } : {}),
+          ...(input.operation === undefined ? {} : { operation: input.operation }),
         },
       };
       try {
@@ -793,9 +824,9 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
           },
         );
         const warnings = deliveryAnchorWarnings(input.deliveryKind!, input.branchBase, branchWork, input.branchTarget);
-        return ok("workflow.register", warnings.length === 0 ? result : { ...result, warnings }, workflowNext("workflow.register", input.workflow, result, call));
+        return ok("workflow.register", warnings.length === 0 ? result : { ...result, warnings }, await workflowNext("workflow.register", input.workflow, result, call));
       } catch (error) {
-        return engineRefusal("workflow.register", error, call, input.workflow);
+        return await engineRefusal("workflow.register", error, call, input.workflow);
       }
     }, [{ key: "sessionId", context: "sessionId" }], {
       expect: `Optional checked CAS constraint: ${TOKEN_SUPPLIES.root}`,
@@ -831,8 +862,8 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
           operationId: input.operation ?? randomUUID(),
           operation: { kind: "delivery", delivery: evidence },
         });
-        return ok("workflow.evidence", applied, workflowNext("workflow.evidence", input.workflow, applied, { context, harness: input.harness }));
-      } catch (error) { return engineRefusal("workflow.evidence", error, { context, harness: input.harness }, input.workflow); }
+        return ok("workflow.evidence", applied, await workflowNext("workflow.evidence", input.workflow, applied, { context, harness: input.harness }));
+      } catch (error) { return await engineRefusal("workflow.evidence", error, { context, harness: input.harness }, input.workflow); }
     }, [{ key: "sessionId", context: "sessionId" }], {
       expect: `Optional CAS expectation: ${TOKEN_SUPPLIES.workflow}`,
       sessionRef: `session transport: ${SESSION_REF_SUPPLIES}`,
@@ -898,8 +929,8 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
         // header disagreeing with an already-recorded PR identity still
         // succeeds and says so here.
         const warnings = (applied.recovery?.warnings ?? []).map((warning) => warning.message);
-        return ok(id, warnings.length === 0 ? applied : { ...applied, warnings }, workflowNext(id, input.workflow, applied, { context, harness: input.harness }));
-      } catch (error) { return engineRefusal(id, error, { context, harness: input.harness }); }
+        return ok(id, warnings.length === 0 ? applied : { ...applied, warnings }, await workflowNext(id, input.workflow, applied, { context, harness: input.harness }));
+      } catch (error) { return await engineRefusal(id, error, { context, harness: input.harness }); }
     }, [{ key: "sessionId", context: "sessionId" }], {
       branchWork: "The delivery branch to record, as branch.work: the branch the delivery PR comes from, normally the plan's own feature branch. Omit it to keep the registered branch.work.",
       branchBase: "The creation/merge anchor to record, as branch.base: the branch the workflow was created from. Omit it to keep the registered branch.base.",
@@ -950,8 +981,8 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
             operationId: input.operation ?? randomUUID(),
             operation,
           });
-          return ok(id, applied, workflowNext(id, input.workflow, applied, { context, harness: input.harness }));
-        } catch (error) { return engineRefusal(id, error, { context, harness: input.harness }); }
+          return ok(id, applied, await workflowNext(id, input.workflow, applied, { context, harness: input.harness }));
+        } catch (error) { return await engineRefusal(id, error, { context, harness: input.harness }); }
       },
       [{ key: "sessionId", context: "sessionId" }],
       {
@@ -1001,9 +1032,9 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
           // let the engine generate the settlement proof instead.
           // see packages/engine/src/execution-store.ts (adoptTerminalWorkflow)
           const call: Call = { context, harness: input.harness, ...(input.attestation === undefined ? {} : { attestation: input.attestation }) };
-          return ok(id, adopted, workflowNext(id, workflowId, adopted, call));
+          return ok(id, adopted, await workflowNext(id, workflowId, adopted, call));
         } catch (error) {
-          return engineRefusal(id, error, {
+          return await engineRefusal(id, error, {
             context, harness: input.harness,
             ...(input.attestation === undefined ? {} : { attestation: input.attestation }),
           }, input.workflow);
@@ -1059,11 +1090,10 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
           // The receipt carries the PRESERVED coordinator binding, which decides
           // whether this caller may bind or must recover over that holder.
           // see packages/engine/src/execution-workflow.ts (reopenExecutionWorkflow)
-          return ok(id, reopened, workflowNext(id, workflowId, reopened, { context, harness: input.harness }));
+          return ok(id, reopened, await workflowNext(id, workflowId, reopened, { context, harness: input.harness }));
         } catch (error) {
-          // input.workflow is the catch-visible selector; undefined falls back
-          // to the placeholder in workflowRefusedNext.
-          return engineRefusal(id, error, { context, harness: input.harness }, input.workflow);
+          // see packages/commands/src/families/workflow.ts (workflowRefusedNext: an undefined selector falls back to its placeholder)
+          return await engineRefusal(id, error, { context, harness: input.harness }, input.workflow);
         }
       },
       [{ key: "sessionId", context: "sessionId" }],
@@ -1110,8 +1140,8 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
           operationId: input.operation ?? randomUUID(),
           operation,
         });
-        return ok(id, applied, workflowNext(id, workflowId, applied, { context, harness: input.harness }));
-      } catch (error) { return engineRefusal(id, error, { context, harness: input.harness }); }
+        return ok(id, applied, await workflowNext(id, workflowId, applied, { context, harness: input.harness }));
+      } catch (error) { return await engineRefusal(id, error, { context, harness: input.harness }); }
     }, [{ key: "sessionId", context: "sessionId" }], {
       expect: `CAS expectation: ${TOKEN_SUPPLIES.workflow}`,
       sessionRef: `session transport: ${SESSION_REF_SUPPLIES}`,
@@ -1167,7 +1197,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
         },
       ));
     } catch (error) {
-      return engineRefusal("iteration.register", error, { context, harness: input.harness });
+      return await engineRefusal("iteration.register", error, { context, harness: input.harness });
     }
   }, [{ key: "sessionId", context: "sessionId" }], { expect: `Optional checked CAS constraint: ${TOKEN_SUPPLIES.root}` }));
   return defs;
