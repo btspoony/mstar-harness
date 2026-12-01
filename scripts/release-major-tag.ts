@@ -112,11 +112,10 @@ export function readRemoteMajor(majorTag: string, git: RemoteGit): MajorObservat
 }
 
 /**
- * A `--force-with-lease` rejection and nothing else: git prints `(stale info)`
- * exactly when the observed oid no longer matches the remote ref. A protected
- * tag (`GH006`, `(remote rejected)`), an auth failure and a network failure are
- * different causes with different fixes, so they must not be retried as if a
- * concurrent release had moved the tag.
+ * see scripts/release-major-tag.ts `performTagActions` — git prints `(stale
+ * info)` only when the observed oid no longer matches the remote ref. A
+ * protected tag (`GH006`), an auth failure or a network failure has a different
+ * fix, so it must not be retried as a concurrent release's move.
  */
 function isLeaseConflict(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
@@ -159,8 +158,8 @@ export function performTagActions(
       git(["push", "origin", `refs/tags/${majorTag}`, lease]);
       return current;
     } catch (error) {
-      // A cause other than a lease rejection is the caller's to fix, so it
-      // fails here with its own message instead of burning the attempts.
+      // see scripts/release-major-tag.ts `isLeaseConflict` - another cause is
+      // the caller's to fix, so it fails at once instead of burning attempts.
       if (!isLeaseConflict(error)) throw error;
       const fresh = rereadMajor();
       facts = { ...facts, majorTagOid: fresh.tagOid, majorCommitSha: fresh.commitOid, majorVersion: fresh.version };

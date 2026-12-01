@@ -454,14 +454,14 @@ function fileRatchet(changed: { root: string; ranges: Map<string, [number, numbe
   };
 }
 
-/** One `results[]` row of a document layer: the file it is about, its findings. */
+/** see packages/commands/src/families/validation.ts `treeRows` — one `results[]` row per document. */
 type DocRow = { readonly file: string; readonly violations: Violation[] };
 
 /**
- * A TREE check's rows. Each finding is grouped by the file that names it, so an
- * annotation points at the offending document. A tree with no findings keeps ONE
- * row for the directory: an empty `results[]` would be indistinguishable from a
- * run that selected nothing, and the row is what proves the tree was judged.
+ * see packages/commands/src/families/validation.ts `annotate` — a row's `file`
+ * is what an annotation names, so each finding is grouped by the document it is
+ * about. A tree with no findings keeps ONE row for the directory: an empty
+ * `results[]` would be indistinguishable from a run that selected nothing.
  */
 function treeRows(
   tree: string,
@@ -1180,9 +1180,10 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
         // diff map serves the line-level code arm and the file-level document arms.
         const changed = input.diffBase === undefined ? undefined : await changedLineRanges(context, input.diffBase);
         const ratchet = changed === undefined ? undefined : fileRatchet(changed);
-        // why: `file=` is checkout-relative, so the annotation boundary needs the
-        // checkout root. The envelope keeps the absolute paths it always carried;
-        // probing only when annotations are on keeps a plain run spawn-free.
+        // see packages/commands/src/families/validation.ts `annotate` - the
+        // annotation boundary needs the checkout root; the envelope keeps its
+        // absolute paths, and probing only under --annotations keeps a plain run
+        // spawn-free.
         const annotationRoot = annotations === undefined
           ? context.cwd
           : probeCheckoutRoot(context.cwd) ?? (await gitTop(context)) ?? context.cwd;

@@ -177,8 +177,8 @@ describe("performTagActions", () => {
     const git: Git = (argv) => {
       if (argv[0] === "push" && argv[2] === "refs/tags/v5") {
         majorPushes += 1;
-        // A protected tag: the remote rejected the ref for a reason a re-read
-        // and a fresh lease cannot change.
+        // see scripts/release-major-tag.ts `isLeaseConflict` - a protected tag
+        // rejects the ref for a reason a re-read and a fresh lease cannot change.
         throw new Error("! [remote rejected] refs/tags/v5 -> refs/tags/v5 (protected tag)\nerror: GH006: Protected tag update failed");
       }
     };

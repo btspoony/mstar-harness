@@ -34,10 +34,9 @@ export type ValidationResult = {
   message: string;
   fix?: string;
   /**
-   * The document this violation is about, when a check walks a TREE and one row
-   * covers many files (`lintSpecsTree`): the tree-relative path, or `README.md`
-   * for an index-level finding. A single-document check leaves it unset — its
-   * caller already knows the file.
+   * see packages/engine/src/lint.ts `lintSpecsTree` — the document a tree
+   * finding is about, tree-relative, or `README.md` for an index-level one. A
+   * single-document check leaves it unset because its caller names the file.
    */
   file?: string;
   /**
