@@ -1,10 +1,14 @@
-# Reusable lint workflow. A consumer repository adds one caller step:
+# Reusable lint workflow. A consumer repository adds one caller JOB — `uses:`
+# on a job, never on a step — and the job needs nothing else:
 #
-#   - uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
-#     with:
-#       checks: code
-#       version: 5.0.2
+#   jobs:
+#     lint:
+#       uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
+#       with:
+#         checks: code
+#         version: 5.0.2
 #
+# A caller with its own job graph pins it with `needs:` on that job instead.
 # The input table and the check -> command mapping are documented in
 # README.md ("CI lint workflow"). Every check runs `mstar-harness lint` with
 # `--profile <profile>` and, unless `annotations` is false, `--annotations`,

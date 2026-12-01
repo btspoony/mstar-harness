@@ -2164,40 +2164,43 @@ export function lintSpecsTree(dir: string, options: LintProfileOptions = {}): Ga
     const segments = doc.rel.split("/");
     const history = segments.slice(0, -1).find((segment) => SPECS_HISTORY_DIRS[segment] === true);
     if (!generic && history !== undefined) {
-      violations.push(
-        violation(
+      violations.push({
+        ...violation(
           "medium",
           "lint.specs.location-invalid",
           `${doc.rel}: spec sits under a history directory "${history}" - the tracked layer holds the current state only`,
           "move it to {SPECS_DIR}/<class>/<topic>.md; an old version belongs in {HARNESS_DIR}/archived/specs/ (local) or nowhere",
         ),
-      );
+        file: doc.rel,
+      });
     } else if (!generic && segments.length < 2) {
-      violations.push(
-        violation(
+      violations.push({
+        ...violation(
           "medium",
           "lint.specs.location-invalid",
           `${doc.rel}: spec sits at the root of the specs tree - every spec lives in a {class}/ subdirectory`,
           "move it to {SPECS_DIR}/<class>/<topic>.md and link it from README.md",
         ),
-      );
+        file: doc.rel,
+      });
     }
     for (const found of lintSpecsDoc(readFileSync(doc.path, "utf8"), doc.rel, options).violations) {
-      violations.push({ ...found, message: `${doc.rel}: ${found.message}` });
+      violations.push({ ...found, file: doc.rel, message: `${doc.rel}: ${found.message}` });
     }
   }
 
   const index = docs.find((doc) => doc.rel === "README.md");
   if (index === undefined) {
     if (specs.length > 0 && !generic) {
-      violations.push(
-        violation(
+      violations.push({
+        ...violation(
           "medium",
           "lint.specs.index-missing",
           `no README.md index in the specs tree (${specs.length} spec${specs.length === 1 ? "" : "s"} unindexed)`,
           "add {SPECS_DIR}/README.md with one relative link per spec; the table is a prose index, the catalog rows remain the registry",
         ),
-      );
+        file: "README.md",
+      });
     }
     return { ok: violations.length === 0, violations };
   }
@@ -2207,14 +2210,15 @@ export function lintSpecsTree(dir: string, options: LintProfileOptions = {}): Ga
   const linked = new Set(links.map((link) => link.replace(/^\.\//, "")));
   for (const link of linked) {
     if (existsSync(join(dir, link))) continue;
-    violations.push(
-      violation(
+    violations.push({
+      ...violation(
         "medium",
         "lint.specs.link-missing",
         `README.md: index link "${link}" does not resolve`,
         "fix the link target or delete the row - a dead index link is worse than no index",
       ),
-    );
+      file: "README.md",
+    });
   }
   // why: the two `lint.specs.link-missing` branches share a code, so the
   // mstar-only "not linked" arm is separated here, at the source.
@@ -2222,14 +2226,15 @@ export function lintSpecsTree(dir: string, options: LintProfileOptions = {}): Ga
   if (generic) return { ok: violations.length === 0, violations };
   for (const doc of specs) {
     if (linked.has(doc.rel)) continue;
-    violations.push(
-      violation(
+    violations.push({
+      ...violation(
         "medium",
         "lint.specs.link-missing",
         `${doc.rel}: not linked from README.md`,
         `add one row linking ${doc.rel}, or delete the spec if it no longer describes the current state`,
       ),
-    );
+      file: doc.rel,
+    });
   }
 
   return { ok: violations.length === 0, violations };

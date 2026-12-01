@@ -287,9 +287,11 @@ describe("lint --type specs", () => {
     );
     expect(result.status).toBe("refused");
     expect(JSON.stringify(result.details)).toContain("rerun mstar lint");
+    // see packages/commands/src/families/validation.ts lintDocLayer — one row
+    // per document: the spec and the missing index are separate results.
     const data = result.details as { results: Array<{ file: string; violations: unknown[] }> };
-    expect(data.results).toHaveLength(1);
-    expect(data.results[0]!.violations.length).toBeGreaterThan(0);
+    expect(data.results.map((row) => path.basename(row.file)).sort()).toEqual(["README.md", "store.md"]);
+    expect(data.results.every((row) => row.violations.length > 0)).toBe(true);
   });
 });
 
@@ -781,7 +783,9 @@ describe("lint --type adr|specs resolves its directory", () => {
       const result = await runLintInRepo(dir, { target: "elsewhere", type: "adr" });
       expect(result.status).toBe("refused");
       expect(JSON.stringify(result.details)).toContain("lint.adr.archive-line-missing");
-      expect(lintFiles(result)).toEqual([join(dir, "elsewhere")]);
+      // see packages/commands/src/families/validation.ts lintDocLayer — a tree
+      // finding names its own document, so the row is that file.
+      expect(lintFiles(result)).toEqual([join(dir, "elsewhere", "archived", "architecture", "2026-01-02-old.md")]);
     });
   });
 
@@ -915,6 +919,44 @@ describe("lint --type knowledge", () => {
       if (result.status !== "refused") throw new Error(`expected a refusal envelope, got ${result.status}`);
       expect(result.code).toBe("lint.corpus.absent");
       expect(existsSync(join(dir, ".agents"))).toBe(false);
+    });
+  });
+});
+
+describe("lint on a connection that declared no workspace", () => {
+  /** see packages/commands/src/families/validation.ts `pathInputs` — an MCP
+   * connection without `--workspace` publishes `launchDirectory: true`, so its
+   * `cwd` is the HOST's checkout; a run that took an omitted target from it
+   * would answer about a repository the caller never named. */
+  async function runLaunchDirectoryLint(cwd: string, input: Record<string, unknown>) {
+    const definition = lintDefinition();
+    const base = invocation(cwd);
+    return definition.execute(definition.input.parse({ profile: "mstar", ...input }), { ...base, launchDirectory: true });
+  }
+
+  test("an omitted target refuses and asks for one instead of reading the launch directory", async () => {
+    await withRepo({ "docs/knowledge/conventions/example.md": knowledgeDoc }, async (dir) => {
+      const result = await runLaunchDirectoryLint(dir, { type: "knowledge" });
+      if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
+      expect(result.code).toBe("command.invalid-input");
+      expect(result.message).toContain("the lint target would come from this invocation's working directory");
+      expect(result.details?.recovery).toContain("mstar mcp --workspace");
+    });
+  });
+
+  test("an omitted target with no --type refuses too, rather than resolving the cwd", async () => {
+    await withRepo({ "scan.ts": "const a = 1;\n" }, async (dir) => {
+      const result = await runLaunchDirectoryLint(dir, {});
+      expect(result.status).toBe("usage");
+      expect(result.code).toBe("command.invalid-input");
+    });
+  });
+
+  test("a named absolute target still runs, so the rule refuses only the launch defaults", async () => {
+    await withRepo({ "docs/knowledge/conventions/example.md": knowledgeDoc }, async (dir) => {
+      const result = await runLaunchDirectoryLint(dir, { target: join(dir, "docs/knowledge"), type: "knowledge" });
+      expect(result).toMatchObject({ status: "ok", exitCode: 0 });
+      expect(lintFiles(result)).toEqual([join(dir, "docs/knowledge", "conventions", "example.md")]);
     });
   });
 });
@@ -1375,10 +1417,12 @@ describe("lint --annotations", () => {
       const withFlag = await runLintCapture(dir, { target: "scan.ts", annotations: true });
       expect(JSON.stringify(withFlag.envelope)).toBe(JSON.stringify(without.envelope));
       expect(without.stderr).toEqual(["unclassified comments: 0"]);
-      const file = join(dir, "scan.ts");
+      // see packages/commands/src/families/validation.ts annotate — `file=` is
+      // checkout-relative so the runner can resolve it; the envelope keeps the
+      // absolute path, which the equality above already pins.
       expect(withFlag.stderr).toEqual([
         "unclassified comments: 0",
-        `::error file=${file},line=1::lint.simplify.no-upgrade-path - shortcut marker at line 1 records no bound - state when to upgrade or where its removal is tracked (comments.md \u00a7 Markers)`,
+        "::error file=scan.ts,line=1::lint.simplify.no-upgrade-path - shortcut marker at line 1 records no bound - state when to upgrade or where its removal is tracked (comments.md \u00a7 Markers)",
       ]);
     });
   });
@@ -1387,7 +1431,7 @@ describe("lint --annotations", () => {
     await withTree({ "bad/SKILL.md": "# Body\n" }, async (dir) => {
       const { envelope, stderr } = await runLintCapture(dir, { target: "bad/SKILL.md", annotations: true });
       if (envelope.status !== "refused") throw new Error(`expected a refusal envelope, got ${envelope.status}`);
-      expect(stderr).toEqual([`::error file=${join(dir, "bad/SKILL.md")}::lint.frontmatter.missing - no YAML frontmatter block found \u2014 a skill file must open with a \`---\` fenced frontmatter (mstar-skill-authoring \u00a7 Frontmatter Contract)`]);
+      expect(stderr).toEqual(["::error file=bad/SKILL.md::lint.frontmatter.missing - no YAML frontmatter block found \u2014 a skill file must open with a `---` fenced frontmatter (mstar-skill-authoring \u00a7 Frontmatter Contract)"]);
     });
   });
 
@@ -1395,7 +1439,7 @@ describe("lint --annotations", () => {
     await withRepo({ "docs/esc,a:b.md": "[x](missing%20target.md)\n" }, async (dir) => {
       const { stderr } = await runLintCapture(dir, { target: "docs", type: "markdown", annotations: true });
       expect(stderr).toEqual([
-        `::error file=${join(dir, "docs")}/esc%2Ca%3Ab.md,line=1::lint.markdown.link-missing-target - link "missing%2520target.md" is missing-target at line 1`,
+        `::error file=docs/esc%2Ca%3Ab.md,line=1::lint.markdown.link-missing-target - link "missing%2520target.md" is missing-target at line 1`,
       ]);
     });
   });
@@ -1411,9 +1455,32 @@ describe("lint --annotations", () => {
       const { stderr } = await runLintCapture(dir, { target: "scan.ts", diffBase: "HEAD~1", annotations: true });
       const errors = stderr.filter((line) => line.startsWith("::error "));
       expect(errors).toEqual([
-        expect.stringContaining(`file=${join(dir, "scan.ts")},line=1::lint.comment.unclassified`),
-        expect.stringContaining(`file=${join(dir, "scan.ts")},line=3::lint.comment.pointer-unresolved`),
+        expect.stringContaining("file=scan.ts,line=1::lint.comment.unclassified"),
+        expect.stringContaining("file=scan.ts,line=3::lint.comment.pointer-unresolved"),
       ]);
+    });
+  });
+
+  test("a document tree annotates the OFFENDING document, never the corpus directory", async () => {
+    // see packages/commands/src/families/validation.ts lintDocLayer — the specs
+    // tree check emits one row per document, so an annotation names the file a
+    // reviewer has to open; a row for the corpus directory would point at none.
+    await withRepo({
+      "docs/specs/README.md": SPECS_README.replace("architecture/store.md", "architecture/store-v2.md"),
+      "docs/specs/architecture/store-v2.md": SPEC,
+      "docs/specs/architecture/other.md": "# Other\n",
+    }, async (dir) => {
+      const { envelope, stderr } = await runLintCapture(dir, { target: "docs/specs", type: "specs", annotations: true });
+      expect(envelope.status).toBe("refused");
+      const errors = stderr.filter((line) => line.startsWith("::error "));
+      expect(errors.length).toBeGreaterThan(0);
+      // No annotation names the corpus directory itself.
+      expect(errors.every((line) => !line.startsWith("::error file=docs/specs,") && !line.startsWith("::error file=docs/specs:"))).toBe(true);
+      expect(errors.some((line) => line.startsWith("::error file=docs/specs/architecture/store-v2.md:") || line.includes("file=docs/specs/architecture/store-v2.md,"))).toBe(true);
+      expect(errors.some((line) => line.includes("docs/specs/architecture/other.md"))).toBe(true);
+      // The envelope keeps its absolute rows, so the two spellings never drift.
+      const rows = (envelope.details as { results: { file: string }[] }).results;
+      expect(rows.every((row) => row.file.startsWith(join(dir, "docs", "specs")))).toBe(true);
     });
   });
 });
