@@ -1639,6 +1639,18 @@ describe("lint --annotations", () => {
     });
   });
 
+  test("a row whose subject is not a file reports how many annotations were skipped", async () => {
+    // see packages/commands/src/families/validation.ts `annotate` — an ADR bucket
+    // failure names a DIRECTORY, so with no borrowed record under it the row has
+    // no file to annotate and the run counts the skip instead of dropping it.
+    await withRepo({ "docs/adr/implemented/architecture/2026-01-01-base.md": ADR }, async (dir) => {
+      mkdirSync(join(dir, "docs/adr/nonsense/architecture"), { recursive: true });
+      writeFileSync(join(dir, "docs/adr/nonsense/architecture/2026-01-02-new.md"), ADR);
+      const { stderr } = await runLintCapture(dir, { target: join(dir, "docs/adr"), type: "adr", annotations: true });
+      expect(stderr.some((line) => /annotations skipped: \d+ \(subject not a file\)/.test(line))).toBe(true);
+    });
+  });
+
   test("a checkout reached through a symlink still annotates a root-relative `file=`", async () => {
     // see packages/commands/src/families/validation.ts `annotate` — the rows are
     // built from the LEXICAL cwd while the checkout root probes canonical, so a
