@@ -1527,4 +1527,16 @@ describe("lint --annotations", () => {
       expect(stderr.filter((line) => line.startsWith("::error "))).toEqual([]);
     });
   });
+
+  test("an in-checkout document under `..notes` keeps a root-relative `file=`", async () => {
+    // see packages/commands/src/families/validation.ts `annotate` - `..notes`
+    // is inside the checkout, but its relative spelling begins with `..`, so a
+    // prefix test would emit the absolute path a runner cannot resolve.
+    await withRepo({ "..notes/index.md": "[gone](absent.md)\n" }, async (dir) => {
+      const { stderr } = await runLintCapture(dir, { target: "..notes", type: "markdown", annotations: true });
+      const errors = stderr.filter((line) => line.startsWith("::error "));
+      expect(errors.length).toBeGreaterThan(0);
+      expect(errors.every((line) => line.startsWith("::error file=..notes/index.md"))).toBe(true);
+    });
+  });
 });
