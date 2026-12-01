@@ -1372,16 +1372,20 @@ describe("native coordinator tool on the ACTIVE route", () => {
     expect(String(bound.content[0]?.text)).not.toContain("sessions/");
     expect(await activeCoordinatorOf(repo, workflowId)).toBe(hostId);
 
-    // A second bind is the ENGINE's own ownership refusal — with the recorded
-    // holder and its structured recovery problem preserved — and nothing moves.
+    // see packages/engine/src/execution-store.ts: the live holder's second bind
+    // replays; the foreign-holder refusal is covered by the next case.
+    const operationsAfterFirst = executionOperationCount(repo);
     const again = await harness.runCoordinatorTool({ operation: "bind", workflowId });
-    expect(again.isError).toBe(true);
-    expect(coordinatorCodeOf(again)).toBe("execution.session-unavailable");
-    const refusal = again.details.mstarCoordinator as Record<string, unknown>;
-    expect(refusal.holder).toBe(hostId);
-    expect(Array.isArray(refusal.available_work)).toBe(true);
-    expect(typeof refusal.loadedEntry).toBe("string");
+    expect(again.isError).toBe(false);
+    expect(again.details.ok).toBe(true);
+    expect(again.details.mstarCoordinator).toMatchObject({
+      workflowId,
+      sessionId: hostId,
+      role: "coordinator",
+      replayed: true,
+    });
     expect(await activeCoordinatorOf(repo, workflowId)).toBe(hostId);
+    expect(executionOperationCount(repo)).toBe(operationsAfterFirst);
   }, 120_000);
 
   test("a stale supplied CAS and a wrong-holder stop proof are refused through the registered handler without moving the owner", async () => {
