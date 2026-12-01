@@ -21,8 +21,13 @@
 
 ## Hotfix 例外（full）
 
-- 允许路径：`specify(min) -> plan(min) -> implement`
-- 必须补记：
-  - 事后 `clarify/RCA`
-  - 触发条件、影响范围、修复与回滚摘要
+**热修通道（hotfix lane）**：修复量级为几行、且落在既有分支上时选它；它选中的就是既有压缩路径本身，不新增任何门禁。
+
+- **gets**：修复的 PR 在任何 workflow/plan 注册之前开出。
+- **skips**：只跳过 PR 前的那一次注册；压缩路径的门禁集合不变 —— `specify(min) -> plan(min) -> implement` 加事后补记。
+- **owed**：注册随事后补记一并偿还，最迟在该行进入 `InReview` 时落地（QC 报告需要 plan 行），任何情况下都在 `Done` 之前；QC / review 义务不变（`QC mode: single`）。PR bot 的 review 时序不设定这个截止点 —— **延后，从不豁免**。
+
+**必须补记**：事后 `clarify/RCA`；触发条件、影响范围、修复与回滚摘要。
+
+**示例**：既有分支上出现几行的 CI 修复（例如一处 lint 失败）。修复 commit 与其 PR 先行开出，无需先注册 workflow/plan；随后补记 `clarify/RCA` 与触发条件 / 影响范围 / 修复 / 回滚摘要，并在该行进入 `InReview` 前登记 workflow/plan 行；QC 与 `Done` 前义务照常。
 

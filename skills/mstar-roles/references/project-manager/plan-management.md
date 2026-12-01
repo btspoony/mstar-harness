@@ -68,7 +68,7 @@ If legacy plan directories already exist, reuse them; avoid dual-structure dupli
 - Standalone development plans: row `Done` is not workflow completion — the delivery tail (see PM Responsibilities) runs to proved merge + terminal close before the workflow closes.
 - Standalone report-only plans: row `Done` is likewise not workflow completion — the close (`status workflow-close`) plus the close-out projection finish it, and no PR or merge exists on this kind.
 - Iterations: the terminal close proves the delivery chain landed — the engine refuses `completed` while the `branch.integration` tip is not an ancestor of the resolved `branch.target` (`PHASE6_DELIVERY_MERGE_UNPROVEN`), so a partially merged stack stays `running` until it lands or is honestly closed with `--status stopped`.
-- Hotfix path may be compressed, but requires post-fix clarify/RCA follow-up note.
+- Hotfix path may be compressed, but requires post-fix clarify/RCA follow-up note. For work already on a branch the PR precedes registration — it opens before any workflow/plan registration, and registration lands with the post-implement back-fill, no later than the row's entry into `InReview` and in all cases before `Done`. The PR bot's review timing does not set that deadline, and "waived" does not describe registration. The lane's criterion and its gets / skips / owed boundary live in `mstar-phase-gates` § Hotfix 例外 and its `playbook-vs-hotfix.md` § Hotfix 例外（full）.
 - New constraints during implement: write back to plan before continuing.
 
 ## Hard Blocks
