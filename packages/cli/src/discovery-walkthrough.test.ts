@@ -288,28 +288,26 @@ describe("#324 fixture discovery walkthrough", () => {
       );
       expect(wrongKind.status).toBe("refused");
       expect(wrongKind.code).toBe("execution.token-kind");
-      if (!Array.isArray(wrongKind.next) || wrongKind.next.length === 0) {
-        throw new Error("the token-kind refusal published no continuation");
+      if (!Array.isArray(wrongKind.next) || wrongKind.next.length !== 2) {
+        throw new Error("the token-kind refusal published no read-then-retry continuation");
       }
-      // The refusal's own continuation is the retry: the workflow-token read, then
-      // the same bind with that token.
-      const fill = (token: string): string => {
-        if (token === "<workflow-id>") return "wf-wrong";
-        if (token !== "<current-token>") return token;
-        const workflows = envelope(cli(["status", "validate"], wrongFixture).stdout).data.workflows;
-        const entry = Array.isArray(workflows)
-          ? (workflows as Array<{ id: string; token: string }>).find((workflow) => workflow.id === "wf-wrong")
-          : undefined;
-        if (entry === undefined) throw new Error("the fixture published no workflow token");
-        return entry.token;
-      };
-      let bound: Envelope | undefined;
-      for (const argv of wrongKind.next) {
-        const filled = argv.slice(1).map(fill);
-        bound = envelope(cli(filled, wrongFixture).stdout);
-        expect({ command: filled.join(" "), status: bound.status }).toEqual({ command: filled.join(" "), status: "ok" });
-      }
-      expect(bound?.data.data).toMatchObject({ workflowId: "wf-wrong", role: "coordinator", sessionId: "walk-coord" });
+      // No session exists to resume yet, so the published recovery names the token
+      // read instead of a resume reference.
+      const recovery = String(wrongKind.details?.recovery ?? "");
+      expect(recovery).not.toContain("--resume-ref");
+      expect(recovery).toContain("mstar status validate");
+      // Run the refusal's own continuation, consuming the token the read publishes:
+      // the workflow-token read, then the same bind with that token.
+      const [readArgv, retryArgv] = wrongKind.next as [string[], string[]];
+      const tokenRead = envelope(cli(readArgv.slice(1), wrongFixture).stdout);
+      expect(tokenRead.status).toBe("ok");
+      const workflows = tokenRead.data.workflows as Array<{ id: string; token: string }> | undefined;
+      const freshToken = workflows?.find((workflow) => workflow.id === "wf-wrong")?.token;
+      if (freshToken === undefined) throw new Error("the workflow-token read published no token for wf-wrong");
+      const retry = retryArgv.slice(1).map((token) => token === "<workflow-id>" ? "wf-wrong" : token === "<current-token>" ? freshToken : token);
+      const bound = envelope(cli(retry, wrongFixture).stdout);
+      expect({ command: retry.join(" "), status: bound.status }).toEqual({ command: retry.join(" "), status: "ok" });
+      expect(bound.data.data).toMatchObject({ workflowId: "wf-wrong", role: "coordinator", sessionId: "walk-coord" });
     } finally {
       rmSync(wrongScratch, { recursive: true, force: true });
       rmSync(wrongFixture, { recursive: true, force: true });
@@ -425,14 +423,41 @@ describe("#324 fixture discovery walkthrough", () => {
     }
     const covered: string[] = [];
     // see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md (R3)
-    // The published continuation is the contract: every `next[]` entry must run.
+    // Both published surfaces are the contract: every `next[]` entry and every
+    // command its Recovery text names must run. One placeholder names one value
+    // per refusal, and a command named in both places is proven once.
+    const recoveryArgv = (refusal: Envelope): string[][] => {
+      const recovery = String(refusal.details?.recovery ?? "");
+      return recovery
+        .split(/;|,\s|\band\b|\bthen\b|\bso\b/)
+        .flatMap((clause) => {
+          const at = clause.search(/\bmstar\b/);
+          return at < 0 ? [] : [clause.slice(at)];
+        })
+        .map((command) => command.replace(/`/g, "").trim().replace(/\.$/, "").split(/\s+/));
+    };
     const runRecovery = (refusal: Envelope, session = holder) => {
       covered.push(refusal.code);
       if (!Array.isArray(refusal.next) || refusal.next.length === 0) {
         throw new Error(`refusal ${refusal.code} publishes no continuation`);
       }
-      for (const argv of refusal.next) {
-        const filled = argv.slice(1).map(fill);
+      const values = new Map<string, string>();
+      const value = (token: string): string => {
+        const known = values.get(token);
+        if (known !== undefined) return known;
+        const filled = fill(token);
+        values.set(token, filled);
+        return filled;
+      };
+      const published = [...refusal.next, ...recoveryArgv(refusal)];
+      // A Recovery sentence that names no runnable command leaves the caller to guess.
+      expect({ code: refusal.code, runsFromProse: published.length > refusal.next.length }).toEqual({ code: refusal.code, runsFromProse: true });
+      const commands = new Map<string, string[]>();
+      for (const argv of published) {
+        const filled = argv.slice(1).map(value);
+        commands.set(filled.join("\u0000"), filled);
+      }
+      for (const filled of commands.values()) {
         const result = run(filled, session);
         expect({ command: filled.join(" "), status: result.status }).toEqual({ command: filled.join(" "), status: "ok" });
       }

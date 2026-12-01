@@ -107,7 +107,7 @@ function bindNoopValueRefusal(error: CommanderError, command: string, argv: read
     : scanArgv(argv, definition).positionals.find((at) => argv[at] === token);
   if (flag === undefined || token === undefined || index === undefined) return null;
   const refusal = BIND_NOOP_VALUE_REFUSALS[flag];
-  const retry = ["mstar", ...argv.slice(2).filter((_, offset) => offset + 2 !== index)];
+  const retry = ["mstar", ...argv.slice(2).filter((_, offset) => offset + 2 !== index)].map(shellWord).join(" ");
   return usageEnvelope(command, refusal.message, {
     diagnostics: [{
       code: "command.invalid-input",
@@ -116,7 +116,15 @@ function bindNoopValueRefusal(error: CommanderError, command: string, argv: read
       argvIndex: index,
       token,
     }],
-  }, `Retry the same command with only ${token} removed: ${retry.join(" ")}.`);
+  }, `Retry the same command with only ${token} removed: ${retry}.`);
+}
+
+/**
+ * Render one argv word so the retry stays the same command when pasted: a value
+ * with spaces, quotes or shell metacharacters keeps its boundary as one argument.
+ */
+function shellWord(word: string): string {
+  return /^[A-Za-z0-9_@%+,./:=-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 }
 
 /**

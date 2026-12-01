@@ -444,6 +444,11 @@ async function failure(id: string, error: unknown, call: Call): Promise<CommandE
                   // The supplied --expect is not the workflow header's CURRENT token;
                   // see packages/engine/src/execution-store.ts (assertExecutionToken).
                   ? "The presented --expect token is not the workflow header's current token, so nothing was bound. Read the current token with mstar status validate and retry mstar plan bind --workflow <workflow-id> --expect <current-token>."
+                : id === "plan.bind" && code === "execution.token-kind"
+                  // The supplied --expect names another address, so no session
+                  // exists to resume yet; the repair is this workflow's own token.
+                  // see packages/engine/src/execution-store.ts (assertExecutionToken)
+                  ? "The presented --expect token belongs to a different address, so nothing was bound and no session reference exists yet. Read this workflow's current token with mstar status validate, then retry mstar plan bind --workflow <workflow-id> --expect <current-token>."
                 : id === "plan.bind"
                   ? "The registered workflow and current coordinator identity must match; a first bind is mstar plan bind --workflow <workflow-id>, and an existing binding is resumed through its active session reference with mstar plan bind --resume-ref <session-ref>."
                 : id === "plan.show"

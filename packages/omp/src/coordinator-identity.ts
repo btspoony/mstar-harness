@@ -829,7 +829,8 @@ function shellCommandWords(command: string): string[][] {
 /**
  * The managed coordinator bind, classified from the shell command that is
  * actually run: any `mstar plan bind` subcommand that does not carry
- * `--resume-ref` (that form is the read-only resume).
+ * `--resume-ref` (that form is the read-only resume) and does not ask for
+ * `--help` (that form prints usage and exits before any write).
  *
  * This is intentionally not a shell parser and fences no arbitrary native code.
  * It reads the line as shell *words* — quoted spans, `#` comments and escapes
@@ -846,9 +847,12 @@ function isManagedCoordinatorBind(command: string): boolean {
     let program = 0;
     while (program < words.length && ENV_ASSIGNMENT_RE.test(words[program]!)) program += 1;
     if (CLI_PROGRAMS[words[program] ?? ""] !== true) continue;
-    // The subcommand pair, then whether the caller asked for the read-only resume.
+    // The subcommand pair, then whether the call only reads: usage or the resume.
     if (words[program + 1] !== "plan" || words[program + 2] !== "bind") continue;
-    if (!words.slice(program + 3).some((word) => word === "--resume-ref" || word.startsWith("--resume-ref="))) return true;
+    const rest = words.slice(program + 3);
+    // An informational `--help`/`-h` never writes, so it is not the managed bind.
+    if (rest.some((word) => word === "--help" || word === "-h")) continue;
+    if (!rest.some((word) => word === "--resume-ref" || word.startsWith("--resume-ref="))) return true;
   }
   return false;
 }

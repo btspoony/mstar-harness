@@ -356,6 +356,16 @@ describe("an explicit false on a plan bind no-op flag refuses with the omit reco
     });
   }
 
+  test("a retry keeps a spaced option value as one argument", async () => {
+    const envelope = await runCliMappingParserErrors([
+      "plan", "bind", "--workflow", "wf-bind",
+      "--harness", "/tmp/work tree/.mstar", "--execution=false",
+    ]);
+    const details = envelope.details as { recovery?: string } | undefined;
+    // Pasting the retry must reach the same root, so the value keeps its boundary.
+    expect(details?.recovery).toContain("mstar plan bind --workflow wf-bind --harness '/tmp/work tree/.mstar'");
+  });
+
   test("a token after `--` is not remapped to the no-op refusal", async () => {
     const envelope = await runCliMappingParserErrors(["plan", "bind", "--workflow", "wf-bind", "--", "--execution=false"]);
     const details = envelope.details as { recovery?: string; diagnostics?: Array<Record<string, unknown>> } | undefined;
