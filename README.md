@@ -157,6 +157,8 @@ Further detail: [`docs/runtime-reference.md`](docs/runtime-reference.md#mcp).
 
 ## CI lint workflow
 
+For the complete caller workflow, input reference, corpus setup, and troubleshooting, see the [reusable lint workflow guide](docs/reusable-lint-workflow.md).
+
 A consumer repository runs the lint checks in its own CI with one job and gets a GitHub annotation on each violation:
 
 ```yaml

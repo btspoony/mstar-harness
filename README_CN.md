@@ -158,6 +158,8 @@ mstar-harness dashboard
 
 ## CI lint 工作流
 
+完整的调用 workflow、输入参考、语料配置与故障排查见[可复用 lint workflow 指南](docs/reusable-lint-workflow.md)。
+
 消费方仓库用一个 job 即可在自己的 CI 中运行这些 lint 检查，每个违规都会产生一条 GitHub annotation：
 
 ```yaml

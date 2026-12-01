@@ -56,12 +56,12 @@ distribution surface. No second package exists.
    `annotations`. It pins the CLI version, validates it against the called
    workflow's own identity for a foreign caller, probes the installed CLI for
    the newer flags, and is exercised by a self-test job in this repository's
-   CI. The identity comes from the runner's `GITHUB_WORKFLOW_REF` /
-   `GITHUB_WORKFLOW_SHA`: `github.workflow_ref` / `github.workflow_sha` are
-   bound to the CALLER in a reusable workflow, and the `job` context defines no
-   such properties at all. The release flow maintains a floating `v<major>` tag
-   through `scripts/release-major-tag.ts`, leasing the tag object so a stale
-   annotated tag can be repaired.
+   CI. The identity comes from `job.workflow_ref` / `job.workflow_sha`, which
+   name the called reusable workflow and its commit. `github.workflow_ref` /
+   `github.workflow_sha` and the runner's `GITHUB_WORKFLOW_REF` /
+   `GITHUB_WORKFLOW_SHA` name the caller. The release flow maintains a
+   floating `v<major>` tag through `scripts/release-major-tag.ts`, leasing the
+   tag object so a stale annotated tag can be repaired.
 
 ## Alternatives considered
 
