@@ -81,6 +81,7 @@ import { readExecutionAuthority } from "./execution-read.js";
 import {
   commitExecutionRegistration,
   registerShippedCatalogExecution,
+  setRegistrationAbsenceGapForTest,
   setRegistrationJournalGapForTest,
   setRegistrationSettlementGapForTest,
 } from "./execution-registration.js";
@@ -463,6 +464,15 @@ async function plantPendingJournal(context: StoreContext, operationId: string, w
       "insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, " +
         "after_versions_json, result_json, created_at, updated_at) values (?, 'hash', 'prepared', ?, '{}', '{}', null, ?, ?)",
     ).run(operationId, JSON.stringify({ version: 1, workflow: { kind: "plan", workflowId } }), TS, TS);
+  } finally {
+    db.close();
+  }
+}
+
+function dropExecutionJournal(context: StoreContext): void {
+  const db = new DatabaseSync(join(context.harnessDir, "store.db"));
+  try {
+    db.exec("drop table catalog_operations");
   } finally {
     db.close();
   }
@@ -2496,6 +2506,63 @@ describe("remotely bound registration reservation reconciliation", () => {
     expect(await intentPhases(fixture.context, "op-unfrozen")).toEqual(["declined"]);
     await withExecutionTransaction(fixture.context, (tx) => assertNoPendingCompositeForWorkflow(tx, WORKFLOW_ID));
     expect(await commitExecutionRegistration(context, request)).toEqual(receipt);
+  });
+
+  test("an unreadable remote cache does not block a clean registration", async () => {
+    const fixture = await remoteFixture("remote-cache-unreadable");
+    dropExecutionJournal(fixture.context);
+    writeFileSync(resolveCollaborationLocation(fixture.context).dbPath, "not a sqlite database");
+    const request = legacyRemoteRequest(fixture, "op-cache-unreadable", "20260921-cache-unreadable", "Cache unreadable");
+
+    const receipt = await commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), request);
+    expect(receipt).toMatchObject({ operationId: "op-cache-unreadable", workflowId: WORKFLOW_ID, recovered: false });
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 1 });
+  });
+
+  test("a mismatched remote cache does not block a clean registration", async () => {
+    const fixture = await remoteFixture("remote-cache-mismatched");
+    const other = await remoteFixture("remote-cache-mismatched-source");
+    dropExecutionJournal(fixture.context);
+    writeFileSync(
+      resolveCollaborationLocation(fixture.context).dbPath,
+      readFileSync(resolveCollaborationLocation(other.context).dbPath),
+    );
+    const request = legacyRemoteRequest(fixture, "op-cache-mismatched", "20260921-cache-mismatched", "Cache mismatched");
+
+    const receipt = await commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), request);
+    expect(receipt).toMatchObject({ operationId: "op-cache-mismatched", workflowId: WORKFLOW_ID, recovered: false });
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 1 });
+  });
+
+  test("a sibling frozen after the absence read is not orphaned", async () => {
+    const fixture = await remoteFixture("remote-concurrent-freeze-window");
+    const canonical = legacyRemoteRequest(fixture, "op-freeze-race-a", "20260921-freeze-race-a", "Freeze race A");
+    const sibling = legacyRemoteRequest(fixture, "op-freeze-race-b", "20260921-freeze-race-b", "Freeze race B");
+    await seedPreparedRemoteRegistration(fixture, canonical, { freeze: false });
+    const seededSibling = await seedPreparedRemoteRegistration(fixture, sibling, { freeze: false });
+    setRegistrationAbsenceGapForTest(async () => {
+      await prepareRemoteProjectWrite(fixture.context, {
+        projectId: REMOTE_IDS.projectId,
+        operationId: seededSibling.remoteOperationId,
+        executionKey: null,
+        reservation: null,
+        next: (current) => current,
+        origin: { verb: "execution-register", request: { projectId: REMOTE_IDS.projectId, delta: sibling.delta } },
+      });
+    });
+    let refusal: { code: string; message: string; details?: unknown };
+    try {
+      refusal = await refusalOf(() => commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), canonical));
+    } finally {
+      setRegistrationAbsenceGapForTest(undefined);
+    }
+    expect(refusal.code).toBe("collaboration.operation-partial");
+    expect(detailsOf(refusal).operation_ids).toContain("op-freeze-race-b");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 0 });
+    expect(await intentPhases(fixture.context, "op-freeze-race-a")).toEqual(["prepared"]);
+    expect(await intentPhases(fixture.context, "op-freeze-race-b")).toEqual(["prepared"]);
+    expect(outboxRows(fixture.context)).toHaveLength(1);
+    expect(outboxRows(fixture.context)[0]!.state).toBe("enqueued");
   });
 
   test("a pre-existing pending catalog journal blocks the remote execution-only path", async () => {
