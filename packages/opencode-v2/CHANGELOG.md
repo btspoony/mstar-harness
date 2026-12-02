@@ -1,6 +1,16 @@
 # @mstar-harness/opencode-v2 Changelog
 
 
+## [5.1.0] - 2026-12-02
+
+### Fixed
+
+- **Live OpenCode pin text matches the installed manifests.** V1 citations now name `@opencode-ai/plugin` 1.19.6, and V2 citations name `@opencode/plugin` and `@opencode/schema` 2.4.2. The V2 shape receipts that moved with that pin were rechecked against the installed declarations: `Plugin.define` is `dist/effect/plugin.d.ts:62-66`, `Tool.Error` is `dist/tool.d.ts:76`, and session bootstrap messages are `Array<SessionRequestMessage>` (`dist/effect/session.d.ts:23-37`). `tool.execute.before` on V1 is still `Promise<void>`, and the V2 `$schema` / `Mcp.LocalConfig` / agent-mode / permission-rule shapes are unchanged at the new pin. Dependency versions and historical changelogs were not rewritten.
+
+- Version alignment with harness **5.1.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.1.0**.
+
 ## [5.0.1] - 2026-11-30
 
 - Version alignment with harness **5.0.1**.
