@@ -213,6 +213,13 @@ const CATALOG_RESTORE_HISTORY_SCHEMA = z.object({
   }),
 });
 
+const CATALOG_RESTORE_CANDIDATE_SCHEMA = z.object({
+  version: z.literal(2),
+  imageSha256: z.custom<unknown>((value) => value !== undefined),
+  authority: z.custom<unknown>((value) => value !== undefined),
+  restoredFrom: z.custom<unknown>((value) => value !== undefined),
+});
+
 type CatalogArchiveIdentity = Readonly<{ storeId: string; epoch: number }>;
 type CatalogArchiveRow = Readonly<{ request_hash: unknown; result_json: unknown }>;
 
@@ -237,11 +244,7 @@ function catalogRestorePredecessors(db: StoreDb): ReadonlyMap<string, CatalogArc
     )
     .all() as Array<{ operation_id?: unknown; request_hash?: unknown; result_json?: unknown }>;
   for (const row of rows) {
-    if (
-      typeof row.operation_id !== "string" ||
-      typeof row.request_hash !== "string" ||
-      typeof row.result_json !== "string"
-    ) {
+    if (typeof row.operation_id !== "string" || typeof row.result_json !== "string") {
       throw corruptArchive("its restore history is malformed");
     }
     let raw: unknown;
@@ -250,6 +253,9 @@ function catalogRestorePredecessors(db: StoreDb): ReadonlyMap<string, CatalogArc
     } catch {
       throw corruptArchive("its restore history is not JSON");
     }
+    const candidate = CATALOG_RESTORE_CANDIDATE_SCHEMA.safeParse(raw);
+    if (!candidate.success) continue;
+    if (typeof row.request_hash !== "string") throw corruptArchive("its restore history is malformed");
     const parsed = CATALOG_RESTORE_HISTORY_SCHEMA.safeParse(raw);
     if (!parsed.success) throw corruptArchive("its restore history does not match the restore receipt schema");
     // hash-gate: authorized — restore lineage is authoritative only when the receipt request_hash equals the imageSha256 frozen with that restore.

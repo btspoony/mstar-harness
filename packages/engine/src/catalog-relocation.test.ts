@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, expect, test } from "bun:test";
 import { readExecutionCatalogPin } from "./coordination.js";
+import { registerProject } from "./project.js";
 import { resolveCollaborationLocation, type CollaborationLocation } from "./collaboration-identity.js";
 import {
   ACTIVATION_PROTOCOL_VERSION,
@@ -420,6 +421,31 @@ test("restore lineage preserves the original clone receipt and lets a later clon
   expect(restored.storeId).not.toBe(firstRestore.storeId);
   expect(restored.epoch).toBe(firstRestore.epoch + 1);
 
+  await registerProject(
+    cloneA.context,
+    { projectId: "p-setup", title: "Project Setup", relativePath: "projects/p-setup" },
+    { operationId: "restore:project-setup" },
+  );
+  const callerOwned = new DatabaseSync(cloneA.location.dbPath);
+  try {
+    callerOwned
+      .prepare(
+        "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
+          "values ('standalone', 'restore:lookalike', ?, ?, ?)",
+      )
+      .run(
+        "0".repeat(64),
+        JSON.stringify({
+          version: 2,
+          imageSha256: "0".repeat(64),
+          authority: { storeId: "caller-owned", epoch: 1 },
+        }),
+        AT,
+      );
+  } finally {
+    callerOwned.close();
+  }
+
   expect((await preflightUpgrade(cloneA.context)).action).toBe("none");
   const staged = new DatabaseSync(storeDbPath(cloneA.context));
   try {
@@ -451,7 +477,8 @@ test("restore lineage preserves the original clone receipt and lets a later clon
   const restoreReceipt = tamperedHistory
     .prepare(
       "select operation_id, request_hash, result_json from collaboration_operations " +
-        "where operation_id like 'restore:%' order by operation_id limit 1",
+        "where operation_id like 'restore:%' and result_json like '%\"restoredFrom\"%' " +
+        "order by operation_id limit 1",
     )
     .get() as { operation_id: string; request_hash: string; result_json: string };
   try {
