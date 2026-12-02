@@ -6,6 +6,53 @@
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-02
+
+### Added
+
+- 新增两个已发布的 `mstar lint` 类型。`--type knowledge` 遍历解析出的 knowledge 语料（`.mstarc` 的 `knowledge_dir` 或文档化的候选链，绝不创建），对每个 `**/*.md` 校验 knowledge schema，并跳过 basename 为 `README.md` 的文件；catalog 完整性属 `store.db` 查询，不在该类型内，FILE 目标会被拒绝并指向 `mstar compound validate`。`--type markdown` 在指定目录下把受版本控制的 Markdown 的每个链接与标题锚点对照 checkout 的完整 tracked 集合解析，报出 `lint.markdown.link-missing-target`、`link-escapes-root`、`link-invalid-encoding`、`link-unreadable`、`anchor-missing` 与 `anchor-unsupported-fragment`，每行带 1-based 的 `line`。
+- 段落折行为显式 opt-in：`--wrap`（默认关闭）为跨越多个物理行的段落追加 `lint.markdown.paragraph-wrapped`。
+- 把 Markdown 链接/锚点扫描器与段落锚定守卫迁入 `@mstar-harness/engine`（`checkMarkdownLinks`、`readTrackedMarkdown`、`checkParagraphAnchoring`），连同它们导入的七个运行时依赖，使消费方安装即可用；`scripts/drift-lint.ts` 仍把本仓库自己的生成镜像与 CHANGELOG 排除集作为适配器参数传给引擎模块，引擎模块自身不排除任何文件。
+- `mstar lint` 新增 `--annotations`：可选开关，对每个违规在 stderr 输出一条 GitHub Actions workflow 命令（`::error file=<path>,line=<n>::<code> - <message>`），在 CI 中运行时每个违规落在一条 annotation 上。没有行号的违规省略 `line=`，绝不编造；`%`、`\r`、`\n` 全部转义，`file=`/`line=` 属性内的 `,` 与 `:` 额外转义，符合 workflow 命令语法。关闭开关时 envelope 形状不变，退出码与 stderr 计数行完全一致；既有违规 code 新增可选的 `line` 字段 —— 这是有意的增量字段。 `file=` 为 checkout 相对路径（envelope 保留绝对路径，checkout 之外的路径保留完整拼写），且 `--type adr|specs` 的目录树按违规文档逐行输出，而不是整个语料目录一行，使 annotation 指向评审者能打开的文件。
+- 本仓库现在发布可复用的 GitHub Actions lint workflow（`.github/workflows/lint.yml`，`on: workflow_call`）。消费方仓库只需一个调用 job（`uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5`，带 `checks` 与 `version` —— 可复用 workflow 只能在 job 级引用，不能写在 step 上）即可在 CI 中运行选中的检查，并获得逐违规 annotation。输入：`checks`（`code,adr,specs,knowledge,skill,markdown` 的逗号分隔子集）、`version`（已发布的 CLI 确切版本，`latest` 与范围会被拒绝，并对照调用解析到的 tag 校验，消费方永远不会运行未发布代码）、`profile`（`generic|mstar`）、`target`（仅 `code`、`skill`、`markdown` 使用；`skill` 只检查所指定目录中的 SKILL.md）、`strict`（判定整个语料，而非对照 merge base 的变更）与 `annotations`（默认 true）。`--profile` 与 `--annotations` 只在所钉住 CLI 的 `lint --help` 列出它们时才传递，否则输出 notice，因此钉住上一版本 CLI 的调用方仍然通过。本仓库自身 CI 通过本地 self-test 双 job（版本解析 job 加 `uses: ./.github/workflows/lint.yml`）调用该 workflow。
+- 发布流程现在维护浮动 major tag。`scripts/release-major-tag.ts` 先创建确切的 `vX.Y.Z` tag，然后仅对稳定版本在远程 tag 对象的租约（lease）之下把 `v<major>` 强制移到发布提交；预发布只发布确切 tag，绝不移动 major tag。重跑可以修复缺失或过期的 major tag 而不动确切 tag；lease 冲突时会重读远程 tag 并重新决策 —— 更新的 release 已移动的 major 保持不动，仍过期则携带新 lease 重试；确切 tag 落在另一提交上时运行失败而不是移动它。此前已存在的确切 tag 会让整个步骤短路，导致 major tag 过期。
+- 新增 Qoder 原生插件发现、角色派发与宿主识别，并接入 Qoder 钩子配置和共享 MCP 启动方式。
+- 补充 Qoder CLI 安装及 Desktop ZIP 导入说明；Qoder 使用原生安装，不新增 CLI 安装目标。
+- GitHub Release 新增 Qoder 专用插件 ZIP，包含独立钩子、Node 运行时版本检查、安装说明与发布时打包校验。
+- 新增可复用 CI lint workflow 的消费方指南，涵盖调用配置、版本与 tag 绑定、输入项、语料配置、profile、diff/strict 行为、annotation 与故障排查。
+- 从两份 README 链接到该指南，并修正已实施 ADR 中被调用 workflow 的身份字段。
+
+### Changed
+
+- compass `## PR stack` 层记录新增可选 **`Build` 列**：真实 layer PR 的行必须声明 `pass (<command>)`，更早 `Done` plan 的层缺少通过声明时，当前 `plan complete` 以 `coordination.layer-build-unproven` 拒绝。
+- **落地改为条件义务**：前置条件已满足的层从所属 plan 的完成检查点起即为到期义务；merge-ready 与授权由 `pr-delivery.md` 定义，此处不复述。
+- 新增**撤回记录**（层行内 `Superseded by <PR or layer ref>`），用于已发布层被并入相邻层的情形。
+- 计划模板新增可选 **`Compile cluster`** 字段，并在自审清单中要求同一 cluster 的任务不拆进不同发布层。
+- 更新 `skills/mstar-iteration/references/pr-stack.md`、`skills/mstar-iteration/references/phase-2-worktree-lease.md`、`skills/mstar-iteration/references/iteration-compass-template.md` 与 `skills/mstar-artifacts/templates/plan.main.md`。
+- `mstar lint` 现在按显式规则档位运行：`--profile <generic|mstar>`，默认 `generic`。`generic` 只报适用于任意仓库的规则 —— 代码注释与标记、Markdown 链接与锚点、frontmatter 是否存在、ADR/spec 文档的围栏闭合、specs 索引死链、knowledge 文档缺失 frontmatter。`mstar` 追加方法论规则：ADR 桶/类/文件名形状与各桶的 `Status`/`Archived:`/小节契约、spec 骨架与树布局、plan 质量条、`STRATEGY.md` 小节、report 三元组、finding/acceptance/iteration 文档 schema、provenance 引用，以及 skill name/description 契约。`skill lint` 与 `design-md validate` 不变，没有档位。
+- 在 `generic` 下显式指定仅 mstar 的 `--type`（`plan`、`strategy`、`report`、`finding`、`acceptance`、`iteration`、`provenance`）是用法拒绝（exit 2），并指向 `--profile mstar`；`generic` 下的目录遍历不再为推断为这些类型的文件产出结果行，而调用方点名的单个文件仍保留其行。拒绝信封的重跑 recovery 现在同时保留 `--type` 与 `--profile`。
+- 默认值出现在所有发布面上：CLI help 的 `Safe defaults` 行、usage/refusal 信封的 `details.defaults`（含解析层拒绝），以及 MCP `inputSchema` 的 property 默认值。原先依赖隐式行为的自动化应显式传 `--profile mstar`。
+- **Plan mode 引导先写 plan 文档再登记。** `mirror-plan` 位于 `spec-register` 之前，因为 `mstar workflow register` 会读取该文档。
+- **现行 Plan mode 指令与现状文档不再把根 `status.json` 当作可写执行路线。** Cursor alwaysApply 规则与 plan-mode bridge 一致：`mstar harness scaffold` 加 `mstar store init` / `mstar store upgrade`，之后只用公共 plan 动词以及 `mstar status validate` / `mstar plan show`。Cursor bridge 的 related-skills 行与 ZCode SessionStart 条款指向 ACTIVE store 摘要。`CONCEPTS.md` 与 `docs/specs/architecture/store-authority.md` 写明根 `status.json`、workflow snapshot 与 session envelope 是只读迁移输入，宿主路径分类来自已落地的 `packages/engine/src/host-gate-paths.ts` 导出。
+
+### Fixed
+
+- **Harness checkout 标记**改为同一份列表。安装校验与 ZCode doctor 都会接受仅有 `.antigravity-plugin/plugin.json` 这一个插件标记的 checkout，与 Codex、ZCode、omp 标记的接受方式一致。
+- **语料路径文档与现行解析器一致。** 没有 `.mstarc` 键时，`{SPECS_DIR}` 依次为 `<repo>/.agents/specs`、`docs/specs`、仓库根 `specs`；`{KNOWLEDGE_DIR}` 为 `<repo>/.agents/knowledge`；`{ADR_DIR}` 依次为 `<repo>/.agents/adr`、`docs/adr`。候选都不含文件时，各自创建 `<repo>/.agents/<kind>`。`{HARNESS_DIR}` 固定为 `<git main worktree>/.mstar/`。
+- **OpenCode 的现行 pin 文案与已安装的 manifest 对齐。** V1 引用改为 `@opencode-ai/plugin` 1.19.6，V2 引用改为 `@opencode/plugin` 与 `@opencode/schema` 2.4.2。随该 pin 移动的 V2 形状收据已对照已安装声明复核：`Plugin.define` 在 `dist/effect/plugin.d.ts:62-66`，`Tool.Error` 在 `dist/tool.d.ts:76`，session bootstrap 的消息是 `Array<SessionRequestMessage>`（`dist/effect/session.d.ts:23-37`）。V1 的 `tool.execute.before` 仍是 `Promise<void>`，V2 的 `$schema`、`Mcp.LocalConfig`、agent mode 与 permission rule 形状在新 pin 下未变。依赖版本与历史 changelog 未改写。
+- 移除了项目分配失败提示上未定义的 `inline-write-error` 类。该提示仍使用 `muted t-11`、`role="alert"` 与 `data-ms-assign-error`。
+- UI 包的约定已与实际样式表对齐：`tokens.css`、`base.css` 与 `product.css`。包 README、基础层文件头和样式 ambient module 中过时的 `*.module.css` 表述已删除。普通 `*.css` ambient module 保留。
+- 既有的 `packages/ui` `check:classes` 脚本现已加入 `test-ui` CI 作业。
+
+### Removed
+
+- 删除无人读取的引擎测试 golden：`task-1-brief.golden.md` 与 `rollup.{conflict,drift,false-lifecycle,multiplans,zero}.golden.txt`。没有任何测试或脚本加载它们。SDD brief 提取仍直接断言，`migrate-real/` 不变。
+- 更新 `docs/knowledge/testing-patterns/bash-to-ts-porting.md`，这些文件名改为已删除的示例，不再当作现存 fixture。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode`、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude 插件清单、便携式 Agent Plugins 清单及两份 marketplace 清单：**→ 5.1.0**。
+
 ## [5.0.1] - 2026-11-30
 
 ### Added

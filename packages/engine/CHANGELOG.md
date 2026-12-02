@@ -6,6 +6,40 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-02
+
+### Added
+
+- Added two published `mstar lint` types. `--type knowledge` walks the resolved knowledge corpus (a `.mstarc` `knowledge_dir` or the documented candidate chain, never created) and validates every `**/*.md` with the knowledge schema, skipping a basename `README.md`; catalog completeness is a `store.db` query and stays out of it, and a FILE target refuses in favour of `mstar compound validate`. `--type markdown` resolves every link and heading anchor of the tracked Markdown under a named directory against the checkout's whole tracked set, reporting `lint.markdown.link-missing-target`, `link-escapes-root`, `link-invalid-encoding`, `link-unreadable`, `anchor-missing` and `anchor-unsupported-fragment`, each row carrying a 1-based `line`.
+- Paragraph wrapping is opt-in: `--wrap` (off by default) adds `lint.markdown.paragraph-wrapped` for a paragraph that spans more than one physical line.
+- Moved the Markdown link/anchor scanner and the paragraph-anchoring guard into `@mstar-harness/engine` (`checkMarkdownLinks`, `readTrackedMarkdown`, `checkParagraphAnchoring`), together with the seven runtime dependencies they import, so a consumer install ships them; `scripts/drift-lint.ts` keeps this repository's own generated-mirror and CHANGELOG exclusions as an adapter argument to the engine module, which itself excludes nothing.
+- Added native Qoder plugin discovery, role dispatch and host identification, with Qoder hook declarations and the shared MCP launch.
+- Documented Qoder CLI installation and Desktop ZIP import; Qoder remains a native-only install target.
+
+### Changed
+
+- Added an optional **`Build` column** to the compass `## PR stack` layer record: a row naming a real layer PR must declare `pass (<command>)`, and the completing plan is refused with `coordination.layer-build-unproven` while an earlier `Done` plan's layer has no passing declaration.
+- **Landing is now a conditional obligation**: a layer whose prerequisite is met is due from its accountable plan's completion checkpoint onward; merge-ready and authorization are defined by `pr-delivery.md`, not restated here.
+- Added a **retraction record** (`Superseded by <PR or layer ref>` in the layer's row) for a published layer folded into an adjacent one.
+- Added an optional **`Compile cluster`** field to the plan template, plus a self-review item that keeps cluster members in one publication layer.
+- Updated `skills/mstar-iteration/references/pr-stack.md`, `skills/mstar-iteration/references/phase-2-worktree-lease.md`, `skills/mstar-iteration/references/iteration-compass-template.md` and `skills/mstar-artifacts/templates/plan.main.md`.
+- `mstar lint` now runs under an explicit rule profile: `--profile <generic|mstar>`, defaulting to `generic`. `generic` reports only the rules that hold for any repository — code comments and markers, Markdown links and anchors, frontmatter presence, an ADR/spec document's fence closure, a dead specs index link, and a knowledge document's missing frontmatter. `mstar` adds the methodology rules: ADR bucket/class/filename shape and the per-bucket `Status`/`Archived:`/section contract, the spec skeleton and tree layout, the plan quality bar, `STRATEGY.md` sections, the report triple, the finding/acceptance/iteration schemas, provenance citations, and the skill name/description contract. `skill lint` and `design-md validate` are unchanged and take no profile.
+- An explicit mstar-only `--type` (`plan`, `strategy`, `report`, `finding`, `acceptance`, `iteration`, `provenance`) under `generic` is a usage refusal (exit 2) naming `--profile mstar`, and a directory walk under `generic` reports no row for a file inferred as one of those types; a caller-supplied single file keeps its row. A refusal's rerun recovery now preserves both `--type` and `--profile`.
+- The default reaches every published surface: the CLI help's `Safe defaults` line, `details.defaults` on usage and refusal envelopes (parse-level refusals included), and the MCP `inputSchema` property default. Adopters whose automation relied on the old implicit behaviour should pass `--profile mstar`.
+- A `remote` checkout now registers a workflow or iteration as a local execution write: `mstar workflow register` and `mstar iteration register` commit the workflow or iteration rows, their plan rows and a `catalogRevision: 0` receipt in one ACTIVE transaction, with no catalog delta, composite reservation, catalog binding or provider intent. An empty outbox and no collaboration database are enough, and registration consults no provider access or authorization.
+- A registration reservation an earlier release prepared settles oldest first: only the oldest reservation's operation id may resume it — composite when it froze a provider intent, inside the execution-only transaction when it froze none — and any sibling operation id refuses `collaboration.operation-partial` and creates no lifecycle until the older reservation is settled, while a settlement with another reservation still enqueued, unconfirmed or conflicted also waits. `local` and `mirror` registration keeps the collaboration + execution composite, reporting `collaboration.operation-partial` for an outstanding half, and explicit remote catalog, issue and milestone writes keep their outbox path.
+
+### Removed
+
+- Removed unread engine test goldens `task-1-brief.golden.md` and `rollup.{conflict,drift,false-lifecycle,multiplans,zero}.golden.txt`. No test or script loaded them. SDD brief extraction stays asserted directly, and `migrate-real/` is unchanged.
+- Updated `docs/knowledge/testing-patterns/bash-to-ts-porting.md` so those names are removed examples, not live fixtures.
+- Removed the unused `findRegisteredWorkflow` reader of the root `status.json` workflow list. It was not a published `@mstar-harness/engine` export and had no in-repo caller; catalog registration does not read it.
+- Removed the unused `sddFailed` alias from the private `@mstar-harness/commands` barrel. `failed` stays on the SDD family module, which is what tests import.
+
+- Version alignment with harness **5.1.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.1.0**.
+
 ## [5.0.1] - 2026-11-30
 
 ### Added

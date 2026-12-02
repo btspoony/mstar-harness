@@ -6,6 +6,17 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-02
+
+### Removed
+
+- Removed the finished dsh entry-split inventory. It was a completed move plan outside the published package file list, and its sections still described a module graph the package no longer has. The coordinator-seat derivation comment no longer schedules a later merge into the commands package; the duplicate derivation stays, and `packages/dsh/tests/leaf-seat.spec.ts` keeps the two consumers on one rule.
+- **dsh plugin**: removed the unused `steeringCompass` helper from `gates/steering.ts`. `isRootLikeAgent` and `rootAgentOf` stay.
+
+- Version alignment with harness **5.1.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.1.0**.
+
 ## [5.0.1] - 2026-11-30
 
 ### Removed
