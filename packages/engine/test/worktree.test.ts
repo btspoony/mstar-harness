@@ -1942,6 +1942,56 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
+  test("a core-only discovery still sanitizes newer baseline variables", async () => {
+    const root = tmpRoot("worktree-boundary-core-only-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      const first = commitStatus(repo, "ready one", "green 1");
+      const second = commitStatus(repo, "ready two", "green 2");
+      const log = join(root, "checked.log");
+      const envFile = join(root, "shell-env.txt");
+      writeFileSync(log, "");
+      const gitPath = fakeGitFixture(
+        root,
+        `if [ "$1" = "rev-parse" ] && [ "$2" = "--local-env-vars" ]; then printf 'GIT_DIR\\nGIT_WORK_TREE\\nGIT_INDEX_FILE\\nGIT_OBJECT_DIRECTORY\\nGIT_ALTERNATE_OBJECT_DIRECTORIES\\n'; exit 0; fi`,
+      );
+      const other = join(root, "other");
+      mkdirSync(other);
+      git(["init", "-q"], other);
+      const injected = {
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "core.worktree",
+        GIT_CONFIG_VALUE_0: other,
+        GIT_SHALLOW_FILE: join(other, "shallow"),
+      };
+      const previous: Record<string, string | undefined> = {};
+      for (const [key, value] of Object.entries(injected)) {
+        previous[key] = process.env[key];
+        process.env[key] = value;
+      }
+      try {
+        const result = await commitBoundaryCheck(
+          { repo, base, head: "HEAD", testCommand: `env > ${JSON.stringify(envFile)} && git rev-parse HEAD >> ${JSON.stringify(log)}` },
+          { gitPath },
+        );
+        expect(result.ok).toBe(true);
+        expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([first, second]);
+        const shellEnv = readFileSync(envFile, "utf8").split("\n");
+        for (const key of Object.keys(injected)) {
+          expect(shellEnv.some((line) => line.startsWith(`${key}=`))).toBe(false);
+        }
+      } finally {
+        for (const [key, value] of Object.entries(previous)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("a partial discovery output is refused before any checkout or test command", async () => {
     const root = tmpRoot("worktree-boundary-env-partial-");
     try {
@@ -2102,11 +2152,15 @@ describe("sanitizeRepositoryLocalGitEnv — platform-aware sanitization", () => 
       git_work_tree: "/tmp/other",
       Git_Index_File: "b",
       GIT_CONFIG_KEY_0: "core.worktree",
+      git_config_value_0: "/tmp/other",
       PATH: "/bin",
     };
-    const sanitized = sanitizeRepositoryLocalGitEnv(env, ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"], ["GIT_CONFIG_KEY_"], {
-      caseInsensitive: true,
-    });
+    const sanitized = sanitizeRepositoryLocalGitEnv(
+      env,
+      ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"],
+      ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"],
+      { caseInsensitive: true },
+    );
     expect(sanitized).toEqual({ PATH: "/bin" });
   });
 
