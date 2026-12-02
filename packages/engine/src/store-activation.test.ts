@@ -1539,6 +1539,7 @@ describe("legacy input retirement", () => {
 
   test("a source that still cannot be removed keeps the store staged and returns the actionable refusal", async () => {
     const fixture = await interruptedMoveFixture("legacy-retirement-cross-fs-blocked-");
+    if (typeof process.getuid === "function" && process.getuid() === 0) return;
     const sourceDir = dirname(fixture.fromPath);
     chmodSync(sourceDir, 0o500);
     try {
