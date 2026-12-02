@@ -14,11 +14,9 @@ const explicitFiles = [
   ".qoder-plugin/plugin.json",
   ".qoder-plugin/hooks.json",
   ".qoder-plugin/mcp.json",
-  "hooks/session-context.mjs",
-  "hooks/git-guard.mjs",
-  "hooks/mstar-write-gate.mjs",
   "LICENSE",
 ];
+const hookFiles = ["session-context.mjs", "git-guard.mjs", "mstar-write-gate.mjs"] as const;
 
 function replaceRequired(source: string, pattern: RegExp, replacement: string): string {
   if (!pattern.test(source)) throw new Error("The shared mstar-host skill no longer matches the Qoder package projection; update scripts/package-qoder-plugin.ts.");
@@ -38,8 +36,8 @@ export function qoderHostSkill(source: string): string {
 }
 
 export function qoderSkillDocument(file: string, source: string): string {
-  if (file === "skills/mstar-host/SKILL.md") return qoderHostSkill(source);
-  let result = source.replace(/^> \*\*On dsh:\*\*.*\n+/gm, "").replace(/^- \*\*On dsh（HARD）.*\n/gm, "");
+  let result = file === "skills/mstar-host/SKILL.md" ? qoderHostSkill(source) : source;
+  result = result.replace(/^> \*\*On dsh:\*\*.*\n+/gm, "").replace(/^- \*\*On dsh（HARD）.*\n/gm, "");
   result = result.replace(/\(detect; `mstar-host\/references\/opencode\.md` \| `mstar-host\/references\/cursor\.md` \| `mstar-host\/references\/codex\.md`\)/g, "(detect; `mstar-host/references/qoder.md`)");
   if (file === "skills/mstar-harness-core/SKILL.md") {
     result = replaceRequired(result, /^\| `mstar-host` \| .*$/m, "| `mstar-host` | Qoder 宿主适配（`mstar-host/references/qoder.md` / `parallel-dispatch.md`） |");
@@ -104,7 +102,28 @@ export function qoderSkillDocument(file: string, source: string): string {
   }
   const foreignReference = /(?:mstar-host\/)?references\/(?:agy|codex|cursor|devin|dsh|kimi|omp|opencode|zcode)(?:[-\w]*)?\.md/i.exec(result);
   if (foreignReference) throw new Error(`Qoder package has an unavailable host reference in ${file}: ${foreignReference[0]}. Update its package projection and retry.`);
+  const otherHost = /\b(?:agy|opencode|dsh|codex|zcode|kimi|devin|omp|antigravity)\b/i.exec(result)
+    ?? /\bCursor\b|(?:~\/|\/)\.cursor\//.exec(result);
+  if (otherHost) throw new Error(`Qoder package contains another host in ${file}: ${otherHost[0]}. Update its package projection and retry.`);
   return result;
+}
+
+export function packageQoderHooks(content: string): string {
+  const config = JSON.parse(content) as { hooks: Record<string, Array<{ hooks: Array<{ type: string; command: string }> }>> };
+  const seen = new Set<string>();
+  for (const groups of Object.values(config.hooks)) {
+    for (const group of groups) {
+      for (const hook of group.hooks) {
+        const match = /\$\{QODER_PLUGIN_ROOT\}\/\.qoder-plugin\/hooks\/([\w.-]+\.mjs)/.exec(hook.command);
+        if (hook.type !== "command" || !match || !hookFiles.includes(match[1] as (typeof hookFiles)[number])) {
+          throw new Error("Qoder hook does not name a supported shared bundle; update .qoder-plugin/hooks.json and its package projection.");
+        }
+        seen.add(match[1]!);
+      }
+    }
+  }
+  if (hookFiles.some((file) => !seen.has(file))) throw new Error("Qoder hooks are missing a required bundle; update .qoder-plugin/hooks.json and retry.");
+  return `${JSON.stringify(config, null, 2)}\n`;
 }
 
 export function pinQoderMcp(content: string, version: string): string {
@@ -131,9 +150,13 @@ function trackedPluginFiles(): string[] {
 
 export function packageQoderPlugin(outputDir: string): string {
   const manifest = JSON.parse(readFileSync(join(root, ".qoder-plugin/plugin.json"), "utf8")) as { name?: string; version?: string; hooks?: string; mcpServers?: string };
-  const rootVersion = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version?: string }).version;
-  if (manifest.name !== "morning-star-harness" || !manifest.version || !RELEASE_VERSION_RE.test(manifest.version) || manifest.version !== rootVersion) {
+  const rootPackage = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { name?: string; version?: string };
+  const engine = JSON.parse(readFileSync(join(root, "packages/engine/package.json"), "utf8")) as { engines?: { node?: string } };
+  if (manifest.name !== "morning-star-harness" || !manifest.version || !RELEASE_VERSION_RE.test(manifest.version) || manifest.version !== rootPackage.version) {
     throw new Error("Qoder plugin name or version is invalid or differs from package.json; align the release surfaces before packaging.");
+  }
+  if (rootPackage.name !== "morning-star" || !engine.engines?.node?.trim()) {
+    throw new Error("The runtime package name or Node floor is missing; fix package.json or packages/engine/package.json before packaging.");
   }
   mkdirSync(outputDir, { recursive: true });
   const destination = resolve(outputDir, `morning-star-harness-qoder-v${manifest.version}.zip`);
@@ -150,6 +173,12 @@ export function packageQoderPlugin(outputDir: string): string {
       else copyFileSync(from, to);
     }
     copyFileSync(join(root, ".qoder-plugin/README.md"), join(stage, "README.md"));
+    writeFileSync(join(stage, "package.json"), `${JSON.stringify({ name: rootPackage.name, version: rootPackage.version, engines: { node: engine.engines.node } }, null, 2)}\n`);
+    const hookDir = join(stage, ".qoder-plugin/hooks");
+    mkdirSync(hookDir, { recursive: true });
+    for (const file of hookFiles) copyFileSync(join(root, "hooks", file), join(hookDir, file));
+    const hooksPath = join(stage, ".qoder-plugin/hooks.json");
+    writeFileSync(hooksPath, packageQoderHooks(readFileSync(hooksPath, "utf8")));
     const mcpPath = join(stage, ".qoder-plugin/mcp.json");
     writeFileSync(mcpPath, pinQoderMcp(readFileSync(mcpPath, "utf8"), manifest.version));
     for (const component of [manifest.hooks, manifest.mcpServers]) {
@@ -158,7 +187,7 @@ export function packageQoderPlugin(outputDir: string): string {
       if (!target.startsWith(stage + sep) || !lstatSync(target).isFile()) throw new Error(`Qoder plugin component is missing or outside the package: ${component}`);
     }
     const archive = join(temp, basename(destination));
-    execFileSync("zip", ["-q", "-r", archive, ".qoder-plugin", "skills", "commands", "agents", "hooks", "README.md", "LICENSE"], { cwd: stage, stdio: "pipe" });
+    execFileSync("zip", ["-q", "-r", archive, ".qoder-plugin", "skills", "commands", "agents", "package.json", "README.md", "LICENSE"], { cwd: stage, stdio: "pipe" });
     if (statSync(archive).size > 20_000_000) throw new Error("Qoder plugin ZIP exceeds 20 MB; reduce the package contents and retry.");
     try {
       copyFileSync(archive, destination, constants.COPYFILE_EXCL);
