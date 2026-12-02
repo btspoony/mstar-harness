@@ -2825,6 +2825,29 @@ export async function retireLegacyInputs(
     if (sha256OfFileBytes(row.toPath) !== row.sha256) {
       throw retirementNeedsOperator(root, "discard-legacy-archive-changed", `the archived copy at ${row.toPath} does not match the recorded sha256`, rows);
     }
+    // A published archive with its source still present is the crash/EACCES state
+    // of a cross-filesystem move. The row becomes moved only once the source is
+    // gone: retiring it from the archive alone would leave both copies behind.
+    // see docs/specs/architecture/collaboration-authority.md
+    if (existsSync(row.fromPath)) {
+      // hash-gate: authorized — the source must still hash to the recorded bytes before it is removed.
+      if (sha256OfFileBytes(row.fromPath) !== row.sha256) {
+        throw retirementNeedsOperator(root, "discard-legacy-source-changed", `the recorded input ${row.fromPath} changed since the retirement ledger was written`, rows);
+      }
+      let removalFailure: string | null = null;
+      try {
+        rmSync(row.fromPath, { force: true });
+      } catch (error) {
+        removalFailure = error instanceof Error ? error.message : String(error);
+      }
+      if (existsSync(row.fromPath)) {
+        const cause =
+          `the archived copy ${row.toPath} is published but the reported input ${row.fromPath} could not be removed` +
+          (removalFailure === null ? "" : ` (${removalFailure})`);
+        await markLegacyRetirementCause(context, row.fromPath, cause).catch(() => undefined);
+        throw retirementIncomplete(root, await readLegacyRetirement(context), cause);
+      }
+    }
     await markLegacyRetirementMoved(context, row.fromPath);
   }
   rows = await readLegacyRetirement(context);

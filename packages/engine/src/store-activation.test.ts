@@ -14,7 +14,7 @@
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
@@ -49,7 +49,10 @@ import {
   currentAuthorityHandle,
   ensureCollaborationAuthority,
   inspectBackupCopy,
+  planLegacyRetirement,
+  readLegacyRetirement,
   restoreCollaborationBackup,
+  retireLegacyInputs,
   retireStoreSources,
   StoreActivationError,
   type ActivationAttestation,
@@ -1490,6 +1493,75 @@ describe("store retirement", () => {
       expect(afterActivation[index]).toBe(before[index]);
       expect(afterRetirement[index]).toBe(before[index]);
       expect(existsSync(join(staged.harness, path))).toBe(true);
+    }
+  });
+});
+
+describe("legacy input retirement", () => {
+  /** see docs/specs/architecture/collaboration-authority.md — fixture for an interrupted cross-filesystem retirement. */
+  async function interruptedMoveFixture(name: string): Promise<Fixture & { fromPath: string; toPath: string; bytes: Buffer<ArrayBuffer> }> {
+    const fixture = freshWorkspace(name);
+    (await initializeStore(fixture.context)).close();
+    const handle = await openStore(fixture.context, "write");
+    try {
+      handle.db.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
+      handle.db.prepare("update execution_meta set authority_state = 'staged', activated_at = NULL where id = 1").run();
+    } finally {
+      handle.close();
+    }
+    const fromPath = join(fixture.harness, "legacy-input", "status.json");
+    const toPath = join(fixture.harness, "retired-legacy", "1", "status.json");
+    const bytes = Buffer.from('{"version":2,"workflows":[]}\n');
+    mkdirSync(dirname(fromPath), { recursive: true });
+    mkdirSync(dirname(toPath), { recursive: true });
+    writeFileSync(fromPath, bytes);
+    writeFileSync(toPath, bytes);
+    await planLegacyRetirement(fixture.context, [
+      { kind: "status", fromPath, toPath, sha256: createHash("sha256").update(bytes).digest("hex") },
+    ]);
+    return { ...fixture, fromPath, toPath, bytes };
+  }
+
+  test("an interrupted cross-filesystem move removes the source before the row is recorded moved", async () => {
+    const fixture = await interruptedMoveFixture("legacy-retirement-cross-fs-resume-");
+
+    const rows = await retireLegacyInputs(fixture.context, fixture.harness, null);
+    expect(rows.map((row) => [row.state, row.cause])).toEqual([["moved", null]]);
+    expect(existsSync(fixture.fromPath)).toBe(false);
+    expect(readFileSync(fixture.toPath)).toEqual(fixture.bytes);
+    const reopened = await openStore(fixture.context, "read");
+    try {
+      expect(reopened.db.prepare("select authority_state from store_meta where id = 1").get()).toEqual({ authority_state: "active" });
+    } finally {
+      reopened.close();
+    }
+  });
+
+  test("a source that still cannot be removed keeps the store staged and returns the actionable refusal", async () => {
+    const fixture = await interruptedMoveFixture("legacy-retirement-cross-fs-blocked-");
+    const sourceDir = dirname(fixture.fromPath);
+    chmodSync(sourceDir, 0o500);
+    try {
+      const error = (await retireLegacyInputs(fixture.context, fixture.harness, null).catch((thrown: unknown) => thrown)) as {
+        code?: string;
+        details?: { reason?: string; remaining?: Array<{ fromPath: string }> };
+      };
+      expect(error.code).toBe("store.upgrade-state-changed");
+      expect(error.details?.reason).toBe("discard-legacy-retirement-incomplete");
+      expect(error.details?.remaining?.map((row) => row.fromPath)).toEqual([fixture.fromPath]);
+      expect(readFileSync(fixture.fromPath)).toEqual(fixture.bytes);
+      expect(readFileSync(fixture.toPath)).toEqual(fixture.bytes);
+      const reopened = await openStore(fixture.context, "read");
+      try {
+        expect(reopened.db.prepare("select authority_state from store_meta where id = 1").get()).toEqual({ authority_state: "staged" });
+      } finally {
+        reopened.close();
+      }
+      const ledger = await readLegacyRetirement(fixture.context);
+      expect(ledger.map((row) => row.state)).toEqual(["pending"]);
+      expect(ledger[0]!.cause).toContain("could not be removed");
+    } finally {
+      chmodSync(sourceDir, 0o700);
     }
   });
 });
