@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, type Dirent } from "node:fs";
 import { join, resolve } from "node:path";
 import { discoverCatalog, type CatalogImportPlan } from "./catalog-import.js";
-import { catalogRootDir } from "./catalog.js";
-import { resolveCollaborationLocation, type CollaborationLocation } from "./collaboration-identity.js";
-import { initializeCollaborationStore, mintIssueRef, readCollaborationStage, writeCollaborationStage } from "./collaboration-store.js";
+import { CatalogError, catalogRootDir } from "./catalog.js";
+import { resolveCollaborationLocation } from "./collaboration-identity.js";
+import { mintIssueRef, readCollaborationStage, writeCollaborationStage } from "./collaboration-store.js";
 import { heldCollaborationSourceTables, openStore, readCollaborationFence, storeDbPath, tableNamesOn, StoreError, type StoreContext, type StoreDb } from "./store-db.js";
 import { computeIdentityKey, type Disposition, type IssueKind, type Severity } from "./issue.js";
 import { isOpenResidual, normalizeSeverity } from "./status.js";
@@ -670,8 +670,10 @@ export function receiptOfStoredApply(stored: StoredApply, manifestHash: string, 
       excluded: counts.excluded ?? 0,
       catalogEntities: counts.catalogEntities,
       catalogLinks: counts.catalogLinks,
-      created: 0,
-      updated: 0,
+      // A replay reports no work: the recorded counts describe the first apply.
+      // see docs/specs/architecture/collaboration-authority.md
+      created: replayed ? 0 : (counts.created ?? 0),
+      updated: replayed ? 0 : (counts.updated ?? 0),
       storeRevision: counts.storeRevision,
     },
     storeRevision: counts.storeRevision,
@@ -750,30 +752,6 @@ async function assertNotCombinedSource(context: StoreContext): Promise<void> {
   } finally {
     handle.close();
   }
-}
-
-async function openStagedLane(context: StoreContext): Promise<CollaborationLocation> {
-  const location = resolveCollaborationLocation(context);
-  if (!existsSync(location.dbPath)) await initializeCollaborationStore(location);
-  const staged = await readCollaborationStage(location, ({ db, authority }) => ({
-    authority,
-    publications: countOf(db, "select count(*) as n from cutover_publications"),
-  }));
-  if (staged.authority.state !== "staged") {
-    throw new StoreMigrationError(
-      "store.migration-active-store",
-      `the collaboration authority at ${location.dbPath} is already ${staged.authority.state}; a live published authority ` +
-        `cannot be overwritten by reimporting a manifest. Nothing was written.`,
-    );
-  }
-  if (Number(staged.publications) > 0) {
-    throw new StoreError(
-      "collaboration.cutover-conflict",
-      `the collaboration authority at ${location.dbPath} is staged by the reviewed CUTOVER (${String(staged.publications)} ` +
-        `publication record(s)); its target is that manifest's, not a file-era register import's. Nothing was written.`,
-    );
-  }
-  return location;
 }
 
 function allocateIssueId(db: StoreDb): string {
@@ -1032,6 +1010,10 @@ function freezeCatalogDelta(db: StoreDb, plan: CatalogImportPlan): {
   const entities: Array<FrozenCatalogDelta["entities"][number]> = [];
   let createdEntities = 0;
   for (const proposal of plan.entities) {
+    // Project identity is collaboration state (the lane's `projects` table);
+    // the execution catalog is closed to iteration/plan/document.
+    // see docs/specs/architecture/collaboration-authority.md
+    if (proposal.kind === "project") continue;
     const key = `${proposal.kind}\u0000${proposal.id}`;
     const byId = db
       .prepare("select id, root_kind, relative_path from catalog_entities where kind = ? and id = ?")
@@ -1093,6 +1075,19 @@ const MIGRATION_JOURNAL_PREFIX = "migration:";
 /** Refuse a delta whose identity/location no longer matches the execution catalog. */
 function assertDeltaUnclaimed(db: StoreDb, delta: FrozenCatalogDelta): void {
   for (const entity of delta.entities) {
+    if (entity.kind === "project") {
+      throw new CatalogError(
+        "catalog.invalid-entity",
+        `The recorded catalog work carries project ${entity.id} as a document-catalog entity; the execution catalog holds ` +
+          `iteration, plan and document rows only, and project identity is collaboration state. Re-plan the manifest with ` +
+          `this release (project rows are not carried), then re-run. Nothing was written.`,
+        {
+          kind: "project",
+          id: entity.id,
+          recovery: `mstar project register --project ${entity.id} --title <title> --operation <id> --expect-store <n>`,
+        },
+      );
+    }
     const byId = db
       .prepare("select id, root_kind, relative_path from catalog_entities where kind = ? and id = ?")
       .get(entity.kind, entity.id) as { id: string; root_kind: string; relative_path: string } | undefined;
@@ -1395,6 +1390,14 @@ export async function applyStoreMigration(
       throw new StoreMigrationError(
         "store.migration-active-store",
         "the collaboration authority is not staged; a live published authority cannot be overwritten by reimporting a manifest. Nothing was written.",
+      );
+    }
+    const publications = countOf(db, "select count(*) as n from cutover_publications");
+    if (Number(publications) > 0) {
+      throw new StoreError(
+        "collaboration.cutover-conflict",
+        `the collaboration authority at ${location.dbPath} is staged by the reviewed CUTOVER (${String(publications)} ` +
+          `publication record(s)); its target is that manifest's, not a file-era register import's. Nothing was written.`,
       );
     }
     persistedMarker = preflightLane()(db).marker;

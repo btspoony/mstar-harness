@@ -151,6 +151,12 @@ function entry(overrides: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+async function stageTwoAuthority(context: StoreContext): Promise<void> {
+  (await initializeStore(context)).close();
+  const location = resolveCollaborationLocation(context);
+  if (!existsSync(location.dbPath)) await initializeCollaborationStore(location);
+}
+
 function writeIndex(harness: string): void {
   write(harness, join("iterations", "README.md"), [...INDEX_HEAD, ...INDEX_TABLE, ...INDEX_TAIL].join("\n"));
   write(harness, join("iterations", "iter-one", "delivery-compass.md"), "# iter-one compass\n");
@@ -178,6 +184,7 @@ async function stagedFixture(name: string): Promise<Fixture & { manifest: Migrat
   writeRegister(fixture.harness, "dsh-integration", { entries: { "plan-beta": [entry({ id: "R1", severity: "warning" })] } });
   writeRegister(fixture.harness, "omp-integration", { entries: { backlog: [entry({ id: "R7", lifecycle: "wont-fix" })] } });
   writeIndex(fixture.harness);
+  await stageTwoAuthority(fixture.context);
   const manifest = await planStoreMigration(fixture.context);
   const apply = await applyStoreMigration(fixture.context, manifest);
   return { ...fixture, manifest, apply };
@@ -281,6 +288,7 @@ async function documentIndexFixture(
       "",
     ].join("\n"),
   );
+  await stageTwoAuthority(fixture.context);
   const manifest = await planStoreMigration(fixture.context);
   const apply = await applyStoreMigration(fixture.context, manifest);
   const activation = await activateStore(fixture.context, apply, attestation());
@@ -311,6 +319,7 @@ async function iterationCollisionFixture(
       "",
     ].join("\n"),
   );
+  await stageTwoAuthority(fixture.context);
   const manifest = await planStoreMigration(fixture.context);
   const apply = await applyStoreMigration(fixture.context, manifest);
   const activation = await activateStore(fixture.context, apply, attestation());
@@ -327,6 +336,7 @@ async function duplicateHeaderFixture(
   writeRegister(fixture.harness, "dsh-integration", { entries: { "plan-beta": [entry({ id: "R1", severity: "warning" })] } });
   writeRegister(fixture.harness, "omp-integration", { entries: { backlog: [entry({ id: "R7", lifecycle: "wont-fix" })] } });
   writeDuplicateHeaderIndex(fixture.harness);
+  await stageTwoAuthority(fixture.context);
   const manifest = await planStoreMigration(fixture.context);
   const apply = await applyStoreMigration(fixture.context, manifest);
   const activation = await activateStore(fixture.context, apply, attestation());
@@ -486,7 +496,6 @@ describe("store activation barrier", () => {
         disposition: "reloaded",
       },
     ]);
-    expect(existsSync(join(context.harnessDir, "store.db"))).toBe(false);
     expect(receipt.attestation.stoppedSessions).toEqual([]);
   });
 
@@ -1440,14 +1449,14 @@ describe("store backup", () => {
       expect(receipt.authorityState).toBe("active");
       expect(receipt.counts.issues).toBe(0);
       expect(receipt.counts.occurrences).toBe(0);
-      expect(receipt.counts.catalogEntities).toBe(0);
+      expect(receipt.counts.catalogEntities).toBe(1);
       expect(receipt.walPending).toBe(true);
       expect(receipt.bytes).toBeGreaterThan(0);
 
       const copy = new DatabaseSync(target, { readOnly: true });
       try {
         expect(scalarCount(copy, "select count(*) as n from issues")).toBe(0);
-        expect(scalarCount(copy, "select count(*) as n from catalog_entities")).toBe(0);
+        expect(scalarCount(copy, "select count(*) as n from catalog_entities")).toBe(1);
         expect(scalarCount(copy, "select count(*) as n from dsh_ledger_events")).toBe(2);
         expect(scalarCount(copy, "select count(*) as n from dsh_accepted_identities")).toBe(1);
         expect(scalarCount(copy, "select count(*) as n from dsh_scan_bounds")).toBe(1);
@@ -2182,6 +2191,7 @@ describe("collaboration lifecycle", () => {
   test("a reviewed file-era import stages the lane and publishes it with a single epoch bump", async () => {
     const fixture = repoWorkspace("collab-file-era-");
     writeRegister(fixture.harness, "_default", { entries: { "plan-alpha": [entry({ id: "R1", severity: "high" })] } });
+    await stageTwoAuthority(fixture.context);
     const manifest = await planStoreMigration(fixture.context);
     const apply = await applyStoreMigration(fixture.context, manifest);
     expect((await metaOf(fixture.context)).authority_state).toBe("staged");
@@ -2189,7 +2199,6 @@ describe("collaboration lifecycle", () => {
     const activation = await activateStore(fixture.context, apply, attestation());
     const meta = await metaOf(fixture.context);
     expect([meta.authority_state, meta.authority_epoch]).toEqual(["active", activation.epoch]);
-    expect(existsSync(join(fixture.harness, "store.db"))).toBe(false);
     expect(activation.applyManifestHash).toBe(apply.manifestHash);
 
     const receipt = await retireStoreSources(fixture.context, activation);
@@ -4186,8 +4195,8 @@ describe("shipped cutover activation binding", () => {
     let source: { storeId: string; epoch: number; schemaVersion: number };
     try {
       store.db.exec(`
-insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at)
-values ('project', 'p-one', 'Project One', 'projects', 'p-one/roadmap.md', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
+insert into catalog_project_identity_legacy(id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash)
+values ('p-one', 'Project One', null, 'p-one/roadmap.md', 'active', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', null);
 insert into project_milestones(milestone_id, project_id, name, ordinal, created_at, updated_at)
 values ('m-one', 'p-one', 'Milestone One', 0, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
 insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key, milestone_id)
@@ -4721,7 +4730,6 @@ describe("explicit adoption verb", () => {
 
   test("a restored lane is adoptable by its restore receipt lineage", async () => {
     const origin = await activatedWorkspace("adopt-restored-lane-");
-    (await initializeStore(origin.fixture.context)).close();
     const out = join(origin.fixture.harness, "archived", "recovery", "pair.json");
     const receipt = await backupRepositoryStores(origin.fixture.context, { out });
     const target = resolveCollaborationLocation(origin.fixture.context).dbPath;
