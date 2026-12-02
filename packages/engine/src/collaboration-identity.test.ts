@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { CollaborationIdentityError, resolveCollaborationLocation } from "./collaboration-identity.js";
+import {
+  assertSelectionUnchanged,
+  collaborationLocationOfRepoKey,
+  CollaborationIdentityError,
+  resolveCollaborationLocation,
+} from "./collaboration-identity.js";
 import {
   assertControlCheckoutScope,
   initializeCollaborationStore,
@@ -551,6 +556,7 @@ describe("remote selector resolution", () => {
     expect(deleted.code).toBe("collaboration.stale-binding");
     expect(deleted.message).toContain(commit);
     expect(deleted.message).toContain("Re-publish");
+    expect(deleted.message).toContain("keeps the observation it recorded");
   });
 
   test("a malformed published selector refuses remote selection", () => {
@@ -601,6 +607,31 @@ describe("remote selector resolution", () => {
     const result = refusal(() => resolveAt(repo));
     expect(result.code).toBe("collaboration.stale-binding");
     expect(result.message).toContain("mstar-collaboration-authority");
+    expect(result.message).toContain("recorded remote binding");
+    expect(result.message).not.toContain("keeps the observation");
+  });
+
+  test("the commit-boundary fence names the observation and the recorded binding separately", () => {
+    const observedOrigin = makeSelectorOrigin();
+    observedOrigin.publish(selectorPayload({ mode: "local", projects: [], generation: 3 }));
+    const observed = remoteRepo(observedOrigin.bare, "local");
+    expect(resolveAt(observed).mode).toBe("local");
+    git(observedOrigin.bare, "update-ref", "-d", SELECTOR_REF);
+    const observedFence = refusal(() =>
+      assertSelectionUnchanged(contextAt(observed), collaborationLocationOfRepoKey(CANONICAL_REPO_KEY, "local")),
+    );
+    expect(observedFence.code).toBe("collaboration.stale-binding");
+    expect(observedFence.message).toContain("keeps the observation it recorded");
+
+    const boundOrigin = makeSelectorOrigin();
+    const bound = remoteRepo(boundOrigin.bare);
+    writeRemoteBinding(bound, "c".repeat(40), 2);
+    const boundFence = refusal(() =>
+      assertSelectionUnchanged(contextAt(bound), collaborationLocationOfRepoKey(CANONICAL_REPO_KEY, "remote")),
+    );
+    expect(boundFence.code).toBe("collaboration.stale-binding");
+    expect(boundFence.message).toContain("recorded remote binding");
+    expect(boundFence.message).not.toContain("keeps the observation");
   });
 
   test("a remote binding must name the current selector generation", async () => {
