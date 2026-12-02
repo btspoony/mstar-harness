@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { ISSUE_REF_PATTERN, type CollaborationStoreHandle } from "./collaboration-store.js";
+import { frozenMoveRefusal } from "./cross-authority-move.js";
 import { advanceCollaborationRevision } from "./collaboration-operations.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { withCollaborationWrite } from "./collaboration-store.js";
@@ -198,12 +199,15 @@ function runBatchOperation(
     }
   } catch (error) {
     // The batch is atomic, so a refusal names the item that stopped it while the
-    // transaction's rollback leaves every earlier item unwritten. Both refusal
-    // classes keep their own code and details; only the item position is added.
-    if (error instanceof IssueError || error instanceof StoreError) {
-      error.details = { ...error.details, index, op: operation.op, issueId };
-    }
-    throw error;
+    // transaction's rollback leaves every earlier item unwritten. A lane trigger
+    // abort is a raw driver error, so it becomes the frozen-move refusal first,
+    // exactly as the single-item path maps it; both refusal classes then keep
+    // their own code and details and only gain the item position.
+    const refusal =
+      error instanceof IssueError || error instanceof StoreError ? error : frozenMoveRefusal(db, error, issueId ?? undefined);
+    if (refusal === null) throw error;
+    refusal.details = { ...refusal.details, index, op: operation.op, issueId };
+    throw refusal;
   }
 }
 

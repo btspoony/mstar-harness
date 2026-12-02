@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { derivedOperationUuid } from "./composite-identity.js";
+import { recordIssueMove } from "./cross-authority-move.js";
 import { initializeStore, MIGRATIONS, StoreError, type StoreContext, type StoreDb } from "./store-db.js";
 import { ensureCollaborationAuthority } from "./store-activation.js";
 import { batchIssues, type IssueBatchReceipt } from "./issue-batch.js";
@@ -258,6 +259,72 @@ describe("local issue batch", () => {
     expect(revision()).toBe(before);
     expect(issueCount()).toBe(issuesBefore);
     expect(storedOperation("batch-store-error")).toBeUndefined();
+  });
+
+  test("a move-frozen record refuses as the coded move refusal, named by the failing item", async () => {
+    const issue = await seedIssue("occ-move-frozen", identity("move-frozen"));
+    const before = revision();
+    const issuesBefore = issueCount();
+    // The lane's own trigger is the fence: one staged source row freezes `issue`
+    // for every `issues` write, so the second item meets a raw driver abort.
+    const move = recordIssueMove(db, {
+      operationId: "batch-move-freeze",
+      role: "source",
+      route: "local-local",
+      requestHash: "request-hash",
+      issueRef: "mstar:issue:33333333-3333-4333-8333-333333333333",
+      sourceIssueId: issue.issueId,
+      destinationIssueId: null,
+      sourceAuthority: "github.com/acme/source",
+      destinationAuthority: "github.com/acme/destination",
+      destinationProject: projectB,
+      actor: "project-manager",
+      reason: "fixture",
+      phase: "staged",
+      payloadJson: "{}",
+      payloadDigest: "digest",
+      stagedCounts: "{}",
+      sourceStoreId: "store-one",
+      sourceEpoch: 1,
+      removedSyncRows: 0,
+    });
+    try {
+      const failure = (await batchIssues(
+        context,
+        {
+          version: 1,
+          operations: [
+            { op: "add", capture: capture(projectA, "occ-move-frozen-member", identity("move-frozen-member")) },
+            { op: "triage", id: issue.issueId, triage: { reason: "frozen record" }, expect: 1 },
+          ],
+        },
+        { operationId: "batch-move-frozen", actor: "project-manager" },
+      ).catch((error: unknown) => error)) as StoreError;
+      expect(failure).toBeInstanceOf(StoreError);
+      expect(failure).toMatchObject({
+        code: "collaboration.operation-partial",
+        details: {
+          cause: "issue.move-in-progress",
+          index: 1,
+          op: "triage",
+          issueId: issue.issueId,
+          blocking_moves: [
+            expect.objectContaining({
+              operation_id: move.operationId,
+              source_issue_id: issue.issueId,
+              phase: "staged",
+            }),
+          ],
+        },
+      });
+      expect(String(failure.details?.recovery)).toContain("Reissue the move to finish it");
+    } finally {
+      db.prepare("delete from issue_moves where operation_id = ?").run(move.operationId);
+    }
+    expect(revision()).toBe(before);
+    expect(issueCount()).toBe(issuesBefore);
+    expect(storedOperation("batch-move-frozen")).toBeUndefined();
+    expect(storedOperation(derivedOperationUuid("issue-batch:batch-move-frozen:0"))).toBeUndefined();
   });
 
   test("a replay answers the recorded receipt and a changed manifest conflicts", async () => {
