@@ -59,7 +59,6 @@ import {
   type StoreContext,
   type StoreDb,
 } from "./store-db.js";
-import { readCatalogRelocationReceipt } from "./catalog-relocation.js";
 
 const COLLABORATION_SCHEMA_SQL = `
 create table collaboration_meta(
@@ -1957,6 +1956,35 @@ function assertKeyLayout(
   }
 }
 
+/**
+ * The relocation receipt as a synchronous read: the lane guard runs inside a
+ * held write transaction, so it may not await a second open. Returns `null`
+ * when no execution store or no receipt table exists.
+ */
+function readRelocationReceiptSync(context: StoreContext): { phase: string; source_store_id: string; source_epoch: number } | null {
+  const dbPath = storeDbPath(context);
+  if (!existsSync(dbPath)) return null;
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
+    DatabaseSync: new (path: string, options?: { readOnly?: boolean }) => StoreDb;
+  };
+  let probe: StoreDb;
+  try {
+    probe = new DatabaseSync(dbPath, { readOnly: true });
+  } catch {
+    return null;
+  }
+  try {
+    if (!tableNamesOn(probe).has("catalog_relocation")) return null;
+    return (probe
+      .prepare("select phase, source_store_id, source_epoch from catalog_relocation where id = 1")
+      .get() as { phase: string; source_store_id: string; source_epoch: number } | undefined) ?? null;
+  } catch {
+    return null;
+  } finally {
+    probe.close();
+  }
+}
+
 /** Row count of one lane table; the caller proves the table exists. */
 function scalarCount(db: StoreDb, table: string): number {
   const row = db.prepare(`select count(*) as n from ${table}`).get() as { n?: unknown } | undefined;
@@ -3236,7 +3264,7 @@ export async function upgradeCollaborationStore(
       if (tableNamesOn(db).has("catalog_entities")) {
         const held =
           scalarCount(db, "catalog_entities") + scalarCount(db, "catalog_links") + scalarCount(db, "catalog_operations");
-        if (held > 0 && (await readCatalogRelocationReceipt(context)) === null) {
+        if (held > 0 && readRelocationReceiptSync(context) === null) {
           throw new StoreError(
             "store.upgrade-state-changed",
             `The collaboration lane at ${dbPath} still holds ${String(held)} document-catalog row(s) and this checkout ` +
@@ -4487,6 +4515,68 @@ export async function withRemoteCacheWriteHeld<T>(
  * constructed here alone and restricted to the outbox surface. Ordinary business verbs keep the
  * unchanged `collaboration.upgrade-required` refusal of `withRemoteCacheWrite`.
  */
+/**
+ * The domain lane's held write transaction for the catalog relocation: it opens
+ * the lane at its CURRENT (possibly pre-v8) schema, validates the recorded
+ * binding, and keeps `BEGIN IMMEDIATE` open across the callback so the caller
+ * can advance the execution schema, stage the catalog, and apply the v8/v9
+ * switch under one continuous lane lock. Ordinary writers block for the whole
+ * span; the ordinary admission (current-schema only) is deliberately bypassed
+ * because the relocation is the one verb that advances an old lane.
+ */
+export async function withCatalogRelocationLaneHeld<T>(
+  context: StoreContext,
+  apply: (lane: Readonly<{ db: StoreDb; location: CollaborationLocation; meta: CollaborationMeta }>) => T | Promise<T>,
+): Promise<T> {
+  assertStoreRuntimeSupported();
+  const location = resolveCollaborationLocation(context);
+  if (location.mode === "remote") remoteLaneRefusal();
+  assertSelectedLane(context, location);
+  const dbPath = location.dbPath;
+  const timeout = busyTimeoutMs();
+  assertAdmittedTarget(dbPath);
+  if (!existsSync(dbPath)) throw notInitialized(dbPath);
+  await assertControlCheckoutScope(context, location);
+  const binding = readCollaborationBinding(context);
+  const db = await connectAt(dbPath, "write", timeout, { noCreate: true, keepJournalMode: true });
+  try {
+    db.exec("begin immediate");
+    try {
+      const meta = readMeta(db);
+      if (meta.repoKey !== location.repoKey || meta.mode !== location.mode) {
+        throw staleBinding(dbPath, meta, `this checkout's ${location.repoKey} (${location.mode})`);
+      }
+      const owned =
+        binding !== null &&
+        binding.state === "active" &&
+        binding.repoKey === meta.repoKey &&
+        binding.mode === meta.mode &&
+        binding.storeId === meta.storeId &&
+        binding.epoch === meta.epoch;
+      if (!owned) {
+        throw staleBinding(
+          dbPath,
+          meta,
+          binding === null || binding.state !== "active"
+            ? "a finalized binding this checkout does not hold"
+            : `${binding.repoKey} (${binding.mode}) store ${binding.storeId} epoch ${String(binding.epoch)}`,
+        );
+      }
+      const result = await apply({ db, location, meta });
+      db.exec("commit");
+      return result;
+    } catch (error) {
+      try {
+        db.exec("rollback");
+      } catch {
+      }
+      throw error;
+    }
+  } finally {
+    db.close();
+  }
+}
+
 export async function withRemoteCacheRecoveryWrite<T>(
   context: StoreContext,
   apply: (handle: CollaborationStoreHandle) => T,

@@ -112,6 +112,8 @@ export type StoreErrorCode =
   | "remote.effect-pending"
   | "remote.effect-mismatch"
   | "collaboration.cutover-required"
+  | "collaboration.restore-legacy-catalog"
+  | "catalog.duplicate"
   | "collaboration.cutover-conflict"
   | "collaboration.cutover-not-quiescent"
   | "collaboration.cutover-unconfirmed"
@@ -2280,8 +2282,10 @@ create table catalog_relocation(
   source_store_id text not null,
   source_epoch integer not null,
   source_catalog_revision integer not null,
+  source_revision integer not null,
   entity_count integer not null,
   link_count integer not null,
+  staged_digest text not null,
   phase text not null check (phase in ('staged','done')),
   staged_at text not null,
   done_at text

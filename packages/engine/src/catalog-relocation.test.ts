@@ -2,11 +2,9 @@
  * catalog-relocation.test.ts — the reviewed move of the document catalog from
  * the v7 collaboration lane into the execution store.
  *
- * Fixtures build a real v7 lane (the ordered immutable migrations v1..v7, one
- * ledger row each) beside a fresh v24 execution store, then run the public
- * `store upgrade` steps: stage, lane switch, finalize. The assertions read the
- * two databases directly; they never depend on catalog verbs, which move to the
- * execution store in a later task.
+ * Assertions are consumer-visible: rows, links, journal rows, pins, project
+ * identity and the refusals' codes. The staged digest is runtime protocol
+ * evidence (used to build a re-stage fixture), never asserted byte-for-byte.
  */
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -19,7 +17,6 @@ import { resolveCollaborationLocation, type CollaborationLocation } from "./coll
 import {
   COLLABORATION_MIGRATIONS,
   upgradeCollaborationStore,
-  upgradeExistingCollaborationStore,
   writeCollaborationBinding,
 } from "./collaboration-store.js";
 import {
@@ -31,7 +28,12 @@ import {
   storeDbPath,
   type StoreContext,
 } from "./store-db.js";
-import { completeCatalogRelocation, prepareCatalogRelocation, readCatalogRelocationReceipt } from "./catalog-relocation.js";
+import {
+  completeCatalogRelocation,
+  preflightUpgrade,
+  readCatalogRelocationReceipt,
+  relocateCatalogHome,
+} from "./catalog-relocation.js";
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "mstar-catalog-relocation-")));
 afterAll(() => {
@@ -54,10 +56,7 @@ const LANE_STORE_ID = "lane-store";
 const LANE_CATALOG_REVISION = 5;
 const AT = "2026-11-21T00:00:00.000Z";
 
-/** A real v7 lane with its own ledger and an ACTIVE meta singleton. */
-function writeV7Lane(location: CollaborationLocation, seed: (db: DatabaseSync) => void): void {
-  // A fresh repository identity still resolves under the user's home; drop a
-  // leftover lane from an earlier run of the same id.
+function writeV7Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
   for (const suffix of ["", "-journal", "-wal", "-shm"]) rmSync(`${location.dbPath}${suffix}`, { force: true });
   mkdirSync(dirname(location.dbPath), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(location.dbPath);
@@ -73,7 +72,7 @@ function writeV7Lane(location: CollaborationLocation, seed: (db: DatabaseSync) =
       "insert into collaboration_meta(id, repository_key, mode, store_id, authority_state, authority_epoch, revision, " +
         "catalog_revision, created_at, activated_at) values (1, ?, 'local', ?, 'active', 1, 2, ?, ?, ?)",
     ).run(location.repoKey, LANE_STORE_ID, LANE_CATALOG_REVISION, AT, AT);
-    seed(db);
+    seed?.(db);
   } finally {
     db.close();
   }
@@ -122,10 +121,45 @@ values ('wf-one', 'plan-one', 1, '{}', 'hash', '{"store_id":"${pinStoreId}","ent
   }
 }
 
-async function laneAndContext(name: string): Promise<{ context: StoreContext; location: CollaborationLocation }> {
+function seedReceipt(
+  context: StoreContext,
+  overrides: Partial<{
+    sourceStoreId: string;
+    sourceEpoch: number;
+    sourceCatalogRevision: number;
+    sourceRevision: number;
+    stagedDigest: string;
+    phase: "staged" | "done";
+  }> = {},
+): void {
+  const db = new DatabaseSync(storeDbPath(context));
+  try {
+    db.prepare(
+      "insert or replace into catalog_relocation(id, source_store_id, source_epoch, source_catalog_revision, " +
+        "source_revision, entity_count, link_count, staged_digest, phase, staged_at, done_at) " +
+        "values (1, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)",
+    ).run(
+      overrides.sourceStoreId ?? LANE_STORE_ID,
+      overrides.sourceEpoch ?? 1,
+      overrides.sourceCatalogRevision ?? LANE_CATALOG_REVISION - 1,
+      overrides.sourceRevision ?? 2,
+      overrides.stagedDigest ?? "fixture-digest",
+      overrides.phase ?? "staged",
+      AT,
+      overrides.phase === "done" ? AT : null,
+    );
+  } finally {
+    db.close();
+  }
+}
+
+async function laneAndContext(name: string, seed?: (db: DatabaseSync) => void): Promise<{
+  context: StoreContext;
+  location: CollaborationLocation;
+}> {
   const context = contextAt(name);
   const location = resolveCollaborationLocation(context);
-  writeV7Lane(location, seedCatalog);
+  writeV7Lane(location, seed);
   writeCollaborationBinding(context, {
     repoKey: location.repoKey,
     mode: location.mode,
@@ -136,25 +170,24 @@ async function laneAndContext(name: string): Promise<{ context: StoreContext; lo
   return { context, location };
 }
 
-test("stage copies the non-project catalog, rewrites pins and preserves the counter; the switch then drops the lane tables", async () => {
-  const { context, location } = await laneAndContext("happy");
+async function laneVersion(location: CollaborationLocation): Promise<number> {
+  const db = new DatabaseSync(location.dbPath, { readOnly: true });
+  try {
+    return (db.prepare("select max(version) as v from schema_version").get() as { v: number }).v;
+  } finally {
+    db.close();
+  }
+}
+
+test("a fresh relocation copies the catalog, rewrites pins, keeps project identity and finalizes", async () => {
+  const { context, location } = await laneAndContext("happy", seedCatalog);
   const { storeId } = await initExecution(context);
   seedExecutionPin(context, LANE_STORE_ID);
 
-  const staged = await prepareCatalogRelocation(context);
-  expect(staged).toMatchObject({
-    phase: "staged",
-    sourceStoreId: LANE_STORE_ID,
-    sourceEpoch: 1,
-    sourceCatalogRevision: LANE_CATALOG_REVISION,
-    entityCount: 2,
-    linkCount: 2,
-  });
-
-  await upgradeExistingCollaborationStore(context, "ops-engineer");
-  const done = await completeCatalogRelocation(context);
-  expect(done).toMatchObject({ phase: "done" });
-  expect(await readCatalogRelocationReceipt(context)).toMatchObject({ phase: "done" });
+  expect((await preflightUpgrade(context)).action).toBe("fresh");
+  const receipt = await relocateCatalogHome(context, { operator: "ops-engineer" });
+  expect(receipt).toMatchObject({ phase: "done", entityCount: 2, linkCount: 2 });
+  expect((await preflightUpgrade(context)).action).toBe("none");
 
   const execution = await openStore(context, "read");
   try {
@@ -189,81 +222,133 @@ test("stage copies the non-project catalog, rewrites pins and preserves the coun
   }
 });
 
-test("a pending catalog journal or a non-empty execution catalog refuses before either file is written", async () => {
-  const journal = await laneAndContext("pending-journal");
-  const journalLane = new DatabaseSync(journal.location.dbPath);
-  try {
-    journalLane
-      .prepare(
-        "insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, " +
-          "after_versions_json, created_at, updated_at) values ('op-live', 'hash', 'prepared', '{}', '{}', '{}', ?, ?)",
-      )
-      .run(AT, AT);
-  } finally {
-    journalLane.close();
-  }
-  await initExecution(journal.context);
-  await expect(prepareCatalogRelocation(journal.context)).rejects.toMatchObject({
-    code: "collaboration.cutover-not-quiescent",
-  });
-  const untouched = await openStore(journal.context, "read");
-  try {
-    expect(untouched.db.prepare("select count(*) as n from catalog_entities").get()).toEqual({ n: 0 });
-    expect(untouched.db.prepare("select count(*) as n from catalog_relocation").get()).toEqual({ n: 0 });
-  } finally {
-    untouched.close();
-  }
+test("a pending journal, a populated destination, a foreign receipt, a done receipt beside v7 and a diverged stage all refuse before writing", async () => {
+  const cases: Array<{
+    name: string;
+    seed: (context: StoreContext, location: CollaborationLocation) => void;
+    prepare?: (context: StoreContext) => Promise<void>;
+    code: string;
+  }> = [
+    {
+      name: "journal",
+      code: "collaboration.cutover-not-quiescent",
+      seed: (_context, location) => {
+        const lane = new DatabaseSync(location.dbPath);
+        try {
+          lane
+            .prepare(
+              "insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, " +
+                "after_versions_json, created_at, updated_at) values ('op-live', 'hash', 'prepared', '{}', '{}', '{}', ?, ?)",
+            )
+            .run(AT, AT);
+        } finally {
+          lane.close();
+        }
+      },
+    },
+    {
+      name: "foreign",
+      code: "collaboration.stale-binding",
+      seed: (context) => seedReceipt(context, { sourceStoreId: "someone-else" }),
+    },
+    {
+      name: "done-beside-v7",
+      code: "store.upgrade-state-changed",
+      seed: (context) => seedReceipt(context, { phase: "done" }),
+    },
+    {
+      name: "diverged-stage",
+      code: "store.upgrade-state-changed",
+      seed: (context) => seedReceipt(context, { stagedDigest: "a-different-copy" }),
+    },
+    {
+      name: "occupied-destination",
+      code: "store.upgrade-state-changed",
+      seed: (context) => {
+        const db = new DatabaseSync(storeDbPath(context));
+        try {
+          db.exec(
+            `insert into catalog_entities(kind, id, title, root_kind, relative_path, revision, registered_at, updated_at)
+             values ('plan', 'foreign-plan', 'Foreign', 'plans', 'foreign.md', 1, '${AT}', '${AT}')`,
+          );
+        } finally {
+          db.close();
+        }
+      },
+    },
+  ];
 
-  const occupied = await laneAndContext("occupied");
-  await initExecution(occupied.context);
-  const execution = new DatabaseSync(storeDbPath(occupied.context));
+  for (const entry of cases) {
+    const { context, location } = await laneAndContext(`refuse-${entry.name}`, seedCatalog);
+    await initExecution(context);
+    entry.seed(context, location);
+    const before = await laneVersion(location);
+    const beforeExecution = await openStore(context, "read");
+    let occupiedBefore = 0;
+    try {
+      occupiedBefore = (beforeExecution.db.prepare("select count(*) as n from catalog_entities").get() as { n: number }).n;
+    } finally {
+      beforeExecution.close();
+    }
+    await expect(preflightUpgrade(context)).rejects.toMatchObject({ code: entry.code });
+    const execution = await openStore(context, "read");
+    try {
+      expect(execution.schemaVersion).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version);
+      // The refusal wrote no catalog row: a foreign/done/diverged receipt is
+      // evidence, not a copy.
+      expect(execution.db.prepare("select count(*) as n from catalog_entities").get()).toEqual({ n: occupiedBefore });
+    } finally {
+      execution.close();
+    }
+    expect(await laneVersion(location)).toBe(before);
+  }
+});
+
+test("a crash after the switch resumes at the finalize", async () => {
+  const { context, location } = await laneAndContext("finalize-resume", seedCatalog);
+  await initExecution(context);
+  await relocateCatalogHome(context, { operator: "ops-engineer" });
+
+  // Simulate the crash between the switch commit and the finalize.
+  const db = new DatabaseSync(storeDbPath(context));
   try {
-    execution.exec(
-      `insert into catalog_entities(kind, id, title, root_kind, relative_path, revision, registered_at, updated_at)
-       values ('plan', 'foreign-plan', 'Foreign', 'plans', 'foreign.md', 1, '${AT}', '${AT}')`,
-    );
+    db.prepare("update catalog_relocation set phase = 'staged', done_at = NULL where id = 1").run();
+  } finally {
+    db.close();
+  }
+  expect((await preflightUpgrade(context)).action).toBe("finalize");
+  expect((await completeCatalogRelocation(context))?.phase).toBe("done");
+  expect((await readCatalogRelocationReceipt(context))?.phase).toBe("done");
+  expect(await laneVersion(location)).toBe(COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version);
+});
+
+test("a lane write after the stage makes the destination re-stage instead of switching stale rows", async () => {
+  // Fixture A: an empty lane produces the digest of an empty destination.
+  const empty = await laneAndContext("restage-empty");
+  await initExecution(empty.context);
+  const emptyReceipt = await relocateCatalogHome(empty.context, { operator: "ops-engineer" });
+  expect(emptyReceipt?.phase).toBe("done");
+
+  // Fixture B: a v7 lane with rows, a destination still equal to the empty
+  // staged copy, and a receipt recorded before the lane's rows were added.
+  const moved = await laneAndContext("restage-moved", seedCatalog);
+  await initExecution(moved.context);
+  seedReceipt(moved.context, { stagedDigest: emptyReceipt!.stagedDigest });
+  expect((await preflightUpgrade(moved.context)).action).toBe("restage");
+
+  const receipt = await relocateCatalogHome(moved.context, { operator: "ops-engineer" });
+  expect(receipt).toMatchObject({ phase: "done", entityCount: 2, linkCount: 2 });
+  const execution = await openStore(moved.context, "read");
+  try {
+    expect(execution.db.prepare("select count(*) as n from catalog_entities").get()).toEqual({ n: 2 });
   } finally {
     execution.close();
   }
-  await expect(prepareCatalogRelocation(occupied.context)).rejects.toMatchObject({
-    code: "store.upgrade-state-changed",
-  });
-});
-
-test("a crash after the stage resumes at the switch, and a crash after the switch resumes at the finalize", async () => {
-  const { context, location } = await laneAndContext("resume");
-  await initExecution(context);
-
-  const staged = await prepareCatalogRelocation(context);
-  expect(staged?.phase).toBe("staged");
-  // Re-running the stage is a no-op: one receipt, one row set.
-  expect((await prepareCatalogRelocation(context))?.phase).toBe("staged");
-  const twice = await openStore(context, "read");
-  try {
-    expect(twice.db.prepare("select count(*) as n from catalog_relocation").get()).toEqual({ n: 1 });
-    expect(twice.db.prepare("select count(*) as n from catalog_entities").get()).toEqual({ n: 2 });
-  } finally {
-    twice.close();
-  }
-
-  // Simulate the crash between the switch commit and the finalize: the lane is
-  // v9, the receipt still reads `staged`.
-  await upgradeCollaborationStore(context, "ops-engineer");
-  expect((await readCatalogRelocationReceipt(context))?.phase).toBe("staged");
-  expect((await prepareCatalogRelocation(context))?.phase).toBe("staged");
-  expect((await completeCatalogRelocation(context))?.phase).toBe("done");
-  const lane = new DatabaseSync(location.dbPath);
-  try {
-    expect((lane.prepare("select max(version) as v from schema_version").get() as { v: number }).v).toBe(
-      COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version,
-    );
-  } finally {
-    lane.close();
-  }
+  expect(await laneVersion(moved.location)).toBe(COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version);
 });
 
 test("a direct lane upgrade cannot drop catalog rows without a staged relocation", async () => {
-  const { context } = await laneAndContext("guard");
+  const { context } = await laneAndContext("guard", seedCatalog);
   await initExecution(context);
   await expect(upgradeCollaborationStore(context, "ops-engineer")).rejects.toMatchObject({
     code: "store.upgrade-state-changed",

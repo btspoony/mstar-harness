@@ -26,8 +26,8 @@ import {
   retireStoreSources,
   upgradeExistingCollaborationStore,
   advanceSchemaWithGeneratedAttestation,
-  prepareCatalogRelocation,
-  completeCatalogRelocation,
+  preflightUpgrade,
+  relocateCatalogHome,
   upgradeStoreMinimal,
   validateActivationAttestation,
   bindRemoteAuthority,
@@ -352,16 +352,20 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
         // A prepared legacy composite is a live reservation: refuse before the
         // collaboration lane is touched, so both files stay at their versions.
         await assertNoOpenCompositeReservations(context);
-        // The execution schema is the catalog's new home, so it advances first:
-        // the relocation stage needs `catalog_relocation` (v24) and an empty
-        // execution catalog before the lane can drop its v8 tables.
+        // Read-only preflight first: every precondition and the receipt
+        // classification, before any schema advance, so a refusal here leaves
+        // both files exactly as they were.
         const resolvedAttestation = attestation === undefined ? undefined : validateActivationAttestation(attestation);
-        const schemaVersion = await advanceSchemaWithGeneratedAttestation({
-          context,
+        await preflightUpgrade(context);
+        // The write phase holds the collaboration lane across the execution
+        // advance, the catalog stage and the v8/v9 switch. The CLI owns the
+        // advance (it can generate an attestation lazily).
+        let relocation = await relocateCatalogHome(context, {
           operator,
           attestation: resolvedAttestation,
+          advanceExecution: () =>
+            advanceSchemaWithGeneratedAttestation({ context, operator, attestation: resolvedAttestation }),
         });
-        let relocation = await prepareCatalogRelocation(context);
         const collaborationUpgrade = await upgradeExistingCollaborationStore(context, operator);
         try {
           await ensureCollaborationAuthority(context);
@@ -370,7 +374,7 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
           throw new StoreError(
             "collaboration.cutover-required",
             `${error.message.replace(/^\[[^\]]+\]\s*/, "")} ` +
-              `The execution schema now stands at version ${schemaVersion}, past the last released 4.9.x build's ceiling, ` +
+              `The execution schema now stands at version ${(await advanceSchemaWithGeneratedAttestation({ context, operator, attestation: resolvedAttestation }))}, past the last released 4.9.x build's ceiling, ` +
               `and it is never lowered: that build refuses this store as \`store.schema-unsupported\` even after the cutover. ` +
               `Complete the cutover ladder with this newer build.`,
           );
@@ -389,7 +393,6 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
           ...(input.ackSkipCompass === undefined ? {} : { acknowledgedCompassSkips: input.ackSkipCompass }),
           ...(input.delivery === undefined ? {} : { deliveryDeclarations: input.delivery }),
         });
-        relocation = (await completeCatalogRelocation(context)) ?? relocation;
         return ok(id, {
           ...upgraded,
           ...(collaborationUpgrade === null ? {} : { collaboration: collaborationUpgrade }),

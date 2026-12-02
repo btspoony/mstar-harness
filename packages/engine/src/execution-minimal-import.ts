@@ -8,6 +8,7 @@ import { validateWorkflowSnapshot, WORKFLOW_SNAPSHOT_FILE, type WorkflowSnapshot
 import { CompassSkipError, convertLegacyV1Tree, DeliveryDeclarationError, MIGRATE_STATUS_FILE, type DeliveryLiftDeclarations, type LegacyV1Conversion } from "./migrate.js";
 import { ExecutionError, assertOperationId, executionRootTokenOf, suppliedCatalogPin, withExecutionTransaction, type ExecutionTransaction } from "./execution-store.js";
 import { readCatalogStoreVersionsOn } from "./catalog.js";
+import { preflightUpgrade } from "./catalog-relocation.js";
 import {
   reserveCompositeIntent,
   runCollaborationComposite,
@@ -1166,6 +1167,10 @@ export async function upgradeStoreMinimal(input: {
 }): Promise<MinimalStoreUpgradeResult> {
   const { context } = input;
   assertOperationId(input.operationId);
+  // Read-only preflight before any schema advance: every relocation
+  // precondition and the receipt classification, with both files untouched on
+  // refusal. The write phase revalidates under the held lane lock.
+  await preflightUpgrade(context);
   const attestation: MigrationContext["attestation"] =
     input.attestation === undefined ? undefined : validateActivationAttestation(input.attestation);
   const dbPath = storeDbPath(context);

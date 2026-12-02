@@ -89,6 +89,7 @@ import {
 import { ACTIVATION_PROTOCOL_VERSION, readDeclaredNodeFloor, writeJson } from "./core.js";
 import { provisionActivationDocument, type ProvisionProcessFacts } from "./activation-provisioning.js";
 import {
+  applyDeferredCatalogRows,
   insertMigrationPhaseRow,
   migrationManifestHash,
   readMigrationPhaseRow,
@@ -285,6 +286,10 @@ export type BackupReceipt = {
     transitions: number;
     catalogEntities?: number;
     catalogLinks?: number;
+    /** Table-name keys, the same emitter `inspectCollaborationImage` uses. */
+    catalog_entities?: number;
+    catalog_links?: number;
+    catalog_operations?: number;
     migrationReceipts: number;
   };
   /** The source still held committed, not-yet-checkpointed WAL frames when copied. */
@@ -455,8 +460,15 @@ function countsOf(db: StoreDb): BackupReceipt["counts"] {
     transitions: countOf("issue_transitions"),
     migrationReceipts: countOf("migration_receipts"),
   };
-  if (tables.has("catalog_entities")) counts.catalogEntities = countOf("catalog_entities");
-  if (tables.has("catalog_links")) counts.catalogLinks = countOf("catalog_links");
+  if (tables.has("catalog_entities")) {
+    counts.catalogEntities = countOf("catalog_entities");
+    counts.catalog_entities = countOf("catalog_entities");
+  }
+  if (tables.has("catalog_links")) {
+    counts.catalogLinks = countOf("catalog_links");
+    counts.catalog_links = countOf("catalog_links");
+  }
+  if (tables.has("catalog_operations")) counts.catalog_operations = countOf("catalog_operations");
   return counts;
 }
 
@@ -751,6 +763,29 @@ export async function inspectBackupCopy(backupPath: string): Promise<BackupInspe
   } finally {
     db.close();
   }
+}
+
+/** Catalog table-name counts a pre-unification manifest never recorded. */
+const CATALOG_COUNT_KEYS = ["catalog_entities", "catalog_links", "catalog_operations"] as const;
+
+function executionCountsMatch(
+  image: Readonly<Record<string, number | undefined>>,
+  recorded: Readonly<Record<string, number | undefined>>,
+): boolean {
+  for (const key of CATALOG_COUNT_KEYS) {
+    const expected = recorded[key];
+    if (expected === undefined) {
+      // A manifest written before the catalog home moved carries no table-name
+      // key; its pair is admissible only when the execution catalog is empty.
+      if ((image[key] ?? 0) !== 0) return false;
+    } else if (image[key] !== expected) {
+      return false;
+    }
+  }
+  const keys = new Set([...Object.keys(image), ...Object.keys(recorded)]);
+  return [...keys].every((key) =>
+    (CATALOG_COUNT_KEYS as readonly string[]).includes(key) ? true : image[key] === recorded[key],
+  );
 }
 
 function sameCounts(a: BackupReceipt["counts"], b: BackupReceipt["counts"]): boolean {
@@ -2135,7 +2170,7 @@ export async function restoreCollaborationBackup(
     executionCopy.catalogRevision !== supplied.execution.catalogRevision ||
     executionCopy.schemaVersion !== supplied.execution.schemaVersion ||
     executionCopy.authorityState !== supplied.execution.authorityState ||
-    !sameCounts(executionCopy.counts, supplied.execution.counts)
+    !executionCountsMatch(executionCopy.counts, supplied.execution.counts)
   ) {
     throw incompletePair(
       `The execution image at ${executionImagePath} does not describe the generation the manifest records.`,
@@ -2153,6 +2188,47 @@ export async function restoreCollaborationBackup(
   ) {
     throw incompletePair(
       `The collaboration image at ${collaborationImagePath} does not describe the generation the manifest records.`,
+    );
+  }
+  // Legacy-catalog guard: a v7 image that still carries catalog rows (or only
+  // journal evidence) is never restored into a lane this build does not read.
+  if (collaborationInspection.authority.schemaVersion <= 7) {
+    const entities = collaborationInspection.counts.catalog_entities ?? 0;
+    const links = collaborationInspection.counts.catalog_links ?? 0;
+    const operations = collaborationInspection.counts.catalog_operations ?? 0;
+    if (entities > 0 || links > 0 || operations > 0) {
+      throw new StoreError(
+        "collaboration.restore-legacy-catalog",
+        `The collaboration image ${collaborationImagePath} records schema ${String(collaborationInspection.authority.schemaVersion)} ` +
+          `and still carries ${String(entities)} catalog entit(ies), ${String(links)} link(s) and ${String(operations)} journal ` +
+          `row(s). Restoring it alone would put catalog evidence back into a lane this build never reads. Restore the verified ` +
+          `pair (mstar store execution restore + mstar store collaboration restore from one manifest) so the execution image's ` +
+          `empty catalog and the lane's v7 catalog are consistent, then run "mstar store upgrade --operator <name>" to relocate.`,
+        {
+          catalog_entities: entities,
+          catalog_links: links,
+          catalog_operations: operations,
+          laneVersion: collaborationInspection.authority.schemaVersion,
+        },
+      );
+    }
+  }
+  // Pair consistency: one snapshot of two consistent authorities.
+  if (collaborationInspection.authority.schemaVersion >= 8 && executionCopy.schemaVersion < 24) {
+    throw incompletePair(
+      `The collaboration image is at schema ${String(collaborationInspection.authority.schemaVersion)} while its execution image ` +
+        `predates the catalog home (schema ${String(executionCopy.schemaVersion)}); the pair is not one consistent snapshot.`,
+    );
+  }
+  if (
+    collaborationInspection.authority.schemaVersion <= 7 &&
+    ((executionCopy.counts.catalog_entities ?? 0) > 0 ||
+      (executionCopy.counts.catalog_links ?? 0) > 0 ||
+      (executionCopy.counts.catalog_operations ?? 0) > 0)
+  ) {
+    throw incompletePair(
+      `The execution image already carries catalog rows while its collaboration image is at v${String(collaborationInspection.authority.schemaVersion)}; ` +
+        `the pair would put the catalog in two authorities.`,
     );
   }
   assertNoPreparedCompositeOnImage(executionImagePath, { ledgerRequired: true });
@@ -2207,24 +2283,7 @@ export async function restoreCollaborationBackup(
       throw incompletePair(`The staged copy of ${collaborationImagePath} does not hold the verified rows.`);
     }
     if (collaborationInspection.authority.schemaVersion < COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version) {
-      // A pre-v8 image still carries the document catalog in the lane. Advancing
-      // it here would drop those rows without an execution home: the pair must be
-      // restored by the build that wrote it, then this build's `store upgrade`
-      // relocates the catalog before the lane switch, and a new pair is taken.
-      if (
-        collaborationInspection.authority.schemaVersion < 8 &&
-        ((collaborationInspection.counts.catalogEntities ?? 0) > 0 ||
-          (collaborationInspection.counts.catalogLinks ?? 0) > 0)
-      ) {
-        throw incompletePair(
-          `The collaboration image ${collaborationImagePath} records schema ${String(collaborationInspection.authority.schemaVersion)} ` +
-            `and still carries ${String(collaborationInspection.counts.catalogEntities ?? 0)} catalog entit(ies) / ` +
-            `${String(collaborationInspection.counts.catalogLinks ?? 0)} link(s); this build's v8 migration drops those tables and ` +
-            `this restore cannot first move them into the execution store. Restore the pair with the build that wrote it, run ` +
-            `this build's "mstar store upgrade --operator <name>" in that workspace (it relocates the catalog before the lane ` +
-            `switch), then take a new verified pair.`,
-        );
-      }
+      // An all-zero v7 catalog carries nothing to lose; the ladder advance is safe.
       const db = await connect(stagingPath, "write", busyTimeoutMs(), { keepJournalMode: true });
       try {
         db.exec("begin immediate");
@@ -3193,6 +3252,47 @@ function requireGeneratedOperator(operator: string | undefined): string {
  * valid attestation, and a verified consistent backup. It then flips the
  * authority state and increments the epoch atomically with the receipt row.
  */
+/**
+ * Apply the migration deltas `store migrate --apply` deferred while the
+ * execution store was staged. It runs inside the activation's lane transaction;
+ * the execution handle is opened synchronously because the lane write path is
+ * synchronous, and the frozen-delta apply is journal-replayed.
+ */
+function applyDeferredCatalogOnActivation(context: StoreContext, laneDb: StoreDb, at: string): void {
+  const rows = readMigrationPhaseRows(laneDb, "applied");
+  const deferred = rows.some((row) => {
+    try {
+      return (JSON.parse(row.resultJson) as StoredApply).catalogDelta != null;
+    } catch {
+      return false;
+    }
+  });
+  if (!deferred) return;
+  const dbPath = storeDbPath(context);
+  if (!existsSync(dbPath)) return;
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
+    DatabaseSync: new (path: string) => StoreDb;
+  };
+  const execution = new DatabaseSync(dbPath);
+  try {
+    execution.exec("pragma busy_timeout = 5000");
+    execution.exec("pragma foreign_keys = ON");
+    execution.exec("begin immediate");
+    try {
+      applyDeferredCatalogRows(execution, rows, at);
+      execution.exec("commit");
+    } catch (error) {
+      try {
+        execution.exec("rollback");
+      } catch {
+      }
+      throw error;
+    }
+  } finally {
+    execution.close();
+  }
+}
+
 export async function activateStore(
   context: StoreContext,
   receipt: MigrationReceipt,
@@ -3325,6 +3425,7 @@ export async function activateStore(
       );
     }
     revalidateSources(context, manifest, "activation");
+    applyDeferredCatalogOnActivation(context, db, at);
     let activationValidated = validated;
     if (activationValidated === undefined) {
       const provisioned = provisionActivationDocument(

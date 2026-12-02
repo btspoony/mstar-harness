@@ -889,8 +889,9 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
     const handle = await initializeStore({ harnessDir: dir });
     expect(handle.db.prepare("select * from catalog_relocation").all()).toEqual([]);
     const insertRelocation = handle.db.prepare(
-      "insert into catalog_relocation(id, source_store_id, source_epoch, source_catalog_revision, entity_count, " +
-        "link_count, phase, staged_at, done_at) values (1, 'source', 1, 0, 0, 0, ?, 'now', null)",
+      "insert into catalog_relocation(id, source_store_id, source_epoch, source_catalog_revision, source_revision, " +
+        "entity_count, link_count, staged_digest, phase, staged_at, done_at) " +
+        "values (1, 'source', 1, 0, 0, 0, 0, 'digest', ?, 'now', null)",
     );
     expect(() => insertRelocation.run("partial")).toThrow();
     expect(() => insertRelocation.run("staged")).not.toThrow();

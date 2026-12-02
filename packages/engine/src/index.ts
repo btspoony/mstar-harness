@@ -803,8 +803,10 @@ export {
 } from "./store-upgrade-minimal.js";
 export {
   completeCatalogRelocation,
-  prepareCatalogRelocation,
+  preflightUpgrade,
   readCatalogRelocationReceipt,
+  relocateCatalogHome,
+  type CatalogRelocationPlan,
   type CatalogRelocationReceipt,
 } from "./catalog-relocation.js";
 // Coordinator-only execution authority: version tokens, registration,

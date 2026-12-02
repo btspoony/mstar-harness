@@ -92,7 +92,7 @@ import {
 import { openRemoteReadView, remoteMilestones } from "./collaboration-remote-read.js";
 import { remoteReceiptDocumentSchema } from "./remote-documents.js";
 import { MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, initializeStore, migrationChecksum, openStore, storeDbPath, upgradeStore, type StoreContext } from "./store-db.js";
-import { prepareCatalogRelocation } from "./catalog-relocation.js";
+
 import { historicalStore } from "./store-migration-fixtures.js";
 import {
   abandonCompositeReservation,
@@ -1452,7 +1452,18 @@ async function stageCatalogForLadder(context: StoreContext): Promise<void> {
     const handle = await initializeStore(context);
     handle.close();
   }
-  await prepareCatalogRelocation(context);
+  // Test scaffolding for the LADDER cases: a receipt proves the catalog has an
+  // execution home, without performing the relocation this suite does not test.
+  const db = new DatabaseSync(storeDbPath(context));
+  try {
+    db.prepare(
+      "insert or replace into catalog_relocation(id, source_store_id, source_epoch, source_catalog_revision, " +
+        "source_revision, entity_count, link_count, staged_digest, phase, staged_at, done_at) " +
+        "values (1, 'v1-store', 1, 0, 1, 0, 0, 'ladder-fixture', 'staged', '2026-11-21T00:00:00.000Z', NULL)",
+    ).run();
+  } finally {
+    db.close();
+  }
 }
 
 function writeV3RemoteLane(location: CollaborationLocation): void {

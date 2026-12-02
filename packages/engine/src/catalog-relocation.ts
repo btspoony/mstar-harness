@@ -2,58 +2,83 @@
  * catalog-relocation.ts — the reviewed move of the document catalog out of the
  * collaboration lane and into the execution store.
  *
- * Until schema v8 the lane was the catalog home. v8 promotes project identity
- * to the lane's own `projects` table and drops the three `catalog_*` tables, so
- * the rows they hold must already live in `store.db` before that migration
- * runs. This module owns that move as three ordered steps over two files:
+ * v8 promotes project identity to the lane's own `projects` table and drops the
+ * three `catalog_*` tables, so the rows they hold must already live in
+ * `store.db`. The move is one held collaboration transaction: revalidate under
+ * the lock, advance/initialize the execution schema, stage the copy inside an
+ * execution transaction, apply v8/v9 in the same held lane transaction, commit,
+ * then finalize the receipt.
  *
- * 1. stage    — one execution transaction copies the non-project entities,
- *               every link, the committed journal rows and the counter, rewrites
- *               the recorded pin store ids and records `catalog_relocation`.
- * 2. switch   — the caller advances the collaboration lane through v8/v9; this
- *               module never applies it, so the lane's own upgrade keeps its
- *               binding and ladder proofs.
- * 3. finalize — one execution transaction marks the receipt `done`.
- *
- * Each step is atomic on one file, so re-running `store upgrade` after a crash
- * resumes where the committed state says: a `staged` receipt with a v7 lane
- * runs the switch, a `staged` receipt with a v8+ lane finalizes.
- *
- * Nothing here merges two catalogs. A lane that still holds catalog rows while
- * the execution catalog is already populated refuses, and a pending catalog
- * journal refuses before either file is written.
+ * `preflightUpgrade` is the read-only half: it evaluates every precondition and
+ * classifies the receipt before any schema advance, so its refusals leave both
+ * files exactly as they were. `relocateCatalogHome` is the write half; the lane
+ * lock order is lane → execution, held across everything, and a crash after the
+ * stage leaves a `staged` receipt that the next run resumes or safely re-stages.
  */
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
+import {
+  COLLABORATION_MIGRATIONS,
+  applyCollaborationLadder,
+  withCatalogRelocationLaneHeld,
+} from "./collaboration-store.js";
 import {
   StoreError,
   assertNoOpenCompositeReservations,
   busyTimeoutMs,
   connect,
+  initializeStore,
   nowRfc3339,
   openStore,
   storeDbPath,
+  upgradeStore,
+  type MigrationContext,
   type StoreContext,
   type StoreDb,
 } from "./store-db.js";
 
-/** The receipt a `store upgrade` records for the one relocation it performs. */
 export type CatalogRelocationReceipt = Readonly<{
   version: 1;
   phase: "staged" | "done";
   sourceStoreId: string;
   sourceEpoch: number;
   sourceCatalogRevision: number;
+  sourceRevision: number;
   entityCount: number;
   linkCount: number;
+  stagedDigest: string;
   catalogRevision: number;
   stagedAt: string;
   doneAt: string | null;
 }>;
 
-const CATALOG_ENTITIES = "catalog_entities";
-const CATALOG_LINKS = "catalog_links";
-const CATALOG_OPERATIONS = "catalog_operations";
+/** The read-only classification of one `store upgrade` (design receipt table). */
+export type CatalogRelocationPlan = Readonly<{
+  action: "none" | "finalize" | "fresh" | "resume" | "restage";
+  lane: LaneSnapshot | null;
+  receipt: CatalogRelocationReceipt | null;
+  execution: ExecutionSnapshot;
+}>;
+
+type LaneSnapshot = Readonly<{
+  schemaVersion: number;
+  state: string;
+  storeId: string;
+  epoch: number;
+  revision: number;
+  catalogRevision: number;
+  pendingJournals: readonly string[];
+  carriesCatalog: boolean;
+}>;
+
+type ExecutionSnapshot = Readonly<{
+  present: boolean;
+  active: boolean;
+  storeId: string | null;
+  occupied: number;
+  digest: string;
+}>;
 
 const ENTITY_COLUMNS = [
   "kind", "id", "title", "description", "root_kind", "relative_path", "document_kind", "lifecycle",
@@ -65,33 +90,68 @@ const OPERATION_COLUMNS = [
   "result_json", "created_at", "updated_at",
 ] as const;
 
-type LaneSnapshot = Readonly<{
-  schemaVersion: number;
-  state: string;
-  storeId: string;
-  epoch: number;
-  catalogRevision: number;
+type CopyRows = Readonly<{
   entities: readonly unknown[][];
   links: readonly unknown[][];
   operations: readonly unknown[][];
-  pendingJournals: readonly string[];
-  carriesCatalog: boolean;
 }>;
 
 function tableNames(db: StoreDb): Set<string> {
-  const rows = db.prepare("select name from sqlite_master where type = 'table'").all() as Array<{ name?: unknown }>;
-  return new Set(rows.map((row) => String(row.name)));
-}
-
-function columnsOf(db: StoreDb, table: string): Set<string> {
   return new Set(
-    (db.prepare(`pragma table_info(${table})`).all() as Array<{ name?: unknown }>).map((row) => String(row.name)),
+    (db.prepare("select name from sqlite_master where type = 'table'").all() as Array<{ name?: unknown }>).map((row) =>
+      String(row.name),
+    ),
   );
 }
 
-function scalarOf(db: StoreDb, sql: string, ...args: unknown[]): number {
-  const row = db.prepare(sql).get(...args) as { n?: unknown } | undefined;
+function scalarOf(db: StoreDb, sql: string): number {
+  const row = db.prepare(sql).get() as { n?: unknown } | undefined;
   return typeof row?.n === "number" ? row.n : 0;
+}
+
+/** Canonical JSON (sorted object keys), so one row set always digests the same. */
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).filter((key) => record[key] !== undefined).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`;
+}
+
+function digestOfRows(rows: CopyRows): string {
+  return createHash("sha256").update(canonicalJson(rows), "utf8").digest("hex");
+}
+
+function readLaneRows(db: StoreDb): CopyRows {
+  const entities = (db
+    .prepare(
+      `select ${ENTITY_COLUMNS.join(", ")} from catalog_entities where kind <> 'project' order by kind, id`,
+    )
+    .all() as Array<Record<string, unknown>>).map((row) => ENTITY_COLUMNS.map((column) => row[column]));
+  const links = (db
+    .prepare(`select ${LINK_COLUMNS.join(", ")} from catalog_links order by ${LINK_COLUMNS.join(", ")}`)
+    .all() as Array<Record<string, unknown>>).map((row) => LINK_COLUMNS.map((column) => row[column]));
+  const operations = (db
+    .prepare(
+      `select ${OPERATION_COLUMNS.join(", ")} from catalog_operations where phase = 'committed' order by operation_id`,
+    )
+    .all() as Array<Record<string, unknown>>).map((row) => OPERATION_COLUMNS.map((column) => row[column]));
+  return { entities, links, operations };
+}
+
+function readExecutionRows(db: StoreDb): CopyRows {
+  const entities = (db
+    .prepare(`select ${ENTITY_COLUMNS.join(", ")} from catalog_entities where kind <> 'project' order by kind, id`)
+    .all() as Array<Record<string, unknown>>).map((row) => ENTITY_COLUMNS.map((column) => row[column]));
+  const links = (db
+    .prepare(`select ${LINK_COLUMNS.join(", ")} from catalog_links order by ${LINK_COLUMNS.join(", ")}`)
+    .all() as Array<Record<string, unknown>>).map((row) => LINK_COLUMNS.map((column) => row[column]));
+  const operations = (db
+    .prepare(
+      `select ${OPERATION_COLUMNS.join(", ")} from catalog_operations where phase = 'committed' order by operation_id`,
+    )
+    .all() as Array<Record<string, unknown>>).map((row) => OPERATION_COLUMNS.map((column) => row[column]));
+  return { entities, links, operations };
 }
 
 function laneRefusal(dbPath: string, detail: string): StoreError {
@@ -101,89 +161,56 @@ function laneRefusal(dbPath: string, detail: string): StoreError {
   );
 }
 
-/** One consistent read of the lane: meta, applied version, catalog rows. */
-async function readLane(location: Readonly<{ dbPath: string }>): Promise<LaneSnapshot> {
+async function readLaneSnapshot(location: Readonly<{ dbPath: string }>): Promise<LaneSnapshot> {
   const db = await connect(location.dbPath, "read", busyTimeoutMs(), { noCreate: true, keepJournalMode: true });
   try {
-    db.exec("begin");
-    try {
-      const tables = tableNames(db);
-      if (!tables.has("collaboration_meta") || !tables.has("schema_version")) {
-        throw laneRefusal(location.dbPath, "its meta or schema ledger is missing");
-      }
-      const meta = db
-        .prepare("select store_id, authority_state, authority_epoch from collaboration_meta where id = 1")
-        .get() as { store_id?: unknown; authority_state?: unknown; authority_epoch?: unknown } | undefined;
-      if (typeof meta?.store_id !== "string" || typeof meta.authority_state !== "string" || typeof meta.authority_epoch !== "number") {
-        throw laneRefusal(location.dbPath, "collaboration_meta is missing or malformed");
-      }
-      const versionRow = db.prepare("select max(version) as n, count(*) as c from schema_version").get() as
-        | { n?: unknown; c?: unknown }
-        | undefined;
-      const schemaVersion = typeof versionRow?.n === "number" ? versionRow.n : 0;
-      if (schemaVersion < 1 || versionRow?.c !== schemaVersion) {
-        throw laneRefusal(location.dbPath, "its schema ledger is not contiguous");
-      }
-      const carriesCatalog = tables.has(CATALOG_ENTITIES);
-      const catalogRevision = columnsOf(db, "collaboration_meta").has("catalog_revision")
-        ? scalarOf(db, "select catalog_revision as n from collaboration_meta where id = 1")
-        : 0;
-      const entities: unknown[][] = [];
-      const links: unknown[][] = [];
-      const operations: unknown[][] = [];
-      let pendingJournals: string[] = [];
-      if (carriesCatalog) {
-        for (const row of db
-          .prepare(`select ${ENTITY_COLUMNS.join(", ")} from catalog_entities order by kind, id`)
-          .all() as Array<Record<string, unknown>>) {
-          entities.push(ENTITY_COLUMNS.map((column) => row[column]));
-        }
-        if (tables.has(CATALOG_LINKS)) {
-          for (const row of db
-            .prepare(`select ${LINK_COLUMNS.join(", ")} from catalog_links order by ${LINK_COLUMNS.join(", ")}`)
-            .all() as Array<Record<string, unknown>>) {
-            links.push(LINK_COLUMNS.map((column) => row[column]));
-          }
-        }
-        if (tables.has(CATALOG_OPERATIONS)) {
-          for (const row of db
-            .prepare(
-              `select ${OPERATION_COLUMNS.join(", ")} from catalog_operations where phase = 'committed' ` +
-                "order by operation_id",
-            )
-            .all() as Array<Record<string, unknown>>) {
-            operations.push(OPERATION_COLUMNS.map((column) => row[column]));
-          }
-          pendingJournals = (
-            db
-              .prepare(
-                "select operation_id from catalog_operations where phase in ('prepared','execution-written') " +
-                  "order by operation_id",
-              )
-              .all() as Array<{ operation_id?: unknown }>
-          ).map((row) => String(row.operation_id));
-        }
-      }
-      db.exec("commit");
-      return {
-        schemaVersion,
-        state: meta.authority_state,
-        storeId: meta.store_id,
-        epoch: meta.authority_epoch,
-        catalogRevision,
-        entities,
-        links,
-        operations,
-        pendingJournals,
-        carriesCatalog,
-      };
-    } catch (error) {
-      try {
-        db.exec("rollback");
-      } catch {
-      }
-      throw error;
+    const tables = tableNames(db);
+    if (!tables.has("collaboration_meta") || !tables.has("schema_version")) {
+      throw laneRefusal(location.dbPath, "its meta or schema ledger is missing");
     }
+    const meta = db
+      .prepare("select store_id, authority_state, authority_epoch, revision from collaboration_meta where id = 1")
+      .get() as
+      | { store_id?: unknown; authority_state?: unknown; authority_epoch?: unknown; revision?: unknown }
+      | undefined;
+    if (
+      typeof meta?.store_id !== "string" ||
+      typeof meta.authority_state !== "string" ||
+      typeof meta.authority_epoch !== "number" ||
+      typeof meta.revision !== "number"
+    ) {
+      throw laneRefusal(location.dbPath, "collaboration_meta is missing or malformed");
+    }
+    const versionRow = db.prepare("select max(version) as n, count(*) as c from schema_version").get() as
+      | { n?: unknown; c?: unknown }
+      | undefined;
+    const schemaVersion = typeof versionRow?.n === "number" ? versionRow.n : 0;
+    if (schemaVersion < 1 || versionRow?.c !== schemaVersion) {
+      throw laneRefusal(location.dbPath, "its schema ledger is not contiguous");
+    }
+    const carriesCatalog = tables.has("catalog_entities");
+    const catalogRevision = new Set(
+      (db.prepare("pragma table_info(collaboration_meta)").all() as Array<{ name?: unknown }>).map((row) => row.name),
+    ).has("catalog_revision")
+      ? scalarOf(db, "select catalog_revision as n from collaboration_meta where id = 1")
+      : 0;
+    const pendingJournals = tables.has("catalog_operations")
+      ? (db
+          .prepare(
+            "select operation_id from catalog_operations where phase in ('prepared','execution-written') order by operation_id",
+          )
+          .all() as Array<{ operation_id?: unknown }>).map((row) => String(row.operation_id))
+      : [];
+    return {
+      schemaVersion,
+      state: meta.authority_state,
+      storeId: meta.store_id,
+      epoch: meta.authority_epoch,
+      revision: meta.revision,
+      catalogRevision,
+      pendingJournals,
+      carriesCatalog,
+    };
   } finally {
     db.close();
   }
@@ -196,30 +223,57 @@ function receiptFromRow(row: Record<string, unknown>, catalogRevision: number): 
     sourceStoreId: String(row.source_store_id),
     sourceEpoch: Number(row.source_epoch),
     sourceCatalogRevision: Number(row.source_catalog_revision),
+    sourceRevision: Number(row.source_revision),
     entityCount: Number(row.entity_count),
     linkCount: Number(row.link_count),
+    stagedDigest: String(row.staged_digest),
     catalogRevision,
     stagedAt: String(row.staged_at),
     doneAt: typeof row.done_at === "string" ? row.done_at : null,
   };
 }
 
-function receiptRowOn(db: StoreDb): Record<string, unknown> | undefined {
+function readReceiptRow(db: StoreDb): Record<string, unknown> | undefined {
   if (!tableNames(db).has("catalog_relocation")) return undefined;
   return db
     .prepare(
-      "select source_store_id, source_epoch, source_catalog_revision, entity_count, link_count, phase, staged_at, done_at " +
-        "from catalog_relocation where id = 1",
+      "select source_store_id, source_epoch, source_catalog_revision, source_revision, entity_count, link_count, " +
+        "staged_digest, phase, staged_at, done_at from catalog_relocation where id = 1",
     )
     .get() as Record<string, unknown> | undefined;
 }
 
-/** The recorded relocation receipt, or `null` when this store never relocated. */
+async function readExecutionSnapshot(context: StoreContext): Promise<ExecutionSnapshot> {
+  const dbPath = storeDbPath(context);
+  if (!existsSync(dbPath)) {
+    return { present: false, active: false, storeId: null, occupied: 0, digest: digestOfRows({ entities: [], links: [], operations: [] }) };
+  }
+  const handle = await openStore(context, "read");
+  try {
+    const authority = handle.db
+      .prepare("select store_id, authority_state, catalog_revision from store_meta where id = 1")
+      .get() as { store_id?: unknown; authority_state?: unknown; catalog_revision?: unknown } | undefined;
+    const occupied =
+      scalarOf(handle.db, "select count(*) as n from catalog_entities") +
+      scalarOf(handle.db, "select count(*) as n from catalog_links") +
+      scalarOf(handle.db, "select count(*) as n from catalog_operations");
+    return {
+      present: true,
+      active: authority?.authority_state === "active",
+      storeId: typeof authority?.store_id === "string" ? authority.store_id : null,
+      occupied,
+      digest: digestOfRows(readExecutionRows(handle.db)),
+    };
+  } finally {
+    handle.close();
+  }
+}
+
 export async function readCatalogRelocationReceipt(context: StoreContext): Promise<CatalogRelocationReceipt | null> {
   if (!existsSync(storeDbPath(context))) return null;
   const handle = await openStore(context, "read");
   try {
-    const row = receiptRowOn(handle.db);
+    const row = readReceiptRow(handle.db);
     if (row === undefined) return null;
     const catalogRevision = scalarOf(handle.db, "select catalog_revision as n from store_meta where id = 1");
     return receiptFromRow(row, catalogRevision);
@@ -228,162 +282,98 @@ export async function readCatalogRelocationReceipt(context: StoreContext): Promi
   }
 }
 
-/**
- * Step 1 of the public `store upgrade` order: run the preconditions and copy the
- * lane's catalog into the execution store. A lane that already lost its catalog
- * tables, or that is not ACTIVE, is not a relocation source and answers the
- * existing receipt (or `null`).
- *
- * Preconditions, evaluated before any write:
- * - the Task 2 legacy-composite guard (`store.upgrade-composite-open`);
- * - no pending catalog journal (`collaboration.cutover-not-quiescent`);
- * - an empty execution catalog (`store.upgrade-state-changed`, never a merge).
- */
-export async function prepareCatalogRelocation(context: StoreContext): Promise<CatalogRelocationReceipt | null> {
-  const location = resolveCollaborationLocation(context);
-  if (location.mode === "remote" || !existsSync(location.dbPath)) return null;
-  const lane = await readLane(location);
-  if (!lane.carriesCatalog) {
-    const receipt = await readCatalogRelocationReceipt(context);
-    if (receipt !== null && receipt.phase === "staged") return receipt;
-    return receipt !== null && receipt.phase === "done" ? receipt : null;
-  }
-  if (lane.state !== "active") return null;
-  const receipt = await readCatalogRelocationReceipt(context);
-  if (receipt !== null) {
-    if (receipt.phase === "done") {
-      throw new StoreError(
-        "store.corrupt",
-        `The execution store records a completed catalog relocation from generation ${receipt.sourceStoreId} epoch ` +
-          `${String(receipt.sourceEpoch)}, but the collaboration lane still holds the catalog tables. The lane was replaced ` +
-          `or restored from a pre-relocation image after the move committed; nothing was copied twice.`,
-      );
-    }
-    if (
-      receipt.sourceStoreId !== lane.storeId ||
-      receipt.sourceEpoch !== lane.epoch ||
-      receipt.sourceCatalogRevision !== lane.catalogRevision
-    ) {
-      throw new StoreError(
-        "store.upgrade-state-changed",
-        `The staged catalog relocation was taken from lane ${receipt.sourceStoreId} epoch ${String(receipt.sourceEpoch)} ` +
-          `catalog revision ${String(receipt.sourceCatalogRevision)}, while the lane now reads ${lane.storeId} epoch ` +
-          `${String(lane.epoch)} catalog revision ${String(lane.catalogRevision)}. Those rows were never copied as staged, so ` +
-          `the switch would lose them; reconcile the lane (or restore the store from its verified backup) before re-running ` +
-          `"mstar store upgrade". Nothing was written.`,
-      );
-    }
-    return receipt;
-  }
-  return stageCatalogRelocation(context, location, lane);
+function staleReceipt(receipt: CatalogRelocationReceipt, lane: LaneSnapshot): StoreError {
+  return new StoreError(
+    "collaboration.stale-binding",
+    `The staged catalog relocation belongs to lane ${receipt.sourceStoreId} epoch ${String(receipt.sourceEpoch)}, while ` +
+      `this checkout's lane is ${lane.storeId} epoch ${String(lane.epoch)}. A receipt from another authority never drives ` +
+      `this lane's switch; restore the lane it was staged from, or clear the foreign execution store. Nothing was written.`,
+    { source_store_id: receipt.sourceStoreId, source_epoch: receipt.sourceEpoch, lane_store_id: lane.storeId, lane_epoch: lane.epoch },
+  );
 }
 
-async function stageCatalogRelocation(
-  context: StoreContext,
-  location: Readonly<{ dbPath: string }>,
-  lane: LaneSnapshot,
-): Promise<CatalogRelocationReceipt> {
-  await assertNoOpenCompositeReservations(context);
+/**
+ * Read-only preflight for `store upgrade`: every precondition and the receipt
+ * classification. Nothing is written, so a refusal leaves the schema and both
+ * data files untouched.
+ */
+export async function preflightUpgrade(context: StoreContext): Promise<CatalogRelocationPlan> {
+  const location = resolveCollaborationLocation(context);
+  const execution = await readExecutionSnapshot(context);
+  if (location.mode === "remote" || !existsSync(location.dbPath)) {
+    return { action: "none", lane: null, receipt: null, execution };
+  }
+  const lane = await readLaneSnapshot(location);
+  if (lane.state !== "active") {
+    throw new StoreError(
+      "collaboration.not-active",
+      `The collaboration lane at ${location.dbPath} is ${lane.state}, not ACTIVE. Publish it with its own activation verb ` +
+        `before running "mstar store upgrade". Nothing was written.`,
+    );
+  }
+  const currentLane = COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version;
+  if (lane.schemaVersion > currentLane) {
+    throw new StoreError(
+      "collaboration.upgrade-required",
+      `The collaboration lane records schema ${String(lane.schemaVersion)}, newer than this build's ${String(currentLane)}. ` +
+        `Upgrade the harness; nothing was written.`,
+    );
+  }
   if (lane.pendingJournals.length > 0) {
     throw new StoreError(
       "collaboration.cutover-not-quiescent",
       `The collaboration lane still holds unsettled catalog journal row(s): ` +
-        `${lane.pendingJournals.map((id) => `catalog operation ${id}`).join(", ")}. A catalog operation is settled by the ` +
-        `verb that wrote it or by "mstar catalog reconcile --abort --operation-id <id>"; then re-run "mstar store upgrade". ` +
-        `Nothing was written.`,
+        `${lane.pendingJournals.map((id) => `catalog operation ${id}`).join(", ")}. Settle each with the verb that wrote it ` +
+        `or "mstar catalog reconcile --abort --operation-id <id>", then re-run "mstar store upgrade". Nothing was written.`,
       { operations: lane.pendingJournals },
     );
   }
-  const handle = await openStore(context, "write");
-  try {
-    handle.db.exec("begin immediate");
-    try {
-      const existing = receiptRowOn(handle.db);
-      if (existing !== undefined) {
-        handle.db.exec("commit");
-        return receiptFromRow(existing, scalarOf(handle.db, "select catalog_revision as n from store_meta where id = 1"));
-      }
-      const occupied =
-        scalarOf(handle.db, "select count(*) as n from catalog_entities") +
-        scalarOf(handle.db, "select count(*) as n from catalog_links") +
-        scalarOf(handle.db, "select count(*) as n from catalog_operations");
-      if (occupied > 0) {
+  await assertNoOpenCompositeReservations(context);
+
+  const receipt = execution.present && existsSync(storeDbPath(context)) ? await readCatalogRelocationReceipt(context) : null;
+  if (receipt !== null) {
+    if (receipt.sourceStoreId !== lane.storeId || receipt.sourceEpoch !== lane.epoch) throw staleReceipt(receipt, lane);
+    if (receipt.phase === "done") {
+      if (lane.carriesCatalog) {
         throw new StoreError(
           "store.upgrade-state-changed",
-          `The execution store already holds ${String(occupied)} document-catalog row(s), so it is not an empty destination ` +
-            `for the collaboration lane's catalog. Two catalogs are never merged: reconcile the unexpected rows (or restore ` +
-            `the store from its verified backup) and re-run "mstar store upgrade". Nothing was written.`,
-          { occupied },
+          `The execution store records a completed catalog relocation from lane ${receipt.sourceStoreId} epoch ` +
+            `${String(receipt.sourceEpoch)}, but the lane still holds the catalog tables. Restore the verified pair; nothing ` +
+            `was copied twice.`,
         );
       }
-      // The lane snapshot this stage copies must be the state the switch reads:
-      // re-read it inside the execution transaction so a concurrent lane write
-      // cannot slip between the plan and the copy.
-      const fresh = await readLane(location);
-      if (fresh.storeId !== lane.storeId || fresh.epoch !== lane.epoch || fresh.catalogRevision !== lane.catalogRevision) {
-        throw new StoreError(
-          "store.upgrade-state-changed",
-          `The collaboration lane moved while the catalog relocation was starting (store ${lane.storeId} epoch ` +
-            `${String(lane.epoch)} catalog revision ${String(lane.catalogRevision)} -> store ${fresh.storeId} epoch ` +
-            `${String(fresh.epoch)} catalog revision ${String(fresh.catalogRevision)}). Stop the writers and re-run ` +
-            `"mstar store upgrade". Nothing was written.`,
-        );
-      }
-      const storeId = handle.storeId;
-      const insertEntity = handle.db.prepare(
-        `insert into catalog_entities(${ENTITY_COLUMNS.join(", ")}) values (${ENTITY_COLUMNS.map(() => "?").join(", ")})`,
-      );
-      let entityCount = 0;
-      for (const row of fresh.entities) {
-        const values = [...row];
-        if (values[0] === "project") continue;
-        const documentKind = values[6];
-        if (documentKind === "roadmap") values[6] = "other";
-        insertEntity.run(...values);
-        entityCount += 1;
-      }
-      const insertLink = handle.db.prepare(
-        `insert into catalog_links(${LINK_COLUMNS.join(", ")}) values (${LINK_COLUMNS.map(() => "?").join(", ")})`,
-      );
-      for (const row of fresh.links) insertLink.run(...row);
-      const insertOperation = handle.db.prepare(
-        `insert into catalog_operations(${OPERATION_COLUMNS.join(", ")}) values (${OPERATION_COLUMNS.map(() => "?").join(", ")})`,
-      );
-      for (const row of fresh.operations) insertOperation.run(...row);
-      handle.db.prepare("update store_meta set catalog_revision = ? where id = 1").run(fresh.catalogRevision);
-      rewritePins(handle.db, fresh.storeId, storeId);
-      handle.db
-        .prepare(
-          "insert into catalog_relocation(id, source_store_id, source_epoch, source_catalog_revision, entity_count, " +
-            "link_count, phase, staged_at) values (1, ?, ?, ?, ?, ?, 'staged', ?)",
-        )
-        .run(fresh.storeId, fresh.epoch, fresh.catalogRevision, entityCount, fresh.links.length, nowRfc3339());
-      handle.db.exec("commit");
-      return {
-        version: 1,
-        phase: "staged",
-        sourceStoreId: fresh.storeId,
-        sourceEpoch: fresh.epoch,
-        sourceCatalogRevision: fresh.catalogRevision,
-        entityCount,
-        linkCount: fresh.links.length,
-        catalogRevision: fresh.catalogRevision,
-        stagedAt: nowRfc3339(),
-        doneAt: null,
-      };
-    } catch (error) {
-      try {
-        handle.db.exec("rollback");
-      } catch {
-      }
-      throw error;
+      return { action: "none", lane, receipt, execution };
     }
-  } finally {
-    handle.close();
+    if (lane.carriesCatalog) {
+      if (execution.digest !== receipt.stagedDigest) {
+        throw new StoreError(
+          "store.upgrade-state-changed",
+          `The execution catalog no longer matches the staged digest recorded for lane ${receipt.sourceStoreId} epoch ` +
+            `${String(receipt.sourceEpoch)}: something other than the relocation wrote to it after the stage. Reconcile that ` +
+            `writer's rows (or restore the store from its verified backup) before re-running "mstar store upgrade". ` +
+            `Nothing was written.`,
+        );
+      }
+      const unchanged =
+        receipt.sourceRevision === lane.revision && receipt.sourceCatalogRevision === lane.catalogRevision;
+      return { action: unchanged ? "resume" : "restage", lane, receipt, execution };
+    }
+    return { action: "finalize", lane, receipt, execution };
   }
+
+  if (!lane.carriesCatalog) return { action: "none", lane, receipt, execution };
+  if (execution.occupied > 0) {
+    throw new StoreError(
+      "store.upgrade-state-changed",
+      `The execution store already holds ${String(execution.occupied)} document-catalog row(s) while this lane still carries ` +
+        `its catalog. Two catalogs are never merged: reconcile the unexpected rows (or restore the store from its verified ` +
+        `backup) and re-run "mstar store upgrade". Nothing was written.`,
+      { occupied: execution.occupied },
+    );
+  }
+  return { action: "fresh", lane, receipt, execution };
 }
 
-/** A pin records the store that owned the selection; the execution store owns it now. */
 function rewritePins(db: StoreDb, sourceStoreId: string, storeId: string): void {
   const rewrite = (raw: unknown): string | null => {
     if (typeof raw !== "string") return null;
@@ -403,43 +393,83 @@ function rewritePins(db: StoreDb, sourceStoreId: string, storeId: string): void 
     { table: "catalog_execution_bindings", column: "pin_json", key: ["workflow_id", "catalog_kind", "catalog_id"] },
   ] as const) {
     const { table, column, key } = target;
-    type Row = Record<string, unknown>;
     const rows = db
       .prepare(`select ${key.join(", ")}, ${column} from ${table} where ${column} is not null and ${column} <> ''`)
-      .all() as Row[];
+      .all() as Array<Record<string, unknown>>;
     for (const row of rows) {
       const next = rewrite(row[column]);
       if (next === null) continue;
-      const where = key.map((entry) => `${entry} = ?`).join(" and ");
-      db.prepare(`update ${table} set ${column} = ? where ${where}`).run(next, ...key.map((entry) => row[entry]));
+      db.prepare(`update ${table} set ${column} = ? where ${key.map((entry) => `${entry} = ?`).join(" and ")}`).run(
+        next,
+        ...key.map((entry) => row[entry]),
+      );
     }
   }
 }
 
-/**
- * Step 3: mark the receipt `done` once the lane no longer carries catalog
- * tables. A lane still at v7 means the switch never committed, so the caller
- * must run it first; answering the staged receipt lets `store upgrade` resume in
- * order.
- */
-export async function completeCatalogRelocation(context: StoreContext): Promise<CatalogRelocationReceipt | null> {
-  const location = resolveCollaborationLocation(context);
-  if (location.mode === "remote" || !existsSync(location.dbPath)) return null;
-  const receipt = await readCatalogRelocationReceipt(context);
-  if (receipt === null || receipt.phase === "done") return receipt;
-  const lane = await readLane(location);
-  if (lane.carriesCatalog) return receipt;
+function writeReceipt(
+  db: StoreDb,
+  lane: LaneSnapshot,
+  rows: CopyRows,
+  digest: string,
+  at: string,
+): void {
+  db.prepare(
+    "insert into catalog_relocation(id, source_store_id, source_epoch, source_catalog_revision, source_revision, " +
+      "entity_count, link_count, staged_digest, phase, staged_at, done_at) values (1, ?, ?, ?, ?, ?, ?, ?, 'staged', ?, NULL) " +
+      "on conflict(id) do update set source_store_id = excluded.source_store_id, source_epoch = excluded.source_epoch, " +
+      "source_catalog_revision = excluded.source_catalog_revision, source_revision = excluded.source_revision, " +
+      "entity_count = excluded.entity_count, link_count = excluded.link_count, staged_digest = excluded.staged_digest, " +
+      "phase = 'staged', staged_at = excluded.staged_at, done_at = NULL",
+  ).run(
+    lane.storeId,
+    lane.epoch,
+    lane.catalogRevision,
+    lane.revision,
+    rows.entities.length,
+    rows.links.length,
+    digest,
+    at,
+  );
+}
+
+async function stageOn(
+  context: StoreContext,
+  lane: LaneSnapshot,
+  rows: CopyRows,
+  digest: string,
+  clear: boolean,
+): Promise<void> {
   const handle = await openStore(context, "write");
   try {
     handle.db.exec("begin immediate");
     try {
-      const at = nowRfc3339();
-      const changed = handle.db
-        .prepare("update catalog_relocation set phase = 'done', done_at = ? where id = 1 and phase = 'staged'")
-        .run(at) as { changes?: number };
+      if (clear) {
+        handle.db.prepare("delete from catalog_links").run();
+        handle.db.prepare("delete from catalog_operations").run();
+        handle.db.prepare("delete from catalog_entities").run();
+      }
+      const insertEntity = handle.db.prepare(
+        `insert into catalog_entities(${ENTITY_COLUMNS.join(", ")}) values (${ENTITY_COLUMNS.map(() => "?").join(", ")})`,
+      );
+      for (const row of rows.entities) {
+        const values = [...row];
+        if (values[0] === "project") continue;
+        if (values[6] === "roadmap") values[6] = "other";
+        insertEntity.run(...values);
+      }
+      const insertLink = handle.db.prepare(
+        `insert into catalog_links(${LINK_COLUMNS.join(", ")}) values (${LINK_COLUMNS.map(() => "?").join(", ")})`,
+      );
+      for (const row of rows.links) insertLink.run(...row);
+      const insertOperation = handle.db.prepare(
+        `insert into catalog_operations(${OPERATION_COLUMNS.join(", ")}) values (${OPERATION_COLUMNS.map(() => "?").join(", ")})`,
+      );
+      for (const row of rows.operations) insertOperation.run(...row);
+      handle.db.prepare("update store_meta set catalog_revision = ? where id = 1").run(lane.catalogRevision);
+      rewritePins(handle.db, lane.storeId, handle.storeId);
+      writeReceipt(handle.db, lane, rows, digest, nowRfc3339());
       handle.db.exec("commit");
-      if (Number(changed.changes ?? 0) === 0) return await readCatalogRelocationReceipt(context);
-      return { ...receipt, phase: "done", doneAt: at };
     } catch (error) {
       try {
         handle.db.exec("rollback");
@@ -450,4 +480,176 @@ export async function completeCatalogRelocation(context: StoreContext): Promise<
   } finally {
     handle.close();
   }
+}
+
+async function finalizeReceipt(context: StoreContext): Promise<CatalogRelocationReceipt | null> {
+  if (!existsSync(storeDbPath(context))) return null;
+  const handle = await openStore(context, "write");
+  try {
+    handle.db.exec("begin immediate");
+    try {
+      const at = nowRfc3339();
+      handle.db
+        .prepare("update catalog_relocation set phase = 'done', done_at = ? where id = 1 and phase = 'staged'")
+        .run(at);
+      handle.db.exec("commit");
+    } catch (error) {
+      try {
+        handle.db.exec("rollback");
+      } catch {
+      }
+      throw error;
+    }
+  } finally {
+    handle.close();
+  }
+  return readCatalogRelocationReceipt(context);
+}
+
+async function advanceExecutionSchema(
+  context: StoreContext,
+  operator: string,
+  attestation: MigrationContext["attestation"],
+): Promise<void> {
+  const dbPath = storeDbPath(context);
+  if (!existsSync(dbPath)) {
+    const initialized = await initializeStore(context, { attestation, operator });
+    initialized.close();
+    return;
+  }
+  await upgradeStore(context, { attestation, operator });
+}
+
+/**
+ * The write phase for `store upgrade`: one held collaboration transaction from
+ * the locked revalidation through the switch. Returns the relocation receipt, or
+ * `null` when there is no collaboration lane (a fresh/legacy root).
+ */
+export async function relocateCatalogHome(
+  context: StoreContext,
+  options: {
+    operator: string;
+    attestation?: MigrationContext["attestation"];
+    /** The CLI's schema advance (it owns lazy attestation generation). */
+    advanceExecution?: () => Promise<unknown>;
+  },
+): Promise<CatalogRelocationReceipt | null> {
+  const location = resolveCollaborationLocation(context);
+  if (location.mode === "remote" || !existsSync(location.dbPath)) return null;
+
+  const planned = await preflightUpgrade(context);
+  if (planned.action === "none") return planned.receipt;
+  if (planned.action === "finalize") return finalizeReceipt(context);
+
+  return withCatalogRelocationLaneHeld(context, async ({ db: laneDb, meta }) => {
+    // Step 1 — locked revalidation. The preflight already proved the shape; a
+    // writer that landed between preflight and this lock is caught here.
+    const locked = await readLaneSnapshot(location);
+    if (
+      locked.storeId !== meta.storeId ||
+      locked.epoch !== meta.epoch ||
+      locked.revision !== meta.revision ||
+      locked.catalogRevision !== meta.catalogRevision
+    ) {
+      throw new StoreError(
+        "store.upgrade-state-changed",
+        `The collaboration lane moved between the preflight and the held write lock (store ${meta.storeId} epoch ` +
+          `${String(meta.epoch)} revision ${String(meta.revision)} catalog ${String(meta.catalogRevision)} -> store ` +
+          `${locked.storeId} epoch ${String(locked.epoch)} revision ${String(locked.revision)} catalog ` +
+          `${String(locked.catalogRevision)}). Stop the writers and re-run "mstar store upgrade". Nothing was written.`,
+      );
+    }
+    if (locked.pendingJournals.length > 0) {
+      throw new StoreError(
+        "collaboration.cutover-not-quiescent",
+        `The collaboration lane gained unsettled catalog journal row(s) under the relocation lock: ` +
+          `${locked.pendingJournals.map((id) => `catalog operation ${id}`).join(", ")}. Settle them, then re-run ` +
+          `"mstar store upgrade". Nothing was written.`,
+        { operations: locked.pendingJournals },
+      );
+    }
+    await assertNoOpenCompositeReservations(context);
+
+    // Step 2 — execution schema first (inside the held lane), then stage.
+    if (options.advanceExecution !== undefined) await options.advanceExecution();
+    else await advanceExecutionSchema(context, options.operator, options.attestation);
+
+    const afterAdvance = await readExecutionSnapshot(context);
+    if (!afterAdvance.present) {
+      throw new StoreError("store.not-initialized", "The execution store was not created by the schema advance; nothing was written.");
+    }
+    // Re-classify under the lock: the receipt and destination are now final.
+    const receipt = await readCatalogRelocationReceipt(context);
+    if (receipt !== null && (receipt.sourceStoreId !== locked.storeId || receipt.sourceEpoch !== locked.epoch)) {
+      throw staleReceipt(receipt, locked);
+    }
+    if (receipt !== null && receipt.phase === "done") {
+      throw new StoreError(
+        "store.upgrade-state-changed",
+        "The execution store records a completed relocation while the lane still carries its catalog; restore the pair. Nothing was written.",
+      );
+    }
+    if (receipt !== null && afterAdvance.digest !== receipt.stagedDigest) {
+      throw new StoreError(
+        "store.upgrade-state-changed",
+        "The execution catalog diverged from the staged copy after the stage; reconcile the writer's rows and re-run. Nothing was written.",
+      );
+    }
+    const unchanged =
+      receipt !== null &&
+      receipt.sourceRevision === locked.revision &&
+      receipt.sourceCatalogRevision === locked.catalogRevision;
+    const clear = receipt !== null && !unchanged;
+    if (receipt === null && afterAdvance.occupied > 0) {
+      throw new StoreError(
+        "store.upgrade-state-changed",
+        `The execution store already holds ${String(afterAdvance.occupied)} catalog row(s); two catalogs are never merged. Nothing was written.`,
+      );
+    }
+    if (!unchanged) {
+      // Re-read the lane rows under the lock and stage them (fresh or re-stage).
+      const tables = tableNames(laneDb);
+      if (!tables.has("catalog_entities")) {
+        throw new StoreError("store.corrupt", "The lane lost its catalog tables under the relocation lock; nothing was written.");
+      }
+      const rows = readLaneRows(laneDb);
+      await stageOn(context, locked, rows, digestOfRows(rows), clear || receipt === null);
+    }
+
+    // Step 3 — switch in the same held transaction; the lane snapshot cannot
+    // move while this process holds the write lock.
+    applyCollaborationLadder(laneDb, location.dbPath);
+    const current = COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version;
+    laneDb
+      .prepare(
+        "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
+          "values ('standalone', ?, ?, ?, ?)",
+      )
+      .run(
+        `upgrade:collaboration:${String(current)}:${meta.storeId}:${String(meta.epoch)}`,
+        createHash("sha256").update("catalog-relocation-switch").digest("hex"),
+        JSON.stringify({
+          version: 1,
+          operator: options.operator,
+          fromVersion: locked.schemaVersion,
+          toVersion: current,
+          storeId: meta.storeId,
+          epoch: meta.epoch,
+          relocation: true,
+        }),
+        nowRfc3339(),
+      );
+    return null;
+  }).then(async () => finalizeReceipt(context));
+}
+
+/** Finalize a staged receipt whose lane already switched (a crash after step 3). */
+export async function completeCatalogRelocation(context: StoreContext): Promise<CatalogRelocationReceipt | null> {
+  const location = resolveCollaborationLocation(context);
+  if (location.mode === "remote" || !existsSync(location.dbPath)) return null;
+  const receipt = await readCatalogRelocationReceipt(context);
+  if (receipt === null || receipt.phase === "done") return receipt;
+  const lane = await readLaneSnapshot(location);
+  if (lane.carriesCatalog) return receipt;
+  return finalizeReceipt(context);
 }
