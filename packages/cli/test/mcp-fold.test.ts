@@ -264,8 +264,6 @@ describe("folded MCP command families", () => {
     })));
     const issue = folded.find((family) => family.family === "issue")!;
     const properties = issue.descriptorView.properties as Record<string, unknown>;
-    // The current issue actions publish one lifecycle enum and one untyped
-    // payload placeholder at the family level.
     expect(properties.disposition).toMatchObject({
       type: "string",
       enum: ["open", "resolved", "waived", "duplicate", "superseded", "obsolete"],
