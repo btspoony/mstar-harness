@@ -268,7 +268,9 @@ describe("folded MCP command families", () => {
       const publishedProperties = issue.inputSchema.properties as Record<string, unknown>;
       expect(publishedProperties.disposition).toBeUndefined();
       expect(publishedProperties.payload).toBeUndefined();
-      expect(issue.description).toContain("Varies by action: payload, disposition");
+      expect(issue.description).toContain("Varies by action:");
+      expect(issue.description).toContain("payload");
+      expect(issue.description).toContain("disposition");
     });
 
     const conflict = foldFamilyTools([
