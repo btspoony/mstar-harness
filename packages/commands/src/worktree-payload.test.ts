@@ -3,12 +3,12 @@ import { executeCommand } from "./definitions.js";
 import { getValidationCommandDefinitions } from "./families/validation.js";
 import type { CommandDefinition, InvocationContext } from "./types.js";
 
-function context(): InvocationContext {
+function context(signal: AbortSignal = new AbortController().signal): InvocationContext {
   return {
     cwd: process.cwd(),
     controlRoot: null,
     versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
-    signal: new AbortController().signal,
+    signal,
     effects: {
       readInput: async () => "",
       spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
@@ -136,10 +136,22 @@ describe("worktree commit boundary payload", () => {
     const published = inputSchema.properties.commitBoundary;
     expect(published).toMatchObject({ type: "object" });
     expect(published.required).toEqual(expect.arrayContaining(["repo", "base", "head", "testCommand"]));
+    // The engine's admitted ranges, defaults, shell contract and termination
+    // bound are published: a caller cannot otherwise know what is accepted.
     expect(published.properties?.maxCommits?.description).toContain("default 50");
+    expect(published.properties?.maxCommits?.description).toContain("1..1500");
+    expect(published.properties?.maxCommits).toMatchObject({ minimum: 1, maximum: 1500 });
     expect(published.properties?.timeoutMs?.description).toContain("default 10000");
+    expect(published.properties?.timeoutMs?.description).toContain("1..2147483647");
+    expect(published.properties?.timeoutMs?.description).toContain("independent");
+    expect(published.properties?.timeoutMs).toMatchObject({ minimum: 1, maximum: 2_147_483_647 });
     expect(published.properties?.testCommand?.description).toContain("shell-interpreted");
     expect(published.properties?.testCommand?.description).toContain("install/build");
+    expect(published.properties?.testCommand?.description).toContain("not a sandbox");
+    expect(published.properties?.testCommand?.description).toContain("NUL");
+    expect(published.properties?.testCommand?.description).toContain("process group");
+    expect(published.properties?.testCommand?.description).toContain("win32");
+    expect(published.properties?.testCommand?.description).toContain("grace");
   });
 
   test("family validates commitBoundary at the input boundary", async () => {
@@ -172,12 +184,69 @@ describe("worktree commit boundary payload", () => {
     expect(rawString).toMatchObject({ status: "usage", exitCode: 2 });
   });
 
+  test("the admitted ranges refuse out-of-bound values with a named message", async () => {
+    for (const [member, value, range] of [
+      ["maxCommits", 0, "1..1500"],
+      ["maxCommits", 1501, "1..1500"],
+      ["timeoutMs", 0, "1..2147483647"],
+      ["timeoutMs", 2_147_483_648, "1..2147483647"],
+    ] as const) {
+      const result = await executeCommand(
+        "worktree.check",
+        { commitBoundary: { ...commitBoundaryPayload, [member]: value } },
+        context(),
+      );
+      expect(result).toMatchObject({ status: "usage", exitCode: 2 });
+      // The refusal carries the offending member and the admitted range, so a
+      // caller learns the bound instead of only "expected number >= 1".
+      const serialized = JSON.stringify(result);
+      expect(serialized).toContain(`commitBoundary.${member}`);
+      expect(serialized).toContain(range);
+    }
+    // The range edges stay admissible.
+    for (const [member, value] of [["maxCommits", 1], ["maxCommits", 1500], ["timeoutMs", 1], ["timeoutMs", 2_147_483_647]] as const) {
+      expect(commitBoundaryDescriptor().schema.safeParse({ ...commitBoundaryPayload, [member]: value }).success).toBe(true);
+    }
+  });
+
+  test("testCommand refuses a NUL byte at the input boundary", async () => {
+    const result = await executeCommand(
+      "worktree.check",
+      { commitBoundary: { ...commitBoundaryPayload, testCommand: "bun test\u0000 --watch" } },
+      context(),
+    );
+    expect(result).toMatchObject({ status: "usage", exitCode: 2 });
+    const serialized = JSON.stringify(result);
+    expect(serialized).toContain("commitBoundary.testCommand");
+    expect(serialized).toContain("NUL");
+  });
+
+  test("an aborted invocation context reaches the engine as worktree.commit.cancelled", async () => {
+    // The command forwards the invocation signal, so a cancellation that
+    // arrives before the first boundary returns the engine's cancelled verdict
+    // instead of creating a checkout.
+    const controller = new AbortController();
+    controller.abort();
+    const result = await executeCommand(
+      "worktree.check",
+      { commitBoundary: commitBoundaryPayload },
+      context(controller.signal),
+    );
+    expect(result).toMatchObject({ status: "refused", code: "worktree.commit.cancelled", exitCode: 1 });
+    expect(result.status === "refused" && result.message.includes("cancelled before the first boundary")).toBe(true);
+  });
+
   test("--commit-boundary is an exclusive selector", async () => {
     const conflicts = [
       ["--l2", { l2: true, tracks: [{ worktreePath: "/tmp/wt", workingBranch: "feature/x" }] }],
       ["--control-clean", { controlClean: true }],
       ["the <plan-id> argument", { planId: "plan-a" }],
+      ["--plan", { plan: "plan-a" }],
       ["--workflow", { planId: "plan-a", workflow: "wf-1" }],
+      ["--integration", { planId: "plan-a", integration: "/tmp/integration" }],
+      ["--main-branch", { planId: "plan-a", mainBranch: "main" }],
+      ["--control", { planId: "plan-a", control: "/tmp/control" }],
+      ["--entry", { planId: "plan-a", entry: true }],
     ] as const;
     for (const [label, extra] of conflicts) {
       const result = await executeCommand("worktree.check", { ...extra, commitBoundary: commitBoundaryPayload }, context());

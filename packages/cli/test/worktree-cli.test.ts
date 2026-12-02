@@ -26,7 +26,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { cliEnv, runCli, withTempDir, type RunResult } from "./harness";
+import { cliEnv, runCli, withTempDir, SRC_ENTRY, type RunResult } from "./harness";
 import { cliEnvelope, expectUsageDiagnostic, violationCodes } from "./support/cli-assertions";
 
 const CLI_ROOT = resolve(import.meta.dir, "..");
@@ -726,6 +726,56 @@ describe("mstar worktree check — commit boundary (--commit-boundary)", () => {
     }
   });
 
+  // A spawned CLI writes the boundary marker, so this is a cross-process wait:
+  // fake timers cannot observe it, and the poll is the awaited condition (a
+  // signal must arrive while the boundary command is running).
+  async function waitFor(predicate: () => boolean, what: string, timeoutMs = 10_000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (!predicate()) {
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+      await Bun.sleep(20);
+    }
+  }
+
+  /** Spawn the real CLI so a signal can arrive mid-boundary, then collect its envelope. */
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    test(`${signal} during a boundary → worktree.commit.cancelled, no later boundary, cleanup completes`, async () => {
+      const root = tmpRoot(`mstar-wt-boundary-${signal.toLowerCase()}-`);
+      try {
+        const { repo, base } = boundaryFixture(root);
+        const log = join(root, "boundaries.log");
+        writeFileSync(log, "");
+        commitFiles(repo, { "one.txt": "one\n" }, "boundary 1");
+        commitFiles(repo, { "two.txt": "two\n" }, "boundary 2");
+        const testCommand = `echo start >> ${JSON.stringify(log)}; sleep 5`;
+        const proc = Bun.spawn([
+          process.execPath, "run", process.env.MSTAR_CLI_ENTRY ?? SRC_ENTRY,
+          "worktree", "check", "--commit-boundary",
+          JSON.stringify({ repo, base, head: "HEAD", testCommand }),
+        ], { cwd: CLI_ROOT, env: cliEnv(), stdout: "pipe", stderr: "pipe" });
+        const guard = setTimeout(() => proc.kill("SIGKILL"), 20_000);
+        try {
+          await waitFor(() => readFileSync(log, "utf8").trim() !== "", `${signal} fixture command to start`);
+          proc.kill(signal);
+          const stdout = await new Response(proc.stdout).text();
+          await proc.exited;
+          const output = JSON.parse(stdout) as CommandOutput;
+          expect(output).toMatchObject({ command: "worktree.check", status: "refused", code: "worktree.commit.cancelled", exitCode: 1 });
+          expect(output.message).toContain("cancelled during boundary 1/2");
+          // The abort stopped scheduling: the second boundary's command never ran.
+          expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(1);
+          // The bounded cleanup still completed: only the main worktree remains.
+          const worktrees = git(["worktree", "list", "--porcelain"], repo).split("\n").filter((line) => line.startsWith("worktree "));
+          expect(worktrees).toHaveLength(1);
+        } finally {
+          clearTimeout(guard);
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+
   test("malformed payload JSON → usage before execution", () => {
     const result = runCli(["worktree", "check", "--commit-boundary", "{not json"]);
     const output = expectOutput(result, "usage", "command.invalid-input", 2);
@@ -743,24 +793,41 @@ describe("mstar worktree check — commit boundary (--commit-boundary)", () => {
     expect(diagnostics.map((entry) => entry.path)).toContain("commitBoundary.testCommand");
   });
 
-  test("--commit-boundary conflicts with every other selector", () => {
-    const payload = JSON.stringify({ repo: "/abs/repo", base: "base", head: "HEAD", testCommand: "true" });
-    const withL2 = runCli([
-      "worktree", "check", "--l2", "--tracks", "[]", "--commit-boundary", payload,
-    ]);
-    const l2Output = expectOutput(withL2, "usage", "usage", 2);
-    expect(l2Output.message).toContain("--commit-boundary");
-    expect(l2Output.message).toContain("--l2");
-
-    const withPlan = runCli(["worktree", "check", "plan-a", "--commit-boundary", payload]);
-    expectOutput(withPlan, "usage", "usage", 2);
-
-    const withControlClean = runCli(["worktree", "check", "--control-clean", "--commit-boundary", payload]);
-    const controlOutput = expectOutput(withControlClean, "usage", "usage", 2);
-    expect(controlOutput.message).toContain("--control-clean");
+  test("out-of-range limits and a NUL command refuse at the input boundary", () => {
+    for (const [payload, member, range] of [
+      [{ repo: "/abs/repo", base: "base", head: "HEAD", testCommand: "true", maxCommits: 1501 }, "commitBoundary.maxCommits", "1..1500"],
+      [{ repo: "/abs/repo", base: "base", head: "HEAD", testCommand: "true", timeoutMs: 2_147_483_648 }, "commitBoundary.timeoutMs", "1..2147483647"],
+      [{ repo: "/abs/repo", base: "base", head: "HEAD", testCommand: "true\u0000" }, "commitBoundary.testCommand", "NUL"],
+    ] as const) {
+      const result = runCli(["worktree", "check", "--commit-boundary", JSON.stringify(payload)]);
+      expectOutput(result, "usage", "command.invalid-input", 2);
+      const serialized = JSON.stringify(JSON.parse(result.stdout));
+      expect(serialized).toContain(member);
+      expect(serialized).toContain(range);
+    }
   });
 
-  test("--help publishes the payload members, defaults and shell contract", () => {
+  test("--commit-boundary conflicts with every other selector", () => {
+    const payload = JSON.stringify({ repo: "/abs/repo", base: "base", head: "HEAD", testCommand: "true" });
+    const cases = [
+      { args: ["worktree", "check", "--l2", "--tracks", "[]", "--commit-boundary", payload], token: "--l2" },
+      { args: ["worktree", "check", "plan-a", "--commit-boundary", payload], token: "the <plan-id> argument" },
+      { args: ["worktree", "check", "--plan", "plan-a", "--commit-boundary", payload], token: "--plan" },
+      { args: ["worktree", "check", "--workflow", "wf-1", "--commit-boundary", payload], token: "--workflow" },
+      { args: ["worktree", "check", "--integration", "/tmp/integration", "--commit-boundary", payload], token: "--integration" },
+      { args: ["worktree", "check", "--main-branch", "main", "--commit-boundary", payload], token: "--main-branch" },
+      { args: ["worktree", "check", "--control", "/tmp/control", "--commit-boundary", payload], token: "--control" },
+      { args: ["worktree", "check", "--entry", "--commit-boundary", payload], token: "--entry" },
+      { args: ["worktree", "check", "--control-clean", "--commit-boundary", payload], token: "--control-clean" },
+    ];
+    for (const { args, token } of cases) {
+      const output = expectOutput(runCli(args), "usage", "usage", 2);
+      expect(output.message).toContain("--commit-boundary");
+      expect(output.message).toContain(token);
+    }
+  });
+
+  test("--help publishes the payload members, bounds, defaults and termination contract", () => {
     const help = runCli(["worktree", "check", "--help"]);
     expect(help.exitCode).toBe(0);
     // commander wraps option help at the terminal width; compare unwrapped prose.
@@ -768,10 +835,18 @@ describe("mstar worktree check — commit boundary (--commit-boundary)", () => {
     expect(helpText).toContain("--commit-boundary <json>");
     expect(helpText).toContain("maxCommits");
     expect(helpText).toContain("default 50");
+    expect(helpText).toContain("1..1500");
     expect(helpText).toContain("timeoutMs");
     expect(helpText).toContain("default 10000");
+    expect(helpText).toContain("1..2147483647");
+    expect(helpText).toContain("independent");
     expect(helpText).toContain("shell-interpreted");
     expect(helpText).toContain("install/build");
+    expect(helpText).toContain("not a sandbox");
+    expect(helpText).toContain("process group");
+    expect(helpText).toContain("win32");
+    expect(helpText).toContain("grace");
+    expect(helpText).toContain("cancelled");
   });
 });
 
