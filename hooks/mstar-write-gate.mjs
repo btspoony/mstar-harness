@@ -10050,21 +10050,24 @@ function seedIfAbsent(ddl) {
 function prepareCatalogRelocation(db) {
   const tables = tableNamesOn2(db);
   const fence = readCollaborationFence(db);
+  const movedByPreviousCutover = fence !== null && fence.sourceSchemaVersion < CATALOG_RELOCATION_SCHEMA_VERSION;
   const missingCatalog = CATALOG_RELOCATION_TABLES.filter((table) => !tables.has(table));
-  if (missingCatalog.length === CATALOG_RELOCATION_TABLES.length && fence === null) {
-    throw new StoreError("store.corrupt", `The execution store holds none of ${CATALOG_RELOCATION_TABLES.join(", ")} and records no collaboration cutover fence that would account for it. Restore the store from its verified backup; nothing was modified.`);
+  if (missingCatalog.length === CATALOG_RELOCATION_TABLES.length && !movedByPreviousCutover) {
+    const evidence = fence === null ? "records no collaboration cutover fence" : `records a collaboration cutover fence that moved them at schema ${String(fence.sourceSchemaVersion)}, which already declares them`;
+    throw new StoreError("store.corrupt", `The execution store holds none of ${CATALOG_RELOCATION_TABLES.join(", ")} and ${evidence}. Restore the store from its verified backup; nothing was modified.`);
   }
-  for (const [table, sql] of [
-    ["project_roadmaps", MIGRATION_24_ROADMAPS_SQL],
-    ["project_milestones", MIGRATION_24_MILESTONES_SQL]
-  ]) {
-    if (tables.has(table)) {
-      db.exec(sql);
-      continue;
-    }
-    if (fence === null) {
-      throw new StoreError("store.corrupt", `The execution store is missing ${table} and records no collaboration cutover fence that would account for it. Restore the store from its verified backup; nothing was modified.`);
-    }
+  const hasMilestones = tables.has("project_milestones");
+  const hasRoadmaps = tables.has("project_roadmaps");
+  if (hasMilestones !== hasRoadmaps) {
+    throw new StoreError("store.corrupt", `The execution store holds ${hasMilestones ? "project_milestones" : "project_roadmaps"} without ${hasMilestones ? "project_roadmaps" : "project_milestones"}; a released collaboration cutover moves both tables together, so this layout is damage. Restore the store from its verified backup; nothing was modified.`);
+  }
+  if (hasMilestones) {
+    db.exec(MIGRATION_24_ROADMAPS_SQL);
+    db.exec(MIGRATION_24_MILESTONES_SQL);
+    return;
+  }
+  if (fence === null) {
+    throw new StoreError("store.corrupt", `The execution store holds neither project_milestones nor project_roadmaps and records no collaboration cutover fence that would account for it. Restore the store from its verified backup; nothing was modified.`);
   }
 }
 function migrationChecksum2(migration) {
@@ -11179,6 +11182,7 @@ var MIGRATION_24_ROADMAPS_SQL;
 var MIGRATION_24_MILESTONES_SQL;
 var MIGRATION_24_SQL;
 var MIGRATIONS;
+var CATALOG_RELOCATION_SCHEMA_VERSION;
 var DSH_HOST_STATE_MIGRATION;
 var EXECUTION_TABLE_NAMES;
 var EXECUTION_MIGRATION;
@@ -11420,6 +11424,7 @@ drop table catalog_entities_v24_stage;
     { version: 23, name: "milestone-effort-sessions", sql: MIGRATION_23_SQL, requiresTable: "project_milestones" },
     { version: 24, name: "catalog-relocation", sql: MIGRATION_24_SQL, prepare: prepareCatalogRelocation }
   ];
+  CATALOG_RELOCATION_SCHEMA_VERSION = MIGRATIONS.find((migration) => migration.name === "catalog-relocation").version;
   DSH_HOST_STATE_MIGRATION = MIGRATIONS.find((migration) => migration.name === "dsh-host-ledgers");
   EXECUTION_TABLE_NAMES = [
     "execution_meta",
@@ -24869,6 +24874,7 @@ init_execution_store();
 init_collaboration_identity();
 init_collaboration_store();
 init_store_db();
+var CATALOG_RELOCATION_VERSION = MIGRATIONS.find((migration) => migration.name === "catalog-relocation").version;
 init_store_activation();
 init_coordination();
 init_coordination_write();

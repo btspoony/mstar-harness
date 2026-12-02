@@ -4536,21 +4536,24 @@ function seedIfAbsent(ddl) {
 function prepareCatalogRelocation(db) {
   const tables = tableNamesOn2(db);
   const fence = readCollaborationFence(db);
+  const movedByPreviousCutover = fence !== null && fence.sourceSchemaVersion < CATALOG_RELOCATION_SCHEMA_VERSION;
   const missingCatalog = CATALOG_RELOCATION_TABLES.filter((table) => !tables.has(table));
-  if (missingCatalog.length === CATALOG_RELOCATION_TABLES.length && fence === null) {
-    throw new StoreError("store.corrupt", `The execution store holds none of ${CATALOG_RELOCATION_TABLES.join(", ")} and records no collaboration cutover fence that would account for it. Restore the store from its verified backup; nothing was modified.`);
+  if (missingCatalog.length === CATALOG_RELOCATION_TABLES.length && !movedByPreviousCutover) {
+    const evidence = fence === null ? "records no collaboration cutover fence" : `records a collaboration cutover fence that moved them at schema ${String(fence.sourceSchemaVersion)}, which already declares them`;
+    throw new StoreError("store.corrupt", `The execution store holds none of ${CATALOG_RELOCATION_TABLES.join(", ")} and ${evidence}. Restore the store from its verified backup; nothing was modified.`);
   }
-  for (const [table, sql] of [
-    ["project_roadmaps", MIGRATION_24_ROADMAPS_SQL],
-    ["project_milestones", MIGRATION_24_MILESTONES_SQL]
-  ]) {
-    if (tables.has(table)) {
-      db.exec(sql);
-      continue;
-    }
-    if (fence === null) {
-      throw new StoreError("store.corrupt", `The execution store is missing ${table} and records no collaboration cutover fence that would account for it. Restore the store from its verified backup; nothing was modified.`);
-    }
+  const hasMilestones = tables.has("project_milestones");
+  const hasRoadmaps = tables.has("project_roadmaps");
+  if (hasMilestones !== hasRoadmaps) {
+    throw new StoreError("store.corrupt", `The execution store holds ${hasMilestones ? "project_milestones" : "project_roadmaps"} without ${hasMilestones ? "project_roadmaps" : "project_milestones"}; a released collaboration cutover moves both tables together, so this layout is damage. Restore the store from its verified backup; nothing was modified.`);
+  }
+  if (hasMilestones) {
+    db.exec(MIGRATION_24_ROADMAPS_SQL);
+    db.exec(MIGRATION_24_MILESTONES_SQL);
+    return;
+  }
+  if (fence === null) {
+    throw new StoreError("store.corrupt", `The execution store holds neither project_milestones nor project_roadmaps and records no collaboration cutover fence that would account for it. Restore the store from its verified backup; nothing was modified.`);
   }
 }
 function readAppliedMigrations(db, tolerateMissingTable) {
@@ -11016,7 +11019,7 @@ alter table project_milestones drop column target;
   source_hash text,
   primary key (kind, id),
   check (document_kind is null or kind = 'document')
-)`, CATALOG_RELOCATION_TABLES, MIGRATION_24_ROADMAPS_SQL, MIGRATION_24_MILESTONES_SQL, MIGRATION_24_SQL, MIGRATIONS, DSH_HOST_STATE_MIGRATION, EXECUTION_TABLE_NAMES, EXECUTION_MIGRATION, COLLABORATION_HELD_TABLES, COLLABORATION_AUTHORITY_TABLES, READ_OPEN_ATTEMPTS = 5, READ_OPEN_BACKOFF_MS = 5, dshTransactions, init_store_db, COLLABORATION_SCHEMA_SQL = `
+)`, CATALOG_RELOCATION_TABLES, MIGRATION_24_ROADMAPS_SQL, MIGRATION_24_MILESTONES_SQL, MIGRATION_24_SQL, MIGRATIONS, CATALOG_RELOCATION_SCHEMA_VERSION, DSH_HOST_STATE_MIGRATION, EXECUTION_TABLE_NAMES, EXECUTION_MIGRATION, COLLABORATION_HELD_TABLES, COLLABORATION_AUTHORITY_TABLES, READ_OPEN_ATTEMPTS = 5, READ_OPEN_BACKOFF_MS = 5, dshTransactions, init_store_db, COLLABORATION_SCHEMA_SQL = `
 create table collaboration_meta(
   id integer primary key check (id = 1),
   repository_key text not null,
@@ -11770,7 +11773,7 @@ create index remote_outbox_migration_key on remote_outbox(project_key, migration
   indentAtStart: isBlock ? ctx.indent.length : ctx.indentAtStart,
   lineWidth: ctx.options.lineWidth,
   minContentWidth: ctx.options.minContentWidth
-}), containsDocumentMarker = (str) => /^(%|---|\.\.\.)/m.test(str), blockEndNewlines, MERGE_KEY = "<<", merge2, isMergeKey = (ctx, key) => (merge2.identify(key) || isScalar(key) && (!key.type || key.type === Scalar.PLAIN) && merge2.identify(key.value)) && ctx?.doc.schema.tags.some((tag) => tag.tag === merge2.tag && tag.default), YAMLMap, map, YAMLSeq, seq, string3, nullTag, boolTag, floatNaN, floatExp, float, intIdentify = (value) => typeof value === "bigint" || Number.isInteger(value), intResolve = (str, offset, radix, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str.substring(offset), radix), intOct, int, intHex, schema, stringifyJSON = ({ value }) => JSON.stringify(value), jsonScalars, jsonError, schema2, binary, pairs, YAMLOMap, omap, trueTag, falseTag, floatNaN2, floatExp2, float2, intIdentify3 = (value) => typeof value === "bigint" || Number.isInteger(value), intBin, intOct2, int2, intHex2, YAMLSet, set, intTime, floatTime, timestamp, schema3, schemas, BREAK2, SKIP3, REMOVE2, hexDigits, tagChars, flowIndicatorChars, invalidAnchorChars, GIT_CAPTURE_MAX_BYTES, MAX_STATUS_CONTENT_LENGTH, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, AUDIT_EFFORTS, AUDIT_RISKS, AUDIT_CONFIDENCES, KNOWLEDGE_BUG_PROBLEM_TYPES, KNOWLEDGE_KNOWLEDGE_PROBLEM_TYPES, KNOWLEDGE_PROBLEM_TYPES, WALK_SKIP_DIRS, REMOVAL_PATH_PATTERNS, TODO_TRACKING_PATTERNS, TODO_NON_OWNER_WORDS, POINTER_PATH_SOURCE = "(?:\\.\\/)?(?:docs|skills|packages|scripts)\\/[\\w./-]*[\\w/-]", POINTER_URL_SOURCE = "https?:\\/\\/[^\\s)]+", COMMENT_SHAPES, POINTER_PATH_RE, URL_SPAN_RE, DATED_SLUG_TOKEN_SOURCE = "\\b20\\d{6}-[a-z0-9][a-z0-9-]*\\b(?!\\.\\d)", DATED_SLUG_TOKEN_RE, MERGE_CLASSES, MUST_FIX_FIRST = 45, MUST_FIX_EACH_ADDITIONAL = 15, SHOULD_FIX_FIRST = 12, SHOULD_FIX_STEP = 3, SHOULD_FIX_MIN = 2, MAY_FIX_FIRST = 6, MAY_FIX_STEP = 2, MAY_FIX_MIN = 1, MAY_FIX_CAP = 15, NIT_FIRST = 2, NIT_EACH_ADDITIONAL = 1, NIT_CAP = 8, PR_SCORE_SCHEDULE_HINT, TALLY_COUNT_KEYS, ENVELOPE_TALLY_COUNT_KEYS, PR_REVIEW_TIER_BUDGETS, PR_REVIEW_NUDGE_CADENCE, EFFORT_ENUM_RE, RISK_ENUM_RE, CONFIDENCE_ENUM_RE, MERGE_CLASS_ENUM_RE, fsStoreInstances, UNPARSEABLE_JSON, SESSION_DECODER, ISSUE_KIND_MAP2, ISSUE_SEVERITY_MAP2, ISSUE_DISPOSITION_MAP, ISSUE_LAST_ACTIVITY_SQL = `(select max(ts) from (
+}), containsDocumentMarker = (str) => /^(%|---|\.\.\.)/m.test(str), blockEndNewlines, MERGE_KEY = "<<", merge2, isMergeKey = (ctx, key) => (merge2.identify(key) || isScalar(key) && (!key.type || key.type === Scalar.PLAIN) && merge2.identify(key.value)) && ctx?.doc.schema.tags.some((tag) => tag.tag === merge2.tag && tag.default), YAMLMap, map, YAMLSeq, seq, string3, nullTag, boolTag, floatNaN, floatExp, float, intIdentify = (value) => typeof value === "bigint" || Number.isInteger(value), intResolve = (str, offset, radix, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str.substring(offset), radix), intOct, int, intHex, schema, stringifyJSON = ({ value }) => JSON.stringify(value), jsonScalars, jsonError, schema2, binary, pairs, YAMLOMap, omap, trueTag, falseTag, floatNaN2, floatExp2, float2, intIdentify3 = (value) => typeof value === "bigint" || Number.isInteger(value), intBin, intOct2, int2, intHex2, YAMLSet, set, intTime, floatTime, timestamp, schema3, schemas, BREAK2, SKIP3, REMOVE2, hexDigits, tagChars, flowIndicatorChars, invalidAnchorChars, GIT_CAPTURE_MAX_BYTES, MAX_STATUS_CONTENT_LENGTH, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, AUDIT_EFFORTS, AUDIT_RISKS, AUDIT_CONFIDENCES, KNOWLEDGE_BUG_PROBLEM_TYPES, KNOWLEDGE_KNOWLEDGE_PROBLEM_TYPES, KNOWLEDGE_PROBLEM_TYPES, WALK_SKIP_DIRS, REMOVAL_PATH_PATTERNS, TODO_TRACKING_PATTERNS, TODO_NON_OWNER_WORDS, POINTER_PATH_SOURCE = "(?:\\.\\/)?(?:docs|skills|packages|scripts)\\/[\\w./-]*[\\w/-]", POINTER_URL_SOURCE = "https?:\\/\\/[^\\s)]+", COMMENT_SHAPES, POINTER_PATH_RE, URL_SPAN_RE, DATED_SLUG_TOKEN_SOURCE = "\\b20\\d{6}-[a-z0-9][a-z0-9-]*\\b(?!\\.\\d)", DATED_SLUG_TOKEN_RE, MERGE_CLASSES, MUST_FIX_FIRST = 45, MUST_FIX_EACH_ADDITIONAL = 15, SHOULD_FIX_FIRST = 12, SHOULD_FIX_STEP = 3, SHOULD_FIX_MIN = 2, MAY_FIX_FIRST = 6, MAY_FIX_STEP = 2, MAY_FIX_MIN = 1, MAY_FIX_CAP = 15, NIT_FIRST = 2, NIT_EACH_ADDITIONAL = 1, NIT_CAP = 8, PR_SCORE_SCHEDULE_HINT, TALLY_COUNT_KEYS, ENVELOPE_TALLY_COUNT_KEYS, PR_REVIEW_TIER_BUDGETS, PR_REVIEW_NUDGE_CADENCE, EFFORT_ENUM_RE, RISK_ENUM_RE, CONFIDENCE_ENUM_RE, MERGE_CLASS_ENUM_RE, fsStoreInstances, CATALOG_RELOCATION_VERSION, UNPARSEABLE_JSON, SESSION_DECODER, ISSUE_KIND_MAP2, ISSUE_SEVERITY_MAP2, ISSUE_DISPOSITION_MAP, ISSUE_LAST_ACTIVITY_SQL = `(select max(ts) from (
   select issues.registered_at as ts
   union all select o.discovered_at from occurrences o where o.issue_id = issues.id
   union all select t.occurred_at from issue_transitions t where t.issue_id = issues.id
@@ -15714,6 +15717,7 @@ drop table catalog_entities_v24_stage;
       { version: 23, name: "milestone-effort-sessions", sql: MIGRATION_23_SQL, requiresTable: "project_milestones" },
       { version: 24, name: "catalog-relocation", sql: MIGRATION_24_SQL, prepare: prepareCatalogRelocation }
     ];
+    CATALOG_RELOCATION_SCHEMA_VERSION = MIGRATIONS.find((migration) => migration.name === "catalog-relocation").version;
     DSH_HOST_STATE_MIGRATION = MIGRATIONS.find((migration) => migration.name === "dsh-host-ledgers");
     EXECUTION_TABLE_NAMES = [
       "execution_meta",
@@ -22651,6 +22655,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   init_collaboration_identity();
   init_collaboration_store();
   init_store_db();
+  CATALOG_RELOCATION_VERSION = MIGRATIONS.find((migration) => migration.name === "catalog-relocation").version;
   init_store_activation();
   init_coordination();
   init_coordination_write();
