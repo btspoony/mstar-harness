@@ -37,14 +37,13 @@
  *   the commit boundary converges on exactly one registration.
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { initializeCollaborationStore } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { getCatalog, listCatalog, registerCatalogEntity, updateCatalogEntity, type CatalogLinkInput } from "./catalog.js";
 import {
@@ -498,25 +497,22 @@ describe("execution-registration", () => {
     expect(noJsonRegistrationFiles(fixture.workspace)).toBe(true);
   });
 
-  test("execution-registration-commits-while-the-collaboration-lane-is-unreadable", async () => {
-    const fixture = await activeFixture("unreadable-collaboration-lane");
+  test("execution-registration-commits-while-the-collaboration-lane-path-is-obstructed", async () => {
+    const fixture = await activeFixture("obstructed-collaboration-lane");
     const { lanePath } = repoIdentity(fixture.workspace);
-    await initializeCollaborationStore(resolveCollaborationLocation(fixture.context));
-    chmodSync(lanePath, 0o000);
-    try {
-      const receipt = await registerPlanWorkflow(fixture, "op-unreadable-lane");
-      expect(receipt).toEqual({
-        operationId: "op-unreadable-lane",
-        workflowId: WORKFLOW_ID,
-        catalogRevision: 1,
-        recovered: false,
-      });
-      // The lane is untouched: still present, still unreadable.
-      expect(existsSync(lanePath)).toBe(true);
-      expect(() => readFileSync(lanePath)).toThrow();
-    } finally {
-      chmodSync(lanePath, 0o600);
-    }
+    // A directory where the lane database file is expected: opening the lane as a
+    // file fails for every user, without relying on permission bits.
+    mkdirSync(lanePath, { recursive: true });
+    const receipt = await registerPlanWorkflow(fixture, "op-obstructed-lane");
+    expect(receipt).toEqual({
+      operationId: "op-obstructed-lane",
+      workflowId: WORKFLOW_ID,
+      catalogRevision: 1,
+      recovered: false,
+    });
+    // The obstruction is untouched: still a directory, still empty.
+    expect(statSync(lanePath).isDirectory()).toBe(true);
+    expect(readdirSync(lanePath)).toEqual([]);
   });
 
   test("registration creates no catalog journal row and ignores a would-be derived child id", async () => {

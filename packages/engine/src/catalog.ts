@@ -1246,9 +1246,13 @@ export function linkCatalogEntitiesOn(
   assertCatalogActive(db);
   const op = requireOperation(operation);
   const normalized = normalizeLinkInput(link);
+  // The key order is the pre-cutover order and part of the persisted fingerprint:
+  // an unchanged retry of a receipt written before this release must replay.
   const hash = requestHash("linkCatalogEntities", {
-    ...normalized,
+    from: normalized.from,
     relation: link.relation,
+    to: normalized.to,
+    ordinal: normalized.ordinal,
     operationId: op.operationId,
     actor: op.actor,
     expectedRevision: operation.expectedRevision,

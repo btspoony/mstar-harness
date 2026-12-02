@@ -6,6 +6,7 @@
  * and the real `node:sqlite` driver in per-test temporary harness roots. No
  * mock database exists anywhere in this proof.
  */
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as nodeOs from "node:os";
@@ -191,6 +192,47 @@ describe("catalog registration identity", () => {
     const replay = await registerCatalogEntity(context, doc("doc-1"), op("legacy-op"));
     expect(replay).toEqual({ kind: "document", id: "doc-1", revision: 1, catalogRevision: 7 });
     expect(replay).not.toHaveProperty("storeRevision");
+  });
+
+  test("a pre-cutover link receipt replays unchanged instead of store.operation-conflict", async () => {
+    const context = await initialized("legacy-link-replay-");
+    await registerCatalogEntity(context, doc("doc-1"), op("legacy-link-a"));
+    await registerCatalogEntity(context, doc("doc-2"), op("legacy-link-b"));
+    // The fingerprint of the pre-cutover writer: the normalized link operands in
+    // their original key order, hashed exactly as `requestHash` does.
+    const from = { kind: "document" as const, id: "doc-1" };
+    const to = { kind: "document" as const, id: "doc-2" };
+    const legacyPayload = {
+      from,
+      relation: "spec-ref",
+      to,
+      ordinal: null,
+      operationId: "legacy-link",
+      actor: "project-manager",
+      expectedRevision: undefined,
+    };
+    const legacyHash = createHash("sha256")
+      .update(`linkCatalogEntities\n${JSON.stringify(legacyPayload)}`, "utf8")
+      .digest("hex");
+    const handle = await openStore(context, "write");
+    try {
+      handle.db.prepare(
+        "insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, " +
+          "after_versions_json, result_json, created_at, updated_at) values (?, ?, 'committed', '{}', ?, ?, ?, ?, ?)",
+      ).run(
+        "legacy-link",
+        legacyHash,
+        JSON.stringify({ storeRevision: 0, catalogRevision: 2 }),
+        JSON.stringify({ storeRevision: 0, catalogRevision: 3 }),
+        JSON.stringify({ kind: "document", id: "doc-1", revision: 2, catalogRevision: 3 }),
+        "2026-11-01T00:00:00.000Z",
+        "2026-11-01T00:00:00.000Z",
+      );
+    } finally {
+      handle.close();
+    }
+    const replay = await linkCatalogEntities(context, { from, relation: "spec-ref", to }, op("legacy-link"));
+    expect(replay).toEqual({ kind: "document", id: "doc-1", revision: 2, catalogRevision: 3 });
   });
 
   test("a journal row without an after catalog revision is store.corrupt", async () => {
