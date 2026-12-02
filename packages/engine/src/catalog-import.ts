@@ -273,13 +273,13 @@ export type CatalogImportReceipt = {
   links: CatalogLink[];
   /** Carried from the plan: what the import did not recover. */
   unknowns: CatalogImportUnknown[];
-  storeRevision: number;
+  catalogRevision: number;
 };
 
 export type CatalogExport = {
   version: number;
   exportedAt: string;
-  storeRevision: number;
+  catalogRevision: number;
   entities: CatalogEntity[];
   links: CatalogLink[];
 };
@@ -1536,10 +1536,10 @@ export async function exportCatalog(context: StoreContext): Promise<CatalogExpor
   const entities: CatalogEntity[] = [];
   const links = new Map<string, CatalogLink>();
   let offset = 0;
-  let storeRevision = 0;
+  let catalogRevision = 0;
   for (;;) {
     const page = await listCatalog(context, { limit: CATALOG_PAGE_LIMIT, offset });
-    storeRevision = page.storeRevision;
+    catalogRevision = page.catalogRevision;
     for (const entity of page.items) entities.push(entity);
     for (const link of page.links) {
       links.set([link.fromKind, link.fromId, link.relation, link.toKind, link.toId].join("\u0000"), link);
@@ -1550,7 +1550,7 @@ export async function exportCatalog(context: StoreContext): Promise<CatalogExpor
   return {
     version: CATALOG_EXPORT_VERSION,
     exportedAt: new Date().toISOString(),
-    storeRevision,
+    catalogRevision,
     entities,
     links: [...links.values()].sort((a, b) =>
       [a.fromKind, a.fromId, a.relation, a.toKind, a.toId].join("\u0000").localeCompare(
@@ -1692,8 +1692,8 @@ export async function importCatalog(
     );
   }
 
-  let storeRevision = receipts.at(-1)?.storeRevision ?? 0;
-  if (receipts.length === 0) storeRevision = (await listCatalog(context, { limit: 1 })).storeRevision;
+  let catalogRevision = receipts.at(-1)?.catalogRevision ?? 0;
+  if (receipts.length === 0) catalogRevision = (await listCatalog(context, { limit: 1 })).catalogRevision;
 
   return {
     operationId,
@@ -1701,7 +1701,7 @@ export async function importCatalog(
     entities: receipts,
     links: appliedLinks,
     unknowns: plan.unknowns,
-    storeRevision,
+    catalogRevision,
   };
 }
 

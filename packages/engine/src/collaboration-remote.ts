@@ -1288,16 +1288,16 @@ function availabilityOf(db: StoreDb, generation: number, projects: readonly stri
 
 function assertFreshLane(authority: CollaborationAuthority, db: StoreDb): void {
   if (authority.state === "active") return;
+  // note: A v8+ lane has no catalog counter — the document catalog is execution authority — so freshness sums only
+  // the evidence the lane still owns.
   const row = db
-    .prepare("select revision, catalog_revision from collaboration_meta where id = 1")
+    .prepare("select revision from collaboration_meta where id = 1")
     .get();
   const revision = isRecord(row) ? row.revision : 0;
-  const catalogRevision = isRecord(row) ? row.catalog_revision : 0;
   const receipts = db.prepare("select count(*) as n from collaboration_operations").get();
   const publications = db.prepare("select count(*) as n from cutover_publications").get();
   const before =
     (typeof revision === "number" ? revision : -1) +
-    (typeof catalogRevision === "number" ? catalogRevision : -1) +
     (isRecord(receipts) && typeof receipts.n === "number" ? receipts.n : -1) +
     (isRecord(publications) && typeof publications.n === "number" ? publications.n : -1);
   if (before !== 0) {
@@ -1315,7 +1315,7 @@ function publishStagedLane(db: StoreDb, authority: CollaborationAuthority, selec
   const flipped = db
     .prepare(
       "update collaboration_meta set authority_state = 'active', activated_at = ? " +
-        "where id = 1 and authority_state = 'staged' and store_id = ? and authority_epoch = ? and revision = 0 and catalog_revision = 0",
+        "where id = 1 and authority_state = 'staged' and store_id = ? and authority_epoch = ? and revision = 0",
     )
     .run(at, authority.storeId, authority.epoch);
   if (isRecord(flipped) && typeof flipped.changes === "number" && flipped.changes !== 1) {
@@ -2337,6 +2337,15 @@ function frozenProjectSubject(value: unknown, path: string, projectKey: string, 
   const body = collected(errors, () => record(value, path), {} as Record<string, unknown>);
   if ("head" in body) invalid(`${path}.head`, "is derived and is not frozen");
   if ("binding" in body) invalid(`${path}.binding`, "is supplied by the selected scope");
+  // note: The document catalog is execution authority in every mode, so a project journal never carries it.
+  // These two members stay in the allowOnly list only so the refusal above owns their message instead of the
+  // generic unknown-field one; every other unknown member is still refused below.
+  for (const member of ["catalogEntities", "catalogLinks"] as const) {
+    if (!(member in body)) continue;
+    const detail = "the document catalog is execution authority and is never written to the provider journal";
+    if (errors === undefined) invalid(`${path}.${member}`, detail);
+    errors.push(`${path}.${member}: ${detail}`);
+  }
   allowOnly(body, path, ["projectId", "milestones", "catalogEntities", "catalogLinks"], errors);
   const projectId = collected(errors, () => text(body.projectId, `${path}.projectId`), "");
   if (projectId !== "" && projectId !== projectKey) {
@@ -2357,24 +2366,9 @@ function frozenProjectSubject(value: unknown, path: string, projectKey: string, 
     milestones.map((entry) => entry.milestoneId).filter((id): id is string => typeof id === "string" && id !== ""),
     "must not repeat a milestone id",
   );
-  const catalogEntities = collected(errors, () => list(body.catalogEntities, `${path}.catalogEntities`), []).map(
-    (entry, index) =>
-      collected(errors, () => catalogEntity(entry, `${path}.catalogEntities[${index}]`), {} as unknown as RemoteCatalogEntity),
-  );
-  repeated(
-    "catalogEntities",
-    catalogEntities
-      .filter((entry) => typeof entry.kind === "string" && typeof entry.id === "string")
-      .map((entry) => `${entry.kind}:${entry.id}`),
-    "must not repeat a (kind, id) pair",
-  );
   return {
     projectId,
     milestones,
-    catalogEntities,
-    catalogLinks: collected(errors, () => list(body.catalogLinks, `${path}.catalogLinks`), []).map((entry, index) =>
-      collected(errors, () => catalogLink(entry, `${path}.catalogLinks[${index}]`), {} as unknown as RemoteCatalogLink),
-    ),
   };
 }
 
@@ -5589,8 +5583,9 @@ export type RemoteProjectWrite = Readonly<{
 }>;
 
 /**
- * Freeze one ordinary PROJECT-JOURNAL change (milestones, portable catalog) as a
- * durable remote intent against the observed journal head. Never a local SQL effect.
+ * Freeze one ordinary PROJECT-JOURNAL change (milestones) as a durable remote
+ * intent against the observed journal head. Never a local SQL effect, and never a
+ * document-catalog row: that catalog is execution authority in every mode.
  */
 export async function prepareRemoteProjectWrite(context: StoreContext, write: RemoteProjectWrite): Promise<RemoteIntent> {
   const projectId = text(write?.projectId, "projectId");
@@ -5612,8 +5607,6 @@ export async function prepareRemoteProjectWrite(context: StoreContext, write: Re
   const current = {
     projectId,
     milestones: scope.snapshot.project.milestones,
-    catalogEntities: scope.snapshot.project.catalogEntities,
-    catalogLinks: scope.snapshot.project.catalogLinks,
   };
   const subject = write.next(current, scope.snapshot.issues);
   return prepareRemoteIntent(context, {

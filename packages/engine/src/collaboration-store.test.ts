@@ -70,6 +70,7 @@ import {
   issueRefForOperation,
   prepareRemoteAdoption,
   prepareRemoteIntent,
+  prepareRemoteProjectWrite,
   prepareRemoteResolution,
   readPendingIntents,
   readRemoteIntent,
@@ -89,7 +90,7 @@ import {
   type RemoteSnapshot,
   type ScopeCheck,
 } from "./collaboration-remote.js";
-import { openRemoteReadView, remoteMilestones } from "./collaboration-remote-read.js";
+import { openRemoteReadView, remoteMilestones, remoteProjectIdentities, remoteProjectList } from "./collaboration-remote-read.js";
 import { remoteReceiptDocumentSchema } from "./remote-documents.js";
 import { MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, initializeStore, migrationChecksum, openStore, storeDbPath, upgradeStore, type StoreContext } from "./store-db.js";
 
@@ -2576,7 +2577,8 @@ function cacheRows(dbPath: string): {
         .all() as Array<{ provider_issue_id: string; issue_ref: string | null }>,
       mode: (db.prepare("select mode from collaboration_meta where id = 1").get() as { mode: string }).mode,
       localIssues: count("issues"),
-      localCatalog: count("catalog_entities"),
+      // note: A v8+ lane carries no catalog table; the document catalog is execution authority.
+      localCatalog: 0,
       localProjectBindings: count("project_bindings"),
     };
   } finally {
@@ -4585,8 +4587,6 @@ function completeProjectSubject(): Record<string, unknown> {
   return {
     projectId: project.projectId,
     milestones: project.milestones,
-    catalogEntities: project.catalogEntities,
-    catalogLinks: project.catalogLinks,
   };
 }
 
@@ -5359,9 +5359,9 @@ describe("remote outbox lifecycle", () => {
       });
 
     // see packages/engine/src/collaboration-store.test.ts - // invariant: ONE refusal answers every project-member defect together — a milestone field and the
-    // catalog-link relation — and the row that FAILED to parse never stands in for an identity, so it
+    // retired catalog member — and the row that FAILED to parse never stands in for an identity, so it
     // cannot fabricate the duplicate its own diagnostic would hide.
-    await expect(
+    const sibling = await refusalOf(() =>
       recordRemoteReceipt(
         cache.context,
         receiptOf({
@@ -5372,12 +5372,10 @@ describe("remote outbox lifecycle", () => {
           ],
         }),
       ),
-    ).rejects.toMatchObject({
-      code: "remote.input-invalid",
-      message: expect.stringMatching(
-        /change\.project\.milestones\[0\]\.name[\s\S]*change\.project\.catalogLinks\[0\]\.relation/,
-      ),
-    });
+    );
+    expect(sibling.code).toBe("remote.input-invalid");
+    expect(sibling.message).toContain("change.project.milestones[0].name");
+    expect(sibling.message).toContain("change.project.catalogLinks");
     expect(outboxRows(cache.dbPath)[0]).toMatchObject({ operation_id: operationId, state: "unconfirmed" });
     expect((await readRemoteIntent(cache.context, operationId)).receipts).toHaveLength(0);
 
@@ -5423,70 +5421,74 @@ describe("remote outbox lifecycle", () => {
     });
   });
 
-  test("a project-replace freezes from a pre-fix cache with the retired catalog kind normalized to other", async () => {
-    const cache = await outboxCache("outbox-retired-catalog-kind");
-    const project = SELECTED_PROJECT.localProjectId;
-    // see packages/engine/src/collaboration-store.test.ts - // note: The v6-era cache holds this evidence already, so the fixture writes the stored snapshot
-    // directly: the ingest that once admitted the value now refuses it.
-    const stored = completeSnapshot() as unknown as { project: { catalogEntities: Array<Record<string, unknown>> } };
-    stored.project.catalogEntities.push({
-      kind: "document",
-      id: "doc-legacy-catalog",
-      title: "Legacy catalog document",
-      description: null,
-      documentKind: "roadmap",
-      lifecycle: "active",
-      revision: 4,
-    });
+  test("remote project reads expose project identity only and fall back to the bound project id", async () => {
+    const cache = await outboxCache("remote-project-identities");
+    const view = await openRemoteReadView(cache.context);
+    expect(remoteProjectIdentities(view, view.projectIds)).toEqual([
+      { id: "fixture-project", title: "Fixture project", description: null, lifecycle: "active" },
+    ]);
+    expect(remoteProjectList(view).items.map(({ project }) => project)).toEqual([
+      { id: "fixture-project", title: "Fixture project", description: null, lifecycle: "active" },
+    ]);
+
+    // A 5.0.1 journal whose project identity row is absent (or a provider project the catalog never named) still
+    // answers its bound project id instead of inventing or dropping the row.
     const lane = new DatabaseSync(cache.dbPath);
     try {
+      const row = lane.prepare("select snapshot_json from remote_observations where project_key = ? limit 1").get(
+        SELECTED_PROJECT.localProjectId,
+      ) as { snapshot_json?: string } | undefined;
+      if (typeof row?.snapshot_json !== "string") throw new Error("fixture: the observation carries no snapshot");
+      const snapshot = JSON.parse(row.snapshot_json) as { project: { catalogEntities?: Array<{ kind: string }> } };
+      snapshot.project.catalogEntities = (snapshot.project.catalogEntities ?? []).filter((entity) => entity.kind !== "project");
       lane.prepare("update remote_observations set snapshot_json = ? where project_key = ?").run(
-        JSON.stringify(stored),
-        project,
+        JSON.stringify(snapshot),
+        SELECTED_PROJECT.localProjectId,
       );
     } finally {
       lane.close();
     }
+    const withoutIdentity = await openRemoteReadView(cache.context);
+    expect(remoteProjectIdentities(withoutIdentity, withoutIdentity.projectIds)).toEqual([]);
+    expect(remoteProjectList(withoutIdentity).items.map(({ project }) => project)).toEqual([
+      { id: SELECTED_PROJECT.localProjectId, title: SELECTED_PROJECT.localProjectId, description: null, lifecycle: null },
+    ]);
+  });
 
-    // see packages/engine/src/collaboration-store.test.ts - // invariant: The write path parses the same evidence as the read path, so its base is the normalized
-    // one: the process no longer refuses its own project-replace over a kind it has retired.
+  test("a project-replace carrying the document catalog is refused at that member", async () => {
+    const cache = await outboxCache("outbox-catalog-payload");
+    const project = SELECTED_PROJECT.localProjectId;
     const operationId = "00000000-0000-4000-8000-000000000ad1";
-    const frozen = await addMilestone(
-      cache.context,
-      { projectId: project, name: "Frozen from an old cache", effortSessions: null, ordinal: 1 },
-      { operationId, expectedStoreRevision: observationRevision(cache.dbPath) },
-    ).then(
-      () => null,
-      (error: unknown) => error as { code?: string; message?: string },
-    );
-    // see packages/engine/src/collaboration-store.test.ts - // note: A remote write enqueues an intent, so the verb refuses with the pending state; what matters
-    // here is that it got far enough to freeze a base, i.e. the retired kind did not abort it.
-    expect(frozen).toMatchObject({ code: "remote.effect-pending" });
 
-    // see packages/engine/src/collaboration-store.test.ts - // invariant: The frozen project document carries `other`, never the retired value, and the row keeps
-    // its identity, revision and lifecycle. The frozen request is read from the outbox row itself: it is
-    // the exact bytes the host will send.
-    const outbox = new DatabaseSync(cache.dbPath);
-    let frozenEntities: Array<Record<string, unknown>>;
-    try {
-      const row = outbox.prepare("select request_json from remote_outbox where operation_id = ?").get(operationId) as {
-        request_json?: string;
-      };
-      if (typeof row?.request_json !== "string") throw new Error("fixture: the intent recorded no frozen request");
-      const request = JSON.parse(row.request_json) as {
-        event?: { change?: { project?: { catalogEntities?: Array<Record<string, unknown>> } } };
-      };
-      frozenEntities = request.event?.change?.project?.catalogEntities ?? [];
-    } finally {
-      outbox.close();
-    }
-    expect(frozenEntities.find((entity) => entity.id === "doc-legacy-catalog")).toMatchObject({
-      documentKind: "other",
-      kind: "document",
-      revision: 4,
-      lifecycle: "active",
+    // note: The document catalog is execution authority: the milestone writer's own project base never
+    // carries it, and a caller that tries to publish one is refused before any intent is frozen.
+    await expect(
+      prepareRemoteProjectWrite(cache.context, {
+        projectId: project,
+        operationId,
+        origin: { verb: "milestone-add", request: { projectId: project } },
+        next: (current) => ({
+          ...current,
+          catalogEntities: [{ kind: "project", id: project, title: "Provider project", description: null, documentKind: null, lifecycle: "active", revision: 1 }],
+        }),
+      }),
+    ).rejects.toMatchObject({
+      code: "remote.input-invalid",
+      message: expect.stringContaining("change.project.catalogEntities"),
     });
-    expect(JSON.stringify(frozenEntities)).not.toContain('"roadmap"');
+    expect(outboxRows(cache.dbPath)).toEqual([]);
+
+    // note: The observation read path still admits a journal written by 5.0.1: the complete fixture
+    // snapshot carries the portable catalog, and the cache fixture ingested it above.
+    const lane = new DatabaseSync(cache.dbPath);
+    try {
+      const row = lane.prepare("select snapshot_json from remote_observations where project_key = ? limit 1").get(project) as
+        | { snapshot_json?: string }
+        | undefined;
+      expect(row?.snapshot_json ?? "").toContain("catalogEntities");
+    } finally {
+      lane.close();
+    }
   });
 
   test("a journal document carrying project.roadmap is refused at that field path, and one without it is accepted", async () => {
@@ -7720,7 +7722,7 @@ describe("remote execution-import flow", () => {
 });
 
 describe("remote confirmed business results", () => {
-  test("milestone, milestone-update and catalog replays report their recorded results", async () => {
+  test("milestone and milestone-update replays report their recorded results", async () => {
     const cache = await outboxCache("outbox-confirmed-results");
     const project = SELECTED_PROJECT.localProjectId;
 
@@ -7751,29 +7753,7 @@ describe("remote confirmed business results", () => {
     const renamed = await updateMilestone(cache.context, project, "milestone-1", { name: "First delivery, renamed" }, renameMutation);
     expect(renamed).toMatchObject({ projectId: project, storeRevision: 0, changed: true });
     expect(renamed.revision).toBe(2);
-
-    await reobserve(cache, 4);
-
-    const catalogId = "00000000-0000-4000-8000-000000000a13";
-    const entity = {
-      kind: "document" as const,
-      id: "spec-2",
-      title: "Spec two",
-      documentKind: "spec" as const,
-      rootKind: "specs" as const,
-      relativePath: "specs/spec-2.md",
-    };
-    await expect(
-      registerCatalogEntity(cache.context, entity, { operationId: catalogId, actor: "project-manager", projectId: project }),
-    ).rejects.toMatchObject({ code: "remote.effect-pending" });
-    await confirmIntent(cache, outboxIdFor(cache.dbPath, catalogId), JOURNAL_ANCHOR);
-    const registered = await registerCatalogEntity(cache.context, entity, {
-      operationId: catalogId,
-      actor: "project-manager",
-      projectId: project,
-    });
-    expect(registered).toEqual({ kind: "document", id: "spec-2", revision: 1, storeRevision: 0 });
-    expect(outboxRows(cache.dbPath)).toHaveLength(3);
+    expect(outboxRows(cache.dbPath)).toHaveLength(2);
   });
 });
 

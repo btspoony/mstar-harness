@@ -7,10 +7,8 @@ import {
   type CatalogKey,
   type CatalogLinkInput,
   type CatalogReceipt,
-  type ComposedStoreRevision,
 } from "./catalog.js";
 import {
-  advanceCollaborationRevision,
   hasPreparedCompositeIntent,
   noteOutstandingAcknowledgement,
   repairCompositeAcknowledgement,
@@ -583,7 +581,6 @@ async function commitCompositeRegistration(
             `${before.catalogRevision}; nothing was registered.`,
         );
       }
-      const composed: ComposedStoreRevision = { committedStoreRevision: advanceCollaborationRevision(handle) };
       const entities: PublishedRegistrationEntity[] = [];
       for (const [index, entity] of plan.request.delta.entities.entries()) {
         const receipt = registerCatalogEntityOn(
@@ -591,7 +588,6 @@ async function commitCompositeRegistration(
           context,
           entity,
           { operationId: `${plan.request.operationId}:entity:${index}`, actor: plan.request.actor },
-          composed,
         );
         entities.push({
           reviewed: { kind: entity.kind, id: entity.id },
@@ -604,7 +600,6 @@ async function commitCompositeRegistration(
           context,
           link,
           { operationId: `${plan.request.operationId}:link:${index}`, actor: plan.request.actor },
-          composed,
         );
       }
       return stableJson({ catalogRevision: readCatalogStoreVersionsOn(handle.db).catalogRevision, entities });

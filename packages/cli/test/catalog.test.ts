@@ -298,7 +298,7 @@ describe("mstar catalog domain verbs", () => {
     "--actor", "project-manager",
     "--operation-id", "reg-1", ], workspace,);
     expect(registered.exitCode).toBe(0);
-    expect(jsonOf(registered).data).toEqual({ kind: "document", id: "doc-contract", revision: 1, storeRevision: 1 });
+    expect(jsonOf(registered).data).toEqual({ kind: "document", id: "doc-contract", revision: 1, catalogRevision: 1 });
 
     const project = runCli(["catalog",
     "register",

@@ -96,9 +96,7 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
   }
   let code = `${id}.internal-error`;
   if (error !== null && typeof error === "object" && "code" in error && typeof error.code === "string") code = error.code;
-  return refusalEnvelope({ command: id, status: "refused", code, exitCode: 1, message, details , recovery: code === "remote.effect-pending"
-    ? "The write is durably enqueued, not a catalog success. Inspect it with mstar store collaboration remote outbox-show --harness <abs> --operation <intent-id>, dispatch the one permit with mstar store collaboration remote outbox-dispatch --harness <abs> --operation <intent-id>, record the provider result with mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->, then reissue this same verb with the same operation id."
-    : id === "catalog.discover"
+  return refusalEnvelope({ command: id, status: "refused", code, exitCode: 1, message, details , recovery: id === "catalog.discover"
         ? "Set readable repository roots and resolve any inaccessible paths. Run mstar catalog discover."
         : id === "catalog.import"
           ? "Correct the reviewed catalog plan and source identities. Run mstar catalog import --plan <reviewed-plan>."
@@ -259,7 +257,7 @@ async function execute(id: string, input: Input, invocation: InvocationContext):
           rootKind: derived.rootKind, relativePath: derived.relativePath,
           ...(input.lifecycle === undefined ? {} : { lifecycle: oneOf(input.lifecycle, lifecycles, "lifecycle") }),
           ...(input.sourceHash === undefined ? {} : { sourceHash: input.sourceHash }),
-        }, { operationId: input.operationId!, actor: input.actor!, ...(input.project === undefined ? {} : { projectId: input.project }) }));
+        }, { operationId: input.operationId!, actor: input.actor! }));
       }
       requireAll(
         input,
@@ -274,7 +272,7 @@ async function execute(id: string, input: Input, invocation: InvocationContext):
         description: input.description ?? null, rootKind: oneOf(input.rootKind, rootKinds, "rootKind"), relativePath: requireValue(input.path, "path"),
         ...(documentKind === undefined ? {} : { documentKind }), ...(lifecycle === undefined ? {} : { lifecycle }),
         ...(input.sourceHash === undefined ? {} : { sourceHash: input.sourceHash }),
-      }, { operationId: input.operationId!, actor: input.actor!, ...(input.project === undefined ? {} : { projectId: input.project }) }));
+      }, { operationId: input.operationId!, actor: input.actor! }));
     }
     if (verb === "update") {
       requireAll(input, ["kind", "id", "operationId", "actor"]);
@@ -290,7 +288,7 @@ async function execute(id: string, input: Input, invocation: InvocationContext):
       requireAll(input, ["expect"]);
       return envelope(id, await updateCatalogEntity(context, {
         kind: oneOf(input.kind, entityKinds, "kind"), id: requireValue(input.id, "id"),
-      }, patch, input.expect!, { operationId: input.operationId!, actor: input.actor!, ...(input.project === undefined ? {} : { projectId: input.project }) }));
+      }, patch, input.expect!, { operationId: input.operationId!, actor: input.actor! }));
     }
     if (verb === "link") {
       requireAll(input, ["fromKind", "fromId", "relation", "toKind", "toId", "operationId", "actor"]);
@@ -298,7 +296,7 @@ async function execute(id: string, input: Input, invocation: InvocationContext):
         from: { kind: oneOf(input.fromKind, entityKinds, "fromKind"), id: requireValue(input.fromId, "fromId") },
         relation: oneOf(input.relation, relations, "relation"),
         to: { kind: oneOf(input.toKind, entityKinds, "toKind"), id: requireValue(input.toId, "toId") }, ordinal: input.ordinal ?? null,
-      } as CatalogLinkInput, { operationId: input.operationId!, actor: input.actor!, ...(input.project === undefined ? {} : { projectId: input.project }) }));
+      } as CatalogLinkInput, { operationId: input.operationId!, actor: input.actor! }));
     }
     if (verb === "list") {
       const filter: CatalogFilter = {};
@@ -322,7 +320,7 @@ async function execute(id: string, input: Input, invocation: InvocationContext):
       if (input.out !== undefined) {
         if (!path.isAbsolute(input.out)) throw new SddScriptError("out must be an absolute path", 2);
         writeFileSync(input.out, `${JSON.stringify(payload, null, 2)}\n`);
-        return envelope(id, { version: payload.version, storeRevision: payload.storeRevision, entities: payload.entities.length, links: payload.links.length, out: input.out });
+        return envelope(id, { version: payload.version, catalogRevision: payload.catalogRevision, entities: payload.entities.length, links: payload.links.length, out: input.out });
       }
       return envelope(id, payload);
     }
@@ -357,9 +355,9 @@ async function execute(id: string, input: Input, invocation: InvocationContext):
 const optionsByVerb: Record<(typeof verbs)[number], (keyof Input)[]> = {
   discover: ["out", "harness"],
   import: ["plan", "inputs", "dryRun", "operationId", "actor", "harness"],
-  register: ["kind", "id", "title", "description", "rootKind", "path", "file", "documentKind", "lifecycle", "sourceHash", "operationId", "actor", "project", "harness"],
-  update: ["expect", "title", "description", "rootKind", "path", "documentKind", "lifecycle", "sourceHash", "operationId", "actor", "project", "harness"],
-  link: ["fromKind", "fromId", "relation", "toKind", "toId", "ordinal", "operationId", "actor", "project", "harness"],
+  register: ["kind", "id", "title", "description", "rootKind", "path", "file", "documentKind", "lifecycle", "sourceHash", "operationId", "actor", "harness"],
+  update: ["expect", "title", "description", "rootKind", "path", "documentKind", "lifecycle", "sourceHash", "operationId", "actor", "harness"],
+  link: ["fromKind", "fromId", "relation", "toKind", "toId", "ordinal", "operationId", "actor", "harness"],
   list: ["kind", "documentKind", "lifecycle", "project", "iteration", "limit", "offset", "harness"],
   show: ["harness"],
   export: ["out", "harness"],

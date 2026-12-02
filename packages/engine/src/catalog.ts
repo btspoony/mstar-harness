@@ -36,16 +36,7 @@ import {
   resolveTrackedResultDir,
 } from "./path.js";
 import { mainWorktreeRoot, realpathNearest } from "./git-probe.js";
-import {
-  openCollaborationStore,
-  readCollaborationObservation,
-  withCollaborationWrite,
-  type CollaborationScope,
-  type CompleteCollaborationObservation,
-} from "./collaboration-store.js";
-import { resolveCollaborationLocation } from "./collaboration-identity.js";
-import type { RemoteIntent, RemoteWriteOrigin } from "./collaboration-remote.js";
-import { StoreError, type StoreContext, type StoreDb, storeDbPath } from "./store-db.js";
+import { openStore, type StoreContext, type StoreDb, storeDbPath } from "./store-db.js";
 
 // ---------------------------------------------------------------------------
 // Vocabulary (contract §2)
@@ -121,7 +112,6 @@ export type CatalogOperation = {
   operationId: string;
   actor: string;
   expectedRevision?: number;
-  projectId?: string;
 };
 
 export type CatalogEntityInput = {
@@ -158,7 +148,7 @@ export type CatalogReceipt = {
   kind: CatalogEntityKind;
   id: string;
   revision: number;
-  storeRevision: number;
+  catalogRevision: number;
 };
 
 /**
@@ -210,14 +200,14 @@ export type CatalogPage = {
   /** Every link incident to a listed item (either endpoint). */
   links: CatalogLink[];
   total: number;
-  storeRevision: number;
+  catalogRevision: number;
 };
 
 export type CatalogDetail = {
   entity: CatalogEntity;
   /** Every link incident to this entity (either endpoint). */
   links: CatalogLink[];
-  storeRevision: number;
+  catalogRevision: number;
 };
 
 /** Stable refusal codes; `store.*` are the shared issue-store codes. */
@@ -720,41 +710,21 @@ function incidentLinks(db: StoreDb, keys: readonly CatalogKey[]): CatalogLink[] 
   }));
 }
 
-/** §2 the store's three revisions, as one read: the pair a mutation records plus the authority state it requires. */
+/** §2 the store's revisions as one read: the issue/catalog shared counter, the catalog's own counter and the authority state. */
 export type CatalogStoreVersions = { storeRevision: number; catalogRevision: number; authorityState: string };
 
 /**
- * §3.1 the SHARED store revision of the transaction a COMPOSED caller already
- * owns. A caller that owns the transaction also owns its single advance of
- * `store_meta.revision` (§3.1: one increment per accepted multi-domain
- * transaction), so it tells the composed publish the revision the transaction
- * commits at and every published row JOINS that advance — a second row in the
- * same transaction must not move the shared counter again. The catalog revision
- * is this domain's own counter and keeps advancing once per published row.
- *
- * Only the composed route supplies one: on the public route the catalog mutation
- * IS the transaction, so it advances the shared counter itself, exactly as
- * before. The handle is the caller's statement about its own transaction, never
- * something a catalog request can carry.
- */
-export type ComposedStoreRevision = {
-  /** The `store_meta.revision` value this transaction commits at. */
-  committedStoreRevision: number;
-};
-
-/**
- * The same versions, read through a handle the caller ALREADY owns. The
- * registration's active route composes catalog writes into the one execution
- * transaction, so it reads the expectation (`catalogRevision`) and the
- * published revision on its own handle instead of opening a second connection
- * — one reader for both transports.
+ * The same versions, read through a handle the caller ALREADY owns. The catalog
+ * lives in `store.db`, so the registration's one execution transaction and the
+ * public catalog verbs read the same `store_meta` row instead of opening a
+ * second connection — one reader for every caller.
  */
 export function readCatalogStoreVersionsOn(db: StoreDb): CatalogStoreVersions {
   const row = db
-    .prepare("select authority_state, revision, catalog_revision from collaboration_meta where id = 1")
+    .prepare("select authority_state, revision, catalog_revision from store_meta where id = 1")
     .get() as { authority_state?: unknown; revision?: unknown; catalog_revision?: unknown } | undefined;
   if (typeof row?.authority_state !== "string" || typeof row.revision !== "number" || typeof row.catalog_revision !== "number") {
-    throw new CatalogError("store.not-active", "collaboration_meta is missing; the catalog requires the repository's collaboration authority. Run mstar store init (fresh scope) or the reviewed collaboration apply/activate sequence, then retry.");
+    throw new CatalogError("store.not-active", "store_meta is missing; the catalog requires the execution store. Run mstar store init (fresh scope) or mstar store upgrade --operator <name>, then retry.");
   }
   return { storeRevision: row.revision, catalogRevision: row.catalog_revision, authorityState: row.authority_state };
 }
@@ -764,24 +734,18 @@ function assertCatalogActive(db: StoreDb): void {
   if (versions.authorityState !== "active") {
     throw new CatalogError(
       "store.not-active",
-      `The catalog store is ${versions.authorityState}; catalog mutations require an active store (\u00a72 issues contract: a staged store is read-only to ordinary domain verbs). Run mstar store upgrade --operator <name> (one-command minimal activation) or mstar store activate --manifest <migration.json> --attestation <file.json>, then retry.`,
+      `The catalog store is ${versions.authorityState}; the catalog requires an active store (\u00a72 issues contract: a staged store is read-only to ordinary domain verbs). Run mstar store upgrade --operator <name> (one-command minimal activation) or mstar store activate --manifest <migration.json> --attestation <file.json>, then retry.`,
     );
   }
 }
 
 /**
- * Only a published catalog mutation advances the catalog revision (§2) — and
- * the SHARED store revision belongs to the transaction rather than to this
- * domain: when a composed caller has already advanced it once, the row joins
- * that advance (§3.1) instead of moving the same counter a second time, while
- * still reporting the revision the transaction commits at.
+ * Only a published catalog mutation advances the catalog revision (§2). The
+ * shared `store_meta.revision` is deliberately untouched: a document registration
+ * must not invalidate a coordinator's `--expect` token (O8-B).
  */
-function bumpCatalogRevisions(db: StoreDb, composed?: ComposedStoreRevision): CatalogStoreVersions {
-  if (composed !== undefined) {
-    db.prepare("update collaboration_meta set catalog_revision = catalog_revision + 1 where id = 1").run();
-    return { ...readCatalogStoreVersionsOn(db), storeRevision: composed.committedStoreRevision };
-  }
-  db.prepare("update collaboration_meta set revision = revision + 1, catalog_revision = catalog_revision + 1 where id = 1").run();
+function bumpCatalogRevisions(db: StoreDb): CatalogStoreVersions {
+  db.prepare("update store_meta set catalog_revision = catalog_revision + 1 where id = 1").run();
   return readCatalogStoreVersionsOn(db);
 }
 
@@ -827,62 +791,31 @@ function replayOperation(existing: { request_hash: string; result_json: string |
       "The same operationId was reused with a different request; the original catalog receipt is retained.",
     );
   }
-  return JSON.parse(existing.result_json) as CatalogReceipt;
+  // note: A journal row relocated from a 5.0.1 collaboration lane recorded the retired `storeRevision`, which advanced
+  // in lockstep with the catalog counter. Replaying it answers the current receipt shape, never the retired field.
+  const stored = JSON.parse(existing.result_json) as Partial<CatalogReceipt> & { storeRevision?: unknown };
+  const catalogRevision =
+    typeof stored.catalogRevision === "number"
+      ? stored.catalogRevision
+      : typeof stored.storeRevision === "number"
+        ? stored.storeRevision
+        : 0;
+  return { kind: stored.kind!, id: stored.id!, revision: stored.revision!, catalogRevision };
 }
 
-function receiptOf(row: EntityRow, storeRevision: number): CatalogReceipt {
-  return { kind: row.kind, id: row.id, revision: row.revision, storeRevision };
+function receiptOf(row: EntityRow, catalogRevision: number): CatalogReceipt {
+  return { kind: row.kind, id: row.id, revision: row.revision, catalogRevision };
 }
 
+/**
+ * The public catalog verbs are execution-domain writes: they open `store.db`'s
+ * one transaction. The import is dynamic because `coordination.ts`, on
+ * `execution-store.ts`'s static graph, imports `CatalogError` from here — a static
+ * import would close that cycle.
+ */
 async function withCatalogWrite<T>(context: StoreContext, fn: (db: StoreDb) => T): Promise<T> {
-  return withCollaborationWrite(context, (handle) => fn(handle.db));
-}
-
-function confirmedCatalogReceipt(intent: RemoteIntent, kind: CatalogReceipt["kind"], id: string): CatalogReceipt {
-  const confirmed = intent.confirmed;
-  if (confirmed === null) {
-    throw new CatalogError(
-      "catalog.revision-conflict",
-      `Operation ${intent.operationId} is confirmed without a recorded provider effect; nothing was read or changed.`,
-    );
-  }
-  const change = confirmed.event.change;
-  const entities = change.kind === "project-replace" ? (change.project.catalogEntities as Array<Record<string, unknown>>) : [];
-  const row = entities.find((entity) => entity.kind === kind && entity.id === id);
-  return { kind, id, revision: typeof row?.revision === "number" ? row.revision : 0, storeRevision: 0 };
-}
-
-async function queueCatalogWrite(
-  context: StoreContext,
-  operation: CatalogOperation,
-  entity: Readonly<{ kind: CatalogReceipt["kind"]; id: string }>,
-  origin: RemoteWriteOrigin,
-  next: (current: Record<string, unknown>) => Record<string, unknown>,
-): Promise<CatalogReceipt> {
-  const projectId = operation.projectId;
-  if (typeof projectId !== "string" || projectId.trim() === "") {
-    throw new CatalogError(
-      "catalog.invalid-entity",
-      "A remote catalog write appends to one project journal; name it with `projectId`. Nothing was enqueued.",
-    );
-  }
-  const { prepareRemoteProjectWrite, pendingRemoteEffect } = await import("./collaboration-remote.js");
-  const intent = await prepareRemoteProjectWrite(context, {
-    projectId: projectId.trim(),
-    operationId: operation.operationId,
-    origin,
-    next,
-  });
-  if (intent.confirmed !== null) return confirmedCatalogReceipt(intent, entity.kind, entity.id);
-  throw pendingRemoteEffect(intent);
-}
-
-function observedEntities(current: Record<string, unknown>): Array<Record<string, unknown>> {
-  return current.catalogEntities as Array<Record<string, unknown>>;
-}
-
-function observedLinks(current: Record<string, unknown>): Array<Record<string, unknown>> {
-  return current.catalogLinks as Array<Record<string, unknown>>;
+  const { withExecutionTransaction } = await import("./execution-store.js");
+  return withExecutionTransaction(context, (tx) => fn(tx.db));
 }
 
 // ---------------------------------------------------------------------------
@@ -904,52 +837,23 @@ export async function registerCatalogEntity(
   input: CatalogEntityInput,
   operation: CatalogOperation,
 ): Promise<CatalogReceipt> {
-  if (resolveCollaborationLocation(context).mode === "remote") {
-    const op = requireOperation(operation);
-    const kind = requireEntityKind(input?.kind);
-    const id = requireCatalogId("id", input?.id);
-    const title = requireNonblank("title", input?.title);
-    const description = normalizeDescription(input?.description);
-    const documentKind = normalizeDocumentKind(kind, input?.documentKind);
-    const lifecycle = input?.lifecycle === undefined ? "active" : requireLifecycle(input.lifecycle);
-    return queueCatalogWrite(
-      context,
-      { ...op, projectId: operation.projectId },
-      { kind, id },
-      { verb: "catalog-register", request: { projectId: operation.projectId, kind, id, title, description, documentKind, lifecycle } },
-      (current) => {
-        const entities = observedEntities(current);
-        if (entities.some((entity) => entity.kind === kind && entity.id === id)) {
-          throw new CatalogError("catalog.duplicate", `${kind} ${id} is already registered in the observed project; nothing was enqueued.`);
-        }
-        return {
-          ...current,
-          catalogEntities: [...entities, { kind, id, title, description, documentKind, lifecycle, revision: 1 }],
-        };
-      },
-    );
-  }
   return withCatalogWrite(context, (db) => registerCatalogEntityOn(db, context, input, operation));
 }
 
 /**
  * §2 the same create/attach rule on a handle the caller ALREADY owns. The
- * registration's active route publishes its reviewed delta inside the ONE
- * execution transaction, so it composes this instead of opening a second
- * connection: one implementation of the identity/location/uniqueness rules for
- * both transports, and no nested `begin` for a caller that already owns one.
- * The authority gate the frame used to run before `begin` runs here instead —
- * inside the caller's transaction, under its write lock. A composing caller also
- * passes its `ComposedStoreRevision`, so the published row joins the
- * transaction's single shared store-revision advance instead of moving that
- * counter again.
+ * registration publishes its reviewed delta inside the ONE execution
+ * transaction, so it composes this instead of opening a second connection: one
+ * implementation of the identity/location/uniqueness rules, and no nested
+ * `begin` for a caller that already owns one. The authority gate the frame used
+ * to run before `begin` runs here instead — inside the caller's transaction,
+ * under its write lock.
  */
 export function registerCatalogEntityOn(
   db: StoreDb,
   context: StoreContext,
   input: CatalogEntityInput,
   operation: CatalogOperation,
-  composed?: ComposedStoreRevision,
 ): CatalogReceipt {
   assertCatalogActive(db);
   const op = requireOperation(operation);
@@ -973,7 +877,7 @@ export function registerCatalogEntityOn(
       db,
       op,
       hash,
-      receiptOf(existing, before.storeRevision),
+      receiptOf(existing, before.catalogRevision),
       before,
       before,
       { mutation: "registerCatalogEntity", action: "noop-identical", key: { kind: record.kind, id: record.id } },
@@ -986,7 +890,7 @@ export function registerCatalogEntityOn(
       db,
       op,
       hash,
-      receiptOf(located, before.storeRevision),
+      receiptOf(located, before.catalogRevision),
       before,
       before,
       { mutation: "registerCatalogEntity", action: "attach-existing-location", key: { kind: located.kind, id: located.id } },
@@ -1010,12 +914,12 @@ export function registerCatalogEntityOn(
     at,
     record.sourceHash,
   );
-  const after = bumpCatalogRevisions(db, composed);
+  const after = bumpCatalogRevisions(db);
   return commitOperation(
     db,
     op,
     hash,
-    { kind: record.kind, id: record.id, revision: 1, storeRevision: after.storeRevision },
+    { kind: record.kind, id: record.id, revision: 1, catalogRevision: after.catalogRevision },
     before,
     after,
     { mutation: "registerCatalogEntity", action: "created", key: { kind: record.kind, id: record.id } },
@@ -1040,43 +944,6 @@ export async function updateCatalogEntity(
   const target = requireKey("key", key);
   const expected = requireExpectedRevision(expectedRevision);
   const record = normalizePatch(patch);
-  if (resolveCollaborationLocation(context).mode === "remote") {
-    return queueCatalogWrite(
-      context,
-      { ...op, projectId: operation.projectId },
-      target,
-      { verb: "catalog-update", request: { projectId: operation.projectId, key: target, patch: record, expectedRevision: expected } },
-      (current) => {
-      const entities = observedEntities(current);
-      const row = entities.find((entity) => entity.kind === target.kind && entity.id === target.id);
-      if (row === undefined) throw new CatalogError("catalog.not-found", `${target.kind} ${target.id} is not registered in the observed project`);
-      if (row.revision !== expected) {
-        throw new CatalogError(
-          "catalog.revision-conflict",
-          `${target.kind} ${target.id} is at revision ${String(row.revision)}, not the expected ${expected}; nothing was enqueued.`,
-        );
-      }
-      return {
-        ...current,
-        catalogEntities: entities.map((entity) =>
-          entity.kind === target.kind && entity.id === target.id
-            ? {
-                ...entity,
-                title: record.title ?? entity.title,
-                description: record.description !== undefined ? record.description : entity.description,
-                documentKind:
-                  record.documentKind !== undefined
-                    ? normalizeDocumentKind(target.kind, record.documentKind)
-                    : entity.documentKind,
-                lifecycle: record.lifecycle !== undefined ? requireLifecycle(record.lifecycle) : entity.lifecycle,
-                revision: (entity.revision as number) + 1,
-              }
-            : entity,
-        ),
-      };
-      },
-    );
-  }
   const hash = requestHash("updateCatalogEntity", { target, record, expected, ...op });
 
   return withCatalogWrite(context, (db) => {
@@ -1134,7 +1001,7 @@ export async function updateCatalogEntity(
       db,
       op,
       hash,
-      { kind: target.kind, id: target.id, revision, storeRevision: after.storeRevision },
+      { kind: target.kind, id: target.id, revision, catalogRevision: after.catalogRevision },
       before,
       after,
       { mutation: "updateCatalogEntity", action: "updated", key: { kind: target.kind, id: target.id } },
@@ -1156,78 +1023,21 @@ export async function linkCatalogEntities(
   link: CatalogLinkInput,
   operation: CatalogOperation,
 ): Promise<CatalogReceipt> {
-  if (resolveCollaborationLocation(context).mode === "remote") {
-    const op = requireOperation(operation);
-    if (!link || typeof link !== "object") throw invalid("a catalog link is required");
-    const from = requireKey("link.from", link.from);
-    const to = requireKey("link.to", link.to);
-    assertAllowedLink(from, link.relation, to);
-    const ordinal = normalizeOrdinal(link.ordinal);
-    return queueCatalogWrite(
-      context,
-      { ...op, projectId: operation.projectId },
-      from,
-      {
-        verb: "catalog-link",
-        request: { projectId: operation.projectId, from, to, relation: link.relation, ordinal, expectedRevision: operation.expectedRevision },
-      },
-      (current) => {
-      const entities = observedEntities(current);
-      for (const endpoint of [from, to]) {
-        if (!entities.some((entity) => entity.kind === endpoint.kind && entity.id === endpoint.id)) {
-          throw new CatalogError(
-            "catalog.link-refused",
-            `${endpoint.kind} ${endpoint.id} is not registered in the observed project; a dangling link is never published.`,
-          );
-        }
-      }
-      if (operation.expectedRevision !== undefined) {
-        const row = entities.find((entity) => entity.kind === from.kind && entity.id === from.id);
-        if (row !== undefined && row.revision !== operation.expectedRevision) {
-          throw new CatalogError(
-            "catalog.revision-conflict",
-            `${from.kind} ${from.id} is at revision ${String(row.revision)}, not the expected ${operation.expectedRevision}; nothing was enqueued.`,
-          );
-        }
-      }
-      const kept = observedLinks(current).filter(
-        (row) =>
-          !(
-            row.fromKind === from.kind &&
-            row.fromId === from.id &&
-            row.relation === link.relation &&
-            row.toKind === to.kind &&
-            row.toId === to.id
-          ),
-      );
-      return {
-        ...current,
-        catalogLinks: [
-          ...kept,
-          { fromKind: from.kind, fromId: from.id, relation: link.relation, toKind: to.kind, toId: to.id, ordinal },
-        ],
-      };
-      },
-    );
-  }
   return withCatalogWrite(context, (db) => linkCatalogEntitiesOn(db, context, link, operation));
 }
 
 /**
  * §2 the same relation rule on a handle the caller ALREADY owns — the link half
- * of the registration's composed publish (see `registerCatalogEntityOn`): the
- * pair table, the endpoint existence checks, the optional `from`-revision
- * expectation and the deterministic replay all run against the caller's own
- * transaction instead of a second connection, and the relation joins the
- * transaction's single shared store-revision advance when the caller passes its
- * `ComposedStoreRevision`.
+ * of the registration's publish (see `registerCatalogEntityOn`): the pair table,
+ * the endpoint existence checks, the optional `from`-revision expectation and
+ * the deterministic replay all run against the caller's own transaction instead
+ * of a second connection.
  */
 export function linkCatalogEntitiesOn(
   db: StoreDb,
   context: StoreContext,
   link: CatalogLinkInput,
   operation: CatalogOperation,
-  composed?: ComposedStoreRevision,
 ): CatalogReceipt {
   assertCatalogActive(db);
   const op = requireOperation(operation);
@@ -1278,7 +1088,7 @@ export function linkCatalogEntitiesOn(
   };
 
   if (existingLink && existingLink.ordinal === ordinal) {
-    return commitOperation(db, op, hash, receiptOf(fromRow, before.storeRevision), before, before, {
+    return commitOperation(db, op, hash, receiptOf(fromRow, before.catalogRevision), before, before, {
       ...delta,
       action: "noop-identical",
     });
@@ -1301,12 +1111,12 @@ export function linkCatalogEntitiesOn(
     from.kind,
     from.id,
   );
-  const after = bumpCatalogRevisions(db, composed);
+  const after = bumpCatalogRevisions(db);
   return commitOperation(
     db,
     op,
     hash,
-    { kind: from.kind, id: from.id, revision, storeRevision: after.storeRevision },
+    { kind: from.kind, id: from.id, revision, catalogRevision: after.catalogRevision },
     before,
     after,
     existingLink ? { ...delta, action: "ordinal-updated" } : delta,
@@ -1351,31 +1161,6 @@ function bindCatalogFilter(filter: CatalogFilter | undefined): { where: string; 
   return { where: clauses.length ? `where ${clauses.join(" and ")}` : "", params };
 }
 
-function catalogPageScope(filter: CatalogFilter, limit: number, offset: number): CollaborationScope {
-  return {
-    kind: "query",
-    key: `catalog:${JSON.stringify({
-      kind: filter.kind ?? null,
-      documentKind: filter.documentKind ?? null,
-      lifecycle: filter.lifecycle ?? null,
-      projectId: filter.projectId ?? null,
-      iterationId: filter.iterationId ?? null,
-      limit,
-      offset,
-    })}`,
-  };
-}
-
-function assertLocalCatalogRead(context: StoreContext): void {
-  if (resolveCollaborationLocation(context).mode !== "remote") return;
-  throw new StoreError(
-    "remote.unavailable",
-    "The catalog's registered rows carry a checkout-relative location that a remote observation does not have, so this " +
-      "read cannot answer them. Read the portable catalog identity through the dashboard views (projects, iterations, " +
-      "milestones) or the remote issue reads; nothing was read.",
-  );
-}
-
 /**
  * List catalog rows with their incident links. `lifecycle` is unfiltered
  * unless asked (retention is explicit: archived/superseded rows stay
@@ -1384,8 +1169,7 @@ function assertLocalCatalogRead(context: StoreContext): void {
 export async function listCatalog(
   context: StoreContext,
   filter: CatalogFilter = {},
-): Promise<CatalogPage & { collaboration: CompleteCollaborationObservation }> {
-  assertLocalCatalogRead(context);
+): Promise<CatalogPage> {
   const limit = filter.limit ?? 50;
   const offset = filter.offset ?? 0;
   if (!Number.isInteger(limit) || limit < 1 || limit > 200 || !Number.isInteger(offset) || offset < 0) {
@@ -1393,12 +1177,12 @@ export async function listCatalog(
   }
   const { where, params } = bindCatalogFilter(filter);
   const roots = catalogRoots(context);
-  const handle = await openCollaborationStore(context, "read");
+  const handle = await openStore(context, "read");
   try {
     const db = handle.db;
     db.exec("begin");
-    const collaboration = readCollaborationObservation(handle, catalogPageScope(filter, limit, offset));
-    const storeRevision = readCatalogStoreVersionsOn(db).storeRevision;
+    assertCatalogActive(db);
+    const catalogRevision = readCatalogStoreVersionsOn(db).catalogRevision;
     const total = db.prepare(`select count(*) as n from catalog_entities ${where}`).get(...params) as { n: number };
     const rows = db
       .prepare(
@@ -1415,8 +1199,7 @@ export async function listCatalog(
       items: rows.map((row) => toCatalogEntity(row, roots)),
       links,
       total: total.n,
-      storeRevision,
-      collaboration,
+      catalogRevision,
     };
   } catch (error) {
     try {
@@ -1433,25 +1216,21 @@ export async function listCatalog(
 export async function getCatalog(
   context: StoreContext,
   key: CatalogKey,
-): Promise<CatalogDetail & { collaboration: CompleteCollaborationObservation }> {
-  assertLocalCatalogRead(context);
+): Promise<CatalogDetail> {
   const target = requireKey("key", key);
   const roots = catalogRoots(context);
-  const handle = await openCollaborationStore(context, "read");
+  const handle = await openStore(context, "read");
   try {
     const db = handle.db;
     db.exec("begin");
-    const collaboration = readCollaborationObservation(handle, {
-      kind: "query",
-      key: `catalog:${target.kind}:${target.id}`,
-    });
+    assertCatalogActive(db);
+    const catalogRevision = readCatalogStoreVersionsOn(db).catalogRevision;
     const row = readEntity(db, target.kind, target.id);
     if (!row) throw new CatalogError("catalog.not-found", `${target.kind} ${target.id} is not registered`);
     const detail = {
       entity: toCatalogEntity(row, roots),
       links: incidentLinks(db, [target]),
-      storeRevision: readCatalogStoreVersionsOn(db).storeRevision,
-      collaboration,
+      catalogRevision,
     };
     db.exec("commit");
     return detail;

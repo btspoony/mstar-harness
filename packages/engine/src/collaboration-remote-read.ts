@@ -936,6 +936,24 @@ export function remoteIssueFlow(view: RemoteReadView, projectId?: string) {
 // note: Catalog, projects and milestones
 // ---------------------------------------------------------------------------
 
+/** note: The project identity a snapshot carries; the document catalog is execution authority in every mode. */
+export type RemoteProjectIdentity = Readonly<{
+  id: string;
+  title: string;
+  description: string | null;
+  lifecycle: "active" | "archived" | "superseded";
+}>;
+
+/**
+ * The project identities among the admitted project snapshots. Project rows are the ONE document
+ * kind a remote read needs: issue, iteration, plan and document rows are execution authority.
+ */
+export function remoteProjectIdentities(view: RemoteReadView, projectIds: readonly string[]): RemoteProjectIdentity[] {
+  return remoteCatalogRows(view, projectIds)
+    .filter((row) => row.kind === "project")
+    .map((row) => ({ id: row.id, title: row.title, description: row.description, lifecycle: row.lifecycle }));
+}
+
 /** note: The portable catalog identity a snapshot carries; checkout locations are deliberately absent. */
 export type RemoteCatalogRow = Readonly<{
   kind: "project" | "iteration" | "plan" | "document";
@@ -1012,9 +1030,9 @@ export function remoteProjectList(view: RemoteReadView): {
   total: number;
 } {
   const evidence = requireRemoteProjects(view);
-  const catalog = remoteCatalogRows(view, view.projectIds);
+  const catalog = remoteProjectIdentities(view, view.projectIds);
   const items = evidence.map((entry) => {
-    const identity = catalog.find((row) => row.kind === "project" && row.id === entry.projectId);
+    const identity = catalog.find((row) => row.id === entry.projectId);
     const openIssues = (entry.snapshot?.issues ?? []).filter(
       (issue) => issue.mstar !== null && dispositionOf(entry.projectId, issue) === "open",
     ).length;
@@ -1041,7 +1059,7 @@ export function remoteProjectListItem(
   view: RemoteReadView,
   projectId: string,
 ): { project: { id: string; title: string; description: string | null; lifecycle: "active" | "archived" | "superseded" }; openIssues: number } | null {
-  const identity = remoteCatalogRows(view, [projectId]).find((row) => row.kind === "project" && row.id === projectId);
+  const identity = remoteProjectIdentities(view, [projectId]).find((row) => row.id === projectId);
   if (identity === undefined) return null;
   const evidence = view.projects.get(projectId);
   const openIssues =

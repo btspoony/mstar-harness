@@ -26,8 +26,6 @@ import {
   type CatalogImportPlan,
 } from "./catalog-import.js";
 import { getCatalog, listCatalog, registerCatalogEntity } from "./catalog.js";
-import { ensureCollaborationAuthority } from "./store-activation.js";
-import { openCollaborationStore, withCollaborationWrite } from "./collaboration-store.js";
 import { initializeStore, openStore, type StoreContext } from "./store-db.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-catalog-import-"));
@@ -51,7 +49,6 @@ async function freshWorkspace(name: string): Promise<Fixture> {
   const context: StoreContext = { harnessDir: harness };
   const handle = await initializeStore(context);
   handle.close();
-  await ensureCollaborationAuthority(context);
   return { context, workspace, harness };
 }
 
@@ -61,7 +58,7 @@ async function freshWorkspace(name: string): Promise<Fixture> {
  * database rather than from a returned receipt.
  */
 async function catalogRows(context: StoreContext): Promise<{ entities: number; links: number }> {
-  const handle = await openCollaborationStore(context, "read");
+  const handle = await openStore(context, "read");
   try {
     const entities = handle.db.prepare("select count(*) as n from catalog_entities").get() as { n: number };
     const links = handle.db.prepare("select count(*) as n from catalog_links").get() as { n: number };
@@ -507,7 +504,7 @@ describe("catalog export and portability", () => {
     const execution = await openStore(clone.context, "read");
     const bindings = execution.db.prepare("select count(*) as n from catalog_execution_bindings").get() as { n: number };
     execution.close();
-    const journal = await openCollaborationStore(clone.context, "read");
+    const journal = await openStore(clone.context, "read");
     const workflows = journal.db.prepare("select count(*) as n from catalog_operations where phase <> 'committed'").get() as { n: number };
     journal.close();
     expect(bindings.n).toBe(0);
@@ -645,9 +642,12 @@ describe("partial import explicitness (RV-3)", () => {
 
     // The obstruction moves out of the way (fixture-level removal), then the
     // SAME reviewed plan is re-run with the SAME operationId.
-    await withCollaborationWrite(fixture.context, (lane) => {
+    const lane = await openStore(fixture.context, "write");
+    try {
       lane.db.prepare("delete from catalog_entities where kind = 'document' and id = 'doc-guard'").run();
-    });
+    } finally {
+      lane.close();
+    }
     const retried = await importCatalog(fixture.context, plan, { operationId: "imp-partial", actor: "project-manager" });
     expect(retried.entities.map((receipt) => receipt.id).sort()).toEqual(["20260918-alpha", "doc-contract", "doc-guard"]);
     expect(retried.entities.every((receipt) => receipt.revision === 1)).toBe(true); // replayed, not re-written

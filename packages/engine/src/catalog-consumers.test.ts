@@ -437,7 +437,7 @@ describe("catalog consumers \u2014 scaffold and execution routing boundaries", (
 
     // see packages/engine/src/catalog-consumers.test.ts - // invariant: Applying it never fails as a duplicate and never moves the row.
     const receipt = await importCatalog(context, plan, { operationId: "legacy-marker-import", actor: "test" });
-    expect(receipt.entities).toEqual([{ kind: "project", id: "legacy", revision: registered.revision, storeRevision: expect.any(Number) }]);
+    expect(receipt.entities).toEqual([{ kind: "project", id: "legacy", revision: registered.revision, catalogRevision: expect.any(Number) }]);
     const after = (await getCatalog(context, { kind: "project", id: "legacy" })).entity;
     // see packages/engine/src/catalog-consumers.test.ts - // invariant: The row is the SAME registration: location, revision and registration instant are
     // untouched, and no second project row exists.

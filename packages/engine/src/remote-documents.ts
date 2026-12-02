@@ -231,8 +231,10 @@ const catalogLinkDocument = z.object({
 const projectDocument = z.object({
   projectId: z.string(),
   milestones: z.array(milestoneDocument),
-  catalogEntities: z.array(catalogEntityDocument),
-  catalogLinks: z.array(catalogLinkDocument),
+  // note: The document catalog became execution authority: a current project document carries no catalog rows, while
+  // old (5.0.1) observations and receipts still do and must keep rendering. Both shapes are admitted; nothing writes them.
+  catalogEntities: z.array(catalogEntityDocument).optional(),
+  catalogLinks: z.array(catalogLinkDocument).optional(),
 }).strict();
 
 const remoteSnapshot = z
