@@ -23,6 +23,7 @@ import {
   resolveProcessHarnessDir,
   adoptCollaborationBinding,
   admitRemoteBatch,
+  dispatchRemoteBatch,
   exportRemoteMigration,
   recordRemoteBatchReceipt,
   restoreCollaborationBackup,
@@ -94,11 +95,12 @@ const inputSchema = z.object({
   reason: z.string().optional(),
   migrationId: z.string().optional(),
   from: z.coerce.number().int().nonnegative().optional(),
+  batch: z.string().optional(),
 });
 type StoreInput = z.infer<typeof inputSchema>;
 const verbs = ["init", "upgrade", "migrate", "backup", "activate", "retire", "composite-abandon"] as const;
 const collaborationVerbs = ["plan", "apply", "activate", "restore", "adopt", "migrate-export"] as const;
-const remoteVerbs = ["status", "bind", "observe", "adopt-issue", "migrate-admit", "migrate-receipt"] as const;
+const remoteVerbs = ["status", "bind", "observe", "adopt-issue", "migrate-admit", "migrate-dispatch", "migrate-receipt"] as const;
 
 const optionFlags: Record<keyof StoreInput, string> = {
   harness: "--harness <path>", apply: "--apply", manifest: "--manifest <path>", attestation: "--attestation <absolute-json>", out: "--out <path>",
@@ -117,6 +119,7 @@ const optionFlags: Record<keyof StoreInput, string> = {
   reason: "--reason <text>",
   migrationId: "--migration-id <uuid>",
   from: "--from <index>",
+  batch: "--batch <uuid>",
 };
 
 function ok(id: string, data: unknown): CommandEnvelope {
@@ -657,6 +660,9 @@ async function executeRemote(id: string, input: StoreInput, invocation: Invocati
       const manifest = await readRemoteJson(invocation, input.input, "--input");
       return ok(id, await admitRemoteBatch(context, manifest, input.from, required(input.project, "--project")));
     }
+    if (verb === "migrate-dispatch") {
+      return ok(id, await dispatchRemoteBatch(context, required(input.batch, "--batch")));
+    }
     if (verb === "migrate-receipt") {
       const receipt = await readRemoteJson(invocation, input.input, "--input");
       return ok(id, await recordRemoteBatchReceipt(context, receipt));
@@ -683,6 +689,7 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
     observe: ["harness", "input"],
     "adopt-issue": ["harness", "project", "issue", "operation", "input"],
     "migrate-admit": ["harness", "project", "input", "from"],
+    "migrate-dispatch": ["harness", "batch"],
     "migrate-receipt": ["harness", "input"],
   };
   const optionKeys = optionsByVerb[verb];
@@ -696,6 +703,7 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
     operation: "caller-owned UUID for this adoption intent; unique across the repository",
     input: `path to the strict JSON document, or - for stdin; the document shape publishes as payloadSchemas.inputDocument in \`mstar schema --command ${id}\``,
     from: "zero-based index into the manifest's issues; each admission admits at most 100 items, and the milestone set rides only with --from 0",
+    batch: "the batch id migrate-admit returned; dispatching it issues that window's one send permit",
   };
   const descriptions: Record<(typeof remoteVerbs)[number], string> = {
     status:
@@ -707,7 +715,9 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
     "adopt-issue":
       "Validate a strict adoption document against the exact observed, UNMARKED native issue and freeze it as ONE durable outbox intent under --operation. The returned state is the durable fact: an enqueued intent is not an adopted issue. A marked or differently referenced issue refuses, and no title, native status or caller-supplied project adopts.",
     "migrate-admit":
-      "Admit one bounded migration window from ONE complete observation. Every window item is identified by its migration key (migrationId + issueRef, or migrationId + milestones) and reports state replayed|outstanding: a recorded outcome is never sent again, and a provably-unsent abandoned item is re-admitted under attempt + 1 with a fresh operation id and the content present now. Only the requested window is validated, so an observation carrying earlier windows' real effects is expected. A conflict that a confirmed repair has merged is exempt from the binding's FIFO; any other unsettled intent outside this migration refuses remote.dispatch-refused. Items outside the window are not examined.",
+      "Admit one bounded migration window from ONE complete observation. Every window item is identified by its migration key (migrationId + issueRef, or migrationId + milestones) and reports state replayed|outstanding: a recorded outcome is never sent again, and a provably-unsent abandoned item is re-admitted under attempt + 1 with a fresh operation id and the content present now. Only the requested window is validated, so an observation carrying earlier windows' real effects is expected. A conflict that a confirmed repair has merged is exempt from the binding's FIFO; any other unsettled intent outside this migration refuses remote.dispatch-refused. No permit is issued here: every outstanding item is frozen enqueued with no attempt id, so a lost admission response is provably unsent — dispatch the returned batch to send. Items outside the window are not examined.",
+    "migrate-dispatch":
+      "Issue the ONE send permit for an admitted migration batch, in one transaction recording a distinct attempt id per item. A replay while no item of the batch holds a receipt returns the SAME permit and attempt ids; once any item holds one, the answer is state only and authorizes nothing. A batch item is never dispatched through outbox-dispatch.",
     "migrate-receipt":
       "Settle every per-item outcome of one admitted batch in ONE transaction and invalidate the observation base at most once. A partial receipt is legal: unsettled items stay recoverable with outbox-reconcile, outbox-resolve or outbox-abandon.",
   };
@@ -717,6 +727,7 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
     observe: ["read", "write"],
     "adopt-issue": ["read", "write"],
     "migrate-admit": ["read", "write"],
+    "migrate-dispatch": ["read", "write"],
     "migrate-receipt": ["read", "write"],
   };
   const options = optionKeys.map((key) => ({
@@ -724,6 +735,7 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
     flags: optionFlags[key],
     required:
       key === "harness" ||
+      (verb === "migrate-dispatch" && key === "batch") ||
       (verb === "migrate-receipt" && key === "input") ||
       (verb === "migrate-admit" && (key === "project" || key === "input")) ||
       (verb === "adopt-issue" && (key === "project" || key === "issue" || key === "operation" || key === "input")),
