@@ -39,12 +39,13 @@
  *   SKILL.md § "QC / QA 检出对齐与多 worktree 门禁衔接" § 对齐字段契约 +
  *   § "单一待审 Git 快照（派 QC 前置条件）".
  */
-import { execFileSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { execFileSync, execSync } from "node:child_process";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type { GateResult, ValidationResult, Severity } from "./core.js";
 import type { ActiveLifecycleBranch } from "./lifecycle-branches.js";
-import { checkoutRoot, gitProbeTimeoutMs, worktreeList } from "./git-probe.js";
+import { checkoutRoot, exitStatusOf, gitProbeTimeoutMs, worktreeList } from "./git-probe.js";
 import { resolveHarnessDir } from "./path.js";
 import { deliveryBranchOf, validateIntegrationMergeLease, type WorkflowBranchAnchors, type WorkflowLifecycleType } from "./workflow.js";
 
@@ -855,6 +856,344 @@ export function l2PreDispatchCheck(input: L2PreDispatchInput, opts: BranchProbeO
       );
     }
   });
+
+  return gate(violations);
+}
+
+/**
+ * Commit-boundary check input (issue #945): every intended commit in
+ * `base..head` must be independently checkoutable and green, because
+ * interleaved commits in a shared worktree can leave early split points red
+ * even when paths and branches are aligned. `base` MUST be an ancestor of
+ * `head` (predecessor semantics); the range is the commits AFTER `base`
+ * through `head`, and a non-ancestor pair is refused rather than treated as a
+ * boundary range.
+ */
+export type CommitBoundaryInput = {
+  /** Absolute path of the repository checkout used for Git plumbing (never mutated). */
+  repo: string;
+  /** Range base; MUST be an ancestor of `head`. */
+  base: string;
+  /** Range head commit or ref. */
+  head: string;
+  /** Required scoped command, run in each fresh worktree and never defaulted. */
+  testCommand: string;
+};
+
+/** Options for {@link commitBoundaryCheck}. */
+export type CommitBoundaryOptions = {
+  /** git executable to invoke (default `git`). */
+  gitPath?: string;
+  /** Hard cap on checked commits (default 50) — a larger range must opt in. */
+  maxCommits?: number;
+  /**
+   * Per-command timeout in ms (default the shared Git probe timeout, 10s).
+   * Git plumbing keeps its own `gitProbeTimeoutMs()` bound so a short command
+   * timeout never turns a real probe into a false checkout failure.
+   */
+  timeoutMs?: number;
+};
+
+/** Default commit-range bound: a larger range must raise `maxCommits` explicitly. */
+const COMMIT_BOUNDARY_MAX_COMMITS = 50;
+/** Bounded child output per boundary run (`maxBuffer` failure is the `ENOBUFS` code). */
+const COMMIT_BOUNDARY_MAX_BUFFER = 64 * 1024;
+/** Bounded output tail carried into a violation message (the failure is at the end). */
+const COMMIT_BOUNDARY_OUTPUT_TAIL = 2000;
+
+type BoundaryGitRun = { ok: true; stdout: string } | { ok: false; status: number | undefined; detail: string };
+
+/** One bounded `git -C <repo> ...` run; a timeout or failure is data, never a throw. */
+function boundaryGit(gitPath: string, repo: string, args: readonly string[]): BoundaryGitRun {
+  try {
+    return {
+      ok: true,
+      stdout: execFileSync(gitPath, ["-C", repo, ...args], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: gitProbeTimeoutMs(),
+      }),
+    };
+  } catch (error) {
+    const e = error as { message?: string; stderr?: string | Buffer };
+    return {
+      ok: false,
+      status: exitStatusOf(error),
+      detail: (e.stderr !== undefined ? e.stderr.toString().trim() : "") || e.message || "git failed",
+    };
+  }
+}
+
+type BoundaryCommandRun = {
+  status: number | null;
+  signal: string | null;
+  output: string;
+  timedOut: boolean;
+  overflowed: boolean;
+};
+
+/** Run the caller's shell-interpreted command with a bounded timeout and output buffer. */
+function boundaryCommand(command: string, cwd: string, timeoutMs: number): BoundaryCommandRun {
+  try {
+    return {
+      status: 0,
+      signal: null,
+      output: execSync(command, {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: timeoutMs,
+        maxBuffer: COMMIT_BOUNDARY_MAX_BUFFER,
+      }),
+      timedOut: false,
+      overflowed: false,
+    };
+  } catch (error) {
+    const e = error as {
+      code?: string;
+      status?: number | null;
+      signal?: string | null;
+      stdout?: string | Buffer;
+      stderr?: string | Buffer;
+    };
+    return {
+      status: e.status ?? null,
+      signal: e.signal ?? null,
+      output: `${e.stdout?.toString() ?? ""}${e.stderr?.toString() ?? ""}`,
+      timedOut: e.code === "ETIMEDOUT",
+      overflowed: e.code === "ENOBUFS",
+    };
+  }
+}
+
+function boundaryOutputTail(output: string): string {
+  const trimmed = output.trim();
+  return trimmed.length > COMMIT_BOUNDARY_OUTPUT_TAIL ? `...${trimmed.slice(-COMMIT_BOUNDARY_OUTPUT_TAIL)}` : trimmed;
+}
+
+/**
+ * Validate every commit boundary of `input.base..input.head` in isolation.
+ *
+ * `base` must be an ancestor of `head` (`git merge-base --is-ancestor`), refs
+ * must resolve to commits, the range must be non-empty and at most
+ * `maxCommits` long — every refusal names the range and its recovery. Each
+ * commit is then checked out alone in a temporary DETACHED worktree, the
+ * caller's `testCommand` runs there shell-interpreted with a bounded timeout
+ * and output buffer, and the FIRST red boundary stops the check (later
+ * commits are never tested). Temporary worktrees are removed after every
+ * boundary; an existing worktree is never touched, and a failed removal is
+ * reported with its leftover path.
+ *
+ * The command runs in a FRESH checkout, so install/build prerequisites belong
+ * to `testCommand`; the engine never defaults a command and never runs a
+ * project full suite.
+ */
+export function commitBoundaryCheck(input: CommitBoundaryInput, opts: CommitBoundaryOptions = {}): GateResult {
+  const violations: ValidationResult[] = [];
+  const gitPath = opts.gitPath ?? "git";
+  const repo = input.repo?.trim() ?? "";
+  const base = input.base?.trim() ?? "";
+  const head = input.head?.trim() ?? "";
+  const testCommand = input.testCommand?.trim() ?? "";
+  const maxCommits = opts.maxCommits ?? COMMIT_BOUNDARY_MAX_COMMITS;
+  // A non-positive timeout would mean "no timeout" to the platform; the check's
+  // bound is part of its contract, so fall back to the shared probe default.
+  const commandTimeout = opts.timeoutMs !== undefined && opts.timeoutMs > 0 ? opts.timeoutMs : gitProbeTimeoutMs();
+
+  if (repo === "" || !isAbsolute(repo)) {
+    violations.push(
+      violation(
+        "high",
+        "worktree.commit.repo-invalid",
+        `repo ${JSON.stringify(input.repo ?? "")} is not an absolute path - the boundary check needs an explicit checkout to run Git against`,
+        "Pass the absolute path of an accessible Git checkout for repo.",
+      ),
+    );
+    return gate(violations);
+  }
+  if (testCommand === "") {
+    violations.push(
+      violation(
+        "high",
+        "worktree.commit.test-command-missing",
+        "testCommand is empty - the boundary check never defaults a command or runs a project full suite",
+        "Pass the plan's scoped test command; it is shell-interpreted in each fresh detached worktree, so install/build prerequisites must be part of that command.",
+      ),
+    );
+    return gate(violations);
+  }
+
+  const top = boundaryGit(gitPath, repo, ["rev-parse", "--show-toplevel"]);
+  if (!top.ok) {
+    violations.push(
+      violation(
+        "high",
+        "worktree.commit.repo-invalid",
+        `cannot use repo "${repo}" as a Git checkout: ${top.detail}`,
+        `Pass an accessible checkout whose root resolves with git -C ${shellQuote(repo)} rev-parse --show-toplevel, then rerun.`,
+      ),
+    );
+    return gate(violations);
+  }
+
+  if (base === "" || head === "") {
+    violations.push(
+      violation(
+        "high",
+        "worktree.commit.range-invalid",
+        `range base/head is empty (base ${JSON.stringify(input.base ?? "")}, head ${JSON.stringify(input.head ?? "")}) - a boundary range needs both ends`,
+        "Pass base as the ancestor of the first validated commit and head as the commit whose history is being validated.",
+      ),
+    );
+    return gate(violations);
+  }
+
+  const shas: { base: string; head: string } = { base: "", head: "" };
+  for (const [label, ref] of [
+    ["base", base],
+    ["head", head],
+  ] as const) {
+    const rev = boundaryGit(gitPath, repo, ["rev-parse", "--verify", `${ref}^{commit}`]);
+    if (!rev.ok) {
+      violations.push(
+        violation(
+          "high",
+          "worktree.commit.range-invalid",
+          `range ${label} ${JSON.stringify(ref)} does not resolve to a commit: ${rev.detail}`,
+          `Pass an existing commit or branch for ${label} (git -C ${shellQuote(repo)} rev-parse --verify ${shellQuote(ref)}^{commit}).`,
+        ),
+      );
+      return gate(violations);
+    }
+    shas[label] = rev.stdout.trim().split(/\r?\n/)[0] ?? "";
+  }
+  const { base: baseSha, head: headSha } = shas;
+  const short = (sha: string): string => sha.slice(0, 12);
+
+  const ancestor = boundaryGit(gitPath, repo, ["merge-base", "--is-ancestor", baseSha, headSha]);
+  if (!ancestor.ok) {
+    violations.push(
+      violation(
+        "high",
+        "worktree.commit.range-invalid",
+        ancestor.status === 1
+          ? `base "${base}" (${short(baseSha)}) is not an ancestor of head "${head}" (${short(headSha)}) - a commit-boundary range needs predecessor semantics (base..head)`
+          : `cannot test whether base "${base}" is an ancestor of head "${head}": ${ancestor.detail}`,
+        "Pass base as an ancestor of head (the merge-base, or the parent of the first commit that needs boundary validation), then rerun.",
+      ),
+    );
+    return gate(violations);
+  }
+
+  const listed = boundaryGit(gitPath, repo, ["rev-list", "--reverse", `${baseSha}..${headSha}`]);
+  if (!listed.ok) {
+    violations.push(
+      violation(
+        "high",
+        "worktree.commit.range-invalid",
+        `cannot enumerate the commits in "${base}..${head}": ${listed.detail}`,
+        `Inspect the range with git -C ${shellQuote(repo)} rev-list --reverse ${short(baseSha)}..${short(headSha)} and correct base/head, then rerun.`,
+      ),
+    );
+    return gate(violations);
+  }
+  const commits = listed.stdout.split(/\r?\n/).filter((line) => line.trim() !== "");
+  if (commits.length === 0) {
+    violations.push(
+      violation(
+        "high",
+        "worktree.commit.range-empty",
+        `range "${base}..${head}" contains no commits - both ends resolve to ${short(baseSha)}, so there is no boundary to validate`,
+        "Point base at the predecessor of the first commit that needs validation, or skip the boundary check when nothing needs validating.",
+      ),
+    );
+    return gate(violations);
+  }
+  if (commits.length > maxCommits) {
+    violations.push(
+      violation(
+        "high",
+        "worktree.commit.range-too-large",
+        `range "${base}..${head}" has ${commits.length} commits, above the check bound maxCommits=${maxCommits} - refusing instead of running an unbounded boundary matrix`,
+        `Raise maxCommits to at least ${commits.length}, or narrow base..head to the commits that need boundary validation.`,
+      ),
+    );
+    return gate(violations);
+  }
+
+  for (let index = 0; index < commits.length; index++) {
+    const sha = commits[index]!;
+    const position = `${index + 1}/${commits.length}`;
+    const dir = mkdtempSync(join(tmpdir(), "mstar-commit-boundary-"));
+    const worktree = join(dir, "wt");
+    let created = false;
+    let red: ValidationResult | null = null;
+    try {
+      const added = boundaryGit(gitPath, repo, ["worktree", "add", "--detach", worktree, sha]);
+      if (!added.ok) {
+        red = violation(
+          "high",
+          "worktree.commit.checkout-failed",
+          `cannot check out commit ${position} (${short(sha)}) in a temporary detached worktree: ${added.detail}`,
+          `Verify the checkout works with git -C ${shellQuote(repo)} worktree add --detach <path> ${short(sha)}, then rerun.`,
+        );
+      } else {
+        created = true;
+        const run = boundaryCommand(testCommand, worktree, commandTimeout);
+        const output = boundaryOutputTail(run.output);
+        const detail = output === "" ? " with no output" : `; output tail: ${output}`;
+        if (run.timedOut) {
+          red = violation(
+            "high",
+            "worktree.commit.timeout",
+            `commit ${position} (${short(sha)}) timed out after ${commandTimeout}ms running testCommand ${JSON.stringify(testCommand)}${detail}`,
+            "Raise timeoutMs for this boundary (a scoped command should finish well inside it) or narrow testCommand, then rerun.",
+          );
+        } else if (run.overflowed) {
+          red = violation(
+            "high",
+            "worktree.commit.failed",
+            `commit ${position} (${short(sha)}) is red: testCommand ${JSON.stringify(testCommand)} exceeded the ${COMMIT_BOUNDARY_MAX_BUFFER}-byte output bound${detail}`,
+            "Make the scoped command quieter (or narrow its scope) so a failing boundary stays readable, then rerun.",
+          );
+        } else if (run.status !== 0) {
+          const outcome = run.status === null ? `was killed by ${run.signal ?? "a signal"}` : `exited ${run.status}`;
+          red = violation(
+            "high",
+            "worktree.commit.failed",
+            `commit ${position} (${short(sha)}) is red: testCommand ${JSON.stringify(testCommand)} ${outcome} in its fresh detached worktree${detail}`,
+            `Inspect git -C ${shellQuote(repo)} show --stat ${short(sha)}, then fix that commit (or squash the interleaved history) so the command passes from a clean checkout. Install/build prerequisites belong in testCommand.`,
+          );
+        }
+      }
+    } finally {
+      let leftover: string | null = null;
+      if (created) {
+        const removed = boundaryGit(gitPath, repo, ["worktree", "remove", "--force", worktree]);
+        if (!removed.ok) leftover = removed.detail;
+      }
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch (error) {
+        leftover ??= (error as { message?: string }).message ?? "temporary directory removal failed";
+      }
+      if (leftover !== null) {
+        violations.push(
+          violation(
+            "high",
+            "worktree.commit.cleanup-failed",
+            `temporary worktree "${worktree}" was not cleaned up after commit ${position} (${short(sha)}): ${leftover}`,
+            `Clear the leftover registration with git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(worktree)}; when its directory is already gone or the worktree is locked, run git -C ${shellQuote(repo)} worktree unlock ${shellQuote(worktree)} then git -C ${shellQuote(repo)} worktree prune.`,
+          ),
+        );
+      }
+    }
+    if (red !== null) {
+      violations.push(red);
+      break;
+    }
+    if (violations.length > 0) break; // cleanup failure - do not check further boundaries
+  }
 
   return gate(violations);
 }
