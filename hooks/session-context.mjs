@@ -2607,6 +2607,12 @@ function _boolean(Class, params) {
     ...normalizeParams(params)
   });
 }
+function _null2(Class, params) {
+  return new Class({
+    type: "null",
+    ...normalizeParams(params)
+  });
+}
 function _unknown(Class) {
   return new Class({
     type: "unknown"
@@ -3382,6 +3388,9 @@ function int3(params) {
 }
 function boolean3(params) {
   return _boolean(ZodBoolean, params);
+}
+function _null3(params) {
+  return _null2(ZodNull, params);
 }
 function unknown() {
   return _unknown(ZodUnknown);
@@ -9698,10 +9707,10 @@ var __defProp, __returnValue = (v) => v, __export = (target, all) => {
   if (!version)
     return /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/;
   return new RegExp(`^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-${version}[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$`);
-}, email, _emoji = `^(?=[\\s\\S]*[\\p{Extended_Pictographic}\\p{Regional_Indicator}\\u20E3])[\\p{Extended_Pictographic}\\p{Emoji_Component}]+$`, ipv4, ipv6, cidrv4, cidrv6, base64, base64url, httpProtocol, e164, dateSource = `(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))`, date, anyString, number2, boolean2, lowercase, uppercase, init_regexes, $ZodCheck, _whenHasLength = (payload) => {
+}, email, _emoji = `^(?=[\\s\\S]*[\\p{Extended_Pictographic}\\p{Regional_Indicator}\\u20E3])[\\p{Extended_Pictographic}\\p{Emoji_Component}]+$`, ipv4, ipv6, cidrv4, cidrv6, base64, base64url, httpProtocol, e164, dateSource = `(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))`, date, anyString, number2, boolean2, _null, lowercase, uppercase, init_regexes, $ZodCheck, _whenHasLength = (payload) => {
   const val = payload.value;
   return !nullish(val) && val.length !== undefined;
-}, numericOriginMap, $ZodCheckLessThan, $ZodCheckGreaterThan, $ZodCheckMultipleOf, $ZodCheckNumberFormat, $ZodCheckMaxLength, $ZodCheckMinLength, $ZodCheckLengthEquals, $ZodCheckStringFormat, $ZodCheckRegex, $ZodCheckLowerCase, $ZodCheckUpperCase, $ZodCheckIncludes, $ZodCheckStartsWith, $ZodCheckEndsWith, $ZodCheckOverwrite, init_checks, version, init_versions, $ZodType, toStandardResult = (r, ctx) => r.issues.length ? { issues: r.issues.map((iss) => finalizeIssue(iss, ctx, config())) } : { value: r.value }, $ZodString, $ZodStringFormat, $ZodGUID, $ZodUUID, $ZodEmail, URL_BAD_FORMAT = 1, URL_UNPARSEABLE = 2, asciiTabOrNewline, $ZodURL, $ZodEmoji, $ZodNanoID, $ZodCUID, $ZodCUID2, $ZodULID, $ZodXID, $ZodKSUID, $ZodISODateTime, $ZodISODate, $ZodISOTime, $ZodISODuration, $ZodIPv4, ipv6Alphabet, $ZodIPv6, $ZodCIDRv4, $ZodCIDRv6, base64Charset, $ZodBase64, base64urlCharset, $ZodBase64URL, $ZodE164, $ZodJWT, $ZodNumber, $ZodNumberFormat, $ZodBoolean, $ZodUnknown, $ZodNever, arraySize = (input) => Array.isArray(input) ? input.length : -1, $ZodArray, NO_SYMBOL_KEYS, $ZodObject, $ZodObjectJIT, $ZodUnion, $ZodIntersection, $ZodEnum, $ZodLiteral, $ZodTransform, $ZodOptional, $ZodExactOptional, $ZodNullable, $ZodDefault, $ZodPrefault, $ZodNonOptional, $ZodCatch, $ZodPipe, $ZodReadonly, $ZodCustom, init_schemas, $ZodCyclicError, STATE = "~memo", NO_ISSUES, recursive, NONE = 0, ASSUMED = 1, PROVEN = 2, handoff, open, memo, init_memoizer, error = () => {
+}, numericOriginMap, $ZodCheckLessThan, $ZodCheckGreaterThan, $ZodCheckMultipleOf, $ZodCheckNumberFormat, $ZodCheckMaxLength, $ZodCheckMinLength, $ZodCheckLengthEquals, $ZodCheckStringFormat, $ZodCheckRegex, $ZodCheckLowerCase, $ZodCheckUpperCase, $ZodCheckIncludes, $ZodCheckStartsWith, $ZodCheckEndsWith, $ZodCheckOverwrite, init_checks, version, init_versions, $ZodType, toStandardResult = (r, ctx) => r.issues.length ? { issues: r.issues.map((iss) => finalizeIssue(iss, ctx, config())) } : { value: r.value }, $ZodString, $ZodStringFormat, $ZodGUID, $ZodUUID, $ZodEmail, URL_BAD_FORMAT = 1, URL_UNPARSEABLE = 2, asciiTabOrNewline, $ZodURL, $ZodEmoji, $ZodNanoID, $ZodCUID, $ZodCUID2, $ZodULID, $ZodXID, $ZodKSUID, $ZodISODateTime, $ZodISODate, $ZodISOTime, $ZodISODuration, $ZodIPv4, ipv6Alphabet, $ZodIPv6, $ZodCIDRv4, $ZodCIDRv6, base64Charset, $ZodBase64, base64urlCharset, $ZodBase64URL, $ZodE164, $ZodJWT, $ZodNumber, $ZodNumberFormat, $ZodBoolean, $ZodNull, $ZodUnknown, $ZodNever, arraySize = (input) => Array.isArray(input) ? input.length : -1, $ZodArray, NO_SYMBOL_KEYS, $ZodObject, $ZodObjectJIT, $ZodUnion, $ZodIntersection, $ZodEnum, $ZodLiteral, $ZodTransform, $ZodOptional, $ZodExactOptional, $ZodNullable, $ZodDefault, $ZodPrefault, $ZodNonOptional, $ZodCatch, $ZodPipe, $ZodReadonly, $ZodCustom, init_schemas, $ZodCyclicError, STATE = "~memo", NO_ISSUES, recursive, NONE = 0, ASSUMED = 1, PROVEN = 2, handoff, open, memo, init_memoizer, error = () => {
   const Sizable = {
     string: { unit: "characters", verb: "to have" },
     file: { unit: "bytes", verb: "to have" },
@@ -9928,6 +9937,14 @@ var __defProp, __returnValue = (v) => v, __export = (target, all) => {
   }
 }, booleanProcessor = (_schema, _ctx, json, _params) => {
   json.type = "boolean";
+}, nullProcessor = (_schema, ctx, json, _params) => {
+  if (ctx.target === "openapi-3.0") {
+    json.type = "string";
+    json.nullable = true;
+    json.enum = [null];
+  } else {
+    json.type = "null";
+  }
 }, neverProcessor = (_schema, _ctx, json, _params) => {
   json.not = {};
 }, unknownProcessor = (_schema, _ctx, _json, _params) => {}, enumProcessor = (schema, _ctx, json, _params) => {
@@ -10151,7 +10168,7 @@ var __defProp, __returnValue = (v) => v, __export = (target, all) => {
       return this.issues.length === 0;
     }
   });
-}, ZodRealError, init_errors2, parse7, parseAsync, safeParse, safeParseAsync, encode, decode3, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, init_parse2, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodBoolean, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, init_schemas2, ZodFirstPartyTypeKind, init_compat, init_iso = () => {}, init_coerce = () => {}, init_external, init_zod, IssueError, init_issue_error, ISSUE_KINDS, ISSUE_SEVERITIES, TERMINAL_DISPOSITIONS, ISSUE_DISPOSITIONS, ISSUE_RELATIONS, ISSUE_PROVENANCE_KINDS, ISSUE_PAYLOAD_SCHEMAS, SIMPLE_OP_NAMES, CLOSURE_FIELDS, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT = 100, ISSUE_BATCH_OPS, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, moveOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA, init_issue_payload_schema, SOURCE_SCHEMA_FLOOR, LIVE_SESSION_STATES, LEDGER_COLUMNS, init_collaboration_cutover, UUID, ISSUE_COLUMNS, init_collaboration_migration, RCF3339, SHA256, GIT_OBJECT_ID2, LINEAR_ID2, UUID2, CAPABILITY_KEYS, URL_TOKEN, HOME_PATH, URL_CREDENTIAL_KEY, EMBEDDED_PATH, CREDENTIAL_SHAPE, AUTHORIZATION_HEADER, CREDENTIAL_ASSIGNMENT, NEGATIVE_OUTCOME_CODES, CATALOG_KINDS, CATALOG_RELATIONS, MSTAR_FIELD_KEYS, OCCURRENCE_KEYS, TRANSITION_KEYS, TRANSITION_EVIDENCE_KEYS, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, RELATION_KEYS, PROVENANCE_KEYS, PROJECT_MOVE_KEYS, ADOPTION_CAPTURE_KEYS, ADOPTION_RETAIN_KEYS, REMOTE_UNSETTLED_STATES, REMOTE_CHANGE_KINDS, REMOTE_INTENT_STATES, INTENT_STATES, SETTLED_CLAIM_KEYS, RECEIPT_OUTCOME_KINDS, RECONCILE_OUTCOME_KINDS, ISSUE_HISTORY_KEYS, init_collaboration_remote, COMPOSITE_KINDS, STORED_COMPOSITE_KINDS, RECOVERABLE_CODES, EMPTY_EVIDENCE, init_collaboration_operations, MilestoneError, OTHER_RETIRED_DISPOSITION_SQL, MILESTONE_TRANSITIONS, init_milestone_store, PROVIDER_ISSUE_ID, SEVERITY_RANK, TERMINAL, INSTANT_SECONDS_END, init_collaboration_remote_read, ISSUE_MOVE_ROUTES, PROVIDER_ISSUE_ID2, MOVE_TRANSITIONS, MOVE_COLUMNS, CARRIED_ISSUE_COLUMNS, DOCUMENT_PHASE, init_cross_authority_move, ISSUE_ACTIONS, ISSUE_ACTION_NAMES, DISPOSITIONS2, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, init_issue, WORKFLOW_SNAPSHOT_PAYLOAD_SCHEMA, STATUS_V2_PAYLOAD_SCHEMA, init_persist_payload_schemas, DATE_RE2, PLAN_STATUSES, RESIDUAL_DECISIONS, validateStatus, init_status, DATE_RE3, FindingsEvidenceError, BindingError, ProjectError, init_project, HarnessRootRetiredError, REVIEW_RUN_LEVELS, REVIEW_DATE_RE, SCAFFOLD_DIRS, ADR_BUCKETS, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
+}, ZodRealError, init_errors2, parse7, parseAsync, safeParse, safeParseAsync, encode, decode3, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, init_parse2, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodBoolean, ZodNull, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, init_schemas2, ZodFirstPartyTypeKind, init_compat, init_iso = () => {}, init_coerce = () => {}, init_external, init_zod, IssueError, init_issue_error, ISSUE_KINDS, ISSUE_SEVERITIES, TERMINAL_DISPOSITIONS, ISSUE_DISPOSITIONS, ISSUE_RELATIONS, ISSUE_PROVENANCE_KINDS, ISSUE_PAYLOAD_SCHEMAS, SIMPLE_OP_NAMES, CLOSURE_FIELDS, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT = 100, ISSUE_BATCH_OPS, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, moveOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA, init_issue_payload_schema, SOURCE_SCHEMA_FLOOR, LIVE_SESSION_STATES, LEDGER_COLUMNS, init_collaboration_cutover, UUID, ISSUE_COLUMNS, init_collaboration_migration, RCF3339, SHA256, GIT_OBJECT_ID2, LINEAR_ID2, UUID2, CAPABILITY_KEYS, URL_TOKEN, HOME_PATH, URL_CREDENTIAL_KEY, EMBEDDED_PATH, CREDENTIAL_SHAPE, AUTHORIZATION_HEADER, CREDENTIAL_ASSIGNMENT, NEGATIVE_OUTCOME_CODES, CATALOG_KINDS, CATALOG_RELATIONS, MSTAR_FIELD_KEYS, OCCURRENCE_KEYS, TRANSITION_KEYS, TRANSITION_EVIDENCE_KEYS, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, RELATION_KEYS, PROVENANCE_KEYS, PROJECT_MOVE_KEYS, ADOPTION_CAPTURE_KEYS, ADOPTION_RETAIN_KEYS, REMOTE_UNSETTLED_STATES, REMOTE_CHANGE_KINDS, REMOTE_INTENT_STATES, INTENT_STATES, SETTLED_CLAIM_KEYS, RECEIPT_OUTCOME_KINDS, RECONCILE_OUTCOME_KINDS, ISSUE_HISTORY_KEYS, init_collaboration_remote, COMPOSITE_KINDS, STORED_COMPOSITE_KINDS, RECOVERABLE_CODES, EMPTY_EVIDENCE, init_collaboration_operations, MilestoneError, OTHER_RETIRED_DISPOSITION_SQL, MILESTONE_TRANSITIONS, init_milestone_store, PROVIDER_ISSUE_ID, SEVERITY_RANK, TERMINAL, INSTANT_SECONDS_END, init_collaboration_remote_read, ISSUE_MOVE_ROUTES, PROVIDER_ISSUE_ID2, MOVE_TRANSITIONS, MOVE_COLUMNS, CARRIED_ISSUE_COLUMNS, DOCUMENT_PHASE, init_cross_authority_move, ISSUE_ACTIONS, ISSUE_ACTION_NAMES, DISPOSITIONS2, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, init_issue, WORKFLOW_SNAPSHOT_PAYLOAD_SCHEMA, STATUS_V2_PAYLOAD_SCHEMA, init_persist_payload_schemas, DATE_RE2, PLAN_STATUSES, RESIDUAL_DECISIONS, validateStatus, init_status, DATE_RE3, FindingsEvidenceError, BindingError, ProjectError, init_project, HarnessRootRetiredError, REVIEW_RUN_LEVELS, REVIEW_DATE_RE, SCAFFOLD_DIRS, ADR_BUCKETS, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES, HARNESS_ROOT_DECLARATION, init_path, PlanPathError, PLAN_CONSULTED_KEYS, init_plan_path, WORKFLOW_SNAPSHOT_FILE = "snapshot.json", WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_TERMINAL_STATUSES, WORKFLOW_LIFECYCLE_TYPES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_COMPOUND_OUTCOMES, DATE_PART, RFC3339_Z_RE, DATE_ONLY_RE, DELIVERY_COMMIT_RE, WorkflowSnapshotValidationError, init_workflow, IMPLEMENTED_OPERATIONS, OPERATION_NAMES, NON_COMPLETION_OPERATIONS, PROGRESS_TRANSITIONS, init_coordination_transitions, CatalogRegistrationError, ENTITY_KINDS3, ROOT_KINDS3, DOCUMENT_KINDS3, RELATIONS3, init_catalog_registration, MSTAR_REVIEW_V1_PAYLOAD_SCHEMA, init_qcreview_schema, PERSIST_PAYLOAD_CONTRACTS, EXECUTION_PIN_CONFLICT_CODE = "catalog.execution-pin-conflict", ExecutionPinConflictError, FROZEN_ROW_FIELDS, FROZEN_METADATA_FIELDS, GIT_OBJECT_ID3, UNFINISHED_GIT_OPERATIONS, GIT_READ_MAX_BUFFER, PLAN_PARALLELISM_VALUES, init_coordination, DEFAULT_BUSY_TIMEOUT_MS = 5000, StoreError, RUNTIME_GLOBAL, MAX_BUSY_TIMEOUT_MS = 2147483647, DATABASE_HEADER_BYTES = 100, SQLITE_FORMAT_MAGIC = "SQLite format 3\x00", WAL_FILE_FORMAT_VERSION = 2, MIGRATION_1_SQL = `
@@ -11774,7 +11791,7 @@ create index remote_outbox_migration_key on remote_outbox(project_key, migration
   indentAtStart: isBlock ? ctx.indent.length : ctx.indentAtStart,
   lineWidth: ctx.options.lineWidth,
   minContentWidth: ctx.options.minContentWidth
-}), containsDocumentMarker = (str) => /^(%|---|\.\.\.)/m.test(str), blockEndNewlines, MERGE_KEY = "<<", merge2, isMergeKey = (ctx, key) => (merge2.identify(key) || isScalar(key) && (!key.type || key.type === Scalar.PLAIN) && merge2.identify(key.value)) && ctx?.doc.schema.tags.some((tag) => tag.tag === merge2.tag && tag.default), YAMLMap, map, YAMLSeq, seq, string3, nullTag, boolTag, floatNaN, floatExp, float, intIdentify = (value) => typeof value === "bigint" || Number.isInteger(value), intResolve = (str, offset, radix, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str.substring(offset), radix), intOct, int, intHex, schema, stringifyJSON = ({ value }) => JSON.stringify(value), jsonScalars, jsonError, schema2, binary, pairs, YAMLOMap, omap, trueTag, falseTag, floatNaN2, floatExp2, float2, intIdentify3 = (value) => typeof value === "bigint" || Number.isInteger(value), intBin, intOct2, int2, intHex2, YAMLSet, set, intTime, floatTime, timestamp, schema3, schemas, BREAK2, SKIP3, REMOVE2, hexDigits, tagChars, flowIndicatorChars, invalidAnchorChars, GIT_CAPTURE_MAX_BYTES, MAX_STATUS_CONTENT_LENGTH, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, AUDIT_EFFORTS, AUDIT_RISKS, AUDIT_CONFIDENCES, KNOWLEDGE_BUG_PROBLEM_TYPES, KNOWLEDGE_KNOWLEDGE_PROBLEM_TYPES, KNOWLEDGE_PROBLEM_TYPES, WALK_SKIP_DIRS, REMOVAL_PATH_PATTERNS, TODO_TRACKING_PATTERNS, TODO_NON_OWNER_WORDS, POINTER_PATH_SOURCE = "(?:\\.\\/)?(?:docs|skills|packages|scripts)\\/[\\w./-]*[\\w/-]", POINTER_URL_SOURCE = "https?:\\/\\/[^\\s)]+", COMMENT_SHAPES, POINTER_PATH_RE, URL_SPAN_RE, DATED_SLUG_TOKEN_SOURCE = "\\b20\\d{6}-[a-z0-9][a-z0-9-]*\\b(?!\\.\\d)", DATED_SLUG_TOKEN_RE, MERGE_CLASSES, MUST_FIX_FIRST = 45, MUST_FIX_EACH_ADDITIONAL = 15, SHOULD_FIX_FIRST = 12, SHOULD_FIX_STEP = 3, SHOULD_FIX_MIN = 2, MAY_FIX_FIRST = 6, MAY_FIX_STEP = 2, MAY_FIX_MIN = 1, MAY_FIX_CAP = 15, NIT_FIRST = 2, NIT_EACH_ADDITIONAL = 1, NIT_CAP = 8, PR_SCORE_SCHEDULE_HINT, TALLY_COUNT_KEYS, ENVELOPE_TALLY_COUNT_KEYS, PR_REVIEW_TIER_BUDGETS, PR_REVIEW_NUDGE_CADENCE, EFFORT_ENUM_RE, RISK_ENUM_RE, CONFIDENCE_ENUM_RE, MERGE_CLASS_ENUM_RE, fsStoreInstances, CATALOG_RELOCATION_VERSION, UNPARSEABLE_JSON, SESSION_DECODER, ISSUE_KIND_MAP2, ISSUE_SEVERITY_MAP2, ISSUE_DISPOSITION_MAP, ISSUE_LAST_ACTIVITY_SQL = `(select max(ts) from (
+}), containsDocumentMarker = (str) => /^(%|---|\.\.\.)/m.test(str), blockEndNewlines, MERGE_KEY = "<<", merge2, isMergeKey = (ctx, key) => (merge2.identify(key) || isScalar(key) && (!key.type || key.type === Scalar.PLAIN) && merge2.identify(key.value)) && ctx?.doc.schema.tags.some((tag) => tag.tag === merge2.tag && tag.default), YAMLMap, map, YAMLSeq, seq, string3, nullTag, boolTag, floatNaN, floatExp, float, intIdentify = (value) => typeof value === "bigint" || Number.isInteger(value), intResolve = (str, offset, radix, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str.substring(offset), radix), intOct, int, intHex, schema, stringifyJSON = ({ value }) => JSON.stringify(value), jsonScalars, jsonError, schema2, binary, pairs, YAMLOMap, omap, trueTag, falseTag, floatNaN2, floatExp2, float2, intIdentify3 = (value) => typeof value === "bigint" || Number.isInteger(value), intBin, intOct2, int2, intHex2, YAMLSet, set, intTime, floatTime, timestamp, schema3, schemas, BREAK2, SKIP3, REMOVE2, hexDigits, tagChars, flowIndicatorChars, invalidAnchorChars, GIT_CAPTURE_MAX_BYTES, MAX_STATUS_CONTENT_LENGTH, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, AUDIT_EFFORTS, AUDIT_RISKS, AUDIT_CONFIDENCES, KNOWLEDGE_BUG_PROBLEM_TYPES, KNOWLEDGE_KNOWLEDGE_PROBLEM_TYPES, KNOWLEDGE_PROBLEM_TYPES, WALK_SKIP_DIRS, REMOVAL_PATH_PATTERNS, TODO_TRACKING_PATTERNS, TODO_NON_OWNER_WORDS, POINTER_PATH_SOURCE = "(?:\\.\\/)?(?:docs|skills|packages|scripts)\\/[\\w./-]*[\\w/-]", POINTER_URL_SOURCE = "https?:\\/\\/[^\\s)]+", COMMENT_SHAPES, POINTER_PATH_RE, URL_SPAN_RE, DATED_SLUG_TOKEN_SOURCE = "\\b20\\d{6}-[a-z0-9][a-z0-9-]*\\b(?!\\.\\d)", DATED_SLUG_TOKEN_RE, MERGE_CLASSES, MUST_FIX_FIRST = 45, MUST_FIX_EACH_ADDITIONAL = 15, SHOULD_FIX_FIRST = 12, SHOULD_FIX_STEP = 3, SHOULD_FIX_MIN = 2, MAY_FIX_FIRST = 6, MAY_FIX_STEP = 2, MAY_FIX_MIN = 1, MAY_FIX_CAP = 15, NIT_FIRST = 2, NIT_EACH_ADDITIONAL = 1, NIT_CAP = 8, PR_SCORE_SCHEDULE_HINT, TALLY_COUNT_KEYS, ENVELOPE_TALLY_COUNT_KEYS, PR_REVIEW_TIER_BUDGETS, PR_REVIEW_NUDGE_CADENCE, EFFORT_ENUM_RE, RISK_ENUM_RE, CONFIDENCE_ENUM_RE, MERGE_CLASS_ENUM_RE, fsStoreInstances, CATALOG_RELOCATION_VERSION, ENTITY_COLUMNS2, LINK_COLUMNS2, OPERATION_COLUMNS, CATALOG_ARCHIVE_VALUE_SCHEMA, CATALOG_ARCHIVE_ROWS_SCHEMA, CATALOG_ARCHIVE_SCHEMA, UNPARSEABLE_JSON, SESSION_DECODER, ISSUE_KIND_MAP2, ISSUE_SEVERITY_MAP2, ISSUE_DISPOSITION_MAP, ISSUE_LAST_ACTIVITY_SQL = `(select max(ts) from (
   select issues.registered_at as ts
   union all select o.discovered_at from occurrences o where o.issue_id = issues.id
   union all select t.occurred_at from issue_transitions t where t.issue_id = issues.id
@@ -12366,6 +12383,7 @@ var init_engine = __esm(() => {
     anyString = /^[\s\S]{0,}$/;
     number2 = /^-?\d+(?:\.\d+)?$/;
     boolean2 = /^(?:true|false)$/i;
+    _null = /^null$/i;
     lowercase = /^[^A-Z]*$/;
     uppercase = /^[^a-z]*$/;
   });
@@ -13099,6 +13117,23 @@ var init_engine = __esm(() => {
           return payload;
         payload.issues.push({
           expected: "boolean",
+          code: "invalid_type",
+          input,
+          inst
+        });
+        return payload;
+      };
+    });
+    $ZodNull = /* @__PURE__ */ $constructor("$ZodNull", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.pattern = _null;
+      inst._zod.values = new Set([null]);
+      inst._zod.parse = (payload, _ctx) => {
+        const input = payload.value;
+        if (input === null)
+          return payload;
+        payload.issues.push({
+          expected: "null",
           code: "invalid_type",
           input,
           inst
@@ -14404,6 +14439,11 @@ var init_engine = __esm(() => {
       $ZodBoolean.init(inst, def);
       ZodType.init(inst, def);
       inst._zod.processJSONSchema = (ctx, json, params) => booleanProcessor(inst, ctx, json, params);
+    });
+    ZodNull = /* @__PURE__ */ $constructor("ZodNull", (inst, def) => {
+      $ZodNull.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json, params) => nullProcessor(inst, ctx, json, params);
     });
     ZodUnknown = /* @__PURE__ */ $constructor("ZodUnknown", (inst, def) => {
       $ZodUnknown.init(inst, def);
@@ -22653,10 +22693,54 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   init_status();
   init_workflow();
   init_execution_store();
+  init_zod();
   init_collaboration_identity();
   init_collaboration_store();
   init_store_db();
   CATALOG_RELOCATION_VERSION = MIGRATIONS.find((migration) => migration.name === "catalog-relocation").version;
+  ENTITY_COLUMNS2 = [
+    "kind",
+    "id",
+    "title",
+    "description",
+    "root_kind",
+    "relative_path",
+    "document_kind",
+    "lifecycle",
+    "revision",
+    "registered_at",
+    "updated_at",
+    "source_hash"
+  ];
+  LINK_COLUMNS2 = ["from_kind", "from_id", "relation", "to_kind", "to_id", "ordinal"];
+  OPERATION_COLUMNS = [
+    "operation_id",
+    "request_hash",
+    "phase",
+    "catalog_delta_json",
+    "before_versions_json",
+    "after_versions_json",
+    "result_json",
+    "created_at",
+    "updated_at"
+  ];
+  CATALOG_ARCHIVE_VALUE_SCHEMA = union([string5(), number3(), _null3()]);
+  CATALOG_ARCHIVE_ROWS_SCHEMA = object({
+    entities: array(array(CATALOG_ARCHIVE_VALUE_SCHEMA).length(ENTITY_COLUMNS2.length)),
+    links: array(array(CATALOG_ARCHIVE_VALUE_SCHEMA).length(LINK_COLUMNS2.length)),
+    operations: array(array(CATALOG_ARCHIVE_VALUE_SCHEMA).length(OPERATION_COLUMNS.length))
+  }).strict();
+  CATALOG_ARCHIVE_SCHEMA = object({
+    version: literal(1),
+    sourceStoreId: string5(),
+    sourceEpoch: number3().int().positive(),
+    sourceCatalogRevision: number3().int().nonnegative(),
+    sourceRevision: number3().int().nonnegative(),
+    entityCount: number3().int().nonnegative(),
+    linkCount: number3().int().nonnegative(),
+    digest: string5().length(64),
+    rows: CATALOG_ARCHIVE_ROWS_SCHEMA
+  }).strict();
   init_store_activation();
   init_coordination();
   init_coordination_write();

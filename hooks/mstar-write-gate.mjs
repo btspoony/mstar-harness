@@ -3054,6 +3054,7 @@ var date;
 var anyString;
 var number2;
 var boolean2;
+var _null;
 var lowercase;
 var uppercase;
 var init_regexes = __esm(() => {
@@ -3078,6 +3079,7 @@ var init_regexes = __esm(() => {
   anyString = /^[\s\S]{0,}$/;
   number2 = /^-?\d+(?:\.\d+)?$/;
   boolean2 = /^(?:true|false)$/i;
+  _null = /^null$/i;
   lowercase = /^[^A-Z]*$/;
   uppercase = /^[^a-z]*$/;
 });
@@ -3932,6 +3934,7 @@ var $ZodJWT;
 var $ZodNumber;
 var $ZodNumberFormat;
 var $ZodBoolean;
+var $ZodNull;
 var $ZodUnknown;
 var $ZodNever;
 var arraySize = (input) => Array.isArray(input) ? input.length : -1;
@@ -4362,6 +4365,23 @@ var init_schemas = __esm(() => {
         return payload;
       payload.issues.push({
         expected: "boolean",
+        code: "invalid_type",
+        input,
+        inst
+      });
+      return payload;
+    };
+  });
+  $ZodNull = /* @__PURE__ */ $constructor("$ZodNull", (inst, def) => {
+    $ZodType.init(inst, def);
+    inst._zod.pattern = _null;
+    inst._zod.values = new Set([null]);
+    inst._zod.parse = (payload, _ctx) => {
+      const input = payload.value;
+      if (input === null)
+        return payload;
+      payload.issues.push({
+        expected: "null",
         code: "invalid_type",
         input,
         inst
@@ -5681,6 +5701,12 @@ function _boolean(Class, params) {
     ...normalizeParams(params)
   });
 }
+function _null2(Class, params) {
+  return new Class({
+    type: "null",
+    ...normalizeParams(params)
+  });
+}
 function _unknown(Class) {
   return new Class({
     type: "unknown"
@@ -6566,6 +6592,15 @@ var numberProcessor = (schema, ctx, _json, params) => {
 var booleanProcessor = (_schema, _ctx, json, _params) => {
   json.type = "boolean";
 };
+var nullProcessor = (_schema, ctx, json, _params) => {
+  if (ctx.target === "openapi-3.0") {
+    json.type = "string";
+    json.nullable = true;
+    json.enum = [null];
+  } else {
+    json.type = "null";
+  }
+};
 var neverProcessor = (_schema, _ctx, json, _params) => {
   json.not = {};
 };
@@ -6947,6 +6982,9 @@ function int3(params) {
 function boolean3(params) {
   return _boolean(ZodBoolean, params);
 }
+function _null3(params) {
+  return _null2(ZodNull, params);
+}
 function unknown() {
   return _unknown(ZodUnknown);
 }
@@ -7106,6 +7144,7 @@ var ZodJWT;
 var ZodNumber;
 var ZodNumberFormat;
 var ZodBoolean;
+var ZodNull;
 var ZodUnknown;
 var ZodNever;
 var ZodArray;
@@ -7612,6 +7651,11 @@ var init_schemas2 = __esm(() => {
     $ZodBoolean.init(inst, def);
     ZodType.init(inst, def);
     inst._zod.processJSONSchema = (ctx, json, params) => booleanProcessor(inst, ctx, json, params);
+  });
+  ZodNull = /* @__PURE__ */ $constructor("ZodNull", (inst, def) => {
+    $ZodNull.init(inst, def);
+    ZodType.init(inst, def);
+    inst._zod.processJSONSchema = (ctx, json, params) => nullProcessor(inst, ctx, json, params);
   });
   ZodUnknown = /* @__PURE__ */ $constructor("ZodUnknown", (inst, def) => {
     $ZodUnknown.init(inst, def);
@@ -24872,10 +24916,54 @@ init_coordination_write();
 init_status();
 init_workflow();
 init_execution_store();
+init_zod();
 init_collaboration_identity();
 init_collaboration_store();
 init_store_db();
 var CATALOG_RELOCATION_VERSION = MIGRATIONS.find((migration) => migration.name === "catalog-relocation").version;
+var ENTITY_COLUMNS2 = [
+  "kind",
+  "id",
+  "title",
+  "description",
+  "root_kind",
+  "relative_path",
+  "document_kind",
+  "lifecycle",
+  "revision",
+  "registered_at",
+  "updated_at",
+  "source_hash"
+];
+var LINK_COLUMNS2 = ["from_kind", "from_id", "relation", "to_kind", "to_id", "ordinal"];
+var OPERATION_COLUMNS = [
+  "operation_id",
+  "request_hash",
+  "phase",
+  "catalog_delta_json",
+  "before_versions_json",
+  "after_versions_json",
+  "result_json",
+  "created_at",
+  "updated_at"
+];
+var CATALOG_ARCHIVE_VALUE_SCHEMA = union([string5(), number3(), _null3()]);
+var CATALOG_ARCHIVE_ROWS_SCHEMA = object({
+  entities: array(array(CATALOG_ARCHIVE_VALUE_SCHEMA).length(ENTITY_COLUMNS2.length)),
+  links: array(array(CATALOG_ARCHIVE_VALUE_SCHEMA).length(LINK_COLUMNS2.length)),
+  operations: array(array(CATALOG_ARCHIVE_VALUE_SCHEMA).length(OPERATION_COLUMNS.length))
+}).strict();
+var CATALOG_ARCHIVE_SCHEMA = object({
+  version: literal(1),
+  sourceStoreId: string5(),
+  sourceEpoch: number3().int().positive(),
+  sourceCatalogRevision: number3().int().nonnegative(),
+  sourceRevision: number3().int().nonnegative(),
+  entityCount: number3().int().nonnegative(),
+  linkCount: number3().int().nonnegative(),
+  digest: string5().length(64),
+  rows: CATALOG_ARCHIVE_ROWS_SCHEMA
+}).strict();
 init_store_activation();
 init_coordination();
 init_coordination_write();
