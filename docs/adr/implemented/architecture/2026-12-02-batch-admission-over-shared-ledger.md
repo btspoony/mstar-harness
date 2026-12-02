@@ -53,7 +53,7 @@ Stretching the single-item protocol would have made either problem worse: an `ou
 
 ## Consequences
 
-- **Migration cost is linear in batches, not quadratic in items.** A two-hundred-item project takes three observations and three receipts; the provider appends are the work itself.
+- **Migration cost is linear in windows, not quadratic in items.** Two hundred issues without milestones fit two windows of 100 — two observations and two receipts. With a milestone set the first window carries the milestone item and 99 issues, so the same project takes three windows (99 + 100 + 1), three observations and three receipts; the provider appends are the work itself either way.
 - **Every item keeps its ordinary recovery.** `outbox-reconcile` for an `unconfirmed` item, `outbox-resolve` → `outbox-dispatch` → `outbox-receipt` for a `conflict`, `outbox-abandon` then a re-admitted window for a provably unsent one, and a partial `migrate-receipt` after a host crash. No second recovery rule-set exists.
 - **A host may pipeline windows.** Earlier windows do not block later ones, because validation is window-scoped; each batch receipt settles its own members.
 - **The first window is one item shorter only when milestones ride with it.** With a milestone set the first window holds 99 issues and operators advance with `--from 99`; without one it holds 100 and operators advance with `--from 100`.

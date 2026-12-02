@@ -49,7 +49,7 @@ A harness operation travels through fixed layers, each with one responsibility:
 | Concern | Location |
 | --- | --- |
 | Execution state and the document catalog | `execution_*`, `catalog_*` and `store_meta` tables in the ACTIVE `store.db` (see [store-authority.md](store-authority.md)) |
-| Issue, project-identity, and milestone authority | The corresponding table domains in the repository's user-level collaboration database (see [collaboration-authority.md](collaboration-authority.md)) |
+| Issue, project-identity, and milestone authority | Under `local`/`mirror`: the corresponding table domains in the repository's user-level collaboration database. Under `remote`: the bound provider project is the authority and that database holds only the observation cache and outbox (see [collaboration-authority.md](collaboration-authority.md)) |
 | Projection state | `projection_*` and dsh tables in the ACTIVE `store.db` |
 | Path and layout resolution | `packages/engine/src/path.ts`, configured by `.mstarc` |
 | Command contracts and their projections | `packages/commands`, `packages/cli/src/command-adapter.ts`, `packages/cli/src/mcp/` |
