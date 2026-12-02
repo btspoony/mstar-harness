@@ -180,7 +180,10 @@ function commandSchemaDescriptor(definition: CommandDefinition): CommandSchemaDe
     defaults,
     input,
     payloadSchemas: Object.fromEntries(
-      Object.entries(definition.payloads ?? {}).map(([name, descriptor]) => [name, descriptor.schema.toJSONSchema()]),
+      Object.entries(definition.payloads ?? {}).map(([name, descriptor]) => [
+        name,
+        descriptor.jsonSchema ?? descriptor.schema.toJSONSchema(),
+      ]),
     ),
     payloadFields: Object.fromEntries(
       Object.entries(definition.payloads ?? {}).flatMap(([name, descriptor]) => descriptor.registryName === undefined

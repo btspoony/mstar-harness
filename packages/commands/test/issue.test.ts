@@ -87,6 +87,45 @@ function capture(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/**
+ * Evaluate one published JSON Schema conditional. The repo carries no JSON
+ * Schema validator, so this reads exactly the keywords the batch manifest's
+ * condition uses: `allOf` / `if` / `then` / `required` / `properties` /
+ * `contains` / `enum`.
+ */
+function conditionMatches(schema: Record<string, unknown>, value: unknown): boolean {
+  if (Array.isArray(schema.required)) {
+    if (typeof value !== "object" || value === null) return false;
+    const record = value as Record<string, unknown>; // guarded above
+    if (schema.required.some((key) => typeof key === "string" && !(key in record))) return false;
+  }
+  if (Array.isArray(schema.enum) && !schema.enum.includes(value)) return false;
+  if (schema.properties !== undefined && typeof schema.properties === "object" && schema.properties !== null) {
+    if (typeof value !== "object" || value === null) return false;
+    const record = value as Record<string, unknown>; // guarded above
+    const properties = schema.properties as Record<string, Record<string, unknown>>; // keyword bag
+    for (const [key, child] of Object.entries(properties)) {
+      if (record[key] !== undefined && !conditionMatches(child, record[key])) return false;
+    }
+  }
+  if (schema.contains !== undefined) {
+    if (!Array.isArray(value)) return false;
+    const contains = schema.contains as Record<string, unknown>; // keyword schema
+    if (!value.some((item) => conditionMatches(contains, item))) return false;
+  }
+  return true;
+}
+
+function publishedConditionHolds(schema: Record<string, unknown>, value: unknown): boolean {
+  if (!Array.isArray(schema.allOf)) return true;
+  return schema.allOf.every((entry) => {
+    if (typeof entry !== "object" || entry === null) return true;
+    const rule = entry as Record<string, unknown>; // JSON Schema keyword bag
+    if (rule.if === undefined || !conditionMatches(rule.if as Record<string, unknown>, value)) return true;
+    return rule.then === undefined || conditionMatches(rule.then as Record<string, unknown>, value);
+  });
+}
+
 describe("issue command family", () => {
   test("closure input schemas allow optional payloads while admission retains payload requirements", () => {
     const definitions = getCommandDefinitions();
@@ -1039,14 +1078,48 @@ describe("issue command family", () => {
       version: 1,
       operations: [{ op: "move", id: "I-000001", projectId: "proj-b", reason: "r", expect: 1 }],
     };
+    const assignWithoutPin = {
+      version: 1,
+      operations: [{ op: "assign-milestone", id: "I-000001", projectId: "proj-b", milestoneId: null, reason: "r", expect: 1 }],
+    };
     expect(batch.payloads?.inputDocument?.schema.safeParse(moveWithoutPin).success).toBe(false);
     expect(batch.payloads?.inputDocument?.schema.safeParse({ ...moveWithoutPin, expectStore: 3 }).success).toBe(true);
-    // why: a cross-field refinement cannot be expressed in JSON Schema, so the
-    // published property description is where a schema-reading client learns it.
-    const publishedManifest = batch.payloads?.inputDocument?.schema.toJSONSchema() as
-      | { properties?: { expectStore?: { description?: string } } }
-      | undefined;
-    expect(publishedManifest?.properties?.expectStore?.description).toContain("move or assign-milestone");
+    expect(batch.payloads?.inputDocument?.schema.safeParse(assignWithoutPin).success).toBe(false);
+    expect(batch.payloads?.inputDocument?.schema.safeParse({ ...assignWithoutPin, expectStore: 3 }).success).toBe(true);
+
+    // The published JSON Schema states the same rule as a machine-readable
+    // conditional (`if` any operation is move/assign-milestone `then` require
+    // expectStore), never only as prose.
+    const publishedManifest = getCommandSchemas(getCommandDefinitions()).find((entry) => entry.id === "issue.batch")
+      ?.payloadSchemas?.inputDocument as Record<string, unknown> | undefined;
+    if (publishedManifest === undefined) throw new Error("issue.batch publishes no manifest JSON Schema");
+    expect(publishedManifest.allOf).toEqual([
+      {
+        if: {
+          required: ["operations"],
+          properties: {
+            operations: {
+              type: "array",
+              contains: {
+                type: "object",
+                required: ["op"],
+                properties: { op: { enum: ["move", "assign-milestone"] } },
+              },
+            },
+          },
+        },
+        then: { required: ["expectStore"] },
+      },
+    ]);
+    expect(publishedConditionHolds(publishedManifest, moveWithoutPin)).toBe(false);
+    expect(publishedConditionHolds(publishedManifest, { ...moveWithoutPin, expectStore: 3 })).toBe(true);
+    expect(publishedConditionHolds(publishedManifest, assignWithoutPin)).toBe(false);
+    expect(publishedConditionHolds(publishedManifest, { ...assignWithoutPin, expectStore: 3 })).toBe(true);
+    expect(publishedConditionHolds(publishedManifest, { version: 1, operations: [{ op: "add" }] })).toBe(true);
+    const publishedProperties = publishedManifest.properties as
+      | Record<string, { description?: string }>
+      | undefined; // published JSON Schema properties
+    expect(publishedProperties?.expectStore?.description).toContain("move or assign-milestone");
 
     const first = await executeCommand("issue.batch", { file, actor: "project-manager", operationId: "cli-batch" }, context);
     expect(first).toMatchObject({ status: "ok", code: "issue.batch.ok" });

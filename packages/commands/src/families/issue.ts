@@ -566,6 +566,35 @@ const issueBatchManifestSchema = z
     }
   });
 
+/**
+ * The published manifest document: zod's own projection plus the
+ * machine-readable conditional its cross-field refinement enforces — a manifest
+ * that moves an issue or assigns a milestone names the store revision it was
+ * planned against. `if/then` is JSON Schema's conditional; `toJSONSchema` cannot
+ * emit a cross-field refinement, so the published document states it here.
+ */
+const issueBatchManifestJsonSchema: Record<string, unknown> = {
+  ...issueBatchManifestSchema.toJSONSchema(),
+  allOf: [
+    {
+      if: {
+        required: ["operations"],
+        properties: {
+          operations: {
+            type: "array",
+            contains: {
+              type: "object",
+              required: ["op"],
+              properties: { op: { enum: ["move", "assign-milestone"] } },
+            },
+          },
+        },
+      },
+      then: { required: ["expectStore"] },
+    },
+  ],
+};
+
 function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
   const verb = id.slice("issue.".length);
   const isBatch = verb === "batch";
@@ -680,7 +709,7 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
               ? { payload: { schema: payloadSchema(payloadType[verb], terminalDisposition[verb]), registryName: payloadType[verb] } }
               : {}),
             ...(verb === "move" ? { inputDocument: { schema: moveHandoffDocumentSchema } } : {}),
-            ...(isBatch ? { inputDocument: { schema: issueBatchManifestSchema } } : {}),
+            ...(isBatch ? { inputDocument: { schema: issueBatchManifestSchema, jsonSchema: issueBatchManifestJsonSchema } } : {}),
           },
         }
       : {}),

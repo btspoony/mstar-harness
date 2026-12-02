@@ -22,6 +22,11 @@ export type DecodeResult<T> =
 export type PayloadDescriptor = Readonly<{
   schema: ZodType;
   registryName?: string;
+  /**
+   * The published JSON Schema when the document states a machine-readable
+   * condition the zod projection cannot carry (a cross-field refinement).
+   */
+  jsonSchema?: Readonly<Record<string, unknown>>;
 }>;
 
 export type CommandRequirementOwnership = "caller" | "derivable" | "unknown";
