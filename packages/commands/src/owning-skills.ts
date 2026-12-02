@@ -65,6 +65,9 @@ const COMMAND_OWNING_SKILL: Readonly<Record<string, string>> = {
   // checks-and-lints names mstar-project-governance (capture/source mapping)
   // as the staged issue/catalog migration's callout home, ahead of the
   // store family's mstar-conventions default.
+  // why: releasing a composite reservation repairs execution-ledger state, and
+  // mstar-artifacts owns the execution export/recovery surface that names it.
+  "store.composite-abandon": "mstar-artifacts",
   "store.migrate": "mstar-project-governance",
 };
 

@@ -1054,7 +1054,7 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
     expect(exported.redactedKeys).toEqual(expect.arrayContaining(["expected", "holder"]));
   });
 
-  test("a store holding a prepared retired-kind reservation refuses the upgrade and keeps every row and its payload", async () => {
+  test("a store holding a prepared retired-kind reservation refuses the upgrade before any write and keeps every row", async () => {
     const dir = mkdtempSync(join(ROOT, "catalog-relocation-legacy-"));
     const previous = MIGRATIONS.find((migration) => migration.name === "execution-issue-move-intent")!.version;
     const db = historicalStore(dir, previous);
@@ -1067,32 +1067,48 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
       db.close();
     }
 
-    await expect(upgradeStore({ harnessDir: dir })).rejects.toMatchObject({
-      code: "store.corrupt",
-      message: expect.stringContaining("catalog.relocation-pending-composite"),
+    const refused = await upgradeStore({ harnessDir: dir }).then(
+      () => null,
+      (error: unknown) => error as Error & { code?: string; details?: Record<string, unknown>; recovery?: string },
+    );
+    expect(refused?.code).toBe("store.upgrade-composite-open");
+    expect(refused?.details).toMatchObject({
+      open_composites: [
+        {
+          operation_id: "op-register",
+          kind: "execution-register",
+          workflow_id: null,
+          plan_id: "plan-b",
+          reserved_revision: 1,
+          created_at: "now",
+        },
+      ],
     });
+    expect(refused?.message).toContain("op-register");
+    expect(refused?.recovery).toContain("mstar store composite-abandon --harness <abs> --operation <id> --operator <name> --reason <text>");
+    expect(refused?.recovery).toContain("mstar store upgrade --operator <name>");
 
-    const refused = new DatabaseSync(join(dir, "store.db"));
+    const untouched = new DatabaseSync(join(dir, "store.db"));
     try {
       // see packages/engine/src/store-db.ts - // invariant: The whole pending batch rolled back: v23's effort column and the earlier
       // versions' ledgers are exactly as they were, no archive table or relocation receipt appeared, and
       // the terminal row was not archived out from under the refused migration.
-      expect(refused.prepare("select max(version) as version from schema_version").get()).toEqual({ version: previous });
+      expect(untouched.prepare("select max(version) as version from schema_version").get()).toEqual({ version: previous });
       expect(
-        refused.prepare("select name from sqlite_master where type = 'table' and name = 'catalog_relocation'").all(),
+        untouched.prepare("select name from sqlite_master where type = 'table' and name = 'catalog_relocation'").all(),
       ).toEqual([]);
       expect(
-        refused
+        untouched
           .prepare("select name from sqlite_master where type = 'table' and name = 'execution_collaboration_intents_legacy'")
           .all(),
       ).toEqual([]);
-      const milestoneColumns = (refused.prepare("pragma table_info(project_milestones)").all() as Array<{ name?: string }>).map(
+      const milestoneColumns = (untouched.prepare("pragma table_info(project_milestones)").all() as Array<{ name?: string }>).map(
         (column) => column.name,
       );
       expect(milestoneColumns).toContain("target");
       expect(milestoneColumns).not.toContain("effort_sessions");
       expect(
-        refused
+        untouched
           .prepare("select operation_id, kind, phase, frozen_payload, receipt_json from execution_collaboration_intents order by operation_id")
           .all(),
       ).toEqual([
@@ -1100,9 +1116,9 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
         { operation_id: "op-register", kind: "execution-register", phase: "prepared", frozen_payload: '{"frozen":"register"}', receipt_json: null },
         { operation_id: "op-residual", kind: "residual-add", phase: "prepared", frozen_payload: '{"frozen":"residual"}', receipt_json: null },
       ]);
-      refused.prepare("delete from execution_collaboration_intents where kind = 'execution-register'").run();
+      untouched.prepare("delete from execution_collaboration_intents where kind = 'execution-register'").run();
     } finally {
-      refused.close();
+      untouched.close();
     }
 
     expect(await upgradeStore({ harnessDir: dir })).toEqual({ schemaVersion: MIGRATIONS.length });

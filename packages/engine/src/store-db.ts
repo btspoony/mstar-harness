@@ -67,6 +67,7 @@ export type StoreErrorCode =
   | "store.busy"
   | "store.upgrade-attestation-missing"
   | "store.upgrade-sync-run-open"
+  | "store.upgrade-composite-open"
   | "store.upgrade-state-changed"
   | "store.upgrade-staged-record-missing"
   | "store.upgrade-staged-record-malformed"
@@ -1141,6 +1142,85 @@ function refuseOpenMirrorRuns(db: StoreDb, currentVersion: number): void {
         "neither build can settle the run.",
     },
   );
+}
+
+/**
+ * One live legacy composite reservation: a v22/v23 ledger row whose `kind` the
+ * v24 rebuild retires. It holds a collaboration or provider half that may
+ * already have committed, so only the operator can release it.
+ */
+export type OpenCompositeReservation = Readonly<{
+  operation_id: string;
+  kind: string;
+  workflow_id: string | null;
+  plan_id: string | null;
+  reserved_revision: number;
+  created_at: string;
+}>;
+
+/**
+ * Every prepared `execution-register`/`execution-import` reservation in one
+ * store, in ledger order. A store whose schema predates the composite ledger
+ * holds none.
+ */
+export function openCompositeReservations(db: StoreDb): OpenCompositeReservation[] {
+  if (!tableNamesOn(db).has("execution_collaboration_intents")) return [];
+  const rows = db
+    .prepare(
+      "select operation_id, kind, workflow_id, plan_id, reserved_revision, created_at " +
+        "from execution_collaboration_intents where kind in ('execution-register', 'execution-import') " +
+        "and phase = 'prepared' order by created_at, operation_id",
+    )
+    .all() as OpenCompositeReservation[];
+  return rows;
+}
+
+/**
+ * The one pre-write refusal an open legacy composite produces. It names every
+ * row and the only supported release verb, so `store upgrade` can advertise a
+ * recovery the operator can actually run; re-running the upgrade re-evaluates
+ * the same query and an empty result is the verification.
+ */
+function compositeOpenRefusal(open: readonly OpenCompositeReservation[]): StoreError {
+  const listed = open
+    .map(
+      (row) =>
+        `${row.operation_id} (${row.kind}` +
+        `${row.workflow_id === null ? "" : `, workflow ${row.workflow_id}`}` +
+        `${row.plan_id === null ? "" : `, plan ${row.plan_id}`})`,
+    )
+    .join("; ");
+  const recovery =
+    `Run \`mstar store composite-abandon --harness <abs> --operation <id> --operator <name> --reason <text>\` for each ` +
+    `listed operation (${open.map((row) => row.operation_id).join(", ")}), then retry ` +
+    `\`mstar store upgrade --operator <name>\`. A terminal legacy row needs no release: v24 archives it as evidence.`;
+  return Object.assign(
+    new StoreError(
+      "store.upgrade-composite-open",
+      `The execution ledger still holds ${open.length === 1 ? "a prepared legacy composite reservation" : `${open.length} prepared legacy composite reservations`}: ` +
+        `${listed}. The upgrade narrows the composite ledger to issue-writing kinds, and a prepared legacy reservation may ` +
+        `already hold a committed collaboration or provider component, so it is never archived or dropped silently. ` +
+        `Nothing was modified.`,
+      { open_composites: open },
+    ),
+    { recovery },
+  );
+}
+
+/**
+ * The same refusal as a standalone pre-write check, for an upgrade entry that
+ * touches the collaboration lane before it advances the execution schema. A
+ * checkout with no execution store has nothing to release.
+ */
+export async function assertNoOpenCompositeReservations(context: StoreContext): Promise<void> {
+  if (!existsSync(storeDbPath(context))) return;
+  const handle = await openStore(context, "read");
+  try {
+    const open = openCompositeReservations(handle.db);
+    if (open.length > 0) throw compositeOpenRefusal(open);
+  } finally {
+    handle.close();
+  }
 }
 
 /** Migration 6 - durable roadmap content authority; never import disposable projection rows. */
@@ -2417,6 +2497,13 @@ function applyPendingMigrations(
     const pending = MIGRATIONS.filter((m) => m.version > priorMax);
     if (priorMax > 0 && pending.some((migration) => migration.version > RELEASED_COMBINED_SCHEMA_MAX)) {
       refuseOpenMirrorRuns(db, priorMax);
+    }
+    // A prepared legacy composite is a live reservation, not history: v24 retires
+    // its kind, so the whole pending batch refuses before any migration SQL runs.
+    // Re-running the upgrade re-evaluates this same query.
+    if (priorMax > 0) {
+      const openComposites = openCompositeReservations(db);
+      if (openComposites.length > 0) throw compositeOpenRefusal(openComposites);
     }
     if (prior.length === 0) db.exec(SCHEMA_VERSION_TABLE_SQL);
     for (const migration of pending) {

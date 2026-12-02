@@ -1,17 +1,23 @@
 import { createHash } from "node:crypto";
-import { withCollaborationWrite, type CollaborationStamp, type CollaborationStoreHandle } from "./collaboration-store.js";
-import { declineUnderFreezeLane, readRemoteIntent, type RemoteIntent, type RemoteIntentRead } from "./collaboration-remote.js";
+import {
+  openCollaborationStore,
+  withCollaborationWrite,
+  type CollaborationStamp,
+  type CollaborationStoreHandle,
+} from "./collaboration-store.js";
+import { declineUnderFreezeLane, readRemoteIntent, type RemoteIntent, type RemoteIntentRead, type RemoteIntentState } from "./collaboration-remote.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { isPlainObject } from "./coordination-write.js";
 import {
   ExecutionError,
   assertActiveExecutionAuthority,
+  assertOperationId,
   withExecutionTransaction,
   type ExecutionContext,
   type ExecutionToken,
   type ExecutionTransaction,
 } from "./execution-store.js";
-import { StoreError, nowRfc3339, type StoreContext, type StoreDb } from "./store-db.js";
+import { StoreError, nowRfc3339, openStore, type StoreContext, type StoreDb } from "./store-db.js";
 import { TERMINAL_DISPOSITIONS, terminalReopenRoute } from "./issue.js";
 
 export type CompositeKind =
@@ -1499,4 +1505,251 @@ export async function runCollaborationComposite<T>(
     });
   }
   return result;
+}
+
+/**
+ * The recoverable fact of one released composite reservation. It is the
+ * terminal row's own truth: the durable decline cause v24 later archives, plus
+ * the collaboration components that had already committed under the
+ * reservation and are never re-sent.
+ */
+export type CompositeAbandonReceipt = Readonly<{
+  operationId: string;
+  kind: CompositeKind;
+  workflowId: string | null;
+  planId: string | null;
+  phase: "declined";
+  cause: Readonly<{ code: string; message: string; details: Record<string, unknown> | null }>;
+  confirmedComponents: readonly string[];
+}>;
+
+function compositeIntentOf(row: StoredIntent): CompositeIntent {
+  return {
+    key: row.key,
+    kind: row.kind,
+    requestHash: row.requestHash,
+    target: row.target,
+    scope: { workflowId: row.workflowId, planId: row.planId },
+    actor: row.actor,
+    expectedExecution: row.expectedToken as ExecutionToken,
+    frozenPayload: row.frozenPayload,
+  };
+}
+
+function confirmedComponentsOf(cause: DeclineCause | null): string[] {
+  const value = cause?.details?.confirmed_components;
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+}
+
+function abandonReceipt(row: StoredIntent, cause: DeclineCause, confirmed: readonly string[]): CompositeAbandonReceipt {
+  return {
+    operationId: row.key.operationId,
+    kind: row.kind,
+    workflowId: row.workflowId,
+    planId: row.planId,
+    phase: "declined",
+    cause,
+    confirmedComponents: confirmed,
+  };
+}
+
+function compositeNotFound(operationId: string): ExecutionError {
+  return new ExecutionError(
+    "execution.composite-not-found",
+    `No composite reservation ${JSON.stringify(operationId)} is recorded for this store and epoch. A terminal legacy row ` +
+      `is archived by schema v24 and needs no release; inspect the ledger with \`mstar store execution export\`. Nothing was modified.`,
+    { operation_id: operationId },
+  );
+}
+
+function compositeNotAbandonable(row: StoredIntent): ExecutionError {
+  return new ExecutionError(
+    "execution.composite-not-abandonable",
+    `Composite operation ${JSON.stringify(row.key.operationId)} (${row.kind}) is confirmed: its effect and its execution ` +
+      `finalization both committed, and a completed composite is never abandoned. Finish its workflow through its own ` +
+      `lifecycle instead. Nothing was modified.`,
+    {
+      operation_id: row.key.operationId,
+      kind: row.kind,
+      phase: "confirmed",
+      workflow_id: row.workflowId,
+      plan_id: row.planId,
+      recovery:
+        row.workflowId === null
+          ? "This composite owns no workflow row; it needs no recovery. Nothing was modified."
+          : `Inspect the lifecycle with \`mstar workflow show --workflow-id ${row.workflowId}\` and close it through its own ` +
+            `delivery route; the confirmed composite is never declined.`,
+    },
+  );
+}
+
+function frozenCompositeIntentRefusal(row: StoredIntent, operationIds: readonly string[]): ExecutionError {
+  const named = operationIds.map((id) => JSON.stringify(id)).join(", ");
+  const settle =
+    `Settle each intent first: inspect it with \`mstar store collaboration remote outbox-show --harness <abs> --operation ` +
+    `<id>\`, then record the provider's outcome with \`mstar store collaboration remote outbox-reconcile --harness <abs> ` +
+    `--input <file|->\` or abandon an unsent one with \`mstar store collaboration remote outbox-abandon --harness <abs> ` +
+    `--operation <id> --reason <text>\`.`;
+  return new ExecutionError(
+    "collaboration.operation-partial",
+    `Composite operation ${JSON.stringify(row.key.operationId)} (${row.kind}) still owns durable provider intent(s) ${named} ` +
+      `in the remote outbox, so the provider may still apply it and its execution reservation is retained, never declined. ` +
+      `${settle} Then retry this SAME verb with the SAME --operation id. Nothing was applied.`,
+    {
+      operation_id: row.key.operationId,
+      kind: row.kind,
+      phase: "prepared",
+      frozen_components: [...operationIds],
+      recovery: `${settle} Then retry the same \`mstar store composite-abandon\` with the same --operation id.`,
+    },
+  );
+}
+
+function unreadableFreezeLaneRefusal(row: StoredIntent, error: unknown): ExecutionError {
+  return new ExecutionError(
+    "collaboration.operation-partial",
+    `The remote-cache lane holding composite operation ${JSON.stringify(row.key.operationId)}'s durable intents could not ` +
+      `be read (${messageOf(error)}), so this release proves nothing either way and the reservation is retained. Repair the ` +
+      `lane, then retry this SAME verb with the SAME --operation id. Nothing was modified.`,
+    {
+      operation_id: row.key.operationId,
+      kind: row.kind,
+      phase: "prepared",
+      recovery:
+        "Repair the remote-cache lane (inspect it with `mstar store collaboration remote status --harness <abs>`), then retry " +
+        "the same `mstar store composite-abandon`.",
+    },
+  );
+}
+
+/**
+ * note: One composite's provider intents are addressed by ids derived from its
+ * reservation key: the single-intent kinds by the composite id, and a
+ * multi-entry residual by one id per frozen entry. The frozen payload is the
+ * only record of the entry set, so a payload that cannot be read refuses
+ * instead of guessing that no provider intent exists.
+ */
+function remoteOperationIdsOf(row: StoredIntent): string[] {
+  const ids = [remoteCompositeOperationId(row.key)];
+  const payload = parseJson(row.frozenPayload, "execution_collaboration_intents.frozen_payload");
+  if (isPlainObject(payload) && Array.isArray(payload.entries)) {
+    for (let index = 0; index < payload.entries.length; index += 1) {
+      ids.push(remoteCompositeEntryOperationId(row.key, index));
+    }
+  }
+  return ids;
+}
+
+async function readCompositeReservation(context: StoreContext, operationId: string): Promise<StoredIntent> {
+  const handle = await openStore(context, "read");
+  try {
+    const row = readIntent(handle.db, {
+      executionStoreId: handle.storeId,
+      executionEpoch: handle.epoch,
+      operationId,
+    });
+    if (row === null) throw compositeNotFound(operationId);
+    return row;
+  } finally {
+    handle.close();
+  }
+}
+
+async function committedCollaborationEffect(
+  context: StoreContext,
+  key: CompositeKey,
+): Promise<CollaborationEffectReceipt | null> {
+  let handle: CollaborationStoreHandle;
+  try {
+    handle = await openCollaborationStore(context, "read");
+  } catch (error) {
+    // An absent lane can hold no committed effect, and execution recovery never
+    // blocks on a collaboration file the operator cannot reach.
+    if (codeOf(error) === "collaboration.not-initialized") return null;
+    throw error;
+  }
+  try {
+    const existing = readEffect(handle.db, key);
+    return existing !== null && existing.outcome.kind === "committed" ? existing.outcome.receipt : null;
+  } finally {
+    handle.close();
+  }
+}
+
+function compositeAbandonCause(input: {
+  operationId: string;
+  kind: CompositeKind;
+  operator: string;
+  reason: string;
+  confirmed: readonly string[];
+}): DeclineCause {
+  const durable =
+    input.confirmed.length === 0
+      ? ""
+      : ` The collaboration components ${input.confirmed.join(", ")} ARE committed and are never re-applied.`;
+  return {
+    code: "execution.composite-abandoned",
+    message:
+      `Composite operation ${JSON.stringify(input.operationId)} (${input.kind}) was abandoned by ` +
+      `${JSON.stringify(input.operator)}: ${input.reason}.${durable} It is terminal: its reservation is never resumed, ` +
+      `so issue any corrected request under a NEW operation id.`,
+    details: {
+      reason: input.reason,
+      operator: input.operator,
+      abandoned_at: nowRfc3339(),
+      confirmed_components: [...input.confirmed],
+    },
+  };
+}
+
+/** Provider intent states that can still land; an abandoned intent cannot. */
+const LIVE_REMOTE_STATES: readonly RemoteIntentState[] = ["enqueued", "unconfirmed", "confirmed", "conflict"];
+
+/**
+ * Release one prepared composite reservation durably — the supported recovery
+ * for a live `execution-register`/`execution-import` row a 5.0.1 release left
+ * behind, and a kind-agnostic route for a stuck issue-writing reservation.
+ *
+ * The verb never resumes the owning operation and never applies an effect. On a
+ * remote checkout the decline is decided under the freeze lane, so a durable
+ * provider intent retains the reservation; on a local/mirror checkout an
+ * already-committed collaboration effect is recorded as a confirmed component
+ * before the decline, so nothing that already landed is ever reported as absent.
+ */
+export async function abandonCompositeReservation(
+  context: StoreContext,
+  input: { operationId: string; operator: string; reason: string },
+): Promise<CompositeAbandonReceipt> {
+  const operationId = assertOperationId(input.operationId);
+  const row = await readCompositeReservation(context, operationId);
+  if (row.phase === "declined") {
+    const cause = row.cause ?? {
+      code: "execution.composite-abandoned",
+      message: `Composite operation ${JSON.stringify(operationId)} was declined without a recorded cause.`,
+      details: null,
+    };
+    return abandonReceipt(row, cause, confirmedComponentsOf(row.cause));
+  }
+  if (row.phase === "confirmed") throw compositeNotAbandonable(row);
+  const intent = compositeIntentOf(row);
+  if (row.target.mode === "remote") {
+    const cause = compositeAbandonCause({ operationId, kind: row.kind, operator: input.operator, reason: input.reason, confirmed: [] });
+    const decision = await declineUnderFreezeLane(
+      context,
+      remoteOperationIdsOf(row),
+      () => markDeclined(context, intent, cause),
+      LIVE_REMOTE_STATES,
+    );
+    if (decision.kind === "unsettled") throw unsettledDeclineRefusal(intent, cause, decision.error);
+    if (decision.kind === "durable") throw frozenCompositeIntentRefusal(row, decision.operationIds);
+    if (decision.kind === "unproven") throw unreadableFreezeLaneRefusal(row, decision.error);
+    return abandonReceipt(row, cause, []);
+  }
+  const effect = await committedCollaborationEffect(context, row.key);
+  const confirmed =
+    effect === null ? [] : [`collaboration:${row.kind}`, `collaboration_revision:${effect.collaborationRevision}`];
+  const cause = compositeAbandonCause({ operationId, kind: row.kind, operator: input.operator, reason: input.reason, confirmed });
+  const settlement = await markDeclined(context, intent, cause);
+  if (!settlement.settled) throw unsettledDeclineRefusal(intent, cause, settlement.error);
+  return abandonReceipt(row, cause, confirmed);
 }

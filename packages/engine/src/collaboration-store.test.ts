@@ -91,8 +91,10 @@ import {
 } from "./collaboration-remote.js";
 import { openRemoteReadView, remoteMilestones } from "./collaboration-remote-read.js";
 import { remoteReceiptDocumentSchema } from "./remote-documents.js";
-import { MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, initializeStore, migrationChecksum, openStore, storeDbPath, type StoreContext } from "./store-db.js";
+import { MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, initializeStore, migrationChecksum, openStore, storeDbPath, upgradeStore, type StoreContext } from "./store-db.js";
+import { historicalStore } from "./store-migration-fixtures.js";
 import {
+  abandonCompositeReservation,
   remoteCompositeEntryOperationId,
   remoteCompositeOperationId,
   reserveCompositeIntent,
@@ -12466,4 +12468,387 @@ describe("cross-authority move route and discard", () => {
     expect(routeOfRow(sourceLocation.dbPath, "v4-move-bad-peer", "source")).toBe("local-remote");
   });
 
+});
+
+/* ------------------------------------------------------------------------ *
+ * `store composite-abandon`: the public recovery for a LIVE composite
+ * reservation. A terminal row is history and is archived by v24; only a
+ * prepared row holds a decision, and its release is never a hand-edit.
+ * ------------------------------------------------------------------------ */
+
+const LEGACY_INTENT_INSERT =
+  "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, " +
+  "workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, phase, receipt_json, " +
+  "cause_code, cause_message, cause_details_json, created_at, updated_at) " +
+  "values (?, ?, ?, ?, ?, ?, ?, 'ops-engineer', 'cas-token', 1, ?, ?, ?, ?, ?, ?, ?, " +
+  "'2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z')";
+
+function abandonRepo(name: string): string {
+  return makeRepo(`https://github.com/composite-abandon/${name}-${sequence++}.git`);
+}
+
+/** A v23 execution store (the last schema that admits a retired composite kind). */
+function prepareLegacyExecutionStore(context: StoreContext): { storeId: string; epoch: number } {
+  const previous = MIGRATIONS.find((migration) => migration.name === "execution-issue-move-intent")!.version;
+  const db = historicalStore(context.harnessDir, previous);
+  try {
+    const row = db.prepare("select store_id, authority_epoch from store_meta where id = 1").get() as
+      | { store_id?: unknown; authority_epoch?: unknown }
+      | undefined;
+    if (typeof row?.store_id !== "string" || typeof row.authority_epoch !== "number") {
+      throw new Error("the fixture store carries no identity");
+    }
+    return { storeId: row.store_id, epoch: row.authority_epoch };
+  } finally {
+    db.close();
+  }
+}
+
+function insertLegacyIntent(
+  context: StoreContext,
+  input: {
+    storeId: string;
+    epoch: number;
+    operationId: string;
+    kind: string;
+    phase: "prepared" | "declined" | "confirmed";
+    mode?: "local" | "mirror" | "remote";
+    workflowId?: string | null;
+    planId?: string | null;
+    frozenPayload?: string;
+    receiptJson?: string | null;
+    causeCode?: string | null;
+    causeMessage?: string | null;
+    causeDetailsJson?: string | null;
+  },
+): void {
+  const db = new DatabaseSync(join(context.harnessDir, "store.db"));
+  try {
+    db.prepare(LEGACY_INTENT_INSERT).run(
+      input.storeId,
+      input.epoch,
+      input.operationId,
+      input.kind,
+      `${input.operationId}-hash`,
+      input.workflowId ?? null,
+      input.planId ?? null,
+      JSON.stringify({
+        repoKey: "local:fixture",
+        mode: input.mode ?? "local",
+        storeId: input.storeId,
+        epoch: input.epoch,
+      }),
+      input.frozenPayload ?? "{}",
+      input.phase,
+      input.receiptJson ?? null,
+      input.causeCode ?? null,
+      input.causeMessage ?? null,
+      input.causeDetailsJson ?? null,
+    );
+  } finally {
+    db.close();
+  }
+}
+
+function compositeLedgerRows(context: StoreContext, table: string): Array<Record<string, unknown>> {
+  const db = new DatabaseSync(join(context.harnessDir, "store.db"));
+  try {
+    return db
+      .prepare(
+        `select operation_id, kind, phase, frozen_payload, receipt_json, cause_code, cause_message, cause_details_json ` +
+          `from ${table} order by operation_id`,
+      )
+      .all() as Array<Record<string, unknown>>;
+  } finally {
+    db.close();
+  }
+}
+
+describe("store composite-abandon", () => {
+  test("a store with no collaboration lane releases a prepared legacy row and v24 archives it", async () => {
+    const context = contextAt(abandonRepo("absent-lane"));
+    const { storeId, epoch } = prepareLegacyExecutionStore(context);
+    insertLegacyIntent(context, {
+      storeId,
+      epoch,
+      operationId: "legacy-register",
+      kind: "execution-register",
+      phase: "prepared",
+      workflowId: "wf-legacy",
+      planId: "plan-legacy",
+      frozenPayload: '{"frozen":"register"}',
+    });
+    insertLegacyIntent(context, {
+      storeId,
+      epoch,
+      operationId: "legacy-import",
+      kind: "execution-import",
+      phase: "confirmed",
+      frozenPayload: '{"frozen":"import"}',
+      receiptJson: '{"receipt":"import"}',
+    });
+
+    const receipt = await abandonCompositeReservation(context, {
+      operationId: "legacy-register",
+      operator: "ops-engineer",
+      reason: "the owning registration verb no longer exists",
+    });
+    expect(receipt).toMatchObject({
+      operationId: "legacy-register",
+      kind: "execution-register",
+      workflowId: "wf-legacy",
+      planId: "plan-legacy",
+      phase: "declined",
+      confirmedComponents: [],
+      cause: { code: "execution.composite-abandoned" },
+    });
+    expect(receipt.cause.details).toMatchObject({
+      reason: "the owning registration verb no longer exists",
+      operator: "ops-engineer",
+      confirmed_components: [],
+      abandoned_at: expect.any(String),
+    });
+    // Replay answers the recorded decline and writes nothing new.
+    expect(
+      await abandonCompositeReservation(context, {
+        operationId: "legacy-register",
+        operator: "ops-engineer",
+        reason: "the owning registration verb no longer exists",
+      }),
+    ).toEqual(receipt);
+
+    expect(compositeLedgerRows(context, "execution_collaboration_intents")).toEqual([
+      expect.objectContaining({ operation_id: "legacy-import", kind: "execution-import", phase: "confirmed" }),
+      expect.objectContaining({
+        operation_id: "legacy-register",
+        kind: "execution-register",
+        phase: "declined",
+        cause_code: "execution.composite-abandoned",
+      }),
+    ]);
+
+    // The upgrade's own pre-write guard is now clear: it retries and archives
+    // both terminal rows without touching a live reservation.
+    expect(await upgradeStore({ harnessDir: context.harnessDir })).toEqual({ schemaVersion: MIGRATIONS.length });
+    expect(compositeLedgerRows(context, "execution_collaboration_intents")).toEqual([]);
+    const archived = compositeLedgerRows(context, "execution_collaboration_intents_legacy");
+    expect(archived.map((row) => row.operation_id)).toEqual(["legacy-import", "legacy-register"]);
+    const released = archived.find((row) => row.operation_id === "legacy-register")!;
+    expect(released).toMatchObject({
+      kind: "execution-register",
+      phase: "declined",
+      cause_code: "execution.composite-abandoned",
+      frozen_payload: '{"frozen":"register"}',
+    });
+    expect(JSON.parse(String(released.cause_details_json))).toMatchObject({
+      reason: "the owning registration verb no longer exists",
+      operator: "ops-engineer",
+    });
+    expect(archived.find((row) => row.operation_id === "legacy-import")).toMatchObject({
+      phase: "confirmed",
+      receipt_json: '{"receipt":"import"}',
+    });
+  }, 30_000);
+
+  test("a present lane without a committed effect releases the reservation with no confirmed components", async () => {
+    const repo = abandonRepo("lane-without-effect");
+    const { context } = await publishedLocalLane(repo);
+    const { storeId, epoch } = prepareLegacyExecutionStore(context);
+    insertLegacyIntent(context, {
+      storeId,
+      epoch,
+      operationId: "legacy-import",
+      kind: "execution-import",
+      phase: "prepared",
+    });
+
+    const receipt = await abandonCompositeReservation(context, {
+      operationId: "legacy-import",
+      operator: "ops-engineer",
+      reason: "released before the import half was applied",
+    });
+    expect(receipt).toMatchObject({ kind: "execution-import", phase: "declined", confirmedComponents: [] });
+    expect(compositeLedgerRows(context, "execution_collaboration_intents")).toEqual([
+      expect.objectContaining({ operation_id: "legacy-import", phase: "declined" }),
+    ]);
+  }, 30_000);
+
+  test("a committed collaboration effect is recorded and never reported as absent", async () => {
+    const repo = abandonRepo("lane-with-effect");
+    const { context, location } = await publishedLocalLane(repo);
+    const { storeId, epoch } = prepareLegacyExecutionStore(context);
+    insertLegacyIntent(context, {
+      storeId,
+      epoch,
+      operationId: "legacy-register",
+      kind: "execution-register",
+      phase: "prepared",
+      workflowId: "wf-legacy",
+      planId: "plan-legacy",
+      frozenPayload: '{"frozen":"register"}',
+    });
+    const lane = new DatabaseSync(location.dbPath);
+    try {
+      lane.prepare(
+        "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, request_hash, " +
+          "result_json, collaboration_revision, catalog_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, 7, 0, ?)",
+      ).run(
+        "legacy-register",
+        storeId,
+        epoch,
+        "legacy-register-hash",
+        JSON.stringify({
+          receipt: {
+            key: { executionStoreId: storeId, executionEpoch: epoch, operationId: "legacy-register" },
+            requestHash: "legacy-register-hash",
+            collaborationRevision: 7,
+            catalogRevision: 0,
+            committedAt: "2026-11-01T00:00:00.000Z",
+            facts: "{}",
+          },
+          acknowledgedAt: null,
+        }),
+        "2026-11-01T00:00:00.000Z",
+      );
+    } finally {
+      lane.close();
+    }
+
+    const receipt = await abandonCompositeReservation(context, {
+      operationId: "legacy-register",
+      operator: "ops-engineer",
+      reason: "the execution half never finalized",
+    });
+    expect(receipt.confirmedComponents).toEqual(["collaboration:execution-register", "collaboration_revision:7"]);
+    expect(receipt.cause.details?.confirmed_components).toEqual([
+      "collaboration:execution-register",
+      "collaboration_revision:7",
+    ]);
+    expect(receipt.cause.message).toContain("ARE committed and are never re-applied");
+  }, 30_000);
+
+  test("an absent reservation refuses and a confirmed composite is never abandoned", async () => {
+    const context = contextAt(abandonRepo("terminal-refusals"));
+    (await initializeStore(context)).close();
+    const state = await readExecutionState(context);
+    const absent = await refusalOf(() =>
+      abandonCompositeReservation(context, {
+        operationId: "no-such-reservation",
+        operator: "ops-engineer",
+        reason: "probe",
+      }),
+    );
+    expect(absent.code).toBe("execution.composite-not-found");
+
+    const db = new DatabaseSync(join(context.harnessDir, "store.db"));
+    try {
+      db.prepare(LEGACY_INTENT_INSERT).run(
+        state.storeId,
+        state.epoch,
+        "finished-residual",
+        "residual-add",
+        "finished-residual-hash",
+        "wf-finished",
+        null,
+        JSON.stringify({ repoKey: "local:fixture", mode: "local", storeId: state.storeId, epoch: state.epoch }),
+        "{}",
+        "confirmed",
+        '{"planId":"plan-finished"}',
+        null,
+        null,
+        null,
+      );
+    } finally {
+      db.close();
+    }
+    const confirmed = await refusalOf(() =>
+      abandonCompositeReservation(context, {
+        operationId: "finished-residual",
+        operator: "ops-engineer",
+        reason: "probe",
+      }),
+    );
+    expect(confirmed.code).toBe("execution.composite-not-abandonable");
+    expect(detailsOf(confirmed).recovery).toContain("mstar workflow show --workflow-id wf-finished");
+    expect(compositeLedgerRows(context, "execution_collaboration_intents")).toEqual([
+      expect.objectContaining({ operation_id: "finished-residual", phase: "confirmed", cause_code: null }),
+    ]);
+  }, 30_000);
+
+  test("a remote durable provider intent retains the reservation until the intent is abandoned", async () => {
+    // The remote cache lane is published up front: `remote bind`'s fresh-lane
+    // probe still reads the collaboration_meta column the v8 lane dropped (a
+    // read-side seam owned by a later task in this plan), so this fixture
+    // publishes the lane it needs instead of re-running the reviewed bind.
+    const fixture = remoteFixture("composite-abandon-remote");
+    const commit = fixture.publish(fixture.payload());
+    const cache = { context: contextAt(fixture.repo) };
+    const location = locationAt(fixture.repo);
+    await initializeRemoteCacheStore(location);
+    const lane = new DatabaseSync(location.dbPath);
+    try {
+      lane.prepare("update collaboration_meta set authority_state = 'active', activated_at = ? where id = 1").run(
+        new Date().toISOString(),
+      );
+    } finally {
+      lane.close();
+    }
+    await bindRemoteAuthority(cache.context, {
+      version: 1,
+      selectorCommit: commit,
+      generation: 3,
+      checks: [positiveCheck()],
+    });
+    await ingestRemoteObservation(
+      cache.context,
+      observation(positiveCheck(), { selectorCommit: commit, generation: 3 }),
+    );
+    (await initializeStore(cache.context)).close();
+    const state = await readExecutionState(cache.context);
+    const remoteAuthority = await readRemoteCacheAuthority(cache.context);
+    const operationId = "composite-abandon-remote";
+    const key = { executionStoreId: state.storeId, executionEpoch: state.epoch, operationId };
+    const intent: CompositeIntent = {
+      key,
+      kind: "residual-close",
+      requestHash: "composite-abandon-remote-hash",
+      target: {
+        repoKey: remoteAuthority.repoKey,
+        mode: "remote",
+        storeId: remoteAuthority.storeId,
+        epoch: remoteAuthority.epoch,
+      },
+      scope: { workflowId: null, planId: null },
+      actor: "project-manager",
+      expectedExecution: state.token,
+      frozenPayload: JSON.stringify({ issueId: MSTAR_ISSUE }),
+    };
+    await withExecutionTransaction(cache.context, (tx) => reserveCompositeIntent(tx, intent, { revision: tx.execution.revision }));
+    const remoteId = remoteCompositeOperationId(key);
+    await prepareRemoteIntent(cache.context, issueIntent(fixture, commit, remoteId));
+
+    const frozen = await refusalOf(() =>
+      abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release the dead plan" }),
+    );
+    expect(frozen.code).toBe("collaboration.operation-partial");
+    expect(frozen.message).toContain(remoteId);
+    expect(detailsOf(frozen)).toMatchObject({ phase: "prepared", frozen_components: [remoteId] });
+    expect(await intentPhases(cache.context, operationId)).toEqual(["prepared"]);
+
+    // Settling the provider intent as abandoned is what makes the release
+    // reachable; the freeze lane decides it under its own lock on retry.
+    await abandonRemoteIntent(cache.context, { operationId: remoteId, reason: "reviewed supersession" });
+    const released = await abandonCompositeReservation(cache.context, {
+      operationId,
+      operator: "ops-engineer",
+      reason: "release the dead plan",
+    });
+    expect(released).toMatchObject({ phase: "declined", confirmedComponents: [] });
+    expect(await abandonCompositeReservation(cache.context, {
+      operationId,
+      operator: "ops-engineer",
+      reason: "release the dead plan",
+    })).toEqual(released);
+    expect(await intentPhases(cache.context, operationId)).toEqual(["declined"]);
+  }, 30_000);
 });

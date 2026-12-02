@@ -945,3 +945,123 @@ test("store.upgrade's combined branch reaches the same generated-attestation pat
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("store.upgrade refuses a prepared legacy composite before either file moves, and the release makes the retry proceed", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-composite-open-"));
+  try {
+    identify(root);
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    const previous = MIGRATIONS.find((migration) => migration.name === "execution-issue-move-intent")!.version;
+    const db = new DatabaseSync(join(harness, "store.db"));
+    try {
+      db.exec("pragma foreign_keys=on; begin immediate");
+      db.exec(SCHEMA_VERSION_TABLE_SQL);
+      for (const migration of MIGRATIONS.filter((entry) => entry.version <= previous)) {
+        db.exec(migration.sql);
+        db.prepare("insert into schema_version values(?, ?, ?, ?)").run(
+          migration.version,
+          migration.name,
+          migrationChecksum(migration),
+          "2026-09-01T00:00:00Z",
+        );
+      }
+      db.exec("update store_meta set authority_state='active' where id=1");
+      const identity = db.prepare("select store_id, authority_epoch from store_meta where id = 1").get() as {
+        store_id: string;
+        authority_epoch: number;
+      };
+      db.prepare(
+        "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, " +
+          "workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, phase, receipt_json, " +
+          "cause_code, cause_message, cause_details_json, created_at, updated_at) " +
+          "values (?, ?, 'legacy-register', 'execution-register', 'legacy-hash', 'wf-legacy', 'plan-legacy', 'ops-engineer', " +
+          "'cas-token', 1, ?, '{}', 'prepared', null, null, null, null, '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z')",
+      ).run(
+        identity.store_id,
+        identity.authority_epoch,
+        JSON.stringify({
+          repoKey: "local:fixture",
+          mode: "local",
+          storeId: identity.store_id,
+          epoch: identity.authority_epoch,
+        }),
+      );
+      db.exec("commit");
+    } finally {
+      db.close();
+    }
+
+    const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.upgrade");
+    if (definition === undefined) throw new Error("missing store.upgrade definition");
+    const upgrade = () =>
+      definition.execute(definition.input.parse({ harness, operator: "fixture-operator" }), invocation(root));
+
+    const refused = await upgrade();
+    expect(refused).toMatchObject({ status: "refused", code: "store.upgrade-composite-open", exitCode: 1 });
+    if (refused.status === "ok" || refused.status === "usage") throw new Error("expected the composite-open refusal");
+    expect((refused.details as { open_composites?: unknown }).open_composites).toEqual([
+      {
+        operation_id: "legacy-register",
+        kind: "execution-register",
+        workflow_id: "wf-legacy",
+        plan_id: "plan-legacy",
+        reserved_revision: 1,
+        created_at: "2026-11-01T00:00:00.000Z",
+      },
+    ]);
+    expect(recoveryOf(refused)).toContain(
+      "mstar store composite-abandon --harness <abs> --operation <id> --operator <name> --reason <text>",
+    );
+    expect(recoveryOf(refused)).toContain("legacy-register");
+
+    // The refusal is a pre-write verdict: the collaboration lane was never
+    // created and the execution schema still sits at its predecessor version.
+    const location = resolveCollaborationLocation({ harnessDir: harness, checkoutRoot: root });
+    expect(existsSync(location.dbPath)).toBe(false);
+    const after = new DatabaseSync(join(harness, "store.db"));
+    try {
+      expect(after.prepare("select max(version) as version from schema_version").get()).toEqual({ version: previous });
+      expect(
+        after.prepare("select operation_id, phase from execution_collaboration_intents").all(),
+      ).toEqual([{ operation_id: "legacy-register", phase: "prepared" }]);
+    } finally {
+      after.close();
+    }
+
+    // The published recovery verb releases the row, and the SAME upgrade command
+    // re-evaluates the guard and proceeds.
+    const abandon = getStoreCommandDefinitions().find(({ id }) => id === "store.composite-abandon");
+    if (abandon === undefined) throw new Error("missing store.composite-abandon definition");
+    const released = await abandon.execute(
+      abandon.input.parse({
+        harness,
+        operation: "legacy-register",
+        operator: "fixture-operator",
+        reason: "the owning registration verb no longer exists",
+      }),
+      invocation(root),
+    );
+    expect(released).toMatchObject({ status: "ok", code: "store.composite-abandon.ok" });
+    if (released.status !== "ok") throw new Error("expected the release receipt");
+    expect(released.data).toMatchObject({ operationId: "legacy-register", phase: "declined", confirmedComponents: [] });
+
+    const retried = await upgrade();
+    expect(retried.code).not.toBe("store.upgrade-composite-open");
+    const upgraded = new DatabaseSync(join(harness, "store.db"));
+    try {
+      expect(upgraded.prepare("select max(version) as version from schema_version").get()).toEqual({
+        version: MIGRATIONS[MIGRATIONS.length - 1]!.version,
+      });
+      expect(
+        upgraded
+          .prepare("select operation_id, phase, cause_code from execution_collaboration_intents_legacy order by operation_id")
+          .all(),
+      ).toEqual([{ operation_id: "legacy-register", phase: "declined", cause_code: "execution.composite-abandoned" }]);
+    } finally {
+      upgraded.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

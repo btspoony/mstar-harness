@@ -9,9 +9,11 @@ import {
   activateCollaborationCutover,
   activateStore,
   activationReceiptFor,
+  abandonCompositeReservation,
   appliedReceiptFor,
   applyCollaborationCutover,
   applyStoreMigration,
+  assertNoOpenCompositeReservations,
   backupPreCutoverStore,
   backupRepositoryStores,
   ensureCollaborationAuthority,
@@ -82,9 +84,10 @@ const inputSchema = z.object({
   project: z.string().optional(),
   issue: z.string().optional(),
   operation: z.string().optional(),
+  reason: z.string().optional(),
 });
 type StoreInput = z.infer<typeof inputSchema>;
-const verbs = ["init", "upgrade", "migrate", "backup", "activate", "retire"] as const;
+const verbs = ["init", "upgrade", "migrate", "backup", "activate", "retire", "composite-abandon"] as const;
 const collaborationVerbs = ["plan", "apply", "activate", "restore", "adopt"] as const;
 const remoteVerbs = ["status", "bind", "observe", "adopt-issue"] as const;
 
@@ -102,6 +105,7 @@ const optionFlags: Record<keyof StoreInput, string> = {
   project: "--project <local-project-id>",
   issue: "--issue <provider-issue-id>",
   operation: "--operation <uuid>",
+  reason: "--reason <text>",
 };
 
 function ok(id: string, data: unknown): CommandEnvelope {
@@ -112,6 +116,7 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
   const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string"
     ? error.code
     : `${id}.internal-error`;
+  const facts = engineErrorFacts(error);
   if (id === "store.upgrade" && (code === "store.upgrade-dsh-ack-unmatched" || code === "execution.delivery-declaration-required" || code === "execution.workflow-skip-unmatched" || code === "execution.compass-skip-unmatched")) {
     return refusalEnvelope({ command: id, status: "usage", code, exitCode: 2, message });
   }
@@ -124,7 +129,7 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
       code,
       exitCode: 1,
       message,
-      recovery: engineErrorFacts(error).recovery ?? (id === "store.init" && (code === "remote.unavailable" || code === "remote.selector-unavailable")
+      recovery: facts.recovery ?? (id === "store.init" && (code === "remote.unavailable" || code === "remote.selector-unavailable")
         ? "Store init never creates a remote cache: access to the canonical origin and the protected selector ref is the prerequisite, and the checkout is inspected with mstar path resolve. Then check mstar store collaboration remote status --harness <abs>, have the Host Agent verify the selected scope, complete the reviewed bind with mstar store collaboration remote bind --harness <abs> --input <file|->, and retry mstar store init --harness <abs>."
         : id === "store.init" && code === "collaboration.stale-binding"
         ? "Store init never creates or adopts an authority this checkout is not bound to: inspect the checkout with mstar path resolve and correct its origin or .mstarc mode. A remote checkout whose selector moved or whose binding is stale re-establishes its cache with mstar store collaboration remote bind --harness <abs> --input <file|->, then retries mstar store init --harness <abs>. A local or mirror checkout that holds no finalized binding for its own published authority adopts it with mstar store collaboration adopt --harness <abs> --expect-store <store-id>; a checkout that now resolves to another repository starts a new checkout instead."
@@ -188,6 +193,8 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
                           : id === "store.activate"
                             ? "Align the migration manifest and activation state to the same verified store state. Run mstar store activate --manifest <path> --operator <name>."
                             : "Resolve the retirement preconditions and recorded activation evidence named by the diagnostic. Run mstar store retire."),
+      // The guard's refusal is only actionable with the rows it names.
+      ...(code === "store.upgrade-composite-open" ? { details: facts.details } : {}),
     });
 }
 
@@ -340,6 +347,9 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
             code: "store.upgrade-dsh-ack-unmatched",
           });
         }
+        // A prepared legacy composite is a live reservation: refuse before the
+        // collaboration lane is touched, so both files stay at their versions.
+        await assertNoOpenCompositeReservations(context);
         const collaborationUpgrade = await upgradeExistingCollaborationStore(context, operator);
         try {
           await ensureCollaborationAuthority(context);
@@ -417,6 +427,17 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
         const receipt = await retireStoreSources(context, activation);
         const report = publishReport(outputPath(input.out, invocation.cwd), receipt);
         return ok(id, { ...receipt, out: report.out, reportError: report.reportError });
+      }
+      case "store.composite-abandon": {
+        requireInputs(input, ["operation", "operator", "reason"]);
+        return ok(
+          id,
+          await abandonCompositeReservation(context, {
+            operationId: required(input.operation, "--operation"),
+            operator: required(input.operator, "--operator"),
+            reason: required(input.reason, "--reason"),
+          }),
+        );
       }
       default: throw new Error(`unsupported store command ${id}`);
     }
@@ -651,6 +672,7 @@ function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
     migrate: ["harness", "apply", "manifest", "out"],
     activate: ["harness", "manifest", "operator", "attestation", "out"],
     retire: ["harness", "manifest", "out"],
+    "composite-abandon": ["harness", "operation", "operator", "reason"],
   };
   const optionKeys = optionsByVerb[verb]!;
   const attestationHelp = activationAttestationDocumentConstraints.map(({ path, rule }) => `${path}: ${rule}`).join(" ");
@@ -662,8 +684,13 @@ function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
       "because that store's recovery point is the verified pair (`store backup --out <abs-manifest>` without this flag), and it " +
       "refuses a destination that already holds a manifest or an image. No store collaboration restore accepts this manifest: it " +
       "is the operator's own copy of the combined store.",
-    operator: "the invoking operator, recorded on the generated attestation document (required for store activate; also the upgrade path's recorded operator)",
-    operation: "caller-owned operation id for this upgrade. The id is the idempotency key of the EXACT request: reissue a failed upgrade with the SAME value only when every option that shapes the request identity is unchanged. That identity is the operator, the source bytes and the declarations this run consumes \u2014 --ack-skip-workflow, --ack-skip-compass and --delivery \u2014 so adding or changing one of those is a different request and refuses execution.operation-conflict under the old id; omit this option (or pass a new id) for such a retry. --ack-skip-dsh alone is NOT part of that identity: a retry that adds only it under the same id replays the already-committed execution import instead of conflicting. Note that the store.upgrade-dsh-source-refused recovery also names the ids this run committed under --ack-skip-workflow, and THAT is request identity \u2014 so the full advertised retry omits this option. Either way the earlier receipt and its committed rows stay native facts.",
+    operator: verb === "composite-abandon"
+      ? "the operator recorded on the durable decline cause of this release"
+      : "the invoking operator, recorded on the generated attestation document (required for store activate; also the upgrade path's recorded operator)",
+    reason: "why this composite reservation is released; the reason is recorded on the durable decline cause of the terminal row",
+    operation: verb === "composite-abandon"
+      ? "the prepared composite reservation's operation id; the refusal of `store upgrade --operator <name>` names every open one, and `mstar store execution export` lists the ledger"
+      : "caller-owned operation id for this upgrade. The id is the idempotency key of the EXACT request: reissue a failed upgrade with the SAME value only when every option that shapes the request identity is unchanged. That identity is the operator, the source bytes and the declarations this run consumes \u2014 --ack-skip-workflow, --ack-skip-compass and --delivery \u2014 so adding or changing one of those is a different request and refuses execution.operation-conflict under the old id; omit this option (or pass a new id) for such a retry. --ack-skip-dsh alone is NOT part of that identity: a retry that adds only it under the same id replays the already-committed execution import instead of conflicting. Note that the store.upgrade-dsh-source-refused recovery also names the ids this run committed under --ack-skip-workflow, and THAT is request identity \u2014 so the full advertised retry omits this option. Either way the earlier receipt and its committed rows stay native facts.",
     attestation: verb === "upgrade"
       ? `absolute path to the operator's full ActivationAttestation JSON; optional — when a retired held claim exists and the file is omitted, the verb generates the operator document automatically. Supply it only to override that generated document. ${attestationHelp}`
       : `absolute path to the operator's full ActivationAttestation JSON; optional — when omitted the verb generates the document from live process facts (a Bun-driven run refuses: run the installed Node CLI). Supply it only to override that generated document. ${attestationHelp}`,
@@ -695,12 +722,15 @@ function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
       backup: ["read", "write"],
       activate: ["read", "write"],
       retire: ["read", "write"],
+      "composite-abandon": ["read", "write"],
     } satisfies Record<(typeof verbs)[number], readonly CommandEffect[]>)[verb],
     description: `${verb === "upgrade"
       ? "Open or create the issue store, import recognizable execution state, activate the authority, and report skipped items. The optional --ack-skip-workflow <id>... explicitly skips importing named workflows whose legacy source this run refuses: a registered source that is not a real in-root directory (a linked or non-directory path), a registered source whose nested bytes cannot be read as a workflow (a linked entry, a non-regular snapshot, a session path that is not a real directory, a plan row that is missing, duplicated or unconvertible), a converted v1 lifecycle whose converted plan rows cannot be imported, or a recognized legacy id the native authority already holds with NO retained import receipt for this run's exact source bytes. A collision this store's own retained import receipt already records as imported from these exact bytes is a proven replay: it needs no acknowledgement and reports verdict \"nothing-to-import\" with the id named in dispositions. Because source bytes cannot prove which --delivery/--ack-skip-compass input an earlier import consumed, a run that carries neither relies on those bytes alone (so an older receipt still proves the replay), while a run that carries either needs the receipt to record the same input or its colliding id stays unproven. A duplicated v1 plan id is that id's own refused, skippable source: the first row in stable order (plan id, owning lifecycle id, row ordinal) survives and --ack-skip-workflow <plan id> acknowledges losing exactly the later duplicate rows. The separate --ack-skip-compass <iteration-id>... answers a non-regular v1 iteration compass: the compass is not read, that iteration produces no lifecycle, and the plans it registered convert as standalone plan rows. Every skip is reported with its loss."
       : verb === "init"
         ? "Initialize this checkout's execution store create-only with fresh identifiers. A remote checkout initializes execution ONLY, after the reviewed remote bind created and verified its cache under the checked selector generation; it never restores, copies or republishes a prior execution lane."
-        : `Store ${verb} operation.`} The canonical control root is a supported project harness.`,
+        : verb === "composite-abandon"
+          ? "Release ONE prepared composite reservation durably: the supported recovery for a live legacy execution-register/execution-import row, and a kind-agnostic route for a stuck issue-writing reservation. An absent or confirmed reservation refuses; on a remote checkout a durable provider intent retains the reservation; a local/mirror row records any already-committed collaboration component and never re-applies it. The terminal row is archived by `store upgrade` as evidence."
+          : `Store ${verb} operation.`} The canonical control root is a supported project harness.`,
     execute: (input, invocation) => execute(id, input, invocation),
   };
 }

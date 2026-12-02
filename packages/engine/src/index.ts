@@ -794,7 +794,13 @@ export {
   writeDshSessionBinding,
 } from "./host-state-store.js";
 export { rowValidationRoute } from "./workflow.js";
-export { advanceSchemaWithGeneratedAttestation, upgradeStoreMinimal, type MinimalStoreUpgradeResult } from "./store-upgrade-minimal.js";
+export {
+  advanceSchemaWithGeneratedAttestation,
+  assertNoOpenCompositeReservations,
+  upgradeStoreMinimal,
+  type MinimalStoreUpgradeResult,
+  type OpenCompositeReservation,
+} from "./store-upgrade-minimal.js";
 // Coordinator-only execution authority: version tokens, registration,
 // current coordinator binding and required workflow/plan reads.
 export type {
@@ -837,11 +843,16 @@ export { mutateExecutionPlan } from "./execution-coordination.js";
 export type {
   CollaborationCompositeEffects,
   CollaborationEffectReceipt,
+  CompositeAbandonReceipt,
   CompositeIntent,
   CompositeKey,
   CompositeKind,
 } from "./collaboration-operations.js";
-export { remoteCompositeEntryOperationId, remoteCompositeOperationId } from "./collaboration-operations.js";
+export {
+  abandonCompositeReservation,
+  remoteCompositeEntryOperationId,
+  remoteCompositeOperationId,
+} from "./collaboration-operations.js";
 // §3 the WORKFLOW-level surface: the closed `WorkflowExecutionOperation` union
 // (phase, lifecycle, execution-policy, integration-worktree, delivery) plus the
 // explicit coordinator recovery bootstrap — the one transition that replaces a

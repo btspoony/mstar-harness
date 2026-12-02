@@ -2675,6 +2675,14 @@ export async function declineUnderFreezeLane(
   context: StoreContext,
   operationIds: readonly string[],
   decline: () => Promise<{ settled: true } | { settled: false; error: unknown }>,
+  /**
+   * The intent states that still hide a provider-side effect. The default keeps
+   * the reservation for ANY row (the pre-freeze failure path: a winner that
+   * froze at all is never declined away). A deliberate release of a dead
+   * reservation passes the states that can still land, so an intent the
+   * operator already settled as abandoned no longer retains it.
+   */
+  durableStates: readonly RemoteIntentState[] = REMOTE_INTENT_STATES,
 ): Promise<FreezeDeclineDecision> {
   if (operationIds.length === 0) {
     const settlement = await decline();
@@ -2682,10 +2690,12 @@ export async function declineUnderFreezeLane(
   }
   try {
     return await withRemoteCacheWriteHeld(context, async (handle) => {
-      const durable = operationIds.filter(
-        (operationId) =>
-          handle.db.prepare("select 1 as found from remote_outbox where operation_id = ?").get(operationId) !== undefined,
-      );
+      const durable = operationIds.filter((operationId) => {
+        const row = handle.db.prepare("select state from remote_outbox where operation_id = ?").get(operationId) as
+          | { state?: unknown }
+          | undefined;
+        return row !== undefined && durableStates.includes(row.state as RemoteIntentState);
+      });
       if (durable.length > 0) return { kind: "durable" as const, operationIds: durable };
       const settlement = await decline();
       return settlement.settled ? { kind: "declined" as const } : { kind: "unsettled" as const, error: settlement.error };
