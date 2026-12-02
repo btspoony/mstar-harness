@@ -600,6 +600,31 @@ describe("migrate-admit", () => {
     }
   });
 
+  test("rejects duplicate source milestone ids before comparison, so A+A never equals A+B", async () => {
+    const manifest = await exportedManifestWith("milestone-duplicate", 1, addSecondMilestone);
+    const remote = await remoteLane("milestone-duplicate");
+    try {
+      await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const rowsBefore = Number((remote.db.prepare("select count(*) as n from remote_outbox").get() as { n: number }).n);
+      const duplicated: RemoteMigrationManifest = {
+        ...manifest,
+        milestones: [manifest.milestones[0]!, manifest.milestones[0]!],
+      };
+      await expect(admitRemoteBatch(remote.context, duplicated, 0, PROJECT)).rejects.toMatchObject({
+        code: "remote.input-invalid",
+        details: { milestoneId: manifest.milestones[0]!.milestoneId },
+      });
+      expect(Number((remote.db.prepare("select count(*) as n from remote_outbox").get() as { n: number }).n)).toBe(
+        rowsBefore,
+      );
+      expect(batchCount(remote)).toBe(1);
+      const replay = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      expect(replay.kind).toBe("state");
+    } finally {
+      remote.db.close();
+    }
+  });
+
   test("refuses changed content for a recorded item, even when other window items are new", async () => {
     const manifest = await exportedManifest("admit-content", 2);
     const remote = await remoteLane("admit-content");

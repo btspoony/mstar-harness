@@ -4264,8 +4264,19 @@ function sameMilestoneSet(
   supplied: readonly RemoteMilestone[],
 ): boolean {
   if (recorded === null || recorded.length !== supplied.length) return false;
-  const byId = new Map(recorded.map((entry) => [entry.milestoneId, entry]));
-  return supplied.every((entry) => isDeepStrictEqual(byId.get(entry.milestoneId), entry));
+  const byId = new Map<string, RemoteMilestone>();
+  for (const entry of recorded) {
+    if (byId.has(entry.milestoneId)) return false;
+    byId.set(entry.milestoneId, entry);
+  }
+  const seen = new Set<string>();
+  for (const entry of supplied) {
+    if (seen.has(entry.milestoneId)) return false;
+    seen.add(entry.milestoneId);
+    const other = byId.get(entry.milestoneId);
+    if (other === undefined || !isDeepStrictEqual(other, entry)) return false;
+  }
+  return true;
 }
 
 /**
@@ -4342,6 +4353,18 @@ export async function admitRemoteBatch(
   const suppliedMilestones = manifest.milestones.map((entry, offset) =>
     milestone(entry, `manifest.milestones[${offset}]`),
   );
+  const suppliedMilestoneIds = new Set<string>();
+  for (const entry of suppliedMilestones) {
+    if (suppliedMilestoneIds.has(entry.milestoneId)) {
+      throw new StoreError(
+        "remote.input-invalid",
+        `manifest.milestones repeats milestone ${entry.milestoneId}; a migration manifest names each milestone once. ` +
+          "Nothing was admitted.",
+        { milestoneId: entry.milestoneId },
+      );
+    }
+    suppliedMilestoneIds.add(entry.milestoneId);
+  }
   const head = scope.snapshot.project.head ?? [];
   const guard = proveSampledBase(manifest.projectId, scope.observationRevision, undefined);
   const keyOf = (part: string): string => `${manifest.migrationId}:${part}`;
