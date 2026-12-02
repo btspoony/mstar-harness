@@ -979,12 +979,16 @@ describe("issue command family", () => {
     const resolved = evidenceOf("resolved");
     expect(resolved.required).toEqual(expect.arrayContaining(["reason", "references", "alignmentRef"]));
     expect(resolved.properties.references.minItems).toBe(1);
-    expect(resolved.properties.references.items.pattern).toBe("\\S");
+    // One non-blank item is required (`contains`), not every item.
+    expect(resolved.properties.references.items.pattern).toBeUndefined();
+    expect(resolved.properties.references.contains).toEqual({ type: "string", pattern: "\\S" });
     const waived = evidenceOf("waived");
     expect(waived.required).toEqual(expect.arrayContaining(["reason", "scope", "alignmentRef"]));
     expect(waived.required).not.toContain("references");
     const obsolete = evidenceOf("obsolete");
     expect(obsolete.required).toContain("references");
+    expect(obsolete.properties.references.minItems).toBe(1);
+    expect(obsolete.properties.references.contains).toEqual({ type: "string", pattern: "\\S" });
     expect(obsolete.properties.canonicalIssueId).toEqual({ not: {} });
     const duplicate = evidenceOf("duplicate");
     expect(duplicate.required).toContain("canonicalIssueId");

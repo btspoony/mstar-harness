@@ -376,10 +376,21 @@ describe("local issue batch", () => {
         },
         { operationId: "batch-obsolete-no-evidence", actor: "project-manager" },
       ),
-    ).rejects.toMatchObject({
-      code: "issue.invalid-disposition",
-      details: { errors: [expect.objectContaining({ index: 0, op: "close", path: "operations[0].evidence.references" })] },
-    });
+    ).rejects.toMatchObject({ code: "issue.invalid-disposition" });
+    const obsoleteRefusal = await batchIssues(
+      context,
+      {
+        version: 1,
+        operations: [
+          { op: "close", id: issue.issueId, disposition: "obsolete", evidence: { reason: "subject removed", references: [] }, expect: 1 },
+        ],
+      },
+      { operationId: "batch-obsolete-no-evidence-2", actor: "project-manager" },
+    ).catch((error: unknown) => error);
+    expect(obsoleteRefusal).toBeInstanceOf(IssueError);
+    expect((obsoleteRefusal as IssueError).details.errors).toContainEqual(
+      expect.objectContaining({ index: 0, op: "close", path: "operations[0].evidence.references" }),
+    );
     expect((await getIssue(context, issue.issueId)).disposition).toBe("open");
 
     await expect(
@@ -622,7 +633,7 @@ describe("V18b shared payload schema: malformed optional fields", () => {
     // engine's own refusal code.
     expect(errors).toContainEqual(expect.objectContaining({ index: 2, op: "close", path: "operations[2].evidence.alignmentRef", code: "issue.invalid-payload" }));
     expect(errors).toContainEqual(expect.objectContaining({ index: 3, op: "close", code: "issue.invalid-disposition" }));
-    expect(errors.find((entry) => entry.index === 3)?.path).toMatch(/^operations\[3\]\.evidence\.references\[\d+\]$/);
+    expect(errors.find((entry) => entry.index === 3)?.path).toBe("operations[3].evidence.references");
     expect(errors).toContainEqual(expect.objectContaining({ index: 4, op: "close", path: "operations[4].evidence.canonicalIssueId", code: "issue.invalid-payload" }));
     expect(errors).toContainEqual(expect.objectContaining({ index: 5, op: "occurrence", code: "issue.invalid-payload" }));
     expect(errors.find((entry) => entry.index === 5)?.path).toMatch(/^operations\[5\]\.occurrence\.evidence/);
@@ -777,6 +788,16 @@ describe("V18c shared payload schema: link forms, closure conditions, trimming",
     }
 
     expect(parseIssuePayload("ClosureEvidence", { reason: "fixed", references: ["ok"], alignmentRef: "pm" }, "resolved")).toBeDefined();
+    // One non-blank reference is enough; the other items stay strings.
+    expect(parseIssuePayload("ClosureEvidence", { reason: "fixed", references: ["", "evidence"], alignmentRef: "pm" }, "resolved")).toBeDefined();
+    expect(parseIssuePayload("ClosureEvidence", { reason: "gone", references: ["", "commit abc"], }, "obsolete")).toBeDefined();
+    for (const disposition of ["resolved", "obsolete"] as const) {
+      const evidence = disposition === "resolved"
+        ? { reason: "fixed", references: ["", "  "], alignmentRef: "pm" }
+        : { reason: "gone", references: ["", "  "] };
+      const error = refusal(() => parseIssuePayload("ClosureEvidence", evidence, disposition));
+      expect(error, disposition).toMatchObject({ code: "issue.invalid-disposition" });
+    }
     expect(parseIssuePayload("ClosureEvidence", { reason: "won't", scope: "release", alignmentRef: "user" }, "waived")).toBeDefined();
     // Optional under the active condition: an empty references array is valid
     // for duplicate/superseded/waived, and a wrong type is refused everywhere.

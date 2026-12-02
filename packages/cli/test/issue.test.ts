@@ -126,7 +126,8 @@ describe("mstar issue CLI bundle", () => {
       required: false,
       requiredWhen: ["resolved", "obsolete"],
       minItems: 1,
-      itemsNonblank: true,
+      // At least one non-blank reference is required, not every item.
+      atLeastOneNonblank: true,
     });
     expect(closureFields.find((field) => field.name === "canonicalIssueId")).toMatchObject({
       required: false,

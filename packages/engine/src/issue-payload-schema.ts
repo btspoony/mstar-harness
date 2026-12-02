@@ -58,7 +58,10 @@ export type PayloadFieldSchema = {
   /** `.trim()` the string before any other constraint, lookup, hash or storage. */
   trim?: boolean;
   minItems?: number;
+  /** Every item must match `/\S/` (e.g. path lists). */
   itemsNonblank?: boolean;
+  /** At least one item must match `/\S/`; all items stay strings (references). */
+  atLeastOneNonblank?: boolean;
   properties?: Record<string, PayloadFieldSchema>;
   /** The one-of forms of a polymorphic field (never a discriminator-less object). */
   oneOf?: readonly PayloadForm[];
@@ -131,7 +134,7 @@ export const ISSUE_PAYLOAD_SCHEMAS = {
       type: "string[]",
       description: "Acceptance (resolved) or removal (obsolete) evidence references; at least one nonblank when required",
       minItems: 1,
-      itemsNonblank: true,
+      atLeastOneNonblank: true,
     },
     scope: { required: false, requiredWhen: ["waived"], type: "string", description: "Named closure scope; required for waived closure", nonblankWhenPresent: true },
     canonicalIssueId: {
@@ -224,7 +227,11 @@ function fieldSchema(field: PayloadFieldSchema, admission?: string): z.ZodType {
     schema = z.object(buildFields(field.properties ?? {}, admission));
   } else if (field.type === "string[]") {
     const item = applies && field.itemsNonblank === true ? z.string().regex(/\S/) : z.string();
-    schema = applies && field.minItems !== undefined ? z.array(item).min(field.minItems) : z.array(item);
+    let array = applies && field.minItems !== undefined ? z.array(item).min(field.minItems) : z.array(item);
+    if (applies && field.atLeastOneNonblank === true) {
+      array = array.refine((items) => items.some((entry) => entry.trim() !== ""), "at least one item must be nonblank");
+    }
+    schema = array;
   } else if (field.type === "string" || field.type === "string | null") {
     if (field.values !== undefined) {
       schema = z.enum(field.values as [string, ...string[]]);
@@ -443,7 +450,8 @@ function mappedCode(name: IssuePayloadName, admission: string | undefined, issue
   if (field === "canonicalIssueId" && admission === "obsolete") return "issue.invalid-disposition";
   if (field === "canonicalIssueId" && issue.isNull) return "issue.invalid-disposition";
   if (!issue.present) return "issue.invalid-disposition";
-  if (issue.code === "too_small" || issue.code === "invalid_format" || issue.code === "invalid_value") {
+  if (issue.code === "too_small" || issue.code === "invalid_format" || issue.code === "invalid_value" || issue.code === "custom") {
+    // `custom` is the at-least-one-nonblank reference rule: a rule, not a type.
     return "issue.invalid-disposition";
   }
   return "issue.invalid-payload";
@@ -639,8 +647,32 @@ export const ISSUE_BATCH_SCHEMA = z
  * `additionalProperties: false`, `minLength`/`pattern`/`minItems`, `not: {}`)
  * plus the machine-readable store-pin conditional the superRefine enforces.
  */
+/**
+ * The published close variants state `references`' at-least-one rule as JSON
+ * Schema `contains`. The runtime schema uses a zod refinement (there is no
+ * `contains` builder), so the projection is patched here; everything else in
+ * the document is what admission enforces.
+ */
+function publishReferenceContains(json: Record<string, unknown>): void {
+  const operations = (json.properties as Record<string, unknown> | undefined)?.operations as Record<string, unknown> | undefined; // published keyword bag
+  const items = operations?.items as Record<string, unknown> | undefined;
+  const variants = Array.isArray(items?.anyOf) ? (items.anyOf as Array<Record<string, unknown>>) : [];
+  for (const variant of variants) {
+    const properties = variant.properties as Record<string, unknown> | undefined;
+    const disposition = (properties?.disposition as Record<string, unknown> | undefined)?.const;
+    if (disposition !== "resolved" && disposition !== "obsolete") continue;
+    const evidence = properties?.evidence as Record<string, unknown> | undefined;
+    const evidenceProperties = evidence?.properties as Record<string, unknown> | undefined;
+    const references = evidenceProperties?.references as Record<string, unknown> | undefined;
+    if (references !== undefined) references.contains = { type: "string", pattern: "\\S" };
+  }
+}
+
+const publishedBatchDocument = ISSUE_BATCH_SCHEMA.toJSONSchema() as Record<string, unknown>;
+publishReferenceContains(publishedBatchDocument);
+
 export const ISSUE_BATCH_JSON_SCHEMA: Record<string, unknown> = {
-  ...ISSUE_BATCH_SCHEMA.toJSONSchema(),
+  ...publishedBatchDocument,
   allOf: [
     {
       if: {
