@@ -4123,21 +4123,31 @@ function settleReceiptOn(
 }
 
 /**
- * note: One window item at admission. `outstanding` was just frozen and never dispatched, so no
- * host has ever held a permit for it; `replayed` names a durable outcome of this migration.
+ * note: One window item at admission. `outstanding` was just frozen; `content-changed` abandoned a
+ * provably-unsent row and froze the new content at the next attempt; `rebound` moved an unchanged
+ * enqueued row from an older batch to this one; `replayed` already holds the recorded state.
  */
 export type RemoteBatchAdmissionItem = Readonly<{
   operationId: string;
   issueRef: string | null;
-  state: "replayed" | "outstanding";
+  state: "rebound" | "outstanding" | "replayed" | "content-changed";
   intentState: RemoteIntentState;
   attemptId: string | null;
 }>;
 
+/** note: One window item this admission left in its own batch: it is in flight (`unconfirmed`) or forked. */
+export type RemoteBatchLeftBehindItem = Readonly<{
+  operationId: string;
+  issueRef: string | null;
+  state: RemoteIntentState;
+  attemptId: string | null;
+}>;
+
 /**
- * note: `migrate-admit`: one complete observation freezes one bounded window and reports every
- * item by key. It issues NO permit — an item that was never dispatched is provably unsent, so a
- * lost admission response can never strand the window behind an ambiguous send.
+ * note: `migrate-admit`: one complete observation freezes, rebinds or replaces one bounded window
+ * and reports every item by key. It issues NO permit — an item that was never dispatched is
+ * provably unsent, so a lost admission response can never strand the window behind an ambiguous
+ * send. Items whose attempt is already in flight are reported as `leftBehind`, never touched.
  */
 export type RemoteBatchAdmission = Readonly<{
   kind: "admitted";
@@ -4146,6 +4156,7 @@ export type RemoteBatchAdmission = Readonly<{
   from: number;
   total: number;
   items: readonly RemoteBatchAdmissionItem[];
+  leftBehind: readonly RemoteBatchLeftBehindItem[];
 }>;
 
 /** note: One item's dispatch target: an exact intent of an admitted batch, or that batch's next enqueued item. */
@@ -4154,10 +4165,10 @@ export type RemoteBatchDispatchTarget =
   | Readonly<{ batchId: string; next: true }>;
 
 /**
- * note: `migrate-dispatch` for ONE admitted item: its single-item permit, or — when the addressed
- * item already holds an outcome — the batch's state answer (which authorizes nothing). The permit
- * is bounded by the admission observation's window (`expiresAt`) and reports how many items of the
- * batch are still enqueued after it.
+ * note: `migrate-dispatch` for ONE admitted item. Only the FIRST dispatch of an `enqueued` item
+ * returns a permit; every later dispatch of that item (or any other durable state) returns its
+ * state and authorizes nothing. The permit is bounded by the admission observation's window
+ * (`expiresAt`) and reports how many items of the batch are still enqueued after it.
  */
 export type RemoteBatchDispatch =
   | Readonly<{
@@ -4166,7 +4177,6 @@ export type RemoteBatchDispatch =
       batchId: string;
       operationId: string;
       attemptId: string;
-      replayed: boolean;
       binding: RemoteIntentBinding;
       observation: Readonly<{ generation: number; revision: number; asOf: string | null }>;
       expiresAt: string;
@@ -4177,8 +4187,11 @@ export type RemoteBatchDispatch =
   | Readonly<{
       kind: "state";
       batchId: string;
+      operationId: string | null;
+      attemptId: string | null;
+      state: RemoteIntentState | null;
+      requestHash: string | null;
       remaining: number;
-      items: readonly Readonly<{ operationId: string; state: RemoteIntentState; attemptId: string | null }>[];
     }>;
 
 /** note: `migrate-receipt`: one settlement per item, one observation-base invalidation. */
@@ -4279,8 +4292,24 @@ type MigrationOutboxRow = Readonly<{
 }>;
 
 type MigrationWindowPlan =
-  | Readonly<{ kind: "replayed"; operationId: string; issueRef: IssueRef | null }>
-  | Readonly<{ kind: "outstanding"; issueRef: IssueRef | null; keyPart: string; position: number; attempt: number }>;
+  | Readonly<{ kind: "outstanding"; issueRef: IssueRef | null; keyPart: string; position: number; attempt: number }>
+  | Readonly<{
+      kind: "content-changed";
+      issueRef: IssueRef | null;
+      keyPart: string;
+      position: number;
+      attempt: number;
+      previousOperationId: string;
+    }>
+  | Readonly<{ kind: "rebound"; issueRef: IssueRef | null; operationId: string; previousBatchId: string }>
+  | Readonly<{ kind: "replayed"; issueRef: IssueRef | null; operationId: string; batchId: string | null }>
+  | Readonly<{
+      kind: "left-behind";
+      issueRef: IssueRef | null;
+      operationId: string;
+      state: RemoteIntentState;
+      batchId: string | null;
+    }>;
 
 /** note: The durable attempt one recorded migration row carries (`origin.request.attempt`); 0 when absent. */
 function recordedMigrationAttempt(row: MigrationOutboxRow): number {
@@ -4614,25 +4643,100 @@ export async function admitRemoteBatch(
       );
     };
 
+    // Classify every window item against its recorded rows. An enqueued item frozen under an older
+    // observation is rebound to this batch; changed content abandons the provably-unsent row and
+    // freezes the new content at the next attempt; an in-flight item stays in its own batch.
+    const batchOrigin = (batchId: string): Readonly<{ revision: number; asOf: string | null }> | undefined => {
+      const row = db
+        .prepare("select observation_revision, as_of from remote_outbox_batches where batch_id = ?")
+        .get(batchId) as { observation_revision?: unknown; as_of?: unknown } | undefined;
+      if (row === undefined || typeof row.observation_revision !== "number") return undefined;
+      return { revision: row.observation_revision, asOf: typeof row.as_of === "string" ? row.as_of : null };
+    };
+    const replayedOrRebound = (
+      issueRef: IssueRef | null,
+      operationId: string,
+      batchId: string | null,
+    ): MigrationWindowPlan => {
+      if (batchId === null) {
+        throw new StoreError(
+          "collaboration.unreadable",
+          `Migration item ${operationId} is enqueued outside any batch, so this window cannot rebind it. Nothing was ` +
+            "admitted.",
+          { operationId },
+        );
+      }
+      const origin = batchOrigin(batchId);
+      if (origin === undefined) {
+        throw new StoreError(
+          "collaboration.unreadable",
+          `Migration item ${operationId} names batch ${batchId}, which this cache does not record. Nothing was admitted.`,
+          { operationId, batchId },
+        );
+      }
+      const sameObservation = origin.revision === scope.observationRevision && origin.asOf === scope.asOf;
+      return sameObservation
+        ? { kind: "replayed", issueRef, operationId, batchId }
+        : { kind: "rebound", issueRef, operationId, previousBatchId: batchId };
+    };
+
     const windowPlan: MigrationWindowPlan[] = [];
     for (const [offset, item] of slice.entries()) {
       const key = keyOf(item.issueRef);
       const history = historyOf(key);
       const current = currentOf(history);
-      if (current !== undefined && current.row.state !== "abandoned") {
-        const fresh = candidateEvent(current.row.operationId, item.issueRef, index + offset);
-        assertRecordedContent(key, current, fresh.event);
-        windowPlan.push({ kind: "replayed", operationId: current.row.operationId, issueRef: item.issueRef });
+      if (current === undefined) {
+        if (observedRefs.has(item.issueRef)) refuseForeign(item.issueRef);
+        windowPlan.push({
+          kind: "outstanding",
+          issueRef: item.issueRef,
+          keyPart: item.issueRef,
+          position: index + offset,
+          attempt: 1,
+        });
         continue;
       }
-      if (observedRefs.has(item.issueRef)) refuseForeign(item.issueRef);
-      windowPlan.push({
-        kind: "outstanding",
-        issueRef: item.issueRef,
-        keyPart: item.issueRef,
-        position: index + offset,
-        attempt: nextAttemptOf(history),
-      });
+      const row = current.row;
+      if (row.state === "unconfirmed" || row.state === "conflict") {
+        windowPlan.push({
+          kind: "left-behind",
+          issueRef: item.issueRef,
+          operationId: row.operationId,
+          state: row.state,
+          batchId: row.batchId,
+        });
+        continue;
+      }
+      const fresh = candidateEvent(row.operationId, item.issueRef, index + offset);
+      if (row.state === "confirmed") {
+        assertRecordedContent(key, current, fresh.event);
+        windowPlan.push({ kind: "replayed", issueRef: item.issueRef, operationId: row.operationId, batchId: row.batchId });
+        continue;
+      }
+      // `enqueued` or `abandoned`: never sent, so its content may still be re-frozen.
+      if (row.state === "abandoned") {
+        windowPlan.push({
+          kind: "outstanding",
+          issueRef: item.issueRef,
+          keyPart: item.issueRef,
+          position: index + offset,
+          attempt: nextAttemptOf(history),
+        });
+        continue;
+      }
+      const unchanged = sameIssueContent(storedRequest(intentRow(db, row.operationId)).request.event, fresh.event);
+      windowPlan.push(
+        unchanged
+          ? replayedOrRebound(item.issueRef, row.operationId, row.batchId)
+          : {
+              kind: "content-changed",
+              issueRef: item.issueRef,
+              keyPart: item.issueRef,
+              position: index + offset,
+              attempt: nextAttemptOf(history),
+              previousOperationId: row.operationId,
+            },
+      );
     }
     const milestoneConflict = (
       key: string,
@@ -4668,32 +4772,48 @@ export async function admitRemoteBatch(
               { milestoneId: entry.milestoneId },
             );
           }
-          windowPlan.push({
-            kind: "outstanding",
-            issueRef: null,
-            keyPart: "milestones",
-            position: 0,
-            attempt: 1,
-          });
+          windowPlan.push({ kind: "outstanding", issueRef: null, keyPart: "milestones", position: 0, attempt: 1 });
         }
       } else {
-        const recorded = recordedSourceMilestones(current.row);
+        const row = current.row;
+        const recorded = recordedSourceMilestones(row);
         const same = sameMilestoneSet(recorded, suppliedMilestones);
-        if (current.row.state !== "abandoned") {
-          if (!same) throw milestoneConflict(key, current, recorded);
-          windowPlan.push({ kind: "replayed", operationId: current.row.operationId, issueRef: null });
-        } else if (suppliedMilestones.length === 0) {
-          if (!same) throw milestoneConflict(key, current, recorded);
-          windowPlan.push({ kind: "replayed", operationId: current.row.operationId, issueRef: null });
-        } else {
-          // A provably-unsent attempt is retried with the content present now, equal or edited.
+        if (row.state === "unconfirmed" || row.state === "conflict") {
           windowPlan.push({
-            kind: "outstanding",
+            kind: "left-behind",
+            issueRef: null,
+            operationId: row.operationId,
+            state: row.state,
+            batchId: row.batchId,
+          });
+        } else if (row.state === "confirmed") {
+          if (!same) throw milestoneConflict(key, current, recorded);
+          windowPlan.push({ kind: "replayed", issueRef: null, operationId: row.operationId, batchId: row.batchId });
+        } else if (row.state === "abandoned") {
+          if (suppliedMilestones.length === 0) {
+            if (!same) throw milestoneConflict(key, current, recorded);
+            windowPlan.push({ kind: "replayed", issueRef: null, operationId: row.operationId, batchId: row.batchId });
+          } else {
+            // A provably-unsent attempt is retried with the content present now, equal or edited.
+            windowPlan.push({
+              kind: "outstanding",
+              issueRef: null,
+              keyPart: "milestones",
+              position: 0,
+              attempt: nextAttemptOf(history),
+            });
+          }
+        } else if (!same) {
+          windowPlan.push({
+            kind: "content-changed",
             issueRef: null,
             keyPart: "milestones",
             position: 0,
             attempt: nextAttemptOf(history),
+            previousOperationId: row.operationId,
           });
+        } else {
+          windowPlan.push(replayedOrRebound(null, row.operationId, row.batchId));
         }
       }
     }
@@ -4706,9 +4826,115 @@ export async function admitRemoteBatch(
       );
     }
 
-    const frozenItems: string[] = [];
+    const recordedBatch = (): Readonly<{ batchId: string; attemptId: string }> => {
+      const batch = db
+        .prepare(
+          "select batch_id, attempt_id from remote_outbox_batches where kind = 'migration' and generation = ? " +
+            "and project_key = ? and from_index = ? and origin_json = ? order by admitted_at desc, batch_id desc limit 1",
+        )
+        .get(generation, projectKey, index, originJson) as { batch_id?: unknown; attempt_id?: unknown } | undefined;
+      if (batch === undefined || typeof batch.batch_id !== "string" || typeof batch.attempt_id !== "string") {
+        throw new StoreError(
+          "remote.dispatch-refused",
+          "Every item of this window already holds a recorded outcome, and no batch record names them. Inspect each with " +
+            "`mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>`; nothing was admitted.",
+          { migrationId: manifest.migrationId, from: index },
+        );
+      }
+      return { batchId: batch.batch_id, attemptId: batch.attempt_id };
+    };
+    const attach = windowPlan.some(
+      (plan) => plan.kind === "outstanding" || plan.kind === "content-changed" || plan.kind === "rebound",
+    );
+    let admitted: Readonly<{ batchId: string; attemptId: string }>;
+    if (attach) {
+      const batchId = randomUUID();
+      const attemptId = randomUUID();
+      const at = nowRfc3339();
+      const members = windowPlan.filter(
+        (plan) => plan.kind !== "replayed" && plan.kind !== "left-behind",
+      ).length;
+      db.prepare(
+        "insert into remote_outbox_batches(batch_id, attempt_id, kind, generation, project_key, origin_json, " +
+          "observation_revision, as_of, item_count, from_index, admitted_at) " +
+          "values (?, ?, 'migration', ?, ?, ?, ?, ?, ?, ?, ?)",
+      ).run(
+        batchId,
+        attemptId,
+        generation,
+        projectKey,
+        originJson,
+        scope.observationRevision,
+        scope.asOf ?? at,
+        members,
+        index,
+        at,
+      );
+      admitted = { batchId, attemptId };
+    } else {
+      admitted = recordedBatch();
+    }
+
+    const at = nowRfc3339();
+    const attachRow = db.prepare(
+      "update remote_outbox set batch_id = ? where operation_id = ? and state = 'enqueued'",
+    );
+    const abandonRow = db.prepare(
+      "update remote_outbox set state = 'abandoned', abandon_reason = 'content-changed', updated_at = ? " +
+        "where operation_id = ? and state = 'enqueued'",
+    );
+    const items: RemoteBatchAdmissionItem[] = [];
+    const leftBehind: RemoteBatchLeftBehindItem[] = [];
     for (const plan of windowPlan) {
-      if (plan.kind !== "outstanding") continue;
+      if (plan.kind === "left-behind") {
+        leftBehind.push({
+          operationId: plan.operationId,
+          issueRef: plan.issueRef,
+          state: plan.state,
+          attemptId: intentRow(db, plan.operationId).attemptId,
+        });
+        continue;
+      }
+      if (plan.kind === "replayed") {
+        const row = intentRow(db, plan.operationId);
+        items.push({
+          operationId: plan.operationId,
+          issueRef: plan.issueRef,
+          state: "replayed",
+          intentState: row.state,
+          attemptId: row.attemptId,
+        });
+        continue;
+      }
+      if (plan.kind === "rebound") {
+        const changed = attachRow.run(admitted.batchId, plan.operationId) as { changes?: number };
+        if (changed.changes !== 1) {
+          throw new StoreError(
+            "remote.dispatch-refused",
+            `Operation ${plan.operationId} changed state while this window rebound it; nothing was admitted.`,
+            { operationId: plan.operationId },
+          );
+        }
+        items.push({
+          operationId: plan.operationId,
+          issueRef: plan.issueRef,
+          state: "rebound",
+          intentState: "enqueued",
+          attemptId: null,
+        });
+        continue;
+      }
+      if (plan.kind === "content-changed") {
+        const abandoned = abandonRow.run(at, plan.previousOperationId) as { changes?: number };
+        if (abandoned.changes !== 1) {
+          throw new StoreError(
+            "remote.dispatch-refused",
+            `Operation ${plan.previousOperationId} changed state while this window replaced its content; nothing was ` +
+              "admitted.",
+            { operationId: plan.previousOperationId },
+          );
+        }
+      }
       const operationId = derivedOperationUuid(
         `migrate:${manifest.migrationId}:${plan.keyPart}:${String(plan.attempt)}`,
       );
@@ -4732,95 +4958,38 @@ export async function admitRemoteBatch(
         origin,
         keyOf(plan.keyPart),
       );
-      frozenItems.push(freezeIntentOn(handle, freezePlan).operationId);
-    }
-
-    // Every frozen item stays `enqueued` with no attempt id: no permit has been issued, so a lost
-    // admission response leaves the whole window provably unsent (migrate-dispatch issues the one
-    // permit). A window with nothing to freeze answers with the batch that already admitted it.
-    const recordedBatch = (): Readonly<{ batchId: string; attemptId: string }> => {
-      const batch = db
-        .prepare(
-          "select batch_id, attempt_id from remote_outbox_batches where kind = 'migration' and generation = ? " +
-            "and project_key = ? and from_index = ? and origin_json = ? order by admitted_at desc, batch_id desc limit 1",
-        )
-        .get(generation, projectKey, index, originJson) as { batch_id?: unknown; attempt_id?: unknown } | undefined;
-      if (batch === undefined || typeof batch.batch_id !== "string" || typeof batch.attempt_id !== "string") {
+      const intent = freezeIntentOn(handle, freezePlan);
+      const attached = attachRow.run(admitted.batchId, intent.operationId) as { changes?: number };
+      if (attached.changes !== 1) {
         throw new StoreError(
           "remote.dispatch-refused",
-          "Every item of this window already holds a recorded outcome, and no batch record names them. Inspect each with " +
-            "`mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>`; nothing was admitted.",
-          { migrationId: manifest.migrationId, from: index },
+          `Operation ${intent.operationId} changed state while its batch was admitted; nothing was admitted.`,
+          { operationId: intent.operationId },
         );
       }
-      return { batchId: batch.batch_id, attemptId: batch.attempt_id };
-    };
-    const admitted =
-      frozenItems.length === 0
-        ? recordedBatch()
-        : (() => {
-            const batchId = randomUUID();
-            const attemptId = randomUUID();
-            const at = nowRfc3339();
-            db.prepare(
-              "insert into remote_outbox_batches(batch_id, attempt_id, kind, generation, project_key, origin_json, " +
-                "observation_revision, as_of, item_count, from_index, admitted_at) " +
-                "values (?, ?, 'migration', ?, ?, ?, ?, ?, ?, ?, ?)",
-            ).run(
-              batchId,
-              attemptId,
-              generation,
-              projectKey,
-              originJson,
-              scope.observationRevision,
-              scope.asOf ?? at,
-              frozenItems.length,
-              index,
-              at,
-            );
-            const attach = db.prepare(
-              "update remote_outbox set batch_id = ? where operation_id = ? and state = 'enqueued'",
-            );
-            for (const operationId of frozenItems) {
-              const changed = attach.run(batchId, operationId) as { changes?: number };
-              if (changed.changes !== 1) {
-                throw new StoreError(
-                  "remote.dispatch-refused",
-                  `Operation ${operationId} changed state while its batch was admitted; nothing was admitted.`,
-                  { operationId },
-                );
-              }
-            }
-            return { batchId, attemptId };
-          })();
-
-    const items: RemoteBatchAdmissionItem[] = [];
-    let outstandingIndex = 0;
-    for (const plan of windowPlan) {
-      if (plan.kind === "replayed") {
-        const row = intentRow(db, plan.operationId);
-        items.push({
-          operationId: plan.operationId,
-          issueRef: plan.issueRef,
-          state: "replayed",
-          intentState: row.state,
-          attemptId: row.attemptId,
-        });
-        continue;
-      }
-      const frozen = frozenItems[outstandingIndex];
-      outstandingIndex += 1;
-      if (frozen === undefined) {
-        throw new StoreError("store.corrupt", "An outstanding window item was never frozen; nothing was admitted.");
-      }
       items.push({
-        operationId: frozen,
+        operationId: intent.operationId,
         issueRef: plan.issueRef,
-        state: "outstanding",
+        state: plan.kind === "content-changed" ? "content-changed" : "outstanding",
         intentState: "enqueued",
         attemptId: null,
       });
     }
+
+    // A prior batch that no longer holds an enqueued item can never dispatch again: keep its identity
+    // for receipts and inspection, and mark it superseded.
+    const prior = new Set<string>();
+    for (const row of recordedRows) if (row.batchId !== null && row.batchId !== admitted.batchId) prior.add(row.batchId);
+    const supersede = db.prepare(
+      "update remote_outbox_batches set state = 'superseded' where batch_id = ? and state = 'admitted'",
+    );
+    for (const batchId of prior) {
+      const enqueued = db
+        .prepare("select count(*) as n from remote_outbox where batch_id = ? and state = 'enqueued'")
+        .get(batchId) as { n?: unknown };
+      if (enqueued.n === 0) supersede.run(batchId);
+    }
+
     return {
       kind: "admitted",
       batchId: admitted.batchId,
@@ -4828,6 +4997,7 @@ export async function admitRemoteBatch(
       from: index,
       total: manifest.issues.length,
       items,
+      leftBehind,
     } satisfies RemoteBatchAdmission;
   });
 }
@@ -4941,17 +5111,20 @@ export async function dispatchRemoteBatch(
       (db
         .prepare("select count(*) as n from remote_outbox where batch_id = ? and state = 'enqueued'")
         .get(batchId) as { n?: unknown }).n as number;
-    const stateAnswer = (): RemoteBatchDispatch => ({
+    const emptyState = (): RemoteBatchDispatch => ({
       kind: "state",
       batchId,
-      remaining: remainingCount(),
-      items: memberRows(),
+      operationId: null,
+      attemptId: null,
+      state: null,
+      requestHash: null,
+      remaining: 0,
     });
     if (addressed === null) {
       const next = db
         .prepare("select operation_id from remote_outbox where batch_id = ? and state = 'enqueued' order by rowid limit 1")
         .get(batchId) as { operation_id?: unknown } | undefined;
-      if (typeof next?.operation_id !== "string") return stateAnswer();
+      if (typeof next?.operation_id !== "string") return emptyState();
       addressed = intentRow(db, next.operation_id);
     }
     const item = addressed;
@@ -4962,6 +5135,17 @@ export async function dispatchRemoteBatch(
           `${item.projectKey}; no permit can be issued. Nothing was sent.`,
         { batchId, operationId: item.operationId },
       );
+    }
+    if (item.state !== "enqueued") {
+      return {
+        kind: "state",
+        batchId,
+        operationId: item.operationId,
+        attemptId: item.attemptId,
+        state: item.state,
+        requestHash: item.requestHash,
+        remaining: remainingCount(),
+      } satisfies RemoteBatchDispatch;
     }
     const stored = storedRequest(item);
     assertFrozenBinding(db, stored.request.binding, item.operationId);
@@ -5020,13 +5204,12 @@ export async function dispatchRemoteBatch(
         );
       }
     };
-    const permitAnswer = (attemptId: string, replayed: boolean): RemoteBatchDispatch => ({
+    const permitAnswer = (attemptId: string): RemoteBatchDispatch => ({
       kind: "permit",
       version: 1,
       batchId,
       operationId: item.operationId,
       attemptId,
-      replayed,
       binding: stored.request.binding,
       observation,
       expiresAt: expiresAt!,
@@ -5034,19 +5217,6 @@ export async function dispatchRemoteBatch(
       frozenRequest: stored.request,
       remaining: remainingCount(),
     });
-    if (item.state === "unconfirmed") {
-      if (item.attemptId === null) {
-        throw new StoreError(
-          "collaboration.unreadable",
-          `Operation ${item.operationId} is unconfirmed without a recorded attempt id, so its permit cannot be ` +
-            "reproduced. Nothing was sent.",
-          { batchId, operationId: item.operationId },
-        );
-      }
-      assertWindow();
-      return permitAnswer(item.attemptId, true);
-    }
-    if (item.state !== "enqueued") return stateAnswer();
     assertWindow();
     const attemptId = randomUUID();
     const changed = db
@@ -5063,7 +5233,7 @@ export async function dispatchRemoteBatch(
         { batchId, operationId: item.operationId },
       );
     }
-    return permitAnswer(attemptId, false);
+    return permitAnswer(attemptId);
   });
 }
 

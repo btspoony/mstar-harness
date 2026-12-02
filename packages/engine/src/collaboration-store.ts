@@ -899,6 +899,22 @@ const COLLABORATION_CATALOG_HOME_SCHEMA: Migration = {
 };
 
 /**
+ * v10 `collaboration-batch-state` — an admitted batch a later re-admission has drained is marked
+ * `superseded`, so its identity is retained for receipts and inspection while it can no longer
+ * dispatch. Every lane takes the column; `admitted` is the default.
+ */
+const COLLABORATION_BATCH_STATE_V10_SQL = `
+alter table remote_outbox_batches add column state text not null default 'admitted'
+  check (state in ('admitted','superseded'));
+`;
+
+const COLLABORATION_BATCH_STATE_SCHEMA: Migration = {
+  version: 10,
+  name: "collaboration-batch-state",
+  sql: COLLABORATION_BATCH_STATE_V10_SQL,
+};
+
+/**
  * v9 `collaboration-remote-batch` - the durable proof that a bounded set of
  * outbox intents was admitted under ONE observation. Membership is a column on
  * each intent, so a re-admission can find its batch in one index probe instead
@@ -944,6 +960,7 @@ export const COLLABORATION_MIGRATIONS: readonly Migration[] = [
   COLLABORATION_ROADMAP_REMOVAL_SCHEMA,
   COLLABORATION_CATALOG_HOME_SCHEMA,
   COLLABORATION_REMOTE_BATCH_SCHEMA,
+  COLLABORATION_BATCH_STATE_SCHEMA,
 ];
 
 const COLLABORATION_REMOTE_TABLES: readonly string[] = [
@@ -1171,13 +1188,13 @@ const COLLABORATION_V8_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
-/** The current v9 inventory: v8 plus the batch table and its outbox membership column. */
+/** The current v10 inventory: v8 plus the batch table, its outbox membership column and the batch state. */
 export const COLLABORATION_CURRENT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ...COLLABORATION_V8_COLUMNS,
   remote_outbox: [...COLLABORATION_V8_COLUMNS.remote_outbox!, "batch_id", "migration_key"],
   remote_outbox_batches: [
     "batch_id", "attempt_id", "kind", "generation", "project_key", "origin_json", "observation_revision", "as_of",
-    "item_count", "from_index", "admitted_at",
+    "item_count", "from_index", "admitted_at", "state",
   ],
 };
 
@@ -3157,6 +3174,15 @@ export function applyCollaborationLadder(
       COLLABORATION_REMOTE_BATCH_SCHEMA.version,
       COLLABORATION_REMOTE_BATCH_SCHEMA.name,
       migrationChecksum(COLLABORATION_REMOTE_BATCH_SCHEMA),
+      nowRfc3339(),
+    );
+  }
+  if (appliedMax < COLLABORATION_BATCH_STATE_SCHEMA.version) {
+    db.exec(COLLABORATION_BATCH_STATE_SCHEMA.sql);
+    db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
+      COLLABORATION_BATCH_STATE_SCHEMA.version,
+      COLLABORATION_BATCH_STATE_SCHEMA.name,
+      migrationChecksum(COLLABORATION_BATCH_STATE_SCHEMA),
       nowRfc3339(),
     );
   }

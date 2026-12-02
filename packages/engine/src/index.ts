@@ -147,6 +147,8 @@ export type {
   RemoteBatchAdmission,
   RemoteBatchAdmissionItem,
   RemoteBatchDispatch,
+  RemoteBatchDispatchTarget,
+  RemoteBatchLeftBehindItem,
   RemoteBatchReceiptItem,
   RemoteBatchReceiptResult,
   ScopeCapabilities,
