@@ -162,10 +162,8 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
         id === "project.bind"
           ? "Run `mstar project bind --project <id> --provider linear --remote-project <name-or-id> --operation <id>`; workspace and team come from the .mstarc `[linear]` block. Inspect the current correspondence with `mstar project show --project <id>`."
           : id === "project.register"
-            ? "Run `mstar project register --project <id> --title <title> --operation <id> [--description <text>] [--path <projects-relative-path>] [--expect-store <n>]`."
             ? "Run `mstar project register --project <id> --title <title> --operation <id>`; optional --description, --path and --expect-store are accepted by the same verb."
             : id === "project.update"
-              ? "Run `mstar project update --project <id> [--title <title>] [--description <text>] [--lifecycle <active|archived|superseded>] --expect <revision> --operation <id> [--expect-store <n>]`."
               ? "Run `mstar project update --project <id> --expect <revision> --operation <id>`; optional --title, --description, --lifecycle and --expect-store are accepted by the same verb."
               : "Run `mstar project show --project <id>` with a registered project id.",
     });
