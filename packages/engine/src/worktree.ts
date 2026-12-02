@@ -933,6 +933,14 @@ const DISCOVERED_LOCAL_GIT_ENV = [
 
 const REPOSITORY_LOCAL_GIT_ENV = [...DISCOVERED_LOCAL_GIT_ENV, "GIT_NAMESPACE"] as const;
 
+const REQUIRED_LOCAL_GIT_ENV = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+] as const;
+
 const REPOSITORY_LOCAL_GIT_ENV_PREFIXES = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"] as const;
 
 const MINIMAL_GIT_ENV_KEYS = ["PATH", "HOME", "SystemRoot"] as const;
@@ -946,15 +954,35 @@ function minimalGitEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
+export function sanitizeRepositoryLocalGitEnv(
+  env: NodeJS.ProcessEnv,
+  names: Iterable<string>,
+  prefixes: readonly string[],
+  opts: { caseInsensitive?: boolean } = {},
+): NodeJS.ProcessEnv {
+  const insensitive = opts.caseInsensitive === true;
+  const blocked = new Set([...names].map((name) => (insensitive ? name.toLowerCase() : name)));
+  const stripped = prefixes.map((prefix) => (insensitive ? prefix.toLowerCase() : prefix));
+  const out: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) continue;
+    const probe = insensitive ? key.toLowerCase() : key;
+    if (blocked.has(probe)) continue;
+    if (stripped.some((prefix) => probe.startsWith(prefix))) continue;
+    out[key] = value;
+  }
+  return out;
+}
+
 type ResolvedBoundaryEnv =
   | { ok: true; env: NodeJS.ProcessEnv }
   | { ok: false; detail: string; cancelled: boolean };
 
-async function resolveBoundaryEnv(gitPath: string, signal?: AbortSignal): Promise<ResolvedBoundaryEnv> {
+async function resolveBoundaryEnv(gitPath: string, repo: string, signal?: AbortSignal): Promise<ResolvedBoundaryEnv> {
   const run = await boundedProcess({
     file: gitPath,
     args: ["rev-parse", "--local-env-vars"],
-    cwd: process.cwd(),
+    cwd: repo,
     env: minimalGitEnv(),
     timeoutMs: gitProbeTimeoutMs(),
     signal,
@@ -982,15 +1010,10 @@ async function resolveBoundaryEnv(gitPath: string, signal?: AbortSignal): Promis
     if (!/^GIT_[A-Z0-9_]+$/.test(name)) return invalid(`malformed variable name ${JSON.stringify(name)}`);
     discovered.add(name);
   }
-  const missing = DISCOVERED_LOCAL_GIT_ENV.filter((name) => !discovered.has(name));
+  const missing = REQUIRED_LOCAL_GIT_ENV.filter((name) => !discovered.has(name));
   if (missing.length > 0) return invalid(`incomplete variable set: missing ${missing.join(", ")}`);
   const names = new Set<string>([...REPOSITORY_LOCAL_GIT_ENV, ...discovered]);
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (names.has(key)) continue;
-    if ([...prefixes].some((prefix) => key.startsWith(prefix))) continue;
-    if (value !== undefined) env[key] = value;
-  }
+  const env = sanitizeRepositoryLocalGitEnv(process.env, names, [...prefixes], { caseInsensitive: process.platform === "win32" });
   return { ok: true, env };
 }
 
@@ -1335,7 +1358,7 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
     return gate(violations);
   }
 
-  const resolvedEnv = await resolveBoundaryEnv(gitPath, signal);
+  const resolvedEnv = await resolveBoundaryEnv(gitPath, repo, signal);
   if (!resolvedEnv.ok) {
     if (resolvedEnv.cancelled) {
       violations.push(cancelledViolation("while resolving the repository-local Git environment"));
@@ -1346,7 +1369,7 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
         "high",
         "worktree.commit.env-unresolved",
         `cannot resolve the repository-local Git environment with git rev-parse --local-env-vars: ${resolvedEnv.detail}`,
-        "Verify git is executable and git rev-parse --local-env-vars succeeds with a minimal PATH/HOME environment, then rerun.",
+        "Ensure the gitPath used for this check is a supported Git that forwards `git rev-parse --local-env-vars` completely (fix the wrapper), then rerun.",
       ),
     );
     return gate(violations);

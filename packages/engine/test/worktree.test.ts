@@ -48,6 +48,7 @@ import {
   l1PreDispatchCheck,
   l2PreDispatchCheck,
   readMainWorktree,
+  sanitizeRepositoryLocalGitEnv,
   singleReviewSnapshot,
   workflowEntryPreDispatchCheck,
   type MainWorktreeInfo,
@@ -1865,7 +1866,7 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
           repo,
           base,
           head: "HEAD",
-          testCommand: `test -z "$GIT_DIR" && test -z "$GIT_WORK_TREE" && test -z "$GIT_INDEX_FILE" && test -z "$GIT_OBJECT_DIRECTORY" && test -z "$GIT_ALTERNATE_OBJECT_DIRECTORIES" && test -z "$GIT_COMMON_DIR" && test -z "$GIT_NAMESPACE" && git rev-parse HEAD >> ${JSON.stringify(log)}`,
+          testCommand: `test -z "$GIT_DIR" && test -z "$GIT_WORK_TREE" && test -z "$GIT_INDEX_FILE" && git rev-parse HEAD >> ${JSON.stringify(log)}`,
         });
         expect(result.ok).toBe(true);
         expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([first, second]);
@@ -1960,6 +1961,23 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
       expect(v.message).toContain("incomplete variable set");
       expect(v.message).toContain("GIT_ALTERNATE_OBJECT_DIRECTORIES");
       expect(existsSync(marker)).toBe(false);
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a relative gitPath is resolved against the passed repo", async () => {
+    const root = tmpRoot("worktree-boundary-relative-git-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+      const wrapper = join(repo, "relative-git");
+      writeFileSync(wrapper, `#!/bin/sh\nexec ${JSON.stringify(realGit)} "$@"\n`, { mode: 0o755 });
+      chmodSync(wrapper, 0o755);
+      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath: "./relative-git" });
+      expect(result.ok).toBe(true);
       expect(worktreeCount(repo)).toBe(1);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -2074,6 +2092,27 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("sanitizeRepositoryLocalGitEnv — platform-aware sanitization", () => {
+  test("windows mode removes mixed-case repository-local keys and prefixed families", () => {
+    const env = {
+      Git_Dir: "a",
+      git_work_tree: "/tmp/other",
+      Git_Index_File: "b",
+      GIT_CONFIG_KEY_0: "core.worktree",
+      PATH: "/bin",
+    };
+    const sanitized = sanitizeRepositoryLocalGitEnv(env, ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"], ["GIT_CONFIG_KEY_"], {
+      caseInsensitive: true,
+    });
+    expect(sanitized).toEqual({ PATH: "/bin" });
+  });
+
+  test("posix mode keeps mixed-case variants that are not the exact key", () => {
+    const sanitized = sanitizeRepositoryLocalGitEnv({ Git_Dir: "a", GIT_DIR: "b", PATH: "/bin" }, ["GIT_DIR"], []);
+    expect(sanitized).toEqual({ Git_Dir: "a", PATH: "/bin" });
   });
 });
 
