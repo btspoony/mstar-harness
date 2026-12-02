@@ -864,8 +864,12 @@ describe("store activation barrier", () => {
     );
     expect(pending.message).toContain("verified pair");
     const recovery = (pending as Error & { recovery?: string }).recovery ?? "";
-    expect(recovery).toContain("mstar store execution restore");
+    expect(recovery).toContain("mstar store execution restore-preview");
+    expect(recovery).toContain("mstar store execution restore --harness");
+    expect(recovery).toContain("--preview <preview>");
+    expect(recovery).toContain("--operator <name> --authorization <ref>");
     expect(recovery).toContain("re-run mstar store activate");
+    expect(recovery).not.toContain("execution restore --backup");
     expect(existsSync(storePath)).toBe(false);
 
     (await initializeStore(fixture.context)).close();
