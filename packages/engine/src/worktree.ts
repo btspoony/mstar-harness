@@ -936,32 +936,45 @@ function minimalGitEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-type ResolvedBoundaryEnv = { ok: true; env: NodeJS.ProcessEnv } | { ok: false; detail: string };
+type ResolvedBoundaryEnv =
+  | { ok: true; env: NodeJS.ProcessEnv }
+  | { ok: false; detail: string; cancelled: boolean };
 
-async function resolveBoundaryEnv(gitPath: string): Promise<ResolvedBoundaryEnv> {
+async function resolveBoundaryEnv(gitPath: string, signal?: AbortSignal): Promise<ResolvedBoundaryEnv> {
   const run = await boundedProcess({
     file: gitPath,
     args: ["rev-parse", "--local-env-vars"],
     cwd: process.cwd(),
     env: minimalGitEnv(),
     timeoutMs: gitProbeTimeoutMs(),
+    signal,
     maxOutputBytes: COMMIT_BOUNDARY_GIT_BUFFER,
   });
-  if (run.error !== undefined) return { ok: false, detail: run.error };
-  if (run.overflowed) return { ok: false, detail: "git rev-parse --local-env-vars exceeded the output budget" };
-  if (run.timedOut) return { ok: false, detail: `git rev-parse --local-env-vars timed out after ${gitProbeTimeoutMs()}ms (${terminationNote(run.termination)})` };
+  const invalid = (detail: string): ResolvedBoundaryEnv => ({ ok: false, detail, cancelled: false });
+  if (run.cancelled) return { ok: false, detail: "cancelled", cancelled: true };
+  if (run.error !== undefined) return invalid(run.error);
+  if (run.overflowed) return invalid("git rev-parse --local-env-vars exceeded the output budget");
+  if (run.timedOut) return invalid(`git rev-parse --local-env-vars timed out after ${gitProbeTimeoutMs()}ms (${terminationNote(run.termination)})`);
   if (run.status !== 0) {
-    return { ok: false, detail: run.stderr.trim() || `git rev-parse --local-env-vars exited ${run.status === null ? `by ${run.signal ?? "a signal"}` : run.status}` };
+    return invalid(run.stderr.trim() || `git rev-parse --local-env-vars exited ${run.status === null ? `by ${run.signal ?? "a signal"}` : run.status}`);
   }
-  const names = new Set<string>(REPOSITORY_LOCAL_GIT_ENV);
+  const lines = run.stdout.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "");
+  if (lines.length === 0) return invalid("git rev-parse --local-env-vars produced no variable names");
+  const discovered = new Set<string>();
   const prefixes = new Set<string>(REPOSITORY_LOCAL_GIT_ENV_PREFIXES);
-  for (const line of run.stdout.split(/\r?\n/)) {
-    const name = line.trim();
-    if (name === "") continue;
+  for (const name of lines) {
     const template = name.indexOf("<");
-    if (template > 0) prefixes.add(name.slice(0, template));
-    else if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) names.add(name);
+    if (template > 0) {
+      if (!/^GIT_[A-Z0-9_]+<n>$/.test(name)) return invalid(`malformed variable name ${JSON.stringify(name)}`);
+      prefixes.add(name.slice(0, template));
+      continue;
+    }
+    if (!/^GIT_[A-Z0-9_]+$/.test(name)) return invalid(`malformed variable name ${JSON.stringify(name)}`);
+    discovered.add(name);
   }
+  const missing = ["GIT_DIR", "GIT_INDEX_FILE"].filter((name) => !discovered.has(name));
+  if (missing.length > 0) return invalid(`incomplete variable set: missing ${missing.join(", ")}`);
+  const names = new Set<string>([...REPOSITORY_LOCAL_GIT_ENV, ...discovered]);
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (names.has(key)) continue;
@@ -1312,8 +1325,12 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
     return gate(violations);
   }
 
-  const resolvedEnv = await resolveBoundaryEnv(gitPath);
+  const resolvedEnv = await resolveBoundaryEnv(gitPath, signal);
   if (!resolvedEnv.ok) {
+    if (resolvedEnv.cancelled) {
+      violations.push(cancelledViolation("while resolving the repository-local Git environment"));
+      return gate(violations);
+    }
     violations.push(
       violation(
         "high",

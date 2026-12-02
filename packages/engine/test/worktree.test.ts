@@ -1880,7 +1880,7 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
-  test("the authoritative local Git env set is stripped from plumbing and the test shell", async () => {
+  test("every discovered local Git variable is stripped from plumbing and the test shell", async () => {
     const root = tmpRoot("worktree-boundary-local-env-");
     try {
       const { repo, base } = boundaryRepo(root);
@@ -1898,17 +1898,21 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
       const other = join(root, "other");
       mkdirSync(other);
       git(["init", "-q"], other);
-      const injected = {
-        GIT_SHALLOW_FILE: join(other, "shallow"),
-        GIT_CONFIG_COUNT: "1",
-        GIT_CONFIG_KEY_0: "core.worktree",
-        GIT_CONFIG_VALUE_0: other,
-      };
       const previous: Record<string, string | undefined> = {};
-      for (const [key, value] of Object.entries(injected)) {
-        previous[key] = process.env[key];
+      let counter = 0;
+      const inject = (key: string, value: string): void => {
+        if (!(key in previous)) previous[key] = process.env[key];
         process.env[key] = value;
+      };
+      for (const name of authoritative) {
+        const template = name.indexOf("<");
+        if (template > 0) inject(`${name.slice(0, template)}0`, `injected-${++counter}`);
+        else inject(name, `injected-${++counter}`);
       }
+      inject("GIT_CONFIG_COUNT", "1");
+      inject("GIT_CONFIG_KEY_0", "core.worktree");
+      inject("GIT_CONFIG_VALUE_0", other);
+      inject("GIT_SHALLOW_FILE", join(other, "shallow"));
       try {
         const result = await commitBoundaryCheck({
           repo,
@@ -1919,19 +1923,75 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
         expect(result.ok).toBe(true);
         expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([first, second]);
         const shellEnv = readFileSync(envFile, "utf8").split("\n");
-        for (const name of authoritative) {
+        const checked = [...authoritative, "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_COUNT", "GIT_SHALLOW_FILE"];
+        for (const name of checked) {
           const template = name.indexOf("<");
           const token = template > 0 ? name.slice(0, template) : `${name}=`;
           expect(shellEnv.some((line) => line.startsWith(token))).toBe(false);
-        }
-        for (const key of Object.keys(injected)) {
-          expect(shellEnv.some((line) => line.startsWith(`${key}=`))).toBe(false);
         }
       } finally {
         for (const [key, value] of Object.entries(previous)) {
           if (value === undefined) delete process.env[key];
           else process.env[key] = value;
         }
+      }
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a stalled local-env discovery is cancelled with the invocation signal", async () => {
+    const root = tmpRoot("worktree-boundary-env-abort-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const marker = join(root, "discovery-started");
+      const gitPath = fakeGitFixture(
+        root,
+        `if [ "$1" = "rev-parse" ] && [ "$2" = "--local-env-vars" ]; then : > ${JSON.stringify(marker)}; sleep 30; fi`,
+      );
+      const controller = new AbortController();
+      const watcher = setInterval(() => {
+        if (existsSync(marker)) controller.abort();
+      }, 20);
+      try {
+        const started = Date.now();
+        const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath, signal: controller.signal });
+        expect(Date.now() - started).toBeLessThan(5_000);
+        expect(codesOf(result)).toEqual(["worktree.commit.cancelled"]);
+        expect(findViolation(result, "worktree.commit.cancelled")?.message).toContain("repository-local Git environment");
+        expect(worktreeCount(repo)).toBe(1);
+      } finally {
+        clearInterval(watcher);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("empty, malformed, or incomplete discovery output is refused as env-unresolved", async () => {
+    const root = tmpRoot("worktree-boundary-env-discovery-output-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const cases = [
+        { body: `if [ "$1" = "rev-parse" ] && [ "$2" = "--local-env-vars" ]; then exit 0; fi`, detail: "no variable names" },
+        {
+          body: `if [ "$1" = "rev-parse" ] && [ "$2" = "--local-env-vars" ]; then echo "not a variable"; exit 0; fi`,
+          detail: "malformed",
+        },
+        {
+          body: `if [ "$1" = "rev-parse" ] && [ "$2" = "--local-env-vars" ]; then echo "GIT_DIR"; exit 0; fi`,
+          detail: "incomplete",
+        },
+      ];
+      for (const { body, detail } of cases) {
+        const gitPath = fakeGitFixture(root, body);
+        const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath });
+        expect(codesOf(result)).toEqual(["worktree.commit.env-unresolved"]);
+        expect(findViolation(result, "worktree.commit.env-unresolved")?.message).toContain(detail);
+        expect(worktreeCount(repo)).toBe(1);
       }
     } finally {
       rmSync(root, { recursive: true, force: true });
