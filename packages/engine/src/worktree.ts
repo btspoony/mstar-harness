@@ -913,6 +913,22 @@ const COMMIT_BOUNDARY_OUTPUT_TAIL = 2000;
 
 type ProcessTermination = "process-group" | "direct-child" | "none";
 
+const REPOSITORY_LOCAL_GIT_ENV = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_NAMESPACE",
+] as const;
+
+function boundaryEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const key of REPOSITORY_LOCAL_GIT_ENV) delete env[key];
+  return env;
+}
+
 type BoundedProcessSpec = {
   file: string;
   args?: readonly string[];
@@ -951,6 +967,7 @@ function boundedProcess(spec: BoundedProcessSpec): Promise<BoundedProcessRun> {
   }
   const child = spawn(spec.file, spec.args === undefined ? [] : [...spec.args], {
     cwd: spec.cwd,
+    env: boundaryEnv(),
     shell: spec.shell === true,
     detached: process.platform !== "win32",
     stdio: ["ignore", "pipe", "pipe"],
@@ -1143,7 +1160,8 @@ function boundaryOutputTail(output: string): string {
 export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: CommitBoundaryOptions = {}): Promise<GateResult> {
   const violations: ValidationResult[] = [];
   const gitPath = opts.gitPath ?? "git";
-  const repo = input.repo?.trim() ?? "";
+  const rawRepo = input.repo ?? "";
+  const repo = rawRepo.trim() === "" ? "" : rawRepo;
   const base = input.base?.trim() ?? "";
   const head = input.head?.trim() ?? "";
   const testCommand = input.testCommand?.trim() ?? "";

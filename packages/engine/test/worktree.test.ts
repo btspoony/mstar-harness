@@ -1836,6 +1836,73 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
+  test("repository-local Git env vars neither redirect plumbing nor reach the test shell", async () => {
+    const root = tmpRoot("worktree-boundary-git-env-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      const log = join(root, "checked.log");
+      writeFileSync(log, "");
+      const first = commitStatus(repo, "ready one", "green 1");
+      const second = commitStatus(repo, "ready two", "green 2");
+      const other = join(root, "other");
+      mkdirSync(other);
+      git(["init", "-q"], other);
+      git(["config", "user.email", "other@example.com"], other);
+      git(["config", "user.name", "Other"], other);
+      writeFileSync(join(other, "README.md"), "other\n");
+      git(["add", "-A"], other);
+      git(["commit", "-q", "-m", "other"], other);
+      const previous = {
+        GIT_DIR: process.env.GIT_DIR,
+        GIT_WORK_TREE: process.env.GIT_WORK_TREE,
+        GIT_INDEX_FILE: process.env.GIT_INDEX_FILE,
+      };
+      process.env.GIT_DIR = join(other, ".git");
+      process.env.GIT_WORK_TREE = other;
+      process.env.GIT_INDEX_FILE = join(other, ".git", "index");
+      try {
+        const result = await commitBoundaryCheck({
+          repo,
+          base,
+          head: "HEAD",
+          testCommand: `test -z "$GIT_DIR" && test -z "$GIT_WORK_TREE" && test -z "$GIT_INDEX_FILE" && test -z "$GIT_OBJECT_DIRECTORY" && test -z "$GIT_ALTERNATE_OBJECT_DIRECTORIES" && test -z "$GIT_COMMON_DIR" && test -z "$GIT_NAMESPACE" && git rev-parse HEAD >> ${JSON.stringify(log)}`,
+        });
+        expect(result.ok).toBe(true);
+        expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([first, second]);
+      } finally {
+        for (const [key, value] of Object.entries(previous)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a checkout path with a trailing space is used verbatim", async () => {
+    const root = tmpRoot("worktree-boundary-trailing-space-");
+    try {
+      const repo = join(root, "repo ");
+      mkdirSync(repo);
+      git(["init", "-q"], repo);
+      git(["config", "user.email", "space@example.com"], repo);
+      git(["config", "user.name", "Space"], repo);
+      writeFileSync(join(repo, "README.md"), "fixture\n");
+      git(["add", "-A"], repo);
+      git(["commit", "-q", "-m", "initial"], repo);
+      const base = git(["rev-parse", "HEAD"], repo);
+      writeFileSync(join(repo, "status.txt"), "ready\n");
+      git(["add", "-A"], repo);
+      git(["commit", "-q", "-m", "green"], repo);
+      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" });
+      expect(result.ok).toBe(true);
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("testCommand with a NUL byte is refused by name", async () => {
     const root = tmpRoot("worktree-boundary-nul-");
     try {
