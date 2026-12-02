@@ -2280,6 +2280,7 @@ alter table project_milestones drop column target;
  */
 export const MIGRATION_24_SQL = `
 pragma defer_foreign_keys = ON;
+alter table store_meta add column legacy_input_retirement text check (legacy_input_retirement in ('started','complete'));
 create table catalog_relocation(
   id integer primary key check (id = 1),
   source_store_id text not null,
@@ -3673,6 +3674,7 @@ export async function initializeStore(
      */
     raiseSettlementSignal?: boolean;
     authorityState?: "active" | "staged";
+    legacyInputRetirement?: "started";
   } = {},
 ): Promise<StoreHandle> {
   assertStoreRuntimeSupported();
@@ -3727,10 +3729,11 @@ export async function initializeStore(
         now: () => at, busyTimeoutMs: timeout,
       });
       const authorityState = options.authorityState === "staged" ? "staged" : "active";
-      db.prepare("update store_meta set authority_state = ?, activated_at = ?, created_at = ? where id = 1").run(
+      db.prepare("update store_meta set authority_state = ?, activated_at = ?, created_at = ?, legacy_input_retirement = ? where id = 1").run(
         authorityState,
         authorityState === "active" ? at : null,
         at,
+        options.legacyInputRetirement ?? null,
       );
       db.prepare("update execution_meta set authority_state = ?, activated_at = ?, root_updated_at = ? where id = 1").run(
         authorityState,

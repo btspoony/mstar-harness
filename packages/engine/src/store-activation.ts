@@ -2522,7 +2522,7 @@ export type LegacyRetirementRow = LegacyRetirementEntry &
  */
 export async function assertDiscardLegacyApplicable(
   context: StoreContext,
-): Promise<{ epoch: number; resumed: boolean }> {
+): Promise<{ epoch: number; resumed: boolean; needsPlan: boolean }> {
   const notApplicable = (detail: string): StoreError =>
     Object.assign(
       new StoreError(
@@ -2539,16 +2539,19 @@ export async function assertDiscardLegacyApplicable(
     );
   const storePath = storeDbPath(context);
   let resumed = false;
+  let needsPlan = true;
   if (existsSync(storePath)) {
     let state: string | undefined;
+    let marker: string | null = null;
     let ledgerRows = 0;
     try {
       const handle = await openStore(context, "read");
       try {
-        const meta = handle.db.prepare("select authority_state from store_meta where id = 1").get() as
-          | { authority_state?: unknown }
+        const meta = handle.db.prepare("select authority_state, legacy_input_retirement from store_meta where id = 1").get() as
+          | { authority_state?: unknown; legacy_input_retirement?: unknown }
           | undefined;
         state = typeof meta?.authority_state === "string" ? meta.authority_state : undefined;
+        marker = typeof meta?.legacy_input_retirement === "string" ? meta.legacy_input_retirement : null;
         const row = handle.db.prepare("select count(*) as n from legacy_input_retirement").get() as
           | { n?: unknown }
           | undefined;
@@ -2560,8 +2563,11 @@ export async function assertDiscardLegacyApplicable(
       throw notApplicable("the existing execution store cannot be read");
     }
     if (state !== "staged") throw notApplicable(`the execution store is ${state ?? "unreadable"}, not staged`);
-    if (ledgerRows === 0) throw notApplicable("the staged execution store records no legacy-input retirement");
+    if (marker !== "started" && ledgerRows === 0) {
+      throw notApplicable("the staged execution store records neither a retirement marker nor a retirement ledger");
+    }
     resumed = true;
+    needsPlan = ledgerRows === 0;
   }
   let inspection: { storeId: string; epoch: number; state: string; activated: string | undefined };
   try {
@@ -2585,7 +2591,7 @@ export async function assertDiscardLegacyApplicable(
   if (recorded.storeId !== inspection.storeId || recorded.epoch !== inspection.epoch) {
     throw notApplicable("the recorded activation does not describe the live lane generation");
   }
-  return { epoch: inspection.epoch, resumed };
+  return { epoch: inspection.epoch, resumed, needsPlan };
 }
 
 export async function readLegacyRetirement(context: StoreContext): Promise<LegacyRetirementRow[]> {
@@ -2782,10 +2788,16 @@ export async function retireLegacyInputs(
   context: StoreContext,
   root: string,
   plan: readonly { kind: string; fromPath: string; toPath: string }[] | null,
-  resumed: boolean,
 ): Promise<LegacyRetirementRow[]> {
-  if (!resumed) {
-    const entries: LegacyRetirementEntry[] = (plan ?? []).map((input) => ({
+  let rows = await readLegacyRetirement(context);
+  if (rows.length === 0) {
+    if (plan === null) {
+      throw new StoreError(
+        "store.corrupt",
+        "the retirement ledger records no input and this attempt supplied no plan; nothing was retired.",
+      );
+    }
+    const entries: LegacyRetirementEntry[] = plan.map((input) => ({
       kind: input.kind,
       fromPath: input.fromPath,
       toPath: input.toPath,
@@ -2795,8 +2807,8 @@ export async function retireLegacyInputs(
       if (existsSync(entry.toPath)) throw retirementDestinationOccupied(entry.toPath);
     }
     await planLegacyRetirement(context, entries);
+    rows = await readLegacyRetirement(context);
   }
-  let rows = await readLegacyRetirement(context);
   if (rows.length === 0) {
     await activateStagedExecutionStore(context);
     return rows;
@@ -2861,7 +2873,10 @@ export async function activateStagedExecutionStore(context: StoreContext): Promi
     try {
       const at = nowRfc3339();
       const store = handle.db
-        .prepare("update store_meta set authority_state = 'active', activated_at = ? where id = 1 and authority_state = 'staged'")
+        .prepare(
+          "update store_meta set authority_state = 'active', activated_at = ?, legacy_input_retirement = 'complete' " +
+            "where id = 1 and authority_state = 'staged'",
+        )
         .run(at);
       const execution = handle.db
         .prepare(

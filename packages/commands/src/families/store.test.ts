@@ -579,6 +579,36 @@ test("store init --discard-legacy removes its fresh staged store when retirement
   }
 });
 
+test("store init --discard-legacy resumes a staged store published before the first ledger row", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-crash-window-"));
+  try {
+    const { harness, context } = await pendingDiscardRecovery(root);
+    (await initializeStore(context, { authorityState: "staged", legacyInputRetirement: "started" })).close();
+    expect(await readLegacyRetirement(context)).toEqual([]);
+
+    const resumed = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(resumed.status, resumed.status !== "ok" ? JSON.stringify(resumed) : "").toBe("ok");
+    if (resumed.status !== "ok") throw new Error("expected the crash-window retry to succeed");
+    const data = resumed.data as { resumed: boolean; discardedInputs: unknown[]; authorityState: string };
+    expect(data.resumed).toBe(true);
+    expect(data.authorityState).toBe("active");
+    expect(data.discardedInputs).toHaveLength(3);
+    const ledger = await readLegacyRetirement(context);
+    expect(ledger.every((row) => row.state === "moved")).toBe(true);
+    const store = await openStore(context, "read");
+    try {
+      expect(store.db.prepare("select authority_state, legacy_input_retirement from store_meta where id = 1").get()).toEqual({
+        authority_state: "active",
+        legacy_input_retirement: "complete",
+      });
+    } finally {
+      store.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("store init --discard-legacy creates no store when the legacy input layout is unusable", async () => {
   const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-preflight-layout-"));
   try {
@@ -1131,7 +1161,8 @@ function rewindToReleasedSchema(harness: string): void {
       "drop table if exists catalog_relocation;" +
         "drop table if exists legacy_input_retirement;" +
         "drop table if exists execution_collaboration_intents_legacy;" +
-        "drop table if exists catalog_project_identity_legacy;",
+        "drop table if exists catalog_project_identity_legacy;" +
+        "alter table store_meta drop column legacy_input_retirement;",
     );
     if (effortVersion >= fenceVersion) {
       rewind.exec(

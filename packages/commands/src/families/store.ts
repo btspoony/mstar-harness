@@ -411,20 +411,20 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
     switch (id) {
       case "store.init": {
         if (input.discardLegacy === true) {
-          const { epoch: laneEpoch, resumed } = await assertDiscardLegacyApplicable(context);
+          const { epoch: laneEpoch, resumed, needsPlan } = await assertDiscardLegacyApplicable(context);
           // The layout preflight runs before any store exists, so a failing
           // enumeration cannot leave a fresh zero-row staged store behind.
           // see docs/specs/architecture/collaboration-authority.md
-          const plan = resumed ? null : planLegacyInputs(context.harnessDir, laneEpoch);
+          const plan = needsPlan ? planLegacyInputs(context.harnessDir, laneEpoch) : null;
           const collaboration = await ensureCollaborationAuthority(context);
           const freshStore = !existsSync(storeDbPath(context));
           if (freshStore) {
-            (await initializeStore(context, { authorityState: "staged" })).close();
+            (await initializeStore(context, { authorityState: "staged", legacyInputRetirement: "started" })).close();
           }
           const root = path.join(context.harnessDir, "retired-legacy", String(laneEpoch));
           let discarded: LegacyRetirementRow[];
           try {
-            discarded = await retireLegacyInputs(context, root, plan, resumed);
+            discarded = await retireLegacyInputs(context, root, plan);
           } catch (error) {
             // A retirement that failed before recording any ledger row leaves no
             // resume work; remove only the store this attempt created so a plain
