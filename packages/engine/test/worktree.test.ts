@@ -1367,6 +1367,47 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
+  test("timed-out worktree add is reconciled after registration and returns inside the bound", async () => {
+    const root = tmpRoot("worktree-boundary-add-timeout-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const pidFile = join(root, "sleep.pid");
+      const gitPath = fakeGitFixture(
+        root,
+        `if [ "$3" = "worktree" ] && [ "$4" = "add" ]; then "$REAL" "$@"; sleep 30 & echo $! > ${JSON.stringify(pidFile)}; wait; fi`,
+      );
+      const previous = process.env.MSTAR_GIT_PROBE_TIMEOUT_MS;
+      process.env.MSTAR_GIT_PROBE_TIMEOUT_MS = "1000";
+      try {
+        const started = Date.now();
+        const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath });
+        expect(Date.now() - started).toBeLessThan(5_000);
+        expect(codesOf(result)).toEqual(["worktree.commit.checkout-failed"]);
+        expect(findViolation(result, "worktree.commit.checkout-failed")?.message).toContain("timed out after 1000ms");
+        // the registration created before the timeout was reconciled
+        expect(worktreeCount(repo)).toBe(1);
+        // the descendant that held the pipes was killed with the process group
+        const sleepPid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
+        const alive = (): boolean => {
+          try {
+            process.kill(sleepPid, 0);
+            return true;
+          } catch {
+            return false;
+          }
+        };
+        for (let i = 0; i < 50 && alive(); i++) await new Promise((done) => setTimeout(done, 20));
+        expect(alive()).toBe(false);
+      } finally {
+        if (previous === undefined) delete process.env.MSTAR_GIT_PROBE_TIMEOUT_MS;
+        else process.env.MSTAR_GIT_PROBE_TIMEOUT_MS = previous;
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("temporary directory creation failure returns a named violation", async () => {
     const root = tmpRoot("worktree-boundary-tmpfail-");
     try {
