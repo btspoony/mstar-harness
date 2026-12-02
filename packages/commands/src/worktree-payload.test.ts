@@ -168,9 +168,15 @@ describe("worktree commit boundary payload", () => {
     expect(worktreeCheckDefinition().description).toContain("worktree.commit.range-too-large");
     expect(worktreeCheckDefinition().description).toContain("after enumeration");
     expect(worktreeCheckDefinition().description).not.toContain("two-phase");
+    // range-too-large has two distinct recoveries: a count over maxCommits may
+    // raise the cap, while a Git id-budget overflow can only narrow/split.
+    expect(worktreeCheckDefinition().description).toContain("raise maxCommits up to 1500");
+    expect(worktreeCheckDefinition().description).toContain("id-budget overflow");
+    expect(worktreeCheckDefinition().description).toContain("does not widen");
     // Cancellation and cleanup are attempt-only: the bounded return makes no
     // claim that a descendant exited and leftovers are reported separately.
     expect(published.properties?.maxCommits?.description).toContain("after the range is enumerated");
+    expect(published.properties?.maxCommits?.description).toContain("never widens the fixed Git id budget");
     expect(published.properties?.testCommand?.description).toContain("attempts to terminate");
     expect(published.properties?.testCommand?.description).toContain("reported separately");
   });
