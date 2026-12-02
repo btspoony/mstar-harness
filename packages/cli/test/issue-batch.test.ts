@@ -80,4 +80,28 @@ describe("mstar issue batch CLI", () => {
       details: { index: 1, op: "triage", issueId: "I-999999" },
     });
   });
+
+  // A structurally invalid manifest is refused by the engine, so it is a domain
+  // refusal (exit 1) that reports every failure; exit 2 is adapter usage only.
+  test("an invalid manifest exits 1 with one details.errors entry per failure", { timeout: 30_000 }, async () => {
+    const { root, harness } = await makeHarness();
+    const manifest = join(root, "batch.json");
+    writeFileSync(manifest, `${JSON.stringify({ version: 1, operations: [{ op: "delete", id: "I-000001" }] })}\n`);
+
+    const refused = runCli(["issue", "batch", "--file", manifest, "--actor", "project-manager", "--harness", harness], {
+      cwd: root,
+      env: { MSTAR_CLI_ENTRY: undefined },
+    });
+
+    expect(refused.exitCode).toBe(1);
+    expect(JSON.parse(refused.stdout) as Record<string, unknown>).toMatchObject({
+      status: "refused",
+      code: "issue.invalid-payload",
+      details: {
+        errors: [
+          expect.objectContaining({ index: 0, op: "delete", path: "operations[0].op", code: "issue.invalid-payload" }),
+        ],
+      },
+    });
+  });
 });
