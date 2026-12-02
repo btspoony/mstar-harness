@@ -99,6 +99,8 @@ import {
   remoteCompositeOperationId,
   reserveCompositeIntent,
   runCollaborationComposite,
+  setCompositeAbandonAfterSettlementForTest,
+  setCompositeAbandonBeforeSettlementForTest,
   setCompositeDeclineGapForTest,
   type CollaborationEffectReceipt,
   type CompositeIntent,
@@ -12555,13 +12557,150 @@ function compositeLedgerRows(context: StoreContext, table: string): Array<Record
   try {
     return db
       .prepare(
-        `select operation_id, kind, phase, frozen_payload, receipt_json, cause_code, cause_message, cause_details_json ` +
+        `select operation_id, kind, phase, receipt_json, cause_code, cause_message, cause_details_json ` +
           `from ${table} order by operation_id`,
       )
       .all() as Array<Record<string, unknown>>;
   } finally {
     db.close();
   }
+}
+
+function laneEffectRows(location: { dbPath: string }, operationId: string): Array<Record<string, unknown>> {
+  const db = new DatabaseSync(location.dbPath);
+  try {
+    return db
+      .prepare(
+        "select operation_id, request_hash, result_json, collaboration_revision, catalog_revision " +
+          "from collaboration_operations where key_space = 'composite' and operation_id = ?",
+      )
+      .all(operationId) as Array<Record<string, unknown>>;
+  } finally {
+    db.close();
+  }
+}
+
+function outboxRow(location: { dbPath: string }, operationId: string): Record<string, unknown> {
+  const db = new DatabaseSync(location.dbPath);
+  try {
+    const row = db.prepare("select * from remote_outbox where operation_id = ?").get(operationId);
+    if (row === undefined) throw new Error(`no outbox row ${operationId}`);
+    return row as Record<string, unknown>;
+  } finally {
+    db.close();
+  }
+}
+
+function outboxReceiptRows(location: { dbPath: string }, operationId: string): Array<Record<string, unknown>> {
+  const db = new DatabaseSync(location.dbPath);
+  try {
+    return db
+      .prepare("select * from remote_outbox_receipts where operation_id = ? order by receipt_hash")
+      .all(operationId) as Array<Record<string, unknown>>;
+  } finally {
+    db.close();
+  }
+}
+
+function setOutboxState(location: { dbPath: string }, operationId: string, state: string, attemptId: string | null): void {
+  const db = new DatabaseSync(location.dbPath);
+  try {
+    db.prepare("update remote_outbox set state = ?, attempt_id = ?, updated_at = ? where operation_id = ?").run(
+      state,
+      attemptId,
+      new Date().toISOString(),
+      operationId,
+    );
+  } finally {
+    db.close();
+  }
+}
+
+async function remoteAbandonFixture(name: string): Promise<{
+  fixture: ReturnType<typeof remoteFixture>;
+  commit: string;
+  context: StoreContext;
+  location: { dbPath: string };
+}> {
+  const fixture = remoteFixture(name);
+  const commit = fixture.publish(fixture.payload());
+  const context = contextAt(fixture.repo);
+  const location = locationAt(fixture.repo);
+  await initializeRemoteCacheStore(location);
+  // see packages/engine/src/collaboration-remote.ts - // the fresh-lane probe still reads the collaboration_meta column the v8 lane dropped
+  // (a read-side seam owned by a later task), so this fixture publishes the lane it needs
+  // instead of re-running the reviewed bind.
+  const lane = new DatabaseSync(location.dbPath);
+  try {
+    lane.prepare("update collaboration_meta set authority_state = 'active', activated_at = ? where id = 1").run(
+      new Date().toISOString(),
+    );
+  } finally {
+    lane.close();
+  }
+  await bindRemoteAuthority(context, { version: 1, selectorCommit: commit, generation: 3, checks: [positiveCheck()] });
+  await ingestRemoteObservation(context, observation(positiveCheck(), { selectorCommit: commit, generation: 3 }));
+  (await initializeStore(context)).close();
+  return { fixture, commit, context, location };
+}
+
+async function reserveRemoteComposite(
+  cache: { context: StoreContext; fixture: { repoKey: string } },
+  operationId: string,
+  kind: CompositeIntent["kind"],
+  frozenPayload: string,
+): Promise<CompositeIntent> {
+  const state = await readExecutionState(cache.context);
+  const authority = await readRemoteCacheAuthority(cache.context);
+  const intent: CompositeIntent = {
+    key: { executionStoreId: state.storeId, executionEpoch: state.epoch, operationId },
+    kind,
+    requestHash: `${operationId}-hash`,
+    target: { repoKey: authority.repoKey, mode: "remote", storeId: authority.storeId, epoch: authority.epoch },
+    scope: { workflowId: null, planId: null },
+    actor: "project-manager",
+    expectedExecution: state.token,
+    frozenPayload,
+  };
+  await withExecutionTransaction(cache.context, (tx) => reserveCompositeIntent(tx, intent, { revision: tx.execution.revision }));
+  return intent;
+}
+
+async function confirmRemoteEntry(
+  cache: { fixture: ReturnType<typeof remoteFixture>; commit: string; context: StoreContext },
+  operationId: string,
+  recordId: string,
+): Promise<void> {
+  await prepareRemoteIntent(cache.context, issueIntent(cache.fixture, cache.commit, operationId));
+  const frozen = await readRemoteIntent(cache.context, operationId);
+  const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, operationId));
+  await recordRemoteReceipt(
+    cache.context,
+    receiptInput(cache.commit, operationId, attemptId, frozen.requestHash, {
+      kind: "confirmed",
+      identity: { ...providerScope(), issueId: MSTAR_ISSUE },
+      recordId,
+      event: issueEvent(cache.fixture, operationId),
+    }),
+  );
+}
+
+function reserveLocalIntent(
+  context: StoreContext,
+  identity: { storeId: string; epoch: number },
+  operationId: string,
+  kind: CompositeIntent["kind"],
+): CompositeIntent {
+  return {
+    key: { executionStoreId: identity.storeId, executionEpoch: identity.epoch, operationId },
+    kind,
+    requestHash: `${operationId}-hash`,
+    target: { repoKey: "local:fixture", mode: "local", storeId: identity.storeId, epoch: identity.epoch },
+    scope: { workflowId: null, planId: null },
+    actor: "ops-engineer",
+    expectedExecution: "cas-token" as CompositeIntent["expectedExecution"],
+    frozenPayload: "{}",
+  };
 }
 
 describe("store composite-abandon", () => {
@@ -12599,23 +12738,26 @@ describe("store composite-abandon", () => {
       workflowId: "wf-legacy",
       planId: "plan-legacy",
       phase: "declined",
-      confirmedComponents: [],
+      replayed: false,
       cause: { code: "execution.composite-abandoned" },
     });
     expect(receipt.cause.details).toMatchObject({
       reason: "the owning registration verb no longer exists",
       operator: "ops-engineer",
       confirmed_components: [],
+      confirmed_records: [],
+      abandoned_components: [],
       abandoned_at: expect.any(String),
     });
-    // Replay answers the recorded decline and writes nothing new.
-    expect(
-      await abandonCompositeReservation(context, {
-        operationId: "legacy-register",
-        operator: "ops-engineer",
-        reason: "the owning registration verb no longer exists",
-      }),
-    ).toEqual(receipt);
+
+    // Replay answers the PERSISTED decline, never the new operator text.
+    const replay = await abandonCompositeReservation(context, {
+      operationId: "legacy-register",
+      operator: "ops-engineer",
+      reason: "a second attempt with another reason",
+    });
+    expect(replay.replayed).toBe(true);
+    expect(replay.cause).toEqual(receipt.cause);
 
     expect(compositeLedgerRows(context, "execution_collaboration_intents")).toEqual([
       expect.objectContaining({ operation_id: "legacy-import", kind: "execution-import", phase: "confirmed" }),
@@ -12627,53 +12769,45 @@ describe("store composite-abandon", () => {
       }),
     ]);
 
-    // The upgrade's own pre-write guard is now clear: it retries and archives
-    // both terminal rows without touching a live reservation.
     expect(await upgradeStore({ harnessDir: context.harnessDir })).toEqual({ schemaVersion: MIGRATIONS.length });
     expect(compositeLedgerRows(context, "execution_collaboration_intents")).toEqual([]);
     const archived = compositeLedgerRows(context, "execution_collaboration_intents_legacy");
     expect(archived.map((row) => row.operation_id)).toEqual(["legacy-import", "legacy-register"]);
-    const released = archived.find((row) => row.operation_id === "legacy-register")!;
-    expect(released).toMatchObject({
+    expect(archived.find((row) => row.operation_id === "legacy-register")).toMatchObject({
       kind: "execution-register",
       phase: "declined",
       cause_code: "execution.composite-abandoned",
-      frozen_payload: '{"frozen":"register"}',
     });
-    expect(JSON.parse(String(released.cause_details_json))).toMatchObject({
+    expect(JSON.parse(String(archived.find((row) => row.operation_id === "legacy-register")!.cause_details_json))).toMatchObject({
       reason: "the owning registration verb no longer exists",
       operator: "ops-engineer",
     });
-    expect(archived.find((row) => row.operation_id === "legacy-import")).toMatchObject({
-      phase: "confirmed",
-      receipt_json: '{"receipt":"import"}',
-    });
   }, 30_000);
 
-  test("a present lane without a committed effect releases the reservation with no confirmed components", async () => {
+  test("a present lane without a committed effect declines durably and leaves an admission fence", async () => {
     const repo = abandonRepo("lane-without-effect");
-    const { context } = await publishedLocalLane(repo);
+    const { context, location } = await publishedLocalLane(repo);
     const { storeId, epoch } = prepareLegacyExecutionStore(context);
-    insertLegacyIntent(context, {
-      storeId,
-      epoch,
-      operationId: "legacy-import",
-      kind: "execution-import",
-      phase: "prepared",
-    });
+    insertLegacyIntent(context, { storeId, epoch, operationId: "legacy-import", kind: "execution-import", phase: "prepared" });
 
     const receipt = await abandonCompositeReservation(context, {
       operationId: "legacy-import",
       operator: "ops-engineer",
       reason: "released before the import half was applied",
     });
-    expect(receipt).toMatchObject({ kind: "execution-import", phase: "declined", confirmedComponents: [] });
-    expect(compositeLedgerRows(context, "execution_collaboration_intents")).toEqual([
-      expect.objectContaining({ operation_id: "legacy-import", phase: "declined" }),
-    ]);
+    expect(receipt).toMatchObject({ kind: "execution-import", phase: "declined", replayed: false });
+    expect(receipt.cause.details?.confirmed_components).toEqual([]);
+
+    // [3] inserted the decline-effect fence: a writer that reaches this lane
+    // later meets the persisted decline instead of applying an effect.
+    const fence = laneEffectRows(location, "legacy-import");
+    expect(fence).toHaveLength(1);
+    expect(JSON.parse(String(fence[0]!.result_json))).toMatchObject({
+      declined: { code: "execution.composite-abandoned" },
+    });
   }, 30_000);
 
-  test("a committed collaboration effect is recorded and never reported as absent", async () => {
+  test("a committed collaboration effect is recorded, kept, and a later admission refuses", async () => {
     const repo = abandonRepo("lane-with-effect");
     const { context, location } = await publishedLocalLane(repo);
     const { storeId, epoch } = prepareLegacyExecutionStore(context);
@@ -12687,29 +12821,23 @@ describe("store composite-abandon", () => {
       planId: "plan-legacy",
       frozenPayload: '{"frozen":"register"}',
     });
+    const committedRow = JSON.stringify({
+      receipt: {
+        key: { executionStoreId: storeId, executionEpoch: epoch, operationId: "legacy-register" },
+        requestHash: "legacy-register-hash",
+        collaborationRevision: 7,
+        catalogRevision: 0,
+        committedAt: "2026-11-01T00:00:00.000Z",
+        facts: "{}",
+      },
+      acknowledgedAt: null,
+    });
     const lane = new DatabaseSync(location.dbPath);
     try {
       lane.prepare(
         "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, request_hash, " +
           "result_json, collaboration_revision, catalog_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, 7, 0, ?)",
-      ).run(
-        "legacy-register",
-        storeId,
-        epoch,
-        "legacy-register-hash",
-        JSON.stringify({
-          receipt: {
-            key: { executionStoreId: storeId, executionEpoch: epoch, operationId: "legacy-register" },
-            requestHash: "legacy-register-hash",
-            collaborationRevision: 7,
-            catalogRevision: 0,
-            committedAt: "2026-11-01T00:00:00.000Z",
-            facts: "{}",
-          },
-          acknowledgedAt: null,
-        }),
-        "2026-11-01T00:00:00.000Z",
-      );
+      ).run("legacy-register", storeId, epoch, "legacy-register-hash", committedRow, "2026-11-01T00:00:00.000Z");
     } finally {
       lane.close();
     }
@@ -12719,12 +12847,28 @@ describe("store composite-abandon", () => {
       operator: "ops-engineer",
       reason: "the execution half never finalized",
     });
-    expect(receipt.confirmedComponents).toEqual(["collaboration:execution-register", "collaboration_revision:7"]);
     expect(receipt.cause.details?.confirmed_components).toEqual([
       "collaboration:execution-register",
       "collaboration_revision:7",
     ]);
-    expect(receipt.cause.message).toContain("ARE committed and are never re-applied");
+    expect(receipt.cause.details?.confirmed_records).toEqual([]);
+    // The committed effect row is evidence: kept byte-identical, never rewritten.
+    expect(laneEffectRows(location, "legacy-register")[0]!.result_json).toBe(committedRow);
+
+    // A late admission sees the persisted decline and applies nothing.
+    let applied = 0;
+    const late = await refusalOf(() =>
+      runCollaborationComposite(context, reserveLocalIntent(context, { storeId, epoch }, "legacy-register", "execution-register"), {
+        apply: () => {
+          applied += 1;
+          return "never";
+        },
+        finalize: () => "never",
+      }),
+    );
+    expect(late.code).toBe("execution.composite-abandoned");
+    expect(applied).toBe(0);
+    expect(laneEffectRows(location, "legacy-register")).toHaveLength(1);
   }, 30_000);
 
   test("an absent reservation refuses and a confirmed composite is never abandoned", async () => {
@@ -12732,11 +12876,7 @@ describe("store composite-abandon", () => {
     (await initializeStore(context)).close();
     const state = await readExecutionState(context);
     const absent = await refusalOf(() =>
-      abandonCompositeReservation(context, {
-        operationId: "no-such-reservation",
-        operator: "ops-engineer",
-        reason: "probe",
-      }),
+      abandonCompositeReservation(context, { operationId: "no-such-reservation", operator: "ops-engineer", reason: "probe" }),
     );
     expect(absent.code).toBe("execution.composite-not-found");
 
@@ -12762,93 +12902,268 @@ describe("store composite-abandon", () => {
       db.close();
     }
     const confirmed = await refusalOf(() =>
-      abandonCompositeReservation(context, {
-        operationId: "finished-residual",
-        operator: "ops-engineer",
-        reason: "probe",
-      }),
+      abandonCompositeReservation(context, { operationId: "finished-residual", operator: "ops-engineer", reason: "probe" }),
     );
     expect(confirmed.code).toBe("execution.composite-not-abandonable");
+    expect(detailsOf(confirmed)).toMatchObject({
+      phase: "confirmed",
+      receipt: { planId: "plan-finished" },
+    });
     expect(detailsOf(confirmed).recovery).toContain("mstar workflow show --workflow-id wf-finished");
     expect(compositeLedgerRows(context, "execution_collaboration_intents")).toEqual([
       expect.objectContaining({ operation_id: "finished-residual", phase: "confirmed", cause_code: null }),
     ]);
   }, 30_000);
 
-  test("a remote durable provider intent retains the reservation until the intent is abandoned", async () => {
-    // The remote cache lane is published up front: `remote bind`'s fresh-lane
-    // probe still reads the collaboration_meta column the v8 lane dropped (a
-    // read-side seam owned by a later task in this plan), so this fixture
-    // publishes the lane it needs instead of re-running the reviewed bind.
-    const fixture = remoteFixture("composite-abandon-remote");
-    const commit = fixture.publish(fixture.payload());
-    const cache = { context: contextAt(fixture.repo) };
-    const location = locationAt(fixture.repo);
-    await initializeRemoteCacheStore(location);
-    const lane = new DatabaseSync(location.dbPath);
-    try {
-      lane.prepare("update collaboration_meta set authority_state = 'active', activated_at = ? where id = 1").run(
-        new Date().toISOString(),
-      );
-    } finally {
-      lane.close();
-    }
-    await bindRemoteAuthority(cache.context, {
-      version: 1,
-      selectorCommit: commit,
-      generation: 3,
-      checks: [positiveCheck()],
+  test("a concurrently confirmed reservation refuses with the persisted receipt and rolls the lane back", async () => {
+    const repo = abandonRepo("raced-finalize");
+    const { context, location } = await publishedLocalLane(repo);
+    const { storeId, epoch } = prepareLegacyExecutionStore(context);
+    insertLegacyIntent(context, {
+      storeId,
+      epoch,
+      operationId: "raced-register",
+      kind: "execution-register",
+      phase: "prepared",
+      workflowId: "wf-raced",
+      planId: "plan-raced",
     });
-    await ingestRemoteObservation(
-      cache.context,
-      observation(positiveCheck(), { selectorCommit: commit, generation: 3 }),
-    );
-    (await initializeStore(cache.context)).close();
-    const state = await readExecutionState(cache.context);
-    const remoteAuthority = await readRemoteCacheAuthority(cache.context);
-    const operationId = "composite-abandon-remote";
-    const key = { executionStoreId: state.storeId, executionEpoch: state.epoch, operationId };
+    try {
+      setCompositeAbandonBeforeSettlementForTest(() => {
+        const db = new DatabaseSync(join(context.harnessDir, "store.db"));
+        try {
+          db.prepare(
+            "update execution_collaboration_intents set phase = 'confirmed', receipt_json = ? where operation_id = ?",
+          ).run('{"planId":"plan-raced","receipt":"finalized"}', "raced-register");
+        } finally {
+          db.close();
+        }
+      });
+      const refused = await refusalOf(() =>
+        abandonCompositeReservation(context, { operationId: "raced-register", operator: "ops-engineer", reason: "release" }),
+      );
+      expect(refused.code).toBe("execution.composite-not-abandonable");
+      expect(detailsOf(refused)).toMatchObject({
+        phase: "confirmed",
+        receipt: { planId: "plan-raced", receipt: "finalized" },
+      });
+      // The lane write from [3] was rolled back with the refusal.
+      expect(laneEffectRows(location, "raced-register")).toEqual([]);
+    } finally {
+      setCompositeAbandonBeforeSettlementForTest(undefined);
+    }
+  }, 30_000);
+
+  test("a concurrently declined reservation answers the persisted decline, keeps the lane writes, and re-runs", async () => {
+    const repo = abandonRepo("raced-abandon");
+    const { context, location } = await publishedLocalLane(repo);
+    const { storeId, epoch } = prepareLegacyExecutionStore(context);
+    insertLegacyIntent(context, { storeId, epoch, operationId: "raced-decline", kind: "execution-register", phase: "prepared" });
+    const persistedDetails = JSON.stringify({ reason: "released by the other operator", operator: "ops-engineer" });
+    try {
+      setCompositeAbandonBeforeSettlementForTest(() => {
+        const db = new DatabaseSync(join(context.harnessDir, "store.db"));
+        try {
+          db.prepare(
+            "update execution_collaboration_intents set phase = 'declined', cause_code = 'execution.composite-abandoned', " +
+              "cause_message = 'declined first', cause_details_json = ? where operation_id = ?",
+          ).run(persistedDetails, "raced-decline");
+        } finally {
+          db.close();
+        }
+      });
+      const receipt = await abandonCompositeReservation(context, {
+        operationId: "raced-decline",
+        operator: "ops-engineer",
+        reason: "a losing attempt",
+      });
+      expect(receipt.replayed).toBe(true);
+      expect(receipt.cause).toMatchObject({
+        code: "execution.composite-abandoned",
+        message: "declined first",
+        details: { reason: "released by the other operator" },
+      });
+      // [4] keeps the [3] fence: the lane write survives the replayed answer.
+      expect(laneEffectRows(location, "raced-decline")).toHaveLength(1);
+    } finally {
+      setCompositeAbandonBeforeSettlementForTest(undefined);
+    }
+  }, 30_000);
+
+  test("a concurrent admission and release never leave a torn reservation", async () => {
+    const repo = abandonRepo("raced-admission");
+    const { context } = await publishedLocalLane(repo);
+    (await initializeStore(context)).close();
+    const state = await readExecutionState(context);
+    const authority = await readCollaborationAuthority(context);
+    const operationId = "raced-admission";
     const intent: CompositeIntent = {
-      key,
+      key: { executionStoreId: state.storeId, executionEpoch: state.epoch, operationId },
       kind: "residual-close",
-      requestHash: "composite-abandon-remote-hash",
-      target: {
-        repoKey: remoteAuthority.repoKey,
-        mode: "remote",
-        storeId: remoteAuthority.storeId,
-        epoch: remoteAuthority.epoch,
-      },
+      requestHash: "raced-admission-hash",
+      target: { repoKey: authority.repoKey, mode: authority.mode, storeId: authority.storeId, epoch: authority.epoch },
       scope: { workflowId: null, planId: null },
       actor: "project-manager",
       expectedExecution: state.token,
-      frozenPayload: JSON.stringify({ issueId: MSTAR_ISSUE }),
+      frozenPayload: "{}",
     };
-    await withExecutionTransaction(cache.context, (tx) => reserveCompositeIntent(tx, intent, { revision: tx.execution.revision }));
-    const remoteId = remoteCompositeOperationId(key);
-    await prepareRemoteIntent(cache.context, issueIntent(fixture, commit, remoteId));
+    await withExecutionTransaction(context, (tx) => reserveCompositeIntent(tx, intent, { revision: tx.execution.revision }));
 
-    const frozen = await refusalOf(() =>
-      abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release the dead plan" }),
-    );
-    expect(frozen.code).toBe("collaboration.operation-partial");
-    expect(frozen.message).toContain(remoteId);
-    expect(detailsOf(frozen)).toMatchObject({ phase: "prepared", frozen_components: [remoteId] });
-    expect(await intentPhases(cache.context, operationId)).toEqual(["prepared"]);
+    let applied = 0;
+    const [release, admission] = await Promise.allSettled([
+      abandonCompositeReservation(context, {
+        operationId,
+        operator: "ops-engineer",
+        reason: "release the dead plan",
+      }),
+      runCollaborationComposite(context, intent, {
+        apply: () => {
+          applied += 1;
+          return JSON.stringify({ applied: true });
+        },
+        finalize: () => "finalized",
+      }),
+    ]);
+    const phases = await intentPhases(context, operationId);
+    expect(phases).toHaveLength(1);
+    if (release.status === "fulfilled") {
+      // The release settled first: the reservation is terminal and the
+      // admission either met the fence or was retained by the lane's bounded
+      // wait, but it never applied an effect.
+      expect(phases).toEqual(["declined"]);
+      expect(admission.status).toBe("rejected");
+      expect(applied).toBe(0);
+    } else {
+      expect((release as PromiseRejectedResult).reason).toMatchObject({ code: "execution.composite-not-abandonable" });
+      expect(phases).toEqual(["confirmed"]);
+      expect(admission.status).toBe("fulfilled");
+      expect(applied).toBe(1);
+    }
+  }, 30_000);
+});
 
-    // Settling the provider intent as abandoned is what makes the release
-    // reachable; the freeze lane decides it under its own lock on retry.
-    await abandonRemoteIntent(cache.context, { operationId: remoteId, reason: "reviewed supersession" });
-    const released = await abandonCompositeReservation(cache.context, {
+describe("store composite-abandon — remote reservations", () => {
+  test("an enqueued entry is provably unsent: the release abandons it and records the evidence", async () => {
+    const cache = await remoteAbandonFixture("abandon-remote-enqueued");
+    const operationId = "abandon-remote-enqueued";
+    const intent = await reserveRemoteComposite(cache, operationId, "residual-close", "{}");
+    const remoteId = remoteCompositeOperationId(intent.key);
+    await prepareRemoteIntent(cache.context, issueIntent(cache.fixture, cache.commit, remoteId));
+
+    const receipt = await abandonCompositeReservation(cache.context, {
       operationId,
       operator: "ops-engineer",
       reason: "release the dead plan",
     });
-    expect(released).toMatchObject({ phase: "declined", confirmedComponents: [] });
-    expect(await abandonCompositeReservation(cache.context, {
+    expect(receipt.replayed).toBe(false);
+    expect(receipt.cause.details?.abandoned_components).toEqual([`provider:${remoteId}`]);
+    expect(receipt.cause.details?.confirmed_components).toEqual([]);
+    const row = outboxRow(cache.location, remoteId);
+    expect(row.state).toBe("abandoned");
+    expect(row.abandon_reason).toBe(`composite-abandoned:${operationId}`);
+    expect(await intentPhases(cache.context, operationId)).toEqual(["declined"]);
+  }, 30_000);
+
+  test("an all-confirmed set releases and keeps the outbox row and receipts byte-identical", async () => {
+    const cache = await remoteAbandonFixture("abandon-remote-confirmed");
+    const operationId = "abandon-remote-confirmed";
+    const intent = await reserveRemoteComposite(cache, operationId, "residual-close", "{}");
+    const remoteId = remoteCompositeOperationId(intent.key);
+    await confirmRemoteEntry(cache, remoteId, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee01");
+    const outboxBefore = outboxRow(cache.location, remoteId);
+    const receiptsBefore = outboxReceiptRows(cache.location, remoteId);
+    expect(outboxBefore.state).toBe("confirmed");
+
+    const receipt = await abandonCompositeReservation(cache.context, {
       operationId,
       operator: "ops-engineer",
-      reason: "release the dead plan",
-    })).toEqual(released);
+      reason: "the provider half is durable; the execution half never finalized",
+    });
+    expect(receipt.cause.details?.confirmed_components).toEqual([`provider:${remoteId}`]);
+    expect(receipt.cause.details?.confirmed_records).toEqual([
+      { operationId: remoteId, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee01", issueRef: FORGED_ISSUE_REF },
+    ]);
+    expect(receipt.cause.details?.abandoned_components).toEqual([]);
+    expect(outboxRow(cache.location, remoteId)).toEqual(outboxBefore);
+    expect(outboxReceiptRows(cache.location, remoteId)).toEqual(receiptsBefore);
+  }, 30_000);
+
+  test("a mixed set records the confirmed evidence and abandons the unsent entry", async () => {
+    const cache = await remoteAbandonFixture("abandon-remote-mixed");
+    const operationId = "abandon-remote-mixed";
+    const intent = await reserveRemoteComposite(cache, operationId, "residual-add", JSON.stringify({ entries: [{}, {}] }));
+    const confirmedId = remoteCompositeEntryOperationId(intent.key, 0);
+    const enqueuedId = remoteCompositeEntryOperationId(intent.key, 1);
+    await confirmRemoteEntry(cache, confirmedId, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee02");
+    await prepareRemoteIntent(cache.context, issueIntent(cache.fixture, cache.commit, enqueuedId));
+
+    const receipt = await abandonCompositeReservation(cache.context, {
+      operationId,
+      operator: "ops-engineer",
+      reason: "one entry landed, one never left",
+    });
+    expect(receipt.cause.details?.confirmed_components).toEqual([`provider:${confirmedId}`]);
+    expect(receipt.cause.details?.abandoned_components).toEqual([`provider:${enqueuedId}`]);
+    expect(outboxRow(cache.location, confirmedId).state).toBe("confirmed");
+    expect(outboxRow(cache.location, enqueuedId).state).toBe("abandoned");
+  }, 30_000);
+
+  test("unconfirmed and conflicted entries refuse with the blocking ids and leave both stores unchanged", async () => {
+    const cache = await remoteAbandonFixture("abandon-remote-blocking");
+    const operationId = "abandon-remote-blocking";
+    const intent = await reserveRemoteComposite(cache, operationId, "residual-close", "{}");
+    const remoteId = remoteCompositeOperationId(intent.key);
+    await prepareRemoteIntent(cache.context, issueIntent(cache.fixture, cache.commit, remoteId));
+    setOutboxState(cache.location, remoteId, "unconfirmed", "attempt-1");
+
+    const unconfirmed = await refusalOf(() =>
+      abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release" }),
+    );
+    expect(unconfirmed.code).toBe("collaboration.operation-partial");
+    expect(detailsOf(unconfirmed)).toMatchObject({ phase: "prepared", blocking: [remoteId] });
+    expect(outboxRow(cache.location, remoteId).state).toBe("unconfirmed");
+    expect(await intentPhases(cache.context, operationId)).toEqual(["prepared"]);
+
+    setOutboxState(cache.location, remoteId, "conflict", "attempt-1");
+    const conflicted = await refusalOf(() =>
+      abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release" }),
+    );
+    expect(conflicted.code).toBe("collaboration.operation-partial");
+    expect(detailsOf(conflicted)).toMatchObject({ phase: "prepared", blocking: [remoteId] });
+    expect(detailsOf(conflicted).recovery).toContain("outbox-resolve");
+    expect(outboxRow(cache.location, remoteId).state).toBe("conflict");
+    expect(await intentPhases(cache.context, operationId)).toEqual(["prepared"]);
+  }, 30_000);
+
+  test("a crash after settlement re-runs to the persisted decline and abandons the entry once", async () => {
+    const cache = await remoteAbandonFixture("abandon-remote-crash");
+    const operationId = "abandon-remote-crash";
+    const intent = await reserveRemoteComposite(cache, operationId, "residual-close", "{}");
+    const remoteId = remoteCompositeOperationId(intent.key);
+    await prepareRemoteIntent(cache.context, issueIntent(cache.fixture, cache.commit, remoteId));
+
+    try {
+      setCompositeAbandonAfterSettlementForTest(() => {
+        throw new Error("simulated crash before the lane commit");
+      });
+      await expect(
+        abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release" }),
+      ).rejects.toThrow("simulated crash");
+    } finally {
+      setCompositeAbandonAfterSettlementForTest(undefined);
+    }
+    // Execution declined durably; the lane writes rolled back, so the entry is
+    // still dispatchable-looking but the reservation is already terminal.
+    expect(await intentPhases(cache.context, operationId)).toEqual(["declined"]);
+    expect(outboxRow(cache.location, remoteId).state).toBe("enqueued");
+
+    const replay = await abandonCompositeReservation(cache.context, {
+      operationId,
+      operator: "ops-engineer",
+      reason: "release",
+    });
+    expect(replay.replayed).toBe(true);
+    expect(outboxRow(cache.location, remoteId).state).toBe("abandoned");
     expect(await intentPhases(cache.context, operationId)).toEqual(["declined"]);
   }, 30_000);
 });

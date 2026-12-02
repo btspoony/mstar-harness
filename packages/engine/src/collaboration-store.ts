@@ -4411,6 +4411,21 @@ export async function withCollaborationWrite<T>(
 }
 
 /**
+ * invariant: The domain write lane HELD across an awaited effect. The composite release and the
+ * effect admission are one pair of decisions over the same lane: a release that holds the lane
+ * while it settles the execution decline leaves nothing for a later admission to write, and an
+ * admission that committed before the release is what the release reads. The execution
+ * transaction is opened INSIDE this lane, never beside it, so the wait-for graph stays acyclic.
+ */
+export async function withCollaborationWriteHeld<T>(
+  context: StoreContext,
+  apply: (handle: CollaborationStoreHandle) => Promise<T>,
+  expected?: CollaborationStamp,
+): Promise<T> {
+  return withWriteLane(context, apply, expected, "domain", {}, true);
+}
+
+/**
  * note: Run one effect on the remote cache inside a write transaction. The scope is the
  * checkout's v3 binding against the checked selector, and the lane identity must
  * equal it; the transaction mechanics are the local writer's.

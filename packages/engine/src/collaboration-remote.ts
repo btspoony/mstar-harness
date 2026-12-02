@@ -2675,14 +2675,6 @@ export async function declineUnderFreezeLane(
   context: StoreContext,
   operationIds: readonly string[],
   decline: () => Promise<{ settled: true } | { settled: false; error: unknown }>,
-  /**
-   * The intent states that still hide a provider-side effect. The default keeps
-   * the reservation for ANY row (the pre-freeze failure path: a winner that
-   * froze at all is never declined away). A deliberate release of a dead
-   * reservation passes the states that can still land, so an intent the
-   * operator already settled as abandoned no longer retains it.
-   */
-  durableStates: readonly RemoteIntentState[] = REMOTE_INTENT_STATES,
 ): Promise<FreezeDeclineDecision> {
   if (operationIds.length === 0) {
     const settlement = await decline();
@@ -2690,12 +2682,10 @@ export async function declineUnderFreezeLane(
   }
   try {
     return await withRemoteCacheWriteHeld(context, async (handle) => {
-      const durable = operationIds.filter((operationId) => {
-        const row = handle.db.prepare("select state from remote_outbox where operation_id = ?").get(operationId) as
-          | { state?: unknown }
-          | undefined;
-        return row !== undefined && durableStates.includes(row.state as RemoteIntentState);
-      });
+      const durable = operationIds.filter(
+        (operationId) =>
+          handle.db.prepare("select 1 as found from remote_outbox where operation_id = ?").get(operationId) !== undefined,
+      );
       if (durable.length > 0) return { kind: "durable" as const, operationIds: durable };
       const settlement = await decline();
       return settlement.settled ? { kind: "declined" as const } : { kind: "unsettled" as const, error: settlement.error };
@@ -2722,6 +2712,56 @@ function confirmedEffectOf(db: StoreDb, operationId: string): RemoteConfirmedEff
   } catch {
     return null;
   }
+}
+
+/** One reservation-owned provider entry, read INSIDE a held remote-cache lane. */
+export type ReservedRemoteEntry = Readonly<{
+  operationId: string;
+  state: RemoteIntentState;
+  attemptId: string | null;
+  confirmed: Readonly<{ recordId: string; issueRef: string | null }> | null;
+}>;
+
+/**
+ * note: The provider entries one composite reservation owns, read from the held
+ * remote-cache lane (never through a second connection). A confirmed entry is
+ * returned with its receipt's record id and issue reference so a release records
+ * the durable evidence without rewiring the intent; a confirmed entry whose
+ * receipt is unreadable refuses instead of being reported as effect-free.
+ */
+export function readReservedRemoteEntries(db: StoreDb, operationIds: readonly string[]): ReservedRemoteEntry[] {
+  const select = db.prepare("select state, attempt_id from remote_outbox where operation_id = ?");
+  const entries: ReservedRemoteEntry[] = [];
+  for (const operationId of operationIds) {
+    const row = select.get(operationId) as { state?: unknown; attempt_id?: unknown } | undefined;
+    if (row === undefined) continue;
+    if (!REMOTE_INTENT_STATES.includes(row.state as RemoteIntentState)) {
+      throw malformedIntent(operationId, "carries no readable outbox state");
+    }
+    const state = row.state as RemoteIntentState;
+    const effect = state === "confirmed" ? confirmedEffectOf(db, operationId) : null;
+    if (state === "confirmed" && effect === null) {
+      throw new StoreError(
+        "collaboration.unreadable",
+        `Provider entry ${operationId} is confirmed but its receipt cannot be proved, so it is never reported as abandoned ` +
+          `or absent. Inspect it with mstar store collaboration remote outbox-show --harness <abs> --operation ${operationId}.`,
+        { operationId, state },
+      );
+    }
+    entries.push({
+      operationId,
+      state,
+      attemptId: typeof row.attempt_id === "string" ? row.attempt_id : null,
+      confirmed:
+        effect === null
+          ? null
+          : {
+              recordId: effect.recordId,
+              issueRef: effect.event.change.kind === "project-replace" ? null : effect.event.change.issueRef,
+            },
+    });
+  }
+  return entries;
 }
 
 function recordedResult(requestJson: unknown, operationId: string): unknown {

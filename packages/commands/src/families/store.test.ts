@@ -1044,7 +1044,12 @@ test("store.upgrade refuses a prepared legacy composite before either file moves
     );
     expect(released).toMatchObject({ status: "ok", code: "store.composite-abandon.ok" });
     if (released.status !== "ok") throw new Error("expected the release receipt");
-    expect(released.data).toMatchObject({ operationId: "legacy-register", phase: "declined", confirmedComponents: [] });
+    expect(released.data).toMatchObject({
+      operationId: "legacy-register",
+      phase: "declined",
+      replayed: false,
+      cause: { code: "execution.composite-abandoned", details: { confirmed_components: [], abandoned_components: [] } },
+    });
 
     const retried = await upgrade();
     expect(retried.code).not.toBe("store.upgrade-composite-open");
