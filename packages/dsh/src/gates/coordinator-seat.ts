@@ -10,7 +10,7 @@
  * resolution requirement: the seat set is derived HERE from the same
  * definitions the CLI server derives it from — one rule, two consumers, not
  * two lists. `tests/leaf-seat.spec.ts` pins this derivation to the commands
- * one over the whole corpus; unify the two when this file is next touched.
+ * one over the whole corpus.
  *
  * The rule (identical on both sides): a command is a coordinator-seat command
  * when it establishes or replaces a seat (`plan.bind`, `plan.complete`,
