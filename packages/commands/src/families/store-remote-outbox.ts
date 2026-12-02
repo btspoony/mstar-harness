@@ -71,7 +71,8 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
     exitCode: 1,
     message,
     ...(details === undefined ? {} : { details }),
-    recovery: recoveryFor(code, id.slice("store.collaboration.remote.".length) as OutboxVerb, details),
+    recovery: recoveryFor(code, id.slice("store.collaboration.remote.".length) as OutboxVerb, details)
+      ?? "Correct the reported remote outbox state, inspect the recorded intent, and retry the documented remote verb.",
   });
 }
 
@@ -91,22 +92,20 @@ function recoveryFor(code: string, verb: OutboxVerb, details?: Record<string, un
   }
   if (code === "remote.dispatch-refused") {
     if (verb === "outbox-dispatch" && typeof details?.reason === "string" && details.reason.startsWith("reservation-")) {
-      const owner = details.reservation !== null && typeof details.reservation === "object"
-        ? (details.reservation as Record<string, unknown>).operationId
-        : undefined;
-      const reservationId = typeof owner === "string" ? owner : "<reservation id>";
+      // The concrete reservation id stays in `details.reservation.operationId`; a literal recovery
+      // keeps the advertised command statically checkable against the CLI grammar.
       if (details.reason === "reservation-declined") {
-        return `The composite reservation ${reservationId} that owns this intent was released; it is never sent. Re-run mstar store composite-abandon --harness <abs> --operation ${reservationId} --operator <name> --reason <text> to abandon the intent, or mstar store collaboration remote outbox-abandon --harness <abs> --operation <uuid> --reason <text> directly.`;
+        return "The composite reservation that owns this intent was released, so the intent is never sent. Abandon it with `mstar store composite-abandon --harness <abs> --operation <reservation-id> --operator <name> --reason <text>`, or abandon the intent itself with `mstar store collaboration remote outbox-abandon --harness <abs> --operation <uuid> --reason <text>`. The concrete reservation id is published in the refusal details.";
       }
       if (details.reason === "reservation-confirmed") {
-        return `The composite reservation ${reservationId} that owns this intent is confirmed, and a completed composite owns no dispatchable entry. Inspect the intent with mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>; no send is required.`;
+        return "The composite reservation that owns this intent is confirmed, and a completed composite owns no dispatchable entry. Inspect the intent with `mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>`; no send is required. The concrete reservation id is published in the refusal details.";
       }
       return "No reservation this store can prove owns this intent, so nothing is sent under an unproven owner. Inspect the intent with mstar store collaboration remote outbox-show --harness <abs> --operation <uuid> and the ledger with mstar store execution export.";
     }
     if (verb === "outbox-dispatch") {
       if (details?.reason === "batch-item") {
-        const batch = typeof details.batchId === "string" ? details.batchId : "<batch id>";
-        return `This intent belongs to migration batch ${batch}; a batch item is dispatched only with mstar store collaboration remote migrate-dispatch --harness <abs> --operation <uuid> (or the batch's next item with --batch ${batch} --next), and its outcome is settled with migrate-receipt. A single-item dispatch never sends it.`;
+        // The concrete batch id stays in `details.batchId`; the advertised command keeps one literal shape.
+        return "This intent belongs to a migration batch, and a batch item is dispatched only with `mstar store collaboration remote migrate-dispatch --harness <abs> --operation <uuid>`, or by advancing the batch with `mstar store collaboration remote migrate-dispatch --harness <abs> --batch <batch-id> --next`. Its outcome is settled with migrate-receipt; a single-item dispatch never sends it. The concrete batch id is published in the refusal details.";
       }
       return "The named intent is not dispatchable in its recorded state. Read it with mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>; an enqueued reviewed resolution still needs the host fork observation through mstar store collaboration remote outbox-dispatch --harness <abs> --operation <uuid> --input <file|->, an uncertain send is reconciled under its original binding with mstar store collaboration remote outbox-reconcile --harness <abs> --input <file|->, and a moved base needs a fresh observation before a new intent. Never reuse a dispatched operation id.";
     }
