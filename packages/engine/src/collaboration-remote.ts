@@ -3286,7 +3286,6 @@ type OutboxIntentRow = Readonly<{
   executionKeyJson: string | null;
   state: RemoteIntentState;
   attemptId: string | null;
-  batchId: string | null;
   createdAt: string;
   updatedAt: string;
   abandonReason: string | null;
@@ -3307,7 +3306,7 @@ function intentRow(db: StoreDb, operationId: string): OutboxIntentRow {
   const row = db
     .prepare(
       "select operation_id, generation, project_key, request_hash, request_json, execution_key_json, state, attempt_id, " +
-        "batch_id, created_at, updated_at, abandon_reason, resolves, resolved_by from remote_outbox where operation_id = ?",
+        "created_at, updated_at, abandon_reason, resolves, resolved_by from remote_outbox where operation_id = ?",
     )
     .get(operationId) as Record<string, unknown> | undefined;
   if (row === undefined) {
@@ -3339,13 +3338,28 @@ function intentRow(db: StoreDb, operationId: string): OutboxIntentRow {
     executionKeyJson: typeof row.execution_key_json === "string" ? row.execution_key_json : null,
     state: row.state as RemoteIntentState,
     attemptId: typeof row.attempt_id === "string" ? row.attempt_id : null,
-    batchId: typeof row.batch_id === "string" ? row.batch_id : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     abandonReason: typeof row.abandon_reason === "string" ? row.abandon_reason : null,
     resolves: typeof row.resolves === "string" ? row.resolves : null,
     resolvedBy: typeof row.resolved_by === "string" ? row.resolved_by : null,
   };
+}
+
+/**
+ * note: The migration batch an intent belongs to. `remote_outbox.batch_id` arrives with the v9
+ * batch schema, and an older lane must keep answering ordinary outbox reads, so the column is
+ * probed instead of selected.
+ */
+function batchIdOf(db: StoreDb, operationId: string): string | null {
+  const column = db
+    .prepare("select 1 as found from pragma_table_info('remote_outbox') where name = 'batch_id'")
+    .get() as { found?: unknown } | undefined;
+  if (column === undefined) return null;
+  const row = db.prepare("select batch_id from remote_outbox where operation_id = ?").get(operationId) as
+    | { batch_id?: unknown }
+    | undefined;
+  return typeof row?.batch_id === "string" ? row.batch_id : null;
 }
 
 type LegacyReading = Readonly<{ body: unknown; legacy: boolean }>;
@@ -5747,12 +5761,15 @@ export async function dispatchRemoteIntent(
   return withRemoteCacheRecoveryWrite(context, (handle) => {
     const db = handle.db;
     const row = intentRow(db, target);
-    if (row.batchId !== null) {
+    // `batch_id` is a v9 column, so it is probed rather than selected: an older lane must keep
+    // answering ordinary outbox reads instead of failing on a column it does not have.
+    const batchId = batchIdOf(db, target);
+    if (batchId !== null) {
       throw new StoreError(
         "remote.dispatch-refused",
-        `Operation ${target} belongs to migration batch ${row.batchId}; a batch item is dispatched only through ` +
-          `\`mstar store collaboration remote migrate-dispatch --harness <abs> --batch ${row.batchId}\`. Nothing was sent.`,
-        { operationId: target, reason: "batch-item", batchId: row.batchId },
+        `Operation ${target} belongs to migration batch ${batchId}; a batch item is dispatched only through ` +
+          `\`mstar store collaboration remote migrate-dispatch --harness <abs> --batch ${batchId}\`. Nothing was sent.`,
+        { operationId: target, reason: "batch-item", batchId },
       );
     }
     noSettledClaim(row, "Only an enqueued intent is dispatched, and this claim was already carried by the observation.");
