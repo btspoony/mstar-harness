@@ -4131,13 +4131,24 @@ export type RemoteBatchAdmissionItem = Readonly<{
   /** The item's own intent, or null when no intent of this migration exists (an observed external binding). */
   operationId: string | null;
   issueRef: string | null;
-  state: "rebound" | "outstanding" | "replayed" | "content-changed" | "rebased" | "observed-binding";
+  state:
+    | "rebound"
+    | "outstanding"
+    | "replayed"
+    | "content-changed"
+    | "rebased"
+    | "observed-binding"
+    | "journal-fork";
   intentState: RemoteIntentState;
   attemptId: string | null;
   /** Set on `observed-binding`: the observation already carries the reference. */
   alreadyPresent?: true;
-  /** Set on `observed-binding`: the intent that holds the observed identity. */
+  /** True only when a CONFIRMED intent proves the observed identity; unsent rows never own it. */
+  ownerProven?: boolean;
+  /** Set on `observed-binding` when `ownerProven` is true. */
   owner?: ObservedBindingOwner;
+  /** Set on `journal-fork`: the current journal heads that made the base ambiguous. */
+  heads?: readonly string[];
 }>;
 
 /** note: One window item this admission left in its own batch: it is in flight (`unconfirmed`) or forked. */
@@ -4333,8 +4344,19 @@ type MigrationWindowPlan =
   | Readonly<{
       kind: "observed-binding";
       issueRef: IssueRef;
+      /** Every enqueued row of this migration key is abandoned, so the key is the unit of the stop. */
+      migrationKey: string;
       previousOperationId: string | null;
+      /** The recorded state of that row (null when nothing was recorded); an in-flight row stays as it is. */
+      previousState: RemoteIntentState | null;
+      previousAttemptId: string | null;
       owner: ObservedBindingOwner | undefined;
+      ownerProven: boolean;
+    }>
+  | Readonly<{
+      kind: "journal-fork";
+      existing: Readonly<{ operationId: string; state: RemoteIntentState; attemptId: string | null }> | null;
+      heads: readonly string[];
     }>;
 
 /** note: The durable attempt one recorded migration row carries (`origin.request.attempt`); 0 when absent. */
@@ -4633,21 +4655,16 @@ export async function admitRemoteBatch(
       );
     }
 
-    // An abandoned row was provably never sent, so it holds no binding: naming it would send the
-    // operator to an operation that never created the observed identity.
-    const observedOwner = (
-      issueRef: IssueRef,
-    ): Readonly<{ owner: ObservedBindingOwner; sameMigration: boolean }> | null => {
+    // Only a CONFIRMED intent proves an observed identity. An enqueued or abandoned row is
+    // provably unsent, so it cannot explain a provider record; naming one would send the operator
+    // to an operation that never created it.
+    const confirmedOwner = (issueRef: IssueRef): ObservedBindingOwner | null => {
       const candidates = db
         .prepare(
-          "select operation_id, migration_key, request_json from remote_outbox where project_key = ? " +
-            "and state <> 'abandoned' and request_json like ? order by created_at, operation_id",
+          "select operation_id, request_json from remote_outbox where project_key = ? " +
+            "and state = 'confirmed' and request_json like ? order by created_at, operation_id",
         )
-        .all(projectKey, `%${issueRef}%`) as Array<{
-        operation_id?: unknown;
-        migration_key?: unknown;
-        request_json?: unknown;
-      }>;
+        .all(projectKey, `%${issueRef}%`) as Array<{ operation_id?: unknown; request_json?: unknown }>;
       for (const candidate of candidates) {
         if (typeof candidate.operation_id !== "string" || typeof candidate.request_json !== "string") continue;
         try {
@@ -4656,14 +4673,9 @@ export async function admitRemoteBatch(
           const change = record(event.change, "request.event.change");
           if (change.issueRef !== issueRef) continue;
           return {
-            owner: {
-              operationId: candidate.operation_id,
-              kind: typeof change.kind === "string" ? change.kind : "unknown",
-              origin: body.origin === undefined ? null : (body.origin as RemoteWriteOrigin),
-            },
-            sameMigration:
-              typeof candidate.migration_key === "string" &&
-              candidate.migration_key.startsWith(`${manifest.migrationId}:`),
+            operationId: candidate.operation_id,
+            kind: typeof change.kind === "string" ? change.kind : "unknown",
+            origin: body.origin === undefined ? null : (body.origin as RemoteWriteOrigin),
           };
         } catch {
           continue;
@@ -4724,14 +4736,12 @@ export async function admitRemoteBatch(
         );
       }
     };
-    const refuseJournalFork = (): never => {
-      throw new StoreError(
-        "remote.dispatch-refused",
-        `The project journal of ${projectKey} reports ${String(head.length)} current heads, so no milestone rebase can ` +
-          "choose a base. Resolve the journal fork, observe again and re-admit; nothing was admitted.",
-        { ahead: head, aheadState: "fork", migrationId: manifest.migrationId },
-      );
-    };
+    // Every unsent milestone request must rest on one unambiguous journal head. A fork refuses the
+    // milestone set for this window (no row changes) while the issue items proceed.
+    const journalForked = head.length > 1;
+    const forkItem = (
+      existing: Readonly<{ operationId: string; state: RemoteIntentState; attemptId: string | null }> | null,
+    ): MigrationWindowPlan => ({ kind: "journal-fork", existing, heads: head });
 
     const windowPlan: MigrationWindowPlan[] = [];
     for (const [offset, item] of slice.entries()) {
@@ -4739,16 +4749,20 @@ export async function admitRemoteBatch(
       const history = historyOf(key);
       const current = currentOf(history);
       // The observation is the authority for identity: a reference it already carries is never
-      // minted again. Without a readable owning intent the owner stays absent (provider state).
-      const observed = observedRefs.has(item.issueRef) ? observedOwner(item.issueRef) : null;
-      const externallyBound = observedRefs.has(item.issueRef) && (observed === null || !observed.sameMigration);
+      // minted again, whatever any unsent row says. Only confirmed evidence may own the binding.
+      const observedHere = observedRefs.has(item.issueRef);
+      const owner = observedHere ? confirmedOwner(item.issueRef) : null;
       if (current === undefined) {
-        if (observedRefs.has(item.issueRef)) {
+        if (observedHere) {
           windowPlan.push({
             kind: "observed-binding",
             issueRef: item.issueRef,
+            migrationKey: key,
             previousOperationId: null,
-            owner: observed?.owner,
+            previousState: null,
+            previousAttemptId: null,
+            owner: owner ?? undefined,
+            ownerProven: owner !== null,
           });
           continue;
         }
@@ -4762,6 +4776,28 @@ export async function admitRemoteBatch(
         continue;
       }
       const row = current.row;
+      if (row.state === "confirmed") {
+        const fresh = candidateEvent(row.operationId, item.issueRef, index + offset);
+        assertRecordedContent(key, current, fresh.event);
+        windowPlan.push({ kind: "replayed", issueRef: item.issueRef, operationId: row.operationId, batchId: row.batchId });
+        continue;
+      }
+      if (observedHere) {
+        // Only a confirmed local row proves the observed identity (the branch above). Every other
+        // state — enqueued, abandoned, unconfirmed, conflict — is stopped: all enqueued rows of the
+        // key are abandoned with observed-binding and nothing is frozen.
+        windowPlan.push({
+          kind: "observed-binding",
+          issueRef: item.issueRef,
+          migrationKey: key,
+          previousOperationId: row.operationId,
+          previousState: row.state,
+          previousAttemptId: row.attemptId,
+          owner: owner ?? undefined,
+          ownerProven: owner !== null,
+        });
+        continue;
+      }
       if (row.state === "unconfirmed" || row.state === "conflict") {
         windowPlan.push({
           kind: "left-behind",
@@ -4769,28 +4805,6 @@ export async function admitRemoteBatch(
           operationId: row.operationId,
           state: row.state,
           batchId: row.batchId,
-        });
-        continue;
-      }
-      const fresh = candidateEvent(row.operationId, item.issueRef, index + offset);
-      if (row.state === "confirmed") {
-        assertRecordedContent(key, current, fresh.event);
-        windowPlan.push({ kind: "replayed", issueRef: item.issueRef, operationId: row.operationId, batchId: row.batchId });
-        continue;
-      }
-      if (observedRefs.has(item.issueRef)) {
-        if (observed !== null && observed.sameMigration) {
-          // A recorded outcome of this migration already owns the observed identity.
-          windowPlan.push({ kind: "replayed", issueRef: item.issueRef, operationId: row.operationId, batchId: row.batchId });
-          continue;
-        }
-        // External binding (or provider state with no readable owner): abandon our
-        // provably-unsent row and freeze nothing.
-        windowPlan.push({
-          kind: "observed-binding",
-          issueRef: item.issueRef,
-          previousOperationId: row.state === "enqueued" ? row.operationId : null,
-          owner: observed?.owner,
         });
         continue;
       }
@@ -4805,6 +4819,7 @@ export async function admitRemoteBatch(
         });
         continue;
       }
+      const fresh = candidateEvent(row.operationId, item.issueRef, index + offset);
       const unchanged = sameIssueContent(storedRequest(intentRow(db, row.operationId)).request.event, fresh.event);
       windowPlan.push(
         unchanged
@@ -4844,8 +4859,12 @@ export async function admitRemoteBatch(
       const current = currentOf(history);
       if (current === undefined) {
         if (suppliedMilestones.length > 0) {
-          assertMilestonesAbsent();
-          windowPlan.push({ kind: "outstanding", issueRef: null, keyPart: "milestones", position: 0, attempt: 1 });
+          if (journalForked) {
+            windowPlan.push(forkItem(null));
+          } else {
+            assertMilestonesAbsent();
+            windowPlan.push({ kind: "outstanding", issueRef: null, keyPart: "milestones", position: 0, attempt: 1 });
+          }
         }
       } else {
         const row = current.row;
@@ -4866,6 +4885,8 @@ export async function admitRemoteBatch(
           if (suppliedMilestones.length === 0) {
             if (!same) throw milestoneConflict(key, current, recorded);
             windowPlan.push({ kind: "replayed", issueRef: null, operationId: row.operationId, batchId: row.batchId });
+          } else if (journalForked) {
+            windowPlan.push(forkItem(row));
           } else {
             // A provably-unsent attempt is retried with the content present now, equal or edited.
             assertMilestonesAbsent();
@@ -4878,20 +4899,26 @@ export async function admitRemoteBatch(
             });
           }
         } else if (!same) {
-          assertMilestonesAbsent();
-          windowPlan.push({
-            kind: "content-changed",
-            issueRef: null,
-            keyPart: "milestones",
-            position: 0,
-            attempt: nextAttemptOf(history),
-            previousOperationId: row.operationId,
-          });
+          if (journalForked) {
+            windowPlan.push(forkItem(row));
+          } else {
+            assertMilestonesAbsent();
+            windowPlan.push({
+              kind: "content-changed",
+              issueRef: null,
+              keyPart: "milestones",
+              position: 0,
+              attempt: nextAttemptOf(history),
+              previousOperationId: row.operationId,
+            });
+          }
         } else if (frozenUnderObservation(row.batchId)) {
           windowPlan.push({ kind: "replayed", issueRef: null, operationId: row.operationId, batchId: row.batchId });
+        } else if (journalForked) {
+          windowPlan.push(forkItem(row));
         } else {
           // The frozen project-replace cites the journal head it was based on; a new observation may
-          // have moved it. An unchanged head rebinds, a single new head rebases, a fork refuses.
+          // have moved it. An unchanged head rebinds and a single new head rebases.
           const frozen = storedRequest(intentRow(db, row.operationId)).request;
           if (sameHeads(frozen.expectedHeads, head)) {
             windowPlan.push(reboundOrReplayed(null, row.operationId, row.batchId));
@@ -4906,7 +4933,7 @@ export async function admitRemoteBatch(
               previousOperationId: row.operationId,
             });
           } else {
-            refuseJournalFork();
+            windowPlan.push(forkItem(row));
           }
         }
       }
@@ -4980,7 +5007,9 @@ export async function admitRemoteBatch(
       try {
         admitted = recordedBatch();
       } catch (error) {
-        const onlyObservations = windowPlan.every((plan) => plan.kind === "observed-binding");
+        const onlyObservations = windowPlan.every(
+          (plan) => plan.kind === "observed-binding" || plan.kind === "journal-fork",
+        );
         if (!onlyObservations) throw error;
         admitted = { batchId: "", attemptId: "" };
       }
@@ -5028,15 +5057,34 @@ export async function admitRemoteBatch(
         continue;
       }
       if (plan.kind === "observed-binding") {
-        if (plan.previousOperationId !== null) abandon(plan.previousOperationId, "observed-binding");
+        // The observed identity stops EVERY unsent row of this key, not only the reported attempt.
+        db.prepare(
+          "update remote_outbox set state = 'abandoned', abandon_reason = 'observed-binding', updated_at = ? " +
+            "where migration_key = ? and state = 'enqueued'",
+        ).run(at, plan.migrationKey);
+        const stillUnsent = plan.previousState === null || plan.previousState === "enqueued";
         items.push({
           operationId: plan.previousOperationId,
           issueRef: plan.issueRef,
           state: "observed-binding",
-          intentState: "abandoned",
-          attemptId: null,
+          intentState: stillUnsent ? "abandoned" : plan.previousState!,
+          attemptId: stillUnsent ? null : plan.previousAttemptId,
           alreadyPresent: true,
-          owner: plan.owner,
+          ownerProven: plan.ownerProven,
+          ...(plan.owner === undefined ? {} : { owner: plan.owner }),
+        });
+        continue;
+      }
+      if (plan.kind === "journal-fork") {
+        // Nothing is frozen, rebound, rebased or abandoned for a forked milestone set; the row (if
+        // any) stays enqueued for a later window once the fork is resolved.
+        items.push({
+          operationId: plan.existing?.operationId ?? null,
+          issueRef: null,
+          state: "journal-fork",
+          intentState: plan.existing?.state ?? "enqueued",
+          attemptId: plan.existing?.attemptId ?? null,
+          heads: plan.heads,
         });
         continue;
       }

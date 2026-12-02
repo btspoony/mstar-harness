@@ -773,6 +773,7 @@ describe("migrate-admit", () => {
         state: "observed-binding",
         operationId: original.operationId,
         alreadyPresent: true,
+        ownerProven: true,
         owner: { operationId: foreignId, kind: "issue-create" },
       });
       const old = remote.db
@@ -836,11 +837,129 @@ describe("migrate-admit", () => {
     }
   });
 
-  test("V11f a journal fork refuses the rebase and a source milestone id already observed refuses", async () => {
+  test("V11f an observed reference stops our own unsent create even with no foreign owner", async () => {
+    const manifest = await exportedManifest("observed-own-unsent", 1);
+    const remote = await remoteLane("observed-own-unsent");
+    try {
+      const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const original = admission.items.find((entry) => entry.issueRef !== null);
+      if (original === undefined) throw new Error("fixture: the window carries no issue item");
+      await observeBound(remote, [original.issueRef!], observationRevision(remote));
+      const again = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const entry = again.items.find((item) => item.issueRef === original.issueRef);
+      // Our enqueued row cannot own the observed effect: no confirmed evidence exists, so the
+      // unsent create is abandoned and no new intent is frozen.
+      expect(entry).toMatchObject({
+        state: "observed-binding",
+        operationId: original.operationId,
+        alreadyPresent: true,
+        ownerProven: false,
+      });
+      expect(entry?.owner).toBeUndefined();
+      const old = remote.db
+        .prepare("select state, abandon_reason from remote_outbox where operation_id = ?")
+        .get(original.operationId) as Record<string, unknown> | undefined;
+      expect(old).toMatchObject({ state: "abandoned", abandon_reason: "observed-binding" });
+    } finally {
+      remote.db.close();
+    }
+  });
+
+  test("V11f a journal fork refuses before a content replacement or an unsent retry", async () => {
+    const contentLane = await remoteLane("fork-content-change");
+    try {
+      const manifest = await exportedManifestWith("fork-content-change", 1, addSecondMilestone);
+      await admitRemoteBatch(contentLane.context, manifest, 0, PROJECT);
+      const check = positiveCheck();
+      const base = completeSnapshot(check);
+      await ingestRemoteObservation(
+        contentLane.context,
+        submission(
+          contentLane.commit,
+          check,
+          { ...base, project: { ...base.project, head: ["a".repeat(64), "b".repeat(64)] } },
+          observationRevision(contentLane),
+        ),
+      );
+      // A changed milestone set would freeze a replacement: the fork refuses that set first.
+      const part: RemoteMigrationManifest = { ...manifest, milestones: manifest.milestones.slice(0, 1) };
+      const contentForked = await admitRemoteBatch(contentLane.context, part, 0, PROJECT);
+      expect(contentForked.items.find((entry) => entry.issueRef === null)?.state).toBe("journal-fork");
+      expect(contentForked.items.find((entry) => entry.issueRef !== null)?.state).toBe("rebound");
+      const contentKept = contentLane.db
+        .prepare("select state from remote_outbox where migration_key = ?")
+        .get(`${manifest.migrationId}:milestones`) as { state?: unknown } | undefined;
+      expect(contentKept?.state).toBe("enqueued");
+    } finally {
+      contentLane.db.close();
+    }
+
+    const retryLane = await remoteLane("fork-retry");
+    try {
+      const manifest = await exportedManifestWith("fork-retry", 1, addSecondMilestone);
+      const admission = await admitRemoteBatch(retryLane.context, manifest, 0, PROJECT);
+      const milestone = admission.items.find((entry) => entry.issueRef === null);
+      if (milestone?.operationId === null || milestone === undefined) throw new Error("fixture: no milestone item");
+      await abandonRemoteIntent(retryLane.context, { operationId: milestone.operationId, reason: "never sent" });
+      const check = positiveCheck();
+      const base = completeSnapshot(check);
+      await ingestRemoteObservation(
+        retryLane.context,
+        submission(
+          retryLane.commit,
+          check,
+          { ...base, project: { ...base.project, head: ["a".repeat(64), "b".repeat(64)] } },
+          observationRevision(retryLane),
+        ),
+      );
+      // An abandoned retry would freeze a new request: the fork refuses that set, leaving it abandoned.
+      const retryForked = await admitRemoteBatch(retryLane.context, manifest, 0, PROJECT);
+      expect(retryForked.items.find((entry) => entry.issueRef === null)?.state).toBe("journal-fork");
+      const retryKept = retryLane.db
+        .prepare("select state from remote_outbox where operation_id = ?")
+        .get(milestone.operationId) as { state?: unknown } | undefined;
+      expect(retryKept?.state).toBe("abandoned");
+    } finally {
+      retryLane.db.close();
+    }
+  });
+
+  test("V11f an unconfirmed send that the observation binds is never replayed", async () => {
+    const manifest = await exportedManifest("observed-in-flight", 1);
+    const remote = await remoteLane("observed-in-flight");
+    try {
+      const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const item = admission.items.find((entry) => entry.issueRef !== null);
+      if (item === undefined || item.operationId === null) throw new Error("fixture: no issue item");
+      const permit = await dispatchRemoteBatch(remote.context, { operationId: item.operationId });
+      expect(permit.kind).toBe("permit");
+      await observeBound(remote, [item.issueRef!], observationRevision(remote));
+      const again = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const entry = again.items.find((candidate) => candidate.issueRef === item.issueRef);
+      // No confirmed receipt proves it: observed-binding, the owner is unproven, and the in-flight
+      // row is reported truthfully rather than replayed.
+      expect(entry).toMatchObject({
+        state: "observed-binding",
+        ownerProven: false,
+        intentState: "unconfirmed",
+      });
+      expect(entry?.owner).toBeUndefined();
+      expect(again.leftBehind.some((candidate) => candidate.operationId === item.operationId)).toBe(false);
+      const row = remote.db
+        .prepare("select state from remote_outbox where operation_id = ?")
+        .get(item.operationId) as { state?: unknown } | undefined;
+      expect(row?.state).toBe("unconfirmed");
+    } finally {
+      remote.db.close();
+    }
+  });
+
+  test("V11f a journal fork refuses only the milestone set and its share of a source-id conflict", async () => {
     const manifest = await exportedManifestWith("rebase-fork", 1, addSecondMilestone);
     const remote = await remoteLane("rebase-fork");
     try {
-      await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const first = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const milestone = first.items.find((entry) => entry.issueRef === null);
       const check = positiveCheck();
       const base = completeSnapshot(check);
       await ingestRemoteObservation(
@@ -852,10 +971,17 @@ describe("migrate-admit", () => {
           observationRevision(remote),
         ),
       );
-      await expect(admitRemoteBatch(remote.context, manifest, 0, PROJECT)).rejects.toMatchObject({
-        code: "remote.dispatch-refused",
-        details: { aheadState: "fork" },
+      // The milestone set refuses with reason journal-fork; the issue items still rebind.
+      const forked = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      expect(forked.items.find((entry) => entry.issueRef === null)).toMatchObject({
+        state: "journal-fork",
+        operationId: milestone?.operationId,
       });
+      expect(forked.items.find((entry) => entry.issueRef !== null)?.state).toBe("rebound");
+      const kept = remote.db
+        .prepare("select state from remote_outbox where migration_key = ?")
+        .get(`${manifest.migrationId}:milestones`) as { state?: unknown } | undefined;
+      expect(kept?.state).toBe("enqueued");
     } finally {
       remote.db.close();
     }
