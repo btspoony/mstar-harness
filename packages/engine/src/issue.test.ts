@@ -1738,8 +1738,8 @@ describe("cross-authority relations", () => {
     await writeCollaborationStage(location, ({ db }) => {
       db.prepare("update collaboration_meta set authority_state = 'active' where id = 1").run();
       db.prepare(
-        "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) " +
-          "values ('project', ?, ?, 'projects', ?, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z')",
+        "insert into projects(project_id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash) " +
+          "values (?, ?, null, ?, 'active', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', null)",
       ).run(projectId, projectId, `projects/${projectId}`);
     });
   }
@@ -1747,8 +1747,8 @@ describe("cross-authority relations", () => {
   async function registerLaneProject(context: StoreContext, projectId: string): Promise<void> {
     await withCollaborationWrite(context, ({ db }) => {
       db.prepare(
-        "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) " +
-          "values ('project', ?, ?, 'projects', ?, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z')",
+        "insert into projects(project_id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash) " +
+          "values (?, ?, null, ?, 'active', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', null)",
       ).run(projectId, projectId, `projects/${projectId}`);
     });
   }

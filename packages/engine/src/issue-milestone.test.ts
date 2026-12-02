@@ -60,7 +60,7 @@ beforeAll(async () => {
   if (authority === null) throw new Error("fixture: the staged collaboration lane records no store identity");
   writeCollaborationBinding(context, { repoKey: location.repoKey, mode: location.mode, storeId: authority.storeId, epoch: authority.epoch, binding: "active" });
   db = new DatabaseSync(location.dbPath);
-  for (const id of [projectId, "other-project"]) db.prepare("insert into catalog_entities(kind,id,title,root_kind,relative_path,registered_at,updated_at) values('project',?,?,'projects',?,'now','now')").run(id, id, `${id}/roadmap.md`);
+  for (const id of [projectId, "other-project"]) db.prepare("insert into projects(project_id,title,description,relative_path,lifecycle,revision,registered_at,updated_at,source_hash) values(?,?,null,?,'active',1,'now','now',null)").run(id, id, id);
   makeIssue("milestone-assignment-issue");
   makeIssue("milestone-membership-issue");
 });

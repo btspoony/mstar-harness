@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   appendOccurrence,
   assertIssueWriteSeat,
+  batchIssues,
   captureIssue,
   closeIssue,
   discardAcrossAuthorities,
@@ -14,6 +15,7 @@ import {
   showIssue,
   ISSUE_ACTION_NAMES,
   ISSUE_ACTIONS,
+  ISSUE_BATCH_LIMIT,
   ISSUE_DISPOSITIONS,
   ISSUE_PAYLOAD_SCHEMAS,
   TERMINAL_DISPOSITIONS,
@@ -189,13 +191,20 @@ function issueFilter(input: IssueInput): IssueFilter {
     ...(input.offset !== undefined ? { offset: input.offset } : {}),
   };
 }
-async function readMoveDocument(invocation: InvocationContext, value: string, flag: string): Promise<unknown> {
+async function readDocumentInput(invocation: InvocationContext, value: string | undefined, flag: string): Promise<unknown> {
+  const field = flag.replace(/^--/, "");
+  if (value === undefined || value.trim() === "") {
+    const error = new Error(`${flag} is required; it names the JSON document this command reads`) as Error & { code: string; paths: string[] };
+    error.code = "issue.invalid-payload";
+    error.paths = [field];
+    throw error;
+  }
   let raw: string;
   if (value === "-") raw = await invocation.effects.readInput();
   else if (!path.isAbsolute(value)) {
     const error = new Error(`${flag} must be an absolute path or -`) as Error & { code: string; paths: string[] };
     error.code = "issue.invalid-payload";
-    error.paths = [flag.replace(/^--/, "")];
+    error.paths = [field];
     throw error;
   } else {
     try {
@@ -203,14 +212,14 @@ async function readMoveDocument(invocation: InvocationContext, value: string, fl
     } catch (error) {
       const failure = new Error(`${flag} ${value} cannot be read: ${error instanceof Error ? error.message : String(error)}`) as Error & { code: string; paths: string[] };
       failure.code = "issue.invalid-payload";
-      failure.paths = [flag.replace(/^--/, "")];
+      failure.paths = [field];
       throw failure;
     }
   }
   if (raw.trim() === "") {
-    const error = new Error(`${flag} received no content; pass a move document`) as Error & { code: string; paths: string[] };
+    const error = new Error(`${flag} received no content; pass the document it expects`) as Error & { code: string; paths: string[] };
     error.code = "issue.invalid-payload";
-    error.paths = [flag.replace(/^--/, "")];
+    error.paths = [field];
     throw error;
   }
   try {
@@ -218,7 +227,7 @@ async function readMoveDocument(invocation: InvocationContext, value: string, fl
   } catch {
     const error = new Error(`${flag} is not valid JSON`) as Error & { code: string; paths: string[] };
     error.code = "issue.invalid-payload";
-    error.paths = [flag.replace(/^--/, "")];
+    error.paths = [field];
     throw error;
   }
 }
@@ -274,6 +283,14 @@ async function execute(id: string, input: IssueInput, invocation: InvocationCont
       const page = await listIssues(context, issueFilter(input));
       if (id === "issue.export" && input.id !== undefined && input.id.trim() !== "") return ok(id, await getIssue(context, input.id.trim()));
       return ok(id, page);
+    }
+    if (id === "issue.batch") {
+      const write = mutation(input);
+      const receipt = await batchIssues(context, await readDocumentInput(invocation, input.file, "--file"), {
+        operationId: write.operationId,
+        actor: write.actor,
+      });
+      return ok(id, { ...receipt, operationId: write.operationId });
     }
     if (id === "issue.show") return ok(id, await showIssue(context, requiredId(input), input.project));
     const runMutation = async (action: (write: MutationContext) => Promise<unknown>): Promise<CommandEnvelope<unknown>> => {
@@ -366,7 +383,7 @@ async function execute(id: string, input: IssueInput, invocation: InvocationCont
       if (input.input !== undefined || input.out !== undefined) {
         const write = mutation(input);
         assertIssueWriteSeat(write.actor);
-        const handoff = input.input === undefined ? null : moveDocumentOf(await readMoveDocument(invocation, input.input, "--input"));
+        const handoff = input.input === undefined ? null : moveDocumentOf(await readDocumentInput(invocation, input.input, "--input"));
         const receipt: ExchangeReceipt = await moveAcrossByDocument(context, {
           operationId: write.operationId,
           actor: write.actor,
@@ -478,22 +495,77 @@ function validatePayload(
   return result.data;
 }
 
+/**
+ * The one batch manifest document (`issue batch --file`). Every operation's
+ * payload is projected from the same `ISSUE_PAYLOAD_SCHEMAS` registry the
+ * single-item verbs use, so a per-item field rule has exactly one owner. The
+ * disposition evidence rule is deliberately not conditioned here: the engine
+ * owns it and names the repair (`obsolete` needs removal references).
+ */
+const issueBatchManifestSchema = z.object({
+  version: z.literal(1),
+  expectStore: z.number().int().nonnegative().optional(),
+  operations: z
+    .array(
+      z.discriminatedUnion("op", [
+        z.object({ op: z.literal("add"), capture: payloadSchema("CaptureInput") }),
+        z.object({
+          op: z.literal("occurrence"),
+          id: z.string().min(1),
+          occurrence: payloadSchema("OccurrenceInput"),
+          expect: z.number().int().nonnegative().optional(),
+        }),
+        z.object({ op: z.literal("triage"), id: z.string().min(1), triage: payloadSchema("IssueTriage"), expect: z.number().int().nonnegative() }),
+        z.object({
+          op: z.literal("close"),
+          id: z.string().min(1),
+          disposition: z.enum(TERMINAL_DISPOSITIONS),
+          evidence: payloadSchema("ClosureEvidence"),
+          expect: z.number().int().nonnegative(),
+        }),
+        z.object({ op: z.literal("reopen"), id: z.string().min(1), reason: z.string().min(1), expect: z.number().int().nonnegative() }),
+        z.object({
+          op: z.literal("move"),
+          id: z.string().min(1),
+          projectId: z.string().min(1),
+          reason: z.string().min(1),
+          expect: z.number().int().nonnegative(),
+        }),
+        z.object({ op: z.literal("link"), id: z.string().min(1), link: payloadSchema("IssueLink"), expect: z.number().int().nonnegative() }),
+        z.object({
+          op: z.literal("assign-milestone"),
+          id: z.string().min(1),
+          projectId: z.string().min(1),
+          milestoneId: z.string().min(1).nullable(),
+          reason: z.string().min(1),
+          expect: z.number().int().nonnegative(),
+        }),
+      ]),
+    )
+    .min(1)
+    .max(ISSUE_BATCH_LIMIT),
+});
+
 function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
   const verb = id.slice("issue.".length);
+  const isBatch = verb === "batch";
   const optionFlags: Record<string, string> = {
     id: "--id <id>", project: "--project <id>", disposition: "--disposition <disposition>", kind: "--kind <kind>",
     severity: "--severity <severity>", query: "--query <text>", limit: "--limit <n>", offset: "--offset <n>",
-    harness: "--harness <path>", file: "--file <path>", operationId: "--operation-id <id>", actor: "--actor <role>",
+    harness: "--harness <path>", file: isBatch ? "--file <path|->" : "--file <path>", operationId: "--operation-id <id>", actor: "--actor <role>",
     expect: "--expect <n>", expectStore: "--expect-store <n>", payload: "--payload <json>",
     toAuthority: "--to-authority <repo-key>", discard: "--discard", input: "--input <path>", out: "--out <path>",
   };
   const requiresIssueId = verb === "show" || (payloadType[verb] !== undefined && verb !== "add");
-  const mutationOperationHelp = payloadType[verb] === undefined
-    ? undefined
-    : "Replay id; if omitted, this command generates one fresh id for this invocation. Explicit values are preserved and blank values are not defaulted.";
+  const mutationOperationHelp = payloadType[verb] !== undefined
+    ? "Replay id; if omitted, this command generates one fresh id for this invocation. Explicit values are preserved and blank values are not defaulted."
+    : isBatch
+      ? "Replay id; if omitted, this command generates one fresh id for this invocation. Re-running the recorded id with the same manifest answers the recorded batch receipt."
+      : undefined;
   const commandInput = z.object({
     ...inputSchema.shape,
     id: requiresIssueId ? z.string().min(1) : z.string().optional(),
+    file: isBatch ? z.string().min(1) : z.string().optional(),
     expect: expectedRevisionVerbs[verb] === true
       ? verb === "move"
         ? z.number().int().nonnegative().optional()
@@ -505,9 +577,13 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
     key,
     flags: optionFlags[key]!,
     required: (payloadType[verb] !== undefined && (key === "actor" || (key === "id" && requiresIssueId))) ||
+      (isBatch && (key === "file" || key === "actor")) ||
       (verb === "show" && key === "id") ||
       (expectedRevisionVerbs[verb] === true && key === "expect" && verb !== "move"),
     ...(requiresIssueId && key === "id" ? { help: "Current issue id from `mstar issue show --id <id>`." } : {}),
+    ...(isBatch && key === "file"
+      ? { help: "Absolute path to the batch manifest, or - for stdin; the manifest shape publishes as payloadSchemas.inputDocument." }
+      : {}),
     ...(expectedRevisionVerbs[verb] === true && key === "expect"
       ? { help: "Exact current issue revision from `mstar issue show --id <id>`; this is a revision CAS, not an execution token. Compared by the run that stages the move; a --input run continues the recorded operation." }
       : {}),
@@ -529,7 +605,13 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
     ...(key === "operationId" && mutationOperationHelp !== undefined ? { help: mutationOperationHelp } : {}),
   }));
   const isMutation = payloadType[verb] !== undefined;
-  const requirements = isMutation
+  const requirements = isBatch
+    ? (["cli", "mcp"] as const).flatMap((route) => [
+        { name: "file", ownership: "caller" as const, route, required: true, constraint: "absolute path or - for stdin; the manifest shape publishes as payloadSchemas.inputDocument" },
+        { name: "actor", ownership: "caller" as const, route, required: true, constraint: "accepted actor vocabulary is project-manager" },
+        { name: "operationId", ownership: "caller" as const, route, required: false, constraint: mutationOperationHelp! },
+      ])
+    : isMutation
     ? (["cli", "mcp"] as const).flatMap((route) => [
         ...(requiresIssueId ? [{ name: "id", ownership: "caller" as const, route, required: true, constraint: "issue id from `mstar issue show --id <id>`" }] : []),
         { name: "actor", ownership: "caller" as const, route, required: true, constraint: "accepted actor vocabulary is project-manager" },
@@ -563,17 +645,22 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
     input: terminalDisposition[verb] === undefined
       ? commandInput
       : closureInputSchema(commandInput, terminalDisposition[verb]),
-    description: `${verb} issue operation; ${payloadType[verb] === undefined ? "no JSON payload" : `payload schema: mstar schema ${payloadType[verb]}`}. ${requiresIssueId ? "Requires the issue id from `mstar issue show --id <id>`." : ""} ${expectedRevisionVerbs[verb] === true ? "Requires `--expect` with the current revision from `mstar issue show --id <id>`." : ""} ${verb === "move" ? "Requires `--expect-store` with the current `storeRevision` from `mstar issue list`, except with `--discard`, which honours the record's revision alone." : ""} Actor vocabulary: project-manager.`,
+    description: isBatch
+      ? `apply one manifest of add/occurrence/triage/close/reopen/move/link/assign-milestone operations in one transaction; ` +
+        `the manifest shape publishes as payloadSchemas.inputDocument and carries at most ${ISSUE_BATCH_LIMIT} operations, ` +
+        `each keeping its single-item payload schema. Actor vocabulary: project-manager.`
+      : `${verb} issue operation; ${payloadType[verb] === undefined ? "no JSON payload" : `payload schema: mstar schema ${payloadType[verb]}`}. ${requiresIssueId ? "Requires the issue id from `mstar issue show --id <id>`." : ""} ${expectedRevisionVerbs[verb] === true ? "Requires `--expect` with the current revision from `mstar issue show --id <id>`." : ""} ${verb === "move" ? "Requires `--expect-store` with the current `storeRevision` from `mstar issue list`, except with `--discard`, which honours the record's revision alone." : ""} Actor vocabulary: project-manager.`,
     requirements,
     output: commandEnvelopeSchema,
     effects: readVerbs[verb] === true ? ["read"] : ["write"],
-    ...(payloadType[verb] !== undefined || verb === "move"
+    ...(payloadType[verb] !== undefined || verb === "move" || isBatch
       ? {
           payloads: {
             ...(payloadType[verb] !== undefined
               ? { payload: { schema: payloadSchema(payloadType[verb], terminalDisposition[verb]), registryName: payloadType[verb] } }
               : {}),
             ...(verb === "move" ? { inputDocument: { schema: moveHandoffDocumentSchema } } : {}),
+            ...(isBatch ? { inputDocument: { schema: issueBatchManifestSchema } } : {}),
           },
         }
       : {}),
@@ -581,5 +668,5 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
   };
 }
 export function getIssueCommandDefinitions(): readonly CommandDefinition[] {
-  return verbs.map((verb) => cliDefinition(`issue.${verb}`));
+  return [...verbs.map((verb) => cliDefinition(`issue.${verb}`)), cliDefinition("issue.batch")];
 }

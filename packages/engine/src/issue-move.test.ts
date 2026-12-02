@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { collaborationLocationOfRepoKey, resolveCollaborationLocation } from "./collaboration-identity.js";
 import { initializeCollaborationStore, readCollaborationStage, writeCollaborationStage } from "./collaboration-store.js";
 import { appendOccurrence, captureIssue, computeIdentityKey, getIssue, IssueError, moveIssue, type CaptureInput, type IssueReceipt } from "./issue.js";
-import { registerCatalogEntity } from "./catalog.js";
+import { registerProject } from "./project.js";
 import { addMilestone, updateMilestone } from "./milestone-store.js";
 import { ensureCollaborationAuthority } from "./store-activation.js";
 import { historicalStore } from "./store-migration-fixtures.js";
@@ -86,10 +86,10 @@ beforeAll(async () => {
   await ensureCollaborationAuthority(context);
   db = new DatabaseSync(resolveCollaborationLocation(context).dbPath) as unknown as StoreDb;
   for (const id of [projectA, projectB]) {
-    await registerCatalogEntity(
+    await registerProject(
       context,
-      { kind: "project", id, title: id, rootKind: "projects", relativePath: `${id}/roadmap.md` },
-      { operationId: `register-${id}`, actor: "issue-move.test" },
+      { projectId: id, title: id, relativePath: id },
+      { operationId: `register-${id}` },
     );
   }
   movedIssue = await captureIssue(context, capture(projectA, "occ-moved"), { actor: "project-manager", operationId: "capture-moved" });
@@ -414,9 +414,9 @@ describe("issue move --to-authority", () => {
     await writeCollaborationStage(location, ({ db: lane }) => {
       lane.prepare("update collaboration_meta set authority_state = 'active' where id = 1").run();
       lane.prepare(
-        "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) " +
-          "values ('project', ?, ?, 'projects', ?, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z')",
-      ).run(projectId, projectId, `projects/${projectId}`);
+        "insert into projects(project_id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash) " +
+          "values (?, ?, null, ?, 'active', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', null)",
+      ).run(projectId, projectId, projectId);
     });
     return repoKey;
   }

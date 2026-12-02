@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import path from "node:path";
-import { ensureCollaborationAuthority, initializeStore, ISSUE_ACTION_NAMES, openStore, registerCatalogEntity } from "@mstar-harness/engine";
+import { ensureCollaborationAuthority, initializeStore, ISSUE_ACTION_NAMES, openStore, registerProject } from "@mstar-harness/engine";
 import { admitCommandInput, executeCommand, getCommandDefinitions, getCommandSchemas } from "../src/index.js";
 import { failure as milestoneFailure } from "../src/families/milestone.js";
 import type { CommandEffects, InvocationContext } from "../src/types.js";
@@ -749,9 +749,7 @@ describe("issue command family", () => {
     const seed = added.data as { issueId: string; revision: number };
     const harnessDir = context.controlRoot;
     if (harnessDir === null) throw new Error("test context must provide an isolated harness");
-    await registerCatalogEntity({ harnessDir }, {
-      kind: "project", id: "proj-b", title: "Project B", rootKind: "projects", relativePath: "proj-b",
-    }, { operationId: "move-project-b", actor: "project-manager" });
+    await registerProject({ harnessDir }, { projectId: "proj-b", title: "Project B", relativePath: "proj-b" }, { operationId: "move-project-b" });
 
     const command = definition("issue.move");
     const contract = getCommandSchemas(getCommandDefinitions()).find((entry) => entry.id === command.id);
@@ -801,7 +799,7 @@ describe("issue command family", () => {
     expect(refused).toMatchObject({ status: "refused", code: "issue.not-found" });
     if (refused.status === "refused") {
       expect(refused.details?.projectId).toBe("proj-absent");
-      expect(refused.details?.recovery).toEqual(expect.stringContaining("mstar catalog register"));
+      expect(refused.details?.recovery).toEqual(expect.stringContaining("mstar project register"));
     }
   });
 
@@ -1012,10 +1010,49 @@ describe("issue command family", () => {
     }
   });
 
-  test("published issue commands are exactly the engine action vocabulary, in order", () => {
+  test("published issue commands are exactly the engine action vocabulary plus the batch verb, in order", () => {
     // The family derives its verbs from the engine table, so this cannot drift;
-    // the assertion pins the published surface to that one source.
+    // the assertion pins the published surface to that one source. `batch`
+    // composes those verbs, so it is published beside them, not inside the
+    // single-item payload/CAS vocabulary.
     expect(getCommandDefinitions().filter((command) => command.id.startsWith("issue.")).map((command) => command.id))
-      .toEqual(ISSUE_ACTION_NAMES.map((verb) => `issue.${verb}`));
+      .toEqual([...ISSUE_ACTION_NAMES.map((verb) => `issue.${verb}`), "issue.batch"]);
+  });
+
+  test("issue batch publishes its manifest document and applies it from --file", async () => {
+    const context = await testContext();
+    const manifest = {
+      version: 1,
+      operations: [
+        { op: "add", capture: capture({ occurrenceKey: "batch-occ-1" }) },
+        { op: "link", id: "$0", link: { kind: "plan", target: "plan-batch" }, expect: 1 },
+      ],
+    };
+    const file = path.join(context.cwd, "batch.json");
+    writeFileSync(file, JSON.stringify(manifest));
+
+    const batch = definition("issue.batch");
+    expect(batch.payloads?.inputDocument?.schema.safeParse(manifest).success).toBe(true);
+    expect(batch.requirements).toContainEqual(expect.objectContaining({ name: "file", route: "cli", required: true }));
+
+    const first = await executeCommand("issue.batch", { file, actor: "project-manager", operationId: "cli-batch" }, context);
+    expect(first).toMatchObject({ status: "ok", code: "issue.batch.ok" });
+    if (first.status !== "ok") return;
+    const receipt = first.data as { operationId: string; replayed: boolean; results: Array<{ index: number; op: string; issueId: string; revision: number }> };
+    expect(receipt).toMatchObject({ operationId: "cli-batch", replayed: false });
+    expect(receipt.results.map((result) => [result.index, result.op, result.revision])).toEqual([
+      [0, "add", 1],
+      [1, "link", 2],
+    ]);
+
+    const replay = await executeCommand("issue.batch", { file, actor: "project-manager", operationId: "cli-batch" }, context);
+    expect(replay).toMatchObject({ status: "ok", data: { replayed: true } });
+
+    const unreadable = await executeCommand(
+      "issue.batch",
+      { file: path.join(context.cwd, "missing.json"), actor: "project-manager" },
+      context,
+    );
+    expect(unreadable).toMatchObject({ status: "refused", code: "issue.invalid-payload", details: { paths: ["file"] } });
   });
 });

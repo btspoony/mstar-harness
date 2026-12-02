@@ -654,7 +654,17 @@ function receiptStoreRevision(db: StoreDb, composed?: ComposedTransactionRevisio
   return composed?.committedStoreRevision ?? bumpStoreRevision(db);
 }
 
-function lookupOperation(db: StoreDb, operationId: string): { request_hash: string; result_json: string } | undefined {
+/**
+ * The `collaboration_meta.revision` a write transaction found on entry. A
+ * composed caller reads it before advancing the counter it commits at; a
+ * store-pinned body compares `expectedStoreRevision` against that same basis
+ * (`composed`), never against the advanced counter.
+ */
+export function entryStoreRevisionOf(db: StoreDb, composed?: ComposedTransactionRevision): number {
+  return composed?.entryStoreRevision ?? readMeta(db).revision;
+}
+
+export function lookupOperation(db: StoreDb, operationId: string): { request_hash: string; result_json: string } | undefined {
   if (typeof operationId !== "string" || operationId.trim() === "") {
     throw new IssueError("issue.invalid-operation-id", "operationId must be a non-empty string");
   }
@@ -665,21 +675,21 @@ function lookupOperation(db: StoreDb, operationId: string): { request_hash: stri
     .get(operationId) as { request_hash: string; result_json: string } | undefined;
 }
 
-function replayOrConflict(existing: { request_hash: string; result_json: string }, hash: string): IssueReceipt {
+export function replayOrConflict<T>(existing: { request_hash: string; result_json: string }, hash: string): T {
   if (existing.request_hash !== hash) {
     throw new IssueError(
       "store.operation-conflict",
       "The same operationId was reused with a different request; the original receipt is retained.",
     );
   }
-  return JSON.parse(existing.result_json) as IssueReceipt;
+  return JSON.parse(existing.result_json) as T;
 }
 
-function recordOperation(db: StoreDb, operationId: string, hash: string, receipt: IssueReceipt, at: string): void {
+export function recordOperation(db: StoreDb, operationId: string, hash: string, result: unknown, at: string): void {
   db.prepare(
     "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at)" +
       " values ('standalone', ?, ?, ?, ?)",
-  ).run(operationId, hash, JSON.stringify(receipt), at);
+  ).run(operationId, hash, JSON.stringify(result), at);
 }
 
 /** note: The normalized occurrence identity one observation carries; the remote genesis reuses it. */
@@ -825,6 +835,8 @@ function insertCaptureProvenance(db: StoreDb, issueId: string, cols: OccurrenceC
  * public verbs keep advancing the counter themselves.
  */
 export type ComposedTransactionRevision = {
+  /** The `store_meta.revision` this transaction found on entry: the CAS basis of a store-pinned body. */
+  entryStoreRevision: number;
   /** The `store_meta.revision` value this transaction commits at. */
   committedStoreRevision: number;
 };
@@ -1489,6 +1501,96 @@ async function captureIssueRemote(
   return createIssue();
 }
 
+/**
+ * The append-occurrence body on a caller-owned handle: validation, the mirrored
+ * row refusal, the identity match and the receipt all run against a transaction
+ * the caller owns. A composed caller passes its `ComposedTransactionRevision`
+ * so the append joins the transaction's single store-revision advance.
+ */
+export function appendOccurrenceOn(
+  db: StoreDb,
+  issueId: string,
+  input: OccurrenceInput,
+  mutation: AuthorizedIssueMutation,
+  composed?: ComposedTransactionRevision,
+): IssueReceipt {
+  const cols = occurrenceColumns(input);
+  const hash = requestHash("appendOccurrence", {
+    issueId,
+    input,
+    mutation: { operationId: mutation.operationId, actor: mutation.actor },
+  });
+
+  const existingOp = lookupOperation(db, mutation.operationId);
+  if (existingOp) return replayOrConflict(existingOp, hash);
+
+  const issue = db.prepare("select id, revision, disposition, project_id, identity_key, provider from issues where id = ?").get(issueId) as
+    | { id: string; revision: number; disposition: string; project_id: string; identity_key: string; provider: string }
+    | undefined;
+  if (!issue) {
+    throw new IssueError("issue.not-found", `Issue ${issueId} does not exist`);
+  }
+  // The id-addressed half of the mirrored-row invariant. `captureIssueOn`
+  // refuses a local capture whose identity collides with an imported row; this
+  // verb addresses the row directly, so the same boundary has to be stated
+  // here or a local recurrence can still land on an externally mirrored issue.
+  if (issue.provider !== "local") {
+    throw new IssueError(
+      "issue.scope-refused",
+      `issue ${issueId} is mirrored from "${issue.provider}"; an occurrence is never appended to an imported row by id. ` +
+        `Record it against a local issue, or let the import carry the remote revision.`,
+    );
+  }
+  // A recurrence is another observation of the SAME identity (contract §3):
+  // a distinct source/root-cause/acceptance pair belongs to its own issue.
+  if (computeIdentityKey(issue.project_id, cols.sourceIdentity, cols.rootCauseKey, cols.acceptanceKey) !== issue.identity_key) {
+    throw new IssueError(
+      "issue.ambiguous-identity",
+      "The occurrence's source/root-cause/acceptance identity does not match this issue; refusing a guessed merge",
+    );
+  }
+
+  const existingOcc = findOccurrence(db, cols.occurrenceKey);
+  if (existingOcc) {
+    if (existingOcc.issue_id !== issueId) {
+      throw new IssueError(
+        "issue.ambiguous-identity",
+        "occurrence_key already belongs to a different issue; refusing a guessed merge",
+      );
+    }
+    if (!occurrenceMatches(existingOcc, cols)) {
+      throw new IssueError(
+        "issue.occurrence-conflict",
+        "occurrence_key was reused with a different observation; the original occurrence is retained.",
+      );
+    }
+    const receipt: IssueReceipt = {
+      issueId,
+      occurrenceId: existingOcc.id,
+      revision: issue.revision,
+      storeRevision: readMeta(db).revision,
+      created: false,
+    };
+    recordOperation(db, mutation.operationId, hash, receipt, nowRfc3339());
+    return receipt;
+  }
+
+  const at = nowRfc3339();
+  const occurrenceId = insertOccurrence(db, issueId, cols, at);
+  const revision = issue.revision + 1;
+  db.prepare("update issues set revision = ?, updated_at = ? where id = ?").run(revision, at, issueId);
+  const storeRevision = receiptStoreRevision(db, composed);
+  const receipt: IssueReceipt = {
+    issueId,
+    occurrenceId,
+    revision,
+    storeRevision,
+    created: false,
+  };
+  recordOperation(db, mutation.operationId, hash, receipt, at);
+  return receipt;
+}
+
 export async function appendOccurrence(
   context: StoreContext,
   issueId: string,
@@ -1554,83 +1656,7 @@ export async function appendOccurrence(
       },
     });
   }
-  const hash = requestHash("appendOccurrence", {
-    issueId,
-    input,
-    mutation: { operationId: mutation.operationId, actor: mutation.actor },
-  });
-
-  return withWrite(context, (handle) => {
-    const db = handle.db;
-    const existingOp = lookupOperation(db, mutation.operationId);
-    if (existingOp) return replayOrConflict(existingOp, hash);
-
-    const issue = db.prepare("select id, revision, disposition, project_id, identity_key, provider from issues where id = ?").get(issueId) as
-      | { id: string; revision: number; disposition: string; project_id: string; identity_key: string; provider: string }
-      | undefined;
-    if (!issue) {
-      throw new IssueError("issue.not-found", `Issue ${issueId} does not exist`);
-    }
-    // The id-addressed half of the mirrored-row invariant. `captureIssueOn`
-    // refuses a local capture whose identity collides with an imported row; this
-    // verb addresses the row directly, so the same boundary has to be stated
-    // here or a local recurrence can still land on an externally mirrored issue.
-    if (issue.provider !== "local") {
-      throw new IssueError(
-        "issue.scope-refused",
-        `issue ${issueId} is mirrored from "${issue.provider}"; an occurrence is never appended to an imported row by id. ` +
-          `Record it against a local issue, or let the import carry the remote revision.`,
-      );
-    }
-    // A recurrence is another observation of the SAME identity (contract §3):
-    // a distinct source/root-cause/acceptance pair belongs to its own issue.
-    if (computeIdentityKey(issue.project_id, cols.sourceIdentity, cols.rootCauseKey, cols.acceptanceKey) !== issue.identity_key) {
-      throw new IssueError(
-        "issue.ambiguous-identity",
-        "The occurrence's source/root-cause/acceptance identity does not match this issue; refusing a guessed merge",
-      );
-    }
-
-    const existingOcc = findOccurrence(db, cols.occurrenceKey);
-    if (existingOcc) {
-      if (existingOcc.issue_id !== issueId) {
-        throw new IssueError(
-          "issue.ambiguous-identity",
-          "occurrence_key already belongs to a different issue; refusing a guessed merge",
-        );
-      }
-      if (!occurrenceMatches(existingOcc, cols)) {
-        throw new IssueError(
-          "issue.occurrence-conflict",
-          "occurrence_key was reused with a different observation; the original occurrence is retained.",
-        );
-      }
-      const receipt: IssueReceipt = {
-        issueId,
-        occurrenceId: existingOcc.id,
-        revision: issue.revision,
-        storeRevision: readMeta(db).revision,
-        created: false,
-      };
-      recordOperation(db, mutation.operationId, hash, receipt, nowRfc3339());
-      return receipt;
-    }
-
-    const at = nowRfc3339();
-    const occurrenceId = insertOccurrence(db, issueId, cols, at);
-    const revision = issue.revision + 1;
-    db.prepare("update issues set revision = ?, updated_at = ? where id = ?").run(revision, at, issueId);
-    const storeRevision = bumpStoreRevision(db);
-    const receipt: IssueReceipt = {
-      issueId,
-      occurrenceId,
-      revision,
-      storeRevision,
-      created: false,
-    };
-    recordOperation(db, mutation.operationId, hash, receipt, at);
-    return receipt;
-  }, issueId);
+  return withWrite(context, (handle) => appendOccurrenceOn(handle.db, issueId, input, mutation), issueId);
 }
 
 const LAST_ACTIVITY_SQL = `(select max(ts) from (
@@ -2678,7 +2704,7 @@ export function moveIssueOn(
     | { id: string; project_id: string; revision: number; milestone_id: string | null }
     | undefined;
   if (!issue) throw new IssueError("issue.not-found", `Issue ${issueId} does not exist`);
-  if (readMeta(db).revision !== mutation.expectedStoreRevision) {
+  if (entryStoreRevisionOf(db, composed) !== mutation.expectedStoreRevision) {
     throw refusalWithDetails(
       "milestone.revision-conflict",
       `expectedStoreRevision ${mutation.expectedStoreRevision} does not match the current store revision; nothing was changed.`,
@@ -2839,6 +2865,66 @@ export async function moveIssue(
 export type { MoveReceipt } from "./cross-authority-move.js";
 type MoveReceipt = import("./cross-authority-move.js").MoveReceipt;
 
+/**
+ * The milestone-assignment body on a caller-owned handle. The store CAS keeps
+ * comparing the revision the caller planned against — the transaction's own
+ * entry revision when it was composed — and the body joins that transaction's
+ * single store-revision advance instead of bumping the counter itself.
+ */
+export function assignIssueMilestoneOn(
+  db: StoreDb,
+  issueId: string,
+  input: { projectId: string; milestoneId: string | null; reason: string },
+  mutation: AuthorizedIssueMutation & { expectedStoreRevision: number },
+  composed?: ComposedTransactionRevision,
+): IssueReceipt {
+  const projectId = requireNonblank("projectId", input.projectId);
+  const reason = requireNonblank("reason", input.reason);
+  const milestoneId = input.milestoneId === null ? null : requireNonblank("milestoneId", input.milestoneId);
+  if (!mutation.operationId?.trim() || !Number.isSafeInteger(mutation.expectedStoreRevision) || mutation.expectedStoreRevision < 0) {
+    throw new IssueError("issue.scope-refused", "operationId and expectedStoreRevision are required");
+  }
+  const hash = requestHash("assignIssueMilestone", {
+    issueId,
+    input: { projectId, milestoneId, reason },
+    mutation: { operationId: mutation.operationId, actor: mutation.actor, expectedRevision: mutation.expectedRevision, expectedStoreRevision: mutation.expectedStoreRevision },
+  });
+  const existing = lookupOperation(db, mutation.operationId);
+  if (existing) return replayOrConflict(existing, hash);
+  const issue = db.prepare("select project_id, revision, milestone_id from issues where id=?").get(issueId) as
+    | { project_id: string; revision: number; milestone_id: string | null } | undefined;
+  if (!issue) throw new IssueError("issue.not-found", `Issue ${issueId} does not exist`);
+  if (issue.project_id !== projectId) throw new IssueError("milestone.project-mismatch", "Issue does not belong to the requested project");
+  if (entryStoreRevisionOf(db, composed) !== mutation.expectedStoreRevision) {
+    throw new IssueError("milestone.revision-conflict", "expectedStoreRevision does not match the current store revision");
+  }
+  requireExpectedRevision(mutation, issue.revision);
+  if (milestoneId !== null) {
+    const milestone = db.prepare("select project_id, status from project_milestones where milestone_id=?").get(milestoneId) as { project_id: string; status: string } | undefined;
+    if (!milestone) throw new IssueError("milestone.not-found", "Milestone does not exist");
+    if (milestone.project_id !== projectId) throw new IssueError("milestone.project-mismatch", "Milestone belongs to another project");
+    if (milestone.status === "delivered" || milestone.status === "dropped") throw new IssueError("milestone.terminal", "Reopen the target milestone before assigning an issue to it");
+  }
+  if (issue.milestone_id !== null) {
+    const current = db.prepare("select status from project_milestones where milestone_id=?").get(issue.milestone_id) as { status: string } | undefined;
+    if (current?.status === "delivered" || current?.status === "dropped") throw new IssueError("milestone.terminal", "Reopen the current milestone before moving or clearing its issue");
+  }
+  const at = nowRfc3339();
+  const changed = issue.milestone_id !== milestoneId;
+  const revision = changed ? issue.revision + 1 : issue.revision;
+  if (changed) {
+    db.prepare("update issues set milestone_id=?,revision=?,updated_at=? where id=?").run(milestoneId, revision, at, issueId);
+  }
+  const receipt: IssueReceipt = {
+    issueId,
+    revision,
+    storeRevision: changed || composed !== undefined ? receiptStoreRevision(db, composed) : readMeta(db).revision,
+    created: false,
+  };
+  recordOperation(db, mutation.operationId, hash, receipt, at);
+  return receipt;
+}
+
 export async function assignIssueMilestone(
   context: StoreContext,
   issueId: string,
@@ -2919,44 +3005,7 @@ export async function assignIssueMilestone(
       },
     });
   }
-  const hash = requestHash("assignIssueMilestone", {
-    issueId,
-    input: { projectId, milestoneId: input.milestoneId, reason },
-    mutation: { operationId: mutation.operationId, actor: mutation.actor, expectedRevision: mutation.expectedRevision, expectedStoreRevision: mutation.expectedStoreRevision },
-  });
-  return withWrite(context, (handle) => {
-    const db = handle.db;
-    const existing = lookupOperation(db, mutation.operationId);
-    if (existing) return replayOrConflict(existing, hash);
-    const issue = db.prepare("select project_id, revision, milestone_id from issues where id=?").get(issueId) as
-      | { project_id: string; revision: number; milestone_id: string | null } | undefined;
-    if (!issue) throw new IssueError("issue.not-found", `Issue ${issueId} does not exist`);
-    if (issue.project_id !== projectId) throw new IssueError("milestone.project-mismatch", "Issue does not belong to the requested project");
-    if (readMeta(db).revision !== mutation.expectedStoreRevision) {
-      throw new IssueError("milestone.revision-conflict", "expectedStoreRevision does not match the current store revision");
-    }
-    requireExpectedRevision(mutation, issue.revision);
-    if (input.milestoneId !== null) {
-      const milestone = db.prepare("select project_id, status from project_milestones where milestone_id=?").get(input.milestoneId) as { project_id: string; status: string } | undefined;
-      if (!milestone) throw new IssueError("milestone.not-found", "Milestone does not exist");
-      if (milestone.project_id !== projectId) throw new IssueError("milestone.project-mismatch", "Milestone belongs to another project");
-      if (milestone.status === "delivered" || milestone.status === "dropped") throw new IssueError("milestone.terminal", "Reopen the target milestone before assigning an issue to it");
-    }
-    if (issue.milestone_id !== null) {
-      const current = db.prepare("select status from project_milestones where milestone_id=?").get(issue.milestone_id) as { status: string } | undefined;
-      if (current?.status === "delivered" || current?.status === "dropped") throw new IssueError("milestone.terminal", "Reopen the current milestone before moving or clearing its issue");
-    }
-    const at = nowRfc3339();
-    let revision = issue.revision;
-    if (issue.milestone_id !== input.milestoneId) {
-      revision += 1;
-      db.prepare("update issues set milestone_id=?,revision=?,updated_at=? where id=?").run(input.milestoneId, revision, at, issueId);
-      bumpStoreRevision(db);
-    }
-    const receipt: IssueReceipt = { issueId, revision, storeRevision: readMeta(db).revision, created: false };
-    recordOperation(db, mutation.operationId, hash, receipt, at);
-    return receipt;
-  }, issueId);
+  return withWrite(context, (handle) => assignIssueMilestoneOn(handle.db, issueId, { projectId, milestoneId: input.milestoneId, reason }, mutation), issueId);
 }
 
 /**

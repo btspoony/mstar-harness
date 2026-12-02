@@ -118,6 +118,7 @@ import {
   captureIssueOn,
   closeIssueOn,
   closedRemoteSubject,
+  entryStoreRevisionOf,
   issueWriteSeat,
   linkIssueScopedOn,
   observedPlanTargets,
@@ -1398,7 +1399,10 @@ export async function residualAddExecutionPlan(
     apply(handle) {
       assertIssueStoreActive(handle.db);
       const { planId, sessionId } = address;
-      const composed: ComposedTransactionRevision = { committedStoreRevision: advanceCollaborationRevision(handle) };
+      const composed: ComposedTransactionRevision = {
+        entryStoreRevision: entryStoreRevisionOf(handle.db),
+        committedStoreRevision: advanceCollaborationRevision(handle),
+      };
       const captured: Array<{ issueId: string; occurrenceId?: number | string; revision: number; created: boolean }> = [];
       for (const [entryIndex, input] of derived.entries()) {
         const occurrenceKey = input.occurrenceKey;

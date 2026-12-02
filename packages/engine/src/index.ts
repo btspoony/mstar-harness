@@ -945,6 +945,14 @@ export {
   vocabularyMap,
 } from "./issue.js";
 export {
+  ISSUE_BATCH_LIMIT,
+  ISSUE_BATCH_OPS,
+  batchIssues,
+  type IssueBatchOpName,
+  type IssueBatchReceipt,
+  type IssueBatchResult,
+} from "./issue-batch.js";
+export {
   moveHandoffDocumentSchema,
   remoteAdoptionDocumentSchema,
   remoteBatchReceiptDocumentSchema,
