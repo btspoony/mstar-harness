@@ -872,9 +872,9 @@ export function l2PreDispatchCheck(input: L2PreDispatchInput, opts: BranchProbeO
 export type CommitBoundaryInput = {
   /**
    * Absolute path of the repository checkout used for Git plumbing. The check
-   * only creates and removes transient `.git/worktrees/<name>` registrations
-   * for its own temporary checkouts; it never checks out over, edits, or
-   * removes an existing worktree.
+   * creates transient `.git/worktrees/<name>` registrations for its own
+   * temporary checkouts and attempts their removal afterwards; it never checks
+   * out over, edits, or removes an existing worktree.
    */
   repo: string;
   /** Range base; MUST be an ancestor of `head`. */
@@ -890,9 +890,9 @@ export type CommitBoundaryOptions = {
   /** git executable to invoke (default `git`). */
   gitPath?: string;
   /**
-   * Hard cap on checked commits (default 50, supported 1..1500). The range is
-   * enumerated with `--max-count=maxCommits+1`, so an admitted cap always fits
-   * the bounded output buffer.
+   * Hard cap on checked commits (default 50, supported 1..1500), applied after
+   * the single reverse-topological walk; a longer range is refused as
+   * `worktree.commit.range-too-large`.
    */
   maxCommits?: number;
   /**
@@ -912,8 +912,9 @@ export type CommitBoundaryOptions = {
 /** Default commit-range bound: a larger range must raise `maxCommits` explicitly. */
 const COMMIT_BOUNDARY_MAX_COMMITS = 50;
 /**
- * Admitted commit-matrix ceiling: `--max-count=maxCommits+1` yields at most
- * 1501 commit ids (41 bytes each), inside `COMMIT_BOUNDARY_MAX_BUFFER`.
+ * Admitted commit-matrix ceiling. The single reverse-topological walk is
+ * bounded by `COMMIT_BOUNDARY_GIT_BUFFER`, which is sized for this ceiling and
+ * SHA-256 object names; a longer walk refuses as `range-too-large`.
  */
 const COMMIT_BOUNDARY_MAX_MATRIX = 1500;
 /** Independent default for the scoped command; the Git probe override never applies here. */
@@ -924,9 +925,9 @@ const MAX_TIMER_MS = 2_147_483_647;
 const COMMIT_BOUNDARY_MAX_BUFFER = 64 * 1024;
 /**
  * Output budget for Git plumbing, separate from the command buffer: the commit
- * id list is sized for the admitted matrix ceiling and SHA-256 object names
- * ((maxCommits+1) x 65 bytes). A longer walk overflows into a range-too-large
- * refusal, never a false range-invalid.
+ * id list is sized for the matrix ceiling and SHA-256 object names
+ * (`COMMIT_BOUNDARY_MAX_MATRIX` ids x 65 bytes plus headroom). A longer walk
+ * overflows into a range-too-large refusal, never a false range-invalid.
  */
 const COMMIT_BOUNDARY_GIT_BUFFER = (COMMIT_BOUNDARY_MAX_MATRIX + 1) * 65 + 1024;
 /** Bounded output tail carried into a violation message (the failure is at the end). */
@@ -971,12 +972,12 @@ function terminationNote(termination: ProcessTermination | null): string {
 
 /**
  * Run a child in its own process group with a bounded timeout and output
- * buffer. At the bound the owned process group is SIGKILLed (POSIX; on win32
- * only the direct child), and a short grace timer settles the promise even
- * when a descendant that escaped the group still holds the pipes. The same
- * termination runs when the command exits on its own, so a helper that closed
- * its pipes and kept running cannot leak into the next boundary. Git plumbing
- * and the caller's `testCommand` share this runner.
+ * buffer. At the bound the owned group is signalled with SIGKILL (an attempt:
+ * POSIX process group, direct child on win32), and a short grace timer settles
+ * the promise even when a descendant that escaped the group still holds the
+ * pipes. The same attempt runs when the command exits on its own, so a helper
+ * that closed its pipes and kept running cannot leak into the next boundary.
+ * Git plumbing and the caller's `testCommand` share this runner.
  */
 function boundedProcess(spec: BoundedProcessSpec): Promise<BoundedProcessRun> {
   const { promise, resolve } = Promise.withResolvers<BoundedProcessRun>();
@@ -1088,7 +1089,7 @@ type BoundaryGitRun =
 
 /**
  * One bounded `git -C <repo> ...` run; a timeout, output overflow, failure, or
- * cancellation is data, never a throw. The Git process tree is terminated at
+ * cancellation is data, never a throw. The Git process tree is signalled at
  * the shared probe bound, and Git output uses its own SHA-256-sized budget.
  */
 async function boundaryGit(gitPath: string, repo: string, args: readonly string[], signal?: AbortSignal): Promise<BoundaryGitRun> {
@@ -1166,21 +1167,22 @@ function boundaryOutputTail(output: string): string {
  * `base` must be an ancestor of `head` (`git merge-base --is-ancestor`), refs
  * must resolve to commits, the range must be non-empty and at most
  * `maxCommits` long — every refusal names the range and its recovery. Commits
- * are enumerated with `--topo-order --reverse --max-count=maxCommits+1`, so a
- * parent is always checked before its children and an oversized range is
- * refused without walking all of it.
+ * come from one bounded reverse-topological walk (`--topo-order --reverse`),
+ * so a parent is always checked before its children; the Git probe timeout is
+ * the traversal bound and `maxCommits` is applied to the walk result.
  *
  * Each commit is then checked out alone in a temporary DETACHED worktree, the
  * caller's `testCommand` runs there shell-interpreted with a bounded timeout
  * and output buffer, and the FIRST red boundary stops the check (later commits
  * are never tested); a cleanup failure also stops the run. Temporary
- * worktrees are removed after every boundary; an existing worktree is never
- * touched, and leftovers are reported by directory and/or registration.
+ * worktree removal is attempted after every boundary; an existing worktree is
+ * never touched, and leftovers are reported by directory and/or registration.
  *
  * The command and the Git plumbing share one bounded process-group runner:
- * the owned group is terminated at the bound and again when the command exits
- * on its own (POSIX process group; direct child on win32), and a grace timer
- * bounds the return even when a descendant escaped the group. Aborting
+ * the owned group is signalled at the bound and again when the command exits
+ * on its own (a SIGKILL attempt into the POSIX process group, or the direct
+ * child on win32), and a grace timer bounds the return even when a descendant
+ * escaped the group. Aborting
  * `opts.signal` stops new boundaries, terminates the active command tree, and
  * still runs the bounded cleanup before returning `worktree.commit.cancelled`.
  *
@@ -1412,8 +1414,8 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
         violation(
           "high",
           "worktree.commit.range-too-large",
-          `range "${base}..${head}" produced more commit ids than the ${COMMIT_BOUNDARY_GIT_BUFFER}-byte id budget holds (the admitted matrix is at most ${COMMIT_BOUNDARY_MAX_MATRIX} commits) - refusing instead of trusting a truncated walk`,
-          `Validate a smaller range: raise maxCommits up to ${COMMIT_BOUNDARY_MAX_MATRIX} where it is lower, or split base..head into slices and rerun each slice.`,
+          `range "${base}..${head}" produced more commit ids than the ${COMMIT_BOUNDARY_GIT_BUFFER}-byte id budget holds (the matrix ceiling is ${COMMIT_BOUNDARY_MAX_MATRIX} commits) - refusing instead of trusting a truncated walk`,
+          `Narrow base..head to fewer commits per run or split it into slices, then rerun each slice; the Git id budget is fixed.`,
         ),
       );
       return gate(violations);

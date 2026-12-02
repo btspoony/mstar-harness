@@ -1698,22 +1698,31 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
-  test("enumerates once in reverse topological order with a SHA-256-sized id budget", async () => {
-    const root = tmpRoot("worktree-boundary-single-walk-");
+  test("an id walk above the Git budget is refused as range-too-large without checkout or command", async () => {
+    const root = tmpRoot("worktree-boundary-id-overflow-");
     try {
       const { repo, base } = boundaryRepo(root);
-      commitStatus(repo, "ready one", "green 1");
-      commitStatus(repo, "ready two", "green 2");
-      const calls = join(root, "rev-list-calls.log");
-      writeFileSync(calls, "");
-      const gitPath = fakeGitFixture(root, `if [ "$3" = "rev-list" ]; then echo "$*" >> ${JSON.stringify(calls)}; fi`);
-      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath, maxCommits: 5 });
-      expect(result.ok).toBe(true);
-      const lines = readFileSync(calls, "utf8").trim().split("\n");
-      expect(lines).toHaveLength(1);
-      expect(lines[0]).toContain("--topo-order");
-      expect(lines[0]).toContain("--reverse");
-      expect(lines[0]).not.toContain("--max-count");
+      commitStatus(repo, "ready", "green 1");
+      // 1600 ids x 65 bytes = 104,000 bytes: above COMMIT_BOUNDARY_GIT_BUFFER
+      // (1501 x 65 + 1024 = 98,589), so the walk must refuse, not truncate.
+      const ids = Array.from({ length: 1600 }, (_, index) => index.toString(16).padStart(64, "b"));
+      const idsFile = join(root, "overflow-ids.txt");
+      writeFileSync(idsFile, `${ids.join("\n")}\n`);
+      const gitPath = fakeGitFixture(root, `if [ "$3" = "rev-list" ]; then cat ${JSON.stringify(idsFile)}; exit 0; fi`);
+      const marker = join(root, "command-ran");
+      const result = await commitBoundaryCheck(
+        { repo, base, head: "HEAD", testCommand: `: > ${JSON.stringify(marker)}` },
+        { gitPath, maxCommits: 1_500 },
+      );
+      expect(codesOf(result)).toEqual(["worktree.commit.range-too-large"]);
+      const v = findViolation(result, "worktree.commit.range-too-large")!;
+      expect(v.message).toContain("id budget");
+      // an id-budget overflow is only recoverable by narrowing/splitting;
+      // the recovery never points at the matrix option
+      expect(v.fix ?? "").not.toContain("maxCommits");
+      expect(v.fix ?? "").toContain("split");
+      expect(existsSync(marker)).toBe(false);
+      expect(worktreeCount(repo)).toBe(1);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
