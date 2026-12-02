@@ -923,10 +923,52 @@ const REPOSITORY_LOCAL_GIT_ENV = [
   "GIT_NAMESPACE",
 ] as const;
 
-function boundaryEnv(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const key of REPOSITORY_LOCAL_GIT_ENV) delete env[key];
+const REPOSITORY_LOCAL_GIT_ENV_PREFIXES = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"] as const;
+
+const MINIMAL_GIT_ENV_KEYS = ["PATH", "HOME", "SystemRoot"] as const;
+
+function minimalGitEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of MINIMAL_GIT_ENV_KEYS) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
+  }
   return env;
+}
+
+type ResolvedBoundaryEnv = { ok: true; env: NodeJS.ProcessEnv } | { ok: false; detail: string };
+
+async function resolveBoundaryEnv(gitPath: string): Promise<ResolvedBoundaryEnv> {
+  const run = await boundedProcess({
+    file: gitPath,
+    args: ["rev-parse", "--local-env-vars"],
+    cwd: process.cwd(),
+    env: minimalGitEnv(),
+    timeoutMs: gitProbeTimeoutMs(),
+    maxOutputBytes: COMMIT_BOUNDARY_GIT_BUFFER,
+  });
+  if (run.error !== undefined) return { ok: false, detail: run.error };
+  if (run.overflowed) return { ok: false, detail: "git rev-parse --local-env-vars exceeded the output budget" };
+  if (run.timedOut) return { ok: false, detail: `git rev-parse --local-env-vars timed out after ${gitProbeTimeoutMs()}ms (${terminationNote(run.termination)})` };
+  if (run.status !== 0) {
+    return { ok: false, detail: run.stderr.trim() || `git rev-parse --local-env-vars exited ${run.status === null ? `by ${run.signal ?? "a signal"}` : run.status}` };
+  }
+  const names = new Set<string>(REPOSITORY_LOCAL_GIT_ENV);
+  const prefixes = new Set<string>(REPOSITORY_LOCAL_GIT_ENV_PREFIXES);
+  for (const line of run.stdout.split(/\r?\n/)) {
+    const name = line.trim();
+    if (name === "") continue;
+    const template = name.indexOf("<");
+    if (template > 0) prefixes.add(name.slice(0, template));
+    else if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) names.add(name);
+  }
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (names.has(key)) continue;
+    if ([...prefixes].some((prefix) => key.startsWith(prefix))) continue;
+    if (value !== undefined) env[key] = value;
+  }
+  return { ok: true, env };
 }
 
 type BoundedProcessSpec = {
@@ -934,6 +976,7 @@ type BoundedProcessSpec = {
   args?: readonly string[];
   cwd: string;
   timeoutMs: number;
+  env: NodeJS.ProcessEnv;
   shell?: boolean;
   signal?: AbortSignal;
   maxOutputBytes?: number;
@@ -967,7 +1010,7 @@ function boundedProcess(spec: BoundedProcessSpec): Promise<BoundedProcessRun> {
   }
   const child = spawn(spec.file, spec.args === undefined ? [] : [...spec.args], {
     cwd: spec.cwd,
-    env: boundaryEnv(),
+    env: spec.env,
     shell: spec.shell === true,
     detached: process.platform !== "win32",
     stdio: ["ignore", "pipe", "pipe"],
@@ -1059,13 +1102,14 @@ type BoundaryGitRun =
   | { ok: true; stdout: string }
   | { ok: false; status: number | undefined; detail: string; timedOut: boolean; cancelled: boolean; overflowed: boolean };
 
-async function boundaryGit(gitPath: string, repo: string, args: readonly string[], signal?: AbortSignal): Promise<BoundaryGitRun> {
+async function boundaryGit(gitPath: string, repo: string, args: readonly string[], env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<BoundaryGitRun> {
   const timeout = gitProbeTimeoutMs();
   const run = await boundedProcess({
     file: gitPath,
     args: ["-C", repo, ...args],
     cwd: repo,
     timeoutMs: timeout,
+    env,
     signal,
     maxOutputBytes: COMMIT_BOUNDARY_GIT_BUFFER,
   });
@@ -1107,8 +1151,8 @@ type BoundaryCommandRun = {
   error?: string;
 };
 
-async function boundaryCommand(command: string, cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<BoundaryCommandRun> {
-  const run = await boundedProcess({ file: command, cwd, timeoutMs, shell: true, signal });
+async function boundaryCommand(command: string, cwd: string, timeoutMs: number, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<BoundaryCommandRun> {
+  const run = await boundedProcess({ file: command, cwd, timeoutMs, env, shell: true, signal });
   return {
     status: run.status,
     signal: run.signal,
@@ -1268,7 +1312,22 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
     return gate(violations);
   }
 
-  const top = await boundaryGit(gitPath, repo, ["rev-parse", "--show-toplevel"], signal);
+  const resolvedEnv = await resolveBoundaryEnv(gitPath);
+  if (!resolvedEnv.ok) {
+    violations.push(
+      violation(
+        "high",
+        "worktree.commit.env-unresolved",
+        `cannot resolve the repository-local Git environment with git rev-parse --local-env-vars: ${resolvedEnv.detail}`,
+        "Verify git is executable and git rev-parse --local-env-vars succeeds with a minimal PATH/HOME environment, then rerun.",
+      ),
+    );
+    return gate(violations);
+  }
+  const env = resolvedEnv.env;
+  const git = (args: readonly string[], sig?: AbortSignal) => boundaryGit(gitPath, repo, args, env, sig);
+
+  const top = await git(["rev-parse", "--show-toplevel"], signal);
   if (!top.ok) {
     if (top.cancelled) {
       violations.push(cancelledViolation("while resolving the repository"));
@@ -1313,7 +1372,7 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
     ["base", base],
     ["head", head],
   ] as const) {
-    const rev = await boundaryGit(gitPath, repo, ["rev-parse", "--verify", `${ref}^{commit}`], signal);
+    const rev = await git(["rev-parse", "--verify", `${ref}^{commit}`], signal);
     if (!rev.ok) {
       if (rev.cancelled) {
         violations.push(cancelledViolation("while resolving the range endpoints"));
@@ -1334,7 +1393,7 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
   const { base: baseSha, head: headSha } = shas;
   const short = (sha: string): string => sha.slice(0, 12);
 
-  const ancestor = await boundaryGit(gitPath, repo, ["merge-base", "--is-ancestor", baseSha, headSha], signal);
+  const ancestor = await git(["merge-base", "--is-ancestor", baseSha, headSha], signal);
   if (!ancestor.ok) {
     if (ancestor.cancelled) {
       violations.push(cancelledViolation("while checking range ancestry"));
@@ -1357,7 +1416,7 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
     return gate(violations);
   }
 
-  const listed = await boundaryGit(gitPath, repo, ["rev-list", "--topo-order", "--reverse", `${baseSha}..${headSha}`], signal);
+  const listed = await git(["rev-list", "--topo-order", "--reverse", `${baseSha}..${headSha}`], signal);
   if (!listed.ok) {
     if (listed.cancelled) {
       violations.push(cancelledViolation("while enumerating the range"));
@@ -1453,7 +1512,7 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
     let red: ValidationResult | null = null;
     let cleanup: ValidationResult | null = null;
     try {
-      const added = await boundaryGit(gitPath, repo, ["worktree", "add", "--detach", worktree, sha], signal);
+      const added = await git(["worktree", "add", "--detach", worktree, sha], signal);
       if (!added.ok) {
         red = added.cancelled
           ? cancelledViolation(`during the checkout of boundary ${position} (${short(sha)})`)
@@ -1464,7 +1523,7 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
               `Verify the checkout works with git -C ${shellQuote(repo)} worktree add --detach <path> ${short(sha)}, then rerun.`,
             );
       } else {
-        const run = await boundaryCommand(testCommand, worktree, commandTimeout, signal);
+        const run = await boundaryCommand(testCommand, worktree, commandTimeout, env, signal);
         const output = boundaryOutputTail(run.output);
         const detail = output === "" ? " with no output" : `; output tail: ${output}`;
         if (run.error !== undefined) {
@@ -1511,14 +1570,14 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
       let leftoverRegistration = false;
       let registrationChecked = true;
       let detail = "";
-      const removed = await boundaryGit(gitPath, repo, ["worktree", "remove", "--force", worktree]);
+      const removed = await git(["worktree", "remove", "--force", worktree]);
       try {
         rmdirSync(dir);
       } catch {}
       leftoverParentDir = existsSync(dir);
       leftoverWorktreeDir = existsSync(worktree);
       if (!removed.ok) {
-        const listed = await boundaryGit(gitPath, repo, ["worktree", "list", "--porcelain"]);
+        const listed = await git(["worktree", "list", "--porcelain"]);
         const marker = basename(dir);
         if (!listed.ok) registrationChecked = false;
         else leftoverRegistration = listed.stdout.split(/\r?\n/).some((line) => line.startsWith("worktree ") && line.includes(marker));
