@@ -4191,6 +4191,7 @@ export type RemoteBatchDispatch =
       kind: "permit";
       version: 1;
       batchId: string;
+      projectKey: string;
       operationId: string;
       attemptId: string;
       binding: RemoteIntentBinding;
@@ -4203,6 +4204,7 @@ export type RemoteBatchDispatch =
   | Readonly<{
       kind: "state";
       batchId: string;
+      projectKey: string;
       operationId: string | null;
       attemptId: string | null;
       state: RemoteIntentState | null;
@@ -4220,6 +4222,7 @@ export type RemoteBatchReceiptItem = Readonly<{
 
 export type RemoteBatchReceiptResult = Readonly<{
   batchId: string;
+  projectKey: string;
   items: readonly RemoteBatchReceiptItem[];
   baseInvalidated: boolean;
 }>;
@@ -5017,14 +5020,14 @@ export async function admitRemoteBatch(
 
     const at = nowRfc3339();
     const attachRow = db.prepare(
-      "update remote_outbox set batch_id = ? where operation_id = ? and state = 'enqueued'",
+      "update remote_outbox set batch_id = ? where operation_id = ? and project_key = ? and state = 'enqueued'",
     );
     const abandonRow = db.prepare(
       "update remote_outbox set state = 'abandoned', abandon_reason = ?, updated_at = ? " +
-        "where operation_id = ? and state = 'enqueued'",
+        "where operation_id = ? and project_key = ? and state = 'enqueued'",
     );
     const abandon = (operationId: string, reason: string): void => {
-      const changed = abandonRow.run(reason, at, operationId) as { changes?: number };
+      const changed = abandonRow.run(reason, at, operationId, projectKey) as { changes?: number };
       if (changed.changes !== 1) {
         throw new StoreError(
           "remote.dispatch-refused",
@@ -5057,11 +5060,12 @@ export async function admitRemoteBatch(
         continue;
       }
       if (plan.kind === "observed-binding") {
-        // The observed identity stops EVERY unsent row of this key, not only the reported attempt.
+        // The observed identity stops EVERY unsent row of this key in THIS project, not only the
+        // reported attempt: another project sharing the migration id and reference keeps its rows.
         db.prepare(
           "update remote_outbox set state = 'abandoned', abandon_reason = 'observed-binding', updated_at = ? " +
-            "where migration_key = ? and state = 'enqueued'",
-        ).run(at, plan.migrationKey);
+            "where project_key = ? and migration_key = ? and state = 'enqueued'",
+        ).run(at, projectKey, plan.migrationKey);
         const stillUnsent = plan.previousState === null || plan.previousState === "enqueued";
         items.push({
           operationId: plan.previousOperationId,
@@ -5089,7 +5093,7 @@ export async function admitRemoteBatch(
         continue;
       }
       if (plan.kind === "rebound") {
-        const changed = attachRow.run(admitted.batchId, plan.operationId) as { changes?: number };
+        const changed = attachRow.run(admitted.batchId, plan.operationId, projectKey) as { changes?: number };
         if (changed.changes !== 1) {
           throw new StoreError(
             "remote.dispatch-refused",
@@ -5108,8 +5112,10 @@ export async function admitRemoteBatch(
       }
       if (plan.kind === "content-changed") abandon(plan.previousOperationId, "content-changed");
       if (plan.kind === "rebased") abandon(plan.previousOperationId, "journal-head-moved");
+      // The derived id carries the project: two projects sharing a migration id and reference get
+      // independent intents, attempts and batches.
       const operationId = derivedOperationUuid(
-        `migrate:${manifest.migrationId}:${plan.keyPart}:${String(plan.attempt)}`,
+        `migrate:${projectKey}:${manifest.migrationId}:${plan.keyPart}:${String(plan.attempt)}`,
       );
       const origin: RemoteWriteOrigin = {
         verb: "remote-migrate",
@@ -5132,7 +5138,7 @@ export async function admitRemoteBatch(
         keyOf(plan.keyPart),
       );
       const intent = freezeIntentOn(handle, freezePlan);
-      const attached = attachRow.run(admitted.batchId, intent.operationId) as { changes?: number };
+      const attached = attachRow.run(admitted.batchId, intent.operationId, projectKey) as { changes?: number };
       if (attached.changes !== 1) {
         throw new StoreError(
           "remote.dispatch-refused",
@@ -5155,13 +5161,13 @@ export async function admitRemoteBatch(
     const prior = new Set<string>();
     for (const row of recordedRows) if (row.batchId !== null && row.batchId !== admitted.batchId) prior.add(row.batchId);
     const supersede = db.prepare(
-      "update remote_outbox_batches set state = 'superseded' where batch_id = ? and state = 'admitted'",
+      "update remote_outbox_batches set state = 'superseded' where batch_id = ? and project_key = ? and state = 'admitted'",
     );
     for (const batchId of prior) {
       const enqueued = db
         .prepare("select count(*) as n from remote_outbox where batch_id = ? and state = 'enqueued'")
         .get(batchId) as { n?: unknown };
-      if (enqueued.n === 0) supersede.run(batchId);
+      if (enqueued.n === 0) supersede.run(batchId, projectKey);
     }
 
     return {
@@ -5288,6 +5294,7 @@ export async function dispatchRemoteBatch(
     const emptyState = (): RemoteBatchDispatch => ({
       kind: "state",
       batchId,
+      projectKey,
       operationId: null,
       attemptId: null,
       state: null,
@@ -5296,24 +5303,30 @@ export async function dispatchRemoteBatch(
     });
     if (addressed === null) {
       const next = db
-        .prepare("select operation_id from remote_outbox where batch_id = ? and state = 'enqueued' order by rowid limit 1")
-        .get(batchId) as { operation_id?: unknown } | undefined;
+        .prepare(
+          "select operation_id from remote_outbox where batch_id = ? and project_key = ? and state = 'enqueued' " +
+            "order by rowid limit 1",
+        )
+        .get(batchId, projectKey) as { operation_id?: unknown } | undefined;
       if (typeof next?.operation_id !== "string") return emptyState();
       addressed = intentRow(db, next.operation_id);
     }
     const item = addressed;
-    if (item.projectKey !== projectKey) {
+    const ownedBatch = batchIdOf(db, item.operationId);
+    if (item.projectKey !== projectKey || ownedBatch !== batchId) {
       throw new StoreError(
-        "collaboration.unreadable",
-        `Batch ${batchId} names project ${String(projectKey)}, but its item ${item.operationId} belongs to ` +
-          `${item.projectKey}; no permit can be issued. Nothing was sent.`,
-        { batchId, operationId: item.operationId },
+        "remote.dispatch-refused",
+        `Batch ${batchId} of project ${String(projectKey)} does not contain operation ${item.operationId} ` +
+          `(its project is ${item.projectKey}, its batch ${String(ownedBatch)}); a cross-project or non-member ` +
+          "dispatch is never admitted. Nothing was sent.",
+        { batchId, operationId: item.operationId, projectKey, reason: "not-a-member" },
       );
     }
     if (item.state !== "enqueued") {
       return {
         kind: "state",
         batchId,
+        projectKey,
         operationId: item.operationId,
         attemptId: item.attemptId,
         state: item.state,
@@ -5382,6 +5395,7 @@ export async function dispatchRemoteBatch(
       kind: "permit",
       version: 1,
       batchId,
+      projectKey,
       operationId: item.operationId,
       attemptId,
       binding: stored.request.binding,
@@ -5475,9 +5489,9 @@ export async function recordRemoteBatchReceipt(context: StoreContext, raw: unkno
     let invalidated = false;
     let conflicted = false;
     for (const envelope of document.receipts) {
-      const member = db.prepare("select batch_id from remote_outbox where operation_id = ?").get(envelope.operationId) as
-        | { batch_id?: unknown }
-        | undefined;
+      const member = db
+        .prepare("select batch_id, project_key from remote_outbox where operation_id = ?")
+        .get(envelope.operationId) as { batch_id?: unknown; project_key?: unknown } | undefined;
       if (member === undefined) {
         throw new StoreError(
           "remote.intent-not-found",
@@ -5486,12 +5500,22 @@ export async function recordRemoteBatchReceipt(context: StoreContext, raw: unkno
           { operationId: envelope.operationId },
         );
       }
-      if (member.batch_id !== document.batchId) {
+      if (
+        member.batch_id !== document.batchId ||
+        member.project_key !== batch.project_key ||
+        envelope.projectId !== batch.project_key
+      ) {
         throw new StoreError(
           "remote.input-invalid",
-          `Operation ${envelope.operationId} does not belong to batch ${document.batchId}; a batch receipt settles only ` +
-            "the items that admission froze. Nothing was changed.",
-          { operationId: envelope.operationId, batchId: document.batchId },
+          `Operation ${envelope.operationId} does not belong to batch ${document.batchId} of project ` +
+            `${String(batch.project_key)}; a batch receipt settles only that project's items that admission froze. ` +
+            "Nothing was changed.",
+          {
+            operationId: envelope.operationId,
+            batchId: document.batchId,
+            projectKey: batch.project_key,
+            reason: "not-a-member",
+          },
         );
       }
       const settled = settleReceiptOn(db, envelope, "receipt", lane);
@@ -5512,7 +5536,12 @@ export async function recordRemoteBatchReceipt(context: StoreContext, raw: unkno
         conflicted ? "remote.effect-conflict" : "remote.effect-confirmed",
       );
     }
-    return { batchId: document.batchId, items, baseInvalidated: invalidated } satisfies RemoteBatchReceiptResult;
+    return {
+      batchId: document.batchId,
+      projectKey: String(batch.project_key),
+      items,
+      baseInvalidated: invalidated,
+    } satisfies RemoteBatchReceiptResult;
   }, { settleOutbox: true });
 }
 

@@ -589,7 +589,7 @@ describe("migrate-admit", () => {
       expect(retried).toBeDefined();
       expect(retried!.operationId).not.toBe(original!.operationId);
       expect(retried!.operationId).toBe(
-        derivedOperationUuid(`migrate:${manifest.migrationId}:${manifest.issues[0]!.issueRef}:2`),
+        derivedOperationUuid(`migrate:${PROJECT}:${manifest.migrationId}:${manifest.issues[0]!.issueRef}:2`),
       );
       const retriedChange = retried!.frozenRequest.event.change;
       if (retriedChange.kind === "project-replace") throw new Error("fixture: an issue item carried a project-replace");
@@ -1017,6 +1017,134 @@ describe("migrate-admit", () => {
     }
   });
 
+  test("V11g two projects sharing a migration id and reference stay independent", async () => {
+    const manifest = await exportedManifest("two-projects", 1);
+    const remote = await remoteLane("two-projects");
+    try {
+      const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const item = admission.items.find((entry) => entry.issueRef !== null);
+      if (item === undefined || item.operationId === null) throw new Error("fixture: no issue item");
+      // The same (migrationId, issueRef, attempt) in another project derives a different id.
+      const otherProject = "other-project";
+      const otherOperationId = derivedOperationUuid(
+        `migrate:${otherProject}:${manifest.migrationId}:${item.issueRef}:1`,
+      );
+      expect(otherOperationId).not.toBe(item.operationId);
+      const otherBatchId = randomUUID();
+      const otherAttempt = randomUUID();
+      // The second project needs its own binding for the row/batch foreign keys; it is never read
+      // by project A's admission.
+      remote.db
+        .prepare(
+          "insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, " +
+            "provider_project_id, journal_issue_id, writer_id, verified_at, verification_json) " +
+            "values (3, ?, ?, 'linear', ?, ?, ?, ?, ?, ?, '{}')",
+        )
+        .run(
+          otherProject,
+          "b".repeat(40),
+          REMOTE_IDS.workspaceId,
+          REMOTE_IDS.teamId,
+          "other-linear-project",
+          "other-journal-issue",
+          REMOTE_IDS.writerId,
+          AT,
+        );
+      remote.db
+        .prepare(
+          "insert into remote_outbox_batches(batch_id, attempt_id, kind, generation, project_key, origin_json, " +
+            "observation_revision, as_of, item_count, from_index, admitted_at) " +
+            "values (?, ?, 'migration', 3, ?, ?, 1, ?, 1, 0, ?)",
+        )
+        .run(otherBatchId, otherAttempt, otherProject, JSON.stringify({ migrationId: manifest.migrationId }), AT, AT);
+      remote.db
+        .prepare(
+          "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, " +
+            "execution_key_json, state, created_at, updated_at, batch_id, migration_key) " +
+            "values (?, 3, ?, ?, ?, null, 'enqueued', ?, ?, ?, ?)",
+        )
+        .run(
+          otherOperationId,
+          otherProject,
+          "a".repeat(64),
+          JSON.stringify({ event: { change: { kind: "issue-create", issueRef: item.issueRef } } }),
+          AT,
+          AT,
+          otherBatchId,
+          `${manifest.migrationId}:${item.issueRef}`,
+        );
+
+      // Project A observes the reference: only A's enqueued row is stopped.
+      await observeBound(remote, [item.issueRef!], observationRevision(remote));
+      const again = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      expect(again.items.find((candidate) => candidate.issueRef === item.issueRef)).toMatchObject({
+        state: "observed-binding",
+        ownerProven: false,
+      });
+      const otherRow = remote.db
+        .prepare("select state, batch_id from remote_outbox where operation_id = ?")
+        .get(otherOperationId) as { state?: unknown; batch_id?: unknown } | undefined;
+      expect(otherRow).toMatchObject({ state: "enqueued", batch_id: otherBatchId });
+      const otherBatch = remote.db
+        .prepare("select state, project_key from remote_outbox_batches where batch_id = ?")
+        .get(otherBatchId) as { state?: unknown; project_key?: unknown } | undefined;
+      expect(otherBatch).toMatchObject({ state: "admitted", project_key: otherProject });
+
+      // Dispatch and receipt responses name their project, and a cross-project envelope refuses.
+      const lost = await dispatchRemoteBatch(remote.context, { operationId: item.operationId });
+      expect(lost).toMatchObject({ projectKey: PROJECT });
+      const binding = remote.db
+        .prepare("select selector_commit from remote_bindings where project_key = ?")
+        .get(PROJECT) as { selector_commit?: unknown } | undefined;
+      if (typeof binding?.selector_commit !== "string") throw new Error("fixture: no binding");
+      await expect(
+        recordRemoteBatchReceipt(remote.context, {
+          version: 1,
+          batchId: admission.batchId,
+          attemptId: admission.attemptId,
+          receipts: [
+            {
+              version: 1,
+              selectorCommit: binding.selector_commit,
+              generation: 3,
+              projectId: PROJECT,
+              operationId: otherOperationId,
+              attemptId: otherAttempt,
+              requestHash: "a".repeat(64),
+              observedAt: AT,
+              outcome: { kind: "not-sent", code: "cross-project" },
+            },
+          ],
+        }),
+      ).rejects.toMatchObject({ code: "remote.input-invalid", details: { reason: "not-a-member" } });
+
+      // Independent invalidation: settling A's rebound milestone moves A's base only.
+      const milestone = again.items.find((entry) => entry.issueRef === null);
+      if (milestone?.operationId === null || milestone === undefined) throw new Error("fixture: no milestone item");
+      const permit = await dispatchRemoteBatch(remote.context, { operationId: milestone.operationId });
+      if (permit.kind !== "permit") throw new Error("fixture: the rebound milestone issued no permit");
+      const before = observationRevision(remote);
+      const settled = await recordRemoteBatchReceipt(remote.context, {
+        version: 1,
+        batchId: again.batchId,
+        attemptId: again.attemptId,
+        receipts: [confirmedReceipt(permit, randomUUID())],
+      });
+      expect(settled.projectKey).toBe(PROJECT);
+      expect(observationRevision(remote)).toBe(before + 1);
+      const otherRowAfter = remote.db
+        .prepare("select state, batch_id from remote_outbox where operation_id = ?")
+        .get(otherOperationId) as { state?: unknown; batch_id?: unknown } | undefined;
+      expect(otherRowAfter).toMatchObject({ state: "enqueued", batch_id: otherBatchId });
+      const otherBatchAfter = remote.db
+        .prepare("select state from remote_outbox_batches where batch_id = ?")
+        .get(otherBatchId) as { state?: unknown } | undefined;
+      expect(otherBatchAfter?.state).toBe("admitted");
+    } finally {
+      remote.db.close();
+    }
+  });
+
   test("selects the current attempt by durable origin attempt, not timestamps", async () => {
     const manifest = await exportedManifest("admit-attempt", 1);
     const remote = await remoteLane("admit-attempt");
@@ -1039,14 +1167,14 @@ describe("migrate-admit", () => {
       const second = await openWindow(remote, manifest, 0);
       const attempt2 = issuePermit(second);
       expect(attempt2.operationId).toBe(
-        derivedOperationUuid(`migrate:${manifest.migrationId}:${manifest.issues[0]!.issueRef}:2`),
+        derivedOperationUuid(`migrate:${PROJECT}:${manifest.migrationId}:${manifest.issues[0]!.issueRef}:2`),
       );
       await notSentAndAbandon(remote, second.admission, attempt2);
 
       const third = await openWindow(remote, manifest, 0);
       const attempt3 = issuePermit(third);
       expect(attempt3.operationId).toBe(
-        derivedOperationUuid(`migrate:${manifest.migrationId}:${manifest.issues[0]!.issueRef}:3`),
+        derivedOperationUuid(`migrate:${PROJECT}:${manifest.migrationId}:${manifest.issues[0]!.issueRef}:3`),
       );
 
       // Reversed timestamps: the live attempt 3 is older than both abandoned rows, and must still win.
@@ -1067,7 +1195,7 @@ describe("migrate-admit", () => {
       const attempt10 = issueItem(advanced);
       expect(attempt10.state).toBe("outstanding");
       expect(attempt10.operationId).toBe(
-        derivedOperationUuid(`migrate:${manifest.migrationId}:${manifest.issues[0]!.issueRef}:10`),
+        derivedOperationUuid(`migrate:${PROJECT}:${manifest.migrationId}:${manifest.issues[0]!.issueRef}:10`),
       );
     } finally {
       remote.db.close();
