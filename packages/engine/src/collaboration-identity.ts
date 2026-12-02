@@ -258,10 +258,15 @@ function selectorStale(cause: string, recovery?: string): never {
   );
 }
 
-const SELECTOR_ABSENT_RECOVERY =
+const SELECTOR_OBSERVED_ABSENT_RECOVERY =
   `Re-publish the reviewed ${AUTHORITY_REF} at the canonical origin, then re-run; this checkout keeps the observation ` +
   `it recorded, so a mode change alone does not clear the fence and the reviewed and observe verbs cannot bind a ref ` +
   `the origin does not publish`;
+
+const SELECTOR_BINDING_ABSENT_RECOVERY =
+  `Re-publish the reviewed ${AUTHORITY_REF} at the canonical origin, then re-run; this checkout's recorded remote ` +
+  `binding keeps the fence, so a mode change alone does not clear it and the reviewed and observe verbs cannot bind ` +
+  `a ref the origin does not publish`;
 
 function lookupSelector(mainRoot: string): string | null {
   let out: string;
@@ -522,13 +527,13 @@ function resolvePublishedSelector(
       selectorStale(
         `This checkout observed selector ${seen.selectorCommit}` +
           `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but the origin now publishes no ${AUTHORITY_REF}`,
-        SELECTOR_ABSENT_RECOVERY,
+        SELECTOR_OBSERVED_ABSENT_RECOVERY,
       );
     }
     if (remoteBindingRecorded(context)) {
       selectorStale(
         `This checkout is recorded as bound to a remote selector, but the origin publishes no ${AUTHORITY_REF}`,
-        SELECTOR_ABSENT_RECOVERY,
+        SELECTOR_BINDING_ABSENT_RECOVERY,
       );
     }
     return null;
@@ -691,13 +696,13 @@ export function assertSelectionUnchanged(context: StoreContext, location: Collab
       selectorStale(
         `This checkout observed selector ${seen.selectorCommit}` +
           `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but the origin now publishes no ${AUTHORITY_REF}`,
-        SELECTOR_ABSENT_RECOVERY,
+        SELECTOR_OBSERVED_ABSENT_RECOVERY,
       );
     }
     if (remoteBindingRecorded(context)) {
       selectorStale(
         `This checkout is recorded as bound to a remote selector, but the origin publishes no ${AUTHORITY_REF}`,
-        SELECTOR_ABSENT_RECOVERY,
+        SELECTOR_BINDING_ABSENT_RECOVERY,
       );
     }
     return;

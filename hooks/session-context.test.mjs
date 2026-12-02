@@ -30,4 +30,22 @@ describe("bundled session-context standalone", () => {
       rmSync(bare, { recursive: true, force: true });
     }
   });
+
+  test("Qoder receives its own host-neutral skill pointer", () => {
+    const workspace = mkdtempSync(join(tmpdir(), "mstar-qoder-context-"));
+    try {
+      mkdirSync(join(workspace, ".mstar"));
+      const result = spawnSync("node", [artifact, "--host", "qoder"], {
+        cwd: workspace,
+        input: JSON.stringify({ cwd: workspace, hook_event_name: "SessionStart" }),
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(0);
+      const context = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
+      expect(context).toContain("mstar-harness-core");
+      expect(context).not.toContain("ZCode:");
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
 });

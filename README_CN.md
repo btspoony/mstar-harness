@@ -25,7 +25,7 @@ Harness Workflow Engine · Agent Plugin
 
 </div>
 
-Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支持 dsh、omp、OpenCode、Cursor、Kimi Code、Devin、ZCode、Codex 与 Antigravity CLI（`agy`）。你描述需求，`project-manager` 负责澄清、维护计划，并把工作从需求推进到实现、审查、验收，直到 PR。需求、架构、实现、审查、验收、审计各自有专属角色负责。
+Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支持 dsh、omp、OpenCode、Cursor、Kimi Code、Devin、ZCode、Codex、Qoder 与 Antigravity CLI（`agy`）。你描述需求，`project-manager` 负责澄清、维护计划，并把工作从需求推进到实现、审查、验收，直到 PR。需求、架构、实现、审查、验收、审计各自有专属角色负责。
 
 **为什么用它**
 
@@ -37,7 +37,7 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 
 ## 安装
 
-可通过宿主自带的插件管理器安装，或在支持时使用本 CLI 的 `init` 流程；Kimi 与 Devin 仅支持原生安装。原生命令只装插件本身。完整选项、路径布局与各宿主说明见 [`INSTALL.md`](INSTALL.md)。
+可通过宿主自带的插件管理器安装，或在支持时使用本 CLI 的 `init` 流程；Kimi、Devin 与 Qoder 仅支持原生安装。原生命令只装插件本身。完整选项、路径布局与各宿主说明见 [`INSTALL.md`](INSTALL.md)。
 
 - **dsh（DeepSeek Harness）** —— 需要 PATH 上有 `dsh` CLI
   - CLI：`npx @mstar-harness/cli init --target dsh`
@@ -61,6 +61,9 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 - **Codex** —— 需要 `codex` CLI
   - CLI：`npx @mstar-harness/cli init --target codex`
   - 原生：`codex plugin marketplace add btspoony/mstar-harness --ref main`，再执行 `codex plugin add morning-star-harness@mstar-repo`
+- **Qoder** —— 从 [Releases](https://github.com/btspoony/mstar-harness/releases) 下载 Qoder ZIP 并安装对应版本的 CLI，见 [Qoder 配置](INSTALL.md#qoder)
+  - Desktop：在 **Extensions → Plugins → Add Plugins** 导入 ZIP
+  - CLI：解压 ZIP，执行 `qoder plugins install /path/to/extracted-plugin`，然后 `/plugins reload`
 - **Antigravity CLI（`agy`）** —— 需要 `agy` CLI
   - CLI：`npx @mstar-harness/cli init --target agy --scope project`
   - 原生：`agy plugin install https://github.com/btspoony/mstar-harness`
@@ -81,6 +84,7 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 | Devin | `/morning-star-harness:pm` |
 | ZCode | `/morning-star-harness:pm` |
 | Codex | `/pm` |
+| Qoder | `/morning-star-harness:pm` |
 | Antigravity CLI（`agy`） | `/pm` |
 
 ### lead 入口

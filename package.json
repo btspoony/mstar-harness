@@ -1,6 +1,6 @@
 {
   "name": "morning-star",
-  "version": "5.0.1",
+  "version": "5.1.0",
   "description": "Morning Star — harness engineering workflow platform: TS Harness Workflow Engine + judgment skills, shipped as an Agent Plugin",
   "private": true,
   "type": "module",
@@ -29,6 +29,7 @@
     "omp:pack": "npm pack --workspace @mstar-harness/omp",
     "hooks:build": "bun run scripts/build-zcode-hooks.ts",
     "release:prepare": "bun run scripts/prepare-release.ts",
+    "release:package-qoder": "bun run scripts/package-qoder-plugin.ts",
     "release:validate": "bun run scripts/validate-release-version.ts",
     "ci:dep-guard": "bun scripts/ci-dep-guard.ts",
     "ci:packed-manifest-guard": "bun scripts/ci-packed-manifest-guard.ts",
@@ -43,7 +44,7 @@
   },
   "packageManager": "bun@1.4.4",
   "dependencies": {
-    "@mstar-harness/engine": "^5.0.1"
+    "@mstar-harness/engine": "^5.1.0"
   },
   "devDependencies": {
     "@oh-my-pi/pi-coding-agent": "^19.2.1",

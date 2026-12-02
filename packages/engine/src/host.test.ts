@@ -10,6 +10,18 @@
 import { describe, expect, test } from "bun:test";
 import { detectHost, resolveSkillRoot } from "./host.js";
 
+describe("Qoder host capabilities", () => {
+  test("explicit session identity wins over shared Agent and Task tool shapes", () => {
+    expect(detectHost(["qoder", "subagent_type", "Agent", "AskUserQuestion"])).toBe("qoder");
+    expect(detectHost(["Agent"])).toBe("zcode");
+  });
+
+  test("skill roots resolve relative to the mounted plugin", () => {
+    expect(resolveSkillRoot("qoder", { skill: "sample", rel: "references/example.md" }))
+      .toBe("./skills/sample/references/example.md");
+  });
+});
+
 describe("Devin host capabilities", () => {
   for (const signal of ["run_subagent", "read_subagent", "message_user", "devin_*"] as const) {
     test(`${signal} identifies Devin before generic namespace signals`, () => {

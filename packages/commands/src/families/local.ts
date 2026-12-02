@@ -83,9 +83,9 @@ const hostSignals = [
   "invoke_subagent", "define_subagent", "manage_subagents", "ask_question", "update_steps",
   "subagent_type", "question", "task_subagent", "task_agent_batch", "ask", "hub", "subagent",
   "team_task_create", "Agent", "AgentSwarm", "AskUserQuestion", "EnterPlanMode", "TodoWrite", "plan_slash", "goal",
-  "functions.*", "tool_search",
+  "functions.*", "tool_search", "qoder",
 ] as const;
-const hostIds = ["opencode", "omp", "pi", "dsh", "cursor", "codex", "kimi", "zcode", "devin", "agy"] as const;
+const hostIds = ["opencode", "omp", "pi", "dsh", "cursor", "codex", "kimi", "zcode", "devin", "agy", "qoder"] as const;
 const harnessRepoPath = path.join(os.homedir(), ".mstar", "harness");
 const agentsTemplate = `# AGENTS.md — .agents/ (harness layer)
 
@@ -826,7 +826,7 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
       cli: { path: ["host", "detect"], aliases: [], arguments: [], options: [{ key: "signals", flags: "--signals <list>", required: true }] },
       input: z.object({ signals: z.string().min(1) }),
       effects: ["read"],
-      description: "Detect the active host from comma-separated tool-shape signals.",
+      description: "Detect the active host from explicit identity or comma-separated tool-shape signals.",
       async execute(input) {
         const signals = input.signals.split(",").map((signal) => signal.trim()).filter((signal) => signal !== "");
         if (signals.length === 0) return refusalEnvelope({ command: "host.detect", status: "usage", code: "command.invalid-input", exitCode: 2, message: "usage: host detect --signals <comma-list>" });

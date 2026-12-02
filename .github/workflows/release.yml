@@ -98,6 +98,11 @@ jobs:
           bun run opencode-v2:build
           bun run dsh:build
           bun run omp:build
+
+      - name: Build Qoder plugin ZIP
+        id: qoder_package
+        run: bun run scripts/package-qoder-plugin.ts "$RUNNER_TEMP"
+
       # Decide the publish set once, before anything is published. It refuses
       # on any unknown registry state, so a version that already exists on the
       # registry is skipped explicitly instead of failing at the publish step.
@@ -188,5 +193,7 @@ jobs:
           tag_name: v${{ steps.ver.outputs.version }}
           name: v${{ steps.ver.outputs.version }}
           body_path: ${{ steps.changelog.outputs.notes_file }}
+          files: ${{ steps.qoder_package.outputs.archive }}
+          fail_on_unmatched_files: true
           draft: false
           prerelease: ${{ contains(steps.ver.outputs.version, '-') }}

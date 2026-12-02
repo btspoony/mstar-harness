@@ -158,7 +158,7 @@ Phase 2 缺的不是新调度器，而是一个**具名的重新评估时刻** �
 
 PR tracker 返回的结果是 `result-settled` 输入之一：只消费一次，把确认的 finding 作为普通 fix 派发给所属 implementer（每 PR head 一个 pusher），并在下一次 integration 更新时按既有 reason 安排传播检查点——不新增第六个 reason，也不把 tracker 报告当成已接受的工作 → `mstar-iteration/references/pr-stack.md`「Tracking」「Propagation」。
 
-**Integration ref sync**：每次 coordinator 串行写入 `branch.integration`（per-plan merge 与 compound 之后、propagation merge 之后），都在该 checkpoint 结束前把它 fast-forward push 到 upstream，使 Phase 2 entry 的 checkout 前置（remote tip = live integration HEAD）继续成立；**无 force**，non-fast-forward 被拒即 **STOP**，先与 remote 对账，再做任何后续 integration 写入或 layer 发布。该同步独立于 layer 发布、不受 size check 门控：`adviseSplit` 只停该 layer PR，从不停 integration ref。
+**Integration ref sync**：每次 coordinator 串行写入 `branch.integration`（per-plan merge 与 compound 之后、propagation merge 之后），都在该 checkpoint 结束前把它 fast-forward push 到 upstream，使 Phase 2 entry 的 checkout 前置（remote tip = live integration HEAD）继续成立；**无 force**，non-fast-forward 被拒即 **STOP**，先与 remote 对账，再做任何后续 integration 写入或 layer 发布。该同步独立于 layer 发布、不受 layer size gate 门控：size stop 只停该 layer PR，从不停 integration ref。
 
 **Layer publication**：task-reviewed integration range（含为某个 dependent task 先合入的 earlier batch）可在其 plan 完成前即按 `pr-stack.md`「Layer」「Opening」发布为 layer；landing 仍等该 accountable plan 的 `Done`。发布被停住（size stop、interruption）的 layer，无论其 plan 行状态如何，都在本 checkpoint 对 compass `PR stack` 记录做对账，并在停止条件解除后发布；发布延迟从不延迟独立实现的派发。
 

@@ -24,7 +24,7 @@ English / [中文](README_CN.md)
 
 </div>
 
-Morning Star brings a delivery process to the AI coding tools you already use — dsh, omp, OpenCode, Cursor, Kimi Code, Devin, ZCode, Codex, and Antigravity CLI (`agy`). You describe what you want; a `project-manager` agent clarifies the request, keeps a plan, and carries the work from requirements through implementation, review, and acceptance to a pull request. Requirements, architecture, implementation, review, acceptance, and audits each go to a role that owns that part.
+Morning Star brings a delivery process to the AI coding tools you already use — dsh, omp, OpenCode, Cursor, Kimi Code, Devin, ZCode, Codex, Qoder, and Antigravity CLI (`agy`). You describe what you want; a `project-manager` agent clarifies the request, keeps a plan, and carries the work from requirements through implementation, review, and acceptance to a pull request. Requirements, architecture, implementation, review, acceptance, and audits each go to a role that owns that part.
 
 **Why use it**
 
@@ -36,7 +36,7 @@ Morning Star brings a delivery process to the AI coding tools you already use �
 
 ## Install
 
-Install through the host's native plugin manager, or this CLI's `init` flow where supported; Kimi and Devin are native-only. Native commands install the plugin only. Options, path layout, and host notes: [`INSTALL.md`](INSTALL.md).
+Install through the host's native plugin manager, or this CLI's `init` flow where supported; Kimi, Devin and Qoder are native-only. Native commands install the plugin only. Options, path layout, and host notes: [`INSTALL.md`](INSTALL.md).
 
 - **dsh (DeepSeek Harness)** — needs the `dsh` CLI on `PATH`
   - CLI: `npx @mstar-harness/cli init --target dsh`
@@ -60,6 +60,9 @@ Install through the host's native plugin manager, or this CLI's `init` flow wher
 - **Codex** — needs the `codex` CLI
   - CLI: `npx @mstar-harness/cli init --target codex`
   - Native: `codex plugin marketplace add btspoony/mstar-harness --ref main`, then `codex plugin add morning-star-harness@mstar-repo`
+- **Qoder** — download the Qoder ZIP from [Releases](https://github.com/btspoony/mstar-harness/releases) and install the matching CLI; see [Qoder setup](INSTALL.md#qoder)
+  - Desktop: import the ZIP in **Extensions → Plugins → Add Plugins**
+  - CLI: extract the ZIP, run `qoder plugins install /path/to/extracted-plugin`, then `/plugins reload`
 - **Antigravity CLI (`agy`)** — needs the `agy` CLI
   - CLI: `npx @mstar-harness/cli init --target agy --scope project`
   - Native: `agy plugin install https://github.com/btspoony/mstar-harness`
@@ -80,6 +83,7 @@ Two entry families cover two work modes. Enter a **lead** entry once per session
 | Devin | `/morning-star-harness:pm` |
 | ZCode | `/morning-star-harness:pm` |
 | Codex | `/pm` |
+| Qoder | `/morning-star-harness:pm` |
 | Antigravity CLI (`agy`) | `/pm` |
 
 ### Lead entries
