@@ -2277,6 +2277,7 @@ alter table project_milestones drop column target;
  * lose.
  */
 export const MIGRATION_24_SQL = `
+pragma defer_foreign_keys = ON;
 create table catalog_relocation(
   id integer primary key check (id = 1),
   source_store_id text not null,
@@ -2393,6 +2394,96 @@ create table catalog_links(
 create index catalog_links_target on catalog_links(to_kind, to_id);
 insert into catalog_links select * from catalog_links_v24_stage;
 drop table catalog_links_v24_stage;
+-- Project identity belongs to the collaboration projects table, so an execution row that names a project keeps
+-- that id as a logical reference: the two legacy FKs into catalog_entities can no longer hold. Rebuild both
+-- tables without the FK, preserving every row (roadmap bodies are not dropped here).
+create table project_roadmaps_v24_stage as select * from project_roadmaps;
+drop table project_roadmaps;
+create table project_roadmaps(
+  project_id text primary key,
+  project_kind text not null default 'project' check (project_kind = 'project'),
+  content_markdown text not null,
+  content_hash text not null,
+  revision integer not null check (revision > 0),
+  updated_at text not null
+);
+insert into project_roadmaps select * from project_roadmaps_v24_stage;
+drop table project_roadmaps_v24_stage;
+create table project_milestones_v24_stage as select * from project_milestones;
+drop table project_milestones;
+create table project_milestones(
+  milestone_id text primary key not null,
+  project_id text not null,
+  project_kind text not null default 'project' check (project_kind = 'project'),
+  name text not null check (length(trim(name)) > 0),
+  status text not null default 'planned'
+    check (status in ('planned','active','delivered','dropped')),
+  ordinal integer not null check (typeof(ordinal) = 'integer' and ordinal >= 0),
+  revision integer not null default 1 check (revision > 0),
+  created_at text not null,
+  updated_at text not null,
+  effort_sessions integer check (
+    effort_sessions is null or
+    (typeof(effort_sessions) = 'integer' and effort_sessions >= 1)
+  )
+);
+create index project_milestones_order
+  on project_milestones(project_id, ordinal, milestone_id);
+create trigger project_milestones_identity_immutable
+before update of milestone_id, project_id on project_milestones
+when new.milestone_id != old.milestone_id or new.project_id != old.project_id
+begin
+  select raise(abort, 'milestone.identity-immutable');
+end;
+insert into project_milestones select * from project_milestones_v24_stage;
+drop table project_milestones_v24_stage;
+-- Project identity is collaboration authority (the lane's projects table), so the
+-- execution catalog holds iteration|plan|document rows only. Catalog rows lived in
+-- collaboration before this plan, so this store's catalog is empty on a real
+-- upgrade; a row of a retired kind is not an entity this table may serve.
+-- Project identity is collaboration authority, but a legacy combined source derives its
+-- lane projects rows from this table. Preserve those rows here for the cutover, then
+-- close the execution catalog to project rows.
+create table catalog_project_identity_legacy(
+  id text primary key,
+  title text not null,
+  description text,
+  relative_path text not null,
+  lifecycle text not null,
+  revision integer not null,
+  registered_at text not null,
+  updated_at text not null,
+  source_hash text
+);
+insert into catalog_project_identity_legacy
+  select id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash
+  from catalog_entities where kind = 'project';
+create table catalog_entities_v24_stage as
+  select kind, id, title, description, root_kind, relative_path,
+         case when document_kind = 'roadmap' then 'other' else document_kind end as document_kind,
+         lifecycle, revision, registered_at, updated_at, source_hash
+  from catalog_entities where kind in ('iteration','plan','document');
+drop table catalog_entities;
+create table catalog_entities(
+  kind text not null check (kind in ('iteration','plan','document')),
+  id text not null,
+  title text not null,
+  description text,
+  root_kind text not null check (root_kind in ('repository','harness','plans','iterations','specs','knowledge','projects')),
+  relative_path text not null,
+  document_kind text check (document_kind in ('spec','knowledge','guide','compass','plan','review','other')),
+  lifecycle text not null default 'active' check (lifecycle in ('active','archived','superseded')),
+  revision integer not null default 1 check (revision > 0),
+  registered_at text not null,
+  updated_at text not null,
+  source_hash text,
+  primary key (kind, id),
+  check (document_kind is null or kind = 'document')
+);
+create unique index catalog_entities_location on catalog_entities(kind, root_kind, relative_path);
+create index catalog_entities_document_kind on catalog_entities(document_kind) where document_kind is not null;
+insert into catalog_entities select * from catalog_entities_v24_stage;
+drop table catalog_entities_v24_stage;
 `;
 
 /** Ordered immutable migrations. Never mutate an applied entry - append only. */

@@ -10,6 +10,7 @@ import {
   ensureCollaborationAuthority,
   initializeStore,
   registerCatalogEntity,
+  registerProject,
 } from "@mstar-harness/engine";
 import { getCatalogCommandDefinitions, getCommandDefinitions } from "../src/index.js";
 import { getProjectCommandDefinitions } from "../src/families/project.js";
@@ -65,9 +66,9 @@ async function activeFixture(name: string): Promise<{ cwd: string; harness: stri
   const store = await initializeStore({ harnessDir: harness });
   store.close();
   await ensureCollaborationAuthority({ harnessDir: harness });
-  await registerCatalogEntity({ harnessDir: harness }, {
-    kind: "project", id: "proj", title: "Project", rootKind: "projects", relativePath: "proj",
-  }, { operationId: `${name}-project`, actor: "test" });
+  await registerProject({ harnessDir: harness }, { projectId: "proj", title: "Project" }, {
+    operationId: `${name}-project`,
+  });
   return { cwd, harness };
 }
 
@@ -122,17 +123,37 @@ describe("catalog command family", () => {
     expect(JSON.parse(readFileSync(snapshotPath, "utf8"))).toEqual(JSON.parse(snapshot));
   });
 
-  test("catalog list, show and export expose stored authority data, and a checkout without a store has none", async () => {
+  test("catalog list/show exclude project identity, and a checkout without a store has none", async () => {
     const { cwd, harness } = await activeFixture("catalog-read-data");
+    await catalog["catalog.register"]!.execute({
+      harness, kind: "document", id: "doc-a", title: "Doc A", rootKind: "specs", path: "doc-a.md", documentKind: "spec",
+      operationId: "read-data-doc", actor: "test",
+    }, invocation(cwd));
     const listed = await catalog["catalog.list"]!.execute({ harness, kind: "project" }, invocation(cwd));
     const shown = await catalog["catalog.show"]!.execute({ harness, kind: "project", id: "proj" }, invocation(cwd));
     const exported = await catalog["catalog.export"]!.execute({ harness }, invocation(cwd));
     expect(listed.status).toBe("ok");
-    expect(shown.status).toBe("ok");
+    if (listed.status === "ok") {
+      expect(listed.data).toMatchObject({ items: [], total: 0, authorityState: "active" });
+      expect(listed.data).toMatchObject({ catalogRevision: expect.any(Number) });
+    }
+    expect(shown.status).toBe("refused");
+    expect(shown.code).toBe("catalog.not-found");
+    expect(shown.message).toContain("mstar project show");
     expect(exported.status).toBe("ok");
-    if (listed.status === "ok") expect(JSON.stringify(listed.data)).toContain("proj");
-    if (shown.status === "ok") expect(JSON.stringify(shown.data)).toContain("Project");
-    if (exported.status === "ok") expect(JSON.stringify(exported.data)).toContain("proj");
+    if (exported.status === "ok") {
+      const payload = exported.data as { entities: unknown[]; links: unknown[]; catalogRevision: number };
+      expect(payload.entities).toHaveLength(1);
+      expect(payload.links).toHaveLength(0);
+      expect(payload.catalogRevision).toEqual(expect.any(Number));
+      expect(payload).not.toHaveProperty("storeRevision");
+    }
+    // Project identity is read through its own authority.
+    const shownProject = await project["project.show"]!.execute({ project: "proj", harness }, invocation(cwd));
+    expect(shownProject.status).toBe("ok");
+    if (shownProject.status === "ok") {
+      expect(shownProject.data).toMatchObject({ kind: "absent", project: { projectId: "proj", title: "Project", revision: 1 } });
+    }
 
     // note: The catalog is execution authority, so a sibling checkout holds no catalog until it has its own store.
     const clone = checkout("catalog-read-data-clone", "catalog-read-data");
@@ -145,6 +166,40 @@ describe("catalog command family", () => {
     expect(missingPlan.status).toBe("refused");
     expect(missingPlan.code).toBe("plan-path.not-a-file");
     expect(existsSync(join(clone.harness, "store.db"))).toBe(false);
+  });
+
+  test("project register/update own the identity row while catalog names the retired route", async () => {
+    const { cwd, harness } = await activeFixture("project-verbs");
+    const refused = await catalog["catalog.register"]!.execute({
+      harness, kind: "project", id: "proj-2", title: "Two", rootKind: "projects", path: "proj-2",
+      operationId: "catalog-project", actor: "test",
+    }, invocation(cwd));
+    expect(refused.status).toBe("refused");
+    expect(refused.code).toBe("catalog.invalid-entity");
+    expect(refused.details?.recovery).toContain("mstar project register");
+
+    const registered = await project["project.register"]!.execute({
+      project: "proj-2", title: "Project Two", description: "second", operation: "project-register-2", harness,
+    }, invocation(cwd));
+    expect(registered.status).toBe("ok");
+    if (registered.status === "ok") expect(registered.data).toMatchObject({ projectId: "proj-2", revision: 1, changed: true });
+
+    const shown = await project["project.show"]!.execute({ project: "proj-2", harness }, invocation(cwd));
+    expect(shown.status).toBe("ok");
+    if (shown.status === "ok") {
+      expect(shown.data).toMatchObject({ project: { projectId: "proj-2", title: "Project Two", description: "second", lifecycle: "active", revision: 1 } });
+    }
+
+    const updated = await project["project.update"]!.execute({
+      project: "proj-2", title: "Project Two Renamed", expect: 1, operation: "project-update-2", harness,
+    }, invocation(cwd));
+    expect(updated.status).toBe("ok");
+    if (updated.status === "ok") expect(updated.data).toMatchObject({ projectId: "proj-2", revision: 2, changed: true });
+    const stale = await project["project.update"]!.execute({
+      project: "proj-2", title: "Stale", expect: 1, operation: "project-update-stale", harness,
+    }, invocation(cwd));
+    expect(stale.status).toBe("refused");
+    expect(stale.code).toBe("project.revision-conflict");
   });
 
   test("sparse catalog register derives a plan row's identity, title and location from its document", async () => {
@@ -246,7 +301,7 @@ describe("catalog command family", () => {
     expect(replayed.data).toEqual(imported.data);
     const listed = await catalog["catalog.list"]!.execute({ harness }, invocation(cwd));
     expect(listed.status).toBe("ok");
-    if (listed.status === "ok") expect((listed.data as { total: number }).total).toBe(2);
+    if (listed.status === "ok") expect((listed.data as { total: number }).total).toBe(1);
   });
 
   test("collaboration command evidence: a catalog page carries no collaboration observation, project show does", async () => {
@@ -339,8 +394,8 @@ describe("catalog command family", () => {
       expect(injected).toBe(true);
       const page = listed.data as { links: unknown[]; catalogRevision: number };
       expect(page.links).toEqual([]);
-      // The project registration plus doc-late; the late link's own bump is invisible to this page.
-      expect(page.catalogRevision).toBe(2);
+      // doc-late is the only execution catalog row (the project fixture lives in collaboration).
+      expect(page.catalogRevision).toBe(1);
     } finally {
       execSpy.mockRestore();
       prepareSpy.mockRestore();

@@ -232,8 +232,8 @@ async function seedSource(repo: string): Promise<{ context: StoreContext; storeI
   try {
     const db = handle.db;
     db.exec(`
-insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at)
-values ('project', 'p-one', 'Project One', 'projects', 'p-one/roadmap.md', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
+insert into catalog_project_identity_legacy(id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash)
+values ('p-one', 'Project One', null, 'p-one/roadmap.md', 'active', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', null);
 insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at)
 values ('plan', 'plan-one', 'Plan One', 'plans', 'plan-one.md', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
 insert into catalog_entities(kind, id, title, root_kind, relative_path, document_kind, registered_at, updated_at)
@@ -450,13 +450,13 @@ describe("collaboration cutover", () => {
     const repo = makeRepo("https://github.com/acme/cutover-roadmap-source.git");
     const source = await seedSource(repo);
     const location = locationAt(repo);
-    // see packages/engine/src/collaboration-cutover.test.ts - // note: A combined source still carries both the retired marker row and the roadmap table that
-    // immutable execution-store migration 6 created.
+    // note: A combined source still carries its catalog rows and the roadmap body table; the execution v24
+    // migration has already normalized the retired document kind to `other`.
     const seeded = await openStore(source.context, "write");
     try {
       seeded.db.exec(`
 insert into catalog_entities(kind, id, title, root_kind, relative_path, document_kind, revision, registered_at, updated_at)
-values ('document', 'doc-roadmap', 'Roadmap', 'projects', 'p-one/roadmap.md', 'roadmap', 5, '2026-09-02T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
+values ('document', 'doc-roadmap', 'Roadmap', 'projects', 'p-one/roadmap.md', 'other', 5, '2026-09-02T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
 insert into project_roadmaps(project_id, content_markdown, content_hash, revision, updated_at)
 values ('p-one', '# Roadmap', 'roadmap-hash', 1, '2026-11-21T00:00:00.000Z');
 `);
@@ -468,8 +468,7 @@ values ('p-one', '# Roadmap', 'roadmap-hash', 1, '2026-11-21T00:00:00.000Z');
     expect(manifest.blockers).toEqual([]);
     expect((await applyCollaborationCutover(source.context, manifest)).phase).toBe("verified");
     const staged = await stagedRows(location);
-    // The catalog never enters the lane: its rows stay authoritative in the
-    // combined source, so the retired roadmap kind is not reclassified at all.
+    // The catalog never enters the lane: its rows stay authoritative in the combined source.
     expect(staged.rows.projects!.map((row) => row.project_id)).toEqual(["p-one"]);
     expect(staged.foreignKeyViolations).toEqual([]);
 
@@ -485,7 +484,7 @@ values ('p-one', '# Roadmap', 'roadmap-hash', 1, '2026-11-21T00:00:00.000Z');
       expect(tables).toContain("catalog_entities");
       expect(
         fenced.db.prepare("select document_kind, revision from catalog_entities where id = 'doc-roadmap'").get(),
-      ).toEqual({ document_kind: "roadmap", revision: 5 });
+      ).toEqual({ document_kind: "other", revision: 5 });
     } finally {
       fenced.close();
     }

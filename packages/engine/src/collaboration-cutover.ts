@@ -407,8 +407,12 @@ function readCutoverRows(db: StoreDb, role: "source" | "target"): Record<string,
       if (role === "target") {
         rows.projects = readRows(db, "projects", COLLABORATION_COLUMNS.projects!);
       } else {
-        rows.projects = readRows(db, "catalog_entities", ["id", "title", "description", "relative_path", "lifecycle",
-          "revision", "registered_at", "updated_at", "source_hash"], "where kind = 'project'");
+        // A v24 source keeps its legacy project identities in the staging table the execution rebuild wrote.
+        const table = tableExists(db, "catalog_project_identity_legacy")
+          ? "catalog_project_identity_legacy"
+          : "catalog_entities";
+        rows.projects = readRows(db, table, ["id", "title", "description", "relative_path", "lifecycle",
+          "revision", "registered_at", "updated_at", "source_hash"], table === "catalog_entities" ? "where kind = 'project'" : "");
       }
       continue;
     }

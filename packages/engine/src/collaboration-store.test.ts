@@ -5425,7 +5425,7 @@ describe("remote outbox lifecycle", () => {
     const cache = await outboxCache("remote-project-identities");
     const view = await openRemoteReadView(cache.context);
     expect(remoteProjectIdentities(view, view.projectIds)).toEqual([
-      { id: "fixture-project", title: "Fixture project", description: null, lifecycle: "active" },
+      { id: "fixture-project", title: "Fixture project", description: null, lifecycle: "active", revision: 1 },
     ]);
     expect(remoteProjectList(view).items.map(({ project }) => project)).toEqual([
       { id: "fixture-project", title: "Fixture project", description: null, lifecycle: "active" },

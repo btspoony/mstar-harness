@@ -942,6 +942,7 @@ export type RemoteProjectIdentity = Readonly<{
   title: string;
   description: string | null;
   lifecycle: "active" | "archived" | "superseded";
+  revision: number;
 }>;
 
 /**
@@ -951,7 +952,7 @@ export type RemoteProjectIdentity = Readonly<{
 export function remoteProjectIdentities(view: RemoteReadView, projectIds: readonly string[]): RemoteProjectIdentity[] {
   return remoteCatalogRows(view, projectIds)
     .filter((row) => row.kind === "project")
-    .map((row) => ({ id: row.id, title: row.title, description: row.description, lifecycle: row.lifecycle }));
+    .map((row) => ({ id: row.id, title: row.title, description: row.description, lifecycle: row.lifecycle, revision: row.revision }));
 }
 
 /** note: The portable catalog identity a snapshot carries; checkout locations are deliberately absent. */

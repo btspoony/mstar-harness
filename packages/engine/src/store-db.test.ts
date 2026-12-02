@@ -656,23 +656,24 @@ describe("migration 7 - project_milestones", () => {
 
   test("milestone DDL scopes seeded rows and leaves existing issue membership null", async () => {
     const dir = mkdtempSync(join(ROOT, "milestone-guards-"));
-    const handle = await initializeStore({ harnessDir: dir });
-    const insertProject = handle.db.prepare(
+    // A pre-boundary store: project rows are still catalog rows here, so the legacy FKs are provable.
+    const handle = historicalStore(dir, 23);
+    const insertProject = handle.prepare(
       "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) values('project', ?, ?, 'projects', ?, 'now', 'now')",
     );
     insertProject.run("p-one", "Project One", "p-one/roadmap.md");
-    handle.db.prepare(
+    handle.prepare(
       "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key)" +
         " values ('I-000101', 'p-one', 'Issue', 'bug', 'high', 'impact', 'acceptance', 'now', 'now', 'guard-issue')",
     ).run();
-    expect(handle.db.prepare("select milestone_id from issues where id='I-000101'").get()).toEqual({ milestone_id: null });
-    const insertMilestone = handle.db.prepare("insert into project_milestones(milestone_id, project_id, name, ordinal, created_at, updated_at) values(?, ?, ?, ?, ?, ?)");
+    expect(handle.prepare("select milestone_id from issues where id='I-000101'").get()).toEqual({ milestone_id: null });
+    const insertMilestone = handle.prepare("insert into project_milestones(milestone_id, project_id, name, ordinal, created_at, updated_at) values(?, ?, ?, ?, ?, ?)");
     insertMilestone.run("m-one", "p-one", "Milestone", 0, "now", "now");
-    handle.db.prepare("update issues set milestone_id='m-one' where id='I-000101'").run();
+    handle.prepare("update issues set milestone_id='m-one' where id='I-000101'").run();
     expect(() => insertMilestone.run("m-bad", "missing-project", "Bad", 0, "now", "now")).toThrow();
-    expect(() => handle.db.prepare("update project_milestones set project_id='other' where milestone_id='m-one'").run())
+    expect(() => handle.prepare("update project_milestones set project_id='other' where milestone_id='m-one'").run())
       .toThrow(/milestone.identity-immutable/);
-    expect(() => handle.db.prepare("delete from project_milestones where milestone_id='m-one'").run()).toThrow();
+    expect(() => handle.prepare("delete from project_milestones where milestone_id='m-one'").run()).toThrow();
     handle.close();
   });
 
@@ -783,25 +784,25 @@ describe("migration 7 - project_milestones", () => {
 
   test("milestone association rejects a project mismatch on insert and update", async () => {
     const dir = mkdtempSync(join(ROOT, "milestone-project-mismatch-"));
-    const handle = await initializeStore({ harnessDir: dir });
-    const insertProject = handle.db.prepare(
+    const handle = historicalStore(dir, 23);
+    const insertProject = handle.prepare(
       "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) values('project', ?, ?, 'projects', ?, 'now', 'now')",
     );
     insertProject.run("p-a", "Project A", "p-a/roadmap.md");
     insertProject.run("p-b", "Project B", "p-b/roadmap.md");
-    handle.db.prepare(
+    handle.prepare(
       "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key)" +
         " values ('I-000103', 'p-a', 'Issue', 'bug', 'high', 'impact', 'acceptance', 'now', 'now', 'mismatch-issue')",
     ).run();
-    const insertMilestone = handle.db.prepare("insert into project_milestones(milestone_id, project_id, name, ordinal, created_at, updated_at) values(?, ?, ?, ?, ?, ?)");
+    const insertMilestone = handle.prepare("insert into project_milestones(milestone_id, project_id, name, ordinal, created_at, updated_at) values(?, ?, ?, ?, ?, ?)");
     insertMilestone.run("m-a", "p-a", "A", 0, "now", "now");
     insertMilestone.run("m-b", "p-b", "B", 0, "now", "now");
-    const insertIssue = handle.db.prepare(
+    const insertIssue = handle.prepare(
       "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key, milestone_id)" +
         " values ('I-000104', 'p-a', 'Mismatch insert', 'bug', 'high', 'impact', 'acceptance', 'now', 'now', 'mismatch-insert', 'm-b')",
     );
     expect(() => insertIssue.run()).toThrow(/milestone.project-mismatch/);
-    expect(() => handle.db.prepare("update issues set milestone_id='m-b' where id='I-000103'").run()).toThrow(/milestone.project-mismatch/);
+    expect(() => handle.prepare("update issues set milestone_id='m-b' where id='I-000103'").run()).toThrow(/milestone.project-mismatch/);
     handle.close();
   });
 });
@@ -860,19 +861,19 @@ describe("migration 22 - milestone effort sessions", () => {
 
   test("the table refuses 0, a negative count and a non-integral real", async () => {
     const dir = mkdtempSync(join(ROOT, "effort-checks-"));
-    const handle = await initializeStore({ harnessDir: dir });
-    handle.db
+    const handle = historicalStore(dir, 23);
+    handle
       .prepare(
         "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) values('project', 'p-one', 'Project One', 'projects', 'p-one/roadmap.md', 'now', 'now')",
       )
       .run();
-    const insert = handle.db.prepare(
+    const insert = handle.prepare(
       "insert into project_milestones(milestone_id, project_id, name, effort_sessions, ordinal, created_at, updated_at) values(?, ?, ?, ?, 0, 'now', 'now')",
     );
     for (const value of [0, -1, 1.5]) {
       expect(() => insert.run("m-bad-" + String(value), "p-one", "Bad", value)).toThrow();
     }
-    expect(handle.db.prepare("select count(*) as n from project_milestones").get()).toEqual({ n: 0 });
+    expect(handle.prepare("select count(*) as n from project_milestones").get()).toEqual({ n: 0 });
     handle.close();
   });
 });
@@ -904,6 +905,47 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
     expect(() => insertKind("op-register", "execution-register")).toThrow();
     expect(() => insertKind("op-import", "execution-import")).toThrow();
     handle.close();
+  });
+
+  test("the execution catalog closes to project rows, stages identity for the cutover, and normalizes the retired kind", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-project-boundary-"));
+    const previous = MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version - 1;
+    const before = historicalStore(dir, previous);
+    try {
+      const insert = before.prepare(
+        "insert into catalog_entities(kind, id, title, root_kind, relative_path, document_kind, registered_at, updated_at) " +
+          "values (?, ?, ?, ?, ?, ?, 'now', 'now')",
+      );
+      insert.run("project", "p-one", "Project One", "projects", "p-one/roadmap.md", null);
+      insert.run("document", "doc-roadmap", "Roadmap", "projects", "p-one/roadmap.md", "roadmap");
+      insert.run("plan", "plan-one", "Plan One", "plans", "plan-one.md", null);
+    } finally {
+      before.close();
+    }
+    expect(await upgradeStore({ harnessDir: dir })).toEqual({ schemaVersion: MIGRATIONS.length });
+    const upgraded = new DatabaseSync(join(dir, "store.db"));
+    try {
+      expect(upgraded.prepare("select kind, id from catalog_entities order by kind, id").all()).toEqual([
+        { kind: "document", id: "doc-roadmap" },
+        { kind: "plan", id: "plan-one" },
+      ]);
+      expect(upgraded.prepare("select document_kind from catalog_entities where id = 'doc-roadmap'").get()).toEqual({
+        document_kind: "other",
+      });
+      expect(upgraded.prepare("select id, title from catalog_project_identity_legacy").all()).toEqual([
+        { id: "p-one", title: "Project One" },
+      ]);
+      expect(() =>
+        upgraded
+          .prepare(
+            "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) " +
+              "values ('project', 'p-two', 'P2', 'projects', 'p-two', 'now', 'now')",
+          )
+          .run(),
+      ).toThrow(/CHECK/);
+    } finally {
+      upgraded.close();
+    }
   });
 
   test("a store at the previous version upgrades: retained reservations survive and the pending index still gates", async () => {
@@ -1287,8 +1329,7 @@ describe("migration 15 - sync ledger", () => {
 
   test("ledger DDL holds its keys and uniqueness", async () => {
     const dir = mkdtempSync(join(ROOT, "sync-ledger-keys-"));
-    const handle = await initializeStore({ harnessDir: dir });
-    const { db } = handle;
+    const db = historicalStore(dir, 23);
     db.prepare(
       "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) values('project', 'p-one', 'P', 'projects', 'p-one/roadmap.md', 'now', 'now')",
     ).run();
@@ -1331,7 +1372,7 @@ describe("migration 15 - sync ledger", () => {
     cursor.run();
     cursor.run();
     expect(db.prepare("select count(*) as n from sync_cursor").get()).toEqual({ n: 1 });
-    handle.close();
+    db.close();
   });
 });
 
@@ -2268,10 +2309,8 @@ describe("migration 19 - the obsolete disposition reaches the store CHECK", () =
       expect(
         (db.prepare("select name from sqlite_master where type='trigger' and name in ('issues_milestone_project_insert','issues_milestone_project_update')").all() as Array<{ name: string }>).length,
       ).toBe(2);
-      // The milestone trigger still refuses a cross-project link after the rebuild.
-      db.prepare(
-        "insert into catalog_entities(kind,id,title,root_kind,relative_path,registered_at,updated_at) values('project','p-two','P2','projects','p-two/roadmap.md','now','now')",
-      ).run();
+      // The milestone trigger still refuses a cross-project link after the rebuild; a project id is a
+      // logical collaboration identity, so no execution catalog project row is inserted here.
       db.prepare(
         "insert into project_milestones(milestone_id,project_id,name,ordinal,created_at,updated_at) values('m-two','p-two','M2',0,'now','now')",
       ).run();

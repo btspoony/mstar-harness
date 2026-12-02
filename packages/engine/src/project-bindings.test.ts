@@ -5,14 +5,13 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { registerCatalogEntity, updateCatalogEntity } from "./catalog.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { bindRemoteAuthority, ingestRemoteObservation } from "./collaboration-remote.js";
 import { completeSnapshot, createRemoteScope, positiveCheck, REMOTE_IDS, submission } from "./remote-scope.fixture.js";
-import { initializeCollaborationStore, openCollaborationStore, withCollaborationWrite, writeCollaborationBinding } from "./collaboration-store.js";
+import { initializeCollaborationStore, openCollaborationStore, writeCollaborationBinding } from "./collaboration-store.js";
 import { captureIssue, listIssues } from "./issue.js";
 import { addMilestone } from "./milestone-store.js";
-import { bindProject, BindingError, readProjectBinding } from "./project.js";
+import { bindProject, BindingError, projectExists, readProjectBinding, readProjectIdentity, registerProject, updateProject } from "./project.js";
 import { initializeStore, openStore, type StoreContext } from "./store-db.js";
 
 const ROOT = mkdtempSync(join(nodeOs.tmpdir(), "tmp-project-bindings-"));
@@ -73,11 +72,7 @@ async function workspace(name: string, projects: string[] = ["proj-a"]): Promise
   await initializeCollaborationStore(resolveCollaborationLocation(context));
   activate(context);
   for (const id of projects) {
-    await registerCatalogEntity(
-      context,
-      { kind: "project", id, title: `Project ${id}`, rootKind: "projects", relativePath: `projects/${id}` },
-      { operationId: `register-${id}`, actor: "test" },
-    );
+    await registerProject(context, { projectId: id, title: `Project ${id}` }, { operationId: `register-${id}` });
   }
   return context;
 }
@@ -146,7 +141,7 @@ describe("bindProject / readProjectBinding", () => {
   test("binding an unregistered project is refused by name", async () => {
     const context = await workspace("unregistered", []);
     const refusal = bindProject(context, "ghost", TARGET, { operationId: nextOperation() });
-    await expect(refusal).rejects.toThrow(/\[linear\.project-unregistered\] Project ghost is not registered in the catalog/);
+    await expect(refusal).rejects.toThrow(/\[linear\.project-unregistered\] Project ghost is not registered in the collaboration projects authority/);
     await expect(refusal).rejects.toBeInstanceOf(BindingError);
   });
 
@@ -165,19 +160,38 @@ describe("bindProject / readProjectBinding", () => {
   });
 });
 
+describe("project identity verbs", () => {
+  test("register and update write the collaboration projects table and never an execution catalog row", async () => {
+    const context = await workspace("project-identity-verbs", []);
+    const created = await registerProject(context, { projectId: "proj-x", title: "X" }, { operationId: "project-reg" });
+    expect(created).toMatchObject({ projectId: "proj-x", revision: 1, changed: true });
+    expect(await projectExists(context, "proj-x")).toBe(true);
+    expect(await projectExists(context, "ghost")).toBe(false);
+    expect(await readProjectIdentity(context, "proj-x")).toMatchObject({ title: "X", lifecycle: "active", revision: 1 });
+
+    const updated = await updateProject(context, "proj-x", { title: "Y", lifecycle: "archived" }, 1, {
+      operationId: "project-upd",
+    });
+    expect(updated).toMatchObject({ projectId: "proj-x", revision: 2, changed: true });
+    expect(await readProjectIdentity(context, "proj-x")).toMatchObject({ title: "Y", lifecycle: "archived", revision: 2 });
+
+    const handle = await openStore(context, "read");
+    const projectRows = handle.db.prepare("select count(*) as n from catalog_entities where kind = 'project'").get() as { n: number };
+    handle.close();
+    expect(projectRows.n).toBe(0);
+  });
+});
+
 describe("collaboration governance", () => {
-  test("stable keys: a catalog revision move keeps the binding identity and its lane revision", async () => {
+  test("stable keys: a project identity move keeps the binding identity and moves only the lane revision", async () => {
     const context = await workspace("governance-stable");
     const beforeBind = await collaborationRevision(context);
     const receipt = await bindProject(context, "proj-a", TARGET, { operationId: nextOperation() });
-    const catalogBefore = await readCatalogRevisions(context);
+    const laneBefore = await collaborationRevision(context);
 
-    await updateCatalogEntity(context, { kind: "project", id: "proj-a" }, { description: "moved" }, 1, {
-      operationId: nextOperation(),
-      actor: "test",
-    });
-    const catalogAfter = await readCatalogRevisions(context);
-    expect(catalogAfter.catalogRevision).toBe(catalogBefore.catalogRevision + 1);
+    const moved = await updateProject(context, "proj-a", { description: "moved" }, 1, { operationId: nextOperation() });
+    expect(moved).toMatchObject({ projectId: "proj-a", revision: 2, changed: true });
+    expect(await collaborationRevision(context)).toBe(laneBefore + 1);
     expect(receipt.storeRevision).toBe(beforeBind + 1);
 
     const read = await readProjectBinding(context, "proj-a");
@@ -185,6 +199,7 @@ describe("collaboration governance", () => {
     if (read.kind === "bound") {
       expect(read.binding).toMatchObject({ projectId: "proj-a", revision: 1, remoteProject: "Team Roadmap" });
     }
+    expect(await readProjectIdentity(context, "proj-a")).toMatchObject({ title: "Project proj-a", description: "moved", revision: 2 });
   });
 
   test("source absence stays a named absence and is never adopted implicitly", async () => {
@@ -275,16 +290,6 @@ describe("collaboration governance", () => {
   });
 });
 
-async function readCatalogRevisions(context: StoreContext): Promise<{ storeRevision: number; catalogRevision: number }> {
-  return withCollaborationWrite(context, (handle) => {
-    const row = handle.db.prepare("select revision, catalog_revision from collaboration_meta where id = 1").get() as {
-      revision: number;
-      catalog_revision: number;
-    };
-    return { storeRevision: row.revision, catalogRevision: row.catalog_revision };
-  });
-}
-
 async function snapshotIssueTables(context: StoreContext): Promise<Record<string, number>> {
   const handle = await openCollaborationStore(context, "read");
   try {
@@ -330,6 +335,12 @@ describe("remote project binding", () => {
         { provider: "linear", workspace: "acme", team: "eng", remoteProject: "Team Roadmap" },
         { operationId: randomUUID() },
       ),
+    ).rejects.toMatchObject({ code: "collaboration.mode-unavailable" });
+    await expect(
+      registerProject(context, { projectId: REMOTE_IDS.projectId, title: "Provider project" }, { operationId: randomUUID() }),
+    ).rejects.toMatchObject({ code: "collaboration.mode-unavailable" });
+    await expect(
+      updateProject(context, REMOTE_IDS.projectId, { title: "Renamed" }, 1, { operationId: randomUUID() }),
     ).rejects.toMatchObject({ code: "collaboration.mode-unavailable" });
   });
 });

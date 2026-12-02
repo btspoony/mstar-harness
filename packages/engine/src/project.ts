@@ -5,6 +5,7 @@ import { type GateResult, type Severity, type ValidationResult } from "./core.js
 import { isPlainObject } from "./coordination-write.js";
 import { createHash } from "node:crypto";
 import { openStore, readStoreAuthority, StoreError, type StoreContext, type StoreDb } from "./store-db.js";
+import { assertSafePathComponent } from "./path.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import {
   openCollaborationStore,
@@ -598,10 +599,10 @@ export function bindProject(
     if (state?.authority_state !== "active") {
       throw new BindingError("store.not-active", "Project binding requires an active collaboration authority.");
     }
-    if (db.prepare("select 1 from catalog_entities where kind = 'project' and id = ?").get(id) === undefined) {
+    if (db.prepare("select 1 from projects where project_id = ?").get(id) === undefined) {
       throw new BindingError(
         "linear.project-unregistered",
-        `Project ${id} is not registered in the catalog. Register it with \`mstar catalog register\` (or reconcile the catalog) before binding it to ${provider}.`,
+        `Project ${id} is not registered in the collaboration projects authority. Register it with \`mstar project register --project ${id} --title <title> --operation <id>\` before binding it to ${provider}.`,
       );
     }
     const current = db.prepare("select revision from collaboration_meta where id = 1").get() as { revision: number };
@@ -656,6 +657,350 @@ export function bindProject(
       JSON.stringify(receipt),
       now,
     );
+    return receipt;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Project identity authority (collaboration `projects`)
+// ---------------------------------------------------------------------------
+
+export type ProjectIdentityLifecycle = "active" | "archived" | "superseded";
+
+/** One collaboration project identity row. */
+export type ProjectIdentity = {
+  projectId: string;
+  title: string;
+  description: string | null;
+  /** Project-root-relative location; `null` when read from a remote selection. */
+  relativePath: string | null;
+  lifecycle: ProjectIdentityLifecycle;
+  revision: number;
+  registeredAt: string | null;
+  updatedAt: string | null;
+  sourceHash: string | null;
+};
+
+export type ProjectRegisterInput = {
+  projectId: string;
+  title: string;
+  description?: string | null;
+  relativePath?: string;
+};
+
+export type ProjectPatch = {
+  title?: string;
+  description?: string | null;
+  lifecycle?: ProjectIdentityLifecycle;
+};
+
+export type ProjectMutation = { operationId: string; expectedStoreRevision?: number };
+
+export type ProjectReceipt = { projectId: string; revision: number; changed: boolean; storeRevision: number };
+
+export type ProjectErrorCode =
+  | "project.invalid-input"
+  | "project.conflict"
+  | "project.not-found"
+  | "project.revision-conflict"
+  | "store.not-active"
+  | "store.operation-conflict";
+
+export class ProjectError extends Error {
+  readonly code: ProjectErrorCode;
+
+  constructor(code: ProjectErrorCode, message: string) {
+    super(`[${code}] ${message}`);
+    this.name = "ProjectError";
+    this.code = code;
+  }
+}
+
+function projectRow(db: StoreDb, projectId: string): ProjectIdentity | null {
+  const row = db
+    .prepare(
+      "select project_id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash from projects where project_id = ?",
+    )
+    .get(projectId) as
+    | {
+        project_id: string;
+        title: string;
+        description: string | null;
+        relative_path: string;
+        lifecycle: ProjectIdentityLifecycle;
+        revision: number;
+        registered_at: string;
+        updated_at: string;
+        source_hash: string | null;
+      }
+    | undefined;
+  if (row === undefined) return null;
+  return {
+    projectId: row.project_id,
+    title: row.title,
+    description: row.description,
+    relativePath: row.relative_path,
+    lifecycle: row.lifecycle,
+    revision: row.revision,
+    registeredAt: row.registered_at,
+    updatedAt: row.updated_at,
+    sourceHash: row.source_hash,
+  };
+}
+
+/**
+ * One project identity row, or `null` when the project is not registered. The
+ * collaboration lane is collaboration authority in local/mirror mode; a remote
+ * checkout reads the admitted provider selection instead.
+ */
+export async function readProjectIdentity(context: StoreContext, projectId: string): Promise<ProjectIdentity | null> {
+  if (typeof projectId !== "string" || projectId.trim() === "") return null;
+  const id = projectId.trim();
+  if (resolveCollaborationLocation(context).mode === "remote") {
+    const { openRemoteReadView, remoteProjectIdentities } = await import("./collaboration-remote-read.js");
+    const view = await openRemoteReadView(context);
+    const identity = remoteProjectIdentities(view, view.projectIds).find((row) => row.id === id);
+    if (identity === undefined) return null;
+    return {
+      projectId: id,
+      title: identity.title,
+      description: identity.description,
+      relativePath: null,
+      lifecycle: identity.lifecycle,
+      revision: identity.revision,
+      registeredAt: null,
+      updatedAt: null,
+      sourceHash: null,
+    };
+  }
+  const handle = await openCollaborationStore(context, "read");
+  try {
+    return projectRow(handle.db, id);
+  } finally {
+    handle.close();
+  }
+}
+
+/**
+ * Read-only existence proof consumed by `catalog link`: a project endpoint is a
+ * logical id in the execution catalog, so its authority is the collaboration
+ * `projects` table (or the remote selection). An absent lane refuses; an
+ * unregistered project answers `false`.
+ */
+export async function projectExists(context: StoreContext, projectId: string): Promise<boolean> {
+  return (await readProjectIdentity(context, projectId)) !== null;
+}
+
+function projectWrite<T>(context: StoreContext, apply: (db: StoreDb) => T): Promise<T> {
+  return withCollaborationWrite(context, (handle) => apply(handle.db));
+}
+
+function collaborationRevision(db: StoreDb): number {
+  const row = db.prepare("select revision from collaboration_meta where id = 1").get() as
+    | { revision?: unknown }
+    | undefined;
+  if (typeof row?.revision !== "number") {
+    throw new ProjectError("store.not-active", "collaboration_meta is missing; project identity requires the collaboration authority.");
+  }
+  return row.revision;
+}
+
+function assertProjectWriteAuthority(db: StoreDb): void {
+  const row = db.prepare("select authority_state from collaboration_meta where id = 1").get() as
+    | { authority_state?: unknown }
+    | undefined;
+  if (row?.authority_state !== "active") {
+    throw new ProjectError(
+      "store.not-active",
+      `The collaboration authority is ${String(row?.authority_state ?? "missing")}; project identity writes require an active lane.`,
+    );
+  }
+}
+
+function projectOperation(mutation: ProjectMutation | undefined): { operationId: string; expectedStoreRevision?: number } {
+  if (typeof mutation?.operationId !== "string" || mutation.operationId.trim() === "") {
+    throw new ProjectError("project.invalid-input", "A non-empty operationId is required.");
+  }
+  if (
+    mutation.expectedStoreRevision !== undefined &&
+    (!Number.isSafeInteger(mutation.expectedStoreRevision) || mutation.expectedStoreRevision < 0)
+  ) {
+    throw new ProjectError("project.invalid-input", "expectedStoreRevision must be a non-negative integer.");
+  }
+  return {
+    operationId: mutation.operationId.trim(),
+    ...(mutation.expectedStoreRevision === undefined ? {} : { expectedStoreRevision: mutation.expectedStoreRevision }),
+  };
+}
+
+function projectText(label: string, value: unknown): string {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new ProjectError("project.invalid-input", `${label} must be a non-empty string.`);
+  }
+  return value.trim();
+}
+
+function projectDescription(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw new ProjectError("project.invalid-input", "description must be a string or null.");
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+function projectPath(value: unknown, projectId: string): string {
+  if (value === undefined || value === null) return projectId;
+  const path = projectText("relativePath", value).replace(/\\/g, "/");
+  if (path.startsWith("/") || path.split("/").includes("..")) {
+    throw new ProjectError("project.invalid-input", "relativePath must be a root-relative path with no traversal.");
+  }
+  return path;
+}
+
+function projectOperationHash(domain: string, payload: unknown): string {
+  return createHash("sha256").update(`${domain}\n${JSON.stringify(payload)}`).digest("hex");
+}
+
+function readProjectJournal(
+  db: StoreDb,
+  operationId: string,
+): { request_hash: string; result_json: string | null } | undefined {
+  return db
+    .prepare("select request_hash, result_json from collaboration_operations where key_space = 'standalone' and operation_id = ?")
+    .get(operationId) as { request_hash: string; result_json: string | null } | undefined;
+}
+
+function replayProjectJournal(
+  row: { request_hash: string; result_json: string | null },
+  hash: string,
+): ProjectReceipt {
+  if (row.request_hash !== hash || row.result_json === null) {
+    throw new ProjectError("store.operation-conflict", "The same operationId was used for a different project request.");
+  }
+  return JSON.parse(row.result_json) as ProjectReceipt;
+}
+
+function writeProjectJournal(db: StoreDb, operationId: string, hash: string, receipt: ProjectReceipt): void {
+  db.prepare(
+    "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) values ('standalone', ?, ?, ?, ?)",
+  ).run(operationId, hash, JSON.stringify(receipt), new Date().toISOString());
+}
+
+function expectProjectStoreRevision(actual: number, expected: number | undefined): void {
+  if (expected !== undefined && actual !== expected) {
+    throw new ProjectError(
+      "project.revision-conflict",
+      `The collaboration store revision is ${actual}, not the expected ${expected}; re-read it and retry with a fresh operation.`,
+    );
+  }
+}
+
+/**
+ * Register one project identity row in the collaboration `projects` table. This
+ * is the project authority `catalog register --kind project` names; the execution
+ * catalog holds no project rows.
+ */
+export async function registerProject(
+  context: StoreContext,
+  input: ProjectRegisterInput,
+  mutation: ProjectMutation,
+): Promise<ProjectReceipt> {
+  const projectId = projectText("projectId", input?.projectId);
+  assertSafePathComponent(projectId, "projectId");
+  const title = projectText("title", input?.title);
+  const description = projectDescription(input?.description);
+  const relativePath = projectPath(input?.relativePath, projectId);
+  const op = projectOperation(mutation);
+  return projectWrite(context, (db) => {
+    assertProjectWriteAuthority(db);
+    const hash = projectOperationHash("project-register", { projectId, title, description, relativePath });
+    const prior = readProjectJournal(db, op.operationId);
+    if (prior !== undefined) return replayProjectJournal(prior, hash);
+    const storeRevision = collaborationRevision(db);
+    expectProjectStoreRevision(storeRevision, op.expectedStoreRevision);
+
+    const existing = projectRow(db, projectId);
+    if (existing !== null) {
+      if (existing.title !== title || existing.description !== description || existing.relativePath !== relativePath) {
+        throw new ProjectError(
+          "project.conflict",
+          `Project ${projectId} is already registered with different identity; change it with \`mstar project update --project ${projectId}\`.`,
+        );
+      }
+      const receipt: ProjectReceipt = { projectId, revision: existing.revision, changed: false, storeRevision };
+      writeProjectJournal(db, op.operationId, hash, receipt);
+      return receipt;
+    }
+
+    const at = new Date().toISOString();
+    db.prepare(
+      "insert into projects(project_id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash) " +
+        "values (?, ?, ?, ?, 'active', 1, ?, ?, null)",
+    ).run(projectId, title, description, relativePath, at, at);
+    db.prepare("update collaboration_meta set revision = revision + 1 where id = 1").run();
+    const receipt: ProjectReceipt = { projectId, revision: 1, changed: true, storeRevision: collaborationRevision(db) };
+    writeProjectJournal(db, op.operationId, hash, receipt);
+    return receipt;
+  });
+}
+
+/** Change one project identity row's metadata/lifecycle behind its revision guard. */
+export async function updateProject(
+  context: StoreContext,
+  projectId: string,
+  patch: ProjectPatch,
+  expectedRevision: number,
+  mutation: ProjectMutation,
+): Promise<ProjectReceipt> {
+  const id = projectText("projectId", projectId);
+  assertSafePathComponent(id, "projectId");
+  if (!patch || typeof patch !== "object" || Object.keys(patch).length === 0) {
+    throw new ProjectError("project.invalid-input", "At least one project field must be updated.");
+  }
+  const next: ProjectPatch = {};
+  if (patch.title !== undefined) next.title = projectText("title", patch.title);
+  if (patch.description !== undefined) next.description = projectDescription(patch.description);
+  if (patch.lifecycle !== undefined) {
+    if (patch.lifecycle !== "active" && patch.lifecycle !== "archived" && patch.lifecycle !== "superseded") {
+      throw new ProjectError("project.invalid-input", "lifecycle must be active|archived|superseded.");
+    }
+    next.lifecycle = patch.lifecycle;
+  }
+  if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
+    throw new ProjectError("project.invalid-input", "A positive expected revision is required.");
+  }
+  const op = projectOperation(mutation);
+  return projectWrite(context, (db) => {
+    assertProjectWriteAuthority(db);
+    const hash = projectOperationHash("project-update", { projectId: id, patch: next, expectedRevision });
+    const prior = readProjectJournal(db, op.operationId);
+    if (prior !== undefined) return replayProjectJournal(prior, hash);
+    const storeRevision = collaborationRevision(db);
+    expectProjectStoreRevision(storeRevision, op.expectedStoreRevision);
+
+    const existing = projectRow(db, id);
+    if (existing === null) throw new ProjectError("project.not-found", `Project ${id} is not registered.`);
+    if (existing.revision !== expectedRevision) {
+      throw new ProjectError(
+        "project.revision-conflict",
+        `Project ${id} is at revision ${existing.revision}, not the expected ${expectedRevision}; nothing was changed.`,
+      );
+    }
+    const title = next.title ?? existing.title;
+    const description = next.description !== undefined ? next.description : existing.description;
+    const lifecycle = next.lifecycle ?? existing.lifecycle;
+    if (title === existing.title && description === existing.description && lifecycle === existing.lifecycle) {
+      const receipt: ProjectReceipt = { projectId: id, revision: existing.revision, changed: false, storeRevision };
+      writeProjectJournal(db, op.operationId, hash, receipt);
+      return receipt;
+    }
+    const at = new Date().toISOString();
+    const revision = existing.revision + 1;
+    db.prepare(
+      "update projects set title = ?, description = ?, lifecycle = ?, revision = ?, updated_at = ? where project_id = ?",
+    ).run(title, description, lifecycle, revision, at, id);
+    db.prepare("update collaboration_meta set revision = revision + 1 where id = 1").run();
+    const receipt: ProjectReceipt = { projectId: id, revision, changed: true, storeRevision: collaborationRevision(db) };
+    writeProjectJournal(db, op.operationId, hash, receipt);
     return receipt;
   });
 }

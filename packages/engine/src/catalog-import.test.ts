@@ -452,16 +452,15 @@ describe("fresh-clone tracked bodies", () => {
 describe("catalog export and portability", () => {
   test("export/import preserves ids, relations and provenance without creating an execution session", async () => {
     const source = await freshWorkspace("export-source-");
-    mkdirSync(join(source.harness, "projects", "proj-a"), { recursive: true });
     write(join(source.workspace, ".agents"), "specs/contract.md", md("# Contract", "", "Spec body."));
     const reviewed: CatalogImportInput[] = [
-      { rootKind: "projects", relativePath: "proj-a", mapping: { kind: "project", id: "proj-a", title: "Project Alpha" } },
       {
-        rootKind: "specs",
-        relativePath: "contract.md",
-        mapping: { kind: "document", id: "doc-contract", documentKind: "spec", title: "Contract" },
-        links: [{ relation: "belongs-to", to: { kind: "project", id: "proj-a" } }],
+        rootKind: "plans",
+        relativePath: "alpha.md",
+        mapping: { kind: "plan", id: "plan-alpha", title: "Plan Alpha" },
+        links: [{ relation: "spec-ref", to: { kind: "document", id: "doc-contract" } }],
       },
+      { rootKind: "specs", relativePath: "contract.md", mapping: { kind: "document", id: "doc-contract", documentKind: "spec", title: "Contract" } },
     ];
     const planned = await planCatalogImport(source.context, reviewed);
     expect(planned.conflicts).toEqual([]);
@@ -476,27 +475,26 @@ describe("catalog export and portability", () => {
     );
     const payload = await exportCatalog(source.context);
     expect(payload.version).toBe(1);
-    expect(payload.entities.map((entity) => entity.id).sort()).toEqual(["doc-contract", "doc-extra", "proj-a"]);
+    expect(payload.entities.map((entity) => entity.id).sort()).toEqual(["doc-contract", "doc-extra", "plan-alpha"]);
     expect(payload.links).toEqual([
-      { fromKind: "document", fromId: "doc-contract", relation: "belongs-to", toKind: "project", toId: "proj-a", ordinal: null },
+      { fromKind: "plan", fromId: "plan-alpha", relation: "spec-ref", toKind: "document", toId: "doc-contract", ordinal: null },
     ]);
 
     // A second clone holding the same tracked bodies.
     const clone = await freshWorkspace("export-clone-");
-    mkdirSync(join(clone.harness, "projects", "proj-a"), { recursive: true });
     write(join(clone.workspace, ".agents"), "specs/contract.md", md("# Contract", "", "Spec body."));
     const imported = await planCatalogImport(clone.context, catalogExportToInputs(payload));
     expect(imported.conflicts).toEqual([]);
-    expect(imported.entities.map((proposal) => proposal.id).sort()).toEqual(["doc-contract", "doc-extra", "proj-a"]);
+    expect(imported.entities.map((proposal) => proposal.id).sort()).toEqual(["doc-contract", "doc-extra", "plan-alpha"]);
     // The exported revision travels as provenance, never as local state.
     expect(catalogExportToInputs(payload).every((input) => input.provenance !== undefined)).toBe(true);
 
     const receipt = await importCatalog(clone.context, imported, { operationId: "imp-clone", actor: "project-manager" });
-    expect(receipt.entities.map((entity) => entity.id).sort()).toEqual(["doc-contract", "doc-extra", "proj-a"]);
+    expect(receipt.entities.map((entity) => entity.id).sort()).toEqual(["doc-contract", "doc-extra", "plan-alpha"]);
     expect(receipt.entities.every((entity) => entity.revision === 1)).toBe(true);
-    expect(receipt.links).toEqual([{ fromKind: "document", fromId: "doc-contract", relation: "belongs-to", toKind: "project", toId: "proj-a", ordinal: null }]);
+    expect(receipt.links).toEqual([{ fromKind: "plan", fromId: "plan-alpha", relation: "spec-ref", toKind: "document", toId: "doc-contract", ordinal: null }]);
     const detail = await getCatalog(clone.context, { kind: "document", id: "doc-contract" });
-    expect(detail.links).toEqual([{ fromKind: "document", fromId: "doc-contract", relation: "belongs-to", toKind: "project", toId: "proj-a", ordinal: null }]);
+    expect(detail.links).toEqual([{ fromKind: "plan", fromId: "plan-alpha", relation: "spec-ref", toKind: "document", toId: "doc-contract", ordinal: null }]);
     // The clone carries the body; the export-only row does not, and says so.
     expect(detail.entity.present).toBe(true);
     expect(imported.unknowns.some((unknown) => unknown.code === "source-missing" && unknown.key === "specs:extra.md")).toBe(true);
@@ -661,5 +659,36 @@ describe("partial import explicitness (RV-3)", () => {
     const replay = await importCatalog(fixture.context, plan, { operationId: "imp-partial", actor: "project-manager" });
     expect(replay).toEqual(retried);
     expect(await catalogRows(fixture.context)).toEqual({ entities: 3, links: 1 });
+  });
+});
+
+describe("catalog import final revision", () => {
+  test("one final catalogRevision is stamped on every child receipt and the import receipt", async () => {
+    const fixture = await freshWorkspace("import-final-revision-");
+    write(join(fixture.workspace, ".agents"), "specs/one.md", md("# One"));
+    write(join(fixture.workspace, ".agents"), "specs/two.md", md("# Two"));
+    const plan = await planCatalogImport(fixture.context, [
+      { rootKind: "specs", relativePath: "one.md", mapping: { kind: "document", id: "doc-one", documentKind: "spec", title: "One" } },
+      { rootKind: "specs", relativePath: "two.md", mapping: { kind: "document", id: "doc-two", documentKind: "spec", title: "Two" } },
+    ]);
+    const receipt = await importCatalog(fixture.context, plan, { operationId: "imp-final", actor: "project-manager" });
+
+    const reader = await openStore(fixture.context, "read");
+    const meta = reader.db.prepare("select catalog_revision from store_meta where id = 1").get() as { catalog_revision: number };
+    reader.close();
+    expect(receipt.entities).toHaveLength(2);
+    expect(meta.catalog_revision).toBe(2);
+    expect(receipt.catalogRevision).toBe(meta.catalog_revision);
+    expect(receipt.entities.map((entity) => entity.catalogRevision)).toEqual([meta.catalog_revision, meta.catalog_revision]);
+    expect(receipt.entities.every((entity) => !("storeRevision" in entity))).toBe(true);
+
+    // A resumed replay returns the unchanged final value and does not advance the counter again.
+    const replay = await importCatalog(fixture.context, plan, { operationId: "imp-final", actor: "project-manager" });
+    expect(replay.catalogRevision).toBe(receipt.catalogRevision);
+    expect(replay.entities.every((entity) => entity.catalogRevision === receipt.catalogRevision)).toBe(true);
+    const afterReplay = await openStore(fixture.context, "read");
+    const metaAfter = afterReplay.db.prepare("select catalog_revision from store_meta where id = 1").get() as { catalog_revision: number };
+    afterReplay.close();
+    expect(metaAfter.catalog_revision).toBe(meta.catalog_revision);
   });
 });

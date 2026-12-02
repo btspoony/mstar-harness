@@ -25,10 +25,14 @@ import { SddScriptError } from "@mstar-harness/engine";
 import {
   bindProject,
   readProjectBinding,
+  readProjectIdentity,
   readRepoLinearBinding,
+  registerProject,
   resolveRepoRoot,
   resolveProcessHarnessDir,
+  updateProject,
   type ProjectBindingTarget,
+  type ProjectPatch,
 } from "@mstar-harness/engine";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
@@ -36,21 +40,31 @@ import type { CommandDefinition, CommandEnvelope, CommandRequirement, Invocation
 
 const schema = z.object({
   project: z.string().optional(),
+  title: z.string().optional(),
+  description: z.string().optional(),
+  path: z.string().optional(),
+  lifecycle: z.string().optional(),
   provider: z.string().optional(),
   remoteProject: z.string().optional(),
+  expect: z.number().int().positive().optional(),
   expectStore: z.number().int().nonnegative().optional(),
   operation: z.string().optional(),
   harness: z.string().optional(),
 });
 type Input = z.infer<typeof schema>;
 
-const verbs = ["bind", "show"] as const;
+const verbs = ["bind", "register", "update", "show"] as const;
 type Verb = (typeof verbs)[number];
 
 const flags: Record<keyof Input, string> = {
   project: "--project <id>",
+  title: "--title <title>",
+  description: "--description <text>",
+  path: "--path <projects-relative-path>",
+  lifecycle: "--lifecycle <active|archived|superseded>",
   provider: "--provider <name>",
   remoteProject: "--remote-project <name-or-id>",
+  expect: "--expect <n>",
   expectStore: "--expect-store <n>",
   operation: "--operation <id>",
   harness: "--harness <root>",
@@ -58,11 +72,15 @@ const flags: Record<keyof Input, string> = {
 
 const options: Record<Verb, (keyof Input)[]> = {
   bind: ["project", "provider", "remoteProject", "expectStore", "operation", "harness"],
+  register: ["project", "title", "description", "path", "operation", "expectStore", "harness"],
+  update: ["project", "title", "description", "lifecycle", "expect", "operation", "expectStore", "harness"],
   show: ["project", "harness"],
 };
 
 const required: Record<Verb, (keyof Input)[]> = {
   bind: ["project", "provider", "remoteProject", "operation"],
+  register: ["project", "title", "operation"],
+  update: ["project", "expect", "operation"],
   show: ["project"],
 };
 
@@ -87,7 +105,17 @@ const RECOVERY: Record<string, string> = {
   "linear.provider-disabled":
     "Enable the provider in the repo's .mstarc and retry: `[linear]` with `enabled=true`, `mode=mirror`, `workspace=<workspace-slug>`, `team=<team-key>`. Only `linear` is supported this iteration.",
   "linear.project-unregistered":
-    "Register the project in the catalog first (`mstar catalog register --kind project --id <project-id> ...`, or `mstar catalog reconcile --list`), then retry the bind.",
+    "Register the project in the collaboration projects authority first (`mstar project register --project <project-id> --title <title> --operation <id>`), then retry the bind.",
+  "project.invalid-input":
+    "Fix the value the message names: the project id is a safe path component, title is non-blank, lifecycle is active|archived|superseded, and the revision/store revision must still match.",
+  "project.conflict":
+    "The project id is already registered with a different identity. Change it with `mstar project update --project <id> --expect <revision> --operation <id>`, or register a different id.",
+  "project.not-found":
+    "Register the project first: `mstar project register --project <id> --title <title> --operation <id>`.",
+  "project.revision-conflict":
+    "Re-read the project with `mstar project show --project <id>`, pass its current revision as --expect (and the collaboration store revision as --expect-store when given), then retry with a fresh --operation.",
+  "collaboration.mode-unavailable":
+    "Project identity is local/mirror collaboration authority. A remote checkout reads the selected provider project; nothing was written.",
   "linear.rebind-refused":
     "A store project mirrors one external project. Bind the intended remote project to its own store project instead of re-pointing this one; check which project already holds the remote id with `mstar project show --project <project-id>`.",
   "linear.binding-incomplete":
@@ -133,7 +161,11 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
       recovery:
         id === "project.bind"
           ? "Run `mstar project bind --project <id> --provider linear --remote-project <name-or-id> --operation <id>`; workspace and team come from the .mstarc `[linear]` block. Inspect the current correspondence with `mstar project show --project <id>`."
-          : "Run `mstar project show --project <id>` with a registered catalog project id.",
+          : id === "project.register"
+            ? "Run `mstar project register --project <id> --title <title> --operation <id> [--description <text>] [--path <projects-relative-path>] [--expect-store <n>]`."
+            : id === "project.update"
+              ? "Run `mstar project update --project <id> [--title <title>] [--description <text>] [--lifecycle <active|archived|superseded>] --expect <revision> --operation <id> [--expect-store <n>]`."
+              : "Run `mstar project show --project <id>` with a registered project id.",
     });
   }
   const facts = engineErrorFacts(error);
@@ -159,7 +191,50 @@ async function run(id: string, input: Input, invocation: InvocationContext): Pro
     const harnessDir = resolveProcessHarnessDir(invocation.cwd, input.harness) ?? input.harness ?? invocation.controlRoot ?? invocation.cwd;
     const context = { harnessDir };
 
-    if (verb === "show") return envelope(id, await readProjectBinding(context, projectId));
+    if (verb === "show") {
+      const binding = await readProjectBinding(context, projectId);
+      return envelope(id, { ...binding, project: await readProjectIdentity(context, projectId) });
+    }
+
+    if (verb === "register") {
+      return envelope(
+        id,
+        await registerProject(
+          context,
+          {
+            projectId,
+            title: requireValue(input.title, "--title"),
+            ...(input.description === undefined ? {} : { description: input.description }),
+            ...(input.path === undefined ? {} : { relativePath: input.path }),
+          },
+          {
+            operationId: requireValue(input.operation, "--operation"),
+            ...(input.expectStore === undefined ? {} : { expectedStoreRevision: input.expectStore }),
+          },
+        ),
+      );
+    }
+
+    if (verb === "update") {
+      if (input.expect === undefined) throw new UsageError("--expect is required");
+      const patch: ProjectPatch = {};
+      if (input.title !== undefined) patch.title = requireValue(input.title, "--title");
+      if (input.description !== undefined) patch.description = input.description;
+      if (input.lifecycle !== undefined) {
+        if (input.lifecycle !== "active" && input.lifecycle !== "archived" && input.lifecycle !== "superseded") {
+          throw new UsageError("--lifecycle must be active|archived|superseded");
+        }
+        patch.lifecycle = input.lifecycle;
+      }
+      if (Object.keys(patch).length === 0) throw new UsageError("at least one project field must be updated");
+      return envelope(
+        id,
+        await updateProject(context, projectId, patch, input.expect, {
+          operationId: requireValue(input.operation, "--operation"),
+          ...(input.expectStore === undefined ? {} : { expectedStoreRevision: input.expectStore }),
+        }),
+      );
+    }
 
     // The connection layer is `.mstarc`, and only `.mstarc`: a Linear project
     // name never lives there, and workspace/team never become flags (D2).
@@ -210,7 +285,9 @@ async function run(id: string, input: Input, invocation: InvocationContext): Pro
 export function getProjectCommandDefinitions(): readonly CommandDefinition[] {
   const descriptions: Record<Verb, string> = {
     bind: "Record which external project a store project mirrors; workspace and team come from the .mstarc [linear] connection block.",
-    show: "Show the external project a store project mirrors, or the named absence when it mirrors none.",
+    register: "Register one project identity row in the collaboration projects authority; `catalog register --kind project` is retired in favor of this verb.",
+    update: "Change one project identity row's title, description or lifecycle behind its revision guard.",
+    show: "Show a project's identity row and the external project it mirrors, or the named absence when it mirrors none.",
   };
   return verbs.map((verb) => {
     const id = `project.${verb}`;
@@ -222,7 +299,7 @@ export function getProjectCommandDefinitions(): readonly CommandDefinition[] {
         route,
         required: true,
       })),
-      ...(verb === "bind"
+      ...(verb === "bind" || verb === "register" || verb === "update"
         ? [
             {
               name: "expectStore",
@@ -230,7 +307,7 @@ export function getProjectCommandDefinitions(): readonly CommandDefinition[] {
               route,
               required: false,
               tokenKind: "revision" as const,
-              constraint: "optional: when supplied, the observed store revision must still hold",
+              constraint: "optional: when supplied, the collaboration store revision must still hold",
             },
           ]
         : []),

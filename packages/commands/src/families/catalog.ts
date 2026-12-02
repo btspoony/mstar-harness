@@ -91,12 +91,13 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
     ? error.details as Record<string, unknown>
     : undefined;
   const details = { operation: id, ...(paths.length === 0 ? {} : { paths }), ...(engineDetails ?? {}) };
+  const engineRecovery = typeof engineDetails?.recovery === "string" ? engineDetails.recovery : undefined;
   if (error instanceof SddScriptError) {
     return refusalEnvelope({ command: id, status: "usage", code: "usage", exitCode: 2, message, details });
   }
   let code = `${id}.internal-error`;
   if (error !== null && typeof error === "object" && "code" in error && typeof error.code === "string") code = error.code;
-  return refusalEnvelope({ command: id, status: "refused", code, exitCode: 1, message, details , recovery: id === "catalog.discover"
+  return refusalEnvelope({ command: id, status: "refused", code, exitCode: 1, message, details, recovery: engineRecovery ?? (id === "catalog.discover"
         ? "Set readable repository roots and resolve any inaccessible paths. Run mstar catalog discover."
         : id === "catalog.import"
           ? "Correct the reviewed catalog plan and source identities. Run mstar catalog import --plan <reviewed-plan>."
@@ -114,7 +115,7 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
                       ? "Choose a writable catalog export destination. Run mstar catalog export --out <path>."
                       : id === "catalog.reconcile"
                         ? "Inspect pending registrations with mstar catalog reconcile --list; abandon an unregistered journal with mstar catalog reconcile --abort --operation-id <id>, or settle a failed registration's journal with mstar catalog purge-registration --workflow <workflow-id> --operation <id> --expect <catalog-revision> --actor <role>. If stale, retry with the current revision printed in the refusal. Recorded source bytes remain untouched."
-                        : "Verify the recorded workflow, failed-registration operation, catalog revision and actor. Run mstar catalog purge-registration --workflow <workflow-id> --operation <operation-id> --expect <revision> --actor <actor>."});
+                        : "Verify the recorded workflow, failed-registration operation, catalog revision and actor. Run mstar catalog purge-registration --workflow <workflow-id> --operation <operation-id> --expect <revision> --actor <actor>.")});
 }
 function storeContext(input: Input, invocation: InvocationContext): StoreContext {
   const root = resolveProcessHarnessDir(invocation.cwd, input.harness);
