@@ -1045,13 +1045,11 @@ describe("l2PreDispatchCheck — within-plan parallel track checklist", () => {
 });
 
 describe("commitBoundaryCheck — every commit in base..head must be green on its own", () => {
-  /** Repo with an initial commit; `base` is that initial commit (the known-good predecessor). */
   function boundaryRepo(root: string): { repo: string; base: string } {
     const repo = gitRepo(root);
     return { repo, base: git(["rev-parse", "HEAD"], repo) };
   }
 
-  /** Commit `status.txt` with `text` and return the new commit sha. */
   function commitStatus(repo: string, text: string, message: string): string {
     writeFileSync(join(repo, "status.txt"), `${text}\n`);
     git(["add", "-A"], repo);
@@ -1065,12 +1063,6 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
       .filter((line) => line.startsWith("worktree ")).length;
   }
 
-  /**
-   * Fake git for checkout-failure fixtures. The engine always calls
-   * `git -C <repo> <subcommand> ...`, so `$3` is the subcommand and `$4` the
-   * operation; `body` intercepts what the fixture needs and the rest delegates
-   * to the real executable.
-   */
   function fakeGitFixture(root: string, body: string): string {
     const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
     const path = join(root, "fake-git");
@@ -1079,7 +1071,6 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     return path;
   }
 
-  /** git with a fixed author/committer date (clock-skewed topology fixtures). */
   function gitAt(repo: string, args: string[], isoDate: string): void {
     execFileSync("git", args, {
       cwd: repo,
@@ -1133,7 +1124,6 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
       expect(v.message).toContain("exited 3");
       expect(v.message).toContain("not-ready");
       expect(v.fix ?? "").toContain("testCommand");
-      // the first red boundary stops the check: the later green commit never ran
       expect(readFileSync(log, "utf8")).not.toContain(later);
       expect(worktreeCount(repo)).toBe(1);
     } finally {
@@ -1373,7 +1363,6 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
       const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath });
       expect(codesOf(result)).toEqual(["worktree.commit.checkout-failed", "worktree.commit.cleanup-failed"]);
       expect(findViolation(result, "worktree.commit.cleanup-failed")?.message).toContain("mstar-commit-boundary-");
-      // the registration is still there and was reported, not silently dropped
       expect(worktreeCount(repo)).toBe(2);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -1398,9 +1387,7 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
         expect(Date.now() - started).toBeLessThan(6_000);
         expect(codesOf(result)).toEqual(["worktree.commit.checkout-failed"]);
         expect(findViolation(result, "worktree.commit.checkout-failed")?.message).toContain("timed out after 2000ms");
-        // the registration created before the timeout was reconciled
         expect(worktreeCount(repo)).toBe(1);
-        // the descendant that held the pipes was killed with the process group
         const sleepPid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
         const alive = (): boolean => {
           try {
@@ -1619,8 +1606,6 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     try {
       const { repo, base } = boundaryRepo(root);
       commitStatus(repo, "ready", "green 1");
-      // Git removal succeeds and deregisters, but a stray file keeps our
-      // temporary parent from being removed: directory-only leftover.
       const gitPath = fakeGitFixture(
         root,
         `if [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then "$REAL" "$@"; echo stray > "\${6%/*}/stray.txt"; exit 0; fi`,
@@ -1648,8 +1633,6 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
       );
       const controller = new AbortController();
       const started = Date.now();
-      // Abort only once the wrapper has registered the worktree and is hanging,
-      // so cancellation lands inside the checkout, never in preparation.
       const watcher = setInterval(() => {
         if (existsSync(marker)) controller.abort();
       }, 20);
@@ -1679,8 +1662,6 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
       );
       const controller = new AbortController();
       const started = Date.now();
-      // Abort only once the final cleanup has started; cleanup must finish
-      // anyway and the result must still be cancellation, never ok.
       const watcher = setInterval(() => {
         if (existsSync(marker)) controller.abort();
       }, 20);
@@ -1703,8 +1684,6 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     try {
       const { repo, base } = boundaryRepo(root);
       commitStatus(repo, "ready", "green 1");
-      // 1600 ids x 65 bytes = 104,000 bytes: above COMMIT_BOUNDARY_GIT_BUFFER
-      // (1501 x 65 + 1024 = 98,589), so the walk must refuse, not truncate.
       const ids = Array.from({ length: 1600 }, (_, index) => index.toString(16).padStart(64, "b"));
       const idsFile = join(root, "overflow-ids.txt");
       writeFileSync(idsFile, `${ids.join("\n")}\n`);
@@ -1717,11 +1696,33 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
       expect(codesOf(result)).toEqual(["worktree.commit.range-too-large"]);
       const v = findViolation(result, "worktree.commit.range-too-large")!;
       expect(v.message).toContain("id budget");
-      // an id-budget overflow is only recoverable by narrowing/splitting;
-      // the recovery never points at the matrix option
       expect(v.fix ?? "").not.toContain("maxCommits");
       expect(v.fix ?? "").toContain("split");
       expect(existsSync(marker)).toBe(false);
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("the count-cap recovery at the 1500 ceiling only offers splitting", async () => {
+    const root = tmpRoot("worktree-boundary-count-ceiling-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const ids = Array.from({ length: 1501 }, (_, index) => index.toString(16).padStart(64, "c"));
+      const idsFile = join(root, "ceiling-ids.txt");
+      writeFileSync(idsFile, `${ids.join("\n")}\n`);
+      const gitPath = fakeGitFixture(root, `if [ "$3" = "rev-list" ]; then cat ${JSON.stringify(idsFile)}; exit 0; fi`);
+      const result = await commitBoundaryCheck(
+        { repo, base, head: "HEAD", testCommand: "true" },
+        { gitPath, maxCommits: 1_500 },
+      );
+      expect(codesOf(result)).toEqual(["worktree.commit.range-too-large"]);
+      const v = findViolation(result, "worktree.commit.range-too-large")!;
+      expect(v.message).toContain("1501");
+      expect(v.fix ?? "").toContain("Split");
+      expect(v.fix ?? "").not.toContain("Raise maxCommits");
       expect(worktreeCount(repo)).toBe(1);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -1733,8 +1734,6 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     try {
       const { repo, base } = boundaryRepo(root);
       commitStatus(repo, "ready", "green 1");
-      // 1009 ids x 65 bytes = 65,585 bytes: above the old 64 KiB command
-      // buffer, inside the SHA-256-sized Git budget.
       const ids = Array.from({ length: 1009 }, (_, index) => index.toString(16).padStart(64, "a"));
       const idsFile = join(root, "ids.txt");
       writeFileSync(idsFile, `${ids.join("\n")}\n`);
