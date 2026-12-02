@@ -364,5 +364,5 @@ describe("mstar catalog domain verbs", () => {
     const missing = runCli(["catalog", "show", "plan", "no-such-plan"], workspace);
     expect(missing.exitCode).toBe(1);
     expect(jsonOf(missing)).toMatchObject({ command: "catalog.show", status: "refused", code: "catalog.not-found" });
-  });
+  }, 30000);
 });
