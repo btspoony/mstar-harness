@@ -434,11 +434,11 @@ generated_at: 2026-01-02
       await withClient([definition("compound.validate")], async (client) => {
         const missing = await validate(client);
         expect(missing).toMatchObject({ command: "compound.validate", status: "refused", exitCode: 1 });
-        expect(catalogCodes(missing)).toContain("collaboration.not-initialized");
+        expect(catalogCodes(missing)).toContain("store.not-initialized");
         expect(catalogCodes(missing)).not.toContain("compound.catalog.knowledge-dir-mismatch");
         expect(catalogCodes(missing)).not.toContain("catalog.discovery.missing-document");
+        expect(catalogCodes(missing)).not.toContain("collaboration.not-initialized");
         expect(catalogCodes(missing)).not.toContain("compound.catalog.unavailable");
-        expect(catalogCodes(missing)).not.toContain("store.not-initialized");
         expect(catalogCodes(missing)).not.toContain("compound.index.retired");
         expect(catalogCodes(missing)).not.toContain("compound.scope.outside");
       }, { controlRoot: harness, cwd: root });

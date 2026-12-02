@@ -80,7 +80,7 @@ describe("mstar compound validate — knowledge-doc schema / index / scope", () 
     });
   });
 
-  test("--knowledge-dir with a harness whose authority is missing → collaboration.not-initialized, exit 1", () => {
+  test("--knowledge-dir with a harness whose authority is missing → store.not-initialized, exit 1", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       gitMainWorktree(dir);
       const doc = join(dir, "doc.md");
@@ -95,7 +95,8 @@ describe("mstar compound validate — knowledge-doc schema / index / scope", () 
       });
       // Unavailable catalog data is never read as a complete catalog.
       expect(result.exitCode).toBe(1);
-      expect(violationCodes(result)).toContain("collaboration.not-initialized");
+      expect(violationCodes(result)).toContain("store.not-initialized");
+      expect(result.stdout).toContain("store.not-initialized");
       expect(violationCodes(result)).not.toContain("compound.index.retired");
     });
   });
