@@ -12483,6 +12483,7 @@ describe("cross-authority move route and discard", () => {
       });
     });
     activate(sourceLocation.dbPath);
+    await stageCatalogForLadder(sourceContext);
 
     const receipt = await upgradeCollaborationStore(sourceContext, "ops-engineer");
     expect(receipt.fromVersion).toBe(4);
