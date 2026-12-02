@@ -917,8 +917,6 @@ export type {
 export {
   IssueError,
   appendOccurrence,
-  assertIssueLinkVocabulary,
-  assertIssueTriageVocabulary,
   assertIssueWriteSeat,
   captureIssue,
   closeIssue,
@@ -945,10 +943,21 @@ export {
   vocabularyMap,
 } from "./issue.js";
 export {
+  ISSUE_BATCH_JSON_SCHEMA,
   ISSUE_BATCH_LIMIT,
   ISSUE_BATCH_OPS,
-  batchIssues,
+  ISSUE_BATCH_SCHEMA,
+  issuePayloadSchema,
+  parseIssueBatch,
+  parseIssuePayload,
+  type IssueBatchManifest,
   type IssueBatchOpName,
+  type IssueBatchOperation,
+  type IssueBatchPayloadError,
+  type IssuePayloadError,
+} from "./issue-payload-schema.js";
+export {
+  batchIssues,
   type IssueBatchReceipt,
   type IssueBatchResult,
 } from "./issue-batch.js";

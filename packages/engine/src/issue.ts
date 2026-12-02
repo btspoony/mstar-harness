@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import { redactSecrets } from "./audit.js";
 import {
   ISSUE_REF_PATTERN,
   assertIssueRef,
@@ -22,38 +21,45 @@ import type {
   RemoteObservedSubject,
 } from "./collaboration-remote.js";
 import { MIGRATIONS, StoreError, type StoreContext, type StoreDb } from "./store-db.js";
+import { IssueError, type IssueErrorCode } from "./issue-error.js";
+import {
+  ISSUE_DISPOSITIONS,
+  ISSUE_KINDS,
+  ISSUE_PROVENANCE_KINDS,
+  ISSUE_RELATIONS,
+  ISSUE_SEVERITIES,
+  TERMINAL_DISPOSITIONS,
+  parseIssuePayload,
+  type Disposition,
+  type IssueKind,
+  type IssuePayloadName,
+  type IssueProvenanceKind,
+  type IssueRelationKind,
+  type Severity,
+  type TerminalDisposition,
+} from "./issue-payload-schema.js";
 
-/**
- * The one authored kind and severity vocabularies. Every validation map, SQL
- * predicate and browser filter derives from these tuples; adding a member is one
- * edit here, never a second copy in a consumer.
- */
-export const ISSUE_KINDS = ["bug", "risk", "improvement", "request", "decision", "review-obligation"] as const;
-export type IssueKind = (typeof ISSUE_KINDS)[number];
-export const ISSUE_SEVERITIES = ["critical", "high", "medium", "low", "nit"] as const;
-export type Severity = (typeof ISSUE_SEVERITIES)[number];
-
-/**
- * The one authored disposition vocabulary. Every union, validation map, SQL
- * `in (...)` list and browser projection derives from these tuples; adding a
- * disposition is one edit here, never a second copy in a consumer.
- *
- * `obsolete` is the honest terminal state for a confirmed issue whose subject
- * (code, document, test) was removed: `resolved` would claim a fix that never
- * happened and `waived` a risk acceptance nobody made.
- */
-export const TERMINAL_DISPOSITIONS = ["resolved", "waived", "duplicate", "superseded", "obsolete"] as const;
-export type TerminalDisposition = (typeof TERMINAL_DISPOSITIONS)[number];
-export const ISSUE_DISPOSITIONS = ["open", ...TERMINAL_DISPOSITIONS] as const;
-export type Disposition = (typeof ISSUE_DISPOSITIONS)[number];
-
-/** note: The one relation vocabulary; a remote snapshot validates against it instead of a copy. */
-export const ISSUE_RELATIONS = ["related", "blocks", "duplicate-of", "superseded-by"] as const;
-export type IssueRelationKind = (typeof ISSUE_RELATIONS)[number];
-
-/** note: The one provenance-kind vocabulary; a remote snapshot validates against it instead of a copy. */
-export const ISSUE_PROVENANCE_KINDS = ["plan", "iteration", "pr", "report"] as const;
-export type IssueProvenanceKind = (typeof ISSUE_PROVENANCE_KINDS)[number];
+export { IssueError };
+export type { IssueErrorCode } from "./issue-error.js";
+export {
+  ISSUE_DISPOSITIONS,
+  ISSUE_KINDS,
+  ISSUE_PROVENANCE_KINDS,
+  ISSUE_RELATIONS,
+  ISSUE_SEVERITIES,
+  TERMINAL_DISPOSITIONS,
+} from "./issue-payload-schema.js";
+export type {
+  Disposition,
+  IssueKind,
+  IssuePayloadName,
+  IssueProvenanceKind,
+  IssueRelationKind,
+  PayloadFieldSchema,
+  Severity,
+  TerminalDisposition,
+} from "./issue-payload-schema.js";
+export { ISSUE_PAYLOAD_SCHEMAS } from "./issue-payload-schema.js";
 
 export type MutationContext = {
   operationId: string;
@@ -92,126 +98,11 @@ export type OccurrenceInput = {
   discoveredAt: string;
 };
 
-export type PayloadFieldSchema = {
-  required: boolean;
-  requiredWhen?: readonly string[];
-  type: string;
-  description: string;
-  values?: readonly string[];
-  nullable?: boolean;
-  nonblankWhenPresent?: boolean;
-  minItems?: number;
-  itemsNonblank?: boolean;
-  properties?: Record<string, PayloadFieldSchema>;
+export type MilestoneAssignment = {
+  projectId: string;
+  milestoneId: string | null;
+  reason: string;
 };
-
-/** Runtime payload contract; CLI help and `mstar-harness schema` derive from this registry. */
-export const ISSUE_PAYLOAD_SCHEMAS = {
-  CaptureInput: {
-    projectId: { required: true, type: "string", description: "Project identifier" },
-    title: { required: true, type: "string", description: "Finding title" },
-    kind: { required: true, type: "string", description: "Issue kind", values: ISSUE_KINDS },
-    severity: { required: true, type: "string", description: "Severity", values: ISSUE_SEVERITIES },
-    impact: { required: true, type: "string", description: "User or system impact" },
-    acceptance: { required: true, type: "string", description: "Acceptance condition" },
-    owner: { required: false, type: "string", description: "Optional owner" },
-    sourceIdentity: { required: true, type: "string", description: "Stable source identity" },
-    rootCauseKey: { required: true, type: "string", description: "Semantic root-cause key; not unknown or ?" },
-    acceptanceKey: { required: true, type: "string", description: "Semantic acceptance key; not unknown or ?" },
-    occurrenceKey: { required: true, type: "string", description: "Unique observation key" },
-    sourceKind: { required: true, type: "string", description: "Source category" },
-    location: { required: true, type: "string", description: "Source location" },
-    observedBehavior: { required: true, type: "string", description: "Observed behavior" },
-    evidence: { required: true, type: "string[]", description: "Evidence strings" },
-    discoveredAt: { required: true, type: "string", description: "Observation timestamp" },
-  },
-  OccurrenceInput: {
-    sourceIdentity: { required: true, type: "string", description: "Stable source identity" },
-    rootCauseKey: { required: true, type: "string", description: "Semantic root-cause key; not unknown or ?" },
-    acceptanceKey: { required: true, type: "string", description: "Semantic acceptance key; not unknown or ?" },
-    occurrenceKey: { required: true, type: "string", description: "Unique observation key" },
-    sourceKind: { required: true, type: "string", description: "Source category" },
-    location: { required: true, type: "string", description: "Source location" },
-    observedBehavior: { required: true, type: "string", description: "Observed behavior" },
-    evidence: { required: true, type: "string[]", description: "Evidence strings" },
-    discoveredAt: { required: true, type: "string", description: "Observation timestamp" },
-  },
-  IssueTriage: {
-    reason: { required: true, type: "string", description: "Reason for triage change" },
-    kind: { required: false, type: "string", description: "Replacement issue kind", values: ISSUE_KINDS },
-    severity: { required: false, type: "string", description: "Replacement severity", values: ISSUE_SEVERITIES },
-    title: { required: false, type: "string", description: "Corrected finding title; nonblank when supplied", nonblankWhenPresent: true },
-    impact: { required: false, type: "string", description: "Updated impact; nonblank when supplied", nonblankWhenPresent: true },
-    acceptance: { required: false, type: "string", description: "Updated acceptance condition; nonblank when supplied", nonblankWhenPresent: true },
-    owner: { required: false, type: "string | null", description: "Updated owner, or null to clear", nullable: true },
-  },
-  ClosureEvidence: {
-    reason: { required: true, type: "string", description: "Reason for closure" },
-    references: {
-      required: false,
-      requiredWhen: ["resolved", "obsolete"],
-      type: "string[]",
-      description: "Acceptance (resolved) or removal (obsolete) evidence references; at least one nonblank",
-      minItems: 1,
-      itemsNonblank: true,
-    },
-    scope: { required: false, requiredWhen: ["waived"], type: "string", description: "Named closure scope; required for waived closure" },
-    canonicalIssueId: {
-      required: false,
-      requiredWhen: ["duplicate", "superseded"],
-      type: "string | null",
-      // The disposition rule for a supplied id is the ENGINE's (obsolete refuses
-      // any of them), so the transport must not shadow it with a generic
-      // `issue.invalid-payload` on null. Declaring null admissible is what lets
-      // `null` reach `assertClosureAuthority` and its named recovery; duplicate
-      // and superseded still refuse a blank id there.
-      nullable: true,
-      description: "Canonical issue for duplicate/superseded; required for those dispositions and refused for obsolete",
-    },
-    alignmentRef: {
-      required: false,
-      requiredWhen: ["resolved", "waived"],
-      type: "string",
-      description: "Authority alignment reference; required for resolved/waived closure",
-    },
-  },
-  IssueReopen: {
-    reason: { required: true, type: "string", description: "Reason for reopening; nonblank", nonblankWhenPresent: true },
-  },
-  IssueMove: {
-    projectId: {
-      required: true,
-      type: "string",
-      description: "Target project; must be a registered catalog project",
-      nonblankWhenPresent: true,
-    },
-    reason: { required: true, type: "string", description: "Reason for moving the issue; nonblank", nonblankWhenPresent: true },
-  },
-  IssueLink: {
-    relation: { required: false, type: "string", description: "Issue relation; pair with issueId", values: ["related", "blocks", "duplicate-of", "superseded-by"] },
-    issueId: { required: false, type: "string", description: "Target issue id; required with relation" },
-    kind: { required: false, type: "string", description: "Provenance kind; pair with target", values: ["plan", "iteration", "pr", "report"] },
-    target: { required: false, type: "string", description: "Provenance target; required with kind" },
-  },
-  PlanProgress: {
-    status: { required: true, type: "string", description: "Progress state", values: ["InProgress", "InReview", "Blocked"] },
-    summary: { required: true, type: "string", description: "Current progress or blocker summary" },
-    evidence_paths: {
-      required: true,
-      type: "string[]",
-      description: "Canonical absolute artifact paths for this plan",
-      itemsNonblank: true,
-    },
-    track_branches: {
-      required: false,
-      type: "string[]",
-      description: "Reported L2 track branches",
-      itemsNonblank: true,
-    },
-  },
-} as const satisfies Record<string, Record<string, PayloadFieldSchema>>;
-
-export type IssuePayloadName = keyof typeof ISSUE_PAYLOAD_SCHEMAS;
 
 /**
  * One member of the issue action vocabulary: which domain facts hang off it.
@@ -438,7 +329,8 @@ export type IssueTriage = {
 export type ClosureEvidence = {
   reason: string;
   scope?: string;
-  references: string[];
+  /** Required by the registry for `resolved`/`obsolete`, refused when empty. */
+  references?: string[];
   canonicalIssueId?: string | null;
   alignmentRef?: string;
 };
@@ -460,55 +352,6 @@ export type IssueMove = {
 export type IssueLink =
   | { relation: IssueRelationKind; issueId: string }
   | { kind: IssueProvenanceKind; target: string };
-export type IssueErrorCode =
-  | "issue.not-found"
-  | "issue.ambiguous-identity"
-  | "issue.occurrence-conflict"
-  | "issue.scope-refused"
-  | "issue.revision-conflict"
-  | "issue.invalid-disposition"
-  | "issue.invalid-operation-id"
-  | "milestone.schema-outdated"
-  | "issue.schema-outdated"
-  | "milestone.project-mismatch"
-  | "milestone.invalid-input"
-  | "milestone.not-found"
-  | "milestone.revision-conflict"
-  | "milestone.terminal"
-  | "store.not-active"
-  | "store.operation-conflict";
-
-export class IssueError extends Error {
-  readonly code: IssueErrorCode;
-  details: Record<string, unknown> = {};
-
-  constructor(code: IssueErrorCode, message: string) {
-    super(`[${code}] ${message}`);
-    this.name = "IssueError";
-    this.code = code;
-  }
-}
-export function assertIssueTriageVocabulary(patch: IssueTriage): void {
-  if (patch.kind !== undefined && (typeof patch.kind !== "string" || !Object.hasOwn(ISSUE_KIND_MAP, patch.kind))) {
-    throw new IssueError("issue.scope-refused", "kind is not a contract vocabulary value");
-  }
-  if (
-    patch.severity !== undefined &&
-    (typeof patch.severity !== "string" || !Object.hasOwn(ISSUE_SEVERITY_MAP, patch.severity))
-  ) {
-    throw new IssueError("issue.scope-refused", "severity is not a contract vocabulary value");
-  }
-}
-
-export function assertIssueLinkVocabulary(link: IssueLink): void {
-  if ("relation" in link) {
-    if (typeof link.relation !== "string" || !Object.hasOwn(RELATIONS, link.relation)) {
-      throw new IssueError("issue.scope-refused", "relation is not a contract vocabulary value");
-    }
-  } else if (typeof link.kind !== "string" || !Object.hasOwn(PROVENANCE_KINDS, link.kind)) {
-    throw new IssueError("issue.scope-refused", "provenance kind is not a contract vocabulary value");
-  }
-}
 
 /** A lookup map for one declared vocabulary tuple — the only way one is built. */
 export function vocabularyMap<const T extends string>(values: readonly T[]): Record<T, true> {
@@ -518,8 +361,6 @@ export function vocabularyMap<const T extends string>(values: readonly T[]): Rec
 const DISPOSITIONS: Record<Disposition, true> = vocabularyMap(ISSUE_DISPOSITIONS);
 const ISSUE_KIND_MAP: Record<IssueKind, true> = vocabularyMap(ISSUE_KINDS);
 const ISSUE_SEVERITY_MAP: Record<Severity, true> = vocabularyMap(ISSUE_SEVERITIES);
-const RELATIONS: Record<IssueRelationKind, true> = vocabularyMap(ISSUE_RELATIONS);
-const PROVENANCE_KINDS: Record<IssueProvenanceKind, true> = vocabularyMap(ISSUE_PROVENANCE_KINDS);
 
 function requireNonblank(label: string, value: string): string {
   const trimmed = typeof value === "string" ? value.trim() : "";
@@ -537,35 +378,6 @@ export function requireSemanticKey(label: string, value: string): string {
     );
   }
   return trimmed;
-}
-
-function collectIssueRules(rules: readonly (() => void)[]): void {
-  const failures: IssueError[] = [];
-  for (const rule of rules) {
-    try {
-      rule();
-    } catch (error) {
-      if (error instanceof IssueError) failures.push(error);
-      else throw error;
-    }
-  }
-  if (failures.length > 0) {
-    const code = failures.some((error) => error.code === "issue.ambiguous-identity")
-      ? "issue.ambiguous-identity"
-      : "issue.scope-refused";
-    throw Object.assign(
-      new IssueError(code, failures.map((error) => error.message.replace(/^\[[^\]]+\]\s*/, "")).join("; ")),
-      {
-        details: {
-          causes: failures.map((error) => ({
-            code: error.code,
-            message: error.message.replace(/^\[[^\]]+\]\s*/, ""),
-            ...error.details,
-          })),
-        },
-      },
-    );
-  }
 }
 
 function sha256(text: string): string {
@@ -705,32 +517,40 @@ export type OccurrenceColumns = {
   discoveredAt: string | null;
 };
 
+/**
+ * The normalized occurrence identity columns. Field shape and nonblank rules
+ * belong to the payload schema (`issue-payload-schema.ts`); this keeps only the
+ * domain's semantic-key quality rule (`unknown`/`?` is a guessed dedup) and the
+ * trimming the storage columns carry.
+ */
 export function occurrenceColumns(input: OccurrenceInput): OccurrenceColumns {
-  collectIssueRules([
-    () => requireNonblank("sourceIdentity", input.sourceIdentity),
-    () => requireSemanticKey("rootCauseKey", input.rootCauseKey),
-    () => requireSemanticKey("acceptanceKey", input.acceptanceKey),
-    () => requireNonblank("occurrenceKey", input.occurrenceKey),
-    () => requireNonblank("sourceKind", input.sourceKind),
-    () => requireNonblank("location", input.location),
-    () => requireNonblank("observedBehavior", input.observedBehavior),
-    () => requireNonblank("discoveredAt", input.discoveredAt),
-    () => {
-      if (!Array.isArray(input.evidence) || input.evidence.some((item) => typeof item !== "string")) {
-        throw new IssueError("issue.scope-refused", "evidence must be an array of strings");
-      }
-    },
-  ]);
+  const failures: IssueError[] = [];
+  const semanticKeys: Record<"rootCauseKey" | "acceptanceKey", string> = { rootCauseKey: "", acceptanceKey: "" };
+  for (const label of ["rootCauseKey", "acceptanceKey"] as const) {
+    try {
+      semanticKeys[label] = requireSemanticKey(label, input[label]);
+    } catch (error) {
+      if (!(error instanceof IssueError)) throw error;
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) {
+    // Both keys are one dedup identity, so report every guess at once.
+    throw Object.assign(
+      new IssueError("issue.ambiguous-identity", failures.map((error) => error.message.replace(/^\[[^\]]+\]\s*/, "")).join("; ")),
+      { details: { causes: failures.map((error) => ({ code: error.code, message: error.message.replace(/^\[[^\]]+\]\s*/, ""), ...error.details })) } },
+    );
+  }
   return {
-    sourceIdentity: requireNonblank("sourceIdentity", input.sourceIdentity),
-    rootCauseKey: requireSemanticKey("rootCauseKey", input.rootCauseKey),
-    acceptanceKey: requireSemanticKey("acceptanceKey", input.acceptanceKey),
-    occurrenceKey: requireNonblank("occurrenceKey", input.occurrenceKey),
-    sourceKind: requireNonblank("sourceKind", input.sourceKind),
-    location: requireNonblank("location", input.location),
-    observedBehavior: requireNonblank("observedBehavior", input.observedBehavior),
+    sourceIdentity: input.sourceIdentity.trim(),
+    rootCauseKey: semanticKeys.rootCauseKey,
+    acceptanceKey: semanticKeys.acceptanceKey,
+    occurrenceKey: input.occurrenceKey.trim(),
+    sourceKind: input.sourceKind.trim(),
+    location: input.location.trim(),
+    observedBehavior: input.observedBehavior.trim(),
     evidenceJson: JSON.stringify(input.evidence),
-    discoveredAt: requireNonblank("discoveredAt", input.discoveredAt),
+    discoveredAt: input.discoveredAt.trim(),
   };
 }
 
@@ -866,56 +686,15 @@ async function withWrite<T>(
   });
 }
 
-function issueVocabularyError(field: "kind" | "severity", value: unknown): IssueError {
-  const supported = field === "kind" ? ISSUE_KINDS : ISSUE_SEVERITIES;
-  const received =
-    typeof value === "string"
-      ? redactSecrets(value).text
-      : value === null
-        ? "null"
-        : typeof value;
-  const error = new IssueError(
-    "issue.scope-refused",
-    `${field} received ${JSON.stringify(received)}; supported values are ${supported.join(", ")}. ` +
-      `Use \`mstar schema CaptureInput\` or \`mstar plan issue-add --help\` to correct the request.`,
-  );
-  error.details = { field, expected: supported, received };
-  return error;
-}
-
-/**
- * §2 the request half of one capture, validated WITHOUT a store: the contract
- * vocabulary, the four nonblank fields and the occurrence identity columns.
- * Both transports run it before they own a transaction, so a malformed capture
- * is refused by itself — never by, or after, a store-open failure.
- */
-export function assertCaptureRequest(input: CaptureInput): void {
-  const rules: Array<() => void> = [
-    () => requireNonblank("title", input.title),
-    () => requireNonblank("impact", input.impact),
-    () => requireNonblank("acceptance", input.acceptance),
-    () => requireNonblank("projectId", input.projectId),
-    () => {
-      if (typeof input.kind !== "string" || !Object.hasOwn(ISSUE_KIND_MAP, input.kind)) throw issueVocabularyError("kind", input.kind);
-    },
-    () => {
-      if (typeof input.severity !== "string" || !Object.hasOwn(ISSUE_SEVERITY_MAP, input.severity)) throw issueVocabularyError("severity", input.severity);
-    },
-    () => occurrenceColumns(input),
-  ];
-  collectIssueRules(rules);
-}
-
 /**
  * The capture body on a handle the caller already owns and has already
  * authorized: the seat, the request validation and the transaction belong to
- * the transport. It re-derives the trimmed fields and the identity triple with
- * the same pure rules `assertCaptureRequest` applied — the body owns its inputs
- * on either route — and it reads no session file, opens no store and begins no
- * transaction, so it composes into a caller's transaction unchanged (the caller
- * passes its own `ComposedTransactionRevision` when it owns that transaction's
- * single store-revision advance). On the public route it produces exactly the
- * receipt `captureIssue` produced before the extraction.
+ * the transport. The payload schema has already validated the shape, so this
+ * only derives the trimmed fields and the identity triple; it reads no session
+ * file, opens no store and begins no transaction, so it composes into a
+ * caller's transaction unchanged (the caller passes its own
+ * `ComposedTransactionRevision` when it owns that transaction's single
+ * store-revision advance).
  */
 export function captureIssueOn(
   db: StoreDb,
@@ -923,10 +702,10 @@ export function captureIssueOn(
   mutation: AuthorizedIssueMutation,
   composed?: ComposedTransactionRevision,
 ): IssueReceipt {
-  const title = requireNonblank("title", input.title);
-  const impact = requireNonblank("impact", input.impact);
-  const acceptance = requireNonblank("acceptance", input.acceptance);
-  const projectId = requireNonblank("projectId", input.projectId);
+  const title = input.title.trim();
+  const impact = input.impact.trim();
+  const acceptance = input.acceptance.trim();
+  const projectId = input.projectId.trim();
   const cols = occurrenceColumns(input);
   const identityKey = computeIdentityKey(projectId, cols.sourceIdentity, cols.rootCauseKey, cols.acceptanceKey);
   const hash = requestHash("captureIssue", { input, mutation: { operationId: mutation.operationId, actor: mutation.actor } });
@@ -1342,7 +1121,7 @@ export async function captureIssue(
   mutation: MutationContext,
 ): Promise<IssueReceipt> {
   assertIssueWriteSeat(mutation.actor);
-  assertCaptureRequest(input);
+  parseIssuePayload("CaptureInput", input);
   if (resolveCollaborationLocation(context).mode === "remote") {
     return captureIssueRemote(context, input, mutation);
   }
@@ -1598,6 +1377,7 @@ export async function appendOccurrence(
   mutation: MutationContext,
 ): Promise<IssueReceipt> {
   assertIssueWriteSeat(mutation.actor);
+  parseIssuePayload("OccurrenceInput", input);
   const cols = occurrenceColumns(input);
   if (resolveCollaborationLocation(context).mode === "remote") {
     const at = nowRfc3339();
@@ -2134,41 +1914,13 @@ function requireExpectedRevision(mutation: MutationContext, current: number): vo
 }
 
 /**
- * Disposition-specific payload requirements (contract §4/§6). The actor is
- * audited separately; this validates evidence content, not execution authority.
- *
- * `resolved` requires both verification `references` and the acceptance
- * authority in `alignmentRef`, keeping QA-gate-backed closure distinguishable
- * in append-only history from a closure without acceptance evidence.
- *
- * `obsolete` is the same evidence discipline with no acceptance claim: at least
- * one removal reference, a nonblank reason, and no canonical issue — the
- * subject was removed, not replaced by another tracked issue. Anything else
- * would smuggle a `resolved` or `duplicate` claim into a retirement.
+ * The closure rules a schema cannot state. The payload schema already enforces
+ * every disposition-conditioned evidence requirement the registry declares
+ * (`references`, `scope`, `alignmentRef`), including nonblank values; what is
+ * left is the difference between an absent field and an explicit `null`, and
+ * the obsolete refusal of any canonical target.
  */
 export function assertClosureAuthority(disposition: TerminalDisposition, evidence: ClosureEvidence): void {
-  requireNonblank("reason", evidence.reason);
-  if (disposition === "resolved") {
-    if (!hasReference(evidence.references)) {
-      throw new IssueError("issue.invalid-disposition", "resolved requires acceptance evidence in references");
-    }
-    if (!evidence.alignmentRef?.trim()) {
-      throw new IssueError(
-        "issue.invalid-disposition",
-        "resolved requires the PM acceptance record in alignmentRef under which the references were verified",
-      );
-    }
-    return;
-  }
-  if (disposition === "waived") {
-    if (!evidence.scope?.trim() || !evidence.alignmentRef?.trim()) {
-      throw new IssueError(
-        "issue.invalid-disposition",
-        "waived requires rationale, named scope, and a recorded user/architect alignmentRef",
-      );
-    }
-    return;
-  }
   if (disposition === "obsolete") {
     // Any supplied canonical id — including null and "" — is a claim this
     // disposition cannot carry: the subject is gone, not pointing elsewhere.
@@ -2177,22 +1929,13 @@ export function assertClosureAuthority(disposition: TerminalDisposition, evidenc
         "An obsolete closure takes no canonicalIssueId: the subject was removed, not replaced by a tracked issue. Omit the field.",
       );
     }
-    if (!hasReference(evidence.references)) {
-      throw obsoleteRefusal("obsolete requires removal evidence in references");
-    }
     return;
   }
-  if (!evidence.canonicalIssueId?.trim()) {
-    throw new IssueError("issue.invalid-disposition", `${disposition} requires an existing canonical/replacement issue`);
+  if (disposition === "duplicate" || disposition === "superseded") {
+    if (!evidence.canonicalIssueId?.trim()) {
+      throw new IssueError("issue.invalid-disposition", `${disposition} requires an existing canonical/replacement issue`);
+    }
   }
-}
-
-/** At least one reference that is a real, nonblank string. */
-function hasReference(references: unknown): boolean {
-  return (
-    Array.isArray(references) &&
-    references.some((reference) => typeof reference === "string" && reference.trim() !== "")
-  );
 }
 
 /**
@@ -2306,10 +2049,7 @@ export function triageIssueOn(
   patch: IssueTriage,
   mutation: AuthorizedIssueMutation,
   composed?: ComposedTransactionRevision,
-  vocabularyValidated = false,
 ): IssueReceipt {
-  requireNonblank("reason", patch.reason);
-  if (!vocabularyValidated) assertIssueTriageVocabulary(patch);
   const hash = requestHash("triageIssue", {
     issueId,
     patch,
@@ -2340,9 +2080,9 @@ export function triageIssueOn(
   ).run(
     patch.kind ?? issue.kind,
     patch.severity ?? issue.severity,
-    patch.title !== undefined ? requireNonblank("title", patch.title) : issue.title,
-    patch.impact !== undefined ? requireNonblank("impact", patch.impact) : issue.impact,
-    patch.acceptance !== undefined ? requireNonblank("acceptance", patch.acceptance) : issue.acceptance,
+    patch.title !== undefined ? patch.title.trim() : issue.title,
+    patch.impact !== undefined ? patch.impact.trim() : issue.impact,
+    patch.acceptance !== undefined ? patch.acceptance.trim() : issue.acceptance,
     patch.owner !== undefined ? patch.owner : issue.owner,
     issue.revision + 1,
     at,
@@ -2361,15 +2101,14 @@ export async function triageIssue(
   mutation: MutationContext,
 ): Promise<IssueReceipt> {
   assertIssueWriteSeat(mutation.actor);
-  requireNonblank("reason", patch.reason);
-  assertIssueTriageVocabulary(patch);
+  parseIssuePayload("IssueTriage", patch);
   if (resolveCollaborationLocation(context).mode === "remote") {
     const at = nowRfc3339();
     const { reason: _reason, ...rest } = patch;
     const normalized: Record<string, unknown> = { ...rest };
-    if (patch.title !== undefined) normalized.title = requireNonblank("title", patch.title);
-    if (patch.impact !== undefined) normalized.impact = requireNonblank("impact", patch.impact);
-    if (patch.acceptance !== undefined) normalized.acceptance = requireNonblank("acceptance", patch.acceptance);
+    if (patch.title !== undefined) normalized.title = patch.title.trim();
+    if (patch.impact !== undefined) normalized.impact = patch.impact.trim();
+    if (patch.acceptance !== undefined) normalized.acceptance = patch.acceptance.trim();
     return queueRemoteIssueWrite(context, {
       operationId: mutation.operationId,
       kind: "issue-replace",
@@ -2390,7 +2129,7 @@ export async function triageIssue(
       },
     });
   }
-  return withWrite(context, (handle) => triageIssueOn(handle.db, issueId, patch, mutation, undefined, true), issueId);
+  return withWrite(context, (handle) => triageIssueOn(handle.db, issueId, patch, mutation), issueId);
 }
 
 /**
@@ -2510,7 +2249,7 @@ export function reopenIssueOn(
   mutation: AuthorizedIssueMutation,
   composed?: ComposedTransactionRevision,
 ): IssueReceipt {
-  const reason = requireNonblank("reason", payload.reason);
+  const reason = payload.reason.trim();
   const hash = requestHash("reopenIssue", {
     issueId,
     reason,
@@ -2553,6 +2292,7 @@ export async function closeIssue(
 ): Promise<IssueReceipt> {
   assertIssueWriteSeat(mutation.actor);
   assertTerminalDisposition(disposition);
+  parseIssuePayload("ClosureEvidence", evidence, disposition);
   assertClosureAuthority(disposition, evidence);
   if (resolveCollaborationLocation(context).mode === "remote") {
     const at = nowRfc3339();
@@ -2600,7 +2340,7 @@ export async function reopenIssue(
   mutation: MutationContext,
 ): Promise<IssueReceipt> {
   assertIssueWriteSeat(mutation.actor);
-  requireNonblank("reason", payload.reason);
+  parseIssuePayload("IssueReopen", payload);
   if (resolveCollaborationLocation(context).mode === "remote") {
     const at = nowRfc3339();
     return queueRemoteIssueWrite(context, {
@@ -2681,8 +2421,8 @@ export function moveIssueOn(
   mutation: AuthorizedIssueMutation & { expectedStoreRevision: number },
   composed?: ComposedTransactionRevision,
 ): IssueReceipt {
-  const projectId = requireNonblank("projectId", input.projectId);
-  const reason = requireNonblank("reason", input.reason);
+  const projectId = input.projectId.trim();
+  const reason = input.reason.trim();
   if (!Number.isSafeInteger(mutation.expectedStoreRevision) || mutation.expectedStoreRevision < 0) {
     throw new IssueError("issue.scope-refused", "expectedStoreRevision is required for a project move");
   }
@@ -2830,8 +2570,7 @@ export async function moveIssue(
   mutation: MutationContext & { expectedStoreRevision: number },
 ): Promise<IssueReceipt | MoveReceipt> {
   assertIssueWriteSeat(mutation.actor);
-  requireNonblank("projectId", input.projectId);
-  requireNonblank("reason", input.reason);
+  parseIssuePayload("IssueMove", input);
   if (input.toAuthority !== undefined) {
     if (input.stage !== undefined) {
       throw new IssueError(
@@ -2844,9 +2583,9 @@ export async function moveIssue(
       operationId: mutation.operationId,
       actor: mutation.actor,
       sourceIssueId: issueId,
-      destinationAuthority: requireNonblank("toAuthority", input.toAuthority),
-      destinationProject: requireNonblank("projectId", input.projectId),
-      reason: requireNonblank("reason", input.reason),
+      destinationAuthority: input.toAuthority.trim(),
+      destinationProject: input.projectId.trim(),
+      reason: input.reason.trim(),
       expectedRevision: mutation.expectedRevision,
       expectedStoreRevision: mutation.expectedStoreRevision,
     });
@@ -2874,13 +2613,13 @@ type MoveReceipt = import("./cross-authority-move.js").MoveReceipt;
 export function assignIssueMilestoneOn(
   db: StoreDb,
   issueId: string,
-  input: { projectId: string; milestoneId: string | null; reason: string },
+  input: MilestoneAssignment,
   mutation: AuthorizedIssueMutation & { expectedStoreRevision: number },
   composed?: ComposedTransactionRevision,
 ): IssueReceipt {
-  const projectId = requireNonblank("projectId", input.projectId);
-  const reason = requireNonblank("reason", input.reason);
-  const milestoneId = input.milestoneId === null ? null : requireNonblank("milestoneId", input.milestoneId);
+  const projectId = input.projectId.trim();
+  const reason = input.reason.trim();
+  const milestoneId = input.milestoneId === null ? null : input.milestoneId.trim();
   if (!mutation.operationId?.trim() || !Number.isSafeInteger(mutation.expectedStoreRevision) || mutation.expectedStoreRevision < 0) {
     throw new IssueError("issue.scope-refused", "operationId and expectedStoreRevision are required");
   }
@@ -2928,16 +2667,11 @@ export function assignIssueMilestoneOn(
 export async function assignIssueMilestone(
   context: StoreContext,
   issueId: string,
-  input: { projectId: string; milestoneId: string | null; reason: string },
+  input: MilestoneAssignment,
   mutation: MutationContext & { expectedStoreRevision: number },
 ): Promise<IssueReceipt> {
   assertIssueWriteSeat(mutation.actor);
-  if (typeof input.projectId !== "string" || !input.projectId.trim() || typeof input.reason !== "string" || !input.reason.trim()) {
-    throw new IssueError("milestone.invalid-input", "projectId and reason must be nonblank");
-  }
-  if (input.milestoneId !== null && (typeof input.milestoneId !== "string" || !input.milestoneId.trim())) {
-    throw new IssueError("milestone.invalid-input", "milestoneId must be a nonblank identifier or null");
-  }
+  parseIssuePayload("MilestoneAssignment", input);
   const projectId = input.projectId.trim();
   const reason = input.reason.trim();
   if (!mutation.operationId?.trim() || !Number.isSafeInteger(mutation.expectedStoreRevision) || mutation.expectedStoreRevision < 0) {
@@ -3060,7 +2794,7 @@ function linkIssueOnWithOrigin(
 
   const at = nowRfc3339();
   if ("relation" in link) {
-    const other = requireNonblank("issueId", link.issueId);
+    const other = link.issueId;
     if (other === issueId) {
       throw new IssueError("issue.scope-refused", "Self-edges are not allowed");
     }
@@ -3094,7 +2828,7 @@ function linkIssueOnWithOrigin(
     }
     db.prepare("insert into relations(from_issue, relation, to_issue) values (?, ?, ?)").run(from, link.relation, to);
   } else {
-    const target = requireNonblank("target", link.target);
+    const target = link.target;
     const sourceHash = sha256(lengthDelimited([link.kind, target]));
     const existing = db
       .prepare("select 1 as ok from provenance where issue_id = ? and kind = ? and target = ? and origin = ?")
@@ -3128,7 +2862,7 @@ export async function linkIssue(
   mutation: MutationContext,
 ): Promise<IssueReceipt> {
   assertIssueWriteSeat(mutation.actor);
-  assertIssueLinkVocabulary(link);
+  parseIssuePayload("IssueLink", link, "relation" in link ? "relation" : "kind");
   if (resolveCollaborationLocation(context).mode === "remote") {
     return queueRemoteIssueWrite(context, {
       operationId: mutation.operationId,
@@ -3157,7 +2891,7 @@ export async function linkIssueScoped(
   mutation: MutationContext,
 ): Promise<IssueReceipt> {
   assertIssueWriteSeat(mutation.actor);
-  assertIssueLinkVocabulary(link);
+  parseIssuePayload("IssueLink", link, "relation" in link ? "relation" : "kind");
   if (resolveCollaborationLocation(context).mode === "remote") {
     return queueRemoteIssueWrite(context, {
       operationId: mutation.operationId,

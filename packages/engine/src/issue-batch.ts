@@ -5,11 +5,14 @@ import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { withCollaborationWrite } from "./collaboration-store.js";
 import { derivedOperationUuid } from "./composite-identity.js";
 import {
+  parseIssueBatch,
+  type IssueBatchManifest,
+  type IssueBatchOperation,
+} from "./issue-payload-schema.js";
+import {
   IssueError,
   appendOccurrenceOn,
-  assertCaptureRequest,
   assertClosureAuthority,
-  assertIssueLinkVocabulary,
   assertIssueStoreActive,
   assertIssueWriteSeat,
   assertTerminalDisposition,
@@ -25,40 +28,12 @@ import {
   reopenIssueOn,
   triageIssueOn,
   type AuthorizedIssueMutation,
-  type CaptureInput,
-  type ClosureEvidence,
-  type ComposedTransactionRevision,
-  type IssueLink,
   type IssueReceipt,
-  type IssueTriage,
-  type OccurrenceInput,
-  type TerminalDisposition,
 } from "./issue.js";
 import { StoreError, type StoreContext, type StoreDb } from "./store-db.js";
 
-/**
- * One batch manifest carries at most this many operations. The whole manifest,
- * its receipt, every child operation and the transaction's one store-revision
- * advance are one `BEGIN IMMEDIATE`, so the bound is what keeps one replayable
- * document one bounded write; the remote migration batch has its own limit.
- */
-export const ISSUE_BATCH_LIMIT = 100;
-
-/** The operation vocabulary of one batch; `delete` is deliberately absent (see `close`). */
-export const ISSUE_BATCH_OPS = [
-  "add",
-  "occurrence",
-  "triage",
-  "close",
-  "reopen",
-  "move",
-  "link",
-  "assign-milestone",
-] as const;
-export type IssueBatchOpName = (typeof ISSUE_BATCH_OPS)[number];
-
 /** One item's own `IssueReceipt` addressed by its manifest position. */
-export type IssueBatchResult = IssueReceipt & { index: number; op: IssueBatchOpName };
+export type IssueBatchResult = IssueReceipt & { index: number; op: IssueBatchOperation["op"] };
 
 export type IssueBatchReceipt = {
   operationId: string;
@@ -68,194 +43,7 @@ export type IssueBatchReceipt = {
   results: IssueBatchResult[];
 };
 
-/**
- * The normalized manifest. Store-pinned operations carry the manifest-level
- * `expectStore` they were validated against, so the body's CAS has one basis.
- */
-type BatchOperation =
-  | { op: "add"; capture: CaptureInput }
-  | { op: "occurrence"; id: string; occurrence: OccurrenceInput; expect?: number }
-  | { op: "triage"; id: string; triage: IssueTriage; expect: number }
-  | { op: "close"; id: string; disposition: TerminalDisposition; evidence: ClosureEvidence; expect: number }
-  | { op: "reopen"; id: string; reason: string; expect: number }
-  | { op: "move"; id: string; projectId: string; reason: string; expect: number; expectedStoreRevision: number }
-  | { op: "link"; id: string; link: IssueLink; expect: number }
-  | {
-      op: "assign-milestone";
-      id: string;
-      projectId: string;
-      milestoneId: string | null;
-      reason: string;
-      expect: number;
-      expectedStoreRevision: number;
-    };
-
-function manifestRefusal(message: string, details: Record<string, unknown> = {}): IssueError {
-  const error = new IssueError("issue.scope-refused", `${message}; nothing was changed.`);
-  error.details = {
-    ...details,
-    recovery: "Read the manifest shape with `mstar schema --command issue.batch`.",
-  };
-  return error;
-}
-
-function manifestObject(value: unknown, index: number, field?: string): Record<string, unknown> {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw manifestRefusal(`operations[${index}]${field === undefined ? "" : `.${field}`} must be a JSON object`, {
-      index,
-      ...(field === undefined ? {} : { field }),
-    });
-  }
-  return value as Record<string, unknown>;
-}
-
-function payloadOf<T>(record: Record<string, unknown>, key: string, index: number): T {
-  if (record[key] === undefined) {
-    throw manifestRefusal(`operations[${index}] requires \`${key}\``, { index, field: key });
-  }
-  return manifestObject(record[key], index, key) as T;
-}
-
-function requiredText(record: Record<string, unknown>, key: string, index: number): string {
-  const value = record[key];
-  if (typeof value !== "string" || value.trim() === "") {
-    throw manifestRefusal(`operations[${index}].${key} must be a nonblank string`, { index, field: key });
-  }
-  return value.trim();
-}
-
-function requiredExpect(record: Record<string, unknown>, index: number): number {
-  const value = record.expect;
-  if (!Number.isSafeInteger(value) || (value as number) < 0) {
-    throw manifestRefusal(`operations[${index}].expect must be the issue revision the operation was planned against`, {
-      index,
-      field: "expect",
-    });
-  }
-  return value as number;
-}
-
-function storeExpectation(expectStore: number | undefined, op: string, index: number): number {
-  if (expectStore === undefined) {
-    throw manifestRefusal(`operations[${index}] (${op}) pins the store revision: supply the manifest-level expectStore`, {
-      index,
-      op,
-      field: "expectStore",
-    });
-  }
-  return expectStore;
-}
-
-function operationOf(value: unknown, index: number, expectStore: number | undefined): BatchOperation {
-  const record = manifestObject(value, index);
-  switch (record.op) {
-    case "add":
-      return { op: "add", capture: payloadOf<CaptureInput>(record, "capture", index) };
-    case "occurrence":
-      return {
-        op: "occurrence",
-        id: requiredText(record, "id", index),
-        occurrence: payloadOf<OccurrenceInput>(record, "occurrence", index),
-        ...(record.expect === undefined ? {} : { expect: requiredExpect(record, index) }),
-      };
-    case "triage":
-      return {
-        op: "triage",
-        id: requiredText(record, "id", index),
-        triage: payloadOf<IssueTriage>(record, "triage", index),
-        expect: requiredExpect(record, index),
-      };
-    case "close":
-      return {
-        op: "close",
-        id: requiredText(record, "id", index),
-        // The disposition vocabulary and its evidence rule are the engine's
-        // (`assertTerminalDisposition` / `assertClosureAuthority`), so a wrong
-        // disposition names the repair instead of a generic shape refusal.
-        disposition: requiredText(record, "disposition", index) as TerminalDisposition,
-        evidence: payloadOf<ClosureEvidence>(record, "evidence", index),
-        expect: requiredExpect(record, index),
-      };
-    case "reopen":
-      return {
-        op: "reopen",
-        id: requiredText(record, "id", index),
-        reason: requiredText(record, "reason", index),
-        expect: requiredExpect(record, index),
-      };
-    case "move":
-      return {
-        op: "move",
-        id: requiredText(record, "id", index),
-        projectId: requiredText(record, "projectId", index),
-        reason: requiredText(record, "reason", index),
-        expect: requiredExpect(record, index),
-        expectedStoreRevision: storeExpectation(expectStore, record.op, index),
-      };
-    case "link":
-      return {
-        op: "link",
-        id: requiredText(record, "id", index),
-        link: payloadOf<IssueLink>(record, "link", index),
-        expect: requiredExpect(record, index),
-      };
-    case "assign-milestone": {
-      const milestoneId = record.milestoneId;
-      if (milestoneId !== null && (typeof milestoneId !== "string" || milestoneId.trim() === "")) {
-        throw manifestRefusal(`operations[${index}].milestoneId must be a nonblank milestone id or null`, {
-          index,
-          field: "milestoneId",
-        });
-      }
-      return {
-        op: "assign-milestone",
-        id: requiredText(record, "id", index),
-        projectId: requiredText(record, "projectId", index),
-        milestoneId: milestoneId as string | null,
-        reason: requiredText(record, "reason", index),
-        expect: requiredExpect(record, index),
-        expectedStoreRevision: storeExpectation(expectStore, record.op, index),
-      };
-    }
-    default:
-      throw manifestRefusal(
-        `operations[${index}].op ${JSON.stringify(record.op)} is not one of ${ISSUE_BATCH_OPS.join(", ")}`,
-        { index, field: "op", supported: [...ISSUE_BATCH_OPS] },
-      );
-  }
-}
-
-function manifestOf(value: unknown): { expectStore?: number; operations: BatchOperation[] } {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw manifestRefusal("the batch manifest must be a JSON object");
-  }
-  const record = value as Record<string, unknown>;
-  if (record.version !== 1) throw manifestRefusal("the batch manifest version must be 1", { field: "version" });
-  const rawExpectStore = record.expectStore;
-  if (rawExpectStore !== undefined && (!Number.isSafeInteger(rawExpectStore) || (rawExpectStore as number) < 0)) {
-    throw manifestRefusal("expectStore must be a non-negative integer store revision", { field: "expectStore" });
-  }
-  const expectStore = rawExpectStore as number | undefined;
-  const operations = record.operations;
-  if (!Array.isArray(operations) || operations.length === 0) {
-    throw manifestRefusal("operations must be a non-empty array", { field: "operations" });
-  }
-  if (operations.length > ISSUE_BATCH_LIMIT) {
-    throw manifestRefusal(`operations carries ${operations.length} items; one batch carries at most ${ISSUE_BATCH_LIMIT}`, {
-      field: "operations",
-      limit: ISSUE_BATCH_LIMIT,
-    });
-  }
-  return {
-    ...(expectStore === undefined ? {} : { expectStore }),
-    operations: operations.map((operation, index) => operationOf(operation, index, expectStore)),
-  };
-}
-
-function issueBatchRequestHash(
-  actor: string,
-  batch: { expectStore?: number; operations: readonly BatchOperation[] },
-): string {
+function issueBatchRequestHash(actor: string, batch: IssueBatchManifest): string {
   // The pin is part of the request: adding, changing or dropping `expectStore`
   // under one operation id is a different request, never a replay. `null` keeps
   // "absent" distinct from every revision number.
@@ -272,7 +60,7 @@ function referenceRefusal(reference: string, index: number, detail: string): Iss
 }
 
 /**
- * `$<index>` names the issue an earlier operation in this manifest produced; a
+ * `$<index>` names the issue an earlier add in this manifest produced; a
  * portable `mstar:issue:<uuid>` reference resolves against the local rows;
  * anything else is a display id the composing body resolves (and refuses).
  */
@@ -331,12 +119,28 @@ function requireOptionalRevision(db: StoreDb, issueId: string, expected: number 
   }
 }
 
+/**
+ * The store revision a store-pinned item compares against. The manifest schema
+ * already requires `expectStore` beside every move and assign-milestone, so the
+ * remaining branch is unreachable from a validated manifest.
+ */
+function pinnedStoreRevision(manifest: IssueBatchManifest): number {
+  if (manifest.expectStore === undefined) {
+    throw new IssueError(
+      "issue.invalid-payload",
+      "expectStore is required when the manifest moves an issue or assigns a milestone",
+    );
+  }
+  return manifest.expectStore;
+}
+
 function runBatchOperation(
   db: StoreDb,
-  operation: BatchOperation,
+  operation: IssueBatchOperation,
   index: number,
   batch: { operationId: string; actor: string },
-  composed: ComposedTransactionRevision,
+  manifest: IssueBatchManifest,
+  composed: IssueBatchResultComposed,
   results: readonly IssueBatchResult[],
 ): IssueBatchResult {
   let issueId: string | null = null;
@@ -346,15 +150,11 @@ function runBatchOperation(
       actor: batch.actor,
     };
     if (operation.op === "add") {
-      // The public capture route validates the request before it owns a
-      // transaction; the batch is that transaction, so it runs the same rules
-      // per item and refuses with the item's index.
-      assertCaptureRequest(operation.capture);
       return { index, op: operation.op, ...captureIssueOn(db, operation.capture, child, composed) };
     }
     const id = resolveBatchId(db, operation.id, results, index);
     issueId = id;
-    const mutation = { ...child, expectedRevision: operation.expect };
+    const mutation = { ...child, expectedRevision: "expect" in operation ? operation.expect : undefined };
     switch (operation.op) {
       case "occurrence":
         requireOptionalRevision(db, id, operation.expect);
@@ -379,12 +179,11 @@ function runBatchOperation(
             db,
             id,
             { projectId: operation.projectId, reason: operation.reason },
-            { ...mutation, expectedStoreRevision: operation.expectedStoreRevision },
+            { ...mutation, expectedStoreRevision: pinnedStoreRevision(manifest) },
             composed,
           ),
         };
       case "link":
-        assertIssueLinkVocabulary(operation.link);
         return { index, op: operation.op, ...linkIssueOn(db, id, operation.link, mutation, composed) };
       case "assign-milestone":
         return {
@@ -394,7 +193,7 @@ function runBatchOperation(
             db,
             id,
             { projectId: operation.projectId, milestoneId: operation.milestoneId, reason: operation.reason },
-            { ...mutation, expectedStoreRevision: operation.expectedStoreRevision },
+            { ...mutation, expectedStoreRevision: pinnedStoreRevision(manifest) },
             composed,
           ),
         };
@@ -407,12 +206,15 @@ function runBatchOperation(
   }
 }
 
+type IssueBatchResultComposed = Parameters<typeof appendOccurrenceOn>[4];
+
 /**
  * Apply one manifest of local issue mutations in ONE collaboration transaction:
  * a batch receipt, a single store-revision advance, deterministic child
- * operation ids and `$<index>` references to earlier results. Any item's
- * refusal rolls back every item and the batch row, and re-running the recorded
- * operation id answers the recorded receipt.
+ * operation ids and `$<index>` references to earlier results. The whole
+ * manifest is validated before the lane opens; any item's refusal rolls back
+ * every item and the batch row, and re-running the recorded operation id
+ * answers the recorded receipt.
  */
 export async function batchIssues(
   context: StoreContext,
@@ -423,7 +225,7 @@ export async function batchIssues(
   if (typeof mutation.operationId !== "string" || mutation.operationId.trim() === "") {
     throw new IssueError("issue.invalid-operation-id", "operationId must be a non-empty string");
   }
-  const batch = manifestOf(manifest);
+  const batch = parseIssueBatch(manifest);
   if (resolveCollaborationLocation(context).mode === "remote") {
     throw new StoreError(
       "collaboration.mode-unavailable",
@@ -453,13 +255,13 @@ export async function batchIssues(
       };
       throw error;
     }
-    const composed: ComposedTransactionRevision = {
+    const composed: IssueBatchResultComposed = {
       entryStoreRevision,
       committedStoreRevision: advanceCollaborationRevision(handle),
     };
     const results: IssueBatchResult[] = [];
     for (const [index, operation] of batch.operations.entries()) {
-      results.push(runBatchOperation(db, operation, index, mutation, composed, results));
+      results.push(runBatchOperation(db, operation, index, mutation, batch, composed, results));
     }
     const receipt: IssueBatchReceipt = {
       operationId: mutation.operationId,

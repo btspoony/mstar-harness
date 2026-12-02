@@ -109,7 +109,6 @@ import {
   type TokenFreshness,
 } from "./execution-store.js";
 import {
-  assertCaptureRequest,
   assertClosureAuthority,
   assertIssueLinkedToPlanOn,
   assertIssueStoreActive,
@@ -166,6 +165,7 @@ import {
   type ResolutionSource,
 } from "./recovery-intent.js";
 import { StoreError, storeDbPath, type StoreContext } from "./store-db.js";
+import { parseIssuePayload } from "./issue-payload-schema.js";
 import {
   isStandaloneDevelopmentWorkflow,
   isStandaloneReportOnlyWorkflow,
@@ -1154,16 +1154,18 @@ export function deriveResidualEntries(entries: readonly unknown[], projectId: st
     }
     const input = { ...entry, projectId } as CaptureInput;
     try {
-      assertCaptureRequest(input);
+      parseIssuePayload("CaptureInput", input);
       derived.push(input);
     } catch (error) {
       if (!(error instanceof IssueError)) throw error;
       const path = `entries[${index}]`;
-      const causes = Array.isArray(error.details.causes)
-        ? error.details.causes.map((cause) =>
-            isPlainObject(cause) && typeof cause.field === "string"
-              ? { ...cause, path: `${path}.${cause.field}` }
-              : cause,
+      // The shared schema reports one entry per invalid field; prefix each with
+      // the plan entry it belongs to, so the caller can address it.
+      const causes = Array.isArray(error.details.errors)
+        ? error.details.errors.flatMap((entryError) =>
+            isPlainObject(entryError) && typeof entryError.path === "string"
+              ? [{ path: entryError.path === "" ? path : `${path}.${entryError.path}`, code: error.code, message: String(entryError.message ?? "") }]
+              : [],
           )
         : undefined;
       problems.push({ path, code: error.code, message: error.message, ...(causes === undefined ? {} : { causes }) });

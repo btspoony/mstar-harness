@@ -15,7 +15,10 @@ import {
   showIssue,
   ISSUE_ACTION_NAMES,
   ISSUE_ACTIONS,
+  ISSUE_BATCH_JSON_SCHEMA,
   ISSUE_BATCH_LIMIT,
+  ISSUE_BATCH_SCHEMA,
+  issuePayloadSchema,
   ISSUE_DISPOSITIONS,
   ISSUE_PAYLOAD_SCHEMAS,
   TERMINAL_DISPOSITIONS,
@@ -46,7 +49,6 @@ import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../t
 import { refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
-import { payloadSchema } from "../payload-field-schema.js";
 import { engineErrorFacts } from "./family-refusal.js";
 
 const inputSchema = z.object({
@@ -453,11 +455,11 @@ function closureInputSchema(input: z.ZodObject<Record<string, z.core.$ZodType>>,
   return z.union([
     input.extend({
       disposition: z.never().optional(),
-      payload: payloadSchema("ClosureEvidence", admissionCondition(defaultDisposition)).optional(),
+      payload: issuePayloadSchema("ClosureEvidence", admissionCondition(defaultDisposition)).optional(),
     }),
     ...dispositions.map((disposition) => input.extend({
       disposition: z.literal(disposition),
-      payload: payloadSchema("ClosureEvidence", admissionCondition(disposition)).optional(),
+      payload: issuePayloadSchema("ClosureEvidence", admissionCondition(disposition)).optional(),
     })),
   ]) as z.ZodType<IssueInput>;
 }
@@ -482,7 +484,7 @@ function validatePayload(
   condition: string | undefined,
 ): unknown {
   const value = payload(input);
-  const result = payloadSchema(typeName, admissionCondition(condition)).safeParse(value);
+  const result = issuePayloadSchema(typeName, admissionCondition(condition)).safeParse(value);
   if (!result.success) {
     const diagnostics = payloadDiagnostics(result.error, value);
     const paths = diagnostics.map((diagnostic) => diagnostic.path ?? "payload");
@@ -494,106 +496,6 @@ function validatePayload(
   }
   return result.data;
 }
-
-/**
- * The one batch manifest document (`issue batch --file`). Every operation's
- * payload is projected from the same `ISSUE_PAYLOAD_SCHEMAS` registry the
- * single-item verbs use, so a per-item field rule has exactly one owner. The
- * disposition evidence rule is deliberately not conditioned here: the engine
- * owns it and names the repair (`obsolete` needs removal references).
- */
-const issueBatchManifestSchema = z
-  .object({
-    version: z.literal(1),
-    expectStore: z
-      .number()
-      .int()
-      .nonnegative()
-      .optional()
-      .describe(
-        "The collaboration store revision the batch was planned against. Required when the manifest contains a move or assign-milestone operation, and CAS-checked whenever supplied. Adding, changing or dropping it under one operation id is a different request, never a replay.",
-      ),
-    operations: z
-      .array(
-        z.discriminatedUnion("op", [
-          z.object({ op: z.literal("add"), capture: payloadSchema("CaptureInput") }),
-          z.object({
-            op: z.literal("occurrence"),
-            id: z.string().min(1),
-            occurrence: payloadSchema("OccurrenceInput"),
-            expect: z.number().int().nonnegative().optional(),
-          }),
-          z.object({ op: z.literal("triage"), id: z.string().min(1), triage: payloadSchema("IssueTriage"), expect: z.number().int().nonnegative() }),
-          z.object({
-            op: z.literal("close"),
-            id: z.string().min(1),
-            disposition: z.enum(TERMINAL_DISPOSITIONS),
-            evidence: payloadSchema("ClosureEvidence"),
-            expect: z.number().int().nonnegative(),
-          }),
-          z.object({ op: z.literal("reopen"), id: z.string().min(1), reason: z.string().min(1), expect: z.number().int().nonnegative() }),
-          z.object({
-            op: z.literal("move"),
-            id: z.string().min(1),
-            projectId: z.string().min(1),
-            reason: z.string().min(1),
-            expect: z.number().int().nonnegative(),
-          }),
-          z.object({ op: z.literal("link"), id: z.string().min(1), link: payloadSchema("IssueLink"), expect: z.number().int().nonnegative() }),
-          z.object({
-            op: z.literal("assign-milestone"),
-            id: z.string().min(1),
-            projectId: z.string().min(1),
-            milestoneId: z.string().min(1).nullable(),
-            reason: z.string().min(1),
-            expect: z.number().int().nonnegative(),
-          }),
-        ]),
-      )
-      .min(1)
-      .max(ISSUE_BATCH_LIMIT),
-  })
-  .superRefine((manifest, ctx) => {
-    const pinsStore = manifest.operations.some(
-      (operation) => operation.op === "move" || operation.op === "assign-milestone",
-    );
-    if (pinsStore && manifest.expectStore === undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["expectStore"],
-        message: "expectStore is required when the manifest moves an issue or assigns a milestone",
-      });
-    }
-  });
-
-/**
- * The published manifest document: zod's own projection plus the
- * machine-readable conditional its cross-field refinement enforces — a manifest
- * that moves an issue or assigns a milestone names the store revision it was
- * planned against. `if/then` is JSON Schema's conditional; `toJSONSchema` cannot
- * emit a cross-field refinement, so the published document states it here.
- */
-const issueBatchManifestJsonSchema: Record<string, unknown> = {
-  ...issueBatchManifestSchema.toJSONSchema(),
-  allOf: [
-    {
-      if: {
-        required: ["operations"],
-        properties: {
-          operations: {
-            type: "array",
-            contains: {
-              type: "object",
-              required: ["op"],
-              properties: { op: { enum: ["move", "assign-milestone"] } },
-            },
-          },
-        },
-      },
-      then: { required: ["expectStore"] },
-    },
-  ],
-};
 
 function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
   const verb = id.slice("issue.".length);
@@ -706,10 +608,10 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
       ? {
           payloads: {
             ...(payloadType[verb] !== undefined
-              ? { payload: { schema: payloadSchema(payloadType[verb], terminalDisposition[verb]), registryName: payloadType[verb] } }
+              ? { payload: { schema: issuePayloadSchema(payloadType[verb], terminalDisposition[verb]), registryName: payloadType[verb] } }
               : {}),
             ...(verb === "move" ? { inputDocument: { schema: moveHandoffDocumentSchema } } : {}),
-            ...(isBatch ? { inputDocument: { schema: issueBatchManifestSchema, jsonSchema: issueBatchManifestJsonSchema } } : {}),
+            ...(isBatch ? { inputDocument: { schema: ISSUE_BATCH_SCHEMA, jsonSchema: ISSUE_BATCH_JSON_SCHEMA } } : {}),
           },
         }
       : {}),

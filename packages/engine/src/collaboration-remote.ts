@@ -29,7 +29,8 @@ import {
   type IssueRef,
 } from "./collaboration-store.js";
 import { DOCUMENT_KIND_NAMES, type CatalogDocumentKind } from "./catalog.js";
-import { assertCaptureRequest, IssueError, ISSUE_DISPOSITIONS, ISSUE_KINDS, ISSUE_PROVENANCE_KINDS, ISSUE_RELATIONS, ISSUE_SEVERITIES, occurrenceColumns, requireSemanticKey, type CaptureInput } from "./issue.js";
+import { IssueError, ISSUE_DISPOSITIONS, ISSUE_KINDS, ISSUE_PROVENANCE_KINDS, ISSUE_RELATIONS, ISSUE_SEVERITIES, occurrenceColumns, requireSemanticKey, type CaptureInput } from "./issue.js";
+import { parseIssuePayload } from "./issue-payload-schema.js";
 import {
   assertSelectionUnchanged,
   CollaborationIdentityError,
@@ -2152,7 +2153,7 @@ export async function prepareRemoteAdoption(context: StoreContext, request: Remo
       );
     }
   } else {
-    assertCaptureRequest({ ...adoption.capture, projectId, title: native.nativeTitle });
+    parseIssuePayload("CaptureInput", { ...adoption.capture, projectId, title: native.nativeTitle });
   }
   const subject = adoptionSubject(adoption, native.nativeTitle, projectId);
   return frozenIntent(await prepareRemoteIssueWrite(context, {

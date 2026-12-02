@@ -105,9 +105,9 @@ describe("issue milestone association", () => {
   });
   test("invalid input and absent milestones use distinct refusal codes", async () => {
     const req = { projectId, milestoneId: null as string | null, reason: "valid" };
-    await expect(assignIssueMilestone(context, "milestone-assignment-issue", { ...req, projectId: " " }, mutation("milestone-invalid-project", 3))).rejects.toMatchObject({ code: "milestone.invalid-input" });
-    await expect(assignIssueMilestone(context, "milestone-assignment-issue", { ...req, reason: " " }, mutation("milestone-invalid-reason", 3))).rejects.toMatchObject({ code: "milestone.invalid-input" });
-    await expect(assignIssueMilestone(context, "milestone-assignment-issue", { ...req, milestoneId: " " }, mutation("milestone-invalid-id", 3))).rejects.toMatchObject({ code: "milestone.invalid-input" });
+    await expect(assignIssueMilestone(context, "milestone-assignment-issue", { ...req, projectId: " " }, mutation("milestone-invalid-project", 3))).rejects.toMatchObject({ code: "issue.invalid-payload" });
+    await expect(assignIssueMilestone(context, "milestone-assignment-issue", { ...req, reason: " " }, mutation("milestone-invalid-reason", 3))).rejects.toMatchObject({ code: "issue.invalid-payload" });
+    await expect(assignIssueMilestone(context, "milestone-assignment-issue", { ...req, milestoneId: " " }, mutation("milestone-invalid-id", 3))).rejects.toMatchObject({ code: "issue.invalid-payload" });
     await expect(assignIssueMilestone(context, "milestone-assignment-issue", { ...req, milestoneId: "missing-milestone" }, mutation("milestone-not-found", 3))).rejects.toMatchObject({ code: "milestone.not-found" });
   });
   test("supports explicit move and clear", async () => {

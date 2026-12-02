@@ -623,11 +623,11 @@ describe("issue command family", () => {
     if (refused.status !== "refused") return;
     expect(refused.code).toBe("issue.ambiguous-identity");
     // The engine's structured causes survive the family mapper instead of
-    // being dropped when the family has its own paths to report.
-    const causes = refused.details?.causes as Array<{ code: string; causes?: Array<{ code: string }> }> | undefined;
-    expect(causes?.length).toBeGreaterThanOrEqual(1);
+    // being dropped when the family has its own paths to report. Both guessed
+    // keys are one dedup identity, so the body reports each of them.
+    const causes = refused.details?.causes as Array<{ code: string }> | undefined;
+    expect(causes?.length).toBeGreaterThanOrEqual(2);
     expect(causes?.every((cause) => cause.code === "issue.ambiguous-identity")).toBe(true);
-    expect(causes?.[0]?.causes?.length).toBeGreaterThanOrEqual(2);
   });
 
   test("a declared string-or-null payload field keeps its type instead of accepting any JSON", async () => {
@@ -1056,6 +1056,16 @@ describe("issue command family", () => {
     // single-item payload/CAS vocabulary.
     expect(getCommandDefinitions().filter((command) => command.id.startsWith("issue.")).map((command) => command.id))
       .toEqual([...ISSUE_ACTION_NAMES.map((verb) => `issue.${verb}`), "issue.batch"]);
+  });
+
+  test("a malformed optional payload field refuses through the CLI from the shared schema", async () => {
+    const context = await testContext();
+    const refused = await definition("issue.add").execute(
+      { payload: { ...capture(), owner: 42 }, actor: "project-manager", operationId: "cli-v18b" },
+      context,
+    );
+    expect(refused).toMatchObject({ status: "refused", code: "issue.invalid-payload" });
+    if (refused.status === "refused") expect(refused.details?.paths).toContain("payload.owner");
   });
 
   test("issue batch publishes its manifest document and applies it from --file", async () => {

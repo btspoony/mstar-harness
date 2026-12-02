@@ -13,6 +13,7 @@ import {
   type ExecutionIdentity,
   type ExecutionToken,
   TERMINAL_DISPOSITIONS,
+  issuePayloadSchema,
   type PlanCoordinationOperation,
 } from "@mstar-harness/engine";
 import { readFileSync, realpathSync } from "node:fs";
@@ -21,7 +22,6 @@ import { z } from "zod";
 import { refusalEnvelope } from "../envelope.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { IDENTITY_SUPPLIES, SESSION_REF_SUPPLIES, TOKEN_SUPPLIES, withLeafSeat } from "../identity-supplies.js";
-import { payloadSchema } from "../payload-field-schema.js";
 import { closedReplacementFacts, replacementRegistrationArgv, type ReplacementFacts } from "../replacement-registration.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
@@ -33,7 +33,7 @@ const progressPayloadSchema = z.record(z.string(), z.unknown());
  * field, its enum values and its requiredness come from the registry — never a
  * second copy here.
  */
-const entriesPayloadSchema = z.array(payloadSchema("CaptureInput").omit({ projectId: true }));
+const entriesPayloadSchema = z.array(issuePayloadSchema("CaptureInput").omit({ projectId: true }));
 const evidencePayloadSchema = z.record(z.string(), z.unknown());
 /**
  * The declared payload shape of `plan complete`: the ordinary completion
