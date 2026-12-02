@@ -1705,24 +1705,21 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
-  test("the count-cap recovery at the 1500 ceiling only offers splitting", async () => {
-    const root = tmpRoot("worktree-boundary-count-ceiling-");
+  test("a count above the 1500 ceiling never suggests raising maxCommits", async () => {
+    const root = tmpRoot("worktree-boundary-count-above-ceiling-");
     try {
       const { repo, base } = boundaryRepo(root);
       commitStatus(repo, "ready", "green 1");
-      const ids = Array.from({ length: 1501 }, (_, index) => index.toString(16).padStart(64, "c"));
-      const idsFile = join(root, "ceiling-ids.txt");
+      const ids = Array.from({ length: 1501 }, (_, index) => index.toString(16).padStart(64, "d"));
+      const idsFile = join(root, "above-ceiling-ids.txt");
       writeFileSync(idsFile, `${ids.join("\n")}\n`);
       const gitPath = fakeGitFixture(root, `if [ "$3" = "rev-list" ]; then cat ${JSON.stringify(idsFile)}; exit 0; fi`);
-      const result = await commitBoundaryCheck(
-        { repo, base, head: "HEAD", testCommand: "true" },
-        { gitPath, maxCommits: 1_500 },
-      );
+      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath });
       expect(codesOf(result)).toEqual(["worktree.commit.range-too-large"]);
       const v = findViolation(result, "worktree.commit.range-too-large")!;
       expect(v.message).toContain("1501");
-      expect(v.fix ?? "").toContain("Split");
-      expect(v.fix ?? "").not.toContain("Raise maxCommits");
+      expect(v.fix ?? "").not.toContain("Raise");
+      expect(v.fix ?? "").toContain("Narrow");
       expect(worktreeCount(repo)).toBe(1);
     } finally {
       rmSync(root, { recursive: true, force: true });
