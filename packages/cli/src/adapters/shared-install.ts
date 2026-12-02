@@ -2,19 +2,13 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { HARNESS_MARKERS } from "@mstar-harness/commands";
 import { runCliCommand } from "../exec";
 import { resolveProjectRoot } from "../utils";
 
 export const REPO_URL = "https://github.com/btspoony/mstar-harness.git";
 export const PLUGIN_NAME = "morning-star-harness";
 export const HARNESS_REPO_PATH = path.join(os.homedir(), ".mstar", "harness");
-
-const HARNESS_MARKERS = [
-  ".codex-plugin/plugin.json",
-  ".zcode-plugin/plugin.json",
-  ".omp-plugin/plugin.json",
-  ".antigravity-plugin/plugin.json",
-];
 
 /** Command names the old install linked but the harness no longer ships: the
  *  entry contract's naming rule keeps `codebase-*` for writes and names the
