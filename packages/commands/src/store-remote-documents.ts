@@ -10,8 +10,10 @@
  */
 export {
   remoteAdoptionDocumentSchema,
+  remoteBatchReceiptDocumentSchema,
   remoteBindDocumentSchema,
   remoteForkObservationDocumentSchema,
+  remoteMigrationManifestSchema,
   remoteObserveDocumentSchema,
   remoteReceiptDocumentSchema,
   remoteReconcileDocumentSchema,

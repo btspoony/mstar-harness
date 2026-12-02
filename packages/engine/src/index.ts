@@ -144,6 +144,11 @@ export type {
   RemoteResolution,
   RemoteStatus,
   RemoteWriteOrigin,
+  RemoteBatchAdmission,
+  RemoteBatchExcluded,
+  RemoteBatchReceiptItem,
+  RemoteBatchReceiptResult,
+  RemoteMigrationPermitItem,
   ScopeCapabilities,
   ScopeCheck,
   ScopeOutcome,
@@ -152,6 +157,7 @@ export type {
 } from "./collaboration-remote.js";
 export {
   abandonRemoteIntent,
+  admitRemoteBatch,
   bindRemoteAuthority,
   dispatchRemoteIntent,
   frozenIntent,
@@ -165,10 +171,13 @@ export {
   readPendingIntents,
   readRemoteIntent,
   readRemoteStatus,
+  recordRemoteBatchReceipt,
   recordRemoteReceipt,
   reconcileRemoteIntent,
   remoteEventHead,
 } from "./collaboration-remote.js";
+export type { RemoteMigrationIssue, RemoteMigrationManifest } from "./collaboration-migration.js";
+export { REMOTE_MIGRATION_BATCH_LIMIT, exportRemoteMigration, manifestDigestOf } from "./collaboration-migration.js";
 export type {
   RemoteIssueRead,
   RemoteProjectEvidence,
@@ -939,8 +948,10 @@ export {
 export {
   moveHandoffDocumentSchema,
   remoteAdoptionDocumentSchema,
+  remoteBatchReceiptDocumentSchema,
   remoteBindDocumentSchema,
   remoteForkObservationDocumentSchema,
+  remoteMigrationManifestSchema,
   remoteObserveDocumentSchema,
   remoteReceiptDocumentSchema,
   remoteReconcileDocumentSchema,

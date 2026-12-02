@@ -950,7 +950,11 @@ const COLLABORATION_REMOTE_TABLES: readonly string[] = [
   "remote_observations",
 ];
 
-const COLLABORATION_OUTBOX_TABLES: readonly string[] = ["remote_outbox", "remote_outbox_receipts"];
+const COLLABORATION_OUTBOX_TABLES: readonly string[] = [
+  "remote_outbox",
+  "remote_outbox_receipts",
+  "remote_outbox_batches",
+];
 
 function applyRemoteCacheSchema(db: StoreDb): number {
   db.exec(COLLABORATION_META_V2_SQL);

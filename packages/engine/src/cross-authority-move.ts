@@ -358,7 +358,7 @@ export type MoveReceipt = Readonly<{
   resumedFrom: IssueMovePhase | null;
 }>;
 
-type MoveCopy = Readonly<{
+export type MoveCopy = Readonly<{
   issue: Record<string, unknown>;
   occurrences: Array<Record<string, unknown>>;
   transitions: Array<Record<string, unknown>>;
@@ -2526,11 +2526,15 @@ export async function exchangeRemoteDestination(
   const { prepareRemoteIssueWrite, pendingRemoteEffect, frozenIntent } = await import("./collaboration-remote.js");
   const copy = JSON.parse(handoff.payloadJson) as MoveCopy;
   const operationId = remoteMoveOperationId(request.operationId, "create");
-  const next = remoteSubjectOfMoveCopy(copy, {
-    project: request.destinationProject,
-    actor: request.actor,
-    reason: request.reason,
-    at: nowRfc3339(),
+  const next = portableSubjectOfCopy(copy, {
+    revision: "advance",
+    milestoneId: null,
+    appendProjectMove: {
+      project: request.destinationProject,
+      actor: request.actor,
+      reason: request.reason,
+      at: nowRfc3339(),
+    },
   });
   const outcome = await prepareRemoteIssueWrite(context, {
     operationId,
@@ -3344,12 +3348,22 @@ function moveCopyOfRemoteSubject(observed: ObservedMoveSubject): MoveCopy {
   };
 }
 
-function remoteSubjectOfMoveCopy(
-  copy: MoveCopy,
-  move: Readonly<{ project: string; actor: string; reason: string; at: string }>,
-): Record<string, unknown> {
+/**
+ * note: How a carried copy becomes a portable subject. A move advances the revision, drops the
+ * source milestone and appends its own project-move row; a migration preserves the source
+ * revision and milestone and appends nothing, so the moved output stays byte-for-byte what it
+ * always was.
+ */
+export type PortableSubjectPolicy = Readonly<{
+  revision: "preserve" | "advance";
+  milestoneId: "source" | null;
+  appendProjectMove: false | Readonly<{ project: string; actor: string; reason: string; at: string }>;
+}>;
+
+export function portableSubjectOfCopy(copy: MoveCopy, policy: PortableSubjectPolicy): Record<string, unknown> {
   const issue = copy.issue;
-  const revision = (typeof issue.revision === "number" ? issue.revision : 1) + 1;
+  const sourceRevision = typeof issue.revision === "number" ? issue.revision : 1;
+  const revision = policy.revision === "advance" ? sourceRevision + 1 : sourceRevision;
   return {
     fields: {
       title: issue.title,
@@ -3365,7 +3379,7 @@ function remoteSubjectOfMoveCopy(
       createdAt: issue.created_at,
       updatedAt: issue.updated_at,
       revision,
-      milestoneId: null,
+      milestoneId: policy.milestoneId === "source" ? (issue.milestone_id ?? null) : null,
     },
     occurrences: copy.occurrences.map((row) => ({
       eventId: randomUUID(),
@@ -3416,15 +3430,19 @@ function remoteSubjectOfMoveCopy(
         occurredAt: row.occurred_at,
         issueRevision: row.issue_revision,
       })),
-      {
-        eventId: randomUUID(),
-        fromProject: issue.project_id,
-        toProject: move.project,
-        actor: move.actor,
-        reason: move.reason,
-        occurredAt: move.at,
-        issueRevision: revision,
-      },
+      ...(policy.appendProjectMove === false
+        ? []
+        : [
+            {
+              eventId: randomUUID(),
+              fromProject: issue.project_id,
+              toProject: policy.appendProjectMove.project,
+              actor: policy.appendProjectMove.actor,
+              reason: policy.appendProjectMove.reason,
+              occurredAt: policy.appendProjectMove.at,
+              issueRevision: revision,
+            },
+          ]),
     ],
   };
 }

@@ -48,7 +48,8 @@ import {
   type StoreDb,
   type StoreErrorCode,
 } from "./store-db.js";
-import { remoteCompositeEntryOperationId, remoteCompositeOperationId } from "./composite-identity.js";
+import { derivedOperationUuid, remoteCompositeEntryOperationId, remoteCompositeOperationId } from "./composite-identity.js";
+import { REMOTE_MIGRATION_BATCH_LIMIT } from "./collaboration-migration.js";
 
 let remoteBindTransitionGapForTest: (() => void) | undefined;
 export function setRemoteBindTransitionGapForTest(callback: (() => void) | undefined): void {
@@ -2521,6 +2522,111 @@ function intentTarget(raw: unknown, change: RemoteEventChange, binding: RemoteIn
 }
 
 /**
+ * note: The normalized request `freezeIntentOn` records, hashed exactly as the outbox stores it.
+ * Callers derive it from the single-item request validators, never from a second shape.
+ */
+type FreezeRequestPlan = Readonly<{
+  binding: RemoteIntentBinding;
+  event: RemoteEvent;
+  target: string | null;
+  expectedHeads: readonly string[];
+  executionKey: RemoteIntentExecutionKey | null;
+  requestHash: string;
+  requestJson: string;
+  executionJson: string | null;
+  result: unknown | null;
+  guard?: (observed: { observationRevision: number }, db: StoreDb) => void;
+}>;
+
+/**
+ * note: Record one normalized request as an `enqueued` intent inside an open remote-cache write lane.
+ * An identical re-freeze answers the stored row (`replayed: true`); the same operation id under a
+ * different request, binding or execution key refuses without mutation. Batch admission writes every
+ * item through this same function, so one admission and one single-item prepare cannot disagree
+ * about what a frozen intent is.
+ */
+function freezeIntentOn(handle: CollaborationStoreHandle, plan: FreezeRequestPlan): RemoteIntent {
+  const { binding, event, target, executionKey, requestHash, requestJson, executionJson, result, guard } = plan;
+  const db = handle.db;
+  const stored = db
+    .prepare(
+      "select selector_commit, provider, workspace_id, team_id, provider_project_id, journal_issue_id, writer_id " +
+        "from remote_bindings where generation = ? and project_key = ?",
+    )
+    .get(binding.generation, binding.projectKey) as Record<string, unknown> | undefined;
+  const materialized =
+    stored !== undefined &&
+    stored.selector_commit === binding.selectorCommit &&
+    stored.provider === binding.provider &&
+    stored.workspace_id === binding.workspaceId &&
+    stored.team_id === binding.teamId &&
+    stored.provider_project_id === binding.projectId &&
+    stored.journal_issue_id === binding.journalIssueId &&
+    (typeof stored.writer_id === "string" ? stored.writer_id : null) === binding.writerId;
+  if (!materialized) {
+    throw new StoreError(
+      "remote.scope-mismatch",
+      `The cache does not record this request's binding at generation ${String(binding.generation)} for ` +
+        `${binding.projectKey}; nothing was enqueued.`,
+    );
+  }
+  const existing = db
+    .prepare(
+      "select generation, project_key, request_hash, state, created_at, updated_at, execution_key_json, request_json " +
+        "from remote_outbox where operation_id = ?",
+    )
+    .get(event.operationId) as Record<string, unknown> | undefined;
+  if (existing !== undefined) {
+    if (
+      existing.request_hash !== requestHash ||
+      existing.generation !== binding.generation ||
+      existing.project_key !== binding.projectKey ||
+      (typeof existing.execution_key_json === "string" ? existing.execution_key_json : null) !== executionJson
+    ) {
+      throw new StoreError(
+        "remote.operation-conflict",
+        `Operation ${event.operationId} is already recorded under a different request or binding. An operation id is ` +
+          `reused only with the identical binding, request and execution key; inspect it with ` +
+          `\`mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>\` and submit a new id ` +
+          `for a corrected write. Nothing was enqueued.`,
+        { operationId: event.operationId, state: existing.state, durable_intent: true },
+      );
+    }
+    return intentOf(
+      event.operationId,
+      target,
+      existing,
+      binding,
+      executionKey,
+      confirmedEffectOf(db, event.operationId),
+      recordedResult(existing.request_json, event.operationId),
+      true,
+    );
+  }
+  const at = nowRfc3339();
+  guard?.({ observationRevision: observationRevisionOf(db, binding.generation, binding.projectKey) }, db);
+  db.prepare(
+    "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, " +
+      "execution_key_json, state, created_at, updated_at) values (?, ?, ?, ?, ?, ?, 'enqueued', ?, ?)",
+  ).run(event.operationId, binding.generation, binding.projectKey, requestHash, requestJson, executionJson, at, at);
+  return {
+    version: 1,
+    operationId: event.operationId,
+    projectId: binding.projectKey,
+    generation: binding.generation,
+    state: "enqueued",
+    requestHash,
+    target,
+    executionKey,
+    confirmed: null,
+    result,
+    replayed: false,
+    createdAt: at,
+    updatedAt: at,
+  } satisfies RemoteIntent;
+}
+
+/**
  * `prepareRemoteIntent`: freeze one normalized remote write and commit it as an
  * `enqueued` intent before anything is reported. The request must address the
  * checked selector's current binding; the stored row carries the exact canonical
@@ -2595,90 +2701,23 @@ export async function prepareRemoteIntent(
       : canonicalJson({ ...frozenRequest, origin, result });
   const executionJson = executionKey === null ? null : canonicalJson(executionKey);
 
-  const insert = (handle: CollaborationStoreHandle): RemoteIntent => {
-    const db = handle.db;
-    const stored = db
-      .prepare(
-        "select selector_commit, provider, workspace_id, team_id, provider_project_id, journal_issue_id, writer_id " +
-          "from remote_bindings where generation = ? and project_key = ?",
-      )
-      .get(binding.generation, binding.projectKey) as Record<string, unknown> | undefined;
-    const materialized =
-      stored !== undefined &&
-      stored.selector_commit === binding.selectorCommit &&
-      stored.provider === binding.provider &&
-      stored.workspace_id === binding.workspaceId &&
-      stored.team_id === binding.teamId &&
-      stored.provider_project_id === binding.projectId &&
-      stored.journal_issue_id === binding.journalIssueId &&
-      (typeof stored.writer_id === "string" ? stored.writer_id : null) === binding.writerId;
-    if (!materialized) {
-      throw new StoreError(
-        "remote.scope-mismatch",
-        `The cache does not record this request's binding at generation ${String(binding.generation)} for ` +
-          `${binding.projectKey}; nothing was enqueued.`,
-      );
-    }
-    const existing = db
-      .prepare(
-        "select generation, project_key, request_hash, state, created_at, updated_at, execution_key_json, request_json " +
-          "from remote_outbox where operation_id = ?",
-      )
-      .get(event.operationId) as Record<string, unknown> | undefined;
-    if (existing !== undefined) {
-      if (
-        existing.request_hash !== requestHash ||
-        existing.generation !== binding.generation ||
-        existing.project_key !== binding.projectKey ||
-        (typeof existing.execution_key_json === "string" ? existing.execution_key_json : null) !== executionJson
-      ) {
-        throw new StoreError(
-          "remote.operation-conflict",
-          `Operation ${event.operationId} is already recorded under a different request or binding. An operation id is ` +
-            `reused only with the identical binding, request and execution key; inspect it with ` +
-            `\`mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>\` and submit a new id ` +
-            `for a corrected write. Nothing was enqueued.`,
-          { operationId: event.operationId, state: existing.state, durable_intent: true },
-        );
-      }
-      return intentOf(
-        event.operationId,
-        target,
-        existing,
-        binding,
-        executionKey,
-        confirmedEffectOf(db, event.operationId),
-        recordedResult(existing.request_json, event.operationId),
-        true,
-      );
-    }
-    const at = nowRfc3339();
-    guard?.({ observationRevision: observationRevisionOf(db, binding.generation, binding.projectKey) }, db);
-    db.prepare(
-      "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, " +
-        "execution_key_json, state, created_at, updated_at) values (?, ?, ?, ?, ?, ?, 'enqueued', ?, ?)",
-    ).run(event.operationId, binding.generation, binding.projectKey, requestHash, requestJson, executionJson, at, at);
-    return {
-      version: 1,
-      operationId: event.operationId,
-      projectId: binding.projectKey,
-      generation: binding.generation,
-      state: "enqueued",
-      requestHash,
-      target,
-      executionKey,
-      confirmed: null,
-      result,
-      replayed: false,
-      createdAt: at,
-      updatedAt: at,
-    } satisfies RemoteIntent;
+  const plan: FreezeRequestPlan = {
+    binding,
+    event,
+    target,
+    expectedHeads,
+    executionKey,
+    requestHash,
+    requestJson,
+    executionJson,
+    result: result ?? null,
+    ...(guard === undefined ? {} : { guard }),
   };
-  if (reservation === undefined || reservation === null) return withRemoteCacheWrite(context, insert);
+  if (reservation === undefined || reservation === null) return withRemoteCacheWrite(context, (handle) => freezeIntentOn(handle, plan));
   return withRemoteCacheWriteHeld(context, async (handle) => {
     const declined = await declinedReservationCause(context, reservation);
     if (declined !== null) throw declinedReservationRefusal(reservation, declined);
-    return insert(handle);
+    return freezeIntentOn(handle, plan);
   });
 }
 
@@ -3873,122 +3912,636 @@ async function recordReceiptEvidence(
 ): Promise<RemoteIntentRead> {
   const envelope = receiptEnvelope(raw, source);
   return withRemoteCacheRecoveryWrite(context, (handle) => {
+    const settled = settleReceiptOn(handle.db, envelope, source, admittedLane(context));
+    if (settled.invalidate === "confirmed") {
+      invalidateConfirmedBase(handle.db, settled.generation, settled.projectKey);
+    } else if (settled.invalidate === "conflict") {
+      invalidateConfirmedBase(handle.db, settled.generation, settled.projectKey, "remote.effect-conflict");
+    }
+    return settled.read;
+  }, { previousDuringDraining: source === "reconcile", settleOutbox: true });
+}
+
+/** note: The admitted lane sample a settlement proves its row against. */
+type SettledLane = Readonly<{ generation: number; selectorCommit: string }>;
+
+/**
+ * note: What one settlement left durable: the intent as recorded, the project it belongs to, and
+ * whether its outcome must invalidate the observation base. The caller invalidates, so a batch
+ * receipt can settle every item in one transaction and invalidate that base exactly once.
+ */
+type SettledReceipt = Readonly<{
+  read: RemoteIntentRead;
+  generation: number;
+  projectKey: string;
+  issueRef: string | null;
+  invalidate: "confirmed" | "conflict" | null;
+}>;
+
+/**
+ * note: The body of one receipt/reconciliation settlement, shared by the single-item verbs and the
+ * batch receipt. It validates the envelope against the row's attempt, request and binding, records
+ * the evidence and advances the state; the observation-base invalidation is returned, not performed.
+ */
+function settleReceiptOn(
+  db: StoreDb,
+  envelope: RemoteReceiptEnvelope,
+  source: "receipt" | "reconcile",
+  lane: SettledLane,
+): SettledReceipt {
+  const row = intentRow(db, envelope.operationId);
+  noSettledClaim(row, "A receipt names what one dispatched attempt observed, and this claim was never sent.");
+  if (row.generation !== envelope.generation || row.projectKey !== envelope.projectId) {
+    throw new StoreError(
+      "collaboration.stale-binding",
+      `Operation ${envelope.operationId} was frozen for project ${row.projectKey} at generation ` +
+        `${String(row.generation)}, not the receipt's ${envelope.projectId} at generation ` +
+        `${String(envelope.generation)}; recovery runs under the original binding. Nothing was changed.`,
+      { operationId: envelope.operationId },
+    );
+  }
+  const stored = storedRequest(row);
+  const change = stored.request.event.change;
+  const issueRef = change.kind === "project-replace" ? null : change.issueRef;
+  assertAdmittedLane(lane, row, stored.request.binding, envelope.operationId, `${source} of this attempt`);
+  if (envelope.selectorCommit !== stored.request.binding.selectorCommit) {
+    throw new StoreError(
+      "collaboration.stale-binding",
+      `Operation ${envelope.operationId} was frozen under selector commit ${stored.request.binding.selectorCommit}, ` +
+        `not the receipt's ${envelope.selectorCommit}; an attempt is only ever settled under the binding it was sent ` +
+        `under. Nothing was changed.`,
+      { operationId: envelope.operationId },
+    );
+  }
+  if (row.requestHash !== envelope.requestHash) {
+    throw new StoreError(
+      "remote.operation-conflict",
+      `The receipt names request hash ${envelope.requestHash}, but operation ${envelope.operationId} is frozen under ` +
+        `${row.requestHash}; evidence of another request never settles this intent. Nothing was changed.`,
+      { operationId: envelope.operationId },
+    );
+  }
+  if (row.attemptId === null || row.attemptId !== envelope.attemptId) {
+    throw new StoreError(
+      "remote.dispatch-refused",
+      row.attemptId === null
+        ? `Operation ${envelope.operationId} was never dispatched, so no attempt exists to ${source}; prepare and ` +
+          `dispatch it, or abandon it. Nothing was changed.`
+        : `The receipt names attempt ${envelope.attemptId}, but operation ${envelope.operationId} has attempt ` +
+          `${row.attemptId}; evidence of another send never settles this attempt. Nothing was changed.`,
+      { operationId: envelope.operationId },
+    );
+  }
+  const outcome = envelope.outcome;
+  assertReceiptTargets(outcome, stored, envelope.operationId);
+  assertConflictEvidence(outcome, stored, envelope.operationId);
+  const receiptHash = receiptHashOf(source, envelope, outcome);
+  const recorded = db
+    .prepare("select 1 as found from remote_outbox_receipts where operation_id = ? and receipt_hash = ?")
+    .get(envelope.operationId, receiptHash) as { found?: number } | undefined;
+  if (recorded !== undefined) {
+    return {
+      read: intentRead(db, row, stored, readPermission(db, row.generation, row.projectKey)),
+      generation: row.generation,
+      projectKey: row.projectKey,
+      issueRef,
+      invalidate: null,
+    };
+  }
+  const unprovenConfirmation = row.state === "confirmed" && !hasConfirmedReceipt(db, envelope.operationId);
+  if (unprovenConfirmation && hasConflictReceipt(db, envelope.operationId)) {
+    throw new StoreError(
+      "remote.dispatch-refused",
+      `Operation ${envelope.operationId} already holds a recorded conflict receipt, so a confirmation is never recorded onto it: the row's recorded state contradicts its recorded evidence, so this scope cannot settle it in place - ${REMOTE_CACHE_REBUILD_ROUTE} Nothing was changed.`,
+      { operationId: envelope.operationId },
+    );
+  }
+  if (row.state !== "unconfirmed" && row.state !== "conflict" && !unprovenConfirmation) {
+    throw new StoreError(
+      "remote.dispatch-refused",
+      `Operation ${envelope.operationId} is ${row.state}; only an unconfirmed or conflicted send accepts a new receipt ` +
+        `or reconciliation. Nothing was changed.`,
+      { operationId: envelope.operationId, state: row.state },
+    );
+  }
+  if (row.state === "conflict" && outcome.kind === "confirmed") {
+    throw new StoreError(
+      "remote.dispatch-refused",
+      `Operation ${envelope.operationId} is conflicted, and a conflict is never rewritten into a confirmation: the ` +
+        `recorded fork must be resolved by review (outbox-resolve) as a new intent that cites both branches. ` +
+        `Nothing was changed.`,
+      { operationId: envelope.operationId, state: row.state },
+    );
+  }
+  const at = nowRfc3339();
+  db.prepare(
+    "insert into remote_outbox_receipts(operation_id, receipt_hash, source, outcome, evidence_json, recorded_at) " +
+      "values (?, ?, ?, ?, ?, ?)",
+  ).run(
+    envelope.operationId,
+    receiptHash,
+    source,
+    outcome.kind,
+    JSON.stringify({
+      attemptId: envelope.attemptId,
+      generation: envelope.generation,
+      observedAt: envelope.observedAt,
+      operationId: envelope.operationId,
+      outcome,
+      projectId: envelope.projectId,
+      requestHash: envelope.requestHash,
+      selectorCommit: envelope.selectorCommit,
+      source,
+    }),
+    at,
+  );
+  let invalidate: "confirmed" | "conflict" | null = null;
+  if (outcome.kind === "confirmed") {
+    db.prepare("update remote_outbox set state = 'confirmed', updated_at = ? where operation_id = ? and state = ?").run(
+      at,
+      envelope.operationId,
+      row.state,
+    );
+    invalidate = "confirmed";
+  } else if (outcome.kind === "conflict") {
+    db.prepare("update remote_outbox set state = 'conflict', updated_at = ? where operation_id = ? and state = ?").run(
+      at,
+      envelope.operationId,
+      row.state,
+    );
+    invalidate = "conflict";
+  }
+  return {
+    read: intentRead(db, intentRow(db, envelope.operationId), stored, readPermission(db, row.generation, row.projectKey)),
+    generation: row.generation,
+    projectKey: row.projectKey,
+    issueRef,
+    invalidate,
+  };
+}
+
+/** note: One item of an admitted batch: the frozen request the host performs and its own attempt id. */
+export type RemoteMigrationPermitItem = Readonly<{
+  operationId: string;
+  attemptId: string;
+  requestHash: string;
+  frozenRequest: RemoteIntentRequest;
+}>;
+
+export type RemoteBatchExcluded = Readonly<{
+  operationId: string;
+  issueRef: string | null;
+  state: RemoteIntentState;
+}>;
+
+/**
+ * note: `migrate-admit`: either the one permit for this admission's frozen items, or — when every
+ * item of the slice already holds an attempt or a recorded outcome — the state answer, which never
+ * authorizes a second send.
+ */
+export type RemoteBatchAdmission =
+  | Readonly<{
+      kind: "permit";
+      version: 1;
+      batchId: string;
+      attemptId: string;
+      binding: RemoteIntentBinding;
+      observation: Readonly<{ generation: number; revision: number; asOf: string | null }>;
+      from: number;
+      total: number;
+      permits: readonly RemoteMigrationPermitItem[];
+      excluded: readonly RemoteBatchExcluded[];
+    }>
+  | Readonly<{ kind: "state"; batchId: string; attemptId: string; excluded: readonly RemoteBatchExcluded[] }>;
+
+/** note: `migrate-receipt`: one settlement per item, one observation-base invalidation. */
+export type RemoteBatchReceiptItem = Readonly<{
+  operationId: string;
+  issueRef: string | null;
+  state: RemoteIntentState;
+  recordId: string | null;
+}>;
+
+export type RemoteBatchReceiptResult = Readonly<{
+  batchId: string;
+  items: readonly RemoteBatchReceiptItem[];
+  baseInvalidated: boolean;
+}>;
+
+type ParsedMigration = Readonly<{
+  migrationId: string;
+  projectId: string;
+  milestones: readonly unknown[];
+  issues: readonly Readonly<{ issueRef: IssueRef; subject: Record<string, unknown> }>[];
+}>;
+
+function migrationDocument(raw: unknown): ParsedMigration {
+  const errors: string[] = [];
+  const body = collected(errors, () => record(raw, "manifest"), {} as Record<string, unknown>);
+  allowOnly(body, "manifest", ["version", "migrationId", "projectId", "source", "milestones", "issues"], errors);
+  if (body.version !== 1) errors.push("manifest.version: must be 1");
+  const migrationId = collected(errors, () => linearId(body.migrationId, "manifest.migrationId"), "");
+  const projectId = collected(errors, () => text(body.projectId, "manifest.projectId"), "");
+  const source = collected(errors, () => record(body.source, "manifest.source"), {} as Record<string, unknown>);
+  collected(errors, () => text(source.repoKey, "manifest.source.repoKey"), "");
+  collected(errors, () => text(source.storeId, "manifest.source.storeId"), "");
+  collected(errors, () => positiveInteger(source.epoch, "manifest.source.epoch"), 0);
+  const milestones = collected(errors, () => list(body.milestones, "manifest.milestones"), [] as readonly unknown[]);
+  const entries = collected(errors, () => list(body.issues, "manifest.issues"), [] as readonly unknown[]);
+  const seen = new Set<string>();
+  const issues = entries.map((entry, index) => {
+    const path = `manifest.issues[${index}]`;
+    const item = collected(errors, () => record(entry, path), {} as Record<string, unknown>);
+    const issueRef = collected(
+      errors,
+      () => {
+        if (typeof item.issueRef !== "string" || !ISSUE_REF_PATTERN.test(item.issueRef)) {
+          invalid(`${path}.issueRef`, "must be an 'mstar:issue:<lowercase uuid>' reference");
+        }
+        return item.issueRef as IssueRef;
+      },
+      "" as IssueRef,
+    );
+    if (issueRef !== "") {
+      if (seen.has(issueRef)) errors.push(`${path}.issueRef: repeats ${issueRef}; a manifest names each issue once`);
+      seen.add(issueRef);
+    }
+    const subject = { ...item };
+    delete subject.issueRef;
+    return { issueRef, subject };
+  });
+  if (errors.length > 0) {
+    throw new StoreError(
+      "remote.input-invalid",
+      `${errors.join("; ")}. Nothing was admitted. Run \`mstar schema --command store.collaboration.remote.migrate-admit\` ` +
+        "for this document's shape.",
+    );
+  }
+  return { migrationId, projectId, milestones, issues };
+}
+
+function freezePlanOf(
+  binding: RemoteIntentBinding,
+  event: RemoteEvent,
+  target: string | null,
+  expectedHeads: readonly string[],
+  guard: (observed: { observationRevision: number }, db: StoreDb) => void,
+): FreezeRequestPlan {
+  const frozen = { binding, event, target, expectedHeads };
+  return {
+    binding,
+    event,
+    target,
+    expectedHeads,
+    executionKey: null,
+    requestHash: createHash("sha256").update(canonicalJson(frozen), "utf8").digest("hex"),
+    requestJson: canonicalJson(frozen),
+    executionJson: null,
+    result: null,
+    guard,
+  };
+}
+
+/**
+ * `migrate-admit` / `admitRemoteBatch`: one complete observation authorizes one bounded batch. Every
+ * item is frozen as its own `remote_outbox` intent with an id derived from `(migrationId, issueRef)`
+ * (`:milestones` for the one project-replace), the batch record binds them to this observation, and
+ * each fresh item is marked `unconfirmed` with its own attempt before the permit is returned. The
+ * whole admission is one transaction: a refusal anywhere leaves no intent, no batch and no attempt.
+ */
+export async function admitRemoteBatch(
+  context: StoreContext,
+  rawManifest: unknown,
+  from?: number,
+  projectId?: string,
+): Promise<RemoteBatchAdmission> {
+  const manifest = migrationDocument(rawManifest);
+  if (projectId !== undefined && projectId !== manifest.projectId) {
+    throw new StoreError(
+      "remote.input-invalid",
+      `--project names ${projectId}, but the manifest migrates ${manifest.projectId}; one admission migrates the project ` +
+        "its own document names. Nothing was admitted.",
+      { projectId, manifestProjectId: manifest.projectId },
+    );
+  }
+  const index = from ?? 0;
+  if (!Number.isSafeInteger(index) || index < 0) {
+    throw new StoreError(
+      "remote.input-invalid",
+      "--from must be a non-negative integer index over the manifest's issues. Nothing was admitted.",
+    );
+  }
+  const scope = await readWriteScope(context, manifest.projectId);
+  const observedRefs = new Set(
+    scope.snapshot.issues.flatMap((issue) => (issue.mstar === null ? [] : [issue.mstar.issueRef])),
+  );
+  for (const item of manifest.issues) {
+    if (!observedRefs.has(item.issueRef)) continue;
+    throw new StoreError(
+      "remote.scope-mismatch",
+      `Issue ${item.issueRef} is already bound to an observed provider issue, so this migration would create a second ` +
+        "identity for it. Export that project after the authority has retired its lane, or migrate only the unbound " +
+        "issues; nothing was admitted.",
+      { issueRef: item.issueRef },
+    );
+  }
+  const observedMilestones = new Set(scope.snapshot.project.milestones.map((entry) => entry.milestoneId));
+  manifest.milestones.forEach((entry, offset) => {
+    const milestone = record(entry, `manifest.milestones[${offset}]`);
+    if (typeof milestone.milestoneId !== "string" || milestone.milestoneId === "") {
+      invalid(`manifest.milestones[${offset}].milestoneId`, "must be a non-empty string");
+    }
+    if (!observedMilestones.has(milestone.milestoneId)) return;
+    throw new StoreError(
+      "remote.scope-mismatch",
+      `Milestone ${milestone.milestoneId} already exists in the observed project journal, so a project-replace would ` +
+        "repeat its identity. Nothing was admitted.",
+      { milestoneId: milestone.milestoneId },
+    );
+  });
+  const withMilestones = manifest.milestones.length > 0 && index === 0;
+  const capacity = REMOTE_MIGRATION_BATCH_LIMIT - (withMilestones ? 1 : 0);
+  const slice = manifest.issues.slice(index, index + capacity);
+  if (slice.length === 0 && !withMilestones) {
+    throw new StoreError(
+      "remote.input-invalid",
+      `--from ${String(index)} is past the manifest's ${String(manifest.issues.length)} issues, so this admission carries ` +
+        "nothing. Inspect the manifest's issue count; nothing was admitted.",
+    );
+  }
+  const guard = proveSampledBase(manifest.projectId, scope.observationRevision, undefined);
+  const milestoneOperationId = derivedOperationUuid(`migrate:${manifest.migrationId}:milestones`);
+  const planned: Array<Readonly<{ operationId: string; issueRef: IssueRef | null; plan: FreezeRequestPlan }>> = [];
+  for (const [offset, item] of slice.entries()) {
+    const operationId = derivedOperationUuid(`migrate:${manifest.migrationId}:${item.issueRef}`);
+    const event = remoteEvent(
+      {
+        version: 1,
+        repoKey: scope.location.repoKey,
+        projectId: scope.binding.projectKey,
+        operationId,
+        parents: [],
+        change: { kind: "issue-create", issueRef: item.issueRef, mstar: item.subject },
+      },
+      scope.binding,
+      undefined,
+      `manifest.issues[${String(index + offset)}]`,
+      "freeze",
+    );
+    const target = intentTarget(null, event.change, scope.binding);
+    planned.push({ operationId, issueRef: item.issueRef, plan: freezePlanOf(scope.binding, event, target, [], guard) });
+  }
+  const head = scope.snapshot.project.head ?? [];
+  if (withMilestones) {
+    const event = remoteEvent(
+      {
+        version: 1,
+        repoKey: scope.location.repoKey,
+        projectId: scope.binding.projectKey,
+        operationId: milestoneOperationId,
+        parents: head,
+        change: {
+          kind: "project-replace",
+          project: {
+            projectId: scope.binding.projectKey,
+            milestones: [...scope.snapshot.project.milestones, ...manifest.milestones],
+          },
+        },
+      },
+      scope.binding,
+      undefined,
+      "manifest.milestones",
+      "freeze",
+    );
+    const target = intentTarget(scope.binding.journalIssueId, event.change, scope.binding);
+    planned.push({ operationId: milestoneOperationId, issueRef: null, plan: freezePlanOf(scope.binding, event, target, head, guard) });
+  }
+  const origin = canonicalJson({ migrationId: manifest.migrationId });
+  return withRemoteCacheWrite(context, (handle) => {
     const db = handle.db;
-    const row = intentRow(db, envelope.operationId);
-    noSettledClaim(row, "A receipt names what one dispatched attempt observed, and this claim was never sent.");
-    if (row.generation !== envelope.generation || row.projectKey !== envelope.projectId) {
-      throw new StoreError(
-        "collaboration.stale-binding",
-        `Operation ${envelope.operationId} was frozen for project ${row.projectKey} at generation ` +
-          `${String(row.generation)}, not the receipt's ${envelope.projectId} at generation ` +
-          `${String(envelope.generation)}; recovery runs under the original binding. Nothing was changed.`,
-        { operationId: envelope.operationId },
-      );
+    if (manifest.milestones.length > 0 && !withMilestones) {
+      const recorded = db.prepare("select 1 as found from remote_outbox where operation_id = ?").get(milestoneOperationId) ?? undefined;
+      if (recorded === undefined) {
+        throw new StoreError(
+          "remote.scope-mismatch",
+          "The manifest carries milestones, and one milestone set is admitted only with --from 0 (it is one " +
+            "project-replace for the whole set). Nothing was admitted.",
+          { milestones: manifest.milestones.length },
+        );
+      }
     }
-    const stored = storedRequest(row);
-    assertAdmittedLane(admittedLane(context), row, stored.request.binding, envelope.operationId, `${source} of this attempt`);
-    if (envelope.selectorCommit !== stored.request.binding.selectorCommit) {
-      throw new StoreError(
-        "collaboration.stale-binding",
-        `Operation ${envelope.operationId} was frozen under selector commit ${stored.request.binding.selectorCommit}, ` +
-          `not the receipt's ${envelope.selectorCommit}; an attempt is only ever settled under the binding it was sent ` +
-          `under. Nothing was changed.`,
-        { operationId: envelope.operationId },
-      );
-    }
-    if (row.requestHash !== envelope.requestHash) {
-      throw new StoreError(
-        "remote.operation-conflict",
-        `The receipt names request hash ${envelope.requestHash}, but operation ${envelope.operationId} is frozen under ` +
-          `${row.requestHash}; evidence of another request never settles this intent. Nothing was changed.`,
-        { operationId: envelope.operationId },
-      );
-    }
-    if (row.attemptId === null || row.attemptId !== envelope.attemptId) {
+    const ids = planned.map((entry) => entry.operationId);
+    const blocking = db
+      .prepare(
+        `select operation_id, state from remote_outbox where generation = ? and project_key = ? ` +
+          `and state in ('enqueued','unconfirmed','conflict') and operation_id not in (${ids.map(() => "?").join(", ")}) ` +
+          "order by created_at, operation_id limit 1",
+      )
+      .get(scope.binding.generation, scope.binding.projectKey, ...ids) as
+      | { operation_id?: unknown; state?: unknown }
+      | undefined;
+    if (blocking !== undefined) {
+      const aheadId = typeof blocking.operation_id === "string" ? blocking.operation_id : "?";
+      const aheadState = typeof blocking.state === "string" ? blocking.state : "?";
       throw new StoreError(
         "remote.dispatch-refused",
-        row.attemptId === null
-          ? `Operation ${envelope.operationId} was never dispatched, so no attempt exists to ${source}; prepare and ` +
-            `dispatch it, or abandon it. Nothing was changed.`
-          : `The receipt names attempt ${envelope.attemptId}, but operation ${envelope.operationId} has attempt ` +
-            `${row.attemptId}; evidence of another send never settles this attempt. Nothing was changed.`,
-        { operationId: envelope.operationId },
+        `Operation ${aheadId} is ${aheadState}, so no migration batch is admitted until it is reconciled or resolved: ` +
+          "a migration owns the binding's FIFO for its duration. Nothing was admitted.",
+        { operationId: ids[0], ahead: aheadId, aheadState },
       );
     }
-    const outcome = envelope.outcome;
-    assertReceiptTargets(outcome, stored, envelope.operationId);
-    assertConflictEvidence(outcome, stored, envelope.operationId);
-    const receiptHash = receiptHashOf(source, envelope, outcome);
-    const recorded = db
-      .prepare("select 1 as found from remote_outbox_receipts where operation_id = ? and receipt_hash = ?")
-      .get(envelope.operationId, receiptHash) as { found?: number } | undefined;
-    if (recorded !== undefined) {
-      return intentRead(db, row, stored, readPermission(db, row.generation, row.projectKey));
+    const frozen = planned.map((entry) => ({ ...entry, intent: freezeIntentOn(handle, entry.plan) }));
+    const excluded: RemoteBatchExcluded[] = frozen
+      .filter((entry) => entry.intent.state !== "enqueued")
+      .map((entry) => ({ operationId: entry.operationId, issueRef: entry.issueRef, state: entry.intent.state }));
+    const permitted = frozen.filter((entry) => entry.intent.state === "enqueued");
+    if (permitted.length === 0) {
+      const batch = db
+        .prepare(
+          "select batch_id, attempt_id from remote_outbox_batches where kind = 'migration' and generation = ? " +
+            "and project_key = ? and from_index = ? and origin_json = ? order by admitted_at desc, batch_id desc limit 1",
+        )
+        .get(scope.binding.generation, scope.binding.projectKey, index, origin) as
+        | { batch_id?: unknown; attempt_id?: unknown }
+        | undefined;
+      if (batch === undefined) {
+        throw new StoreError(
+          "remote.dispatch-refused",
+          "Every item of this admission already holds a recorded outcome, and no batch record names them. Inspect each " +
+            "with `mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>`; nothing was admitted.",
+          { operationIds: ids },
+        );
+      }
+      return {
+        kind: "state",
+        batchId: String(batch.batch_id),
+        attemptId: String(batch.attempt_id),
+        excluded,
+      } satisfies RemoteBatchAdmission;
     }
-    const unprovenConfirmation = row.state === "confirmed" && !hasConfirmedReceipt(db, envelope.operationId);
-    if (unprovenConfirmation && hasConflictReceipt(db, envelope.operationId)) {
-      throw new StoreError(
-        "remote.dispatch-refused",
-        `Operation ${envelope.operationId} already holds a recorded conflict receipt, so a confirmation is never recorded onto it: the row's recorded state contradicts its recorded evidence, so this scope cannot settle it in place - ${REMOTE_CACHE_REBUILD_ROUTE} Nothing was changed.`,
-        { operationId: envelope.operationId },
-      );
-    }
-    if (row.state !== "unconfirmed" && row.state !== "conflict" && !unprovenConfirmation) {
-      throw new StoreError(
-        "remote.dispatch-refused",
-        `Operation ${envelope.operationId} is ${row.state}; only an unconfirmed or conflicted send accepts a new receipt ` +
-          `or reconciliation. Nothing was changed.`,
-        { operationId: envelope.operationId, state: row.state },
-      );
-    }
-    if (row.state === "conflict" && outcome.kind === "confirmed") {
-      throw new StoreError(
-        "remote.dispatch-refused",
-        `Operation ${envelope.operationId} is conflicted, and a conflict is never rewritten into a confirmation: the ` +
-          `recorded fork must be resolved by review (outbox-resolve) as a new intent that cites both branches. ` +
-          `Nothing was changed.`,
-        { operationId: envelope.operationId, state: row.state },
-      );
-    }
+    const batchId = randomUUID();
+    const attemptId = randomUUID();
     const at = nowRfc3339();
     db.prepare(
-      "insert into remote_outbox_receipts(operation_id, receipt_hash, source, outcome, evidence_json, recorded_at) " +
-        "values (?, ?, ?, ?, ?, ?)",
+      "insert into remote_outbox_batches(batch_id, attempt_id, kind, generation, project_key, origin_json, " +
+        "observation_revision, as_of, item_count, from_index, admitted_at) values (?, ?, 'migration', ?, ?, ?, ?, ?, ?, ?, ?)",
     ).run(
-      envelope.operationId,
-      receiptHash,
-      source,
-      outcome.kind,
-      JSON.stringify({
-        attemptId: envelope.attemptId,
-        generation: envelope.generation,
-        observedAt: envelope.observedAt,
-        operationId: envelope.operationId,
-        outcome,
-        projectId: envelope.projectId,
-        requestHash: envelope.requestHash,
-        selectorCommit: envelope.selectorCommit,
-        source,
-      }),
+      batchId,
+      attemptId,
+      scope.binding.generation,
+      scope.binding.projectKey,
+      origin,
+      scope.observationRevision,
+      scope.asOf ?? at,
+      permitted.length,
+      index,
       at,
     );
-    if (outcome.kind === "confirmed") {
-      db.prepare("update remote_outbox set state = 'confirmed', updated_at = ? where operation_id = ? and state = ?").run(
-        at,
-        envelope.operationId,
-        row.state,
+    const mark = db.prepare(
+      "update remote_outbox set state = 'unconfirmed', attempt_id = ?, updated_at = ?, batch_id = ? " +
+        "where operation_id = ? and state = 'enqueued'",
+    );
+    const permits = permitted.map((entry): RemoteMigrationPermitItem => {
+      const itemAttempt = randomUUID();
+      const changed = mark.run(itemAttempt, at, batchId, entry.operationId) as { changes?: number };
+      if (changed.changes !== 1) {
+        throw new StoreError(
+          "remote.dispatch-refused",
+          `Operation ${entry.operationId} changed state while its batch permit was issued; no permit was returned. ` +
+            "Nothing was admitted.",
+          { operationId: entry.operationId },
+        );
+      }
+      return {
+        operationId: entry.operationId,
+        attemptId: itemAttempt,
+        requestHash: entry.plan.requestHash,
+        frozenRequest: {
+          binding: entry.plan.binding,
+          event: entry.plan.event,
+          target: entry.plan.target,
+          expectedHeads: entry.plan.expectedHeads,
+        },
+      };
+    });
+    return {
+      kind: "permit",
+      version: 1,
+      batchId,
+      attemptId,
+      binding: scope.binding,
+      observation: { generation: scope.binding.generation, revision: scope.observationRevision, asOf: scope.asOf },
+      from: index,
+      total: manifest.issues.length,
+      permits,
+      excluded,
+    } satisfies RemoteBatchAdmission;
+  });
+}
+
+type BatchReceiptDocument = Readonly<{
+  batchId: string;
+  attemptId: string;
+  receipts: readonly RemoteReceiptEnvelope[];
+}>;
+
+function batchReceiptDocument(raw: unknown): BatchReceiptDocument {
+  const body = record(raw, "receipt");
+  allowOnly(body, "receipt", ["version", "batchId", "attemptId", "receipts"]);
+  if (body.version !== 1) invalid("receipt.version", "must be 1");
+  const batchId = linearId(body.batchId, "receipt.batchId");
+  const attemptId = linearId(body.attemptId, "receipt.attemptId");
+  const entries = list(body.receipts, "receipt.receipts");
+  if (entries.length === 0) invalid("receipt.receipts", "must carry at least one per-item receipt");
+  return {
+    batchId,
+    attemptId,
+    receipts: entries.map((entry, index) => {
+      try {
+        return receiptEnvelope(entry, "receipt");
+      } catch (error) {
+        if (!(error instanceof StoreError)) throw error;
+        const detail = error.message.replace(/^\[[^\]]+\]\s*/, "");
+        throw new StoreError("remote.input-invalid", `receipt.receipts[${String(index)}]: ${detail}`, error.details);
+      }
+    }),
+  };
+}
+
+/**
+ * `migrate-receipt` / `recordRemoteBatchReceipt`: settle every per-item outcome of one admitted batch
+ * in ONE transaction. Membership is proved against the batch record, each item keeps the exact
+ * single-item settlement rules, and the observation base is invalidated at most once for the whole
+ * batch. A partial receipt is legal: unsettled items stay recoverable through the outbox verbs.
+ */
+export async function recordRemoteBatchReceipt(context: StoreContext, raw: unknown): Promise<RemoteBatchReceiptResult> {
+  const document = batchReceiptDocument(raw);
+  return withRemoteCacheRecoveryWrite(context, (handle) => {
+    const db = handle.db;
+    const batch = db
+      .prepare("select batch_id, attempt_id, generation, project_key from remote_outbox_batches where batch_id = ?")
+      .get(document.batchId) as
+      | { batch_id?: unknown; attempt_id?: unknown; generation?: unknown; project_key?: unknown }
+      | undefined;
+    if (batch === undefined) {
+      throw new StoreError(
+        "remote.intent-not-found",
+        `No batch ${document.batchId} is recorded in this cache, so this receipt addresses nothing. List the pending ` +
+          "intents with `mstar store collaboration remote outbox-pending --harness <abs> --project <id>`; nothing was changed.",
+        { batchId: document.batchId },
       );
-      invalidateConfirmedBase(db, row.generation, row.projectKey);
-    } else if (outcome.kind === "conflict") {
-      db.prepare("update remote_outbox set state = 'conflict', updated_at = ? where operation_id = ? and state = ?").run(
-        at,
-        envelope.operationId,
-        row.state,
-      );
-      invalidateConfirmedBase(db, row.generation, row.projectKey, "remote.effect-conflict");
     }
-    return intentRead(db, intentRow(db, envelope.operationId), stored, readPermission(db, row.generation, row.projectKey));
-  }, { previousDuringDraining: source === "reconcile", settleOutbox: true });
+    if (batch.attempt_id !== document.attemptId) {
+      throw new StoreError(
+        "remote.input-invalid",
+        `The receipt names batch attempt ${document.attemptId}, but batch ${document.batchId} holds attempt ` +
+          `${String(batch.attempt_id)}; a receipt answers the admission permit it was issued for. Nothing was changed.`,
+      );
+    }
+    const lane = admittedLane(context);
+    const items: RemoteBatchReceiptItem[] = [];
+    let invalidated = false;
+    let conflicted = false;
+    for (const envelope of document.receipts) {
+      const member = db.prepare("select batch_id from remote_outbox where operation_id = ?").get(envelope.operationId) as
+        | { batch_id?: unknown }
+        | undefined;
+      if (member === undefined) {
+        throw new StoreError(
+          "remote.intent-not-found",
+          `Operation ${envelope.operationId} is not recorded in this cache, so it cannot settle a batch receipt. Nothing ` +
+            "was changed.",
+          { operationId: envelope.operationId },
+        );
+      }
+      if (member.batch_id !== document.batchId) {
+        throw new StoreError(
+          "remote.input-invalid",
+          `Operation ${envelope.operationId} does not belong to batch ${document.batchId}; a batch receipt settles only ` +
+            "the items that admission froze. Nothing was changed.",
+          { operationId: envelope.operationId, batchId: document.batchId },
+        );
+      }
+      const settled = settleReceiptOn(db, envelope, "receipt", lane);
+      if (settled.invalidate !== null) invalidated = true;
+      if (settled.invalidate === "conflict") conflicted = true;
+      items.push({
+        operationId: envelope.operationId,
+        issueRef: settled.issueRef,
+        state: settled.read.state,
+        recordId: envelope.outcome.kind === "confirmed" ? envelope.outcome.recordId : null,
+      });
+    }
+    if (invalidated) {
+      invalidateConfirmedBase(
+        db,
+        Number(batch.generation),
+        String(batch.project_key),
+        conflicted ? "remote.effect-conflict" : "remote.effect-confirmed",
+      );
+    }
+    return { batchId: document.batchId, items, baseInvalidated: invalidated } satisfies RemoteBatchReceiptResult;
+  }, { settleOutbox: true });
 }
 
 function intentRead(
@@ -4992,6 +5545,7 @@ type ObservedScope = Readonly<{
   binding: RemoteIntentBinding;
   snapshot: RemoteSnapshot;
   observationRevision: number;
+  asOf: string | null;
 }>;
 
 function materializedIntentBinding(scope: Record<string, unknown>, projectKey: string): RemoteIntentBinding {
@@ -5099,6 +5653,7 @@ async function readWriteScope(context: StoreContext, projectId: string): Promise
       binding: { ...materializedIntentBinding(scope, projectId), generation: binding.generation },
       snapshot,
       observationRevision: typeof scope.revision === "number" && Number.isSafeInteger(scope.revision) ? scope.revision : 0,
+      asOf: typeof scope.as_of === "string" ? scope.as_of : null,
     };
   } finally {
     handle.close();

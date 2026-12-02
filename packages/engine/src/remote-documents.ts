@@ -385,6 +385,36 @@ export const remoteReconcileDocumentSchema = z
   })
   .strict();
 
+const migrationIssueDocument = z
+  .object({ issueRef, fields: mstarSubjectFields, ...subjectHistory })
+  .strict()
+  .describe("one issue as the provider journal carries it: identity, preserved fields and all five history members");
+
+/**
+ * `remote migrate-admit --input`: one migration manifest. Identity, timestamps, revision and history
+ * are preserved; no operation ids travel in it (each item's id derives from migrationId + issueRef).
+ */
+export const remoteMigrationManifestSchema = z
+  .object({
+    version: z.literal(1),
+    migrationId: providerId,
+    projectId: z.string(),
+    source: z.object({ repoKey: z.string(), storeId: z.string(), epoch: z.number().int().positive() }).strict(),
+    milestones: z.array(milestoneDocument),
+    issues: z.array(migrationIssueDocument),
+  })
+  .strict();
+
+/** `remote migrate-receipt --input`: one batch attempt and its per-item receipts. */
+export const remoteBatchReceiptDocumentSchema = z
+  .object({
+    version: z.literal(1),
+    batchId: providerId,
+    attemptId: providerId,
+    receipts: z.array(remoteReceiptDocumentSchema).min(1),
+  })
+  .strict();
+
 /** `outbox-resolve --input`: the reviewed replacement of one conflicted intent. */
 export const remoteResolutionDocumentSchema = z
   .object({
