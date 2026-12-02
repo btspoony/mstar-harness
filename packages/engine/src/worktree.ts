@@ -922,6 +922,11 @@ const DEFAULT_COMMAND_TIMEOUT_MS = 10_000;
 const MAX_TIMER_MS = 2_147_483_647;
 /** Bounded child output per boundary run (shared by stdout and stderr). */
 const COMMIT_BOUNDARY_MAX_BUFFER = 64 * 1024;
+/**
+ * Output budget for Git plumbing, separate from the command buffer: the commit
+ * id lists must fit SHA-256 object names ((maxCommits+1) x 65 bytes) too.
+ */
+const COMMIT_BOUNDARY_GIT_BUFFER = (COMMIT_BOUNDARY_MAX_MATRIX + 1) * 65 + 1024;
 /** Bounded output tail carried into a violation message (the failure is at the end). */
 const COMMIT_BOUNDARY_OUTPUT_TAIL = 2000;
 
@@ -936,6 +941,8 @@ type BoundedProcessSpec = {
   shell?: boolean;
   /** Aborting terminates the owned process tree and settles the run as cancelled. */
   signal?: AbortSignal;
+  /** Output budget shared by stdout and stderr (default the command buffer). */
+  maxOutputBytes?: number;
 };
 
 type BoundedProcessRun = {
@@ -956,7 +963,8 @@ type BoundedProcessRun = {
 function terminationNote(termination: ProcessTermination | null): string {
   if (termination === "process-group") return "process group SIGKILL attempted";
   if (termination === "direct-child") return "direct child SIGKILL attempted";
-  return "no signal delivered (process tree already exited)";
+  if (termination === "none") return "no signal delivered; descendant state unconfirmed";
+  return "process termination not attempted";
 }
 
 /**
@@ -985,6 +993,7 @@ function boundedProcess(spec: BoundedProcessSpec): Promise<BoundedProcessRun> {
     detached: process.platform !== "win32",
     stdio: ["ignore", "pipe", "pipe"],
   });
+  const outputLimit = spec.maxOutputBytes ?? COMMIT_BOUNDARY_MAX_BUFFER;
   let stdout = "";
   let stderr = "";
   let bytes = 0;
@@ -1042,7 +1051,7 @@ function boundedProcess(spec: BoundedProcessSpec): Promise<BoundedProcessRun> {
   const collect = (chunk: Buffer, toStderr: boolean): void => {
     if (settled || overflowed) return;
     bytes += chunk.length;
-    if (bytes > COMMIT_BOUNDARY_MAX_BUFFER) {
+    if (bytes > outputLimit) {
       overflowed = true;
       killTree();
       grace = setTimeout(() => finish(null, "SIGKILL"), 250);
@@ -1071,29 +1080,43 @@ function boundedProcess(spec: BoundedProcessSpec): Promise<BoundedProcessRun> {
   return promise;
 }
 
-type BoundaryGitRun = { ok: true; stdout: string } | { ok: false; status: number | undefined; detail: string };
+type BoundaryGitRun =
+  | { ok: true; stdout: string }
+  | { ok: false; status: number | undefined; detail: string; timedOut: boolean; cancelled: boolean };
 
 /**
- * One bounded `git -C <repo> ...` run; a timeout, output overflow, or failure
- * is data, never a throw. The Git process tree is terminated at the shared
- * probe bound, so a checkout hook that keeps the pipes open cannot hang the
- * check or stop its cleanup.
+ * One bounded `git -C <repo> ...` run; a timeout, output overflow, failure, or
+ * cancellation is data, never a throw. The Git process tree is terminated at
+ * the shared probe bound, and Git output uses its own SHA-256-sized budget.
  */
-async function boundaryGit(gitPath: string, repo: string, args: readonly string[]): Promise<BoundaryGitRun> {
+async function boundaryGit(gitPath: string, repo: string, args: readonly string[], signal?: AbortSignal): Promise<BoundaryGitRun> {
   const timeout = gitProbeTimeoutMs();
-  const run = await boundedProcess({ file: gitPath, args: ["-C", repo, ...args], cwd: repo, timeoutMs: timeout });
-  if (run.error !== undefined) return { ok: false, status: undefined, detail: run.error };
-  if (run.overflowed) {
-    return { ok: false, status: undefined, detail: `git ${args[0]} exceeded the ${COMMIT_BOUNDARY_MAX_BUFFER}-byte output bound` };
-  }
-  if (run.timedOut) {
-    return { ok: false, status: undefined, detail: `git ${args[0]} timed out after ${timeout}ms (${terminationNote(run.termination)})` };
-  }
+  const run = await boundedProcess({
+    file: gitPath,
+    args: ["-C", repo, ...args],
+    cwd: repo,
+    timeoutMs: timeout,
+    signal,
+    maxOutputBytes: COMMIT_BOUNDARY_GIT_BUFFER,
+  });
+  const failed = (detail: string, timedOut = false, cancelled = false): BoundaryGitRun => ({
+    ok: false,
+    status: undefined,
+    detail,
+    timedOut,
+    cancelled,
+  });
+  if (run.cancelled) return failed("cancelled", false, true);
+  if (run.error !== undefined) return failed(run.error);
+  if (run.overflowed) return failed(`git ${args[0]} exceeded the ${COMMIT_BOUNDARY_GIT_BUFFER}-byte output budget`);
+  if (run.timedOut) return failed(`git ${args[0]} timed out after ${timeout}ms (${terminationNote(run.termination)})`, true);
   if (run.status !== 0) {
     return {
       ok: false,
       status: run.status ?? undefined,
       detail: run.stderr.trim() || `git ${args[0]} exited ${run.status === null ? `by ${run.signal ?? "a signal"}` : run.status}`,
+      timedOut: false,
+      cancelled: false,
     };
   }
   return { ok: true, stdout: run.stdout };
@@ -1170,6 +1193,13 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
   const commandTimeout = opts.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
   const signal = opts.signal;
   const isCancelled = (): boolean => signal?.aborted === true;
+  const cancelledViolation = (phase: string): ValidationResult =>
+    violation(
+      "high",
+      "worktree.commit.cancelled",
+      `the commit-boundary check was cancelled ${phase} - no further boundary was scheduled`,
+      "Rerun the check when the invocation is not being cancelled.",
+    );
 
   if (!Number.isSafeInteger(maxCommits) || maxCommits < 1 || maxCommits > COMMIT_BOUNDARY_MAX_MATRIX) {
     violations.push(
@@ -1206,6 +1236,17 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
     return gate(violations);
   }
 
+  if ((input.repo ?? "").includes("\u0000")) {
+    violations.push(
+      violation(
+        "high",
+        "worktree.commit.repo-invalid",
+        "repo contains a NUL byte - no process argument can carry it, so no Git command can run against it",
+        "Remove the NUL byte from repo and rerun with an accessible checkout path.",
+      ),
+    );
+    return gate(violations);
+  }
   if (repo === "" || !isAbsolute(repo)) {
     violations.push(
       violation(
@@ -1251,8 +1292,12 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
     return gate(violations);
   }
 
-  const top = await boundaryGit(gitPath, repo, ["rev-parse", "--show-toplevel"]);
+  const top = await boundaryGit(gitPath, repo, ["rev-parse", "--show-toplevel"], signal);
   if (!top.ok) {
+    if (top.cancelled) {
+      violations.push(cancelledViolation("while resolving the repository"));
+      return gate(violations);
+    }
     violations.push(
       violation(
         "high",
@@ -1264,6 +1309,17 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
     return gate(violations);
   }
 
+  if (base.includes("\u0000") || head.includes("\u0000")) {
+    violations.push(
+      violation(
+        "high",
+        "worktree.commit.range-invalid",
+        `range base/head contains a NUL byte (base ${JSON.stringify(input.base ?? "")}, head ${JSON.stringify(input.head ?? "")}) - no Git argument can carry it`,
+        "Remove the NUL byte from base/head and rerun with existing commit refs.",
+      ),
+    );
+    return gate(violations);
+  }
   if (base === "" || head === "") {
     violations.push(
       violation(
@@ -1281,8 +1337,12 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
     ["base", base],
     ["head", head],
   ] as const) {
-    const rev = await boundaryGit(gitPath, repo, ["rev-parse", "--verify", `${ref}^{commit}`]);
+    const rev = await boundaryGit(gitPath, repo, ["rev-parse", "--verify", `${ref}^{commit}`], signal);
     if (!rev.ok) {
+      if (rev.cancelled) {
+        violations.push(cancelledViolation("while resolving the range endpoints"));
+        return gate(violations);
+      }
       violations.push(
         violation(
           "high",
@@ -1298,8 +1358,12 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
   const { base: baseSha, head: headSha } = shas;
   const short = (sha: string): string => sha.slice(0, 12);
 
-  const ancestor = await boundaryGit(gitPath, repo, ["merge-base", "--is-ancestor", baseSha, headSha]);
+  const ancestor = await boundaryGit(gitPath, repo, ["merge-base", "--is-ancestor", baseSha, headSha], signal);
   if (!ancestor.ok) {
+    if (ancestor.cancelled) {
+      violations.push(cancelledViolation("while checking range ancestry"));
+      return gate(violations);
+    }
     violations.push(
       violation(
         "high",
@@ -1313,26 +1377,34 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
     return gate(violations);
   }
 
-  const listed = await boundaryGit(gitPath, repo, [
-    "rev-list",
-    "--topo-order",
-    "--reverse",
-    `--max-count=${maxCommits + 1}`,
-    `${baseSha}..${headSha}`,
-  ]);
-  if (!listed.ok) {
+  // Phase 1 - cheap admission: no ordering and no full walk, stop at
+  // maxCommits+1 ids so an oversized range is refused early. A walk timeout is
+  // a named range-timeout, never an invalid-ref refusal.
+  const admitted = await boundaryGit(gitPath, repo, ["rev-list", `--max-count=${maxCommits + 1}`, `${baseSha}..${headSha}`], signal);
+  if (!admitted.ok) {
+    if (admitted.cancelled) {
+      violations.push(cancelledViolation("while admitting the range"));
+      return gate(violations);
+    }
     violations.push(
-      violation(
-        "high",
-        "worktree.commit.range-invalid",
-        `cannot enumerate the commits in "${base}..${head}": ${listed.detail}`,
-        `Inspect the range with git -C ${shellQuote(repo)} rev-list --topo-order --reverse ${short(baseSha)}..${short(headSha)} and correct base/head, then rerun.`,
-      ),
+      admitted.timedOut
+        ? violation(
+            "high",
+            "worktree.commit.range-timeout",
+            `the commit walk for "${base}..${head}" did not finish within ${gitProbeTimeoutMs()}ms (${admitted.detail}) - the repository or the range is too large for the probe bound`,
+            `Raise MSTAR_GIT_PROBE_TIMEOUT_MS (up to ${MAX_TIMER_MS} ms) or narrow base..head, then rerun.`,
+          )
+        : violation(
+            "high",
+            "worktree.commit.range-invalid",
+            `cannot admit the commits in "${base}..${head}": ${admitted.detail}`,
+            `Inspect the range with git -C ${shellQuote(repo)} rev-list --max-count=${maxCommits + 1} ${short(baseSha)}..${short(headSha)} and correct base/head, then rerun.`,
+          ),
     );
     return gate(violations);
   }
-  const commits = listed.stdout.split(/\r?\n/).filter((line) => line.trim() !== "");
-  if (commits.length === 0) {
+  const admittedCount = admitted.stdout.split(/\r?\n/).filter((line) => line.trim() !== "").length;
+  if (admittedCount === 0) {
     violations.push(
       violation(
         "high",
@@ -1343,13 +1415,51 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
     );
     return gate(violations);
   }
-  if (commits.length > maxCommits) {
+  if (admittedCount > maxCommits) {
     violations.push(
       violation(
         "high",
         "worktree.commit.range-too-large",
-        `range "${base}..${head}" has at least ${commits.length} commits (the topological walk stopped at maxCommits+1), above the admitted maxCommits=${maxCommits} - refusing instead of running an unbounded boundary matrix`,
+        `range "${base}..${head}" has at least ${admittedCount} commits (admission stopped at maxCommits+1), above the admitted maxCommits=${maxCommits} - refusing instead of running an unbounded boundary matrix`,
         `Raise maxCommits up to ${COMMIT_BOUNDARY_MAX_MATRIX}, or split base..head into smaller slices and validate each slice; rerun per slice.`,
+      ),
+    );
+    return gate(violations);
+  }
+
+  // Phase 2 - ordered walk of the admitted range: a parent is always checked
+  // before its children, so the first red boundary names the earliest change.
+  const listed = await boundaryGit(gitPath, repo, ["rev-list", "--topo-order", "--reverse", `${baseSha}..${headSha}`], signal);
+  if (!listed.ok) {
+    if (listed.cancelled) {
+      violations.push(cancelledViolation("while enumerating the range"));
+      return gate(violations);
+    }
+    violations.push(
+      listed.timedOut
+        ? violation(
+            "high",
+            "worktree.commit.range-timeout",
+            `the ordered commit walk for "${base}..${head}" did not finish within ${gitProbeTimeoutMs()}ms (${listed.detail}) - the repository or the range is too large for the probe bound`,
+            `Raise MSTAR_GIT_PROBE_TIMEOUT_MS (up to ${MAX_TIMER_MS} ms) or narrow base..head, then rerun.`,
+          )
+        : violation(
+            "high",
+            "worktree.commit.range-invalid",
+            `cannot enumerate the commits in "${base}..${head}": ${listed.detail}`,
+            `Inspect the range with git -C ${shellQuote(repo)} rev-list --topo-order --reverse ${short(baseSha)}..${short(headSha)} and correct base/head, then rerun.`,
+          ),
+    );
+    return gate(violations);
+  }
+  const commits = listed.stdout.split(/\r?\n/).filter((line) => line.trim() !== "");
+  if (commits.length === 0 || commits.length > maxCommits) {
+    violations.push(
+      violation(
+        "high",
+        "worktree.commit.range-invalid",
+        `the range "${base}..${head}" changed while it was being admitted (${admittedCount} admitted, ${commits.length} enumerated) - rerun against a stable head`,
+        "Rerun the check against a head that does not move during validation.",
       ),
     );
     return gate(violations);
@@ -1387,14 +1497,16 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
     let red: ValidationResult | null = null;
     let cleanup: ValidationResult | null = null;
     try {
-      const added = await boundaryGit(gitPath, repo, ["worktree", "add", "--detach", worktree, sha]);
+      const added = await boundaryGit(gitPath, repo, ["worktree", "add", "--detach", worktree, sha], signal);
       if (!added.ok) {
-        red = violation(
-          "high",
-          "worktree.commit.checkout-failed",
-          `cannot check out commit ${position} (${short(sha)}) in a temporary detached worktree: ${added.detail}`,
-          `Verify the checkout works with git -C ${shellQuote(repo)} worktree add --detach <path> ${short(sha)}, then rerun.`,
-        );
+        red = added.cancelled
+          ? cancelledViolation(`during the checkout of boundary ${position} (${short(sha)})`)
+          : violation(
+              "high",
+              "worktree.commit.checkout-failed",
+              `cannot check out commit ${position} (${short(sha)}) in a temporary detached worktree: ${added.detail}`,
+              `Verify the checkout works with git -C ${shellQuote(repo)} worktree add --detach <path> ${short(sha)}, then rerun.`,
+            );
       } else {
         const run = await boundaryCommand(testCommand, worktree, commandTimeout, signal);
         const output = boundaryOutputTail(run.output);
@@ -1440,7 +1552,8 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
     } finally {
       // Bounded cleanup only: Git removal under the probe bound, then a single
       // non-recursive rmdir of our own temporary parent. A populated tree is
-      // reported, never recursively deleted in-process.
+      // reported, never recursively deleted in-process. This path deliberately
+      // ignores the abort signal so a cancelled run still releases its checkout.
       let leftoverWorktreeDir = false;
       let leftoverParentDir = false;
       let leftoverRegistration = false;
@@ -1482,6 +1595,14 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
             : `Delete the leftover ${leftoverWorktreeDir ? `directory ${shellQuote(worktree)} and its parent ${shellQuote(dir)}` : `directory ${shellQuote(dir)}`}; its Git registration is already gone.`,
         );
       }
+    }
+    // Cancellation wins over every boundary outcome, including one that arrived
+    // while the final cleanup was running (the cleanup itself is never skipped).
+    if (isCancelled()) {
+      if (red !== null && red.code === "worktree.commit.cancelled") violations.push(red);
+      else violations.push(cancelledViolation(`during or after boundary ${position} (${short(sha)}); its temporary worktree was cleaned up`));
+      if (cleanup !== null) violations.push(cleanup);
+      break;
     }
     // The primary finding comes first; a cleanup failure is reported after it.
     if (red !== null) violations.push(red);

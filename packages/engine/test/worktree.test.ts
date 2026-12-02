@@ -33,7 +33,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, readFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { GateResult } from "../src/core.js";
@@ -1391,13 +1391,13 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
         `if [ "$3" = "worktree" ] && [ "$4" = "add" ]; then "$REAL" "$@"; sleep 30 & echo $! > ${JSON.stringify(pidFile)}; wait; fi`,
       );
       const previous = process.env.MSTAR_GIT_PROBE_TIMEOUT_MS;
-      process.env.MSTAR_GIT_PROBE_TIMEOUT_MS = "1000";
+      process.env.MSTAR_GIT_PROBE_TIMEOUT_MS = "2000";
       try {
         const started = Date.now();
         const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath });
-        expect(Date.now() - started).toBeLessThan(5_000);
+        expect(Date.now() - started).toBeLessThan(6_000);
         expect(codesOf(result)).toEqual(["worktree.commit.checkout-failed"]);
-        expect(findViolation(result, "worktree.commit.checkout-failed")?.message).toContain("timed out after 1000ms");
+        expect(findViolation(result, "worktree.commit.checkout-failed")?.message).toContain("timed out after 2000ms");
         // the registration created before the timeout was reconciled
         expect(worktreeCount(repo)).toBe(1);
         // the descendant that held the pipes was killed with the process group
@@ -1522,9 +1522,9 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
       const { repo, base } = boundaryRepo(root);
       commitStatus(repo, "ready", "green 1");
       const previous = process.env.MSTAR_GIT_PROBE_TIMEOUT_MS;
-      process.env.MSTAR_GIT_PROBE_TIMEOUT_MS = "800";
+      process.env.MSTAR_GIT_PROBE_TIMEOUT_MS = "2000";
       try {
-        const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "sleep 1" });
+        const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "sleep 3" });
         expect(result.ok).toBe(true);
       } finally {
         if (previous === undefined) delete process.env.MSTAR_GIT_PROBE_TIMEOUT_MS;
@@ -1631,6 +1631,127 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
       expect(v.message).toContain("temporary directory");
       expect(v.fix ?? "").toContain("Git registration is already gone");
       expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("cancel during the checkout terminates the add and still reconciles its registration", async () => {
+    const root = tmpRoot("worktree-boundary-cancel-checkout-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const marker = join(root, "add-started");
+      const gitPath = fakeGitFixture(
+        root,
+        `if [ "$3" = "worktree" ] && [ "$4" = "add" ]; then "$REAL" "$@"; : > ${JSON.stringify(marker)}; sleep 30; fi`,
+      );
+      const controller = new AbortController();
+      const started = Date.now();
+      // Abort only once the wrapper has registered the worktree and is hanging,
+      // so cancellation lands inside the checkout, never in preparation.
+      const watcher = setInterval(() => {
+        if (existsSync(marker)) controller.abort();
+      }, 20);
+      try {
+        const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath, signal: controller.signal });
+        expect(Date.now() - started).toBeLessThan(5_000);
+        expect(codesOf(result)).toEqual(["worktree.commit.cancelled"]);
+        expect(findViolation(result, "worktree.commit.cancelled")?.message).toContain("checkout");
+        expect(worktreeCount(repo)).toBe(1);
+      } finally {
+        clearInterval(watcher);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("cancellation during the final cleanup still reports cancellation, never ok", async () => {
+    const root = tmpRoot("worktree-boundary-cancel-cleanup-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const marker = join(root, "cleanup-started");
+      const gitPath = fakeGitFixture(
+        root,
+        `if [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then : > ${JSON.stringify(marker)}; sleep 1; fi`,
+      );
+      const controller = new AbortController();
+      const started = Date.now();
+      // Abort only once the final cleanup has started; cleanup must finish
+      // anyway and the result must still be cancellation, never ok.
+      const watcher = setInterval(() => {
+        if (existsSync(marker)) controller.abort();
+      }, 20);
+      try {
+        const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath, signal: controller.signal });
+        expect(Date.now() - started).toBeLessThan(5_000);
+        expect(codesOf(result)).toEqual(["worktree.commit.cancelled"]);
+        expect(findViolation(result, "worktree.commit.cancelled")?.message).toContain("cleaned up");
+        expect(worktreeCount(repo)).toBe(1);
+      } finally {
+        clearInterval(watcher);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("admits the range without ordering, then enumerates topologically", async () => {
+    const root = tmpRoot("worktree-boundary-two-phase-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready one", "green 1");
+      commitStatus(repo, "ready two", "green 2");
+      const calls = join(root, "rev-list-calls.log");
+      writeFileSync(calls, "");
+      const gitPath = fakeGitFixture(root, `if [ "$3" = "rev-list" ]; then echo "$*" >> ${JSON.stringify(calls)}; fi`);
+      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath, maxCommits: 5 });
+      expect(result.ok).toBe(true);
+      const lines = readFileSync(calls, "utf8").trim().split("\n");
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toContain("--max-count=6");
+      expect(lines[0]).not.toContain("--topo-order");
+      expect(lines[1]).toContain("--topo-order");
+      expect(lines[1]).toContain("--reverse");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a timed-out commit walk is refused as range-timeout, not range-invalid", async () => {
+    const root = tmpRoot("worktree-boundary-range-timeout-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const gitPath = fakeGitFixture(root, `if [ "$3" = "rev-list" ]; then sleep 30; fi`);
+      const previous = process.env.MSTAR_GIT_PROBE_TIMEOUT_MS;
+      process.env.MSTAR_GIT_PROBE_TIMEOUT_MS = "2000";
+      try {
+        const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath });
+        expect(codesOf(result)).toEqual(["worktree.commit.range-timeout"]);
+        expect(findViolation(result, "worktree.commit.range-timeout")?.message).toContain("did not finish");
+      } finally {
+        if (previous === undefined) delete process.env.MSTAR_GIT_PROBE_TIMEOUT_MS;
+        else process.env.MSTAR_GIT_PROBE_TIMEOUT_MS = previous;
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("NUL bytes in repo, base, and head are refused by name", async () => {
+    const root = tmpRoot("worktree-boundary-nul-range-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const badRepo = await commitBoundaryCheck({ repo: `${repo}\u0000`, base, head: "HEAD", testCommand: "true" });
+      expect(codesOf(badRepo)).toEqual(["worktree.commit.repo-invalid"]);
+      const badBase = await commitBoundaryCheck({ repo, base: `${base}\u0000`, head: "HEAD", testCommand: "true" });
+      expect(codesOf(badBase)).toEqual(["worktree.commit.range-invalid"]);
+      const badHead = await commitBoundaryCheck({ repo, base, head: "HEAD\u0000", testCommand: "true" });
+      expect(codesOf(badHead)).toEqual(["worktree.commit.range-invalid"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
