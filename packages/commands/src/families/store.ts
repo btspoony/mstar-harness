@@ -1,5 +1,5 @@
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
-import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
@@ -280,6 +280,52 @@ function findLegacyWorkspaceFact(harnessDir: string): string | null {
   );
 }
 
+function legacyPreflightRefusal(detail: string, cause: unknown): StoreError {
+  return Object.assign(
+    new StoreError(
+      "store.upgrade-state-changed",
+      `the legacy-input preflight failed (${detail}: ${cause instanceof Error ? cause.message : String(cause)}); ` +
+        `no execution store was created or changed.`,
+      { reason: "discard-legacy-preflight-failed" },
+    ),
+    {
+      recovery:
+        "repair the legacy input layout (a readable projects/, workflows/ or iterations/ directory and readable input files), then rerun mstar store init --discard-legacy --harness <abs>",
+    },
+  );
+}
+
+/**
+ * Enumerate and readability-check every blocking legacy input BEFORE any store
+ * is created, so an unusable layout leaves no fresh staged store behind.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+function planLegacyInputs(
+  harnessDir: string,
+  epoch: number,
+): Array<{ kind: LegacyWorkspaceInput["kind"]; fromPath: string; toPath: string }> {
+  const root = path.join(harnessDir, "retired-legacy", String(epoch));
+  let inputs: LegacyWorkspaceInput[];
+  try {
+    inputs = legacyWorkspaceInputs(harnessDir);
+  } catch (error) {
+    throw legacyPreflightRefusal("the harness layout cannot be enumerated", error);
+  }
+  return inputs.map((input) => {
+    try {
+      if (!statSync(input.path).isFile()) throw new Error("not a regular file");
+      readFileSync(input.path);
+    } catch (error) {
+      throw legacyPreflightRefusal(`the legacy input ${input.path} is not a readable regular file`, error);
+    }
+    return {
+      kind: input.kind,
+      fromPath: input.path,
+      toPath: path.join(root, path.relative(harnessDir, input.path)),
+    };
+  });
+}
+
 function contextOf(input: StoreInput, invocation: InvocationContext): StoreContext {
   const resolved = resolveProcessHarnessDir(invocation.cwd, input.harness);
   const harnessDir = resolved ?? (input.harness === undefined ? invocation.cwd : path.resolve(input.harness));
@@ -366,19 +412,16 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
       case "store.init": {
         if (input.discardLegacy === true) {
           const { epoch: laneEpoch, resumed } = await assertDiscardLegacyApplicable(context);
+          // The layout preflight runs before any store exists, so a failing
+          // enumeration cannot leave a fresh zero-row staged store behind.
+          // see docs/specs/architecture/collaboration-authority.md
+          const plan = resumed ? null : planLegacyInputs(context.harnessDir, laneEpoch);
           const collaboration = await ensureCollaborationAuthority(context);
           const freshStore = !existsSync(storeDbPath(context));
           if (freshStore) {
             (await initializeStore(context, { authorityState: "staged" })).close();
           }
           const root = path.join(context.harnessDir, "retired-legacy", String(laneEpoch));
-          const plan = resumed
-            ? null
-            : legacyWorkspaceInputs(context.harnessDir).map((input) => ({
-                kind: input.kind,
-                fromPath: input.path,
-                toPath: path.join(root, path.relative(context.harnessDir, input.path)),
-              }));
           let discarded: LegacyRetirementRow[];
           try {
             discarded = await retireLegacyInputs(context, root, plan, resumed);

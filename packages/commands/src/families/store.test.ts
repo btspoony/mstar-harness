@@ -579,6 +579,37 @@ test("store init --discard-legacy removes its fresh staged store when retirement
   }
 });
 
+test("store init --discard-legacy creates no store when the legacy input layout is unusable", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-preflight-layout-"));
+  try {
+    const { harness } = await pendingDiscardRecovery(root);
+    const projects = join(harness, "projects");
+    const registerPath = join(projects, "_default", "residuals.json");
+    const registerBytes = readFileSync(registerPath);
+    rmSync(projects, { recursive: true, force: true });
+    writeFileSync(projects, "not a directory");
+
+    const refused = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(refused).toMatchObject({ status: "refused", code: "store.upgrade-state-changed" });
+    if (refused.status !== "ok" && refused.status !== "usage") {
+      expect(refused.details).toMatchObject({ reason: "discard-legacy-preflight-failed" });
+    }
+    expect(existsSync(join(harness, "store.db"))).toBe(false);
+
+    rmSync(projects, { force: true });
+    mkdirSync(join(projects, "_default"), { recursive: true });
+    writeFileSync(registerPath, registerBytes);
+    const retried = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(retried.status, retried.status !== "ok" ? JSON.stringify(retried) : "").toBe("ok");
+    if (retried.status !== "ok") throw new Error("expected the retry to succeed");
+    const data = retried.data as { resumed: boolean; discardedInputs: unknown[] };
+    expect(data.resumed).toBe(false);
+    expect(data.discardedInputs).toHaveLength(3);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("store init --discard-legacy refuses an inapplicable state before any write", async () => {
   const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-refused-"));
   try {
@@ -899,7 +930,7 @@ test("store.upgrade advances an admitted v1 collaboration lane and replays witho
     identify(root);
     const harness = join(root, ".mstar");
     mkdirSync(harness, { recursive: true });
-    writeV1Lane(root);
+    const lanePath = writeV1Lane(root);
     const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.upgrade");
     if (definition === undefined) throw new Error("missing store.upgrade definition");
     const upgrade = (operator: string) =>
@@ -910,13 +941,16 @@ test("store.upgrade advances an admitted v1 collaboration lane and replays witho
     if (first.status !== "ok") throw new Error(`expected the upgrade to succeed: ${first.message}`);
     expect(first.data).toMatchObject({
       verdict: "upgraded",
-      collaboration: { version: 1, fromVersion: 1, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 1 },
+      relocation: { phase: "done", sourceStoreId: "v1-store", sourceEpoch: 1, entityCount: 0, linkCount: 0 },
+      collaboration: { version: 1, fromVersion: LANE_CURRENT_VERSION, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 },
     });
+    expect(v1LaneState(lanePath)).toEqual({ versions: LANE_LEDGER_VERSIONS, issueRef: true, issues: 1 });
 
     const replay = await upgrade("fixture-operator");
     expect(replay.status).toBe("ok");
     if (replay.status !== "ok") throw new Error(`expected the replay to succeed: ${replay.message}`);
     expect(replay.data).toMatchObject({
+      relocation: { phase: "done" },
       collaboration: { fromVersion: LANE_CURRENT_VERSION, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 },
     });
 
@@ -981,7 +1015,8 @@ test("store.upgrade refuses a v1 lane this checkout is not bound to and leaves i
     expect(owned.status).toBe("ok");
     if (owned.status !== "ok") throw new Error(`expected the owned upgrade to succeed: ${owned.message}`);
     expect(owned.data).toMatchObject({
-      collaboration: { version: 1, fromVersion: 1, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 1 },
+      relocation: { phase: "done" },
+      collaboration: { version: 1, fromVersion: LANE_CURRENT_VERSION, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 },
     });
     expect(v1LaneState(dbPath)).toEqual({ versions: LANE_LEDGER_VERSIONS, issueRef: true, issues: 1 });
   } finally {
@@ -1050,20 +1085,7 @@ test("store.upgrade advances a combined source's execution schema before directi
       .run("2026-11-21T00:00:00.000Z", "2026-11-21T00:00:00.000Z");
     initialized.close();
 
-    const fenceVersion = MIGRATIONS.find((migration) => migration.name === "collaboration-cutover-fence")!.version;
-    const effortVersion = MIGRATIONS.find((migration) => migration.name === "milestone-effort-sessions")!.version;
-    const rewind = new DatabaseSync(join(harness, "store.db"));
-    try {
-      rewind.prepare("delete from schema_version where version >= ?").run(fenceVersion);
-      rewind.exec("drop table collaboration_cutover; drop table execution_collaboration_intents;");
-      if (effortVersion >= fenceVersion) {
-        rewind.exec(
-          "alter table project_milestones add column target text; alter table project_milestones drop column effort_sessions;",
-        );
-      }
-    } finally {
-      rewind.close();
-    }
+    rewindToReleasedSchema(harness);
 
     const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.upgrade");
     if (definition === undefined) throw new Error("missing store.upgrade definition");
@@ -1102,6 +1124,15 @@ function rewindToReleasedSchema(harness: string): void {
   try {
     rewind.prepare("delete from schema_version where version >= ?").run(fenceVersion);
     rewind.exec("drop table collaboration_cutover; drop table execution_collaboration_intents;");
+    // v24 tables are recreated by its own migration; a rewind must remove them
+    // or the re-apply fails on an existing table.
+    // see docs/specs/architecture/store-authority.md
+    rewind.exec(
+      "drop table if exists catalog_relocation;" +
+        "drop table if exists legacy_input_retirement;" +
+        "drop table if exists execution_collaboration_intents_legacy;" +
+        "drop table if exists catalog_project_identity_legacy;",
+    );
     if (effortVersion >= fenceVersion) {
       rewind.exec(
         "alter table project_milestones add column target text; alter table project_milestones drop column effort_sessions;",

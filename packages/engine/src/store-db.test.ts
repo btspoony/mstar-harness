@@ -23,7 +23,7 @@ import { historicalStore } from "./store-migration-fixtures.js";
 import { upgradeStoreMinimal } from "./execution-minimal-import.js";
 import { exportExecutionState } from "./execution-recovery.js";
 import { ACTIVATION_PROTOCOL_VERSION, activateStore, backupStore, ensureCollaborationAuthority } from "./store-activation.js";
-import { readCollaborationStage } from "./collaboration-store.js";
+import { initializeCollaborationStore, readCollaborationStage } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import {
   MIGRATION_15_SQL,
@@ -1931,6 +1931,11 @@ describe("store-db publication makes the canonical directory entry durable", () 
       }),
     );
     const context: StoreContext = { harnessDir, checkoutRoot: dir };
+    // The two-authority order needs the staged lane and an execution store before
+    // a manifest can be applied; neither is created by the apply itself.
+    // see docs/specs/architecture/collaboration-authority.md
+    (await initializeStore(context)).close();
+    await initializeCollaborationStore(resolveCollaborationLocation(context));
     const applied = await applyStoreMigration(context, await planStoreMigration(context));
     const laneState = async (): Promise<{ state: string; issues: unknown[] }> =>
       readCollaborationStage(resolveCollaborationLocation(context), ({ db, authority }) => ({
@@ -1941,7 +1946,7 @@ describe("store-db publication makes the canonical directory entry durable", () 
     const sourceBytes = readFileSync(join(projectsDir, "residuals.json"));
     const stagedIssues = (await laneState()).issues;
     expect(stagedIssues).toContainEqual(expect.objectContaining({ title: "Staged legacy residual" }));
-    expect(existsSync(join(harnessDir, "store.db"))).toBe(false);
+    expect(existsSync(join(harnessDir, "store.db"))).toBe(true);
 
     const refusal = await upgradeStoreMinimal({ context, operator: "fixture-operator", operationId: "staged-authority-upgrade" }).then(
       () => null,
