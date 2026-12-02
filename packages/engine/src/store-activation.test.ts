@@ -803,6 +803,20 @@ describe("store activation barrier", () => {
     expect(await executionCatalogCount(fixture.context)).toBe(deltaSize);
   });
 
+  test("activation on a pre-v24 execution store skips the marker gate and applies the delta", async () => {
+    const fixture = await deferredActivationFixture("activation-v23-");
+    const delta = fixture.manifest.catalog.entities.filter((entity) => entity.kind !== "project");
+    const rewound = new DatabaseSync(storeDb.storeDbPath(fixture.context));
+    try {
+      rewound.exec("delete from schema_version where version = 24; alter table store_meta drop column legacy_input_retirement;");
+    } finally {
+      rewound.close();
+    }
+    const activation = await activateStore(fixture.context, fixture.apply, attestation());
+    expect(activation.replayed).toBe(false);
+    expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
+  });
+
   test("an execution failure after the lane commits stays resumable and applies once on retry", async () => {
     const fixture = await deferredActivationFixture("activation-catalog-pending-");
     const delta = fixture.manifest.catalog.entities.filter((entity) => entity.kind !== "project");

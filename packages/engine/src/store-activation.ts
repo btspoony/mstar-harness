@@ -3788,9 +3788,17 @@ export async function activateStore(
     try {
       gate.db.exec("begin immediate");
       try {
-        const marker = gate.db.prepare("select legacy_input_retirement from store_meta where id = 1").get() as
-          | { legacy_input_retirement?: unknown }
-          | undefined;
+        // v24 introduced the marker; a pre-v24 execution store cannot carry it
+        // and keeps the existing activation path.
+        // see docs/specs/architecture/collaboration-authority.md
+        const hasMarkerColumn = (
+          gate.db.prepare("pragma table_info(store_meta)").all() as Array<{ name?: unknown }>
+        ).some((column) => column.name === "legacy_input_retirement");
+        const marker = hasMarkerColumn
+          ? (gate.db.prepare("select legacy_input_retirement from store_meta where id = 1").get() as
+              | { legacy_input_retirement?: unknown }
+              | undefined)
+          : undefined;
         if (marker?.legacy_input_retirement === "started") {
           throw Object.assign(
             new StoreActivationError(
