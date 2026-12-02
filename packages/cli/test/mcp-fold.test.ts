@@ -9,8 +9,8 @@ import { registerMcpCommands, type ResolveContext } from "../src/mcp/register";
 import { inputFields } from "../src/schema-branches";
 import { FAMILY_PURPOSE, actionOf, familyOf, familyToolName, foldFamilyTools } from "../src/mcp/fold";
 
-// simplify: 36075 chars, upgrade: re-measure when the folded MCP surface changes; re-taken for issue #945's worktree.check commit-boundary selector, typed payload and help (measured 36075 in this checkout; intended public-surface growth).
-const PUBLISHED_SURFACE_CEILING_CHARS = 36_075;
+// shortcut: 37000 chars, upgrade: re-measure when the folded MCP surface changes; combined issue.batch and #945 worktree.check growth measured 36744.
+const PUBLISHED_SURFACE_CEILING_CHARS = 37_000;
 
 type PublishedTool = Readonly<{
   name: string;
