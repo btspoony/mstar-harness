@@ -96,6 +96,7 @@ const inputSchema = z.object({
   migrationId: z.string().optional(),
   from: z.coerce.number().int().nonnegative().optional(),
   batch: z.string().optional(),
+  next: z.boolean().optional(),
 });
 type StoreInput = z.infer<typeof inputSchema>;
 const verbs = ["init", "upgrade", "migrate", "backup", "activate", "retire", "composite-abandon"] as const;
@@ -120,6 +121,7 @@ const optionFlags: Record<keyof StoreInput, string> = {
   migrationId: "--migration-id <uuid>",
   from: "--from <index>",
   batch: "--batch <uuid>",
+  next: "--next",
 };
 
 function ok(id: string, data: unknown): CommandEnvelope {
@@ -661,7 +663,20 @@ async function executeRemote(id: string, input: StoreInput, invocation: Invocati
       return ok(id, await admitRemoteBatch(context, manifest, input.from, required(input.project, "--project")));
     }
     if (verb === "migrate-dispatch") {
-      return ok(id, await dispatchRemoteBatch(context, required(input.batch, "--batch")));
+      // One item at a time: an exact intent, or the batch's next enqueued item.
+      if (input.operation !== undefined) {
+        if (input.batch !== undefined || input.next === true) {
+          throw new SddScriptError(
+            "migrate-dispatch takes either --operation <uuid> or --batch <uuid> --next, never both",
+            2,
+          );
+        }
+        return ok(id, await dispatchRemoteBatch(context, { operationId: input.operation }));
+      }
+      if (input.batch !== undefined && input.next === true) {
+        return ok(id, await dispatchRemoteBatch(context, { batchId: input.batch, next: true }));
+      }
+      throw new SddScriptError("migrate-dispatch needs --operation <uuid> or --batch <uuid> --next", 2);
     }
     if (verb === "migrate-receipt") {
       const receipt = await readRemoteJson(invocation, input.input, "--input");
@@ -689,7 +704,7 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
     observe: ["harness", "input"],
     "adopt-issue": ["harness", "project", "issue", "operation", "input"],
     "migrate-admit": ["harness", "project", "input", "from"],
-    "migrate-dispatch": ["harness", "batch"],
+    "migrate-dispatch": ["harness", "operation", "batch", "next"],
     "migrate-receipt": ["harness", "input"],
   };
   const optionKeys = optionsByVerb[verb];
@@ -703,7 +718,8 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
     operation: "caller-owned UUID for this adoption intent; unique across the repository",
     input: `path to the strict JSON document, or - for stdin; the document shape publishes as payloadSchemas.inputDocument in \`mstar schema --command ${id}\``,
     from: "zero-based index into the manifest's issues; each admission admits at most 100 items, and the milestone set rides only with --from 0",
-    batch: "the batch id migrate-admit returned; dispatching it issues that window's one send permit",
+    batch: "the batch id migrate-admit returned; with --next it dispatches the batch's next enqueued item",
+    next: "dispatch the batch's next enqueued item (requires --batch); the suffix stays enqueued for later dispatches",
   };
   const descriptions: Record<(typeof remoteVerbs)[number], string> = {
     status:
@@ -717,7 +733,7 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
     "migrate-admit":
       "Admit one bounded migration window from ONE complete observation. Every window item is identified by its migration key (migrationId + issueRef, or migrationId + milestones) and reports state replayed|outstanding: a recorded outcome is never sent again, and a provably-unsent abandoned item is re-admitted under attempt + 1 with a fresh operation id and the content present now. Only the requested window is validated, so an observation carrying earlier windows' real effects is expected. A conflict that a confirmed repair has merged is exempt from the binding's FIFO; any other unsettled intent outside this migration refuses remote.dispatch-refused. No permit is issued here: every outstanding item is frozen enqueued with no attempt id, so a lost admission response is provably unsent — dispatch the returned batch to send. Items outside the window are not examined.",
     "migrate-dispatch":
-      "Issue the ONE send permit for an admitted migration batch, in one transaction recording a distinct attempt id per item. A replay while no item of the batch holds a receipt returns the SAME permit and attempt ids; once any item holds one, the answer is state only and authorizes nothing. A batch item is never dispatched through outbox-dispatch.",
+      "Dispatch ONE enqueued item of an admitted migration batch: `--operation <uuid>` names the exact intent, `--batch <uuid> --next` takes the batch's next enqueued item. Only that item becomes unconfirmed (its own attempt id) and the single-item permit carries the frozen request, the admission observation, expiresAt and the remaining enqueued count; the suffix stays enqueued. A replay before that item's receipt returns the same permit and attempt id; a moved observation, an expired admission window or revoked access refuses with observation-stale, permit-expired or access-revoked and changes no row. A batch item is never dispatched through outbox-dispatch.",
     "migrate-receipt":
       "Settle every per-item outcome of one admitted batch in ONE transaction and invalidate the observation base at most once. A partial receipt is legal: unsettled items stay recoverable with outbox-reconcile, outbox-resolve or outbox-abandon.",
   };
@@ -735,7 +751,6 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
     flags: optionFlags[key],
     required:
       key === "harness" ||
-      (verb === "migrate-dispatch" && key === "batch") ||
       (verb === "migrate-receipt" && key === "input") ||
       (verb === "migrate-admit" && (key === "project" || key === "input")) ||
       (verb === "adopt-issue" && (key === "project" || key === "issue" || key === "operation" || key === "input")),

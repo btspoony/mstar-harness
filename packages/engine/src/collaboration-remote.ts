@@ -4148,37 +4148,36 @@ export type RemoteBatchAdmission = Readonly<{
   items: readonly RemoteBatchAdmissionItem[];
 }>;
 
-/** note: One window item of a batch permit: the request the host performs in array order. */
-export type RemoteMigrationPermitItem = Readonly<{
-  operationId: string;
-  state: "replayed" | "outstanding";
-  intentState: RemoteIntentState;
-  attemptId: string | null;
-  requestHash: string;
-  frozenRequest: RemoteIntentRequest;
-}>;
+/** note: One item's dispatch target: an exact intent of an admitted batch, or that batch's next enqueued item. */
+export type RemoteBatchDispatchTarget =
+  | Readonly<{ operationId: string }>
+  | Readonly<{ batchId: string; next: true }>;
 
 /**
- * note: `migrate-dispatch`: the one permit for an admitted batch — or, once any item of the batch
- * holds a receipt, a state answer that authorizes nothing.
+ * note: `migrate-dispatch` for ONE admitted item: its single-item permit, or — when the addressed
+ * item already holds an outcome — the batch's state answer (which authorizes nothing). The permit
+ * is bounded by the admission observation's window (`expiresAt`) and reports how many items of the
+ * batch are still enqueued after it.
  */
 export type RemoteBatchDispatch =
   | Readonly<{
       kind: "permit";
       version: 1;
       batchId: string;
+      operationId: string;
       attemptId: string;
+      replayed: boolean;
       binding: RemoteIntentBinding;
       observation: Readonly<{ generation: number; revision: number; asOf: string | null }>;
-      from: number;
-      itemCount: number;
-      replayed: boolean;
-      permits: readonly RemoteMigrationPermitItem[];
+      expiresAt: string;
+      requestHash: string;
+      frozenRequest: RemoteIntentRequest;
+      remaining: number;
     }>
   | Readonly<{
       kind: "state";
       batchId: string;
-      attemptId: string;
+      remaining: number;
       items: readonly Readonly<{ operationId: string; state: RemoteIntentState; attemptId: string | null }>[];
     }>;
 
@@ -4834,14 +4833,20 @@ export async function admitRemoteBatch(
 }
 
 /**
- * `migrate-dispatch` / `dispatchRemoteBatch`: issue the ONE send permit for an admitted migration
- * batch, marking every frozen item `unconfirmed` under its own attempt id in the same transaction.
- * Admission froze the window `enqueued` with no attempt id, so a lost admit response is provably
- * unsent. A lost dispatch response replays the identical permit and attempt ids while no item holds
- * a receipt; once one does, this verb answers state only and authorizes nothing.
+ * `migrate-dispatch` / `dispatchRemoteBatch`: dispatch ONE enqueued item of an admitted batch,
+ * atomically marking only that item `unconfirmed` under its own attempt id. The rest of the window
+ * stays `enqueued`, so a crash loses at most the one item whose permit the host already holds; the
+ * host appends every item it dispatched and submits one `migrate-receipt` after the last append.
+ * Each dispatch and each replay re-proves the admission observation (revision, window and current
+ * access) before it returns anything, and a refusal changes no row.
  */
-export async function dispatchRemoteBatch(context: StoreContext, batchId: string): Promise<RemoteBatchDispatch> {
-  const target = linearId(batchId, "batchId");
+export async function dispatchRemoteBatch(
+  context: StoreContext,
+  target: RemoteBatchDispatchTarget,
+): Promise<RemoteBatchDispatch> {
+  const byOperation = "operationId" in target;
+  const operationId = byOperation ? linearId(target.operationId, "operationId") : null;
+  const requestedBatch = byOperation ? null : linearId(target.batchId, "batchId");
   const selection = remoteSelection(resolveCollaborationLocation(context));
   if (selection.phase !== "active") {
     throw new StoreError(
@@ -4860,221 +4865,205 @@ export async function dispatchRemoteBatch(context: StoreContext, batchId: string
   }
   return withRemoteCacheWrite(context, (handle) => {
     const db = handle.db;
+    let batchId: string;
+    let addressed: OutboxIntentRow | null;
+    if (operationId !== null) {
+      addressed = intentRow(db, operationId);
+      const owner = batchIdOf(db, operationId);
+      if (owner === null) {
+        throw new StoreError(
+          "remote.dispatch-refused",
+          `Operation ${operationId} is not an item of a migration batch; dispatch it through ` +
+            "`mstar store collaboration remote outbox-dispatch --operation <uuid>`. Nothing was sent.",
+          { operationId, reason: "not-a-batch-item" },
+        );
+      }
+      batchId = owner;
+    } else {
+      batchId = requestedBatch!;
+      addressed = null;
+    }
     const batch = db
       .prepare(
-        "select batch_id, attempt_id, generation, project_key, observation_revision, as_of, item_count, from_index " +
+        "select batch_id, attempt_id, generation, project_key, observation_revision, as_of " +
           "from remote_outbox_batches where batch_id = ? and kind = 'migration'",
       )
-      .get(target) as Record<string, unknown> | undefined;
-    const fromIndex = typeof batch?.from_index === "number" ? batch.from_index : null;
-    const itemCount = typeof batch?.item_count === "number" ? batch.item_count : null;
+      .get(batchId) as Record<string, unknown> | undefined;
     if (
       batch === undefined ||
       typeof batch.attempt_id !== "string" ||
       typeof batch.generation !== "number" ||
       typeof batch.project_key !== "string" ||
-      fromIndex === null ||
-      itemCount === null
+      typeof batch.observation_revision !== "number"
     ) {
       throw new StoreError(
         "remote.intent-not-found",
-        `No migration batch ${target} is recorded in this cache; admit the window first and dispatch the batch id that ` +
-          "admission returns. Nothing was sent.",
-        { batchId: target },
+        `No migration batch ${batchId} is recorded in this cache; admit the window first and dispatch the batch id it ` +
+          "returns. Nothing was sent.",
+        { batchId },
       );
     }
     const generation = batch.generation;
     const projectKey = batch.project_key;
-    const attemptId = batch.attempt_id;
     if (generation !== selection.generation) {
       throw new StoreError(
         "collaboration.stale-binding",
-        `Batch ${target} belongs to generation ${String(generation)}, not the checked generation ` +
+        `Batch ${batchId} belongs to generation ${String(generation)}, not the checked generation ` +
           `${String(selection.generation)}; a dispatch of another generation is never admitted. Nothing was sent.`,
-        { batchId: target },
+        { batchId },
       );
     }
-    const members = (
-      db
+    const memberRows = () =>
+      (db
         .prepare(
-          "select operation_id, state, attempt_id, request_hash from remote_outbox where batch_id = ? order by rowid",
+          "select operation_id, state, attempt_id from remote_outbox where batch_id = ? order by rowid",
         )
-        .all(target) as Array<Record<string, unknown>>
-    ).map((row) => {
-      const state = row.state;
-      if (
-        typeof row.operation_id !== "string" ||
-        typeof row.request_hash !== "string" ||
-        typeof state !== "string" ||
-        !INTENT_STATES.includes(state as RemoteIntentState)
-      ) {
-        throw new StoreError(
-          "collaboration.unreadable",
-          `A recorded item of batch ${target} is unreadable, so no permit can be issued for it. Nothing was sent.`,
-          { batchId: target },
-        );
-      }
-      return {
-        operationId: row.operation_id,
-        state: state as RemoteIntentState,
-        attemptId: typeof row.attempt_id === "string" ? row.attempt_id : null,
-        requestHash: row.request_hash,
-      };
-    });
-    if (members.length === 0) {
-      throw new StoreError(
-        "store.corrupt",
-        `Batch ${target} records no item, so no permit can be issued for it. Inspect the cache; nothing was sent.`,
-        { batchId: target },
-      );
-    }
-    const first = members[0]!;
-    const permitted = (): RemoteMigrationPermitItem[] => {
-      const permits: RemoteMigrationPermitItem[] = [];
-      for (const member of members) {
-        const stored = storedRequest(intentRow(db, member.operationId));
-        assertFrozenBinding(db, stored.request.binding, member.operationId);
-        if (member.attemptId === null) {
+        .all(batchId) as Array<Record<string, unknown>>).map((row) => {
+        const state = row.state;
+        if (
+          typeof row.operation_id !== "string" ||
+          typeof state !== "string" ||
+          !INTENT_STATES.includes(state as RemoteIntentState)
+        ) {
           throw new StoreError(
             "collaboration.unreadable",
-            `Operation ${member.operationId} is unconfirmed without a recorded attempt id; nothing was sent.`,
-            { batchId: target, operationId: member.operationId },
+            `A recorded item of batch ${batchId} is unreadable, so no permit can be issued for it. Nothing was sent.`,
+            { batchId },
           );
         }
-        permits.push({
-          operationId: member.operationId,
-          state: "outstanding",
-          intentState: "unconfirmed",
-          attemptId: member.attemptId,
-          requestHash: member.requestHash,
-          frozenRequest: stored.request,
-        });
-      }
-      return permits;
-    };
-    const permitAnswer = (permits: readonly RemoteMigrationPermitItem[], replayed: boolean): RemoteBatchDispatch => ({
-      kind: "permit",
-      version: 1,
-      batchId: target,
-      attemptId,
-      binding: storedRequest(intentRow(db, first.operationId)).request.binding,
-      observation,
-      from: fromIndex,
-      itemCount,
-      replayed,
-      permits,
+        return {
+          operationId: row.operation_id,
+          state: state as RemoteIntentState,
+          attemptId: typeof row.attempt_id === "string" ? row.attempt_id : null,
+        };
+      });
+    const remainingCount = () =>
+      (db
+        .prepare("select count(*) as n from remote_outbox where batch_id = ? and state = 'enqueued'")
+        .get(batchId) as { n?: unknown }).n as number;
+    const stateAnswer = (): RemoteBatchDispatch => ({
+      kind: "state",
+      batchId,
+      remaining: remainingCount(),
+      items: memberRows(),
     });
-    const observationAsOf = typeof batch.as_of === "string" ? batch.as_of : null;
-    const observationAt = observationAsOf === null ? Number.NaN : Date.parse(observationAsOf);
-    const observation = {
-      generation,
-      revision: typeof batch.observation_revision === "number" ? batch.observation_revision : 0,
-      asOf: observationAsOf,
-    };
-    const expiresAt = Number.isFinite(observationAt)
-      ? new Date(observationAt + REMOTE_SCOPE_TTL_MS).toISOString()
-      : null;
-    const dispatched = members.every((member) => member.state === "unconfirmed");
-    const frozen = members.every((member) => member.state === "enqueued");
-    const receiptRow = db
-      .prepare(
-        `select count(*) as n from remote_outbox_receipts where operation_id in (${members.map(() => "?").join(", ")})`,
-      )
-      .get(...members.map((member) => member.operationId)) as { n?: unknown };
-    const receipted = typeof receiptRow.n === "number" ? receiptRow.n : 0;
-    // A recorded receipt — or any item that already left the frozen state — ends the permit: the
-    // remaining items are settled through the outbox verbs, never by a second send.
-    const settled = members.some((member) => member.state !== "enqueued" && member.state !== "unconfirmed");
-    if (!dispatched && !frozen && receipted === 0) {
+    if (addressed === null) {
+      const next = db
+        .prepare("select operation_id from remote_outbox where batch_id = ? and state = 'enqueued' order by rowid limit 1")
+        .get(batchId) as { operation_id?: unknown } | undefined;
+      if (typeof next?.operation_id !== "string") return stateAnswer();
+      addressed = intentRow(db, next.operation_id);
+    }
+    const item = addressed;
+    if (item.projectKey !== projectKey) {
       throw new StoreError(
         "collaboration.unreadable",
-        `Batch ${target} mixes dispatched and undispatched items with no receipt to explain it, so its permit cannot be ` +
-          "reproduced. Inspect each item with `mstar store collaboration remote outbox-show --harness <abs> --operation " +
-          "<uuid>`; nothing was sent.",
-        { batchId: target },
+        `Batch ${batchId} names project ${String(projectKey)}, but its item ${item.operationId} belongs to ` +
+          `${item.projectKey}; no permit can be issued. Nothing was sent.`,
+        { batchId, operationId: item.operationId },
       );
     }
-    if (receipted > 0 || settled) {
-      return {
-        kind: "state",
-        batchId: target,
-        attemptId,
-        items: members.map((member) => ({
-          operationId: member.operationId,
-          state: member.state,
-          attemptId: member.attemptId,
-        })),
-      } satisfies RemoteBatchDispatch;
-    }
-    if (dispatched) {
-      // The permit replays only while the observation that authorized it is inside its own
-      // freshness window: an expired observation cannot re-authorize the frozen requests, and the
-      // refusal discloses attempt ids (to settle each item) but never a readable request.
+    const stored = storedRequest(item);
+    assertFrozenBinding(db, stored.request.binding, item.operationId);
+    const asOf = typeof batch.as_of === "string" ? batch.as_of : null;
+    const observation = {
+      generation,
+      revision: batch.observation_revision,
+      asOf,
+    };
+    const expiresAtMs = asOf === null ? Number.NaN : Date.parse(asOf) + REMOTE_SCOPE_TTL_MS;
+    const expiresAt = Number.isFinite(expiresAtMs) ? new Date(expiresAtMs).toISOString() : null;
+    // Every dispatch — first or replay — proves the admission observation on the row it just read:
+    // a moved base, an expired window or revoked access refuses before any row changes.
+    const assertWindow = (): void => {
+      const current = observationRevisionOf(db, generation, projectKey);
+      if (current !== observation.revision) {
+        throw new StoreError(
+          "collaboration.observation-stale",
+          `The observation of project ${projectKey} moved since batch ${batchId} was admitted (revision ` +
+            `${String(observation.revision)} at admission, ${String(current)} now), so its items can no longer be ` +
+            "dispatched. Observe the whole scope again and re-admit the window; no permit was issued and nothing changed.",
+          { batchId, observation, currentRevision: current },
+        );
+      }
       if (expiresAt === null || Date.now() > Date.parse(expiresAt)) {
         throw new StoreError(
           "remote.dispatch-refused",
-          `The permit for batch ${target} expired at ${expiresAt ?? "an unrecorded time"}: the observation that ` +
+          `The permit window of batch ${batchId} closed at ${expiresAt ?? "an unrecorded time"}: the observation that ` +
             "authorized it began its provider traversal at " +
-            `${observationAsOf ?? "an unrecorded time"}, outside the ${String(REMOTE_SCOPE_TTL_MS / 1000)}-second ` +
-            "freshness window. No frozen request is disclosed and no send is authorized. Record each item's observed " +
-            "outcome with `migrate-receipt` (a provably unsent item takes a `not-sent` receipt), abandon it with " +
-            "`outbox-abandon`, then re-observe and re-admit the window under the next attempt.",
+            `${asOf ?? "an unrecorded time"}, outside the ${String(REMOTE_SCOPE_TTL_MS / 1000)}-second freshness ` +
+            "window. No permit is issued and nothing changed; record the observed outcomes of the items you dispatched " +
+            "(a provably unsent one takes a `not-sent` receipt), abandon them, then re-observe and re-admit the window.",
           {
             reason: "permit-expired",
-            batchId: target,
+            batchId,
             observation,
             expiresAt,
-            items: members.map((member) => ({
-              operationId: member.operationId,
-              attemptId: member.attemptId,
-              issueRef: issueRefOfIntent(db, member.operationId),
-            })),
+            items: memberRows().filter((member) => member.state === "unconfirmed"),
           },
         );
       }
-      return permitAnswer(permitted(), true);
-    }
-    // A fresh dispatch re-proves the observation and writer on the row this transaction reads: the
-    // sample that admitted the window may have aged out while the lane waited.
-    assertScopeCurrent(
-      scopeRow(db, generation, projectKey),
-      storedRequest(intentRow(db, first.operationId)).request.binding,
-      (detail): never => {
+      const writerId = (() => {
+        const scope = scopeRow(db, generation, projectKey);
+        return typeof scope?.writer_id === "string" ? scope.writer_id : null;
+      })();
+      if (
+        readPermission(db, generation, projectKey) !== "full" ||
+        stored.request.binding.writerId === null ||
+        writerId !== stored.request.binding.writerId
+      ) {
         throw new StoreError(
-          "remote.dispatch-refused",
-          `${detail} No permit was issued for batch ${target}; re-observe the scope and rerun this dispatch.`,
-          { batchId: target },
-        );
-      },
-    );
-    const at = nowRfc3339();
-    const mark = db.prepare(
-      "update remote_outbox set state = 'unconfirmed', attempt_id = ?, updated_at = ? " +
-        "where operation_id = ? and state = 'enqueued'",
-    );
-    const permits: RemoteMigrationPermitItem[] = [];
-    for (const member of members) {
-      const stored = storedRequest(intentRow(db, member.operationId));
-      assertFrozenBinding(db, stored.request.binding, member.operationId);
-      const itemAttempt = randomUUID();
-      const changed = mark.run(itemAttempt, at, member.operationId) as { changes?: number };
-      if (changed.changes !== 1) {
-        throw new StoreError(
-          "remote.dispatch-refused",
-          `Operation ${member.operationId} changed state while its batch permit was issued; no permit was returned.`,
-          { batchId: target, operationId: member.operationId },
+          "remote.revoked",
+          `This checkout's access to project ${projectKey} is revoked or no longer current, so batch ${batchId} ` +
+            `cannot be dispatched. Reverify the scope and resubmit an observation; no permit was issued and nothing changed.`,
+          { batchId, operationId: item.operationId, reason: "access-revoked" },
         );
       }
-      permits.push({
-        operationId: member.operationId,
-        state: "outstanding",
-        intentState: "unconfirmed",
-        attemptId: itemAttempt,
-        requestHash: member.requestHash,
-        frozenRequest: stored.request,
-      });
+    };
+    const permitAnswer = (attemptId: string, replayed: boolean): RemoteBatchDispatch => ({
+      kind: "permit",
+      version: 1,
+      batchId,
+      operationId: item.operationId,
+      attemptId,
+      replayed,
+      binding: stored.request.binding,
+      observation,
+      expiresAt: expiresAt!,
+      requestHash: item.requestHash,
+      frozenRequest: stored.request,
+      remaining: remainingCount(),
+    });
+    if (item.state === "unconfirmed") {
+      if (item.attemptId === null) {
+        throw new StoreError(
+          "collaboration.unreadable",
+          `Operation ${item.operationId} is unconfirmed without a recorded attempt id, so its permit cannot be ` +
+            "reproduced. Nothing was sent.",
+          { batchId, operationId: item.operationId },
+        );
+      }
+      assertWindow();
+      return permitAnswer(item.attemptId, true);
     }
-    return permitAnswer(permits, false);
+    if (item.state !== "enqueued") return stateAnswer();
+    assertWindow();
+    const attemptId = randomUUID();
+    const changed = db
+      .prepare(
+        "update remote_outbox set state = 'unconfirmed', attempt_id = ?, updated_at = ? " +
+          "where operation_id = ? and state = 'enqueued'",
+      )
+      .run(attemptId, nowRfc3339(), item.operationId) as { changes?: number };
+    if (changed.changes !== 1) {
+      throw new StoreError(
+        "remote.dispatch-refused",
+        `Operation ${item.operationId} changed state while its permit was issued; no permit was returned and nothing ` +
+          "changed.",
+        { batchId, operationId: item.operationId },
+      );
+    }
+    return permitAnswer(attemptId, false);
   });
 }
 
@@ -5811,7 +5800,8 @@ export async function dispatchRemoteIntent(
       throw new StoreError(
         "remote.dispatch-refused",
         `Operation ${target} belongs to migration batch ${batchId}; a batch item is dispatched only through ` +
-          `\`mstar store collaboration remote migrate-dispatch --harness <abs> --batch ${batchId}\`. Nothing was sent.`,
+          `\`mstar store collaboration remote migrate-dispatch --harness <abs> --operation ${target}\` ` +
+          `(or its batch's next item with \`--batch ${batchId} --next\`). Nothing was sent.`,
         { operationId: target, reason: "batch-item", batchId },
       );
     }

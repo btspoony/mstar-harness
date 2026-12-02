@@ -106,7 +106,7 @@ function recoveryFor(code: string, verb: OutboxVerb, details?: Record<string, un
     if (verb === "outbox-dispatch") {
       if (details?.reason === "batch-item") {
         const batch = typeof details.batchId === "string" ? details.batchId : "<batch id>";
-        return `This intent belongs to migration batch ${batch}; a batch item is dispatched only with mstar store collaboration remote migrate-dispatch --harness <abs> --batch ${batch}, and its outcome is settled with migrate-receipt. A single-item dispatch never sends it.`;
+        return `This intent belongs to migration batch ${batch}; a batch item is dispatched only with mstar store collaboration remote migrate-dispatch --harness <abs> --operation <uuid> (or the batch's next item with --batch ${batch} --next), and its outcome is settled with migrate-receipt. A single-item dispatch never sends it.`;
       }
       return "The named intent is not dispatchable in its recorded state. Read it with mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>; an enqueued reviewed resolution still needs the host fork observation through mstar store collaboration remote outbox-dispatch --harness <abs> --operation <uuid> --input <file|->, an uncertain send is reconciled under its original binding with mstar store collaboration remote outbox-reconcile --harness <abs> --input <file|->, and a moved base needs a fresh observation before a new intent. Never reuse a dispatched operation id.";
     }

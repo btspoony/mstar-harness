@@ -149,7 +149,6 @@ export type {
   RemoteBatchDispatch,
   RemoteBatchReceiptItem,
   RemoteBatchReceiptResult,
-  RemoteMigrationPermitItem,
   ScopeCapabilities,
   ScopeCheck,
   ScopeOutcome,
