@@ -788,10 +788,12 @@ describe("schema selector routes", () => {
     };
     expect(publishedCommitBoundary.properties.maxCommits).toMatchObject({ minimum: 1, maximum: 1500 });
     expect(publishedCommitBoundary.properties.timeoutMs).toMatchObject({ minimum: 1, maximum: 2_147_483_647 });
-    // The command contract names its two-phase range admission and the named
-    // walk timeout, so the schema surface publishes the refusal a caller can meet.
-    expect(envelope.data.descriptor.description).toContain("two-phase");
+    // The command contract names its single bounded walk and the named
+    // refusals a caller can meet; the retired two-phase claim is gone.
+    expect(envelope.data.descriptor.description).toContain("reverse-topological");
+    expect(envelope.data.descriptor.description).toContain("traversal bound");
     expect(envelope.data.descriptor.description).toContain("worktree.commit.range-timeout");
+    expect(envelope.data.descriptor.description).not.toContain("two-phase");
     expect(envelope.data.descriptor.payloadSchemas).toHaveProperty("tracks");
     expect(envelope.data.descriptor.payloadSchemas).toHaveProperty("commitBoundary");
   });

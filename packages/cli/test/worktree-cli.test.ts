@@ -851,9 +851,19 @@ describe("mstar worktree check — commit boundary (--commit-boundary)", () => {
     expect(helpText).toContain("process group");
     expect(helpText).toContain("win32");
     expect(helpText).toContain("grace");
-    expect(helpText).toContain("two-phase");
+    expect(helpText).toContain("reverse-topological");
+    expect(helpText).toContain("traversal bound");
+    expect(helpText).toContain("after enumeration");
     expect(helpText).toContain("worktree.commit.range-timeout");
+    expect(helpText).toContain("worktree.commit.range-too-large");
+    expect(helpText).toContain("attempts to terminate");
+    expect(helpText).toContain("does not confirm a descendant exited");
+    expect(helpText).toContain("reported separately");
     expect(helpText).toContain("cancelled");
+    // The retired two-phase and confirmed-cleanup claims are gone.
+    expect(helpText).not.toContain("two-phase");
+    expect(helpText).not.toContain("still cleans up");
+    expect(helpText).not.toContain("terminates the active tree");
   });
 });
 

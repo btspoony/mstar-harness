@@ -160,10 +160,19 @@ describe("worktree commit boundary payload", () => {
     expect(published.properties?.testCommand?.description).toContain("win32");
     expect(published.properties?.testCommand?.description).toContain("unconfirmed");
     expect(published.properties?.testCommand?.description).toContain("grace");
-    // The command contract names the two-phase range admission and its named
-    // walk timeout, so a refused range is discoverable before it happens.
-    expect(worktreeCheckDefinition().description).toContain("two-phase");
+    // The command contract names the single bounded walk and its named
+    // refusals, so a refused range is discoverable before it happens.
+    expect(worktreeCheckDefinition().description).toContain("reverse-topological");
+    expect(worktreeCheckDefinition().description).toContain("traversal bound");
     expect(worktreeCheckDefinition().description).toContain("worktree.commit.range-timeout");
+    expect(worktreeCheckDefinition().description).toContain("worktree.commit.range-too-large");
+    expect(worktreeCheckDefinition().description).toContain("after enumeration");
+    expect(worktreeCheckDefinition().description).not.toContain("two-phase");
+    // Cancellation and cleanup are attempt-only: the bounded return makes no
+    // claim that a descendant exited and leftovers are reported separately.
+    expect(published.properties?.maxCommits?.description).toContain("after the range is enumerated");
+    expect(published.properties?.testCommand?.description).toContain("attempts to terminate");
+    expect(published.properties?.testCommand?.description).toContain("reported separately");
   });
 
   test("family validates commitBoundary at the input boundary", async () => {
