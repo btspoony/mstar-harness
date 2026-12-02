@@ -34,7 +34,6 @@ import { discoverCatalog, importCatalog, planCatalogImport, verifyCatalogImport 
 import { scaffoldHarness } from "./path.js";
 import { createFsStore, setArtifactStore } from "./store.js";
 import { assertCatalogExecutionCommitted } from "./catalog-registration.js";
-import { findRegisteredWorkflow, validateStatus } from "./status.js";
 import { createExecutionWorkflow, readExecutionState } from "./execution-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { initializeCollaborationStore, readCollaborationAuthority, writeCollaborationBinding } from "./collaboration-store.js";

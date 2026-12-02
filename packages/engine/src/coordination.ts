@@ -93,7 +93,7 @@ import { assertCatalogExecutionCommittedWith } from "./catalog-registration.js";
 import { CatalogError } from "./catalog.js";
 import { PlanPathError, planDeclaredHeaders, resolveRegisteredPlanFile, type RegisteredPlanFile } from "./plan-path.js";
 import { isDistinctCheckout, readMainWorktree, type MainWorktreeInfo } from "./worktree.js";
-import { findRegisteredWorkflow, rowPlanIds, validatePlanRow, type PlanRow } from "./status.js";
+import { rowPlanIds, validatePlanRow, type PlanRow } from "./status.js";
 import {
   StoreError,
   openStore,
