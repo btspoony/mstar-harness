@@ -1178,6 +1178,12 @@ describe("trusted root, author.declared ignore, and host capability", () => {
     expect(await skillRoot.execute({ host: "devin", skill: "sample" }, context)).toMatchObject({
       status: "ok", data: { root: "./skills/sample" },
     });
+    expect(await detect.execute({ signals: "qoder,Agent,subagent_type" }, context)).toMatchObject({
+      status: "ok", data: { host: "qoder" },
+    });
+    expect(await skillRoot.execute({ host: "qoder", skill: "sample" }, context)).toMatchObject({
+      status: "ok", data: { root: "./skills/sample" },
+    });
     for (const signals of ["", "unknown"]) {
       expect(await detect.execute({ signals }, context)).toMatchObject({ status: "usage" });
     }

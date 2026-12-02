@@ -16,6 +16,7 @@ describe("mstar host detect — tool-shape host matrix", () => {
     { signals: "subagent", host: "dsh" },
     { signals: "Agent,AgentSwarm", host: "kimi" },
     { signals: "Agent,EnterPlanMode,TodoWrite", host: "zcode" },
+    { signals: "qoder,Agent,subagent_type", host: "qoder" },
     { signals: "plan_slash,goal", host: "codex" },
     { signals: "invoke_subagent,ask_question,update_steps", host: "agy" },
   ];
