@@ -5354,7 +5354,7 @@ describe("remote outbox lifecycle", () => {
       (change?.project?.catalogEntities as Array<{ id: string; documentKind: string | null }>).find(
         (entity) => entity.id === "doc-legacy-roadmap",
       ),
-    ).toMatchObject({ documentKind: "other" });
+    ).toMatchObject({ documentKind: "roadmap" });
 
     const reconciled = await reconcileRemoteIntent(
       cache.context,
@@ -5400,6 +5400,114 @@ describe("remote outbox lifecycle", () => {
     expect(conflicted.state).toBe("conflict");
     const inspected = await readRemoteIntent(cache.context, operationId);
     expect(inspected.state).toBe("conflict");
+  });
+
+  test("a project-replace resolution carrying the catalog arrays refuses and writes no intent", async () => {
+    const cache = await outboxCache("outbox-resolution-catalog-freeze");
+    const conflicted = "00000000-0000-4000-8000-0000000000f3";
+    await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, conflicted));
+    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, conflicted));
+    const competing = forkRecords(cache.fixture);
+    const heads = competing.map((record) => remoteEventHead(record.event as RemoteEvent)).sort();
+    await recordRemoteReceipt(
+      cache.context,
+      receiptInput(cache.commit, conflicted, attemptId, (await readRemoteIntent(cache.context, conflicted)).requestHash, {
+        kind: "conflict",
+        expectedHeads: [OBSERVED_PROJECT_HEAD],
+        observedHeads: heads,
+        observedRecords: competing,
+      }),
+    );
+    const before = outboxRows(cache.dbPath).length;
+    const resolutionId = "00000000-0000-4000-8000-0000000000f4";
+    const snapshot = completeSnapshot();
+    const resolutionEvent = {
+      version: 1,
+      repoKey: cache.fixture.repoKey,
+      projectId: SELECTED_PROJECT.localProjectId,
+      operationId: resolutionId,
+      parents: heads,
+      change: {
+        kind: "project-replace",
+        project: {
+          ...completeProjectSubject(),
+          catalogEntities: snapshot.project.catalogEntities,
+          catalogLinks: snapshot.project.catalogLinks,
+        },
+      },
+    };
+    await expect(
+      prepareRemoteResolution(cache.context, conflicted, {
+        operationId: resolutionId,
+        operator: "project-manager",
+        reason: "resolve the fork",
+        event: resolutionEvent as never,
+      }),
+    ).rejects.toMatchObject({ code: "remote.input-invalid" });
+    expect(outboxRows(cache.dbPath)).toHaveLength(before);
+  });
+
+  test("conflict evidence keeps a legacy roadmap event and the head computed from its original content", async () => {
+    const cache = await outboxCache("outbox-legacy-roadmap-conflict");
+    const operationId = "00000000-0000-4000-8000-0000000000f5";
+    const intent = await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, operationId));
+    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, operationId));
+    const roadmapProject = {
+      ...completeProjectSubject(),
+      catalogEntities: [
+        {
+          kind: "document",
+          id: "doc-legacy-roadmap",
+          title: "Legacy roadmap",
+          description: null,
+          documentKind: "roadmap",
+          lifecycle: "active",
+          revision: 3,
+        },
+      ],
+      catalogLinks: [],
+    };
+    const competingOperationId = "00000000-0000-4000-8000-0000000000f6";
+    const roadmapEvent = {
+      version: 1,
+      repoKey: cache.fixture.repoKey,
+      projectId: SELECTED_PROJECT.localProjectId,
+      operationId: competingOperationId,
+      parents: ["8".repeat(64)],
+      change: { kind: "project-replace", project: roadmapProject },
+    };
+    const otherEvent = {
+      ...roadmapEvent,
+      change: {
+        kind: "project-replace",
+        project: {
+          ...roadmapProject,
+          catalogEntities: roadmapProject.catalogEntities.map((entity) => ({ ...entity, documentKind: "other" })),
+        },
+      },
+    };
+    const roadmapHead = remoteEventHead(roadmapEvent as unknown as RemoteEvent);
+    expect(roadmapHead).not.toBe(remoteEventHead(otherEvent as unknown as RemoteEvent));
+    const conflicting = {
+      identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
+      recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee0f",
+      event: roadmapEvent,
+    };
+    const conflicted = await recordRemoteReceipt(
+      cache.context,
+      receiptInput(cache.commit, operationId, attemptId, intent.requestHash, {
+        kind: "conflict",
+        expectedHeads: [OBSERVED_PROJECT_HEAD],
+        observedHeads: [roadmapHead],
+        observedRecords: [conflicting],
+      }),
+    );
+    expect(conflicted.state).toBe("conflict");
+    const inspected = await readRemoteIntent(cache.context, operationId);
+    const outcome = inspected.receipts[0]?.outcome as
+      | { observedRecords?: Array<{ event?: { change?: { project?: { catalogEntities?: Array<{ documentKind?: string }> } } } }> }
+      | undefined;
+    expect(outcome?.observedRecords?.[0]?.event?.change?.project?.catalogEntities?.[0]?.documentKind).toBe("roadmap");
   });
 
   test("an observation whose project document omits the catalog arrays is admitted as an empty catalog", async () => {

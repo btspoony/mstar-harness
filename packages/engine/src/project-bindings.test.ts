@@ -381,4 +381,71 @@ describe("remote project binding", () => {
     );
     expect(linked).toMatchObject({ kind: "plan", id: "remote-plan", revision: 2 });
   });
+
+  test("a bound project with no observation still exists, links and shows", async () => {
+    const fixture = createRemoteScope(ROOT, "remote-project-no-observation");
+    const commit = fixture.publish();
+    const context = fixture.context();
+    await bindRemoteAuthority(context, fixture.batch(commit));
+
+    expect(await projectExists(context, REMOTE_IDS.projectId)).toBe(true);
+    expect(await readProjectIdentity(context, REMOTE_IDS.projectId)).toMatchObject({
+      projectId: REMOTE_IDS.projectId,
+      title: REMOTE_IDS.projectId,
+      lifecycle: "active",
+    });
+    expect((await readProjectBinding(context, REMOTE_IDS.projectId)).kind).toBe("bound");
+
+    (await initializeStore(context)).close();
+    await registerCatalogEntity(
+      context,
+      { kind: "plan", id: "remote-plan-no-observation", title: "Plan", rootKind: "plans", relativePath: "plan.md" },
+      { operationId: "remote-plan-no-observation", actor: "test" },
+    );
+    expect(
+      await linkCatalogEntities(
+        context,
+        {
+          from: { kind: "plan", id: "remote-plan-no-observation" },
+          relation: "belongs-to",
+          to: { kind: "project", id: REMOTE_IDS.projectId },
+        },
+        { operationId: "remote-link-no-observation", actor: "test" },
+      ),
+    ).toMatchObject({ kind: "plan", id: "remote-plan-no-observation", revision: 2 });
+  });
+
+  test("a stale observation does not erase a bound project", async () => {
+    const fixture = createRemoteScope(ROOT, "remote-project-stale-observation");
+    const commit = fixture.publish();
+    const context = fixture.context();
+    await bindRemoteAuthority(context, fixture.batch(commit));
+    const check = positiveCheck();
+    await ingestRemoteObservation(context, submission(commit, check, completeSnapshot(check), 0));
+    const lane = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
+    try {
+      lane.prepare("update remote_bindings set verified_at = ? where generation = 3").run(
+        new Date(Date.now() - 3_600_000).toISOString(),
+      );
+    } finally {
+      lane.close();
+    }
+
+    expect(await projectExists(context, REMOTE_IDS.projectId)).toBe(true);
+    expect(await readProjectIdentity(context, REMOTE_IDS.projectId)).toMatchObject({ projectId: REMOTE_IDS.projectId });
+    expect((await readProjectBinding(context, REMOTE_IDS.projectId)).kind).toBe("bound");
+    (await initializeStore(context)).close();
+    await registerCatalogEntity(
+      context,
+      { kind: "plan", id: "remote-plan-stale", title: "Plan", rootKind: "plans", relativePath: "plan.md" },
+      { operationId: "remote-plan-stale", actor: "test" },
+    );
+    expect(
+      await linkCatalogEntities(
+        context,
+        { from: { kind: "plan", id: "remote-plan-stale" }, relation: "belongs-to", to: { kind: "project", id: REMOTE_IDS.projectId } },
+        { operationId: "remote-link-stale", actor: "test" },
+      ),
+    ).toMatchObject({ kind: "plan", id: "remote-plan-stale", revision: 2 });
+  });
 });

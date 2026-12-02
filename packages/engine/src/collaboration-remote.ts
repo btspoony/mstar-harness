@@ -597,10 +597,17 @@ function catalogEntity(value: unknown, path: string): RemoteCatalogEntity {
   };
 }
 
-/** Reading a legacy project catalog: the retired roadmap kind maps to `other` at the same identity. */
+/**
+ * Validate one legacy project-catalog row WITHOUT changing its content: the retired `roadmap`
+ * document kind is legal evidence there, and an event's provider head is computed over exactly
+ * what the provider wrote. Presentation normalizes it later (normalizeRetiredDocumentKind).
+ */
 function legacyCatalogEntity(value: unknown, path: string): RemoteCatalogEntity {
-  const normalized = isRecord(value) && value.documentKind === "roadmap" ? { ...value, documentKind: "other" } : value;
-  return catalogEntity(normalized, path);
+  if (isRecord(value) && value.documentKind === "roadmap") {
+    const validated = catalogEntity({ ...value, documentKind: "other" }, path);
+    return { ...validated, documentKind: "roadmap" as RemoteCatalogEntity["documentKind"] };
+  }
+  return catalogEntity(value, path);
 }
 
 function catalogLink(value: unknown, path: string): RemoteCatalogLink {
@@ -4746,7 +4753,7 @@ export async function prepareRemoteResolution(
     assertFrozenBinding(db, stored.request.binding, conflicted);
     assertAdmittedLane(admittedLane(context), original, stored.request.binding, conflicted, "a reviewed resolution");
     const binding = stored.request.binding;
-    const event = remoteEvent(resolution.event, binding);
+    const event = remoteEvent(resolution.event, binding, undefined, "resolution.event", "freeze");
     if (event.operationId !== operationId) {
       invalid("resolution.event.operationId", "must name the resolution's own operation id");
     }

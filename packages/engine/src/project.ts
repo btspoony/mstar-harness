@@ -9,11 +9,11 @@ import { assertSafePathComponent } from "./path.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import {
   openCollaborationStore,
+  readCollaborationBinding,
   readCollaborationObservation,
   withCollaborationWrite,
   type CollaborationObservation,
   type CollaborationStamp,
-  type CompleteCollaborationObservation,
 } from "./collaboration-store.js";
 import {
   normalizeSeverity,
@@ -485,25 +485,21 @@ function bindingRow(db: StoreDb, projectId: string): ProjectBinding | null {
 export async function readProjectBinding(
   context: StoreContext,
   projectId: string,
-): Promise<ProjectBindingRead & { collaboration: CompleteCollaborationObservation }> {
+): Promise<ProjectBindingRead & { collaboration: CollaborationObservation }> {
   if (typeof projectId !== "string" || projectId.trim() === "") {
     throw new BindingError("linear.binding-invalid", "A non-empty project id is required.");
   }
   const id = projectId.trim();
   if (resolveCollaborationLocation(context).mode === "remote") {
-    const { openRemoteReadView, remoteCollaborationObservation, requireRemoteProjects } = await import(
-      "./collaboration-remote-read.js"
-    );
+    const { openRemoteReadView, remoteCollaborationObservation } = await import("./collaboration-remote-read.js");
     const view = await openRemoteReadView(context, [id]);
-    const evidence = requireRemoteProjects(view, [id])[0]!;
-    const collaboration = remoteCollaborationObservation(view, { kind: "project", key: id });
-    if (collaboration.completeness !== "complete") {
-      throw new StoreError(
-        "collaboration.observation-incomplete",
-        `The remote binding for project ${id} is not a complete, current observation.`,
-        { projectId: id },
-      );
+    const evidence = view.projects.get(id);
+    if (evidence === undefined) {
+      throw new BindingError("linear.binding-absent", `Project ${id} is not one of the selected remote projects.`);
     }
+    const collaboration = remoteCollaborationObservation(view, { kind: "project", key: id });
+    // The admitted binding is the correspondence; a missing/stale/incomplete observation only makes the optional
+    // metadata (provider scope revision, asOf) older, never absent.
     return {
       kind: "bound",
       binding: {
@@ -756,38 +752,45 @@ function projectRow(db: StoreDb, projectId: string): ProjectIdentity | null {
 export async function readProjectIdentity(context: StoreContext, projectId: string): Promise<ProjectIdentity | null> {
   if (typeof projectId !== "string" || projectId.trim() === "") return null;
   const id = projectId.trim();
-  if (resolveCollaborationLocation(context).mode === "remote") {
-    const { openRemoteReadView, remoteProjectIdentities } = await import("./collaboration-remote-read.js");
-    const view = await openRemoteReadView(context);
-    const evidence = view.projects.get(id);
-    // A bound selected project is identity even when its journal never carried a portable project row: the binding id
-    // is the fallback identity, exactly like the projects view.
-    if (evidence === undefined) return null;
-    const identity = remoteProjectIdentities(view, [id]).find((row) => row.id === id);
-    if (identity === undefined) {
-      return {
-        projectId: id,
-        title: id,
-        description: null,
-        relativePath: null,
-        lifecycle: "active",
-        revision: Math.max(1, evidence.revision),
-        registeredAt: null,
-        updatedAt: null,
-        sourceHash: null,
-      };
-    }
-    return {
+  const location = resolveCollaborationLocation(context);
+  if (location.mode === "remote") {
+    // The admitted selection/binding is the existence proof; an observation only enriches the optional metadata.
+    const selected = location.selection?.projects.some((project) => project.localProjectId === id) ?? false;
+    const binding = readCollaborationBinding(context);
+    if (!selected || binding === null || binding.version !== 3 || binding.state !== "active") return null;
+    const fallback: ProjectIdentity = {
       projectId: id,
-      title: identity.title,
-      description: identity.description,
+      title: id,
+      description: null,
       relativePath: null,
-      lifecycle: identity.lifecycle,
-      revision: identity.revision,
+      lifecycle: "active",
+      revision: 1,
       registeredAt: null,
       updatedAt: null,
       sourceHash: null,
     };
+    try {
+      const { openRemoteReadView, remoteProjectIdentities } = await import("./collaboration-remote-read.js");
+      const view = await openRemoteReadView(context);
+      const identity = remoteProjectIdentities(view, [id]).find((row) => row.id === id);
+      if (identity !== undefined) {
+        return {
+          projectId: id,
+          title: identity.title,
+          description: identity.description,
+          relativePath: null,
+          lifecycle: identity.lifecycle,
+          revision: identity.revision,
+          registeredAt: null,
+          updatedAt: null,
+          sourceHash: null,
+        };
+      }
+      return { ...fallback, revision: Math.max(1, view.projects.get(id)?.revision ?? 1) };
+    } catch {
+      // A missing, incomplete, unavailable or stale observation (or a cache read problem) never erases the admitted identity.
+      return fallback;
+    }
   }
   const handle = await openCollaborationStore(context, "read");
   try {
