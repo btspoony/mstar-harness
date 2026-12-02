@@ -1941,6 +1941,31 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
+  test("a partial discovery output is refused before any checkout or test command", async () => {
+    const root = tmpRoot("worktree-boundary-env-partial-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const marker = join(root, "command-ran");
+      const gitPath = fakeGitFixture(
+        root,
+        `if [ "$1" = "rev-parse" ] && [ "$2" = "--local-env-vars" ]; then printf 'GIT_DIR\\nGIT_INDEX_FILE\\n'; exit 0; fi`,
+      );
+      const result = await commitBoundaryCheck(
+        { repo, base, head: "HEAD", testCommand: `: > ${JSON.stringify(marker)}` },
+        { gitPath },
+      );
+      expect(codesOf(result)).toEqual(["worktree.commit.env-unresolved"]);
+      const v = findViolation(result, "worktree.commit.env-unresolved")!;
+      expect(v.message).toContain("incomplete variable set");
+      expect(v.message).toContain("GIT_ALTERNATE_OBJECT_DIRECTORIES");
+      expect(existsSync(marker)).toBe(false);
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("a stalled local-env discovery is cancelled with the invocation signal", async () => {
     const root = tmpRoot("worktree-boundary-env-abort-");
     try {

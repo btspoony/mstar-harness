@@ -913,15 +913,25 @@ const COMMIT_BOUNDARY_OUTPUT_TAIL = 2000;
 
 type ProcessTermination = "process-group" | "direct-child" | "none";
 
-const REPOSITORY_LOCAL_GIT_ENV = [
+const DISCOVERED_LOCAL_GIT_ENV = [
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_CONFIG",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_CONFIG_COUNT",
+  "GIT_OBJECT_DIRECTORY",
   "GIT_DIR",
   "GIT_WORK_TREE",
+  "GIT_IMPLICIT_WORK_TREE",
+  "GIT_GRAFT_FILE",
   "GIT_INDEX_FILE",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_NO_REPLACE_OBJECTS",
+  "GIT_REPLACE_REF_BASE",
+  "GIT_PREFIX",
+  "GIT_SHALLOW_FILE",
   "GIT_COMMON_DIR",
-  "GIT_NAMESPACE",
 ] as const;
+
+const REPOSITORY_LOCAL_GIT_ENV = [...DISCOVERED_LOCAL_GIT_ENV, "GIT_NAMESPACE"] as const;
 
 const REPOSITORY_LOCAL_GIT_ENV_PREFIXES = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"] as const;
 
@@ -972,7 +982,7 @@ async function resolveBoundaryEnv(gitPath: string, signal?: AbortSignal): Promis
     if (!/^GIT_[A-Z0-9_]+$/.test(name)) return invalid(`malformed variable name ${JSON.stringify(name)}`);
     discovered.add(name);
   }
-  const missing = ["GIT_DIR", "GIT_INDEX_FILE"].filter((name) => !discovered.has(name));
+  const missing = DISCOVERED_LOCAL_GIT_ENV.filter((name) => !discovered.has(name));
   if (missing.length > 0) return invalid(`incomplete variable set: missing ${missing.join(", ")}`);
   const names = new Set<string>([...REPOSITORY_LOCAL_GIT_ENV, ...discovered]);
   const env: NodeJS.ProcessEnv = {};
