@@ -850,6 +850,33 @@ describe("store activation barrier", () => {
     expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
   });
 
+  test("an active lane with a pending delta and no execution store stays resumable", async () => {
+    const fixture = await deferredActivationFixture("activation-missing-store-");
+    const delta = fixture.manifest.catalog.entities.filter((entity) => entity.kind !== "project");
+    const first = await activateStore(fixture.context, fixture.apply, attestation());
+    expect(first.replayed).toBe(false);
+    expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
+    const storePath = storeDb.storeDbPath(fixture.context);
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${storePath}${suffix}`, { force: true });
+
+    const pending = await refusalOf("store.activation-catalog-pending", () =>
+      activateStore(fixture.context, fixture.apply, attestation()),
+    );
+    expect(pending.message).toContain("verified pair");
+    const recovery = (pending as Error & { recovery?: string }).recovery ?? "";
+    expect(recovery).toContain("mstar store execution restore");
+    expect(recovery).toContain("re-run mstar store activate");
+    expect(existsSync(storePath)).toBe(false);
+
+    (await initializeStore(fixture.context)).close();
+    const resumed = await activateStore(fixture.context, fixture.apply, attestation());
+    expect(resumed.replayed).toBe(true);
+    expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
+    const again = await activateStore(fixture.context, fixture.apply, attestation());
+    expect(again.replayed).toBe(true);
+    expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
+  });
+
   test("activation refuses a resumed handle from the pre-activation generation", async () => {
     const { context, apply } = await stagedFixture("activation-stale-handle-");
     const beforeActivation = await readCollaborationStage(resolveCollaborationLocation(context), ({ authority }) => authority);

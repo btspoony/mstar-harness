@@ -3272,7 +3272,21 @@ function applyDeferredCatalogOnActivation(context: StoreContext, rows: readonly 
   });
   if (!deferred) return;
   const dbPath = storeDbPath(context);
-  if (!existsSync(dbPath)) return;
+  if (!existsSync(dbPath)) {
+    throw Object.assign(
+      new StoreError(
+        "store.not-initialized",
+        `A deferred catalog delta is recorded on the lane, but no execution store exists at ${dbPath}, so it cannot land. ` +
+          `Restore the execution store from the verified pair ("mstar store execution restore" from the pre-upgrade ` +
+          `manifest), then re-run "mstar store activate" with the same manifest; the recorded activation replays and the ` +
+          `delta applies exactly once.`,
+      ),
+      {
+        recovery:
+          "restore the execution store from the verified pair (mstar store execution restore --backup <manifest>), then re-run mstar store activate with the same manifest",
+      },
+    );
+  }
   const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
     DatabaseSync: new (path: string) => StoreDb;
   };
@@ -3304,6 +3318,10 @@ function activationCatalogPending(
   activation: Pick<ActivationReceipt, "storeId" | "epoch" | "applyManifestHash">,
   cause: unknown,
 ): StoreActivationError {
+  const causeRecovery =
+    cause !== null && typeof cause === "object" && "recovery" in cause && typeof cause.recovery === "string"
+      ? cause.recovery
+      : undefined;
   return Object.assign(
     new StoreActivationError(
       "store.activation-catalog-pending",
@@ -3314,6 +3332,7 @@ function activationCatalogPending(
     ),
     {
       recovery:
+        causeRecovery ??
         "re-run mstar store activate --manifest <path> --operator <name> with the same manifest; the recorded activation is replayed and the deferred catalog delta applied exactly once",
       details: {
         storeId: activation.storeId,
