@@ -786,8 +786,9 @@ describe("schema selector routes", () => {
     expect(envelope.data.descriptor.description).toContain("reverse-topological");
     expect(envelope.data.descriptor.description).toContain("traversal bound");
     expect(envelope.data.descriptor.description).toContain("worktree.commit.range-timeout");
-    expect(envelope.data.descriptor.description).toContain("raise maxCommits up to 1500");
-    expect(envelope.data.descriptor.description).toContain("can only split at 1500");
+    expect(envelope.data.descriptor.description).toContain("bases its recovery on the walk count");
+    expect(envelope.data.descriptor.description).toContain("cannot admit it");
+    expect(envelope.data.descriptor.description).toContain("to at least that count");
     expect(envelope.data.descriptor.description).toContain("id-budget overflow");
     expect(envelope.data.descriptor.description).not.toContain("two-phase");
     expect(envelope.data.descriptor.payloadSchemas).toHaveProperty("tracks");

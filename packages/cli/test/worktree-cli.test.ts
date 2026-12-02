@@ -848,8 +848,9 @@ describe("mstar worktree check — commit boundary (--commit-boundary)", () => {
     expect(helpText).toContain("after enumeration");
     expect(helpText).toContain("worktree.commit.range-timeout");
     expect(helpText).toContain("worktree.commit.range-too-large");
-    expect(helpText).toContain("raise maxCommits (up to 1500) or split the range");
-    expect(helpText).toContain("at the 1500 ceiling only splitting helps");
+    expect(helpText).toContain("bases its recovery on the walk count");
+    expect(helpText).toContain("cannot admit it");
+    expect(helpText).toContain("to at least that count");
     expect(helpText).toContain("Git id-budget overflow can only narrow or split");
     expect(helpText).toContain("does not widen the fixed id budget");
     expect(helpText).toContain("attempts to terminate");
