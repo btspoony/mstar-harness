@@ -72,6 +72,7 @@ type LaneSnapshot = Readonly<{
   catalogRevision: number;
   pendingJournals: readonly string[];
   carriesCatalog: boolean;
+  archiveOrigin: CatalogArchiveIdentity | null;
   archive: CatalogRelocationArchive | null;
 }>;
 
@@ -198,13 +199,109 @@ const CATALOG_ARCHIVE_SCHEMA = z.object({
   rows: CATALOG_ARCHIVE_ROWS_SCHEMA,
 }).strict();
 
-function readCatalogArchive(db: StoreDb, storeId: string, epoch: number): CatalogRelocationArchive | null {
-  const row = db
+const CATALOG_RESTORE_HISTORY_SCHEMA = z.object({
+  version: z.literal(2),
+  imageSha256: z.string().length(64),
+  authority: z.object({
+    storeId: z.string(),
+    epoch: z.number().int().positive(),
+  }),
+  restoredFrom: z.object({
+    storeId: z.string(),
+    epoch: z.number().int().positive(),
+    revision: z.number().int().nonnegative(),
+  }),
+});
+
+type CatalogArchiveIdentity = Readonly<{ storeId: string; epoch: number }>;
+type CatalogArchiveRow = Readonly<{ request_hash: unknown; result_json: unknown }>;
+
+function catalogArchiveIdentityKey(identity: CatalogArchiveIdentity): string {
+  return `${identity.storeId}:${String(identity.epoch)}`;
+}
+
+function readCatalogArchiveRow(db: StoreDb, identity: CatalogArchiveIdentity): CatalogArchiveRow | undefined {
+  return db
     .prepare(
       "select request_hash, result_json from collaboration_operations where key_space = 'standalone' and operation_id = ?",
     )
-    .get(catalogArchiveOperationId(storeId, epoch)) as { request_hash?: unknown; result_json?: unknown } | undefined;
-  if (row === undefined) return null;
+    .get(catalogArchiveOperationId(identity.storeId, identity.epoch)) as CatalogArchiveRow | undefined;
+}
+
+function catalogRestorePredecessors(db: StoreDb): ReadonlyMap<string, CatalogArchiveIdentity> {
+  const predecessors = new Map<string, CatalogArchiveIdentity>();
+  const rows = db
+    .prepare(
+      "select operation_id, request_hash, result_json from collaboration_operations " +
+        "where key_space = 'standalone' and operation_id like 'restore:%'",
+    )
+    .all() as Array<{ operation_id?: unknown; request_hash?: unknown; result_json?: unknown }>;
+  for (const row of rows) {
+    if (
+      typeof row.operation_id !== "string" ||
+      typeof row.request_hash !== "string" ||
+      typeof row.result_json !== "string"
+    ) {
+      throw corruptArchive("its restore history is malformed");
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(row.result_json);
+    } catch {
+      throw corruptArchive("its restore history is not JSON");
+    }
+    const parsed = CATALOG_RESTORE_HISTORY_SCHEMA.safeParse(raw);
+    if (!parsed.success) throw corruptArchive("its restore history does not match the restore receipt schema");
+    // hash-gate: authorized — restore lineage is authoritative only when the receipt request_hash equals the imageSha256 frozen with that restore.
+    if (row.request_hash !== parsed.data.imageSha256) {
+      throw corruptArchive("its restore receipt image digest does not match its request hash");
+    }
+    const authority = parsed.data.authority;
+    const key = catalogArchiveIdentityKey(authority);
+    if (predecessors.has(key)) throw corruptArchive(`its restore history is ambiguous for lane ${key}`);
+    predecessors.set(key, {
+      storeId: parsed.data.restoredFrom.storeId,
+      epoch: parsed.data.restoredFrom.epoch,
+    });
+  }
+  return predecessors;
+}
+
+function catalogArchiveOrigin(
+  db: StoreDb,
+  identity: CatalogArchiveIdentity,
+): CatalogArchiveIdentity {
+  const predecessors = catalogRestorePredecessors(db);
+  const visited = new Set<string>();
+  let current = identity;
+  while (true) {
+    const key = catalogArchiveIdentityKey(current);
+    if (visited.has(key)) throw corruptArchive(`its restore history contains a cycle at lane ${key}`);
+    visited.add(key);
+    const predecessor = predecessors.get(key);
+    if (predecessor === undefined) return current;
+    current = predecessor;
+  }
+}
+
+function readCatalogArchiveAt(db: StoreDb, identity: CatalogArchiveIdentity): CatalogRelocationArchive | null {
+  const row = readCatalogArchiveRow(db, identity);
+  return row === undefined ? null : parseCatalogArchiveRow(row, identity);
+}
+
+function readCatalogArchiveLookup(
+  db: StoreDb,
+  storeId: string,
+  epoch: number,
+): Readonly<{ origin: CatalogArchiveIdentity; archive: CatalogRelocationArchive | null }> {
+  const identity = { storeId, epoch };
+  const direct = readCatalogArchiveRow(db, identity);
+  if (direct !== undefined) return { origin: identity, archive: parseCatalogArchiveRow(direct, identity) };
+  const origin = catalogArchiveOrigin(db, identity);
+  return { origin, archive: readCatalogArchiveAt(db, origin) };
+}
+
+function parseCatalogArchiveRow(row: CatalogArchiveRow, identity: CatalogArchiveIdentity): CatalogRelocationArchive {
   if (typeof row.request_hash !== "string" || typeof row.result_json !== "string") {
     throw corruptArchive("its receipt columns are malformed");
   }
@@ -217,7 +314,7 @@ function readCatalogArchive(db: StoreDb, storeId: string, epoch: number): Catalo
   const parsed = CATALOG_ARCHIVE_SCHEMA.safeParse(raw);
   if (!parsed.success) throw corruptArchive("its payload does not match the archive schema");
   const archive = parsed.data;
-  if (archive.sourceStoreId !== storeId || archive.sourceEpoch !== epoch) {
+  if (archive.sourceStoreId !== identity.storeId || archive.sourceEpoch !== identity.epoch) {
     throw corruptArchive("it names another lane generation");
   }
   const rows = archive.rows;
@@ -359,6 +456,7 @@ async function readLaneSnapshot(location: Readonly<{ dbPath: string }>): Promise
           )
           .all() as Array<{ operation_id?: unknown }>).map((row) => String(row.operation_id))
       : [];
+    const archiveLookup = carriesCatalog ? null : readCatalogArchiveLookup(db, meta.store_id, meta.authority_epoch);
     return {
       schemaVersion,
       state: meta.authority_state,
@@ -368,7 +466,8 @@ async function readLaneSnapshot(location: Readonly<{ dbPath: string }>): Promise
       catalogRevision,
       pendingJournals,
       carriesCatalog,
-      archive: carriesCatalog ? null : readCatalogArchive(db, meta.store_id, meta.authority_epoch),
+      archiveOrigin: archiveLookup?.origin ?? null,
+      archive: archiveLookup?.archive ?? null,
     };
   } finally {
     db.close();
@@ -445,6 +544,15 @@ function staleReceipt(receipt: CatalogRelocationReceipt, lane: LaneSnapshot): St
       `this checkout's lane is ${lane.storeId} epoch ${String(lane.epoch)}. A receipt from another authority never drives ` +
       `this lane's switch; restore the lane it was staged from, or clear the foreign execution store. Nothing was written.`,
     { source_store_id: receipt.sourceStoreId, source_epoch: receipt.sourceEpoch, lane_store_id: lane.storeId, lane_epoch: lane.epoch },
+  );
+}
+
+function receiptMatchesLaneLineage(receipt: CatalogRelocationReceipt, lane: LaneSnapshot): boolean {
+  if (receipt.sourceStoreId === lane.storeId && receipt.sourceEpoch === lane.epoch) return true;
+  return (
+    lane.archiveOrigin !== null &&
+    receipt.sourceStoreId === lane.archiveOrigin.storeId &&
+    receipt.sourceEpoch === lane.archiveOrigin.epoch
   );
 }
 
@@ -562,7 +670,7 @@ export async function preflightUpgrade(context: StoreContext): Promise<CatalogRe
 
   const receipt = execution.present && existsSync(storeDbPath(context)) ? await readCatalogRelocationReceipt(context) : null;
   if (receipt !== null) {
-    if (receipt.sourceStoreId !== lane.storeId || receipt.sourceEpoch !== lane.epoch) throw staleReceipt(receipt, lane);
+    if (!receiptMatchesLaneLineage(receipt, lane)) throw staleReceipt(receipt, lane);
     if (receipt.phase === "done") {
       if (lane.carriesCatalog) throw completedReceiptBesideCatalog(receipt);
       validatedArchiveForReceipt(receipt, lane);
@@ -876,6 +984,8 @@ export async function relocateCatalogHome(
       rows = archive.rows;
       sourceLane = {
         ...locked,
+        storeId: archive.sourceStoreId,
+        epoch: archive.sourceEpoch,
         revision: archive.sourceRevision,
         catalogRevision: archive.sourceCatalogRevision,
       };

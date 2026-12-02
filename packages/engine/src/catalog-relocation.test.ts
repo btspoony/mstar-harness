@@ -9,8 +9,15 @@ import { afterAll, expect, test } from "bun:test";
 import { readExecutionCatalogPin } from "./coordination.js";
 import { resolveCollaborationLocation, type CollaborationLocation } from "./collaboration-identity.js";
 import {
+  ACTIVATION_PROTOCOL_VERSION,
+  backupRepositoryStores,
+  restoreCollaborationBackup,
+  type ActivationAttestation,
+} from "./store-activation.js";
+import {
   COLLABORATION_MIGRATIONS,
   COLLABORATION_SOURCE_DROP_TABLES,
+  adoptCollaborationBinding,
   upgradeCollaborationStore,
   writeCollaborationBinding,
 } from "./collaboration-store.js";
@@ -52,6 +59,25 @@ function contextAt(name: string, repoId = `catalog-relocation-${randomUUID()}`):
 const LANE_STORE_ID = "00000000-0000-4000-8000-000000000001";
 const LANE_CATALOG_REVISION = 5;
 const AT = "2026-11-21T00:00:00.000Z";
+
+function restoreAttestation(): ActivationAttestation {
+  return {
+    version: ACTIVATION_PROTOCOL_VERSION,
+    attestedAt: AT,
+    operator: { actor: "ops-engineer", authorizationRef: "catalog-relocation-restore-fixture" },
+    consumers: [{
+      entryId: "coordinator-fixture",
+      kind: "coordinator",
+      entrypoint: "/fixture/coordinator.js",
+      runtime: "node",
+      runtimeVersion: "99.0.0",
+      version: "0.0.0-fixture",
+      current: true,
+      disposition: "reloaded",
+    }],
+    stoppedSessions: [],
+  };
+}
 
 function writeLane(location: CollaborationLocation, migrations: number, seed?: (db: DatabaseSync) => void): void {
   for (const suffix of ["", "-journal", "-wal", "-shm"]) rmSync(`${location.dbPath}${suffix}`, { force: true });
@@ -364,6 +390,115 @@ test("a later clone imports the shared archive once and keeps the original catal
   } finally {
     lane.close();
   }
+});
+
+test("restore lineage preserves the original clone receipt and lets a later clone import", async () => {
+  const repoId = `catalog-relocation-${randomUUID()}`;
+  const cloneA = await laneAndContext("restore-a", seedCatalog, 7, repoId);
+  const storeA = await initExecution(cloneA.context);
+  seedExecutionPin(cloneA.context, LANE_STORE_ID);
+  const receiptA = await relocateCatalogHome(cloneA.context, { operator: "ops-engineer" });
+  expect(receiptA).toMatchObject({ phase: "done", sourceStoreId: LANE_STORE_ID, sourceEpoch: 1 });
+
+  const out = join(ROOT, `restore-pair-${sequence++}.json`);
+  const backup = await backupRepositoryStores(cloneA.context, { out });
+  for (const suffix of ["", "-journal", "-wal", "-shm"]) rmSync(`${cloneA.location.dbPath}${suffix}`, { force: true });
+  const firstRestore = await restoreCollaborationBackup(cloneA.context, backup, {
+    operator: "ops-engineer",
+    attestation: restoreAttestation(),
+  });
+  expect(firstRestore.storeId).not.toBe(backup.collaboration.authority.storeId);
+  expect(firstRestore.epoch).toBe(backup.collaboration.authority.epoch + 1);
+
+  const secondOut = join(ROOT, `restore-pair-${sequence++}.json`);
+  const secondBackup = await backupRepositoryStores(cloneA.context, { out: secondOut });
+  for (const suffix of ["", "-journal", "-wal", "-shm"]) rmSync(`${cloneA.location.dbPath}${suffix}`, { force: true });
+  const restored = await restoreCollaborationBackup(cloneA.context, secondBackup, {
+    operator: "ops-engineer",
+    attestation: restoreAttestation(),
+  });
+  expect(restored.storeId).not.toBe(firstRestore.storeId);
+  expect(restored.epoch).toBe(firstRestore.epoch + 1);
+
+  expect((await preflightUpgrade(cloneA.context)).action).toBe("none");
+  const staged = new DatabaseSync(storeDbPath(cloneA.context));
+  try {
+    staged.prepare("update catalog_relocation set phase = 'staged', done_at = NULL where id = 1").run();
+  } finally {
+    staged.close();
+  }
+  expect((await preflightUpgrade(cloneA.context)).action).toBe("finalize");
+  expect((await completeCatalogRelocation(cloneA.context))?.phase).toBe("done");
+  await expectPinProof(cloneA.context, storeA.storeId);
+
+  const cloneBContext = contextAt("restore-b", repoId);
+  await adoptCollaborationBinding(cloneBContext, { expectStoreId: restored.storeId });
+  const storeB = await initExecution(cloneBContext);
+  seedExecutionPin(cloneBContext, LANE_STORE_ID);
+  expect((await preflightUpgrade(cloneBContext)).action).toBe("import");
+  const receiptB = await relocateCatalogHome(cloneBContext, { operator: "ops-engineer" });
+  expect(receiptB).toMatchObject({
+    phase: "done",
+    sourceStoreId: receiptA?.sourceStoreId,
+    sourceEpoch: receiptA?.sourceEpoch,
+    stagedDigest: receiptA?.stagedDigest,
+    entityCount: 2,
+    linkCount: 2,
+  });
+  await expectPinProof(cloneBContext, storeB.storeId);
+
+  const tamperedHistory = new DatabaseSync(cloneA.location.dbPath);
+  const restoreReceipt = tamperedHistory
+    .prepare(
+      "select operation_id, request_hash, result_json from collaboration_operations " +
+        "where operation_id like 'restore:%' order by operation_id limit 1",
+    )
+    .get() as { operation_id: string; request_hash: string; result_json: string };
+  try {
+    tamperedHistory
+      .prepare("update collaboration_operations set result_json = replace(result_json, ?, ?) where operation_id = ?")
+      .run(
+        `"imageSha256":"${restoreReceipt.request_hash}"`,
+        `"imageSha256":"${"f".repeat(64)}"`,
+        restoreReceipt.operation_id,
+      );
+  } finally {
+    tamperedHistory.close();
+  }
+  await expect(preflightUpgrade(cloneBContext)).rejects.toMatchObject({ code: "store.corrupt" });
+  await expect(completeCatalogRelocation(cloneBContext)).rejects.toMatchObject({ code: "store.corrupt" });
+  const repairedHistory = new DatabaseSync(cloneA.location.dbPath);
+  try {
+    repairedHistory
+      .prepare("update collaboration_operations set result_json = ? where operation_id = ?")
+      .run(restoreReceipt.result_json, restoreReceipt.operation_id);
+  } finally {
+    repairedHistory.close();
+  }
+
+  const corruptedHistory = new DatabaseSync(cloneA.location.dbPath);
+  try {
+    corruptedHistory.prepare("delete from collaboration_operations where operation_id like 'restore:%'").run();
+    corruptedHistory
+      .prepare(
+        "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
+          "values ('standalone', 'restore:cycle:fixture', ?, ?, ?)",
+      )
+      .run(
+        "0".repeat(64),
+        JSON.stringify({
+          version: 2,
+          imageSha256: "0".repeat(64),
+          authority: { storeId: restored.storeId, epoch: restored.epoch },
+          restoredFrom: { storeId: restored.storeId, epoch: restored.epoch, revision: 0 },
+        }),
+        AT,
+      );
+  } finally {
+    corruptedHistory.close();
+  }
+  await expect(preflightUpgrade(cloneBContext)).rejects.toMatchObject({ code: "store.corrupt" });
+  await expect(completeCatalogRelocation(cloneBContext)).rejects.toMatchObject({ code: "store.corrupt" });
 });
 
 test("a shared archive refuses a populated later execution store instead of merging", async () => {
