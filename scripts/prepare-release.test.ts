@@ -493,6 +493,16 @@ describe("bumpVersion (auto-bump, prerelease graduation)", () => {
 });
 
 describe("marketplace manifest surfaces (nested version locator)", () => {
+  test("Qoder manifest participates in release version alignment", () => {
+    const root = new URL("../", import.meta.url);
+    const manifest = JSON.parse(readFileSync(new URL(".qoder-plugin/plugin.json", root), "utf8"));
+    const version = JSON.parse(readFileSync(new URL("package.json", root), "utf8")).version;
+    expect(manifest.version).toBe(version);
+    expect(VERSION_SURFACES.some((surface) => surface.path === ".qoder-plugin/plugin.json")).toBe(true);
+    for (const component of [manifest.hooks, manifest.mcpServers]) {
+      expect(existsSync(new URL(component, root))).toBe(true);
+    }
+  });
   test("Devin native manifest participates in release version alignment", () => {
     const root = new URL("../", import.meta.url);
     const manifest = JSON.parse(readFileSync(new URL(".devin-plugin/plugin.json", root), "utf8"));

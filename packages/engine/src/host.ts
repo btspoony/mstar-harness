@@ -6,7 +6,7 @@
  * invariant: detection order and skill-root resolution mirror the source
  * skills' deterministic rules, never redefine them (roadmap §8.5 C2):
  * - `skills/mstar-host/SKILL.md` § Detect active host — the ordered table
- *   devin → agy → cursor → opencode → omp → dsh → kimi → zcode → codex ("Order matters").
+ *   explicit qoder identity → devin → agy → cursor → opencode → omp → dsh → kimi → zcode → codex ("Order matters").
  * - `mstar-host` SKILL.md § Resolve loaded skill root — per-host skill-root
  *   resolution.
  * - roadmap §8.4 — the
@@ -27,17 +27,18 @@ import type { IntegrationMergeLease } from "./workflow.js";
  * plugin API in v1 — it appears in the union (and in `HostAdapter.host`) but
  * is never detected and gets no adapter. `dsh` is detected and resolved
  * (roadmap §4 D5, this iteration); its adapter ships in the dsh plugin. */
-export type HostId = "opencode" | "omp" | "pi" | "dsh" | "cursor" | "codex" | "kimi" | "zcode" | "devin" | "agy";
+export type HostId = "opencode" | "omp" | "pi" | "dsh" | "cursor" | "codex" | "kimi" | "zcode" | "devin" | "agy" | "qoder";
 
 /** Result of `detectHost`: a detectable host or `ambiguous`
  * (prompt judgment then applies per mstar-host). */
 export type DetectResult = Exclude<HostId, "pi"> | "ambiguous";
 
-/** Tool-shape signal tokens accepted by `detectHost`, derived from the
+/** Tool-shape and explicit identity tokens accepted by `detectHost`, derived from the
  * mstar-host detection table. Plan-mode extras (CreatePlan/SwitchMode) and
  * Browser-plugin tools are documented in the table but are not part of the
  * v1 signal enum. */
 export type ToolSignal =
+  | "qoder"
   | "run_subagent"
   | "read_subagent"
   | "message_user"
@@ -71,11 +72,12 @@ export type ToolSignal =
   | "tool_search";
 
 /**
- * Detect the active host from session tool shapes, per the ordered
+ * Detect the active host from explicit session identity or tool shapes, per the ordered
  * mstar-host table (ported verbatim):
  *
  * | Signal | Host |
  * |--------|------|
+ * | Explicit Qoder session identity (`qoder`) | qoder |
  * | `run_subagent`, `read_subagent`, `message_user`, `devin_*` | devin |
  * | `invoke_subagent`, `define_subagent`, `manage_subagents`, `ask_question`, `update_steps` | agy |
  * | `subagent_type` (Task param; plan mode + CreatePlan/SwitchMode) | cursor |
@@ -87,7 +89,7 @@ export type ToolSignal =
  * | `Agent`/`AskUserQuestion`/`EnterPlanMode`/`TodoWrite`, no `AgentSwarm` | zcode |
  * | `/plan`, `/goal`; Goal tools; `functions.*` namespaces; `tool_search` | codex |
  *
- * Order matters: devin → cursor → opencode → omp → dsh → kimi → zcode → codex — the
+ * Order matters: explicit Qoder identity precedes devin → agy → cursor → opencode → omp → dsh → kimi → zcode → codex — the
  * sharpest Task-based split is `subagent_type` (Cursor) vs `task_subagent`
  * (OpenCode) vs `agent`/`tasks[]` (omp); dsh's `subagent` / Agent Teams
  * tools (roadmap §4 D5) collide with no other row, so they sit with the
@@ -100,6 +102,7 @@ export type ToolSignal =
  */
 export function detectHost(signals: readonly ToolSignal[]): DetectResult {
   const s = new Set(signals);
+  if (s.has("qoder")) return "qoder";
   if (s.has("run_subagent") || s.has("read_subagent") || s.has("message_user") || s.has("devin_*")) return "devin";
   if (s.has("invoke_subagent") || s.has("define_subagent") || s.has("manage_subagents") || s.has("ask_question") || s.has("update_steps")) return "agy";
   if (s.has("subagent_type")) return "cursor";
@@ -129,7 +132,7 @@ export type SkillRootPaths = { skill: string; rel?: string };
  * | agy | `~/.gemini/config/plugins/morning-star-harness/skills/<name>[/<rel>]` (global plugin install; project command skills under `.agents/skills/<name>/`) |
  * | codex | `skills/<name>[/<rel>]` (plugin-mounted; project command skills under `.agents/skills/<name>/`) |
  * | opencode | `harness-skills/<name>[/<rel>]` (package-internal via `@mstar-harness/opencode` — never `process.cwd()/skills/`) |
- * | devin / kimi / zcode | `./skills/<name>[/<rel>]` (plugin mount from the installed plugin root) |
+ * | qoder / devin / kimi / zcode | `./skills/<name>[/<rel>]` (plugin mount from the installed plugin root) |
  * | dsh | `$DSH_BUNDLED_SKILL_DIR/<name>[/<rel>]` (skill-local bundled root — dsh-skill-local `bundledSkillDir` default; the single canonical mount per roadmap D6. Frozen this iteration; local dev mounts the mirror `skills/` via `customSkillDirs` instead, but the canonical published form stays the bundled root) |
  * | pi | deferred — no plugin API in v1 (roadmap §8.4) |
  */
@@ -149,6 +152,7 @@ export function resolveSkillRoot(host: HostId, paths: SkillRootPaths): string {
       return `harness-skills/${skill}${suffix}`;
     case "kimi":
     case "devin":
+    case "qoder":
     case "zcode":
       return `./skills/${skill}${suffix}`;
     case "dsh":

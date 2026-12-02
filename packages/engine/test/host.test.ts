@@ -199,7 +199,7 @@ describe("resolveSkillRoot", () => {
 
 describe("HostAdapter", () => {
   test("adapter host ids resolve skill assets or explicitly defer", () => {
-    const ids: HostId[] = ["opencode", "omp", "pi", "dsh", "cursor", "codex", "kimi", "zcode", "devin", "agy"];
+    const ids: HostId[] = ["opencode", "omp", "pi", "dsh", "cursor", "codex", "kimi", "zcode", "devin", "agy", "qoder"];
     for (const host of ids) {
       const adapter: HostAdapter = { host, log: () => {} };
       const skill = "sample-skill";

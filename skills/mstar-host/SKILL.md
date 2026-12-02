@@ -1,6 +1,6 @@
 ---
 name: mstar-host
-description: "Host adapter for Devin, Antigravity CLI (agy), OpenCode, Cursor, Codex, Kimi, ZCode, omp, dsh: entry, dispatch, plan mode, parallel dispatch, skill/command loading. Detect from session tools, then read `references/<host>.md`."
+description: "Host adapter for Qoder, Devin, Antigravity CLI (agy), OpenCode, Cursor, Codex, Kimi, ZCode, omp, dsh: entry, dispatch, plan mode, parallel dispatch, skill/command loading. Detect from session tools, then read `references/<host>.md`."
 ---
 
 # Morning Star Host Adapter
@@ -27,10 +27,11 @@ Cursor routing-eval (`.cursor/skills/mstar-routing-eval/`) is regression tooling
 
 ## Detect active host
 
-Detect from **session tool shapes and available commands** — not from plugin markers on disk. The `*-plugin/plugin.json` files **cannot** identify the host: they all coexist in this harness source repo and in any multi-host install.
+Detect from **explicit session host identity, tool shapes and available commands** — not from plugin markers on disk. The `*-plugin/plugin.json` files **cannot** identify the host: they all coexist in this harness source repo and in any multi-host install.
 
 | Signal | Host | Next read |
 |--------|------|-----------|
+| The session explicitly identifies its host as **Qoder** (engine signal `qoder`) | `qoder` | `references/qoder.md`; Plan mode also `references/_shared/plan-mode-bridge-core.md` |
 | **`run_subagent`** / **`read_subagent`**, **`message_user`**, or **`devin_*`** tools | `devin` | `references/devin.md` |
 | **`invoke_subagent`** / **`define_subagent`** / **`manage_subagents`** / **`ask_question`** / **`update_steps`** | `agy` | `references/agy.md`; Plan mode also `references/_shared/plan-mode-bridge-core.md` |
 | **`subagent_type`** param on the Task tool (plus **CreatePlan**/**SwitchMode** when Plan mode is active) | `cursor` | `references/cursor.md`; Plan mode also `references/cursor-plan-mode-bridge.md` |
@@ -40,9 +41,9 @@ Detect from **session tool shapes and available commands** — not from plugin m
 | **`Agent`** / **`AskUserQuestion`** / **`EnterPlanMode`** + **`AgentSwarm`** (Kimi-only) | `kimi` | `references/kimi.md`; Plan mode also `references/kimi-plan-mode-bridge.md` |
 | **`Agent`** / **`AskUserQuestion`** / **`EnterPlanMode`** / **`TodoWrite`**, **no `AgentSwarm`** | `zcode` | `references/zcode.md`; Plan mode also `references/zcode-plan-mode-bridge.md` |
 | `/plan`, `/goal` slash commands; **Goal tools**; `functions.*` / `codex_app.*` tool namespaces; `tool_search`; Browser plugin tools | `codex` | `references/codex.md`; Plan mode also `references/_shared/plan-mode-bridge-core.md` |
-| Still ambiguous | - | Read sections in **`devin.md`**, **`agy.md`**, **`cursor.md`**, **`opencode.md`**, **`codex.md`**, **`kimi.md`**, **`zcode.md`**, **`omp.md`**, and **`dsh.md`** that match tools you have; **`mstar-harness-core` wins** on conflict |
+| Still ambiguous | - | Read sections in **`qoder.md`**, **`devin.md`**, **`agy.md`**, **`cursor.md`**, **`opencode.md`**, **`codex.md`**, **`kimi.md`**, **`zcode.md`**, **`omp.md`**, and **`dsh.md`** that match tools you have; **`mstar-harness-core` wins** on conflict |
 
-Order matters: check `devin` → `agy` → `cursor` → `opencode` → `omp` → `dsh` → `kimi` → `zcode` → `codex`. Devin and Antigravity's specific signals precede generic namespace signals. The four Task-shaped tokens remain distinct: `subagent_type` (Cursor), `task_subagent` (OpenCode), `agent`/`tasks[]` (omp), and `subagent` (dsh).
+Order matters: check explicit `qoder` identity → `devin` → `agy` → `cursor` → `opencode` → `omp` → `dsh` → `kimi` → `zcode` → `codex`. Devin and Antigravity's specific signals precede generic namespace signals. The four Task-shaped tokens remain distinct: `subagent_type` (Cursor), `task_subagent` (OpenCode), `agent`/`tasks[]` (omp), and `subagent` (dsh).
 
 > **Engine check:** run `mstar host detect --signals <comma-list>` (engine `detectHost`) to resolve the detection table above from session tool shapes (prints the host id, or `ambiguous` to fall back on the table + judgment). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
@@ -113,6 +114,7 @@ Docs name assets as skill **`<name>`** → `scripts/…` / `references/…`. **R
 | **Codex** | Skill **name** via plugin | Plugin-mounted `skills/<name>/`; project command skills under `.agents/skills/<name>/` |
 | **OpenCode** | Skill **name** via `@mstar-harness/opencode` | Package-internal `harness-skills/<name>/` — never `process.cwd()/skills/` |
 | **dsh** | Skill **name** via the mstar skill-local provider (`providerName: mstar`) | `$DSH_BUNDLED_SKILL_DIR/<name>[/<rel>]` — the packaged `harness-skills/` mirror mounted package-relative by `@mstar-harness/dsh`; never app cwd |
+| **Qoder** | `morning-star-harness:<name>` via plugin skills | Plugin mount `./skills/<name>/` from the installed plugin root |
 | **Kimi / ZCode** | Skill **name** / `/skill:<name>` | Plugin mount `./skills/<name>/` from the installed plugin root |
 | **Devin** | Skill **name** / `/morning-star-harness:<name>` | Plugin mount `./skills/<name>/` from the installed plugin root — never app cwd |
 | **agy** | Skill **name** via plugin (`/skill:<name>` or `/<name>`) | Global `~/.gemini/config/plugins/morning-star-harness/skills/<name>/`; project command skills under `.agents/skills/<name>/` |
@@ -130,7 +132,7 @@ Authoring convention: **`mstar-skill-authoring`** § Skill-relative script and a
 
 ## Workflow
 
-按 `## Default path` 执行：读本 skill 并按 `## Detect active host` 检测宿主（`devin` → `agy` → `cursor` → `opencode` → `omp` → `dsh` → `kimi` → `zcode` → `codex`）→ 读 `references/<host>.md`（计划模式另读对应 plan-mode bridge）→ 按 `mstar-harness-core/references/entry-contract.md` 的 Boot 链加载 → 执行并以证据收尾。
+按 `## Default path` 执行：读本 skill 并按 `## Detect active host` 检测宿主（explicit `qoder` → `devin` → `agy` → `cursor` → `opencode` → `omp` → `dsh` → `kimi` → `zcode` → `codex`）→ 读 `references/<host>.md`（计划模式另读对应 plan-mode bridge）→ 按 `mstar-harness-core/references/entry-contract.md` 的 Boot 链加载 → 执行并以证据收尾。
 
 ## Evidence
 
@@ -140,6 +142,6 @@ For iteration Phase 1, use the shared bridge's prototype-first exception to earl
 
 ## References
 
-- 各宿主适配细则 → `references/<host>.md`：确认当前宿主、按宿主解析工具形状与入口时打开（devin / agy / cursor / opencode / omp / dsh / kimi / zcode / codex；计划模式另见 plan-mode bridge references）
+- 各宿主适配细则 → `references/<host>.md`：确认当前宿主、按宿主解析工具形状与入口时打开（qoder / devin / agy / cursor / opencode / omp / dsh / kimi / zcode / codex；计划模式另见 plan-mode bridge references）
 - invoke-capable 宿主并行派发 → `references/parallel-dispatch.md`：在可 invoke 宿主派发并行 subagent 时打开
 - 角色加载与参数 → **`mstar-roles`**

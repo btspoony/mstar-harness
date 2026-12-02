@@ -15,6 +15,7 @@
   - [omp (Oh My Pi)](https://omp.sh) (for `omp plugin install` / `omp plugin link`)
   - [dsh (DeepSeek Harness)](https://www.npmjs.com/package/@deepseek-ai/dsh) (for the `dsh` plugin manager; e.g. `npm install -g @deepseek-ai/dsh`)
   - [Antigravity CLI (`agy`)](https://antigravity.google) (for `agy plugin install` and `agy mcp`)
+  - [Qoder](https://docs.qoder.com/qoder/plugins) or Qoder CLI (native plugin installation)
 
 ## Recommended: CLI install
 
@@ -267,6 +268,24 @@ The LLM-fallbacks row is optional and must carry the **pinned** version: an unpi
   - `doctor --target dsh` reports each plugin row as `uninstalled` / `disabled` / `mounted` / `drifted` and exits non-zero when any row is uninstalled or disabled, or when the `dsh-llm-fallbacks` row is `drifted` (profile install ≠ the pinned version; the note names both versions and `init --target dsh` repairs it).
   - Enter PM with the `pm` skill. Host adapter: **`mstar-host`** → `references/dsh.md` (`skill://mstar-host/references/dsh.md`).
 
+### Qoder
+
+Qoder uses native plugin installation; `mstar-harness init` and `doctor` do not have a Qoder target. With a local checkout, install into Qoder CLI and reload:
+
+```bash
+qoder plugins validate /path/to/mstar-harness
+qoder plugins install /path/to/mstar-harness
+# In the Qoder CLI session: /plugins reload
+```
+
+Qoder Desktop imports a ZIP via **Extensions → Plugins → Add Plugins → Import plugin**. From a committed checkout, create a ZIP containing the plugin at its root:
+
+```bash
+git archive --format=zip --output=morning-star-harness-qoder.zip HEAD
+```
+
+The archive contains only committed files at `HEAD`; commit or otherwise include intended changes before packaging. The plugin reuses `skills/`, `commands/`, `agents/`, the Qoder-specific hook declarations, and `.zcode-plugin/mcp.json` for the shared `npx @mstar-harness/cli mcp` launch. Node >=24.18.0 must be on PATH. Select `/morning-star-harness:pm` after installation; named roles are registered as `morning-star-harness:<role-id>`. Reload or start a new session and verify the components in that environment; static validation alone does not prove hook or MCP execution.
+
 ### Antigravity CLI (`agy`)
 
 Global (installs the plugin into `~/.gemini/config/plugins/morning-star-harness` via `agy plugin install`):
@@ -329,6 +348,7 @@ All supported hosts launch the CLI with `npx @mstar-harness/cli mcp`: host-nativ
 | Kimi | Kimi TUI: `/plugins install https://github.com/btspoony/mstar-harness`, then `/plugins reload`. | `.kimi-plugin/mcp.json` runs `command: "npx"` with args `["@mstar-harness/cli", "mcp"]`. |
 | Devin | Web Customize > Plugins: add `btspoony/mstar-harness`, or `devin plugins install btspoony/mstar-harness`. | `.devin-plugin/plugin.json` inline `mcpServers` runs `npx @mstar-harness/cli mcp`. |
 | ZCode | Install **morning-star-harness** from the `mstar-local` marketplace (see [ZCode](#zcode)). | `.zcode-plugin/mcp.json` runs `command: "npx"` with args `["@mstar-harness/cli", "mcp"]`. |
+| Qoder | Install the plugin as described in [Qoder](#qoder). | `.qoder-plugin/plugin.json` points to the shared `.zcode-plugin/mcp.json` launch. |
 | Antigravity CLI (`agy`) | `agy plugin install https://github.com/btspoony/mstar-harness` (or `npx @mstar-harness/cli init --target agy`). | Root `mcp_config.json` (active with plugin) or `agy mcp add morning-star npx @mstar-harness/cli mcp` (`~/.gemini/config/mcp_config.json`). |
 
 There is no separate MCP package, committed per-host stdio bundle, or native bridge.
@@ -344,7 +364,7 @@ Development evidence is the targeted unit/component/integration evidence for the
 
 Use when you cannot run the CLI or need to mirror the same layout by hand.
 
-Supported targets: `opencode`, `cursor`, `codex`, `zcode`, `omp`, `dsh` (via the two `dsh plugin --profile web add` commands — see [dsh](#dsh) above), `agy`. Kimi uses Kimi TUI `/plugins install` (see [Kimi](#kimi) above). Devin uses native plugin installation only (see [Devin](#devin)); this CLI has no Devin init or doctor target.
+Supported targets: `opencode`, `cursor`, `codex`, `zcode`, `omp`, `dsh` (via the two `dsh plugin --profile web add` commands — see [dsh](#dsh) above), `agy`. Kimi uses Kimi TUI `/plugins install` (see [Kimi](#kimi) above). Devin and Qoder use native plugin installation only (see [Devin](#devin) and [Qoder](#qoder)); this CLI has no init or doctor target for either.
 
 ### OpenCode
 
@@ -549,6 +569,7 @@ npx @mstar-harness/cli plugin validate --root ~/.mstar/harness
    - Kimi: use `/skill:pm`.
    - Devin: use `/morning-star-harness:pm`.
    - ZCode: use `/morning-star-harness:pm` or `/skill:pm` (no session auto-load).
+   - Qoder: select `/morning-star-harness:pm`.
    - omp: use `/skill:pm` (no session auto-load).
    - Antigravity CLI (`agy`): use `/pm`.
 

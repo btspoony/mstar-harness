@@ -92,10 +92,9 @@ async function summarizeExecutionAuthority(harnessDir: string): Promise<string> 
   return lines.join("\n");
 }
 
-const isAgyHost = (() => {
-  const idx = process.argv.indexOf("--host");
-  return idx !== -1 && process.argv[idx + 1] === "agy";
-})();
+const hostIndex = process.argv.indexOf("--host");
+const host = hostIndex === -1 ? undefined : process.argv[hostIndex + 1];
+const isAgyHost = host === "agy";
 
 const input = readStdinJson();
 const agyMode = isAgyHost || typeof input.hookEventName === "string";
@@ -110,7 +109,9 @@ try {
 
   const loadPointer = agyMode
     ? "- Before PM/role/dispatch work, load `mstar-harness-core` (Antigravity: `/mstar-harness-core`); branch, worktree, and QC checkout gates -> `mstar-branch-worktree`."
-    : "- Before PM/role/dispatch work, load `mstar-harness-core` (ZCode: `/skill:mstar-harness-core`); branch, worktree, and QC checkout gates -> `mstar-branch-worktree`.";
+    : host === "qoder"
+      ? "- Before PM/role/dispatch work, load the `mstar-harness-core` skill; branch, worktree, and QC checkout gates -> `mstar-branch-worktree`."
+      : "- Before PM/role/dispatch work, load `mstar-harness-core` (ZCode: `/skill:mstar-harness-core`); branch, worktree, and QC checkout gates -> `mstar-branch-worktree`.";
 
   const context = [
     `[Morning Star] Harness workspace detected -- {HARNESS_DIR} at \`${harnessDir}\`.`,

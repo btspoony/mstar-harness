@@ -224,6 +224,7 @@ export const VERSION_SURFACES: readonly VersionSurface[] = [
   { label: "omp plugin", path: ".omp-plugin/plugin.json" },
   { label: "Claude plugin", path: ".claude-plugin/plugin.json" },
   { label: "Antigravity plugin", path: ".antigravity-plugin/plugin.json" },
+  { label: "Qoder plugin", path: ".qoder-plugin/plugin.json" },
   { label: "Agent Plugins manifest", path: "plugin.json" },
   { label: "Claude marketplace manifest", path: ".claude-plugin/marketplace.json", versionPath: "plugins.0.version" },
   { label: "ZCode marketplace manifest", path: "marketplace.json", versionPath: "plugins.0.version" },

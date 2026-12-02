@@ -72,6 +72,7 @@
   { "file": "skills/mstar-host/references/omp-plan-mode-bridge.md", "maxLines": 40 },
   { "file": "skills/mstar-host/references/omp.md", "maxLines": 200 },
   { "file": "skills/mstar-host/references/opencode.md", "maxLines": 120 },
+  { "file": "skills/mstar-host/references/qoder.md", "maxLines": 60 },
   { "file": "skills/mstar-host/references/parallel-dispatch.md", "maxLines": 70 },
   { "file": "skills/mstar-host/references/zcode-plan-mode-bridge.md", "maxLines": 40 },
   { "file": "skills/mstar-host/references/zcode.md", "maxLines": 190 },
