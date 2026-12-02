@@ -1688,7 +1688,7 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
         const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath, signal: controller.signal });
         expect(Date.now() - started).toBeLessThan(5_000);
         expect(codesOf(result)).toEqual(["worktree.commit.cancelled"]);
-        expect(findViolation(result, "worktree.commit.cancelled")?.message).toContain("cleaned up");
+        expect(findViolation(result, "worktree.commit.cancelled")?.message).toContain("cleanup was attempted");
         expect(worktreeCount(repo)).toBe(1);
       } finally {
         clearInterval(watcher);
@@ -1698,8 +1698,8 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
-  test("admits the range without ordering, then enumerates topologically", async () => {
-    const root = tmpRoot("worktree-boundary-two-phase-");
+  test("enumerates once in reverse topological order with a SHA-256-sized id budget", async () => {
+    const root = tmpRoot("worktree-boundary-single-walk-");
     try {
       const { repo, base } = boundaryRepo(root);
       commitStatus(repo, "ready one", "green 1");
@@ -1710,11 +1710,85 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
       const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath, maxCommits: 5 });
       expect(result.ok).toBe(true);
       const lines = readFileSync(calls, "utf8").trim().split("\n");
-      expect(lines).toHaveLength(2);
-      expect(lines[0]).toContain("--max-count=6");
-      expect(lines[0]).not.toContain("--topo-order");
-      expect(lines[1]).toContain("--topo-order");
-      expect(lines[1]).toContain("--reverse");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("--topo-order");
+      expect(lines[0]).toContain("--reverse");
+      expect(lines[0]).not.toContain("--max-count");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a SHA-256 id list above 64 KiB is enumerated, not refused as an invalid range", async () => {
+    const root = tmpRoot("worktree-boundary-sha256-budget-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      // 1009 ids x 65 bytes = 65,585 bytes: above the old 64 KiB command
+      // buffer, inside the SHA-256-sized Git budget.
+      const ids = Array.from({ length: 1009 }, (_, index) => index.toString(16).padStart(64, "a"));
+      const idsFile = join(root, "ids.txt");
+      writeFileSync(idsFile, `${ids.join("\n")}\n`);
+      const gitPath = fakeGitFixture(
+        root,
+        `if [ "$3" = "rev-list" ]; then cat ${JSON.stringify(idsFile)}; exit 0; fi\nif [ "$3" = "worktree" ] && [ "$4" = "add" ]; then echo "fatal: intentional checkout failure" >&2; exit 1; fi`,
+      );
+      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath, maxCommits: 1009 });
+      expect(codesOf(result)).toEqual(["worktree.commit.checkout-failed"]);
+      const checkout = findViolation(result, "worktree.commit.checkout-failed")!;
+      expect(checkout.message).toContain("1/1009");
+      expect(checkout.message).toContain("intentional checkout failure");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("cancellation with a failing cleanup reports cancellation and cleanup separately", async () => {
+    const root = tmpRoot("worktree-boundary-cancel-cleanup-fail-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const marker = join(root, "cleanup-started");
+      const gitPath = fakeGitFixture(
+        root,
+        `if [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then : > ${JSON.stringify(marker)}; sleep 1; echo "fatal: locked" >&2; exit 1; fi`,
+      );
+      const controller = new AbortController();
+      const watcher = setInterval(() => {
+        if (existsSync(marker)) controller.abort();
+      }, 20);
+      try {
+        const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath, signal: controller.signal });
+        expect(codesOf(result)).toEqual(["worktree.commit.cancelled", "worktree.commit.cleanup-failed"]);
+        const cancelled = findViolation(result, "worktree.commit.cancelled")!;
+        expect(cancelled.message).toContain("cleanup was attempted");
+        expect(cancelled.message).not.toContain("was cleaned up");
+        expect(findViolation(result, "worktree.commit.cleanup-failed")?.message).toContain("was not fully removed");
+        expect(worktreeCount(repo)).toBe(2);
+      } finally {
+        clearInterval(watcher);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a timed-out ancestry check is refused as range-timeout", async () => {
+    const root = tmpRoot("worktree-boundary-ancestry-timeout-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const gitPath = fakeGitFixture(root, `if [ "$3" = "merge-base" ]; then sleep 30; fi`);
+      const previous = process.env.MSTAR_GIT_PROBE_TIMEOUT_MS;
+      process.env.MSTAR_GIT_PROBE_TIMEOUT_MS = "2000";
+      try {
+        const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath });
+        expect(codesOf(result)).toEqual(["worktree.commit.range-timeout"]);
+        expect(findViolation(result, "worktree.commit.range-timeout")?.message).toContain("ancestry check");
+      } finally {
+        if (previous === undefined) delete process.env.MSTAR_GIT_PROBE_TIMEOUT_MS;
+        else process.env.MSTAR_GIT_PROBE_TIMEOUT_MS = previous;
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
