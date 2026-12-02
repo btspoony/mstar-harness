@@ -1938,6 +1938,23 @@ describe("MCP worktree check commit boundary", () => {
     expect(envelope).toMatchObject({ status: "ok", code: "worktree.check.ok" });
     expect((envelope.data as { violations?: unknown[] }).violations).toEqual([]);
   });
+
+  test("the harness root never replaces the payload repo", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-commit-boundary-context-"));
+    roots.push(root);
+    const harnessRepo = gitMainWorktree(root, "root-repo");
+    const boundaryRepo = gitMainWorktree(root, "boundary-repo");
+    writeFileSync(path.join(boundaryRepo, "ready.txt"), "ready\n");
+    execFileSync("git", ["add", "-A"], { cwd: boundaryRepo });
+    execFileSync("git", ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "-q", "-m", "green boundary"], { cwd: boundaryRepo });
+    const base = execFileSync("git", ["rev-parse", "HEAD~1"], { cwd: boundaryRepo, encoding: "utf8" }).trim();
+    const envelope = await callWorktreeCheck(createContextResolver(), {
+      harness: path.join(harnessRepo, ".mstar"),
+      commitBoundary: { repo: boundaryRepo, base, head: "HEAD", testCommand: "test -f ready.txt" },
+    });
+    expect(envelope).toMatchObject({ status: "ok", code: "worktree.check.ok" });
+    expect((envelope.data as { violations?: unknown[] }).violations).toEqual([]);
+  });
 });
 
 function cancellableBoundaryFixture(root: string): { repo: string; harness: string; base: string; log: string } {

@@ -166,6 +166,9 @@ describe("worktree commit boundary payload", () => {
     expect(published.properties?.maxCommits?.description).toContain("above 1500, or a Git id-budget overflow, can only narrow or split");
     expect(published.properties?.testCommand?.description).toContain("attempts to terminate");
     expect(published.properties?.testCommand?.description).toContain("reported separately");
+    expect(worktreeCheckDefinition().description).toContain("MCP root admission/transport context");
+    expect(worktreeCheckDefinition().description).toContain("never replaces the payload's repo, base, head or testCommand");
+    expect(worktreeCheckDefinition().description).toContain("not a boundary mode selector");
   });
 
   test("family validates commitBoundary at the input boundary", async () => {
@@ -244,6 +247,19 @@ describe("worktree commit boundary payload", () => {
     );
     expect(result).toMatchObject({ status: "refused", code: "worktree.commit.cancelled", exitCode: 1 });
     expect(result.status === "refused" && result.message.includes("cancelled before the first boundary")).toBe(true);
+  });
+
+  test("the harness root selector is accepted and never substitutes the payload fields", async () => {
+    const harness = `/tmp/mstar-harness-context-${process.pid}`;
+    const result = await executeCommand(
+      "worktree.check",
+      { harness, commitBoundary: { ...commitBoundaryPayload, testCommand: "   " } },
+      context(),
+    );
+    expect(result).toMatchObject({ status: "refused", code: "worktree.commit.test-command-missing", exitCode: 1 });
+    if (result.status !== "refused") return;
+    expect(result.message).toContain("testCommand");
+    expect(result.message).not.toContain(harness);
   });
 
   test("--commit-boundary is an exclusive selector", async () => {

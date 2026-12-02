@@ -823,6 +823,33 @@ describe("mstar worktree check — commit boundary (--commit-boundary)", () => {
     }
   });
 
+  test("--harness is transport context: the payload refusal is identical with and without it", () => {
+    const root = tmpRoot("mstar-wt-boundary-harness-");
+    try {
+      const { repo, base } = boundaryFixture(root);
+      commitFiles(repo, { "ready.txt": "one\n" }, "green boundary");
+      const red = commitFiles(repo, { "ready.txt": null }, "interleaved red boundary");
+      const payload = JSON.stringify({ repo, base, head: "HEAD", testCommand: "test -f ready.txt" });
+      const plain = expectOutput(
+        runCli(["worktree", "check", "--commit-boundary", payload]),
+        "refused",
+        "worktree.commit.failed",
+        1,
+      );
+      const withHarness = expectOutput(
+        runCli(["worktree", "check", "--harness", root, "--commit-boundary", payload]),
+        "refused",
+        "worktree.commit.failed",
+        1,
+      );
+      expect(withHarness.message).toBe(plain.message);
+      expect(withHarness.message).toContain(red.slice(0, 12));
+      expect(withHarness.message).toContain('"test -f ready.txt"');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("--help publishes the payload members, bounds, defaults and termination contract", () => {
     const help = runCli(["worktree", "check", "--help"]);
     expect(help.exitCode).toBe(0);
@@ -856,6 +883,9 @@ describe("mstar worktree check — commit boundary (--commit-boundary)", () => {
     expect(helpText).toContain("attempts to terminate");
     expect(helpText).toContain("does not confirm a descendant exited");
     expect(helpText).toContain("reported separately");
+    expect(helpText).toContain("MCP root admission/transport context");
+    expect(helpText).toContain("never replaces the payload's repo, base, head or testCommand");
+    expect(helpText).toContain("not a boundary mode selector");
     expect(helpText).toContain("cancelled");
     expect(helpText).not.toContain("two-phase");
     expect(helpText).not.toContain("still cleans up");
