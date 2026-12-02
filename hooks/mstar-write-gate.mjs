@@ -21,21 +21,21 @@ import { homedir } from "node:os";
 import { dirname as dirname5, join as join6, resolve as resolve5 } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { basename as basename3, dirname as dirname6, isAbsolute as isAbsolute3, join as join7, resolve as resolve6 } from "node:path";
-import { existsSync as existsSync3, realpathSync as realpathSync4 } from "node:fs";
+import { existsSync as existsSync3, mkdtempSync, realpathSync as realpathSync4, rmdirSync, statSync as statSync3 } from "node:fs";
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { existsSync as existsSync12, readFileSync as readFileSync13, readdirSync as readdirSync6, realpathSync as realpathSync7 } from "node:fs";
 import { dirname as dirname14, join as join18, resolve as resolve14, sep as sep7 } from "node:path";
-import { existsSync as existsSync13, mkdirSync as mkdirSync5, readdirSync as readdirSync8, readFileSync as readFileSync14, realpathSync as realpathSync8, statSync as statSync5, writeFileSync as writeFileSync5 } from "node:fs";
+import { existsSync as existsSync13, mkdirSync as mkdirSync5, readdirSync as readdirSync8, readFileSync as readFileSync14, realpathSync as realpathSync8, statSync as statSync6, writeFileSync as writeFileSync5 } from "node:fs";
 import { execFileSync as execFileSync5 } from "node:child_process";
-import { basename as basename8, dirname as dirname15, isAbsolute as isAbsolute8, join as join20, relative as relative5, resolve as resolve15 } from "node:path";
-import { basename as basename9, isAbsolute as isAbsolute10, join as join22, relative as relative6, resolve as resolve16, sep as sep9 } from "node:path";
-import { closeSync as closeSync4, existsSync as existsSync16, fstatSync as fstatSync2, openSync as openSync4, readFileSync as readFileSync18, readdirSync as readdirSync9, statSync as statSync8, unlinkSync as unlinkSync4 } from "node:fs";
+import { basename as basename9, dirname as dirname15, isAbsolute as isAbsolute8, join as join20, relative as relative5, resolve as resolve15 } from "node:path";
+import { basename as basename10, isAbsolute as isAbsolute10, join as join22, relative as relative6, resolve as resolve16, sep as sep9 } from "node:path";
+import { closeSync as closeSync4, existsSync as existsSync16, fstatSync as fstatSync2, openSync as openSync4, readFileSync as readFileSync18, readdirSync as readdirSync9, statSync as statSync9, unlinkSync as unlinkSync4 } from "node:fs";
 import { dirname as dirname16, isAbsolute as isAbsolute12, join as join24, resolve as resolve18, sep as sep11 } from "node:path";
 import { createRequire as createRequire2 } from "node:module";
 import { createHash as createHash17, randomUUID as randomUUID12 } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { closeSync as closeSync5, existsSync as existsSync17, fstatSync as fstatSync3, fsyncSync as fsyncSync3, linkSync as linkSync3, lstatSync as lstatSync8, openSync as openSync5, readSync, statSync as statSync9, unlinkSync as unlinkSync5 } from "node:fs";
-import { basename as basename10, dirname as dirname17, join as join25, resolve as resolve19, sep as sep12 } from "node:path";
+import { closeSync as closeSync5, existsSync as existsSync17, fstatSync as fstatSync3, fsyncSync as fsyncSync3, linkSync as linkSync3, lstatSync as lstatSync8, openSync as openSync5, readSync, statSync as statSync10, unlinkSync as unlinkSync5 } from "node:fs";
+import { basename as basename11, dirname as dirname17, join as join25, resolve as resolve19, sep as sep12 } from "node:path";
 import {
   accessSync,
   closeSync as closeSync6,
@@ -47,19 +47,19 @@ import {
   openSync as openSync6,
   readFileSync as readFileSync19,
   renameSync as renameSync4,
-  rmdirSync as rmdirSync2,
+  rmdirSync as rmdirSync3,
   rmSync as rmSync4,
-  statSync as statSync10,
+  statSync as statSync11,
   unlinkSync as unlinkSync6,
   writeFileSync as writeFileSync6
 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { basename as basename11, dirname as dirname18, join as join26, relative as relative8, resolve as resolve20, sep as sep13 } from "node:path";
+import { basename as basename12, dirname as dirname18, join as join26, relative as relative8, resolve as resolve20, sep as sep13 } from "node:path";
 import { setTimeout as sleep2 } from "node:timers/promises";
-import { existsSync as existsSync19, statSync as statSync12 } from "node:fs";
-import { basename as basename13, dirname as dirname20, join as join28, relative as relative10, resolve as resolve22 } from "node:path";
+import { existsSync as existsSync19, statSync as statSync13 } from "node:fs";
+import { basename as basename14, dirname as dirname20, join as join28, relative as relative10, resolve as resolve22 } from "node:path";
 import { readlinkSync, realpathSync as realpathSync10 } from "node:fs";
-import { basename as basename14, dirname as dirname21, relative as relative11, resolve as resolve23 } from "node:path";
+import { basename as basename15, dirname as dirname21, relative as relative11, resolve as resolve23 } from "node:path";
 var __defProp = Object.defineProperty;
 var __returnValue = (v) => v;
 function __exportSetter(name, newValue) {
@@ -1535,6 +1535,15 @@ function readMainWorktree(cwd) {
   return { root: parsed.root, branch: parsed.branch };
 }
 var deliveryAnchorFlags;
+var COMMIT_BOUNDARY_MAX_MATRIX = 1500;
+var COMMIT_BOUNDARY_MAX_BUFFER;
+var COMMIT_ID_LINE_BYTES = 65;
+var COMMIT_BOUNDARY_GIT_BUFFER;
+var DISCOVERED_LOCAL_GIT_ENV;
+var REPOSITORY_LOCAL_GIT_ENV;
+var REQUIRED_LOCAL_GIT_ENV;
+var REPOSITORY_LOCAL_GIT_ENV_PREFIXES;
+var MINIMAL_GIT_ENV_KEYS;
 var QC_ALIGNMENT_FIELDS;
 var init_worktree = __esm(() => {
   init_git_probe();
@@ -1546,6 +1555,35 @@ var init_worktree = __esm(() => {
     target: "--branch-target",
     integration: null
   };
+  COMMIT_BOUNDARY_MAX_BUFFER = 64 * 1024;
+  COMMIT_BOUNDARY_GIT_BUFFER = (COMMIT_BOUNDARY_MAX_MATRIX + 1) * COMMIT_ID_LINE_BYTES + 1024;
+  DISCOVERED_LOCAL_GIT_ENV = [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_GRAFT_FILE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_COMMON_DIR"
+  ];
+  REPOSITORY_LOCAL_GIT_ENV = [...DISCOVERED_LOCAL_GIT_ENV, "GIT_NAMESPACE"];
+  REQUIRED_LOCAL_GIT_ENV = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES"
+  ];
+  REPOSITORY_LOCAL_GIT_ENV_PREFIXES = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"];
+  MINIMAL_GIT_ENV_KEYS = ["PATH", "HOME", "SystemRoot"];
   QC_ALIGNMENT_FIELDS = [
     { key: "planId", label: "plan_id" },
     { key: "reviewRange", label: "Review range" },
@@ -9171,7 +9209,7 @@ function canonicalizeNearestExisting(path) {
     const parent = dirname15(dir);
     if (parent === dir)
       return abs;
-    tail.unshift(basename8(dir));
+    tail.unshift(basename9(dir));
     dir = parent;
   }
 }
@@ -9197,7 +9235,7 @@ function resolveProjectDir(startDir = process.cwd(), opts = {}) {
 }
 function isDirectory2(dir) {
   try {
-    return statSync5(dir).isDirectory();
+    return statSync6(dir).isDirectory();
   } catch {
     return false;
   }
@@ -9625,7 +9663,7 @@ function resolveProcessHarnessDir(cwd = process.cwd(), harnessDir) {
   for (let dir = start;; ) {
     let linked = false;
     try {
-      const marker = statSync8(join24(dir, ".git"));
+      const marker = statSync9(join24(dir, ".git"));
       if (marker.isDirectory())
         return resolveHarnessDir(start, { localProbe: true, workspaceRoot: dir });
       linked = marker.isFile();
@@ -24533,7 +24571,7 @@ var SNAPSHOT_FILE2 = "snapshot.json";
 var REGISTER_FILE = "residuals.json";
 function hasEntry(dir, name) {
   try {
-    statSync12(join28(dir, name));
+    statSync13(join28(dir, name));
     return true;
   } catch {
     return false;
@@ -24571,7 +24609,7 @@ function harnessDocKindOfTarget(targetPath) {
   if (typeof targetPath !== "string" || targetPath.trim() === "")
     return null;
   const resolved = realpathNearest(targetPath);
-  const name = basename13(resolved);
+  const name = basename14(resolved);
   if (name !== STATUS_FILE && name !== SNAPSHOT_FILE2 && name !== REGISTER_FILE)
     return null;
   const classify = (harnessDir) => {
@@ -24618,7 +24656,7 @@ function oversizedViolation(filePath) {
     ok: false,
     severity: "high",
     code: "status.oversized",
-    message: `${basename13(filePath)} exceeds the ${MAX_STATUS_CONTENT_LENGTH}-byte (2 MiB) coordination-document validation budget — repair out of band or disable for this session with MSTAR_WRITE_GATE=off`
+    message: `${basename14(filePath)} exceeds the ${MAX_STATUS_CONTENT_LENGTH}-byte (2 MiB) coordination-document validation budget — repair out of band or disable for this session with MSTAR_WRITE_GATE=off`
   };
 }
 function validateStatusWriteDoc(content, filePath, kind, options = {}) {
@@ -24646,7 +24684,7 @@ function validateStatusWriteDoc(content, filePath, kind, options = {}) {
           ok: false,
           severity: "high",
           code: "status.invalid-json",
-          message: `${basename13(filePath)} content must be a JSON object`
+          message: `${basename14(filePath)} content must be a JSON object`
         }
       ];
     }
@@ -24655,7 +24693,7 @@ function validateStatusWriteDoc(content, filePath, kind, options = {}) {
   if (!existsSync19(filePath))
     return [];
   try {
-    if (statSync12(filePath).size > MAX_STATUS_CONTENT_LENGTH) {
+    if (statSync13(filePath).size > MAX_STATUS_CONTENT_LENGTH) {
       return oversized === "violate" ? [oversizedViolation(filePath)] : [];
     }
   } catch {
@@ -24743,7 +24781,7 @@ function landedPathOf(filePath) {
         const parent = dirname21(probe);
         if (parent === probe)
           return resolve23(filePath);
-        suffix.unshift(basename14(probe));
+        suffix.unshift(basename15(probe));
         probe = parent;
         continue;
       }
@@ -24761,7 +24799,7 @@ var COLLABORATION_AUTHORITY_NAMES = [
   "collaboration.db-journal"
 ];
 function isStoreAuthorityTarget(target) {
-  const name = basename14(target).toLowerCase();
+  const name = basename15(target).toLowerCase();
   if (COLLABORATION_AUTHORITY_NAMES.includes(name))
     return true;
   if (!isStoreAuthorityName(name))
@@ -24770,7 +24808,7 @@ function isStoreAuthorityTarget(target) {
 }
 function caseFoldedDocKind(candidate) {
   const target = resolve23(candidate);
-  const name = basename14(target);
+  const name = basename15(target);
   const kind = caseFoldedKindOf(name);
   if (kind === null)
     return null;

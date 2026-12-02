@@ -21,20 +21,20 @@ import { realpathSync as realpathSync2 } from "node:fs";
 import { basename as basename2, dirname as dirname4, join as join5, resolve as resolve4 } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { basename as basename3, dirname as dirname6, isAbsolute as isAbsolute3, join as join7, resolve as resolve6 } from "node:path";
-import { existsSync as existsSync3, realpathSync as realpathSync4 } from "node:fs";
+import { existsSync as existsSync3, mkdtempSync, realpathSync as realpathSync4, rmdirSync, statSync as statSync3 } from "node:fs";
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { existsSync as existsSync12, readFileSync as readFileSync13, readdirSync as readdirSync6, realpathSync as realpathSync7 } from "node:fs";
 import { dirname as dirname14, join as join18, resolve as resolve14, sep as sep7 } from "node:path";
-import { existsSync as existsSync13, mkdirSync as mkdirSync5, readdirSync as readdirSync8, readFileSync as readFileSync14, realpathSync as realpathSync8, statSync as statSync5, writeFileSync as writeFileSync5 } from "node:fs";
+import { existsSync as existsSync13, mkdirSync as mkdirSync5, readdirSync as readdirSync8, readFileSync as readFileSync14, realpathSync as realpathSync8, statSync as statSync6, writeFileSync as writeFileSync5 } from "node:fs";
 import { execFileSync as execFileSync5 } from "node:child_process";
-import { basename as basename8, dirname as dirname15, isAbsolute as isAbsolute8, join as join20, relative as relative5, resolve as resolve15 } from "node:path";
-import { basename as basename9, isAbsolute as isAbsolute10, join as join22, relative as relative6, resolve as resolve16, sep as sep9 } from "node:path";
-import { closeSync as closeSync4, existsSync as existsSync16, fstatSync as fstatSync2, openSync as openSync4, readFileSync as readFileSync18, readdirSync as readdirSync9, statSync as statSync8, unlinkSync as unlinkSync4 } from "node:fs";
+import { basename as basename9, dirname as dirname15, isAbsolute as isAbsolute8, join as join20, relative as relative5, resolve as resolve15 } from "node:path";
+import { basename as basename10, isAbsolute as isAbsolute10, join as join22, relative as relative6, resolve as resolve16, sep as sep9 } from "node:path";
+import { closeSync as closeSync4, existsSync as existsSync16, fstatSync as fstatSync2, openSync as openSync4, readFileSync as readFileSync18, readdirSync as readdirSync9, statSync as statSync9, unlinkSync as unlinkSync4 } from "node:fs";
 import { dirname as dirname16, isAbsolute as isAbsolute12, join as join24, resolve as resolve18, sep as sep11 } from "node:path";
 import { createRequire as createRequire2 } from "node:module";
 import { setTimeout as sleep } from "node:timers/promises";
-import { closeSync as closeSync5, existsSync as existsSync17, fstatSync as fstatSync3, fsyncSync as fsyncSync3, linkSync as linkSync3, lstatSync as lstatSync8, openSync as openSync5, readSync, statSync as statSync9, unlinkSync as unlinkSync5 } from "node:fs";
-import { basename as basename10, dirname as dirname17, join as join25, resolve as resolve19, sep as sep12 } from "node:path";
+import { closeSync as closeSync5, existsSync as existsSync17, fstatSync as fstatSync3, fsyncSync as fsyncSync3, linkSync as linkSync3, lstatSync as lstatSync8, openSync as openSync5, readSync, statSync as statSync10, unlinkSync as unlinkSync5 } from "node:fs";
+import { basename as basename11, dirname as dirname17, join as join25, resolve as resolve19, sep as sep12 } from "node:path";
 function __exportSetter(name, newValue) {
   this[name] = __returnValue.bind(null, newValue);
 }
@@ -3871,13 +3871,13 @@ function canonicalizeNearestExisting(path) {
     const parent = dirname15(dir);
     if (parent === dir)
       return abs;
-    tail.unshift(basename8(dir));
+    tail.unshift(basename9(dir));
     dir = parent;
   }
 }
 function isDirectory2(dir) {
   try {
-    return statSync5(dir).isDirectory();
+    return statSync6(dir).isDirectory();
   } catch {
     return false;
   }
@@ -4127,7 +4127,7 @@ function resolveProcessHarnessDir(cwd = process.cwd(), harnessDir) {
   for (let dir = start;; ) {
     let linked = false;
     try {
-      const marker = statSync8(join24(dir, ".git"));
+      const marker = statSync9(join24(dir, ".git"));
       if (marker.isDirectory())
         return resolveHarnessDir(start, { localProbe: true, workspaceRoot: dir });
       linked = marker.isFile();
@@ -9602,7 +9602,7 @@ var __defProp, __returnValue = (v) => v, __export = (target, all) => {
   if (err)
     throw err[0];
   return res;
-}, SEVERITY_ORDER, init_core, MSTARC_PLAN_DIR_KEY = "plan_dir", MSTARC_SDD_DIR_KEY = "sdd_dir", MSTARC_ITERATION_DIR_KEY = "iteration_dir", MSTARC_KNOWLEDGE_DIR_KEY = "knowledge_dir", MSTARC_SPECS_DIR_KEY = "specs_dir", MSTARC_ADR_DIR_KEY = "adr_dir", MSTARC_WORKFLOW_DIR_KEY = "workflow_dir", MSTARC_PROJECT_DIR_KEY = "project_dir", MSTARC_REVIEW_DIR_KEY = "review_dir", MSTARC_ENFORCEMENT_KEY = "enforcement", CONFIG_KEYS, LINEAR_MAPPING_FACETS, BOOLEAN_TRUE, BOOLEAN_FALSE, init_mstarc, DEFAULT_PROBE_TIMEOUT_MS = 1e4, init_git_probe = () => {}, AUTHORITY_REF = "refs/heads/mstar-collaboration-authority", CollaborationIdentityError, SAFE_SEGMENT, SAFE_REPO_ID, DEFAULT_PORT, SAFE_HOST, SELECTOR_OBSERVED_ABSENT_RECOVERY, SELECTOR_BINDING_ABSENT_RECOVERY, LINEAR_ID, CANONICAL_SHA256, GIT_OBJECT_ID, RESERVED_AUTHORITY_BASENAMES, init_collaboration_identity, CoordinationError, writeAuthorizations, PLAN_PROGRESS_STATUSES, SHA256_HEX, GIT_SHA, HASH_RE, init_coordination_write, DocumentFrontmatterError, BARE_KEY, init_document_frontmatter, deliveryAnchorFlags, QC_ALIGNMENT_FIELDS, init_worktree, init_path_check, ROUND_TEXT_FIELDS, ASSIGNMENT_SCHEMA, BRIEF_SCHEMA, ACCEPTANCE_SCHEMA, ISO_DATETIME_RE, init_document_schema, REQUIRED_FIELDS, REVIEW_SEAT_ROLES, BUDGET_LABELS, RETURN_SHAPE_LABELS, ASSIGNMENT_FIELD_RE, ASSIGNMENT_POINTER_RE, init_dispatch, init_composite_identity = () => {}, PLAN_OPERATION_SEMANTICS, WORKFLOW_OPERATION_SEMANTICS, init_recovery_intent, COMPASS_STATUSES, DATE_RE, COMPLETENESS_ROOTS, GAP_CODE, init_iteration, ENTITY_KINDS, ROOT_KINDS, DOCUMENT_KINDS, LIFECYCLES, RELATIONS, ORDINARY_FILES, CatalogImportError, init_catalog_import, init_activation_provisioning, LEGACY_ISSUE_KIND = "review-obligation", StoreMigrationError, MIGRATION_VOCABULARY, LEGACY_REQUIRED_FIELDS, HISTORY_ONLY_ABSENT_FIELDS, init_store_migrate, StoreActivationError, EXECUTION_MIGRATION_VERSION, CATALOG_COUNT_KEYS, DECLINE_KEYS, EFFECT_KEYS, CONSUMER_KINDS, DISPOSITIONS, SESSION_STATES, CUTOVER_HANDLE_KINDS, init_store_activation, ExecutionError, KIND_KEY_LENGTHS, TOKEN_PREFIX = "exec-v1", STORE_UUID_RE, DECIMAL_RE, BASE64URL_RE, TOKEN_KEY_DECODER, ownedTransactions, OPERATION_ID_RE, EXECUTION_SESSION_STATES, init_execution_store, DOCUMENT_KIND_NAMES, ENTITY_KINDS2, STORED_ENTITY_KINDS, ROOT_KINDS2, DOCUMENT_KINDS2, LIFECYCLES2, RELATIONS2, CatalogError, init_catalog, captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch", init_util, _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig, init_core2, _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => {
+}, SEVERITY_ORDER, init_core, MSTARC_PLAN_DIR_KEY = "plan_dir", MSTARC_SDD_DIR_KEY = "sdd_dir", MSTARC_ITERATION_DIR_KEY = "iteration_dir", MSTARC_KNOWLEDGE_DIR_KEY = "knowledge_dir", MSTARC_SPECS_DIR_KEY = "specs_dir", MSTARC_ADR_DIR_KEY = "adr_dir", MSTARC_WORKFLOW_DIR_KEY = "workflow_dir", MSTARC_PROJECT_DIR_KEY = "project_dir", MSTARC_REVIEW_DIR_KEY = "review_dir", MSTARC_ENFORCEMENT_KEY = "enforcement", CONFIG_KEYS, LINEAR_MAPPING_FACETS, BOOLEAN_TRUE, BOOLEAN_FALSE, init_mstarc, DEFAULT_PROBE_TIMEOUT_MS = 1e4, init_git_probe = () => {}, AUTHORITY_REF = "refs/heads/mstar-collaboration-authority", CollaborationIdentityError, SAFE_SEGMENT, SAFE_REPO_ID, DEFAULT_PORT, SAFE_HOST, SELECTOR_OBSERVED_ABSENT_RECOVERY, SELECTOR_BINDING_ABSENT_RECOVERY, LINEAR_ID, CANONICAL_SHA256, GIT_OBJECT_ID, RESERVED_AUTHORITY_BASENAMES, init_collaboration_identity, CoordinationError, writeAuthorizations, PLAN_PROGRESS_STATUSES, SHA256_HEX, GIT_SHA, HASH_RE, init_coordination_write, DocumentFrontmatterError, BARE_KEY, init_document_frontmatter, deliveryAnchorFlags, COMMIT_BOUNDARY_MAX_MATRIX = 1500, COMMIT_BOUNDARY_MAX_BUFFER, COMMIT_ID_LINE_BYTES = 65, COMMIT_BOUNDARY_GIT_BUFFER, DISCOVERED_LOCAL_GIT_ENV, REPOSITORY_LOCAL_GIT_ENV, REQUIRED_LOCAL_GIT_ENV, REPOSITORY_LOCAL_GIT_ENV_PREFIXES, MINIMAL_GIT_ENV_KEYS, QC_ALIGNMENT_FIELDS, init_worktree, init_path_check, ROUND_TEXT_FIELDS, ASSIGNMENT_SCHEMA, BRIEF_SCHEMA, ACCEPTANCE_SCHEMA, ISO_DATETIME_RE, init_document_schema, REQUIRED_FIELDS, REVIEW_SEAT_ROLES, BUDGET_LABELS, RETURN_SHAPE_LABELS, ASSIGNMENT_FIELD_RE, ASSIGNMENT_POINTER_RE, init_dispatch, init_composite_identity = () => {}, PLAN_OPERATION_SEMANTICS, WORKFLOW_OPERATION_SEMANTICS, init_recovery_intent, COMPASS_STATUSES, DATE_RE, COMPLETENESS_ROOTS, GAP_CODE, init_iteration, ENTITY_KINDS, ROOT_KINDS, DOCUMENT_KINDS, LIFECYCLES, RELATIONS, ORDINARY_FILES, CatalogImportError, init_catalog_import, init_activation_provisioning, LEGACY_ISSUE_KIND = "review-obligation", StoreMigrationError, MIGRATION_VOCABULARY, LEGACY_REQUIRED_FIELDS, HISTORY_ONLY_ABSENT_FIELDS, init_store_migrate, StoreActivationError, EXECUTION_MIGRATION_VERSION, CATALOG_COUNT_KEYS, DECLINE_KEYS, EFFECT_KEYS, CONSUMER_KINDS, DISPOSITIONS, SESSION_STATES, CUTOVER_HANDLE_KINDS, init_store_activation, ExecutionError, KIND_KEY_LENGTHS, TOKEN_PREFIX = "exec-v1", STORE_UUID_RE, DECIMAL_RE, BASE64URL_RE, TOKEN_KEY_DECODER, ownedTransactions, OPERATION_ID_RE, EXECUTION_SESSION_STATES, init_execution_store, DOCUMENT_KIND_NAMES, ENTITY_KINDS2, STORED_ENTITY_KINDS, ROOT_KINDS2, DOCUMENT_KINDS2, LIFECYCLES2, RELATIONS2, CatalogError, init_catalog, captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch", init_util, _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig, init_core2, _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => {
   inst.name = "$ZodError";
   _issuesDesc.value = def;
   Object.defineProperty(inst, "issues", _issuesDesc);
@@ -11905,6 +11905,35 @@ var init_engine = __esm(() => {
       target: "--branch-target",
       integration: null
     };
+    COMMIT_BOUNDARY_MAX_BUFFER = 64 * 1024;
+    COMMIT_BOUNDARY_GIT_BUFFER = (COMMIT_BOUNDARY_MAX_MATRIX + 1) * COMMIT_ID_LINE_BYTES + 1024;
+    DISCOVERED_LOCAL_GIT_ENV = [
+      "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+      "GIT_CONFIG",
+      "GIT_CONFIG_PARAMETERS",
+      "GIT_CONFIG_COUNT",
+      "GIT_OBJECT_DIRECTORY",
+      "GIT_DIR",
+      "GIT_WORK_TREE",
+      "GIT_IMPLICIT_WORK_TREE",
+      "GIT_GRAFT_FILE",
+      "GIT_INDEX_FILE",
+      "GIT_NO_REPLACE_OBJECTS",
+      "GIT_REPLACE_REF_BASE",
+      "GIT_PREFIX",
+      "GIT_SHALLOW_FILE",
+      "GIT_COMMON_DIR"
+    ];
+    REPOSITORY_LOCAL_GIT_ENV = [...DISCOVERED_LOCAL_GIT_ENV, "GIT_NAMESPACE"];
+    REQUIRED_LOCAL_GIT_ENV = [
+      "GIT_DIR",
+      "GIT_WORK_TREE",
+      "GIT_INDEX_FILE",
+      "GIT_OBJECT_DIRECTORY",
+      "GIT_ALTERNATE_OBJECT_DIRECTORIES"
+    ];
+    REPOSITORY_LOCAL_GIT_ENV_PREFIXES = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"];
+    MINIMAL_GIT_ENV_KEYS = ["PATH", "HOME", "SystemRoot"];
     QC_ALIGNMENT_FIELDS = [
       { key: "planId", label: "plan_id" },
       { key: "reviewRange", label: "Review range" },
