@@ -9,7 +9,8 @@ import { registerMcpCommands, type ResolveContext } from "../src/mcp/register";
 import { inputFields } from "../src/schema-branches";
 import { FAMILY_PURPOSE, actionOf, familyOf, familyToolName, foldFamilyTools } from "../src/mcp/fold";
 
-const PUBLISHED_SURFACE_CEILING_CHARS = 34_161;
+// shortcut: 35000 chars, upgrade: when the published MCP surface grows again; issue.batch is the current increment.
+const PUBLISHED_SURFACE_CEILING_CHARS = 35_000;
 
 type PublishedTool = Readonly<{
   name: string;
@@ -263,14 +264,26 @@ describe("folded MCP command families", () => {
     })));
     const issue = folded.find((family) => family.family === "issue")!;
     const properties = issue.descriptorView.properties as Record<string, unknown>;
-    // `add` enumerates the lifecycle values (including `open`) while every
-    // closure action publishes a single value: neither declaration may speak
-    // for the whole tool, so the field is not published at all.
-    expect(properties.disposition).toBeUndefined();
-    // `payload` is an untyped placeholder on `add` and a typed object on
-    // `close`: publishing either shape advertises a request the other refuses.
-    expect(properties.payload).toBeUndefined();
-    expect(issue.description).toContain("Varies by action: disposition, payload");
+    // The current issue actions publish one lifecycle enum and one untyped
+    // payload placeholder at the family level.
+    expect(properties.disposition).toMatchObject({
+      type: "string",
+      enum: ["open", "resolved", "waived", "duplicate", "superseded", "obsolete"],
+    });
+    expect(properties.payload).toEqual({});
+
+    const conflict = foldFamilyTools([
+      {
+        definition: { id: "fixture.first", cli: { path: ["fixture"] } } as CommandDefinition,
+        input: { properties: { shared: { type: "string" } } },
+      },
+      {
+        definition: { id: "fixture.second", cli: { path: ["fixture"] } } as CommandDefinition,
+        input: { properties: { shared: { type: "number" } } },
+      },
+    ])[0]!;
+    expect((conflict.descriptorView.properties as Record<string, unknown>).shared).toBeUndefined();
+    expect(conflict.description).toContain("Varies by action: shared");
     // A strictness-only difference stays published: the field is still in the
     // index, and the loop below proves no advertised value is refused.
     expect(properties.id).toBeDefined();
