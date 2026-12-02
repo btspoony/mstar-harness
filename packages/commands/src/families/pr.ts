@@ -196,7 +196,8 @@ export type ReviewPostFailure =
   | { cause: "unauthorized"; detail: string }
   | { cause: "wrong-target"; detail: string }
   | { cause: "diff-unavailable"; detail: string }
-  | { cause: "unknown-outcome"; detail: string; commitId: string; probe: string };
+  | { cause: "rejected"; detail: string; status: number }
+  | { cause: "unknown-outcome"; detail: string; commitId: string };
 
 export interface ReviewPublisher {
   // see packages/engine/src/prreview.ts
@@ -227,6 +228,19 @@ export function reviewPublisherFor(id: string): ReviewPublisher | undefined {
 /** Registered ids, for the unsupported-provider refusal's `details.registered`. */
 export function registeredReviewPublisherIds(): readonly string[] {
   return [...reviewPublishers.keys()];
+}
+
+/** see skills/mstar-audit/references/pr-review.md — gh prints
+ * `gh: HTTP <status>: <message>` — or the bare `HTTP <status>` line a wrapper
+ * forwards — only when the server answered the request, and only a 4xx proves
+ * that answer refused it without creating the review. Only a status report that
+ * STARTS a line counts: parenthesized or mid-sentence numbers, 5xx (which may
+ * hide a review that was created), other statuses, and any signalled process
+ * leave the outcome unknown. */
+function rejectedStatus(stderr: string): number | undefined {
+  const match = /^(?:gh: )?HTTP (\d{3})\b/m.exec(stderr);
+  const status = match === null ? undefined : Number(match[1]);
+  return status !== undefined && status >= 400 && status <= 499 ? status : undefined;
 }
 
 const githubReviewPublisher: ReviewPublisher = {
@@ -267,10 +281,14 @@ const githubReviewPublisher: ReviewPublisher = {
     const response = await spawn(context, ["gh", "api", "--method", "POST", apiPath, "--input", "-"], { stdin: payload, env: { GH_HOST: host } });
     if (response.exitCode !== 0 || response.signal !== null) {
       // see skills/mstar-audit/references/pr-review.md
-      // why: `detail` is the message fragment the command prints (stderr, or
-      // the same fallback as before), while `probe` carries both streams so
-      // the command's 422 fold sees exactly the text it scanned before.
-      return { ok: false, failure: { cause: "unknown-outcome", detail: response.stderr || "gh api review post failed", commitId, probe: `${response.stderr}\n${response.stdout}` } };
+      // why: only a 4xx server status proves the request was refused without
+      // creating the review, so only that is safe to retry after correction; a
+      // 5xx, any other status, or a signalled/failed process leaves the outcome
+      // unknown and must never be retried, because a review may already exist.
+      // `detail` is the message fragment the command prints.
+      const detail = response.stderr || "gh api review post failed";
+      const status = response.signal === null ? rejectedStatus(response.stderr) : undefined;
+      return { ok: false, failure: status === undefined ? { cause: "unknown-outcome", detail, commitId } : { cause: "rejected", detail, status } };
     }
     let reviewUrl = response.stdout.trim();
     try { const parsed = JSON.parse(response.stdout) as { html_url?: unknown }; if (typeof parsed.html_url === "string") reviewUrl = parsed.html_url; } catch { /* see skills/mstar-audit/references/pr-review.md — a non-JSON success body keeps its trimmed text as the review_url. */ }

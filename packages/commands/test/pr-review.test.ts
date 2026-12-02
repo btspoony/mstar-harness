@@ -54,6 +54,10 @@ function diagnosticsOf(envelope: CommandEnvelope, label: string): readonly unkno
   return diagnostics;
 }
 
+function lastPost(calls: ReadonlyArray<{ argv: readonly string[]; stdin?: string }>): { body: string; comments?: unknown[] } {
+  return JSON.parse(calls[calls.length - 1]!.stdin ?? "") as { body: string; comments?: unknown[] };
+}
+
 /** why: the hunk check needs a diff whose right-side spans are 1-5 and 30-35. */
 const RANGE_DIFF = [
   "diff --git a/src/a.ts b/src/a.ts",
@@ -420,12 +424,16 @@ describe("pr-review command family", () => {
     expect(calls[2]!.argv).toEqual(["gh", "api", "--method", "POST", "repos/owner/repo/pulls/7/reviews", "--input", "-"]);
   });
 
-  test("a range spanning two right-side hunks is refused before any POST", async () => {
+  test("a cross-hunk range folds into the summary while verified ranges and single lines stay inline", async () => {
     const { cwd, context, calls } = fixture();
     const bodyFile = path.join(cwd, "body.md");
     writeFileSync(bodyFile, "Review summary");
     const findings = path.join(cwd, "findings.json");
-    writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 31, start_line: 4, start_side: "RIGHT", body: "Cross-hunk" }]));
+    writeFileSync(findings, JSON.stringify([
+      { path: "src/a.ts", line: 31, start_line: 4, start_side: "RIGHT", body: "Cross-hunk" },
+      { path: "src/a.ts", line: 4, start_line: 2, start_side: "RIGHT", body: "In-hunk" },
+      { path: "src/b.ts", line: 4, body: "Single-line" },
+    ]));
     const review = { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456", baseRefOid: "1234567" }), stderr: "" };
     const diff = { exitCode: 0, signal: null, stdout: RANGE_DIFF, stderr: "" };
     const posted = { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-1" }), stderr: "" };
@@ -434,17 +442,21 @@ describe("pr-review command family", () => {
       if (request.argv[1] === "pr") return review;
       return request.argv.includes("-H") ? diff : posted;
     };
-    const refused = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
-    expect(refused).toMatchObject({ status: "refused", code: "pr-review.post.range-spans-hunks", exitCode: 1 });
-    expect(refused.message).toContain("comments[0] src/a.ts:4-31");
-    expect(refused.message).toContain("hunks: 1-5, 30-35");
-    expect(calls.map((call) => call.argv.includes("-H") ? "compare" : call.argv[2] ?? call.argv[1])).toEqual(["view", "compare"]);
-    // why: one hunk down, the same anchor is legal and must reach the POST.
-    writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 4, start_line: 2, start_side: "RIGHT", body: "In-hunk" }]));
-    calls.length = 0;
     const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(okResult.status).toBe("ok");
-    expect(JSON.parse(calls[2]!.stdin ?? "")).toMatchObject({ comments: [{ path: "src/a.ts", line: 4, start_line: 2, start_side: "RIGHT" }] });
+    expect(calls.map((call) => call.argv.includes("-H") ? "compare" : call.argv[1] === "pr" ? "view" : "post")).toEqual(["view", "compare", "post"]);
+    const payload = JSON.parse(calls[2]!.stdin ?? "") as { body: string; comments?: unknown[] };
+    // see skills/mstar-audit/references/pr-review.md
+    // why: only the cross-hunk anchor is unverifiable; the verified range keeps
+    // its anchor and the single-line comment is untouched.
+    expect(payload.body).toContain("## Inline comments folded into this summary");
+    expect(payload.body).toContain("`src/a.ts:4-31` — Cross-hunk");
+    expect(payload.body).not.toContain("`src/a.ts:2-4`");
+    expect(payload.body).not.toContain("`src/b.ts:4`");
+    expect(payload.comments).toEqual([
+      { path: "src/a.ts", line: 4, side: "RIGHT", start_line: 2, start_side: "RIGHT", body: "In-hunk" },
+      { path: "src/b.ts", line: 4, side: "RIGHT", body: "Single-line" },
+    ]);
   });
 
   test("an added `+++ b/<path>` content line never reattributes a file's hunks", async () => {
@@ -465,12 +477,16 @@ describe("pr-review command family", () => {
     writeFileSync(findings, JSON.stringify([{ path: "src/c.ts", line: 32, start_line: 31, start_side: "RIGHT", body: "Content hijack" }]));
     const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(okResult.status).toBe("ok");
-    // why: the same span on src/a.ts is not in that file's 1-2 hunk.
+    expect(lastPost(calls).comments).toEqual([{ path: "src/c.ts", line: 32, side: "RIGHT", start_line: 31, start_side: "RIGHT", body: "Content hijack" }]);
+    // see skills/mstar-audit/references/pr-review.md
+    // why: the same span on src/a.ts is not in that file's 1-2 hunk, so it
+    // folds into the summary instead of suppressing the whole review.
     writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 32, start_line: 31, start_side: "RIGHT", body: "Wrong file" }]));
-    const refused = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
-    expect(refused).toMatchObject({ status: "refused", code: "pr-review.post.range-spans-hunks" });
-    expect(refused.message).toContain("comments[0] src/a.ts:31-32");
-    expect(refused.message).toContain("hunks: 1-2");
+    const folded = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    expect(folded.status).toBe("ok");
+    const payload = lastPost(calls);
+    expect(payload.body).toContain("`src/a.ts:31-32` — Wrong file");
+    expect(payload.comments).toBeUndefined();
   });
 
   test("a quoted diff header keeps its own hunks, decoded to the finding's spelling", async () => {
@@ -492,12 +508,17 @@ describe("pr-review command family", () => {
       writeFileSync(findings, JSON.stringify([{ path: file, line, start_line: start, start_side: "RIGHT", body: "Quoted path" }]));
       const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
       expect(okResult.status, file).toBe("ok");
+      expect(lastPost(calls).comments, file).toEqual([{ path: file, line, side: "RIGHT", start_line: start, start_side: "RIGHT", body: "Quoted path" }]);
     }
+    // see skills/mstar-audit/references/pr-review.md
+    // why: the wrong file owns no hunk for that span, so it folds rather than
+    // blocking the summary and the verified comments above.
     writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 32, start_line: 31, start_side: "RIGHT", body: "Wrong file" }]));
-    const refused = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
-    expect(refused).toMatchObject({ status: "refused", code: "pr-review.post.range-spans-hunks" });
-    expect(refused.message).toContain("comments[0] src/a.ts:31-32");
-    expect(refused.message).toContain("hunks: 1-2");
+    const folded = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    expect(folded.status).toBe("ok");
+    const payload = lastPost(calls);
+    expect(payload.body).toContain("`src/a.ts:31-32` — Wrong file");
+    expect(payload.comments).toBeUndefined();
   });
 
   test("an unquoted spaced path keeps its own hunks", async () => {
@@ -516,11 +537,13 @@ describe("pr-review command family", () => {
     writeFileSync(findings, JSON.stringify([{ path: "src/file name.ts", line: 32, start_line: 31, start_side: "RIGHT", body: "Spaced path" }]));
     const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(okResult.status).toBe("ok");
+    expect(lastPost(calls).comments).toEqual([{ path: "src/file name.ts", line: 32, side: "RIGHT", start_line: 31, start_side: "RIGHT", body: "Spaced path" }]);
     writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 32, start_line: 31, start_side: "RIGHT", body: "Wrong file" }]));
-    const refused = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
-    expect(refused).toMatchObject({ status: "refused", code: "pr-review.post.range-spans-hunks" });
-    expect(refused.message).toContain("comments[0] src/a.ts:31-32");
-    expect(refused.message).toContain("hunks: 1-2");
+    const folded = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    expect(folded.status).toBe("ok");
+    const payload = lastPost(calls);
+    expect(payload.body).toContain("`src/a.ts:31-32` — Wrong file");
+    expect(payload.comments).toBeUndefined();
   });
 
   test("a mixed bare/quoted rename attributes hunks to the +++ destination", async () => {
@@ -539,11 +562,16 @@ describe("pr-review command family", () => {
     writeFileSync(findings, JSON.stringify([{ path: 'src/q"uote.ts', line: 42, start_line: 41, start_side: "RIGHT", body: "Rename destination" }]));
     const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(okResult.status).toBe("ok");
-    // why: the bare old-side name owns no right-side hunk in this diff.
+    expect(lastPost(calls).comments).toEqual([{ path: 'src/q"uote.ts', line: 42, side: "RIGHT", start_line: 41, start_side: "RIGHT", body: "Rename destination" }]);
+    // see skills/mstar-audit/references/pr-review.md
+    // why: the bare old-side name owns no right-side hunk in this diff, so its
+    // range folds while the destination anchor above stayed inline.
     writeFileSync(findings, JSON.stringify([{ path: "legacy-name.ts", line: 42, start_line: 41, start_side: "RIGHT", body: "Rename source" }]));
-    const refused = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
-    expect(refused).toMatchObject({ status: "refused", code: "pr-review.post.range-spans-hunks" });
-    expect(refused.message).toContain("no right-side hunk for this path");
+    const folded = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    expect(folded.status).toBe("ok");
+    const payload = lastPost(calls);
+    expect(payload.body).toContain("`legacy-name.ts:41-42` — Rename source");
+    expect(payload.comments).toBeUndefined();
   });
 
   test("a tab-suffixed quoted label still yields the path a finding spells", async () => {
@@ -562,26 +590,202 @@ describe("pr-review command family", () => {
     writeFileSync(findings, JSON.stringify([{ path: "src/file 日.ts", line: 62, start_line: 61, start_side: "RIGHT", body: "Spaced quoted path" }]));
     const okResult = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
     expect(okResult.status).toBe("ok");
+    expect(lastPost(calls).comments).toEqual([{ path: "src/file 日.ts", line: 62, side: "RIGHT", start_line: 61, start_side: "RIGHT", body: "Spaced quoted path" }]);
     writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 62, start_line: 61, start_side: "RIGHT", body: "Wrong file" }]));
-    const refused = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
-    expect(refused).toMatchObject({ status: "refused", code: "pr-review.post.range-spans-hunks" });
-    expect(refused.message).toContain("hunks: 1-2");
+    const folded = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    expect(folded.status).toBe("ok");
+    const payload = lastPost(calls);
+    expect(payload.body).toContain("`src/a.ts:61-62` — Wrong file");
+    expect(payload.comments).toBeUndefined();
   });
 
-  test("a range without a pinned base is refused instead of validated against a moving head", async () => {
+  test("a range without a pinned base folds into the summary and never validates against a moving head", async () => {
     const { cwd, context, calls } = fixture();
     const bodyFile = path.join(cwd, "body.md");
     writeFileSync(bodyFile, "Review summary");
     const findings = path.join(cwd, "findings.json");
+    writeFileSync(findings, JSON.stringify([
+      { path: "src/a.ts", line: 4, start_line: 2, start_side: "RIGHT", body: "Range finding" },
+      { path: "src/b.ts", line: 4, body: "Single-line finding" },
+    ]));
+    context.effects.spawn = async (request) => {
+      calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
+      if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
+      return { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-1" }), stderr: "" };
+    };
+    const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    expect(result.status).toBe("ok");
+    // see skills/mstar-audit/references/pr-review.md
+    // why: no base means no verify diff, so the range folds instead of the
+    // whole review and nothing is checked against a moving head.
+    expect(calls.map((call) => call.argv.includes("-H") ? "compare" : call.argv[1] === "pr" ? "view" : "post")).toEqual(["view", "post"]);
+    const payload = JSON.parse(calls[1]!.stdin ?? "") as { body: string; comments?: unknown[] };
+    expect(payload.body).toContain("`src/a.ts:2-4` — Range finding");
+    expect(payload.comments).toEqual([{ path: "src/b.ts", line: 4, side: "RIGHT", body: "Single-line finding" }]);
+  });
+
+  test("an unavailable compare diff folds the range comments instead of suppressing the review", async () => {
+    const { cwd, context, calls } = fixture();
+    const bodyFile = path.join(cwd, "body.md");
+    writeFileSync(bodyFile, "Review summary");
+    const findings = path.join(cwd, "findings.json");
+    writeFileSync(findings, JSON.stringify([
+      { path: "src/a.ts", line: 4, start_line: 2, start_side: "RIGHT", body: "Range finding" },
+      { path: "src/b.ts", line: 4, body: "Single-line finding" },
+    ]));
+    context.effects.spawn = async (request) => {
+      calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
+      if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456", baseRefOid: "1234567" }), stderr: "" };
+      if (request.argv.includes("-H")) return { exitCode: 1, signal: null, stdout: "", stderr: "gh api compare failed" };
+      return { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-1" }), stderr: "" };
+    };
+    const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    expect(result.status).toBe("ok");
+    const payload = lastPost(calls);
+    expect(payload.body).toContain("`src/a.ts:2-4` — Range finding");
+    expect(payload.comments).toEqual([{ path: "src/b.ts", line: 4, side: "RIGHT", body: "Single-line finding" }]);
+  });
+
+  test("a 422 after every range folded does not post the review twice", async () => {
+    const { cwd, context, calls } = fixture();
+    const bodyFile = path.join(cwd, "body.md");
+    writeFileSync(bodyFile, "Review summary");
+    const findings = path.join(cwd, "findings.json");
+    // see skills/mstar-audit/references/pr-review.md
+    // why: with no base every range folds, so a 422 can only be about the body;
+    // retrying would post the same review again.
     writeFileSync(findings, JSON.stringify([{ path: "src/a.ts", line: 4, start_line: 2, start_side: "RIGHT", body: "Range finding" }]));
     context.effects.spawn = async (request) => {
       calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
-      return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
+      if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
+      return { exitCode: 1, signal: null, stdout: "", stderr: 'HTTP 422: "line" must be part of the diff' };
     };
-    const refused = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
-    expect(refused).toMatchObject({ status: "refused", code: "pr-review.post.diff-unavailable", exitCode: 1 });
-    expect(refused.message).toContain("at abcdef0123456: pr view returned no baseRefOid");
-    expect(calls).toHaveLength(1);
+    const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    expect(result).toMatchObject({ status: "refused", code: "pr-review.post.rejected", exitCode: 1 });
+    expect(result.message).toContain("HTTP 422");
+    expect(calls.filter((call) => call.argv[1] === "api" && !call.argv.includes("-H"))).toHaveLength(1);
+    const payload = lastPost(calls);
+    expect(payload.comments).toBeUndefined();
+    expect(payload.body).toContain("`src/a.ts:2-4` — Range finding");
+  });
+
+  test("an unknown-outcome POST that mentions HTTP 422 is never retried", async () => {
+    const { cwd, context, calls } = fixture();
+    const bodyFile = path.join(cwd, "body.md");
+    writeFileSync(bodyFile, "Review summary");
+    const findings = path.join(cwd, "findings.json");
+    // see skills/mstar-audit/references/pr-review.md
+    // why: an inline comment is present, so the only thing stopping a retry is
+    // the publisher's classification — an interrupted request is not a rejection.
+    writeFileSync(findings, JSON.stringify([{ path: "src/x.ts", line: 3, body: "Off-by-one" }]));
+    context.effects.spawn = async (request) => {
+      calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
+      if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
+      return { exitCode: 1, signal: null, stdout: "", stderr: "gh: request interrupted; HTTP 422 appears in a stale proxy log" };
+    };
+    const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    expect(result).toMatchObject({ status: "error", code: "pr-review.post.unknown-outcome" });
+    expect(calls.filter((call) => call.argv[1] === "api" && !call.argv.includes("-H"))).toHaveLength(1);
+  });
+
+  test("a signalled or parenthesized-422 POST failure is never classified as a rejection", async () => {
+    const failures = [
+      { label: "signalled", outcome: { exitCode: null, signal: "SIGTERM", stdout: "", stderr: 'gh: HTTP 422: Unprocessable Entity' } },
+      { label: "parenthesized", outcome: { exitCode: 1, signal: null, stdout: "", stderr: "gh: Validation Failed (HTTP 422)" } },
+    ] as const;
+    for (const { label, outcome } of failures) {
+      const { cwd, context, calls } = fixture();
+      const bodyFile = path.join(cwd, "body.md");
+      writeFileSync(bodyFile, "Review summary");
+      const findings = path.join(cwd, "findings.json");
+      // see skills/mstar-audit/references/pr-review.md
+      // why: an inline comment is present, so only the classification stops a retry.
+      writeFileSync(findings, JSON.stringify([{ path: "src/x.ts", line: 3, body: "Off-by-one" }]));
+      context.effects.spawn = async (request) => {
+        calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
+        if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
+        return outcome;
+      };
+      const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+      expect(result, label).toMatchObject({ status: "error", code: "pr-review.post.unknown-outcome" });
+      expect(calls.filter((call) => call.argv[1] === "api" && !call.argv.includes("-H")), label).toHaveLength(1);
+    }
+  });
+
+  test("only a 4xx server status is a definite rejection", async () => {
+    const cases = [
+      { status: 500, outcome: "unknown" },
+      { status: 502, outcome: "unknown" },
+      { status: 504, outcome: "unknown" },
+      { status: 400, outcome: "rejected" },
+      { status: 401, outcome: "rejected" },
+      { status: 403, outcome: "rejected" },
+      { status: 404, outcome: "rejected" },
+    ] as const;
+    for (const { status, outcome } of cases) {
+      const { cwd, context, calls } = fixture();
+      const bodyFile = path.join(cwd, "body.md");
+      writeFileSync(bodyFile, "Review summary");
+      const findings = path.join(cwd, "findings.json");
+      // see skills/mstar-audit/references/pr-review.md
+      // why: the inline comment would allow a 422 retry, so only the status
+      // classification can stop a second POST here.
+      writeFileSync(findings, JSON.stringify([{ path: "src/x.ts", line: 3, body: `${status} finding` }]));
+      context.effects.spawn = async (request) => {
+        calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
+        if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456" }), stderr: "" };
+        return { exitCode: 1, signal: null, stdout: "", stderr: `gh: HTTP ${status}: status text` };
+      };
+      const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+      expect(result, `HTTP ${status}`).toMatchObject(outcome === "unknown"
+        ? { status: "error", code: "pr-review.post.unknown-outcome" }
+        : { status: "refused", code: "pr-review.post.rejected", exitCode: 1 });
+      expect(calls.filter((call) => call.argv[1] === "api" && !call.argv.includes("-H")), `HTTP ${status}`).toHaveLength(1);
+    }
+  });
+
+  test("a 422 retry after a pre-folded range folds the rest exactly once, in one section", async () => {
+    const { cwd, context, calls } = fixture();
+    const bodyFile = path.join(cwd, "body.md");
+    writeFileSync(bodyFile, "Review summary");
+    const findings = path.join(cwd, "findings.json");
+    writeFileSync(findings, JSON.stringify([
+      { path: "src/a.ts", line: 31, start_line: 4, start_side: "RIGHT", body: "Cross-hunk folded" },
+      { path: "src/a.ts", line: 4, start_line: 2, start_side: "RIGHT", body: "Verified range inline" },
+      { path: "src/b.ts", line: 4, body: "Single line inline" },
+    ]));
+    let posts = 0;
+    context.effects.spawn = async (request) => {
+      calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}), env: request.env });
+      if (request.argv[1] === "pr") return { exitCode: 0, signal: null, stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42", headRefOid: "abcdef0123456", baseRefOid: "1234567" }), stderr: "" };
+      if (request.argv.includes("-H")) return { exitCode: 0, signal: null, stdout: RANGE_DIFF, stderr: "" };
+      posts += 1;
+      if (posts === 1) return { exitCode: 1, signal: null, stdout: "", stderr: 'HTTP 422: "line" must be part of the diff' };
+      return { exitCode: 0, signal: null, stdout: JSON.stringify({ html_url: "https://github.com/owner/repo/pull/42#review-2" }), stderr: "" };
+    };
+    const result = await command("pr-review.post").execute({ pr: "42", bodyFile, findings }, context);
+    expect(result.status).toBe("ok");
+    expect(posts).toBe(2);
+    const [first, retry] = calls.filter((call) => call.argv[1] === "api" && !call.argv.includes("-H"));
+    const firstPayload = JSON.parse(first!.stdin ?? "") as { body: string; comments?: unknown[] };
+    const retryPayload = JSON.parse(retry!.stdin ?? "") as { body: string; comments?: unknown[] };
+    // see skills/mstar-audit/references/pr-review.md
+    // why: the unverifiable range was folded before the first POST, so that
+    // payload carries only the legal inline comments and one fold section.
+    expect(firstPayload.comments).toEqual([
+      { path: "src/a.ts", line: 4, side: "RIGHT", start_line: 2, start_side: "RIGHT", body: "Verified range inline" },
+      { path: "src/b.ts", line: 4, side: "RIGHT", body: "Single line inline" },
+    ]);
+    expect(firstPayload.body.split("## Inline comments folded into this summary")).toHaveLength(2);
+    expect(firstPayload.body).toContain("`src/a.ts:4-31` — Cross-hunk folded");
+    // see skills/mstar-audit/references/pr-review.md
+    // why: the retry folds the remaining anchors into the SAME section, once;
+    // rebuilding from the pre-POST body is what keeps entries from duplicating.
+    expect(retryPayload.comments).toBeUndefined();
+    expect(retryPayload.body.split("## Inline comments folded into this summary")).toHaveLength(2);
+    for (const marker of ["Cross-hunk folded", "Verified range inline", "Single line inline"]) {
+      expect(retryPayload.body.split(marker)).toHaveLength(2);
+    }
   });
 
   test("a lone range field is a usage refusal, never a silent drop", async () => {
@@ -629,10 +833,10 @@ describe("pr-review command family", () => {
     // comments stay `path:line`.
     expect(retried.body).toContain("`src/g.ts:20-22` — Range finding");
     expect(retried.body).toContain("`src/a.ts:3` — Unhandled null deref");
-    expect(retried.body).toContain("`src/b.ts:9` — (inline suggestion omitted: no anchor after 422)");
+    expect(retried.body).toContain("`src/b.ts:9` — (inline suggestion omitted: no line anchor in the summary)");
     expect(retried.body).toContain("Unhandled null deref");
     expect(retried.body).toContain("Fix sketch: guard it.");
-    expect(retried.body).toContain("(inline suggestion omitted: no anchor after 422)");
+    expect(retried.body).toContain("(inline suggestion omitted: no line anchor in the summary)");
     expect(retried.body).toContain("// example only");
     expect(retried.body).toContain("Fix sketch: parameterize it.");
     expect(retried.body).not.toContain("const q = query(text, params);");

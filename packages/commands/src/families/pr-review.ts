@@ -148,7 +148,7 @@ function foldComments(body: string, dropped: ReviewPostPlan["inlineComments"]): 
     ...dropped.map((entry) => {
       const comment = withoutSuggestion(entry.body);
       const anchor = entry.start_line === undefined ? `${entry.path}:${entry.line}` : `${entry.path}:${entry.start_line}-${entry.line}`;
-      return `- \`${anchor}\` — ${comment === "" ? "(inline suggestion omitted: no anchor after 422)" : comment}`;
+      return `- \`${anchor}\` — ${comment === "" ? "(inline suggestion omitted: no line anchor in the summary)" : comment}`;
     }),
   ].join("\n");
 }
@@ -226,21 +226,15 @@ function rightSideHunks(diff: string): Map<string, Array<{ start: number; end: n
   return hunks;
 }
 
-/** why: GitHub anchors a `start_line`…`line` pair to one hunk, so a range whose
- * ends straddle two right-side hunks cannot post; null means every range passes. */
-function rangeHunkProblem(diff: string, comments: ReviewPostPlan["inlineComments"]): string | null {
-  const hunks = rightSideHunks(diff);
-  for (const [index, comment] of comments.entries()) {
-    const startLine = comment.start_line;
-    if (startLine === undefined) continue;
-    const spans = hunks.get(comment.path) ?? [];
-    const inside = spans.some((span) => span.start <= startLine && comment.line <= span.end);
-    if (!inside) {
-      const shown = spans.length === 0 ? "no right-side hunk for this path" : spans.map((span) => `${span.start}-${span.end}`).join(", ");
-      return `comments[${index}] ${comment.path}:${comment.start_line}-${comment.line} must stay inside one right-side hunk (hunks: ${shown})`;
-    }
-  }
-  return null;
+/** see skills/mstar-audit/references/pr-review.md — GitHub anchors a
+ * `start_line`…`line` pair to one right-side hunk, so a range the verified diff
+ * cannot show there stays inline-unsafe and folds into the summary; a single
+ * line needs no hunk proof, and an unverified diff (`undefined`) proves no range
+ * at all. */
+function rangeFitsHunk(hunks: Map<string, Array<{ start: number; end: number }>> | undefined, comment: ReviewPostPlan["inlineComments"][number]): boolean {
+  const startLine = comment.start_line;
+  if (startLine === undefined) return true;
+  return (hunks?.get(comment.path) ?? []).some((span) => span.start <= startLine && comment.line <= span.end);
 }
 async function execute(verb: Verb, input: Input, context: InvocationContext): Promise<CommandEnvelope> {
   const id = idFor(verb);
@@ -450,19 +444,23 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
         return refusalEnvelope({ command: id, status: "refused", code: `${id}.wrong-target`, exitCode: 1, message: `resolved PR ${plan.pr} does not match requested PR ${input.pr}` , recovery: "Select the pull request matching the resolved review target. Run mstar pr-review post --pr <number> --body-file <review.md>."});
       }
       const [owner = "", repo = ""] = plan.ownerRepo.split("/", 2);
+      // see skills/mstar-audit/references/pr-review.md
       // why: GitHub accepts `start_line` + `line` only when both ends sit in
-      // one diff hunk, so a cross-hunk range would 422-fold the whole review
-      // (suggestion included) — verify the anchor against the SAME head the
-      // POST names as commit_id, never the moving current head.
-      if (plan.inlineComments.some((comment) => comment.start_line !== undefined)) {
-        const unavailable = (cause: string) => refusalEnvelope({ command: id, status: "refused", code: `${id}.diff-unavailable`, exitCode: 1, message: `cannot verify the line-range anchor at ${plan.commitId}: ${cause}` , recovery: "GitHub authentication and access to the requested pull request must be valid. Run mstar pr-review post --pr <number> --body-file <review.md>."});
-        if (!/^[0-9a-f]{7,40}$/.test(base)) return unavailable("pr view returned no baseRefOid");
-        const diff = await publisher.diff({ host: plan.host, owner, repo, base, head: plan.commitId }, context);
-        if (!diff.ok) return unavailable(diff.failure.detail);
-        const problem = rangeHunkProblem(diff.value, plan.inlineComments);
-        if (problem !== null) {
-          return refusalEnvelope({ command: id, status: "refused", code: `${id}.range-spans-hunks`, exitCode: 1, message: `range anchor rejected: ${problem}` , recovery: "Keep start_line and line inside one right-side hunk of the PR diff, or drop start_line/start_side to anchor a single line. Run mstar pr-review post --pr <number> --body-file <review.md>."});
+      // one diff hunk, so an unverifiable range would 422-fold the whole review
+      // (suggestion included). Verify against the SAME head the POST names as
+      // commit_id, never the moving current head; a missing base or unavailable
+      // compare diff proves no range, so only the unverified ranges fold and
+      // every single line still posts inline.
+      let inline = plan.inlineComments;
+      let folded: ReviewPostPlan["inlineComments"] = [];
+      if (inline.some((comment) => comment.start_line !== undefined)) {
+        let hunks: Map<string, Array<{ start: number; end: number }>> | undefined;
+        if (/^[0-9a-f]{7,40}$/.test(base)) {
+          const diff = await publisher.diff({ host: plan.host, owner, repo, base, head: plan.commitId }, context);
+          if (diff.ok) hunks = rightSideHunks(diff.value);
         }
+        folded = inline.filter((comment) => !rangeFitsHunk(hunks, comment));
+        inline = inline.filter((comment) => rangeFitsHunk(hunks, comment));
       }
       // see skills/mstar-audit/references/pr-review.md
       // The 422 fold-retry is a decision about what to send, so it stays here:
@@ -471,8 +469,12 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
         { host: plan.host, owner, repo, pr: plan.pr, commitId: plan.commitId, body: dropped.length ? foldComments(plan.body, dropped) : plan.body, comments: kept },
         context,
       );
-      let response = await send(plan.inlineComments, []);
-      if (!response.ok && /HTTP\s+422|"status"\s*:\s*422/.test("probe" in response.failure ? response.failure.probe : response.failure.detail) && plan.inlineComments.length) response = await send([], plan.inlineComments);
+      let response = await send(inline, folded);
+      // see skills/mstar-audit/references/pr-review.md
+      // why: only the publisher's definite rejection with a 422 status proves
+      // the review was not created. An unknown outcome must never be retried,
+      // even when its text mentions 422, because a review may already exist.
+      if (!response.ok && response.failure.cause === "rejected" && response.failure.status === 422 && inline.length) response = await send([], [...folded, ...inline]);
       if (!response.ok) {
         const postFailure: ReviewPostFailure = response.failure;
         if (postFailure.cause === "unknown-outcome") {
@@ -481,6 +483,15 @@ async function execute(verb: Verb, input: Input, context: InvocationContext): Pr
             message: `GitHub review post outcome is unknown; inspect PR ${plan.pr} before retrying: ${postFailure.detail}`,
             details: { outcome: "unknown", pr: plan.pr, commitId: postFailure.commitId },
           };
+        }
+        // see skills/mstar-audit/references/pr-review.md
+        // why: a definite rejection proves the review was NOT created, so the
+        // caller may correct the payload and post again; an auth-flavoured
+        // recovery here would misname a payload rejection.
+        if (postFailure.cause === "rejected") {
+          return refusalEnvelope({ command: id, status: "refused", code: `${id}.rejected`, exitCode: 1, message: postFailure.detail,
+            details: { status: postFailure.status, pr: plan.pr, commitId: plan.commitId },
+            recovery: "The forge rejected this review request and no review was created. Correct the request or its access, then rerun. Run mstar pr-review post --pr <number> --body-file <review.md>." });
         }
         return refusalEnvelope({ command: id, status: "refused", code: `${id}.${postFailure.cause}`, exitCode: 1, message: postFailure.detail,
           recovery: "GitHub authentication and access to the requested pull request must be valid. Run mstar pr-review post --pr <number> --body-file <review.md>." });

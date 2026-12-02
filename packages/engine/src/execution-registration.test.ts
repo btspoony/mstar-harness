@@ -37,6 +37,7 @@
  *   the commit boundary converges on exactly one registration.
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -46,18 +47,17 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { getCatalog, listCatalog, registerCatalogEntity, updateCatalogEntity, type CatalogLinkInput } from "./catalog.js";
 import {
-
   abandonRemoteIntent,
   bindRemoteAuthority,
   ingestRemoteObservation,
-  dispatchRemoteIntent,
+  prepareRemoteProjectWrite,
   prepareRemoteResolution,
   readRemoteIntent,
   remoteEventHead,
-  type RemoteEvent,
 } from "./collaboration-remote.js";
-import { initializeCollaborationStore, writeCollaborationBinding } from "./collaboration-store.js";
+import { initializeCollaborationStore, readRemoteCacheAuthority, writeCollaborationBinding } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
+import { assertNoPendingCompositeForWorkflow, remoteCompositeOperationId, reserveCompositeIntent } from "./collaboration-operations.js";
 import {
   completeSnapshot,
   conflictFrozenIntent,
@@ -68,15 +68,31 @@ import {
   submission,
 } from "./remote-scope.fixture.js";
 import {
+  canonicalRegistrationIdentity,
   listPendingCatalogRegistrations,
+  normalizeIterationPlanPaths,
+  resolveCatalogExecutionPlan,
+  type CatalogExecutionCatalogDelta,
   type CatalogExecutionReceipt,
   type CatalogExecutionRequest,
+  type CatalogExecutionWorkflow,
 } from "./catalog-registration.js";
 import { readExecutionAuthority } from "./execution-read.js";
-import { commitExecutionRegistration, registerShippedCatalogExecution, setRegistrationJournalGapForTest } from "./execution-registration.js";
+import {
+  commitExecutionRegistration,
+  registerShippedCatalogExecution,
+  setRegistrationAbsenceGapForTest,
+  setRegistrationJournalGapForTest,
+  setRegistrationJournalOpenerForTest,
+  setRegistrationSettlementGapForTest,
+} from "./execution-registration.js";
 import {
   bindExecutionSession,
+  executionRootTokenOf,
+  executionToken,
   readExecutionState,
+  semanticRequestHash,
+  withExecutionTransaction,
   type ExecutionCaller,
   type ExecutionContext,
   type ExecutionSessionRef,
@@ -84,8 +100,9 @@ import {
   type ExecutionToken,
 } from "./execution-store.js";
 import * as engineIndex from "./index.js";
+import { selectSemanticFields } from "./recovery-intent.js";
 import { initializeStore, openStore, tableNamesOn, type StoreContext } from "./store-db.js";
-import { derivePlanRegistration, PREPARE_PHASE, WORKFLOW_SNAPSHOT_FILE, type RegisterIterationWorkflowOptions, type RegisterPlanWorkflowOptions } from "./workflow.js";
+import { derivePlanRegistration, PREPARE_PHASE, WORKFLOW_SNAPSHOT_FILE, stableJson, type RegisterIterationWorkflowOptions, type RegisterPlanWorkflowOptions } from "./workflow.js";
 import { planFrontMatter } from "./plan-frontmatter.test-support.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-execution-registration-"));
@@ -438,13 +455,38 @@ async function plantPendingLegacyOperation(context: StoreContext, operationId: s
   );
 }
 
-async function refusalOf(run: () => Promise<unknown>): Promise<{ code: string; message: string }> {
+async function plantPendingJournal(context: StoreContext, operationId: string, workflowId: string): Promise<void> {
+  const handle = await openStore(context, "read");
+  const combined = tableNamesOn(handle.db).has("catalog_operations");
+  handle.close();
+  const dbPath = combined ? join(context.harnessDir, "store.db") : resolveCollaborationLocation(context).dbPath;
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.prepare(
+      "insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, " +
+        "after_versions_json, result_json, created_at, updated_at) values (?, 'hash', 'prepared', ?, '{}', '{}', null, ?, ?)",
+    ).run(operationId, JSON.stringify({ version: 1, workflow: { kind: "plan", workflowId } }), TS, TS);
+  } finally {
+    db.close();
+  }
+}
+
+function dropExecutionJournal(context: StoreContext): void {
+  const db = new DatabaseSync(join(context.harnessDir, "store.db"));
+  try {
+    db.exec("drop table catalog_operations");
+  } finally {
+    db.close();
+  }
+}
+
+async function refusalOf(run: () => Promise<unknown>): Promise<{ code: string; message: string; details?: unknown }> {
   try {
     await run();
   } catch (error) {
-    const candidate = error as { code?: unknown; message?: unknown };
+    const candidate = error as { code?: unknown; message?: unknown; details?: unknown };
     if (typeof candidate?.code === "string" && typeof candidate.message === "string") {
-      return { code: candidate.code, message: candidate.message };
+      return { code: candidate.code, message: candidate.message, details: candidate.details };
     }
     throw error;
   }
@@ -2069,21 +2111,17 @@ function outboxRows(context: StoreContext): Array<Record<string, unknown>> {
   }
 }
 
-/**
- * see packages/engine/src/execution-registration.test.ts - The frozen event a confirmed resolution
- * actually wrote, so a fixture can observe the provider head that event produces.
- */
-function readRemoteResolutionEvent(context: StoreContext, operationId: string): RemoteEvent {
-  const row = outboxRows(context).find((entry) => entry.operation_id === operationId);
-  if (typeof row?.request_json !== "string") throw new Error(`fixture: operation ${operationId} is not recorded`);
-  const request = JSON.parse(row.request_json) as { event?: unknown };
-  if (request.event === null || typeof request.event !== "object") {
-    throw new Error(`fixture: operation ${operationId} froze no event`);
-  }
-  return request.event as RemoteEvent;
+function registrationContext(fixture: RemoteFixture, workflowId: string): ExecutionContext {
+  return { ...fixture.context, caller: { ...fixture.caller, workflowId } };
 }
 
-function observedRevision(context: StoreContext): number {
+function detailsOf(error: unknown): Record<string, unknown> {
+  if (error === null || typeof error !== "object" || !("details" in error)) return {};
+  const details = error.details;
+  return details !== null && typeof details === "object" ? (details as Record<string, unknown>) : {};
+}
+
+async function observedRevision(context: StoreContext): Promise<number> {
   const db = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
   try {
     const row = db
@@ -2095,702 +2133,930 @@ function observedRevision(context: StoreContext): number {
   }
 }
 
-async function reservationRow(context: StoreContext, operationId: string) {
-  return await one<{ phase?: string; cause_code?: string | null; cause_message?: string | null }>(
-    context,
-    "select phase, cause_code, cause_message from execution_collaboration_intents where operation_id = ?",
-    operationId,
+async function reobserveConfirmed(fixture: RemoteFixture, operationId: string): Promise<void> {
+  const read = await readRemoteIntent(fixture.context, operationId);
+  if (read.event === null) throw new Error(`fixture: confirmed operation ${operationId} discloses no event`);
+  const check = positiveCheck();
+  const base = completeSnapshot(check);
+  await ingestRemoteObservation(
+    fixture.context,
+    submission(
+      fixture.commit,
+      check,
+      { ...base, project: { ...base.project, head: [remoteEventHead(read.event)] } },
+      await observedRevision(fixture.context),
+    ),
   );
 }
 
-function frozenProviderIntent(error: unknown): string {
-  if (error === null || typeof error !== "object" || !("details" in error)) {
-    throw new Error("fixture: the refusal carries no details");
+async function intentPhases(context: StoreContext, operationId: string): Promise<string[]> {
+  const handle = await openStore(context, "read");
+  try {
+    const rows = handle.db
+      .prepare("select phase from execution_collaboration_intents where operation_id = ? order by created_at")
+      .all(operationId) as Array<{ phase?: unknown }>;
+    return rows.map((row) => String(row.phase));
+  } finally {
+    handle.close();
   }
-  const details = error.details;
-  const frozen =
-    details !== null && typeof details === "object" && "frozen_components" in details
-      ? details.frozen_components
-      : undefined;
-  if (!Array.isArray(frozen) || typeof frozen[0] !== "string") {
-    throw new Error(`fixture: the refusal names no frozen provider intent (${JSON.stringify(frozen)})`);
+}
+
+function canonicalIntentForHash(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalIntentForHash);
+  if (value === null || typeof value !== "object") return value;
+  const envelope: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (entry !== undefined) envelope[key] = canonicalIntentForHash(entry);
   }
-  return frozen[0];
+  return envelope;
 }
 
-function detailsOf(error: unknown): Record<string, unknown> {
-  if (error === null || typeof error !== "object" || !("details" in error)) return {};
-  const details = (error as { details?: unknown }).details;
-  return details !== null && typeof details === "object" ? (details as Record<string, unknown>) : {};
+function derivedOperationIdForTest(
+  actor: string,
+  workflow: CatalogExecutionWorkflow,
+  delta: CatalogExecutionCatalogDelta,
+): string {
+  return `op-${createHash("sha256").update(stableJson({ actor, workflow, delta }), "utf8").digest("hex").slice(0, 24)}`;
 }
 
-function registrationContext(fixture: RemoteFixture, workflowId: string): ExecutionContext {
-  return { ...fixture.context, caller: { ...fixture.caller, workflowId } };
+/**
+ * The producer's request fingerprint, reproduced so a seeded legacy reservation carries the live hash.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+function registrationHashForTest(caller: ExecutionCaller, request: CatalogExecutionRequest): string {
+  return semanticRequestHash({
+    operation: "commitExecutionRegistration",
+    address: { workflow_id: request.workflow.workflowId },
+    caller,
+    intent: selectSemanticFields(canonicalIntentForHash(request), ["actor", "workflow", "delta"]),
+  });
 }
 
-describe("remotely bound shipped registration", () => {
-  test("reaches the registration composite and enqueues its catalog intent", async () => {
-    const fixture = await remoteFixture("remote-register-shipped");
-    const workflow = remotePlanWorkflow(fixture.context, {
-      planId: "20260921-remote-plan",
-      title: "Remote plan",
-      workflowId: WORKFLOW_ID,
-    });
-    const context = registrationContext(fixture, WORKFLOW_ID);
-    const refused = await registerShippedCatalogExecution(context, {
-      actor: "project-manager",
-      workflow: { kind: "plan", workflowId: WORKFLOW_ID, options: workflow },
-      operationId: "op-remote-register",
-      expected: fixture.token,
-    }).catch((error: unknown) => error);
-    expect(refused).toMatchObject({ code: "collaboration.operation-partial" });
-    const rows = outboxRows(fixture.context);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ operation_id: frozenProviderIntent(refused), state: "enqueued" });
-    const frozen = JSON.parse(String(rows[0]!.request_json)) as {
-      event: { change: { kind: string; project: { catalogEntities: Array<{ kind: string; id: string }> } } };
-    };
-    expect(frozen.event.change.kind).toBe("project-replace");
-    expect(frozen.event.change.project.catalogEntities).toContainEqual(
-      expect.objectContaining({ kind: "plan", id: "20260921-remote-plan" }),
+function legacyRemoteRequest(
+  fixture: RemoteFixture,
+  operationId: string,
+  planId: string,
+  title: string,
+  workflowId = WORKFLOW_ID,
+): CatalogExecutionRequest & { expected: ExecutionToken } {
+  return {
+    operationId,
+    actor: "project-manager",
+    expectedCatalogRevision: 0,
+    workflow: {
+      kind: "plan",
+      workflowId,
+      options: remotePlanWorkflow(fixture.context, { planId, title, workflowId }),
+    },
+    delta: {
+      entities: [{ kind: "plan", id: planId, title, rootKind: "plans", relativePath: `${planId}.md` }],
+      binding: { catalogKind: "plan", catalogId: planId },
+    },
+    expected: fixture.token,
+  };
+}
+
+/**
+ * Seed the exact state a previous release left behind: one prepared
+ * `execution-register` reservation plus its frozen provider intent. Production
+ * primitives build both rows, so the seeded reservation is the real on-disk
+ * shape the resume path must settle.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+async function seedPreparedRemoteRegistration(
+  fixture: RemoteFixture,
+  request: CatalogExecutionRequest,
+  options: { freeze?: boolean; requestHash?: string } = {},
+): Promise<{ operationId: string; remoteOperationId: string }> {
+  const plan = resolveCatalogExecutionPlan(fixture.context, request);
+  const identity = canonicalRegistrationIdentity(request);
+  const requestHash =
+    options.requestHash ?? registrationHashForTest({ ...fixture.caller, workflowId: plan.workflowId }, identity);
+  const authority = await readRemoteCacheAuthority(fixture.context);
+  const target = { repoKey: authority.repoKey, mode: "remote" as const, storeId: authority.storeId, epoch: authority.epoch };
+  const frozenPayload = stableJson({
+    operationId: plan.request.operationId,
+    actor: plan.request.actor,
+    workflow: plan.request.workflow,
+    delta: plan.request.delta,
+    expectedCatalogRevision: plan.request.expectedCatalogRevision,
+  });
+  const key = await withExecutionTransaction(fixture.context, (tx) => {
+    const executionKey = { executionStoreId: tx.storeId, executionEpoch: tx.epoch, operationId: plan.request.operationId };
+    reserveCompositeIntent(
+      tx,
+      {
+        key: executionKey,
+        kind: "execution-register",
+        requestHash,
+        target,
+        scope: { workflowId: plan.workflowId, planId: null },
+        actor: plan.request.actor,
+        expectedExecution: executionRootTokenOf(tx),
+        frozenPayload,
+      },
+      { revision: tx.execution.revision },
     );
+    return executionKey;
+  });
+  const remoteOperationId = remoteCompositeOperationId(key);
+  if (options.freeze === false) return { operationId: plan.request.operationId, remoteOperationId };
+  await prepareRemoteProjectWrite(fixture.context, {
+    projectId: REMOTE_IDS.projectId,
+    operationId: remoteOperationId,
+    executionKey: { ...key, operationId: remoteOperationId },
+    reservation: key,
+    next: (current) => {
+      const entities = current.catalogEntities as Array<Record<string, unknown>>;
+      const nextEntities = [...entities];
+      for (const entity of plan.request.delta.entities) {
+        const existing = nextEntities.find((row) => row.kind === entity.kind && row.id === entity.id);
+        if (existing !== undefined) continue;
+        nextEntities.push({
+          kind: entity.kind,
+          id: entity.id,
+          title: entity.title,
+          description: entity.description ?? null,
+          documentKind: entity.documentKind ?? null,
+          lifecycle: entity.lifecycle ?? "active",
+          revision: 1,
+        });
+      }
+      const known = new Set(nextEntities.map((row) => `${String(row.kind)}:${String(row.id)}`));
+      let nextLinks = [...(current.catalogLinks as Array<Record<string, unknown>>)];
+      for (const link of plan.request.delta.links ?? []) {
+        for (const endpoint of [link.from, link.to]) {
+          if (!known.has(`${endpoint.kind}:${endpoint.id}`)) {
+            throw new Error(`fixture: ${endpoint.kind} ${endpoint.id} is not registered in the observed project`);
+          }
+        }
+        const desired = {
+          fromKind: link.from.kind,
+          fromId: link.from.id,
+          relation: link.relation,
+          toKind: link.to.kind,
+          toId: link.to.id,
+          ordinal: link.ordinal ?? 0,
+        };
+        nextLinks = [
+          ...nextLinks.filter(
+            (row) =>
+              !(
+                row.fromKind === desired.fromKind &&
+                row.fromId === desired.fromId &&
+                row.relation === desired.relation &&
+                row.toKind === desired.toKind &&
+                row.toId === desired.toId
+              ),
+          ),
+          desired,
+        ];
+      }
+      return { ...current, catalogEntities: nextEntities, catalogLinks: nextLinks };
+    },
+    origin: {
+      verb: "execution-register",
+      request: { projectId: REMOTE_IDS.projectId, delta: plan.request.delta },
+    },
+  });
+  return { operationId: plan.request.operationId, remoteOperationId };
+}
+
+describe("remotely bound registration with a prepared legacy reservation", () => {
+  test("a different operation id is refused before the local lifecycle exists", async () => {
+    const fixture = await remoteFixture("remote-legacy-different-id");
+    const request = legacyRemoteRequest(fixture, "op-legacy-different", "20260921-legacy-different", "Legacy different");
+    const seeded = await seedPreparedRemoteRegistration(fixture, request);
+    const context = registrationContext(fixture, WORKFLOW_ID);
+    const fresh = await readExecutionState(fixture.context);
+
+    const refusal = await refusalOf(() =>
+      commitExecutionRegistration(context, { ...request, operationId: "op-legacy-other", expected: fresh.token }),
+    );
+    expect(refusal.code).toBe("collaboration.operation-partial");
+    expect(refusal.message).toContain(seeded.operationId);
+    expect(detailsOf(refusal)).toMatchObject({
+      operation_id: seeded.operationId,
+      requested_operation_id: "op-legacy-other",
+    });
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+    expect(outboxRows(fixture.context)).toHaveLength(1);
   });
 
-  test("a deterministic preparation refusal declines its reservation so a corrected retry proceeds", async () => {
-    const fixture = await remoteFixture("remote-register-decline");
-    await registerShippedCatalogExecution(registrationContext(fixture, WORKFLOW_ID), {
-      actor: "project-manager",
-      workflow: {
-        kind: "plan",
-        workflowId: WORKFLOW_ID,
-        options: remotePlanWorkflow(fixture.context, { planId: "20260921-first", title: "First", workflowId: WORKFLOW_ID }),
-      },
-      operationId: "op-remote-first",
-      expected: fixture.token,
-    }).catch(() => undefined);
+  test("the same operation id resumes the frozen provider intent and finalizes after confirmation", async () => {
+    const fixture = await remoteFixture("remote-legacy-same-id");
+    const request = legacyRemoteRequest(fixture, "op-legacy-resume", "20260921-legacy-resume", "Legacy resume");
+    const seeded = await seedPreparedRemoteRegistration(fixture, request);
+    const context = registrationContext(fixture, WORKFLOW_ID);
 
-    const conflicting = {
-      kind: "plan" as const,
-      workflowId: WORKFLOW_ID_ALT,
-      options: remotePlanWorkflow(fixture.context, { planId: "plan-1", title: "Plan one", workflowId: WORKFLOW_ID_ALT }),
-    };
-    await expect(
-      registerShippedCatalogExecution(registrationContext(fixture, WORKFLOW_ID_ALT), {
-        actor: "project-manager",
-        workflow: conflicting,
-        operationId: "op-remote-conflict",
-        expected: fixture.token,
-      }),
-    ).rejects.toMatchObject({ code: "catalog.duplicate" });
-    expect(await reservationRow(fixture.context, "op-remote-conflict")).toMatchObject({
-      phase: "declined",
-      cause_code: "catalog.duplicate",
+    const pending = await refusalOf(() => commitExecutionRegistration(context, request));
+    expect(pending.code).toBe("collaboration.operation-partial");
+    expect(detailsOf(pending).frozen_components).toContain(seeded.remoteOperationId);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+
+    await confirmFrozenIntent(fixture.context, seeded.remoteOperationId);
+    const receipt = await commitExecutionRegistration(context, request);
+    expect(receipt).toMatchObject({
+      operationId: seeded.operationId,
+      workflowId: WORKFLOW_ID,
+      catalogRevision: 0,
+      recovered: false,
     });
-
-    const corrected = await registerShippedCatalogExecution(registrationContext(fixture, WORKFLOW_ID_THIRD), {
-      actor: "project-manager",
-      workflow: {
-        kind: "plan",
-        workflowId: WORKFLOW_ID_THIRD,
-        options: remotePlanWorkflow(fixture.context, {
-          planId: "20260921-corrected",
-          title: "Corrected",
-          workflowId: WORKFLOW_ID_THIRD,
-        }),
-      },
-      operationId: "op-remote-corrected",
-      expected: fixture.token,
-    }).catch((error: unknown) => error);
-    expect(corrected).toMatchObject({ code: "collaboration.operation-partial" });
-    expect(outboxRows(fixture.context).map((row) => row.state)).not.toContain("abandoned");
-    expect(outboxRows(fixture.context)).toHaveLength(2);
+    expect(await intentPhases(fixture.context, seeded.operationId)).toEqual(["confirmed"]);
+    await withExecutionTransaction(fixture.context, (tx) => assertNoPendingCompositeForWorkflow(tx, WORKFLOW_ID));
+    expect(await commitExecutionRegistration(context, request)).toEqual(receipt);
+    expect(await intentPhases(fixture.context, seeded.operationId)).toEqual(["confirmed"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 1 });
+    expect(await one(fixture.context, "select count(*) as n from execution_operations")).toEqual({ n: 1 });
+    expect(await one(fixture.context, "select count(*) as n from catalog_execution_bindings")).toEqual({ n: 1 });
   });
+});
 
-  test("finalizes from a confirmed resolved_by repair instead of waiting on the conflicted intent", async () => {
-    const fixture = await remoteFixture("remote-register-repair");
-    const context = registrationContext(fixture, WORKFLOW_ID);
-    const options = remotePlanWorkflow(fixture.context, {
-      planId: "20260921-repaired",
-      title: "Repaired",
-      workflowId: WORKFLOW_ID,
-    });
-    const conflicted = await registerShippedCatalogExecution(context, {
-      actor: "project-manager",
-      workflow: { kind: "plan", workflowId: WORKFLOW_ID, options },
-      operationId: "op-remote-repair",
-      expected: fixture.token,
-    }).catch((error: unknown) => error);
-    const providerIntent = frozenProviderIntent(conflicted);
-
-    const heads = await conflictFrozenIntent(fixture.context, providerIntent);
-    const original = await readRemoteIntent(fixture.context, providerIntent);
-    if (original.event === null) throw new Error("fixture: the conflicted intent discloses no frozen event");
-    const resolutionId = "00000000-0000-4000-8000-0000000008aa";
-    await prepareRemoteResolution(fixture.context, providerIntent, {
-      operationId: resolutionId,
-      operator: "ops-engineer",
-      reason: "merge the fork",
-      event: { ...original.event, operationId: resolutionId, parents: heads },
-    });
-    await confirmFrozenIntent(fixture.context, resolutionId);
-
-    const accepted = await registerShippedCatalogExecution(context, {
-      actor: "project-manager",
-      workflow: { kind: "plan", workflowId: WORKFLOW_ID, options },
-      operationId: "op-remote-repair",
-      expected: fixture.token,
-    });
-    expect(accepted).toMatchObject({ operationId: "op-remote-repair", workflowId: WORKFLOW_ID, recovered: false });
-    expect(await reservationRow(fixture.context, "op-remote-repair")).toMatchObject({ phase: "confirmed" });
-    expect(await bindingOf(fixture.context, WORKFLOW_ID)).toMatchObject({
-      catalog_kind: "plan",
-      catalog_id: "20260921-repaired",
-      catalog_revision: 0,
-    });
-  });
-
-  test("a confirmed repair that settles the fork but omits the reviewed plan writes no execution binding", async () => {
-    const fixture = await remoteFixture("remote-register-repair-omits-plan");
-    const context = registrationContext(fixture, WORKFLOW_ID);
-    const options = remotePlanWorkflow(fixture.context, {
-      planId: "20260921-omitted",
-      title: "Omitted",
-      workflowId: WORKFLOW_ID,
-    });
-    const pending = await registerShippedCatalogExecution(context, {
-      actor: "project-manager",
-      workflow: { kind: "plan", workflowId: WORKFLOW_ID, options },
-      operationId: "op-remote-omitted",
-      expected: fixture.token,
-    }).catch((error: unknown) => error);
-    const providerIntent = frozenProviderIntent(pending);
-
-    const heads = await conflictFrozenIntent(fixture.context, providerIntent);
-    const original = await readRemoteIntent(fixture.context, providerIntent);
-    if (original.event === null || original.event.change.kind !== "project-replace") {
-      throw new Error("fixture: the conflicted intent discloses no frozen journal");
-    }
-    const resolutionId = "00000000-0000-4000-8000-0000000008ba";
-    const stripped = {
-      ...original.event.change.project,
-      catalogEntities: (original.event.change.project.catalogEntities as Array<{ kind: string; id: string }>).filter(
-        (row) => !(row.kind === "plan" && row.id === "20260921-omitted"),
-      ),
-    };
-    await prepareRemoteResolution(fixture.context, providerIntent, {
-      operationId: resolutionId,
-      operator: "ops-engineer",
-      reason: "settle the fork without the plan",
-      event: {
-        ...original.event,
-        operationId: resolutionId,
-        parents: heads,
-        change: { kind: "project-replace", project: stripped },
-      },
-    });
-    await confirmFrozenIntent(fixture.context, resolutionId);
-
-    await expect(
-      registerShippedCatalogExecution(context, {
-        actor: "project-manager",
-        workflow: { kind: "plan", workflowId: WORKFLOW_ID, options },
-        operationId: "op-remote-omitted",
-        expected: fixture.token,
-      }),
-    ).rejects.toMatchObject({ code: "remote.effect-mismatch" });
-    expect(await reservationRow(fixture.context, "op-remote-omitted")).toMatchObject({
-      phase: "declined",
-      cause_code: "remote.effect-mismatch",
-    });
-    expect(await bindingOf(fixture.context, WORKFLOW_ID)).toBeUndefined();
-
-    const cacheDb = new DatabaseSync(resolveCollaborationLocation(fixture.context).dbPath);
-    let revision = 0;
-    try {
-      const row = cacheDb
-        .prepare("select revision from remote_observations where project_key = ? order by revision desc limit 1")
-        .get(REMOTE_IDS.projectId) as { revision?: unknown } | undefined;
-      revision = typeof row?.revision === "number" ? row.revision : 0;
-    } finally {
-      cacheDb.close();
-    }
-    await ingestRemoteObservation(fixture.context, submission(fixture.commit, positiveCheck(), completeSnapshot(positiveCheck()), revision));
-    const corrected = await registerShippedCatalogExecution(registrationContext(fixture, WORKFLOW_ID_ALT), {
-      actor: "project-manager",
-      workflow: {
-        kind: "plan",
-        workflowId: WORKFLOW_ID_ALT,
-        options: remotePlanWorkflow(fixture.context, {
-          planId: "20260921-omitted-corrected",
-          title: "Corrected",
-          workflowId: WORKFLOW_ID_ALT,
-        }),
-      },
-      operationId: "op-remote-omitted-corrected",
-      expected: fixture.token,
-    }).catch((error: unknown) => error);
-    expect(corrected).toMatchObject({ code: "collaboration.operation-partial" });
-    expect(outboxRows(fixture.context).some((row) => row.state === "enqueued")).toBe(true);
-  }, 30_000);
-
-  test("a confirmed repair that keeps the reviewed ids but changes a field writes no execution binding", async () => {
-    const fixture = await remoteFixture("remote-register-repair-changed-field");
-    const context = registrationContext(fixture, WORKFLOW_ID);
-    const planId = "20260921-changed-field";
-    const options = remotePlanWorkflow(fixture.context, {
-      planId,
-      title: "Reviewed title",
-      workflowId: WORKFLOW_ID,
-    });
-    const pending = await registerShippedCatalogExecution(context, {
-      actor: "project-manager",
-      workflow: { kind: "plan", workflowId: WORKFLOW_ID, options },
-      operationId: "op-remote-changed-field",
-      expected: fixture.token,
-    }).catch((error: unknown) => error);
-    const providerIntent = frozenProviderIntent(pending);
-
-    const heads = await conflictFrozenIntent(fixture.context, providerIntent);
-    const original = await readRemoteIntent(fixture.context, providerIntent);
-    if (original.event === null || original.event.change.kind !== "project-replace") {
-      throw new Error("fixture: the conflicted intent discloses no frozen journal");
-    }
-    const journal = original.event.change.project;
-    const resolutionId = "00000000-0000-4000-8000-0000000008c1";
-    const settledJournal = {
-      ...journal,
-      catalogEntities: (journal.catalogEntities as Array<Record<string, unknown>>).map((row) =>
-        row.kind === "plan" && row.id === planId ? { ...row, title: "Settled title" } : row,
-      ),
-    } as unknown as ReturnType<typeof completeSnapshot>["project"];
-    await prepareRemoteResolution(fixture.context, providerIntent, {
-      operationId: resolutionId,
-      operator: "ops-engineer",
-      reason: "settle the fork with another spelling",
-      event: {
-        ...original.event,
-        operationId: resolutionId,
-        parents: heads,
-        change: { kind: "project-replace", project: settledJournal },
-      },
-    });
-    await confirmFrozenIntent(fixture.context, resolutionId);
-    // see packages/engine/src/execution-registration.test.ts - A provider that applied the repair
-    // reports that repair event's own digest as its single journal head.
-    const repairedHead = remoteEventHead(readRemoteResolutionEvent(fixture.context, resolutionId));
-    const settledCheck = positiveCheck();
-    const settledBase = completeSnapshot(settledCheck);
-    await ingestRemoteObservation(
-      fixture.context,
-      submission(
-        fixture.commit,
-        settledCheck,
-        { ...settledBase, project: { ...settledBase.project, ...settledJournal, head: [repairedHead] } },
-        observedRevision(fixture.context),
-      ),
-    );
-
-    const refused = await registerShippedCatalogExecution(context, {
-      actor: "project-manager",
-      workflow: { kind: "plan", workflowId: WORKFLOW_ID, options },
-      operationId: "op-remote-changed-field",
-      expected: fixture.token,
-    }).catch((error: unknown) => error);
-    expect(refused).toMatchObject({ code: "remote.effect-mismatch" });
-    expect(detailsOf(refused)).toMatchObject({
-      settled_operations: [resolutionId],
-      mismatched_entity: { kind: "plan", id: planId },
-      confirmed_components: [`provider:${resolutionId}`],
-    });
-    expect(detailsOf(refused).settled_records).toHaveLength(1);
-    const advertised = String(detailsOf(refused).recovery);
-    const correction = `mstar catalog update plan ${planId}`;
-    expect(refused instanceof Error ? refused.message : "").toContain(correction);
-    expect(advertised).toContain(correction);
-    for (const text of [refused instanceof Error ? refused.message : "", advertised]) {
-      expect(text).toContain(`--project ${REMOTE_IDS.projectId}`);
-      expect(text.indexOf("mstar catalog update")).toBeLessThan(text.indexOf("reissue this SAME registration"));
-    }
-    expect(await bindingOf(fixture.context, WORKFLOW_ID)).toBeUndefined();
-    expect(await reservationRow(fixture.context, "op-remote-changed-field")).toMatchObject({
-      phase: "declined",
-      cause_code: "remote.effect-mismatch",
-    });
-
-    const updateId = "00000000-0000-4000-8000-0000000008c4";
-    const pendingUpdate = await updateCatalogEntity(
-      fixture.context,
-      { kind: "plan", id: planId },
-      { title: "Reviewed title" },
-      1,
-      { operationId: updateId, actor: "ops-engineer", projectId: REMOTE_IDS.projectId },
-    ).catch((error: unknown) => error);
-    expect(pendingUpdate).toMatchObject({ code: "remote.effect-pending" });
-    await confirmFrozenIntent(fixture.context, updateId);
-    const update = await readRemoteIntent(fixture.context, updateId);
-    if (update.event === null || update.event.change.kind !== "project-replace") {
-      throw new Error("fixture: the confirmed catalog update discloses no journal");
-    }
-    expect(update.state).toBe("confirmed");
-    const updatedJournal = update.event.change.project as unknown as ReturnType<typeof completeSnapshot>["project"];
-    expect(
-      updatedJournal.catalogEntities.find((row) => row.kind === "plan" && row.id === planId),
-    ).toMatchObject({ title: "Reviewed title", revision: 2 });
-
-    // see packages/engine/src/collaboration-store.test.ts - `updatedJournal` is the confirmed catalog
-    // update's own payload, so its identifying head is that event's digest.
-    const updateHead = remoteEventHead(readRemoteResolutionEvent(fixture.context, updateId));
-    const correctedCheck = positiveCheck();
-    const correctedBase = completeSnapshot(correctedCheck);
-    await ingestRemoteObservation(
-      fixture.context,
-      submission(
-        fixture.commit,
-        correctedCheck,
-        { ...correctedBase, project: { ...correctedBase.project, ...updatedJournal, head: [updateHead] } },
-        observedRevision(fixture.context),
-      ),
-    );
-
-    // see packages/engine/src/collaboration-store.test.ts - Past the repair head the conflict never
-    // reopens, so this registration stops prepared instead of reaching its former replay tail.
-    const reissued = await registerShippedCatalogExecution(context, {
-      actor: "project-manager",
-      workflow: { kind: "plan", workflowId: WORKFLOW_ID, options },
-      operationId: "op-remote-changed-field-corrected",
-      expected: fixture.token,
-    }).catch((error: unknown) => error);
-    expect(reissued).toMatchObject({ code: "collaboration.operation-partial" });
-    expect(await bindingOf(fixture.context, WORKFLOW_ID)).toBeUndefined();
-    // see packages/engine/src/collaboration-store.test.ts - The prepared intent is refused at its own
-    // dispatch on this generation, which a pre-dispatch success state alone would not show.
-    const preparedIntent = frozenProviderIntent(reissued);
-    await expect(dispatchRemoteIntent(fixture.context, preparedIntent)).rejects.toMatchObject({
-      code: "remote.dispatch-refused",
-      details: { ahead: providerIntent, aheadState: "conflict" },
-    });
-  }, 30_000);
-
-  test("a confirmed repair that preserves every id but drops a required link writes no execution binding", async () => {
-    const fixture = await remoteFixture("remote-register-repair-dropped-link");
-    const iterationId = "20260921-remote-dropped-link";
-    const planId = "20260921-dropped-link-plan";
-    const options = remoteIterationWorkflow(fixture.context, {
-      iterationId,
-      rows: [{ planId, title: "Linked plan" }],
-    });
-    const context = registrationContext(fixture, iterationId);
-    const pending = await registerShippedCatalogExecution(context, {
-      actor: "project-manager",
-      workflow: { kind: "iteration", workflowId: iterationId, options },
-      operationId: "op-remote-dropped-link",
-      expected: fixture.token,
-    }).catch((error: unknown) => error);
-    const providerIntent = frozenProviderIntent(pending);
-
-    const heads = await conflictFrozenIntent(fixture.context, providerIntent);
-    const original = await readRemoteIntent(fixture.context, providerIntent);
-    if (original.event === null || original.event.change.kind !== "project-replace") {
-      throw new Error("fixture: the conflicted intent discloses no frozen journal");
-    }
-    const journal = original.event.change.project;
-    const resolutionId = "00000000-0000-4000-8000-0000000008c2";
-    await prepareRemoteResolution(fixture.context, providerIntent, {
-      operationId: resolutionId,
-      operator: "ops-engineer",
-      reason: "settle the fork without the membership link",
-      event: {
-        ...original.event,
-        operationId: resolutionId,
-        parents: heads,
-        change: {
-          kind: "project-replace",
-          project: {
-            ...journal,
-            catalogLinks: (journal.catalogLinks as Array<Record<string, unknown>>).filter(
-              (link) => !(link.fromKind === "plan" && link.fromId === planId && link.relation === "belongs-to"),
-            ),
-          },
-        },
-      },
-    });
-    await confirmFrozenIntent(fixture.context, resolutionId);
-
-    const refused = await registerShippedCatalogExecution(context, {
-      actor: "project-manager",
-      workflow: { kind: "iteration", workflowId: iterationId, options },
-      operationId: "op-remote-dropped-link",
-      expected: fixture.token,
-    }).catch((error: unknown) => error);
-    expect(refused).toMatchObject({ code: "remote.effect-mismatch" });
-    expect(detailsOf(refused)).toMatchObject({
-      settled_operations: [resolutionId],
-      missing_link: {
-        from: { kind: "plan", id: planId },
-        relation: "belongs-to",
-        to: { kind: "iteration", id: iterationId },
-      },
-    });
-    expect(await bindingOf(fixture.context, iterationId)).toBeUndefined();
-    expect(await reservationRow(fixture.context, "op-remote-dropped-link")).toMatchObject({
-      phase: "declined",
-      cause_code: "remote.effect-mismatch",
-    });
-  }, 30_000);
-
-  test("a journal carrying the reviewed relation at another ordinal is settled as ONE edge", async () => {
-    const fixture = await remoteFixture("remote-register-link-ordinal");
-    const iterationId = "20260921-remote-link-ordinal";
-    const planId = "20260921-link-ordinal-plan";
-    const options = remoteIterationWorkflow(fixture.context, {
-      iterationId,
-      rows: [{ planId, title: "Ordered plan" }],
-    });
-    const context = registrationContext(fixture, iterationId);
-    const check = positiveCheck();
-    const base = completeSnapshot(check);
-    await ingestRemoteObservation(
-      fixture.context,
-      submission(
-        fixture.commit,
-        check,
-        {
-          ...base,
-          project: {
-            ...base.project,
-            catalogLinks: [
-              { fromKind: "plan", fromId: planId, relation: "belongs-to", toKind: "iteration", toId: iterationId, ordinal: 2 },
-            ],
-          },
-        },
-        observedRevision(fixture.context),
-      ),
-    );
-    const pending = await registerShippedCatalogExecution(context, {
-      actor: "project-manager",
-      workflow: { kind: "iteration", workflowId: iterationId, options },
-      operationId: "op-remote-link-ordinal",
-      expected: fixture.token,
-    }).catch((error: unknown) => error);
-    const providerIntent = frozenProviderIntent(pending);
-    const row = outboxRows(fixture.context).find((entry) => entry.operation_id === providerIntent);
-    const frozen = JSON.parse(String(row?.request_json)) as {
-      event: { change: { project: { catalogLinks: Array<Record<string, unknown>> } } };
-    };
-    const edges = frozen.event.change.project.catalogLinks.filter(
-      (link) =>
-        link.fromKind === "plan" &&
-        link.fromId === planId &&
-        link.relation === "belongs-to" &&
-        link.toKind === "iteration" &&
-        link.toId === iterationId,
-    );
-    expect(edges).toEqual([
-      { fromKind: "plan", fromId: planId, relation: "belongs-to", toKind: "iteration", toId: iterationId, ordinal: 0 },
-    ]);
-  }, 30_000);
-
-  test("a journal that already duplicated the reviewed membership settles as ONE edge and finalizes", async () => {
-    const fixture = await remoteFixture("remote-register-link-parallel");
-    const iterationId = "20260921-remote-link-parallel";
-    const planId = "20260921-link-parallel-plan";
-    const options = remoteIterationWorkflow(fixture.context, {
-      iterationId,
-      rows: [{ planId, title: "Twice-linked plan" }],
-    });
-    const context = registrationContext(fixture, iterationId);
-    const check = positiveCheck();
-    const base = completeSnapshot(check);
-    await ingestRemoteObservation(
-      fixture.context,
-      submission(
-        fixture.commit,
-        check,
-        {
-          ...base,
-          project: {
-            ...base.project,
-            catalogLinks: [
-              { fromKind: "plan", fromId: planId, relation: "belongs-to", toKind: "iteration", toId: iterationId, ordinal: 0 },
-              { fromKind: "plan", fromId: planId, relation: "belongs-to", toKind: "iteration", toId: iterationId, ordinal: 2 },
-            ],
-          },
-        },
-        observedRevision(fixture.context),
-      ),
-    );
-    const pending = await registerShippedCatalogExecution(context, {
-      actor: "project-manager",
-      workflow: { kind: "iteration", workflowId: iterationId, options },
-      operationId: "op-remote-link-parallel",
-      expected: fixture.token,
-    }).catch((error: unknown) => error);
-    const providerIntent = frozenProviderIntent(pending);
-    const row = outboxRows(fixture.context).find((entry) => entry.operation_id === providerIntent);
-    const frozen = JSON.parse(String(row?.request_json)) as {
-      event: { change: { project: { catalogLinks: Array<Record<string, unknown>> } } };
-    };
-    expect(
-      frozen.event.change.project.catalogLinks.filter(
-        (link) =>
-          link.fromKind === "plan" &&
-          link.fromId === planId &&
-          link.relation === "belongs-to" &&
-          link.toKind === "iteration" &&
-          link.toId === iterationId,
-      ),
-    ).toEqual([
-      { fromKind: "plan", fromId: planId, relation: "belongs-to", toKind: "iteration", toId: iterationId, ordinal: 0 },
-    ]);
-    await confirmFrozenIntent(fixture.context, providerIntent);
-    const committed = await readRemoteIntent(fixture.context, providerIntent);
-    if (committed.event === null || committed.event.change.kind !== "project-replace") {
-      throw new Error("fixture: the confirmed intent discloses no journal");
-    }
-    expect(
-      (committed.event.change.project.catalogLinks as Array<Record<string, unknown>>).filter(
-        (link) =>
-          link.fromKind === "plan" &&
-          link.fromId === planId &&
-          link.relation === "belongs-to" &&
-          link.toKind === "iteration" &&
-          link.toId === iterationId,
-      ),
-    ).toEqual([
-      { fromKind: "plan", fromId: planId, relation: "belongs-to", toKind: "iteration", toId: iterationId, ordinal: 0 },
-    ]);
-    expect(
-      await registerShippedCatalogExecution(context, {
-        actor: "project-manager",
-        workflow: { kind: "iteration", workflowId: iterationId, options },
-        operationId: "op-remote-link-parallel",
-        expected: fixture.token,
-      }),
-    ).toMatchObject({ operationId: "op-remote-link-parallel", workflowId: iterationId });
-    expect(await bindingOf(fixture.context, iterationId)).toMatchObject({
-      catalog_kind: "iteration",
-      catalog_id: iterationId,
-      catalog_revision: 0,
-    });
-  }, 30_000);
-
-  test("a same-target correction after a partial settlement adopts the settled rows and publishes the omission", async () => {
-    const fixture = await remoteFixture("remote-register-partial-correction");
-    const iterationId = "20260921-remote-partial-correction";
-    const firstPlan = "20260921-correction-a";
-    const secondPlan = "20260921-correction-b";
-    const options = remoteIterationWorkflow(fixture.context, {
-      iterationId,
-      rows: [
-        { planId: firstPlan, title: "First row" },
-        { planId: secondPlan, title: "Second row" },
+function legacyIterationRequest(
+  fixture: RemoteFixture,
+  operationId: string,
+  iterationId: string,
+  planIds: readonly string[],
+): CatalogExecutionRequest & { expected: ExecutionToken } {
+  const rows = planIds.map((planId) => ({ planId, title: `Plan ${planId}` }));
+  const options = remoteIterationWorkflow(fixture.context, { iterationId, rows });
+  return {
+    operationId,
+    actor: "project-manager",
+    expectedCatalogRevision: 0,
+    workflow: { kind: "iteration", workflowId: iterationId, options },
+    delta: {
+      entities: [
+        { kind: "iteration", id: iterationId, title: iterationId, rootKind: "iterations", relativePath: iterationId },
+        ...rows.map((row) => ({
+          kind: "plan" as const,
+          id: row.planId,
+          title: row.title,
+          rootKind: "plans" as const,
+          relativePath: `${row.planId}.md`,
+        })),
       ],
-    });
-    const context = registrationContext(fixture, iterationId);
-    const pending = await registerShippedCatalogExecution(context, {
-      actor: "project-manager",
-      workflow: { kind: "iteration", workflowId: iterationId, options },
-      operationId: "op-remote-partial-correction",
-      expected: fixture.token,
-    }).catch((error: unknown) => error);
-    const providerIntent = frozenProviderIntent(pending);
+      links: [
+        ...rows.map((row) => ({
+          from: { kind: "plan" as const, id: row.planId },
+          relation: "belongs-to" as const,
+          to: { kind: "iteration" as const, id: iterationId },
+        })),
+        {
+          from: { kind: "iteration" as const, id: iterationId },
+          relation: "belongs-to" as const,
+          to: { kind: "project" as const, id: REMOTE_IDS.projectId },
+        },
+      ],
+      binding: { catalogKind: "iteration", catalogId: iterationId },
+    },
+    expected: fixture.token,
+  };
+}
 
-    const heads = await conflictFrozenIntent(fixture.context, providerIntent);
-    const original = await readRemoteIntent(fixture.context, providerIntent);
-    if (original.event === null || original.event.change.kind !== "project-replace") {
-      throw new Error("fixture: the conflicted intent discloses no frozen journal");
-    }
-    const journal = original.event.change.project as unknown as ReturnType<typeof completeSnapshot>["project"];
-    const resolutionId = "00000000-0000-4000-8000-0000000008c3";
-    const settledJournal = {
-      ...journal,
-      catalogEntities: journal.catalogEntities.filter((row) => !(row.kind === "plan" && row.id === secondPlan)),
-      catalogLinks: journal.catalogLinks.filter((link) => !(link.fromKind === "plan" && link.fromId === secondPlan)),
-    };
-    await prepareRemoteResolution(fixture.context, providerIntent, {
+/**
+ * Settle a conflicted registration intent with a reviewed replacement whose project differs.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+async function confirmMutatedResolution(
+  context: StoreContext,
+  registrationOperationId: string,
+  resolutionId: string,
+  mutateProject: (project: Record<string, unknown>) => Record<string, unknown>,
+): Promise<void> {
+  const heads = await conflictFrozenIntent(context, registrationOperationId);
+  const original = await readRemoteIntent(context, registrationOperationId);
+  if (original.event === null || original.event.change.kind !== "project-replace") {
+    throw new Error(`fixture: operation ${registrationOperationId} discloses no frozen journal`);
+  }
+  await prepareRemoteResolution(context, registrationOperationId, {
+    operationId: resolutionId,
+    operator: "ops-engineer",
+    reason: "settle the fork with a reviewed but mismatched journal",
+    event: {
+      ...original.event,
       operationId: resolutionId,
-      operator: "ops-engineer",
-      reason: "settle the fork with the first row only",
-      event: {
-        ...original.event,
-        operationId: resolutionId,
-        parents: heads,
-        change: { kind: "project-replace", project: settledJournal },
-      },
+      parents: heads,
+      change: { kind: "project-replace", project: mutateProject(original.event.change.project) },
+    },
+  });
+  await confirmFrozenIntent(context, resolutionId);
+}
+
+/**
+ * Resume the seeded registration against a mismatched settled effect and prove no binding is written.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+async function expectSettledMismatch(
+  fixture: RemoteFixture,
+  request: CatalogExecutionRequest & { expected: ExecutionToken },
+  mutateProject: (project: Record<string, unknown>) => Record<string, unknown>,
+): Promise<{ code: string; message: string; details?: unknown }> {
+  const seeded = await seedPreparedRemoteRegistration(fixture, request);
+  await confirmMutatedResolution(
+    fixture.context,
+    seeded.remoteOperationId,
+    "00000000-0000-4000-8000-000000000901",
+    mutateProject,
+  );
+  const context = { ...fixture.context, caller: { ...fixture.caller, workflowId: request.workflow.workflowId } };
+  const fresh = await readExecutionState(fixture.context);
+  const refused = await refusalOf(() => commitExecutionRegistration(context, { ...request, expected: fresh.token }));
+  expect(refused.code).toBe("remote.effect-mismatch");
+  const copy = `${refused.message} ${String(detailsOf(refused).recovery)}`;
+  expect(copy).toContain("NEW operation id");
+  expect(copy).toContain("local execution only");
+  expect(copy).not.toContain("catalog.duplicate");
+  expect(copy).not.toContain("re-observe");
+  expect(copy).not.toContain("mstar catalog update");
+  expect(await bindingOf(fixture.context, request.workflow.workflowId)).toBeUndefined();
+  expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+  expect(
+    await one(
+      fixture.context,
+      "select phase, cause_code from execution_collaboration_intents where operation_id = ?",
+      request.operationId,
+    ),
+  ).toMatchObject({ phase: "declined", cause_code: "remote.effect-mismatch" });
+  const freshReplay = await readExecutionState(fixture.context);
+  const replay = await refusalOf(() =>
+    commitExecutionRegistration(context, { ...request, expected: freshReplay.token }),
+  );
+  expect(replay.code).toBe("remote.effect-mismatch");
+  expect(replay.message).toContain("NEW operation id");
+  expect(replay.message).not.toContain("execution.operation-conflict");
+  expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+  return refused;
+}
+
+describe("remotely bound registration reservation reconciliation", () => {
+  test("an interrupted reservation with no frozen provider effect completes locally under the same id", async () => {
+    const fixture = await remoteFixture("remote-reservation-unfrozen");
+    const request = legacyRemoteRequest(fixture, "op-unfrozen", "20260921-unfrozen", "Unfrozen");
+    await seedPreparedRemoteRegistration(fixture, request, { freeze: false });
+    const context = registrationContext(fixture, WORKFLOW_ID);
+
+    const receipt = await commitExecutionRegistration(context, request);
+    expect(receipt).toMatchObject({
+      operationId: "op-unfrozen",
+      workflowId: WORKFLOW_ID,
+      catalogRevision: 0,
+      recovered: false,
     });
-    await confirmFrozenIntent(fixture.context, resolutionId);
-    await expect(
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 1 });
+    expect(outboxRows(fixture.context)).toEqual([]);
+    expect(await intentPhases(fixture.context, "op-unfrozen")).toEqual(["declined"]);
+    await withExecutionTransaction(fixture.context, (tx) => assertNoPendingCompositeForWorkflow(tx, WORKFLOW_ID));
+    expect(await commitExecutionRegistration(context, request)).toEqual(receipt);
+  });
+
+  test("an unreadable remote cache does not block a clean registration", async () => {
+    const fixture = await remoteFixture("remote-cache-unreadable");
+    dropExecutionJournal(fixture.context);
+    writeFileSync(resolveCollaborationLocation(fixture.context).dbPath, "not a sqlite database");
+    const request = legacyRemoteRequest(fixture, "op-cache-unreadable", "20260921-cache-unreadable", "Cache unreadable");
+
+    const receipt = await commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), request);
+    expect(receipt).toMatchObject({ operationId: "op-cache-unreadable", workflowId: WORKFLOW_ID, recovered: false });
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 1 });
+  });
+
+  test("a mismatched remote cache does not block a clean registration", async () => {
+    const fixture = await remoteFixture("remote-cache-mismatched");
+    const other = await remoteFixture("remote-cache-mismatched-source");
+    dropExecutionJournal(fixture.context);
+    writeFileSync(
+      resolveCollaborationLocation(fixture.context).dbPath,
+      readFileSync(resolveCollaborationLocation(other.context).dbPath),
+    );
+    const request = legacyRemoteRequest(fixture, "op-cache-mismatched", "20260921-cache-mismatched", "Cache mismatched");
+
+    const receipt = await commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), request);
+    expect(receipt).toMatchObject({ operationId: "op-cache-mismatched", workflowId: WORKFLOW_ID, recovered: false });
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 1 });
+  });
+
+  test("a stale or foreign token does not write absent siblings", async () => {
+    const fixture = await remoteFixture("remote-token-absent-sibling");
+    const canonical = legacyRemoteRequest(fixture, "op-token-canonical", "20260921-token-canonical", "Token canonical");
+    const sibling = legacyRemoteRequest(fixture, "op-token-sibling", "20260921-token-sibling", "Token sibling");
+    const seeded = await seedPreparedRemoteRegistration(fixture, canonical);
+    await confirmFrozenIntent(fixture.context, seeded.remoteOperationId);
+    await seedPreparedRemoteRegistration(fixture, sibling, { freeze: false });
+    const stale = fixture.token;
+    const advance = legacyRemoteRequest(fixture, "op-token-advance", "20260921-token-advance", "Token advance", "wf-token-advance");
+    await commitExecutionRegistration(registrationContext(fixture, "wf-token-advance"), advance);
+    const context = registrationContext(fixture, WORKFLOW_ID);
+
+    const staleRefusal = await refusalOf(() =>
+      commitExecutionRegistration(context, { ...canonical, expected: stale }),
+    );
+    expect(staleRefusal.code).toBe("execution.stale-token");
+    expect(await intentPhases(fixture.context, "op-token-canonical")).toEqual(["prepared"]);
+    expect(await intentPhases(fixture.context, "op-token-sibling")).toEqual(["prepared"]);
+    expect(outboxRows(fixture.context)).toHaveLength(1);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 0 });
+
+    const handle = await openStore(fixture.context, "read");
+    const foreign = executionToken("workflow", handle.storeId, handle.epoch, [WORKFLOW_ID], 1);
+    handle.close();
+    const foreignRefusal = await refusalOf(() =>
+      commitExecutionRegistration(context, { ...canonical, expected: foreign }),
+    );
+    expect(foreignRefusal.code).toBe("execution.token-kind");
+    expect(await intentPhases(fixture.context, "op-token-sibling")).toEqual(["prepared"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 0 });
+  });
+
+  test("an unexpected journal opener error propagates", async () => {
+    const fixture = await remoteFixture("remote-unexpected-journal-error");
+    const request = legacyRemoteRequest(fixture, "op-unexpected-journal", "20260921-unexpected-journal", "Unexpected journal");
+    setRegistrationJournalOpenerForTest(async () => {
+      throw Object.assign(new Error("unexpected journal failure"), { code: "execution.operation-conflict" });
+    });
+    let refusal: { code: string; message: string; details?: unknown };
+    try {
+      refusal = await refusalOf(() => commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), request));
+    } finally {
+      setRegistrationJournalOpenerForTest(undefined);
+    }
+    expect(refusal.code).toBe("execution.operation-conflict");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 0 });
+  });
+
+  test("a sibling frozen after the absence read is not orphaned", async () => {
+    const fixture = await remoteFixture("remote-concurrent-freeze-window");
+    const canonical = legacyRemoteRequest(fixture, "op-freeze-race-a", "20260921-freeze-race-a", "Freeze race A");
+    const sibling = legacyRemoteRequest(fixture, "op-freeze-race-b", "20260921-freeze-race-b", "Freeze race B");
+    await seedPreparedRemoteRegistration(fixture, canonical, { freeze: false });
+    const seededSibling = await seedPreparedRemoteRegistration(fixture, sibling, { freeze: false });
+    setRegistrationAbsenceGapForTest(async () => {
+      await prepareRemoteProjectWrite(fixture.context, {
+        projectId: REMOTE_IDS.projectId,
+        operationId: seededSibling.remoteOperationId,
+        executionKey: null,
+        reservation: null,
+        next: (current) => current,
+        origin: { verb: "execution-register", request: { projectId: REMOTE_IDS.projectId, delta: sibling.delta } },
+      });
+    });
+    let refusal: { code: string; message: string; details?: unknown };
+    try {
+      refusal = await refusalOf(() => commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), canonical));
+    } finally {
+      setRegistrationAbsenceGapForTest(undefined);
+    }
+    expect(refusal.code).toBe("collaboration.operation-partial");
+    expect(detailsOf(refusal).operation_ids).toContain("op-freeze-race-b");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 0 });
+    expect(await intentPhases(fixture.context, "op-freeze-race-a")).toEqual(["prepared"]);
+    expect(await intentPhases(fixture.context, "op-freeze-race-b")).toEqual(["prepared"]);
+    expect(outboxRows(fixture.context)).toHaveLength(1);
+    expect(outboxRows(fixture.context)[0]!.state).toBe("enqueued");
+  });
+
+  test("a pre-existing pending catalog journal blocks the remote execution-only path", async () => {
+    const fixture = await remoteFixture("remote-pending-journal");
+    const request = legacyRemoteRequest(fixture, "op-pending-journal", "20260921-pending-journal", "Pending journal");
+    await plantPendingJournal(fixture.context, "op-pending-journal-legacy", WORKFLOW_ID);
+    const fresh = await readExecutionState(fixture.context);
+
+    const refusal = await refusalOf(() =>
+      commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), { ...request, expected: fresh.token }),
+    );
+    expect(refusal.code).toBe("catalog.registration-pending");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 0 });
+    expect(await one(fixture.context, "select count(*) as n from execution_operations where operation_id = ?", "op-pending-journal")).toEqual({ n: 0 });
+  });
+
+  test("a prior-release iteration reservation resumes under the same id", async () => {
+    const fixture = await remoteFixture("remote-prior-iteration");
+    const iterationId = "20260921-prior-iteration";
+    const planIds = [`${iterationId}-row-a`, `${iterationId}-row-b`];
+    const request = legacyIterationRequest(fixture, "op-prior-iteration", iterationId, planIds);
+    const priorDelta = {
+      entities: [
+        { kind: "iteration" as const, id: iterationId, title: iterationId, rootKind: "iterations" as const, relativePath: iterationId },
+      ],
+      binding: { catalogKind: "iteration" as const, catalogId: iterationId },
+    };
+    const seeded = await seedPreparedRemoteRegistration(fixture, { ...request, delta: priorDelta });
+    await confirmFrozenIntent(fixture.context, seeded.remoteOperationId);
+
+    const receipt = await commitExecutionRegistration(registrationContext(fixture, iterationId), request);
+    expect(receipt).toMatchObject({ operationId: "op-prior-iteration", workflowId: iterationId, recovered: false });
+    expect(await intentPhases(fixture.context, "op-prior-iteration")).toEqual(["confirmed"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", iterationId)).toEqual({ n: 1 });
+    expect(await commitExecutionRegistration(registrationContext(fixture, iterationId), request)).toEqual(receipt);
+  });
+
+  test("a changed iteration delta under a prior-release id conflicts instead of replaying", async () => {
+    const fixture = await remoteFixture("remote-prior-changed-delta");
+    const iterationId = "20260921-prior-changed-delta";
+    const planIds = [`${iterationId}-row-a`];
+    const request = legacyIterationRequest(fixture, "op-prior-changed-delta", iterationId, planIds);
+    const priorDelta = {
+      entities: [
+        { kind: "iteration" as const, id: iterationId, title: iterationId, rootKind: "iterations" as const, relativePath: iterationId },
+      ],
+      binding: { catalogKind: "iteration" as const, catalogId: iterationId },
+    };
+    const seeded = await seedPreparedRemoteRegistration(fixture, { ...request, delta: priorDelta });
+    await confirmFrozenIntent(fixture.context, seeded.remoteOperationId);
+    const context = registrationContext(fixture, iterationId);
+    await commitExecutionRegistration(context, request);
+    const fresh = await readExecutionState(fixture.context);
+
+    const changedLinks = {
+      ...request.delta,
+      links: (request.delta.links ?? []).map((link, index) => (index === 0 ? { ...link, ordinal: 1 } : link)),
+    };
+    const linkRefusal = await refusalOf(() =>
+      commitExecutionRegistration(context, { ...request, delta: changedLinks, expected: fresh.token }),
+    );
+    expect(linkRefusal.code).toBe("execution.operation-conflict");
+
+    const changedEntities = {
+      ...request.delta,
+      entities: request.delta.entities.map((entity, index) =>
+        index === 1 ? { ...entity, title: "Changed entity title" } : entity,
+      ),
+    };
+    const entityRefusal = await refusalOf(() =>
+      commitExecutionRegistration(context, { ...request, delta: changedEntities, expected: fresh.token }),
+    );
+    expect(entityRefusal.code).toBe("execution.operation-conflict");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", iterationId)).toEqual({ n: 1 });
+  });
+
+  test("a prior-release iteration reservation refuses a changed intent or another id", async () => {
+    const fixture = await remoteFixture("remote-prior-iteration-refusal");
+    const iterationId = "20260921-prior-iteration-refusal";
+    const planIds = [`${iterationId}-row-a`];
+    const request = legacyIterationRequest(fixture, "op-prior-refusal", iterationId, planIds);
+    const priorDelta = {
+      entities: [
+        { kind: "iteration" as const, id: iterationId, title: iterationId, rootKind: "iterations" as const, relativePath: iterationId },
+      ],
+      binding: { catalogKind: "iteration" as const, catalogId: iterationId },
+    };
+    await seedPreparedRemoteRegistration(fixture, { ...request, delta: priorDelta }, { freeze: false });
+    const context = registrationContext(fixture, iterationId);
+
+    const changed = await refusalOf(() =>
+      commitExecutionRegistration(context, { ...request, actor: "another-actor" }),
+    );
+    expect(changed.code).toBe("execution.operation-conflict");
+    const different = await refusalOf(() =>
+      commitExecutionRegistration(context, { ...request, operationId: "op-prior-other" }),
+    );
+    expect(different.code).toBe("collaboration.operation-partial");
+    expect(different.message).toContain("op-prior-refusal");
+    expect(await intentPhases(fixture.context, "op-prior-refusal")).toEqual(["prepared"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", iterationId)).toEqual({ n: 0 });
+  });
+
+  test("a foreign-store reservation neither blocks nor settles the local canonical operation", async () => {
+    const fixture = await remoteFixture("remote-foreign-store-reservation");
+    const request = legacyRemoteRequest(fixture, "op-local-canonical", "20260921-local-canonical", "Local canonical");
+    await seedPreparedRemoteRegistration(fixture, request, { freeze: false });
+    const now = new Date().toISOString();
+    await withExecutionTransaction(fixture.context, (tx) => {
+      const insert = tx.db.prepare(
+        "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, " +
+          "request_hash, workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, " +
+          "phase, cause_code, cause_message, cause_details_json, created_at, updated_at) " +
+          "values (?, ?, ?, 'execution-register', ?, ?, null, 'fixture', 'foreign-token', 1, ?, '{}', ?, ?, ?, ?, ?, ?)",
+      );
+      const target = JSON.stringify({ repoKey: "foreign", mode: "remote", storeId: "foreign", epoch: 1 });
+      insert.run("foreign-store", tx.epoch, "op-foreign-prepared", "foreign-hash", WORKFLOW_ID, target, "prepared", null, null, null, now, now);
+      insert.run("foreign-store", tx.epoch, "op-local-canonical", "foreign-hash", WORKFLOW_ID, target, "declined", "collaboration.operation-partial", "foreign declined", null, now, now);
+    });
+
+    const receipt = await commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), request);
+    expect(receipt).toMatchObject({ operationId: "op-local-canonical", workflowId: WORKFLOW_ID, recovered: false });
+    expect(
+      await one(
+        fixture.context,
+        "select phase from execution_collaboration_intents where operation_id = ? and execution_store_id != 'foreign-store'",
+        "op-local-canonical",
+      ),
+    ).toEqual({ phase: "declined" });
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 1 });
+    expect(
+      await one(
+        fixture.context,
+        "select phase from execution_collaboration_intents where execution_store_id = 'foreign-store' and operation_id = 'op-foreign-prepared'",
+      ),
+    ).toEqual({ phase: "prepared" });
+    expect(
+      await one(
+        fixture.context,
+        "select phase from execution_collaboration_intents where execution_store_id = 'foreign-store' and operation_id = 'op-local-canonical'",
+      ),
+    ).toEqual({ phase: "declined" });
+  });
+
+  test("multiple unfrozen reservations are all settled before one local lifecycle is created", async () => {
+    const fixture = await remoteFixture("remote-reservation-multiple-unfrozen");
+    const first = legacyRemoteRequest(fixture, "op-multi-one", "20260921-multi-one", "Multi one");
+    const second = legacyRemoteRequest(fixture, "op-multi-two", "20260921-multi-two", "Multi two");
+    await seedPreparedRemoteRegistration(fixture, first, { freeze: false });
+    await seedPreparedRemoteRegistration(fixture, second, { freeze: false });
+    const context = registrationContext(fixture, WORKFLOW_ID);
+
+    const receipt = await commitExecutionRegistration(context, first);
+    expect(receipt.operationId).toBe("op-multi-one");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 1 });
+    expect(outboxRows(fixture.context)).toEqual([]);
+    expect(await intentPhases(fixture.context, "op-multi-one")).toEqual(["declined"]);
+    expect(await intentPhases(fixture.context, "op-multi-two")).toEqual(["declined"]);
+    await withExecutionTransaction(fixture.context, (tx) => assertNoPendingCompositeForWorkflow(tx, WORKFLOW_ID));
+
+    const replay = await refusalOf(() => commitExecutionRegistration(context, second));
+    expect(replay.code).toBe("collaboration.operation-partial");
+    expect(replay.message).toContain("NEW operation id");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 1 });
+  });
+
+  test("a live extra reservation refuses before creating the lifecycle and names executable recovery", async () => {
+    const fixture = await remoteFixture("remote-reservation-multiple-live");
+    const requested = legacyRemoteRequest(fixture, "op-multi-live-one", "20260921-multi-live-one", "Multi live one");
+    const extra = legacyRemoteRequest(fixture, "op-multi-live-two", "20260921-multi-live-two", "Multi live two");
+    await seedPreparedRemoteRegistration(fixture, requested, { freeze: false });
+    await seedPreparedRemoteRegistration(fixture, extra);
+    const context = registrationContext(fixture, WORKFLOW_ID);
+
+    const refusal = await refusalOf(() => commitExecutionRegistration(context, requested));
+    expect(refusal.code).toBe("collaboration.operation-partial");
+    const recovery = String(detailsOf(refusal).recovery);
+    expect(recovery).toContain("outbox-show");
+    expect(recovery).toContain("outbox-dispatch");
+    expect(recovery).toContain("outbox-receipt");
+    expect(detailsOf(refusal).pending_operations).toEqual(["op-multi-live-two"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+    expect(await intentPhases(fixture.context, "op-multi-live-one")).toEqual(["prepared"]);
+    expect(await intentPhases(fixture.context, "op-multi-live-two")).toEqual(["prepared"]);
+  });
+
+  test("a non-zero catalog expectation is refused on the execution-only path", async () => {
+    const fixture = await remoteFixture("remote-nonzero-catalog");
+    const request = legacyRemoteRequest(fixture, "op-nonzero-catalog", "20260921-nonzero-catalog", "Nonzero");
+    const refusal = await refusalOf(() =>
+      commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), {
+        ...request,
+        expectedCatalogRevision: 3,
+      }),
+    );
+    expect(refusal.code).toBe("catalog.revision-conflict");
+    expect(refusal.message).toContain("execution-only");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+  });
+});
+
+describe("remotely bound registration reservation safety", () => {
+  test("a new registration cannot borrow an operation id reserved by another workflow", async () => {
+    const fixture = await remoteFixture("remote-cross-workflow-reserved");
+    const foreign = legacyRemoteRequest(
+      fixture,
+      "op-cross-reserved",
+      "20260921-cross-foreign",
+      "Cross foreign",
+      "wf-foreign",
+    );
+    await seedPreparedRemoteRegistration(fixture, foreign, { freeze: false });
+    const request = legacyRemoteRequest(fixture, "op-cross-reserved", "20260921-cross-local", "Cross local");
+
+    const refusal = await refusalOf(() =>
+      commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), request),
+    );
+    expect(refusal.code).toBe("execution.operation-conflict");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+    expect(await intentPhases(fixture.context, "op-cross-reserved")).toEqual(["prepared"]);
+  });
+
+  test("a declined operation with a changed actor conflicts instead of replaying", async () => {
+    const fixture = await remoteFixture("remote-declined-changed-intent");
+    const request = legacyRemoteRequest(fixture, "op-declined-changed", "20260921-declined-changed", "Declined changed");
+    const seeded = await seedPreparedRemoteRegistration(fixture, request);
+    await abandonRemoteIntent(fixture.context, { operationId: seeded.remoteOperationId, reason: "superseded by review" });
+    const context = registrationContext(fixture, WORKFLOW_ID);
+
+    const declined = await refusalOf(() => commitExecutionRegistration(context, request));
+    expect(declined.code).toBe("remote.effect-abandoned");
+    const changed = await refusalOf(() =>
+      commitExecutionRegistration(context, { ...request, actor: "another-actor" }),
+    );
+    expect(changed.code).toBe("execution.operation-conflict");
+  });
+
+  test("a changed request cannot decline the requested unfrozen reservation", async () => {
+    const fixture = await remoteFixture("remote-requested-changed-intent");
+    const request = legacyRemoteRequest(fixture, "op-requested-changed", "20260921-requested-changed", "Requested changed");
+    await seedPreparedRemoteRegistration(fixture, request, { freeze: false });
+    const context = registrationContext(fixture, WORKFLOW_ID);
+
+    const refusal = await refusalOf(() =>
+      commitExecutionRegistration(context, { ...request, actor: "another-actor" }),
+    );
+    expect(refusal.code).toBe("execution.operation-conflict");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+    expect(await intentPhases(fixture.context, "op-requested-changed")).toEqual(["prepared"]);
+  });
+
+  test("a zero-row requested settlement does not borrow receipt ownership", async () => {
+    const fixture = await remoteFixture("remote-zero-row-settlement");
+    const request = legacyRemoteRequest(fixture, "op-zero-row", "20260921-zero-row", "Zero row");
+    await seedPreparedRemoteRegistration(fixture, request, { freeze: false });
+    const context = registrationContext(fixture, WORKFLOW_ID);
+    setRegistrationSettlementGapForTest(async () => {
+      await withExecutionTransaction(fixture.context, (tx) => {
+        tx.db
+          .prepare(
+            "update execution_collaboration_intents set phase = 'declined', cause_code = ?, cause_message = ?, " +
+              "cause_details_json = null, updated_at = ? where execution_store_id = ? and execution_epoch = ? " +
+              "and operation_id = ? and phase = 'prepared'",
+          )
+          .run(
+            "collaboration.operation-partial",
+            "raced by another replay",
+            new Date().toISOString(),
+            tx.storeId,
+            tx.epoch,
+            "op-zero-row",
+          );
+      });
+    });
+    try {
+      const refusal = await refusalOf(() => commitExecutionRegistration(context, request));
+      expect(refusal.code).toBe("execution.operation-conflict");
+    } finally {
+      setRegistrationSettlementGapForTest(undefined);
+    }
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+    expect(await intentPhases(fixture.context, "op-zero-row")).toEqual(["declined"]);
+  });
+
+  test("two concurrent confirmed replays settle exactly one workflow", async () => {
+    const fixture = await remoteFixture("remote-concurrent-confirmed");
+    const first = legacyRemoteRequest(fixture, "op-concurrent-a", "20260921-concurrent-a", "Concurrent A");
+    const second = legacyRemoteRequest(fixture, "op-concurrent-b", "20260921-concurrent-b", "Concurrent B");
+    const seededA = await seedPreparedRemoteRegistration(fixture, first);
+    await confirmFrozenIntent(fixture.context, seededA.remoteOperationId);
+    await reobserveConfirmed(fixture, seededA.remoteOperationId);
+    const seededB = await seedPreparedRemoteRegistration(fixture, second);
+    await confirmFrozenIntent(fixture.context, seededB.remoteOperationId);
+
+    const results = await Promise.allSettled([
+      commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), first),
+      commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), second),
+    ]);
+    const fulfilled = results.filter((result) => result.status === "fulfilled");
+    const rejected = results.filter((result) => result.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    const reason = rejected[0]!.status === "rejected" ? rejected[0]!.reason : null;
+    expect(reason).toMatchObject({ code: "collaboration.operation-partial" });
+
+    const phases = [
+      ...(await intentPhases(fixture.context, "op-concurrent-a")),
+      ...(await intentPhases(fixture.context, "op-concurrent-b")),
+    ].sort();
+    expect(phases).toEqual(["confirmed", "declined"]);
+    const declinedId = (await intentPhases(fixture.context, "op-concurrent-a"))[0] === "declined" ? "op-concurrent-a" : "op-concurrent-b";
+    const winnerId = declinedId === "op-concurrent-a" ? "op-concurrent-b" : "op-concurrent-a";
+    const superseded = await one<{ cause_details_json: string }>(
+      fixture.context,
+      "select cause_details_json from execution_collaboration_intents where operation_id = ?",
+      declinedId,
+    );
+    expect(JSON.parse(superseded!.cause_details_json)).toMatchObject({ superseded_by: winnerId });
+    expect(outboxRows(fixture.context).map((row) => row.state)).toEqual(["confirmed", "confirmed"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 1 });
+  });
+
+  test("a confirmed sibling is superseded so the requested confirmed sibling can finalize", async () => {
+    const fixture = await remoteFixture("remote-double-confirmed");
+    const first = legacyRemoteRequest(fixture, "op-double-a", "20260921-double-a", "Double A");
+    const second = legacyRemoteRequest(fixture, "op-double-b", "20260921-double-b", "Double B");
+    const seededA = await seedPreparedRemoteRegistration(fixture, first);
+    await confirmFrozenIntent(fixture.context, seededA.remoteOperationId);
+    await reobserveConfirmed(fixture, seededA.remoteOperationId);
+    const seededB = await seedPreparedRemoteRegistration(fixture, second);
+    await confirmFrozenIntent(fixture.context, seededB.remoteOperationId);
+
+    const receipt = await commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), first);
+    expect(receipt).toMatchObject({ operationId: "op-double-a", workflowId: WORKFLOW_ID, recovered: false });
+    expect(await intentPhases(fixture.context, "op-double-a")).toEqual(["confirmed"]);
+    expect(await intentPhases(fixture.context, "op-double-b")).toEqual(["declined"]);
+    const superseded = await one<{ cause_details_json: string }>(
+      fixture.context,
+      "select cause_details_json from execution_collaboration_intents where operation_id = ?",
+      "op-double-b",
+    );
+    expect(JSON.parse(superseded!.cause_details_json)).toMatchObject({ superseded_by: "op-double-a" });
+    expect(outboxRows(fixture.context).map((row) => row.state)).toEqual(["confirmed", "confirmed"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 1 });
+  });
+
+  test("the shipped entry reports the recorded decline before a stale root token", async () => {
+    const fixture = await remoteFixture("remote-shipped-stale-decline");
+    const planId = "20260921-shipped-stale-decline";
+    const title = "Shipped stale decline";
+    const request = legacyRemoteRequest(fixture, "op-shipped-stale-decline", planId, title);
+    const seeded = await seedPreparedRemoteRegistration(fixture, request);
+    await abandonRemoteIntent(fixture.context, { operationId: seeded.remoteOperationId, reason: "superseded by review" });
+    const context = registrationContext(fixture, WORKFLOW_ID);
+    const stale = fixture.token;
+    expect((await refusalOf(() => commitExecutionRegistration(context, request))).code).toBe("remote.effect-abandoned");
+
+    const advance = legacyRemoteRequest(fixture, "op-advance-root", "20260921-advance-root", "Advance root", "wf-advance");
+    await commitExecutionRegistration(registrationContext(fixture, "wf-advance"), advance);
+
+    const shipped = await refusalOf(() =>
       registerShippedCatalogExecution(context, {
         actor: "project-manager",
-        workflow: { kind: "iteration", workflowId: iterationId, options },
-        operationId: "op-remote-partial-correction",
-        expected: fixture.token,
+        workflow: {
+          kind: "plan",
+          workflowId: WORKFLOW_ID,
+          options: remotePlanWorkflow(fixture.context, { planId, title, workflowId: WORKFLOW_ID }),
+        },
+        operationId: "op-shipped-stale-decline",
+        expected: stale,
+        expectedCatalogRevision: 0,
       }),
-    ).rejects.toMatchObject({ code: "remote.effect-mismatch" });
+    );
+    expect(shipped.code).toBe("remote.effect-abandoned");
+    expect(shipped.message).toContain("NEW operation id");
+    expect(shipped.message).not.toContain("stale-token");
+  });
 
-    const cacheDb = new DatabaseSync(resolveCollaborationLocation(fixture.context).dbPath);
-    let revision = 0;
-    try {
-      const row = cacheDb
-        .prepare("select revision from remote_observations where project_key = ? order by revision desc limit 1")
-        .get(REMOTE_IDS.projectId) as { revision?: unknown } | undefined;
-      revision = typeof row?.revision === "number" ? row.revision : 0;
-    } finally {
-      cacheDb.close();
-    }
-    const check = positiveCheck();
-    const base = completeSnapshot(check);
-    await ingestRemoteObservation(
+  test("the shipped entry refuses a non-zero catalog expectation in remote mode", async () => {
+    const fixture = await remoteFixture("remote-shipped-nonzero-catalog");
+    const planId = "20260921-shipped-nonzero";
+    const refusal = await refusalOf(() =>
+      registerShippedCatalogExecution(registrationContext(fixture, WORKFLOW_ID), {
+        actor: "project-manager",
+        workflow: {
+          kind: "plan",
+          workflowId: WORKFLOW_ID,
+          options: remotePlanWorkflow(fixture.context, { planId, title: "Shipped nonzero", workflowId: WORKFLOW_ID }),
+        },
+        operationId: "op-shipped-nonzero",
+        expected: fixture.token,
+        expectedCatalogRevision: 2,
+      }),
+    );
+    expect(refusal.code).toBe("catalog.revision-conflict");
+    expect(refusal.message).toContain("execution-only");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+  });
+
+  test("an abandoned sibling is settled by the canonical finalize", async () => {
+    const fixture = await remoteFixture("remote-abandoned-sibling");
+    const first = legacyRemoteRequest(fixture, "op-sibling-a", "20260921-sibling-a", "Sibling A");
+    const second = legacyRemoteRequest(fixture, "op-sibling-b", "20260921-sibling-b", "Sibling B");
+    const seededA = await seedPreparedRemoteRegistration(fixture, first);
+    const seededB = await seedPreparedRemoteRegistration(fixture, second);
+    await confirmFrozenIntent(fixture.context, seededA.remoteOperationId);
+    await abandonRemoteIntent(fixture.context, { operationId: seededB.remoteOperationId, reason: "superseded by review" });
+
+    const receipt = await commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), first);
+    expect(receipt).toMatchObject({ operationId: "op-sibling-a", workflowId: WORKFLOW_ID, recovered: false });
+    expect(await intentPhases(fixture.context, "op-sibling-a")).toEqual(["confirmed"]);
+    expect(await intentPhases(fixture.context, "op-sibling-b")).toEqual(["declined"]);
+    const superseded = await one<{ cause_details_json: string }>(
       fixture.context,
-      submission(
-        fixture.commit,
-        check,
-        { ...base, project: { ...base.project, ...settledJournal } },
-        revision,
-      ),
+      "select cause_details_json from execution_collaboration_intents where operation_id = ?",
+      "op-sibling-b",
     );
-    const corrected = await registerShippedCatalogExecution(context, {
-      actor: "project-manager",
-      workflow: { kind: "iteration", workflowId: iterationId, options },
-      operationId: "op-remote-partial-correction-2",
-      expected: fixture.token,
-    }).catch((error: unknown) => error);
-    expect(corrected).toMatchObject({ code: "collaboration.operation-partial" });
-    const enqueued = outboxRows(fixture.context).filter((row) => row.state === "enqueued");
-    expect(enqueued).toHaveLength(1);
-    const frozen = JSON.parse(String(enqueued[0]!.request_json)) as {
-      event: { change: { project: { catalogEntities: Array<Record<string, unknown>>; catalogLinks: Array<Record<string, unknown>> } } };
-    };
-    const entities = frozen.event.change.project.catalogEntities;
-    const links = frozen.event.change.project.catalogLinks;
-    expect(entities.filter((row) => row.kind === "plan" && row.id === firstPlan)).toHaveLength(1);
-    expect(entities).toContainEqual(expect.objectContaining({ kind: "plan", id: secondPlan, title: "Second row" }));
-    expect(links.filter((link) => link.fromId === firstPlan)).toHaveLength(1);
-    expect(links).toContainEqual(
-      expect.objectContaining({ fromKind: "plan", fromId: secondPlan, relation: "belongs-to", toKind: "iteration" }),
-    );
-  }, 30_000);
+    expect(JSON.parse(superseded!.cause_details_json)).toMatchObject({ superseded_by: "op-sibling-a" });
+    expect(outboxRows(fixture.context).map((row) => row.state).sort()).toEqual(["abandoned", "confirmed"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 1 });
 
-  test("a confirmed settlement with an undisclosed receipt keeps its reservation instead of finalizing", async () => {
-    const fixture = await remoteFixture("remote-register-repair-undisclosed");
-    const context = registrationContext(fixture, WORKFLOW_ID);
-    const options = remotePlanWorkflow(fixture.context, {
-      planId: "20260921-undisclosed",
-      title: "Undisclosed",
-      workflowId: WORKFLOW_ID,
-    });
-    const pending = await registerShippedCatalogExecution(context, {
-      actor: "project-manager",
-      workflow: { kind: "plan", workflowId: WORKFLOW_ID, options },
-      operationId: "op-remote-undisclosed",
-      expected: fixture.token,
-    }).catch((error: unknown) => error);
-    const providerIntent = frozenProviderIntent(pending);
-    const heads = await conflictFrozenIntent(fixture.context, providerIntent);
-    const original = await readRemoteIntent(fixture.context, providerIntent);
+    const replay = await refusalOf(() => commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), second));
+    expect(replay.code).toBe("collaboration.operation-partial");
+    expect(replay.message).toContain("superseded by canonical operation");
+    expect(replay.message).toContain("op-sibling-a");
+    expect(replay.message).not.toContain("confirmed");
+    expect(replay.message).not.toContain("NEW operation id");
+    expect(detailsOf(replay)).toMatchObject({ superseded_by: "op-sibling-a" });
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 1 });
+  });
+
+  test("a conflict resolved by a replacement is settled by the canonical finalize", async () => {
+    const fixture = await remoteFixture("remote-resolved-sibling");
+    const first = legacyRemoteRequest(fixture, "op-resolve-a", "20260921-resolve-a", "Resolve A");
+    const second = legacyRemoteRequest(fixture, "op-resolve-b", "20260921-resolve-b", "Resolve B");
+    const seededA = await seedPreparedRemoteRegistration(fixture, first);
+    await confirmFrozenIntent(fixture.context, seededA.remoteOperationId);
+    await reobserveConfirmed(fixture, seededA.remoteOperationId);
+    const seededB = await seedPreparedRemoteRegistration(fixture, second);
+    const heads = await conflictFrozenIntent(fixture.context, seededB.remoteOperationId);
+    const original = await readRemoteIntent(fixture.context, seededB.remoteOperationId);
     if (original.event === null) throw new Error("fixture: the conflicted intent discloses no frozen event");
-    const resolutionId = "00000000-0000-4000-8000-0000000008bb";
-    await prepareRemoteResolution(fixture.context, providerIntent, {
+    const resolutionId = "00000000-0000-4000-8000-000000000903";
+    await prepareRemoteResolution(fixture.context, seededB.remoteOperationId, {
       operationId: resolutionId,
       operator: "ops-engineer",
       reason: "merge the fork",
@@ -2798,69 +3064,415 @@ describe("remotely bound shipped registration", () => {
     });
     await confirmFrozenIntent(fixture.context, resolutionId);
 
+    const receipt = await commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), first);
+    expect(receipt).toMatchObject({ operationId: "op-resolve-a", workflowId: WORKFLOW_ID, recovered: false });
+    expect(await intentPhases(fixture.context, "op-resolve-a")).toEqual(["confirmed"]);
+    expect(await intentPhases(fixture.context, "op-resolve-b")).toEqual(["declined"]);
+    const superseded = await one<{ cause_details_json: string }>(
+      fixture.context,
+      "select cause_details_json from execution_collaboration_intents where operation_id = ?",
+      "op-resolve-b",
+    );
+    expect(JSON.parse(superseded!.cause_details_json)).toMatchObject({ superseded_by: "op-resolve-a" });
+    expect(outboxRows(fixture.context).map((row) => row.state).sort()).toEqual(["confirmed", "confirmed", "conflict"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 1 });
+  }, 30_000);
+
+  test("a stale-token non-canonical replay reaches the token check without touching state", async () => {
+    const fixture = await remoteFixture("remote-stale-noncanonical");
+    const canonical = legacyRemoteRequest(fixture, "op-canonical", "20260921-canonical", "Canonical");
+    const other = legacyRemoteRequest(fixture, "op-noncanonical", "20260921-noncanonical", "Non canonical");
+    await seedPreparedRemoteRegistration(fixture, canonical, { freeze: false });
+    await seedPreparedRemoteRegistration(fixture, other, { freeze: false });
+    const stale = fixture.token;
+    const advance = legacyRemoteRequest(fixture, "op-stale-advance", "20260921-stale-advance", "Stale advance", "wf-stale-advance");
+    await commitExecutionRegistration(registrationContext(fixture, "wf-stale-advance"), advance);
+
+    const refusal = await refusalOf(() =>
+      registerShippedCatalogExecution(registrationContext(fixture, WORKFLOW_ID), {
+        actor: "project-manager",
+        workflow: { kind: "plan", workflowId: WORKFLOW_ID, options: remotePlanWorkflow(fixture.context, {
+          planId: "20260921-noncanonical",
+          title: "Non canonical",
+          workflowId: WORKFLOW_ID,
+        }) },
+        operationId: "op-noncanonical",
+        expected: stale,
+        expectedCatalogRevision: 0,
+      }),
+    );
+    expect(refusal.code).toBe("execution.stale-token");
+    expect(await intentPhases(fixture.context, "op-canonical")).toEqual(["prepared"]);
+    expect(await intentPhases(fixture.context, "op-noncanonical")).toEqual(["prepared"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 0 });
+  });
+
+  test("a stale-token canonical replay reaches the token check without touching state", async () => {
+    const fixture = await remoteFixture("remote-stale-canonical");
+    const canonical = legacyRemoteRequest(fixture, "op-canonical", "20260921-canonical", "Canonical");
+    const other = legacyRemoteRequest(fixture, "op-noncanonical", "20260921-noncanonical", "Non canonical");
+    await seedPreparedRemoteRegistration(fixture, canonical, { freeze: false });
+    await seedPreparedRemoteRegistration(fixture, other, { freeze: false });
+    const stale = fixture.token;
+    const advance = legacyRemoteRequest(fixture, "op-stale-advance", "20260921-stale-advance", "Stale advance", "wf-stale-advance");
+    await commitExecutionRegistration(registrationContext(fixture, "wf-stale-advance"), advance);
+
+    const refusal = await refusalOf(() =>
+      registerShippedCatalogExecution(registrationContext(fixture, WORKFLOW_ID), {
+        actor: "project-manager",
+        workflow: { kind: "plan", workflowId: WORKFLOW_ID, options: remotePlanWorkflow(fixture.context, {
+          planId: "20260921-canonical",
+          title: "Canonical",
+          workflowId: WORKFLOW_ID,
+        }) },
+        operationId: "op-canonical",
+        expected: stale,
+        expectedCatalogRevision: 0,
+      }),
+    );
+    expect(refusal.code).toBe("execution.stale-token");
+    expect(await intentPhases(fixture.context, "op-canonical")).toEqual(["prepared"]);
+    expect(await intentPhases(fixture.context, "op-noncanonical")).toEqual(["prepared"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows where workflow_id = ?", WORKFLOW_ID)).toEqual({ n: 0 });
+  });
+});
+
+describe("remotely bound registration legacy resolution recovery", () => {
+  test("an unresolved conflict keeps its reservation and names the resolution path", async () => {
+    const fixture = await remoteFixture("remote-legacy-conflicted");
+    const request = legacyRemoteRequest(fixture, "op-legacy-conflicted", "20260921-legacy-conflicted", "Legacy conflicted");
+    const seeded = await seedPreparedRemoteRegistration(fixture, request);
+    await conflictFrozenIntent(fixture.context, seeded.remoteOperationId);
+    const context = registrationContext(fixture, WORKFLOW_ID);
+
+    const refusal = await refusalOf(() => commitExecutionRegistration(context, request));
+    expect(refusal.code).toBe("collaboration.operation-partial");
+    expect(String(detailsOf(refusal).recovery)).toContain("outbox-resolve");
+    expect(await intentPhases(fixture.context, request.operationId)).toEqual(["prepared"]);
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+  });
+
+  test("an unreadable confirmed receipt keeps its reservation instead of finalizing", async () => {
+    const fixture = await remoteFixture("remote-legacy-undisclosed");
+    const request = legacyRemoteRequest(fixture, "op-legacy-undisclosed", "20260921-legacy-undisclosed", "Legacy undisclosed");
+    const seeded = await seedPreparedRemoteRegistration(fixture, request);
+    const heads = await conflictFrozenIntent(fixture.context, seeded.remoteOperationId);
+    const original = await readRemoteIntent(fixture.context, seeded.remoteOperationId);
+    if (original.event === null) throw new Error("fixture: the conflicted intent discloses no frozen event");
+    const resolutionId = "00000000-0000-4000-8000-000000000902";
+    await prepareRemoteResolution(fixture.context, seeded.remoteOperationId, {
+      operationId: resolutionId,
+      operator: "ops-engineer",
+      reason: "merge the fork",
+      event: { ...original.event, operationId: resolutionId, parents: heads },
+    });
+    await confirmFrozenIntent(fixture.context, resolutionId);
     const db = new DatabaseSync(resolveCollaborationLocation(fixture.context).dbPath);
     try {
       db.prepare("update remote_bindings set verified_at = ?").run(new Date(Date.now() - 61_000).toISOString());
     } finally {
       db.close();
     }
-    const refused = await registerShippedCatalogExecution(context, {
-      actor: "project-manager",
-      workflow: { kind: "plan", workflowId: WORKFLOW_ID, options },
-      operationId: "op-remote-undisclosed",
-      expected: fixture.token,
-    }).catch((error: unknown) => error);
-    expect(refused).toMatchObject({ code: "collaboration.operation-partial" });
-    expect((refused as { details?: { cause_code?: string } }).details?.cause_code).toBe("remote.unavailable");
-    expect(await reservationRow(fixture.context, "op-remote-undisclosed")).toMatchObject({ phase: "prepared" });
+
+    const refusal = await refusalOf(() => commitExecutionRegistration(registrationContext(fixture, WORKFLOW_ID), request));
+    expect(refusal.code).toBe("collaboration.operation-partial");
+    expect(detailsOf(refusal).cause_code).toBe("remote.unavailable");
+    expect(await intentPhases(fixture.context, request.operationId)).toEqual(["prepared"]);
     expect(await bindingOf(fixture.context, WORKFLOW_ID)).toBeUndefined();
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
   });
 
-  test("a settled abandonment declines its reservation and a new operation id proceeds", async () => {
-    const fixture = await remoteFixture("remote-register-abandon");
-    const context = registrationContext(fixture, WORKFLOW_ID);
-    const options = remotePlanWorkflow(fixture.context, {
-      planId: "20260921-abandoned",
-      title: "Abandoned",
-      workflowId: WORKFLOW_ID,
-    });
-    const pending = await registerShippedCatalogExecution(context, {
-      actor: "project-manager",
-      workflow: { kind: "plan", workflowId: WORKFLOW_ID, options },
-      operationId: "op-remote-abandon",
-      expected: fixture.token,
-    }).catch((error: unknown) => error);
-    const providerIntent = frozenProviderIntent(pending);
-    await abandonRemoteIntent(fixture.context, { operationId: providerIntent, reason: "superseded by review" });
+  test("the shipped derived id finds a declined legacy operation id", async () => {
+    const fixture = await remoteFixture("remote-declined-legacy-derived");
+    const iterationId = "20260921-declined-legacy-derived";
+    const planIds = [`${iterationId}-row-a`, `${iterationId}-row-b`];
+    const base = legacyIterationRequest(fixture, "op-derived-placeholder", iterationId, planIds);
+    const identity = canonicalRegistrationIdentity(base);
+    const legacyIdentity = normalizeIterationPlanPaths(identity);
+    const priorDelta = {
+      entities: [
+        { kind: "iteration" as const, id: iterationId, title: iterationId, rootKind: "iterations" as const, relativePath: iterationId },
+      ],
+      binding: { catalogKind: "iteration" as const, catalogId: iterationId },
+    };
+    const canonicalId = derivedOperationIdForTest(base.actor, identity.workflow, base.delta);
+    const legacyIds = [
+      derivedOperationIdForTest(base.actor, identity.workflow, priorDelta),
+      derivedOperationIdForTest(base.actor, legacyIdentity.workflow, base.delta),
+      derivedOperationIdForTest(base.actor, legacyIdentity.workflow, priorDelta),
+    ].filter((id, index, all) => id !== canonicalId && all.indexOf(id) === index);
+    expect(legacyIds.length).toBeGreaterThan(0);
+    const legacyId = legacyIds[0]!;
+    const legacyRequest = { ...base, operationId: legacyId };
+    const seeded = await seedPreparedRemoteRegistration(fixture, legacyRequest);
+    await abandonRemoteIntent(fixture.context, { operationId: seeded.remoteOperationId, reason: "superseded by review" });
+    const context = registrationContext(fixture, iterationId);
+    const stale = fixture.token;
+    expect((await refusalOf(() => commitExecutionRegistration(context, legacyRequest))).code).toBe("remote.effect-abandoned");
 
-    await expect(
+    const advance = legacyRemoteRequest(fixture, "op-derived-advance", "20260921-derived-advance", "Derived advance", "wf-derived-advance");
+    await commitExecutionRegistration(registrationContext(fixture, "wf-derived-advance"), advance);
+
+    const workflow = () => ({
+      kind: "iteration" as const,
+      workflowId: iterationId,
+      options: remoteIterationWorkflow(fixture.context, {
+        iterationId,
+        rows: planIds.map((planId) => ({ planId, title: `Plan ${planId}` })),
+      }),
+    });
+    const shipped = await refusalOf(() =>
       registerShippedCatalogExecution(context, {
         actor: "project-manager",
-        workflow: { kind: "plan", workflowId: WORKFLOW_ID, options },
-        operationId: "op-remote-abandon",
-        expected: fixture.token,
+        workflow: workflow(),
+        expected: stale,
+        expectedCatalogRevision: 0,
       }),
-    ).rejects.toMatchObject({ code: "remote.effect-abandoned" });
-    expect(await reservationRow(fixture.context, "op-remote-abandon")).toMatchObject({
-      phase: "declined",
-      cause_code: "remote.effect-abandoned",
-    });
+    );
+    expect(shipped.code).toBe("remote.effect-abandoned");
+    expect(shipped.message).toContain("NEW operation id");
+    expect(shipped.message).not.toContain("stale-token");
 
-    const retried = await registerShippedCatalogExecution(context, {
-      actor: "project-manager",
-      workflow: {
-        kind: "plan",
-        workflowId: WORKFLOW_ID,
-        options: remotePlanWorkflow(fixture.context, {
-          planId: "20260921-abandoned",
-          title: "Abandoned",
-          workflowId: WORKFLOW_ID,
-        }),
+    const fresh = await readExecutionState(fixture.context);
+    const changed = await refusalOf(() =>
+      registerShippedCatalogExecution(context, {
+        actor: "another-actor",
+        workflow: workflow(),
+        operationId: legacyId,
+        expected: fresh.token,
+        expectedCatalogRevision: 0,
+      }),
+    );
+    expect(changed.code).toBe("execution.operation-conflict");
+  });
+});
+
+describe("remotely bound registration settled-effect mismatches", () => {
+  test("a confirmed effect that omits a reviewed entity writes no execution binding", async () => {
+    const fixture = await remoteFixture("remote-settled-missing-entity");
+    const planId = "20260921-settled-missing-entity";
+    const request = legacyRemoteRequest(fixture, "op-settled-missing-entity", planId, "Settled missing entity");
+    const refused = await expectSettledMismatch(fixture, request, (project) => {
+      const entities = project.catalogEntities as Array<Record<string, unknown>>;
+      return { ...project, catalogEntities: entities.filter((row) => !(row.kind === "plan" && row.id === planId)) };
+    });
+    expect(detailsOf(refused)).toMatchObject({ missing_entity: { kind: "plan", id: planId } });
+  });
+
+  test("a confirmed effect that changes a reviewed field writes no execution binding", async () => {
+    const fixture = await remoteFixture("remote-settled-changed-field");
+    const planId = "20260921-settled-changed-field";
+    const request = legacyRemoteRequest(fixture, "op-settled-changed-field", planId, "Settled changed field");
+    const refused = await expectSettledMismatch(fixture, request, (project) => {
+      const entities = project.catalogEntities as Array<Record<string, unknown>>;
+      return {
+        ...project,
+        catalogEntities: entities.map((row) =>
+          row.kind === "plan" && row.id === planId ? { ...row, title: "Settled title" } : row,
+        ),
+      };
+    });
+    expect(detailsOf(refused)).toMatchObject({ mismatched_entity: { kind: "plan", id: planId } });
+  });
+
+  test("a confirmed effect that drops a reviewed link writes no execution binding", async () => {
+    const fixture = await remoteFixture("remote-settled-missing-link");
+    const iterationId = "20260921-settled-missing-link";
+    const planIds = [`${iterationId}-row-a`, `${iterationId}-row-b`];
+    const request = legacyIterationRequest(fixture, "op-settled-missing-link", iterationId, planIds);
+    const refused = await expectSettledMismatch(fixture, request, (project) => {
+      const links = project.catalogLinks as Array<Record<string, unknown>>;
+      return {
+        ...project,
+        catalogLinks: links.filter(
+          (link) =>
+            !(
+              link.fromKind === "plan" &&
+              link.fromId === planIds[0] &&
+              link.relation === "belongs-to" &&
+              link.toKind === "iteration" &&
+              link.toId === iterationId
+            ),
+        ),
+      };
+    });
+    expect(detailsOf(refused)).toMatchObject({
+      missing_link: {
+        from: { kind: "plan", id: planIds[0] },
+        relation: "belongs-to",
+        to: { kind: "iteration", id: iterationId },
       },
-      operationId: "op-remote-abandon-2",
+    });
+  });
+});
+
+describe("remotely bound registration abandoned legacy intent", () => {
+  test("an abandoned legacy intent declines and a new operation id registers locally", async () => {
+    const fixture = await remoteFixture("remote-legacy-abandoned");
+    const planId = "20260921-legacy-abandoned";
+    const request = legacyRemoteRequest(fixture, "op-legacy-abandoned", planId, "Legacy abandoned");
+    const seeded = await seedPreparedRemoteRegistration(fixture, request);
+    await abandonRemoteIntent(fixture.context, { operationId: seeded.remoteOperationId, reason: "superseded by review" });
+    const context = registrationContext(fixture, WORKFLOW_ID);
+
+    const refused = await refusalOf(() => commitExecutionRegistration(context, request));
+    expect(refused.code).toBe("remote.effect-abandoned");
+    const copy = `${refused.message} ${String(detailsOf(refused).recovery)}`;
+    expect(copy).toContain("no provider action is required");
+    expect(copy).toContain("local execution only");
+    expect(copy).not.toContain("correct the named cause");
+    expect(copy).not.toContain("catalog.duplicate");
+    expect(await bindingOf(fixture.context, WORKFLOW_ID)).toBeUndefined();
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+    expect(
+      await one(
+        fixture.context,
+        "select phase, cause_code from execution_collaboration_intents where operation_id = ?",
+        request.operationId,
+      ),
+    ).toMatchObject({ phase: "declined", cause_code: "remote.effect-abandoned" });
+
+    const replay = await refusalOf(() => commitExecutionRegistration(context, request));
+    expect(replay.code).toBe("remote.effect-abandoned");
+    expect(replay.message).toContain("NEW operation id");
+    expect(replay.message).not.toContain("execution.operation-conflict");
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 0 });
+
+    const fresh = await readExecutionState(fixture.context);
+    const retried = await commitExecutionRegistration(context, {
+      ...request,
+      operationId: "op-legacy-abandoned-2",
+      expected: fresh.token,
+    });
+    expect(retried).toMatchObject({
+      operationId: "op-legacy-abandoned-2",
+      workflowId: WORKFLOW_ID,
+      catalogRevision: 0,
+      recovered: false,
+    });
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 1 });
+    expect(outboxRows(fixture.context)).toHaveLength(1);
+  });
+});
+
+describe("remotely bound shipped registration", () => {
+  test("registers a plan execution locally with no provider intent, reservation or catalog binding", async () => {
+    const fixture = await remoteFixture("remote-register-plan");
+    const workflow = remotePlanWorkflow(fixture.context, {
+      planId: "20260921-remote-plan",
+      title: "Remote plan",
+      workflowId: WORKFLOW_ID,
+    });
+    const receipt = await registerShippedCatalogExecution(registrationContext(fixture, WORKFLOW_ID), {
+      actor: "project-manager",
+      workflow: { kind: "plan", workflowId: WORKFLOW_ID, options: workflow },
+      operationId: "op-remote-local-plan",
       expected: fixture.token,
-    }).catch((error: unknown) => error);
-    expect(retried).toMatchObject({ code: "collaboration.operation-partial" });
-    expect(outboxRows(fixture.context)).toHaveLength(2);
+    });
+    expect(receipt).toEqual({
+      operationId: "op-remote-local-plan",
+      workflowId: WORKFLOW_ID,
+      catalogRevision: 0,
+      recovered: false,
+    });
+    expect(
+      await one<Record<string, number>>(
+        fixture.context,
+        "select (select count(*) from execution_workflows) as workflows, " +
+          "(select count(*) from execution_registry) as registry, " +
+          "(select count(*) from execution_plans) as plans, " +
+          "(select count(*) from execution_operations) as operations, " +
+          "(select count(*) from catalog_execution_bindings) as bindings, " +
+          "(select count(*) from execution_collaboration_intents) as intents",
+      ),
+    ).toEqual({ workflows: 1, registry: 1, plans: 1, operations: 1, bindings: 0, intents: 0 });
+    expect(outboxRows(fixture.context)).toEqual([]);
+  });
+
+  test("registers an iteration execution locally with no provider intent, reservation or catalog binding", async () => {
+    const fixture = await remoteFixture("remote-register-iteration");
+    const iterationId = "20260921-remote-iteration";
+    const options = remoteIterationWorkflow(fixture.context, {
+      iterationId,
+      rows: [
+        { planId: "20260921-remote-row-a", title: "Row A" },
+        { planId: "20260921-remote-row-b", title: "Row B" },
+      ],
+    });
+    const receipt = await registerShippedCatalogExecution(registrationContext(fixture, iterationId), {
+      actor: "project-manager",
+      workflow: { kind: "iteration", workflowId: iterationId, options },
+      operationId: "op-remote-local-iteration",
+      expected: fixture.token,
+    });
+    expect(receipt).toEqual({
+      operationId: "op-remote-local-iteration",
+      workflowId: iterationId,
+      catalogRevision: 0,
+      recovered: false,
+    });
+    expect(
+      await one<Record<string, number>>(
+        fixture.context,
+        "select (select count(*) from execution_workflows) as workflows, " +
+          "(select count(*) from execution_plans) as plans, " +
+          "(select count(*) from execution_operations) as operations, " +
+          "(select count(*) from catalog_execution_bindings) as bindings, " +
+          "(select count(*) from execution_collaboration_intents) as intents",
+      ),
+    ).toEqual({ workflows: 1, plans: 2, operations: 1, bindings: 0, intents: 0 });
+    expect(outboxRows(fixture.context)).toEqual([]);
+  });
+
+  test("replays the same operation without a second workflow or provider intent", async () => {
+    const fixture = await remoteFixture("remote-register-replay");
+    const workflow = remotePlanWorkflow(fixture.context, {
+      planId: "20260921-remote-replay",
+      title: "Replay plan",
+      workflowId: WORKFLOW_ID,
+    });
+    const input = {
+      actor: "project-manager",
+      workflow: { kind: "plan" as const, workflowId: WORKFLOW_ID, options: workflow },
+      operationId: "op-remote-local-replay",
+      expected: fixture.token,
+    };
+    const context = registrationContext(fixture, WORKFLOW_ID);
+    const first = await registerShippedCatalogExecution(context, input);
+    const second = await registerShippedCatalogExecution(context, input);
+    expect(second).toEqual(first);
+    expect(
+      await one<Record<string, number>>(
+        fixture.context,
+        "select (select count(*) from execution_workflows) as workflows, " +
+          "(select count(*) from execution_operations) as operations",
+      ),
+    ).toEqual({ workflows: 1, operations: 1 });
+    expect(outboxRows(fixture.context)).toEqual([]);
+  });
+
+  test("registers when the collaboration database is unavailable after execution-store initialization", async () => {
+    const fixture = await remoteFixture("remote-register-no-collaboration-db");
+    const lane = resolveCollaborationLocation(fixture.context).dbPath;
+    rmSync(lane);
+    const workflow = remotePlanWorkflow(fixture.context, {
+      planId: "20260921-remote-no-db",
+      title: "No database",
+      workflowId: WORKFLOW_ID,
+    });
+    const receipt = await registerShippedCatalogExecution(registrationContext(fixture, WORKFLOW_ID), {
+      actor: "project-manager",
+      workflow: { kind: "plan", workflowId: WORKFLOW_ID, options: workflow },
+      operationId: "op-remote-local-no-db",
+      expected: fixture.token,
+    });
+    expect(receipt).toEqual({
+      operationId: "op-remote-local-no-db",
+      workflowId: WORKFLOW_ID,
+      catalogRevision: 0,
+      recovered: false,
+    });
+    expect(await one(fixture.context, "select count(*) as n from execution_workflows")).toEqual({ n: 1 });
+    expect(existsSync(lane)).toBe(false);
   });
 });

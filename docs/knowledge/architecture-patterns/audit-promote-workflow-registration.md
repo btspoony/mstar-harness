@@ -5,13 +5,15 @@ problem_type: architecture_pattern
 category: architecture-patterns
 severity: medium
 plan_id: <plan-id>
-last_updated: 2026-11-09
+last_updated: 2026-12-02
 tags:
   - audit
   - promote
   - workflow-registration
   - snapshot-before-register
   - active-authority
+  - remote-mode
+  - execution-registration
 applies_when:
   - 把 audit plan 候选推进到 v2 状态机
   - 新增 engine workflow 注册路径或写新的注册 composer 分支
@@ -82,6 +84,32 @@ through `planWorkflowSnapshot` / `iterationWorkflowSnapshot` in memory. No file 
 What stays out of a registration producer of either type: delivery kind, execution policy,
 coordination/leases, worktree evidence — those have their own authorized seams (coordinator bind,
 reviewed Prepare amendment, lifecycle verbs).
+
+## Remote mode: registration is execution state, never a provider write
+
+`remote` collaboration moves catalog authority to the provider, and the first version of the
+registration composer followed it there: a remote registration prepared a provider project-journal
+write, so it needed an intent, a catalog binding and a settlement before the workflow existed. That
+coupled the execution lifecycle to the provider for bookkeeping it does not own.
+
+- **New remote registrations are execution-only.** With no prepared reservation for the workflow,
+  `commitExecutionRegistration` delegates to `commitRemoteExecutionRegistration`: one ACTIVE
+  execution transaction writes the workflow or iteration rows, the plan rows and the receipt
+  (`catalogRevision: 0`). No catalog delta, `execution_collaboration_intents` reservation, catalog
+  binding or provider intent is written, and the registration writes no collaboration state. Looking
+  for legacy prepared reservations is best effort: an absent or unreadable cache does not block a
+  clean execution-only registration. A settlement that is needed re-reads the outbox inside the
+  remote-cache write lane and holds that lane through the durable decline commit, so a provider
+  freeze starting later cannot slip past it. A plan carrying a pin from a local catalog store
+  refuses `collaboration.mode-unavailable`.
+- **A prepared reservation is settled by its own state, oldest first.** `preparedRegistrationReservations` reads every `prepared` `execution-register` intent for the workflow, so a reservation written by an earlier release cannot be dropped. Only the oldest reservation's operation id resumes it: when it froze a provider intent, that operation id resumes it through the composite path until the confirmed effect is recorded; when it froze no provider effect, that same operation id settles it inside the execution-only transaction that creates the local lifecycle, with no provider call. A sibling operation id refuses through `pendingRegistrationRefusal` (`collaboration.operation-partial`) before a local row is created until the older reservation is settled, and a settlement that still has a sibling reservation enqueued, unconfirmed or conflicted refuses until that sibling is settled.
+- **Local and mirror keep the composite.** Their registration still commits the catalog effect and the execution rows in two phases, reporting `collaboration.operation-partial` while a half is outstanding; only a new remote registration became execution-only.
+
+The transferable rule: when one domain's authority moves to a provider, the other domain's writes do
+not move with it. Decide which domain owns the row before choosing a composite, and remove a
+composite that exists only to keep the other authority's bookkeeping in step. Recovery follows the
+same split — a new registration recovers by replaying its own operation id or starting a fresh
+reviewed request, while only a legacy reservation's recovery names its recorded provider settlement.
 
 ## Related
 

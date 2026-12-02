@@ -20,9 +20,15 @@ import {
   type CompositeIntent,
   type CompositeKey,
 } from "./collaboration-operations.js";
-import { openCollaborationStore, readCollaborationAuthority, readRemoteCacheAuthority, type CollaborationStamp } from "./collaboration-store.js";
+import {
+  openCollaborationStore,
+  readCollaborationAuthority,
+  readRemoteCacheAuthority,
+  withRemoteCacheWriteHeld,
+  type CollaborationStamp,
+} from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
-import { prepareRemoteProjectWrite } from "./collaboration-remote.js";
+import { prepareRemoteProjectWrite, readRemoteIntent, type RemoteIntentRead } from "./collaboration-remote.js";
 import {
   assertRegisteredCompassDocument,
   assertRegisteredPlanDocuments,
@@ -64,7 +70,7 @@ import {
   type ExecutionToken,
   type ExecutionTransaction,
 } from "./execution-store.js";
-import { StoreError } from "./store-db.js";
+import { StoreError, openStore, type StoreDb } from "./store-db.js";
 import { selectSemanticFields, type SemanticSelection } from "./recovery-intent.js";
 import { createHash } from "node:crypto";
 import { derivePlanRegistration, stableJson } from "./workflow.js";
@@ -150,6 +156,87 @@ function legacyRegistrationRequestHash(caller: ExecutionCaller, request: Catalog
   }
 }
 
+/**
+ * Every fingerprint a registration may have been committed under: live, pointer-normalized legacy,
+ * prior-release delta on the identity form, and prior-release delta on the pointer-normalized form.
+ * A prepared or declined reservation records one of these; a changed intent matches none.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+function deltaEntityKey(entity: CatalogExecutionCatalogDelta["entities"][number]): string {
+  return [
+    entity.kind,
+    entity.id,
+    entity.title,
+    entity.rootKind,
+    entity.relativePath,
+    entity.description ?? "",
+    entity.documentKind ?? "",
+    entity.lifecycle ?? "",
+  ].join("\u0000");
+}
+
+function deltaLinkKey(link: NonNullable<CatalogExecutionCatalogDelta["links"]>[number]): string {
+  return [link.from.kind, link.from.id, link.relation, link.to.kind, link.to.id, link.ordinal ?? 0].join("\u0000");
+}
+
+/**
+ * Semantic equality with the delta this release generates for the workflow; order is not a fact.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+function sameRegistrationDelta(supplied: CatalogExecutionCatalogDelta, generated: CatalogExecutionCatalogDelta): boolean {
+  if (supplied.binding.catalogKind !== generated.binding.catalogKind) return false;
+  if (supplied.binding.catalogId !== generated.binding.catalogId) return false;
+  const suppliedEntities = supplied.entities.map(deltaEntityKey).sort();
+  const generatedEntities = generated.entities.map(deltaEntityKey).sort();
+  if (suppliedEntities.length !== generatedEntities.length) return false;
+  if (suppliedEntities.some((entity, index) => entity !== generatedEntities[index])) return false;
+  const suppliedLinks = (supplied.links ?? []).map(deltaLinkKey).sort();
+  const generatedLinks = (generated.links ?? []).map(deltaLinkKey).sort();
+  if (suppliedLinks.length !== generatedLinks.length) return false;
+  return suppliedLinks.every((link, index) => link === generatedLinks[index]);
+}
+
+type RegistrationReplayForm = Readonly<{ hash: string; request: CatalogExecutionRequest }>;
+
+function registrationReplayForms(
+  caller: ExecutionCaller,
+  identity: CatalogExecutionRequest,
+): RegistrationReplayForm[] {
+  const knownUpgrade =
+    identity.workflow.kind === "iteration" &&
+    sameRegistrationDelta(identity.delta, catalogDeltaFor(identity.workflow));
+  const priorDelta = knownUpgrade ? priorReleaseDelta(identity.workflow) : null;
+  let normalized: CatalogExecutionRequest | null = null;
+  try {
+    normalized = normalizeIterationPlanPaths(identity);
+  } catch {
+    normalized = null;
+  }
+  const candidates: Array<{ hash: string | null; request: CatalogExecutionRequest }> = [
+    { hash: registrationRequestHash(caller, identity), request: identity },
+    { hash: legacyRegistrationRequestHash(caller, identity), request: normalized ?? identity },
+  ];
+  if (priorDelta !== null) {
+    candidates.push(
+      { hash: registrationRequestHash(caller, { ...identity, delta: priorDelta }), request: { ...identity, delta: priorDelta } },
+    );
+    if (normalized !== null) {
+      candidates.push({
+        hash: registrationRequestHash(caller, { ...normalized, delta: priorDelta }),
+        request: { ...normalized, delta: priorDelta },
+      });
+    }
+  }
+  const seen = new Set<string>();
+  const forms: RegistrationReplayForm[] = [];
+  for (const candidate of candidates) {
+    if (typeof candidate.hash !== "string" || seen.has(candidate.hash)) continue;
+    seen.add(candidate.hash);
+    forms.push({ hash: candidate.hash, request: candidate.request });
+  }
+  return forms;
+}
+
 /** The operation id a registration derives from its intent: the intent's stable form, hashed. */
 function derivedOperationId(intent: {
   actor: string;
@@ -225,6 +312,20 @@ export function setRegistrationJournalGapForTest(callback: (() => void) | undefi
   registrationJournalGapForTest = callback;
 }
 
+let registrationSettlementGapForTest: (() => void | Promise<void>) | undefined;
+export function setRegistrationSettlementGapForTest(
+  callback: (() => void | Promise<void>) | undefined,
+): void {
+  registrationSettlementGapForTest = callback;
+}
+
+let registrationAbsenceGapForTest: (() => void | Promise<void>) | undefined;
+export function setRegistrationAbsenceGapForTest(
+  callback: (() => void | Promise<void>) | undefined,
+): void {
+  registrationAbsenceGapForTest = callback;
+}
+
 /**
  * §7 register one execution lifecycle together with its reviewed catalog delta,
  * atomically, on an ACTIVE execution authority.
@@ -280,8 +381,10 @@ export async function commitExecutionRegistration(
   // once its target is deleted (PR #578). The stored pointer and the
   // new-registration proof below stay canonical.
   const identity = canonicalRegistrationIdentity(request);
-  const requestHash = registrationRequestHash(context.caller, identity);
-  const legacyRequestHash = legacyRegistrationRequestHash(context.caller, identity);
+  const replayForms = registrationReplayForms(context.caller, identity);
+  const replayHashes = replayForms.map((form) => form.hash);
+  const requestHash = replayHashes[0]!;
+  const legacyRequestHash = replayHashes[1] ?? null;
 
   const preflight = await withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
@@ -292,7 +395,7 @@ export async function commitExecutionRegistration(
     return readOperationReplay<CatalogExecutionReceipt>(tx, {
       operationId: identity.operationId,
       requestHash,
-      legacyRequestHash,
+      legacyRequestHash: replayHashes,
       workflowId: identity.workflow.workflowId,
       planId: null,
       token: { kind: "root", key: [] },
@@ -310,6 +413,43 @@ export async function commitExecutionRegistration(
   }
 
   const remote = resolveCollaborationLocation(context).mode === "remote";
+  let remoteSettlements: readonly RegistrationSettlement[] = [];
+  let remoteResumeRequest: CatalogExecutionRequest | null = null;
+  let remoteAbsentReservations: readonly RegistrationReservation[] = [];
+  if (remote) {
+    const decision = await prepareRemoteRegistration(context, request, identity, requestHash, replayForms);
+    if (decision.kind === "done") return decision.receipt;
+    remoteSettlements = decision.settlements;
+    remoteResumeRequest = decision.request;
+    remoteAbsentReservations = decision.absentReservations;
+  }
+  const runComposite = (): Promise<CatalogExecutionReceipt> =>
+    commitCompositeRegistration(
+      context,
+      request,
+      identity,
+      requestHash,
+      legacyRequestHash,
+      remote,
+      remoteSettlements,
+      remoteResumeRequest,
+    );
+  if (remote && remoteAbsentReservations.length > 0) {
+    return withAbsentReservationLane(context, remoteAbsentReservations, runComposite);
+  }
+  return runComposite();
+}
+
+async function commitCompositeRegistration(
+  context: ExecutionContext,
+  request: CatalogExecutionRequest & { expected: ExecutionToken },
+  identity: CatalogExecutionRequest,
+  requestHash: string,
+  legacyRequestHash: string | null,
+  remote: boolean,
+  remoteSettlements: readonly RegistrationSettlement[],
+  remoteResumeRequest: CatalogExecutionRequest | null,
+): Promise<CatalogExecutionReceipt> {
   const journalProject = remote ? remoteRegistrationProject(request.workflow) : null;
   if (remote && journalProject === null) {
     throw new CatalogError(
@@ -334,7 +474,7 @@ export async function commitExecutionRegistration(
       });
       if (replayed !== null) return { kind: "replay" as const, receipt: replayed };
 
-      const plan = resolveCatalogExecutionPlan(context, request);
+      const plan = resolveCatalogExecutionPlan(context, remoteResumeRequest ?? request);
       const operationId = plan.request.operationId;
       const creation = resolveCreateWorkflow(context.caller, workflowEntryOf(plan, plan.snapshot), plan.snapshot, operationId);
       if (remote) {
@@ -522,7 +662,7 @@ export async function commitExecutionRegistration(
     },
     finalize(tx, receipt) {
       const facts = remote
-        ? remoteRegistrationFacts(receipt.facts, plan.request.delta, journalProject as string)
+        ? remoteRegistrationFacts(receipt.facts, plan.request.delta)
         : registrationEffectFacts(receipt.facts);
       const binding = plan.request.delta.binding;
       const bound = facts.entities.find(
@@ -537,6 +677,10 @@ export async function commitExecutionRegistration(
         );
       }
       const now = new Date().toISOString();
+      if (remote) {
+        declineRegistrationSettlements(tx, remoteSettlements, now);
+        assertNoOtherPreparedRegistration(tx, plan.workflowId, plan.request.operationId);
+      }
       writeExecutionCreation(tx, { caller: context.caller, creation, catalog: creationCatalog, now });
       writeBinding(
         tx.db,
@@ -563,6 +707,9 @@ export async function commitExecutionRegistration(
       return result;
     },
     remoteIds: () => [remoteCompositeOperationId(prepared.intent.key)],
+    abandonedRetry:
+      `reissue this registration for the same workflow under a NEW operation id; remote registration is local execution ` +
+      `only, so the new operation creates the local lifecycle without applying the abandoned provider effect`,
   });
 }
 
@@ -570,6 +717,630 @@ type PublishedRegistrationEntity = Readonly<{
   reviewed: CatalogKey;
   published: Readonly<{ kind: string; id: string; revision: number }>;
 }>;
+
+type RegistrationReservation = Readonly<{ operationId: string; remoteOperationId: string; requestHash: string }>;
+type RemoteEffectState = RemoteIntentRead | "absent";
+
+function errorCode(error: unknown): string | null {
+  if (error === null || typeof error !== "object" || !("code" in error)) return null;
+  return typeof error.code === "string" ? error.code : null;
+}
+
+function preparedRegistrationRows(
+  db: StoreDb,
+  storeId: string,
+  epoch: number,
+  workflowId: string,
+): RegistrationReservation[] {
+  const rows = db
+    .prepare(
+      "select operation_id, request_hash from execution_collaboration_intents where execution_store_id = ? " +
+        "and execution_epoch = ? and phase = 'prepared' and kind = 'execution-register' and workflow_id = ? " +
+        "order by created_at, operation_id",
+    )
+    .all(storeId, epoch, workflowId) as Array<{ operation_id?: unknown; request_hash?: unknown }>;
+  return rows.flatMap((row) => {
+    if (typeof row.operation_id !== "string" || typeof row.request_hash !== "string") return [];
+    return [
+      {
+        operationId: row.operation_id,
+        remoteOperationId: remoteCompositeOperationId({
+          executionStoreId: storeId,
+          executionEpoch: epoch,
+          operationId: row.operation_id,
+        }),
+        requestHash: row.request_hash,
+      },
+    ];
+  });
+}
+
+async function preparedRegistrationReservations(
+  context: ExecutionContext,
+  workflowId: string,
+): Promise<RegistrationReservation[]> {
+  const handle = await openStore(context, "read");
+  try {
+    return preparedRegistrationRows(handle.db, handle.storeId, handle.epoch, workflowId);
+  } finally {
+    handle.close();
+  }
+}
+
+type DeclinedRegistration = Readonly<{
+  requestHash: string;
+  code: string;
+  message: string;
+  details: Record<string, unknown>;
+}>;
+
+function declinedRegistrationRow(
+  db: StoreDb,
+  storeId: string,
+  epoch: number,
+  workflowId: string,
+  operationId: string,
+): DeclinedRegistration | null {
+  const row = db
+    .prepare(
+      "select request_hash, cause_code, cause_message, cause_details_json from execution_collaboration_intents " +
+        "where execution_store_id = ? and execution_epoch = ? and phase = 'declined' and kind = 'execution-register' " +
+        "and workflow_id = ? and operation_id = ?",
+    )
+    .get(storeId, epoch, workflowId, operationId) as
+    | { request_hash?: unknown; cause_code?: unknown; cause_message?: unknown; cause_details_json?: unknown }
+    | undefined;
+  if (row === undefined) return null;
+  let details: Record<string, unknown> = {};
+  if (typeof row.cause_details_json === "string") {
+    try {
+      const parsed: unknown = JSON.parse(row.cause_details_json);
+      if (isPlainObject(parsed)) details = parsed;
+    } catch {
+      details = {};
+    }
+  }
+  return {
+    requestHash: typeof row.request_hash === "string" ? row.request_hash : "",
+    code: typeof row.cause_code === "string" && row.cause_code !== "" ? row.cause_code : "collaboration.operation-partial",
+    message:
+      typeof row.cause_message === "string" && row.cause_message !== ""
+        ? row.cause_message
+        : `registration operation ${JSON.stringify(operationId)} was declined before any effect`,
+    details,
+  };
+}
+
+function assertNoOtherPreparedRegistration(
+  tx: ExecutionTransaction,
+  workflowId: string,
+  operationId: string,
+): void {
+  const rows = tx.db
+    .prepare(
+      "select operation_id from execution_collaboration_intents where execution_store_id = ? and execution_epoch = ? " +
+        "and phase = 'prepared' and kind = 'execution-register' and workflow_id = ? and operation_id != ? " +
+        "order by created_at",
+    )
+    .all(tx.storeId, tx.epoch, workflowId, operationId) as Array<{ operation_id?: unknown }>;
+  const pending = rows.flatMap((row) => (typeof row.operation_id === "string" ? [row.operation_id] : []));
+  if (pending.length === 0) return;
+  throw new StoreError(
+    "collaboration.operation-partial",
+    `workflow ${JSON.stringify(workflowId)} still has other prepared registration operations ` +
+      `${pending.map((id) => JSON.stringify(id)).join(", ")}. This confirmed settlement is not finalized until every ` +
+      `sibling reservation is settled; nothing was written.`,
+    {
+      operation_id: operationId,
+      pending_operations: pending,
+      recovery:
+        `Inspect each listed operation with \`mstar store collaboration remote outbox-show --harness <abs> ` +
+        `--operation <uuid>\`. An enqueued or unconfirmed sibling must be dispatched with ` +
+        `\`mstar store collaboration remote outbox-dispatch --harness <abs> --operation <uuid>\` and receipted with ` +
+        `\`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\` until confirmed; a ` +
+        `conflicted sibling must be resolved. Only absent, confirmed or abandoned siblings can be settled by the ` +
+        `canonical registration. Then reissue this canonical operation id.`,
+    },
+  );
+}
+
+async function declinedRegistrationReservation(
+  context: ExecutionContext,
+  workflowId: string,
+  operationId: string,
+): Promise<DeclinedRegistration | null> {
+  const handle = await openStore(context, "read");
+  try {
+    return declinedRegistrationRow(handle.db, handle.storeId, handle.epoch, workflowId, operationId);
+  } finally {
+    handle.close();
+  }
+}
+
+/**
+ * The settled effect of one reservation: a conflict taken over by a reviewed
+ * `outbox-resolve` replacement is read through `resolvedBy` to its terminal
+ * intent, with a cycle guard. The first id being absent is the unfrozen case;
+ * a missing replacement in a recorded chain is corruption and refuses.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+async function remoteEffectState(
+  context: ExecutionContext,
+  remoteOperationId: string,
+): Promise<RemoteEffectState> {
+  const visited = new Set<string>();
+  let cursor = remoteOperationId;
+  for (;;) {
+    if (visited.has(cursor)) {
+      throw new StoreError(
+        "collaboration.unreadable",
+        `the outbox replacement chain from ${JSON.stringify(remoteOperationId)} loops at ${JSON.stringify(cursor)}; ` +
+          `the settled provider effect cannot be classified. Nothing was registered.`,
+        { operation_id: remoteOperationId, cycle_at: cursor },
+      );
+    }
+    visited.add(cursor);
+    let read: RemoteIntentRead;
+    try {
+      read = await readRemoteIntent(context, cursor);
+    } catch (error) {
+      if (errorCode(error) === "remote.intent-not-found" && cursor === remoteOperationId) return "absent";
+      throw error;
+    }
+    if (read.state !== "conflict" || read.resolvedBy === null) return read;
+    cursor = read.resolvedBy;
+  }
+}
+
+function unfrozenRegistrationCause(operationId: string): Readonly<{
+  code: string;
+  message: string;
+  details: Record<string, unknown>;
+}> {
+  return {
+    code: "collaboration.operation-partial",
+    message:
+      `Prepared registration operation ${JSON.stringify(operationId)} froze no provider effect before it was ` +
+      `interrupted, so it was settled locally without a provider intent; remote registration is execution-only.`,
+    details: {
+      operation_id: operationId,
+      recovery: localRegistrationRetryRecovery(),
+    },
+  };
+}
+
+function supersededRegistrationCause(
+  operationId: string,
+  supersededBy: string,
+): Readonly<{ code: string; message: string; details: Record<string, unknown> }> {
+  return {
+    code: "collaboration.operation-partial",
+    message:
+      `Registration operation ${operationId} is superseded by ${supersededBy}; its confirmed provider effect is ` +
+      `durable and is never re-sent.`,
+    details: {
+      operation_id: operationId,
+      superseded_by: supersededBy,
+      recovery:
+        `Registration operation ${supersededBy} owns this workflow. The confirmed provider effect of ` +
+        `${operationId} remains durable and is never re-sent; use a NEW operation id only for a different workflow.`,
+    },
+  };
+}
+
+type RegistrationCause = Readonly<{ code: string; message: string; details: Record<string, unknown> }>;
+
+type RegistrationSettlement = Readonly<{
+  reservation: RegistrationReservation;
+  cause: RegistrationCause;
+}>;
+
+/**
+ * Decline the given prepared reservations inside the caller's transaction; returns the ids actually settled.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+function declineRegistrationSettlements(
+  tx: ExecutionTransaction,
+  settlements: readonly RegistrationSettlement[],
+  now: string,
+): Set<string> {
+  const settled = new Set<string>();
+  if (settlements.length === 0) return settled;
+  const update = tx.db.prepare(
+    "update execution_collaboration_intents set phase = 'declined', cause_code = ?, cause_message = ?, " +
+      "cause_details_json = ?, updated_at = ? where execution_store_id = ? and execution_epoch = ? " +
+      "and operation_id = ? and phase = 'prepared'",
+  );
+  for (const settlement of settlements) {
+    const result = update.run(
+      settlement.cause.code,
+      settlement.cause.message,
+      JSON.stringify(settlement.cause.details),
+      now,
+      tx.storeId,
+      tx.epoch,
+      settlement.reservation.operationId,
+    ) as { changes?: number | bigint };
+    if (Number(result.changes) > 0) settled.add(settlement.reservation.operationId);
+  }
+  return settled;
+}
+
+function localRegistrationRetryRecovery(): string {
+  return (
+    `Remote registration is local execution only: reissue this registration for the same workflow under a NEW ` +
+    `operation id; the new operation creates the local lifecycle without applying or re-sending the declined ` +
+    `provider effect.`
+  );
+}
+
+function registrationIntentConflict(
+  operationId: string,
+  recordedFingerprint: string,
+  requestedFingerprint: string | null,
+): ExecutionError {
+  return new ExecutionError(
+    "execution.operation-conflict",
+    `operation id ${JSON.stringify(operationId)} is reserved for a different reviewed registration (actor, ` +
+      `workflow or payload differs from the recorded fingerprint). Reissue the original intent under this operation ` +
+      `id, or use a NEW operation id for a different intent. Nothing was registered.`,
+    {
+      operation_id: operationId,
+      recorded_fingerprint: recordedFingerprint,
+      requested_fingerprint: requestedFingerprint,
+      recovery:
+        "Reissue the original registration intent under this operation id, or use a NEW operation id for a different " +
+        "actor, workflow or payload.",
+    },
+  );
+}
+
+function declinedRegistrationReplay(
+  operationId: string,
+  declined: DeclinedRegistration,
+  acceptedHashes: ReadonlyArray<string | null>,
+): Error & { code: string; details: Record<string, unknown> } {
+  const hashes = acceptedHashes.filter((hash): hash is string => typeof hash === "string");
+  if (!hashes.includes(declined.requestHash)) {
+    throw registrationIntentConflict(operationId, declined.requestHash, hashes[0] ?? null);
+  }
+  const supersededBy = typeof declined.details.superseded_by === "string" ? declined.details.superseded_by : null;
+  const recovery =
+    supersededBy === null
+      ? localRegistrationRetryRecovery()
+      : `This reservation was superseded by canonical registration operation ${JSON.stringify(supersededBy)}, which ` +
+        `created the workflow. Operation ${JSON.stringify(operationId)} is closed; its provider intent record is ` +
+        `retained and is never re-sent. No further action is required for this operation id.`;
+  const message =
+    supersededBy === null
+      ? `${declined.message} ${recovery}`
+      : `Registration operation ${JSON.stringify(operationId)} was superseded by canonical operation ` +
+        `${JSON.stringify(supersededBy)}, which created the workflow. This operation id is closed and cannot create ` +
+        `or finalize another lifecycle.`;
+  const error = new Error(message) as Error & {
+    code: string;
+    details: Record<string, unknown>;
+  };
+  error.name = "RecordedCompositeRefusal";
+  error.code = declined.code;
+  error.details = {
+    ...declined.details,
+    operation_id: operationId,
+    phase: "declined",
+    recovery,
+  };
+  return error;
+}
+
+function pendingRegistrationRefusal(
+  workflowId: string,
+  pendingOperationId: string,
+  requestedOperationId: string,
+): StoreError {
+  return new StoreError(
+    "collaboration.operation-partial",
+    `workflow ${JSON.stringify(workflowId)} still has prepared registration operation ` +
+      `${JSON.stringify(pendingOperationId)}; a different operation id (${JSON.stringify(requestedOperationId)}) ` +
+      `cannot start another lifecycle for it. Reissue this same registration with --operation ` +
+      `${pendingOperationId}: that resumes the frozen provider intent until it is confirmed, and no second workflow ` +
+      `is created. Nothing was registered.`,
+    {
+      operation_id: pendingOperationId,
+      requested_operation_id: requestedOperationId,
+      recovery:
+        `Reissue the same registration with --operation ${pendingOperationId}, dispatch and confirm its frozen provider ` +
+        `intent, then reissue it again under that same operation id to finalize the local lifecycle.`,
+    },
+  );
+}
+
+type RegistrationJournal = Readonly<{ splitJournal: SplitJournal | null; checked: boolean }>;
+
+const JOURNAL_FALLBACK_CODES = new Set([
+  "collaboration.not-initialized",
+  "collaboration.repo-identity-unresolved",
+  "collaboration.stale-binding",
+  "collaboration.upgrade-required",
+  "collaboration.cutover-required",
+  "collaboration.unreadable",
+  "collaboration.not-active",
+  "store.corrupt",
+  "store.schema-drift",
+  "store.schema-unsupported",
+  "store.not-initialized",
+]);
+
+let registrationJournalOpenerForTest: (() => Promise<SplitJournal | null>) | undefined;
+export function setRegistrationJournalOpenerForTest(
+  opener: (() => Promise<SplitJournal | null>) | undefined,
+): void {
+  registrationJournalOpenerForTest = opener;
+}
+
+async function openRegistrationJournal(context: ExecutionContext): Promise<RegistrationJournal> {
+  try {
+    const opened = registrationJournalOpenerForTest === undefined
+      ? await openSplitJournal(context)
+      : await registrationJournalOpenerForTest();
+    return { splitJournal: opened, checked: true };
+  } catch (error) {
+    const code = errorCode(error);
+    if (code !== null && JOURNAL_FALLBACK_CODES.has(code)) {
+      return { splitJournal: null, checked: false };
+    }
+    throw error;
+  }
+}
+
+async function withRegistrationJournal<T>(
+  context: ExecutionContext,
+  run: (journal: RegistrationJournal) => Promise<T>,
+): Promise<T> {
+  const journal = await openRegistrationJournal(context);
+  try {
+    return await run(journal);
+  } finally {
+    journal.splitJournal?.close();
+  }
+}
+
+class RegistrationSettlementFailure {
+  constructor(readonly cause: unknown) {}
+}
+
+/**
+ * Hold the remote-cache write lane from the absence proof through the execution settlement commit.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+async function withAbsentReservationLane<T>(
+  context: ExecutionContext,
+  reservations: readonly RegistrationReservation[],
+  run: () => Promise<T>,
+): Promise<T> {
+  if (reservations.length === 0) return run();
+  try {
+    return await withRemoteCacheWriteHeld(context, async (handle) => {
+      const durable = reservations.filter(
+        (reservation) =>
+          handle.db
+            .prepare("select 1 as found from remote_outbox where operation_id = ?")
+            .get(reservation.remoteOperationId) !== undefined,
+      );
+      if (durable.length > 0) {
+        throw new StoreError(
+          "collaboration.operation-partial",
+          `unfrozen sibling ${durable.map((entry) => JSON.stringify(entry.operationId)).join(", ")} now holds a frozen ` +
+            `provider intent, so it cannot be declined as unfrozen. Nothing was settled.`,
+          {
+            operation_ids: durable.map((entry) => entry.operationId),
+            recovery:
+              "Reissue this registration after the frozen sibling is dispatched and confirmed or resolved; a frozen " +
+              "provider intent is never orphaned.",
+          },
+        );
+      }
+      try {
+        return await run();
+      } catch (error) {
+        throw new RegistrationSettlementFailure(error);
+      }
+    });
+  } catch (error) {
+    if (error instanceof RegistrationSettlementFailure) throw error.cause;
+    if (errorCode(error) === "collaboration.operation-partial") throw error;
+    throw new StoreError(
+      "collaboration.operation-partial",
+      `the remote-cache lane could not prove the unfrozen reservations absent (${errorCode(error) ?? "unreadable cache"}); ` +
+        `nothing was settled.`,
+      {
+        recovery:
+          "Repair the remote cache lane, then reissue this registration; a clean registration with no unfrozen " +
+          "reservation does not require this lane.",
+      },
+    );
+  }
+}
+
+async function prepareRemoteRegistration(
+  context: ExecutionContext,
+  request: CatalogExecutionRequest & { expected: ExecutionToken },
+  identity: CatalogExecutionRequest,
+  requestHash: string,
+  replayForms: readonly RegistrationReplayForm[],
+): Promise<
+  | { kind: "done"; receipt: CatalogExecutionReceipt }
+  | {
+      kind: "resume";
+      settlements: readonly RegistrationSettlement[];
+      absentReservations: readonly RegistrationReservation[];
+      request: CatalogExecutionRequest;
+    }
+> {
+  const replayHashes = replayForms.map((form) => form.hash);
+  const workflowId = identity.workflow.workflowId;
+  const declined = await declinedRegistrationReservation(context, workflowId, identity.operationId);
+  if (declined !== null) throw declinedRegistrationReplay(identity.operationId, declined, replayHashes);
+
+  const pending = await preparedRegistrationReservations(context, workflowId);
+  if (pending.length === 0) {
+    return withRegistrationJournal(context, async (journal) => ({
+      kind: "done",
+      receipt: await commitRemoteExecutionRegistration(context, request, identity, requestHash, replayHashes, [], journal),
+    }));
+  }
+  const canonical = pending[0]!;
+  if (canonical.operationId !== identity.operationId) {
+    throw pendingRegistrationRefusal(workflowId, canonical.operationId, identity.operationId);
+  }
+  const matchedForm = replayForms.find((form) => form.hash === canonical.requestHash);
+  if (matchedForm === undefined) {
+    throw registrationIntentConflict(identity.operationId, canonical.requestHash, replayHashes[0] ?? null);
+  }
+
+  const states: Array<{ reservation: RegistrationReservation; state: RemoteEffectState }> = [];
+  for (const reservation of pending) {
+    states.push({ reservation, state: await remoteEffectState(context, reservation.remoteOperationId) });
+  }
+  await registrationAbsenceGapForTest?.();
+  const requested = states[0]!;
+  const absentReservations: RegistrationReservation[] = [];
+  const absentSettlements: RegistrationSettlement[] = [];
+  const terminalSettlements: RegistrationSettlement[] = [];
+  for (const sibling of states.slice(1)) {
+    if (sibling.state === "absent") {
+      absentReservations.push(sibling.reservation);
+      absentSettlements.push({
+        reservation: sibling.reservation,
+        cause: unfrozenRegistrationCause(sibling.reservation.operationId),
+      });
+    } else if (sibling.state.state === "confirmed" || sibling.state.state === "abandoned") {
+      terminalSettlements.push({
+        reservation: sibling.reservation,
+        cause: supersededRegistrationCause(sibling.reservation.operationId, canonical.operationId),
+      });
+    }
+  }
+  if (requested.state === "absent") {
+    absentReservations.unshift(canonical);
+    absentSettlements.unshift({ reservation: canonical, cause: unfrozenRegistrationCause(canonical.operationId) });
+    return withRegistrationJournal(context, async (journal) => ({
+      kind: "done",
+      receipt: await withAbsentReservationLane(context, absentReservations, () =>
+        commitRemoteExecutionRegistration(
+          context,
+          request,
+          identity,
+          requestHash,
+          replayHashes,
+          [...absentSettlements, ...terminalSettlements],
+          journal,
+        ),
+      ),
+    }));
+  }
+  return {
+    kind: "resume",
+    settlements: [...absentSettlements, ...terminalSettlements],
+    absentReservations,
+    request: matchedForm.request,
+  };
+}
+
+/**
+ * The execution-only remote registration: a remote checkout keeps its catalog
+ * on the provider, so a registration with no frozen provider effect commits the
+ * local lifecycle and its receipt without a catalog delta, a composite
+ * reservation, a catalog binding or a provider intent. Prepared reservations
+ * that froze no provider effect are settled in the same transaction.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+async function commitRemoteExecutionRegistration(
+  context: ExecutionContext,
+  request: CatalogExecutionRequest & { expected: ExecutionToken },
+  identity: CatalogExecutionRequest,
+  requestHash: string,
+  replayHashes: readonly string[],
+  settlements: readonly RegistrationSettlement[],
+  journal: RegistrationJournal,
+): Promise<CatalogExecutionReceipt> {
+  if (request.expectedCatalogRevision !== 0) {
+    throw new CatalogError(
+      "catalog.revision-conflict",
+      `remote registration is execution-only and has no local catalog revision, so an expectation of ` +
+        `${String(request.expectedCatalogRevision)} cannot be satisfied. Omit the catalog expectation or supply 0; ` +
+        `nothing was registered.`,
+    );
+  }
+  await registrationSettlementGapForTest?.();
+  return withExecutionTransaction(context, (tx) => {
+    assertActiveExecutionAuthority(
+      tx,
+      `state: ${tx.execution.authorityState}; registration requires the active execution authority. ` +
+        `Upgrade required: mstar store upgrade --operator <name>.`,
+    );
+    const replayed = readOperationReplay<CatalogExecutionReceipt>(tx, {
+      operationId: identity.operationId,
+      requestHash,
+      legacyRequestHash: replayHashes,
+      workflowId: identity.workflow.workflowId,
+      planId: null,
+      token: { kind: "root", key: [] },
+    });
+    if (replayed !== null) return replayed.data;
+
+    const plan = resolveCatalogExecutionPlan(context, request);
+    const operationId = plan.request.operationId;
+    const creation = resolveCreateWorkflow(context.caller, workflowEntryOf(plan, plan.snapshot), plan.snapshot, operationId);
+    const pinned = creation.plans.filter((entry) => entry.pin !== null);
+    if (pinned.length > 0) {
+      throw new StoreError(
+        "collaboration.mode-unavailable",
+        `Plan ${pinned.map((entry) => entry.planId).join(", ")} carries a catalog pin from a local catalog store, which a ` +
+          `remote registration cannot satisfy. Re-register these plans against the provider project, or drop the pin. ` +
+          `Nothing was reserved.`,
+      );
+    }
+    assertRegisteredCompassDocument(plan.request.workflow);
+    assertRegisteredPlanDocuments(plan.request.workflow);
+    assertExecutionToken(request.expected, {
+      kind: "root",
+      storeId: tx.storeId,
+      epoch: tx.epoch,
+      key: [],
+      revision: tx.execution.revision,
+    });
+    if (journal.checked) {
+      const pending = pendingRegistrationInTransaction(journal.splitJournal, tx.db, plan.workflowId);
+      if (pending !== null) refusePendingRegistration(plan.workflowId, pending);
+    }
+    const now = new Date().toISOString();
+    const settled = declineRegistrationSettlements(tx, settlements, now);
+    assertNoOtherPreparedRegistration(tx, plan.workflowId, plan.request.operationId);
+    writeExecutionCreation(tx, {
+      caller: context.caller,
+      creation,
+      catalog: { storeId: null, planIds: [] },
+      now,
+    });
+    const result: CatalogExecutionReceipt = {
+      operationId,
+      workflowId: plan.workflowId,
+      catalogRevision: 0,
+      recovered: false,
+    };
+    writeOperationReceipt(tx, {
+      operationId,
+      requestHash,
+      workflowId: plan.workflowId,
+      planId: null,
+      now,
+      receipt: { data: result, token: executionRootTokenOf(tx), storeId: tx.storeId, epoch: tx.epoch },
+      ...(settled.has(identity.operationId) ? { allowReservedIntent: true as const } : {}),
+    });
+    return result;
+  });
+}
+
 
 function frozenCatalogExpectation(tx: ExecutionTransaction, key: CompositeKey): number | null {
   const row = tx.db
@@ -656,17 +1427,15 @@ function remoteEffectMismatch(
   settled: ReadonlyArray<{ operationId: string; recordId: string | null }>,
   what: string,
   details: Record<string, unknown>,
-  recovery?: string,
 ): StoreError {
   const operations = settled.map((entry) => entry.operationId).join(", ") || "(unrecorded)";
   const records = settled.map((entry) => entry.recordId).filter((id): id is string => id !== null);
   const route =
-    recovery ??
     `Inspect the settled effect with \`mstar store collaboration remote outbox-show --harness <abs> --operation ` +
-      `${settled[0]?.operationId ?? "<uuid>"}\`, then re-observe the project with ` +
-      `\`mstar store collaboration remote observe --harness <abs> --input <file|->\` and reissue this SAME registration ` +
-      `for the SAME workflow under a NEW operation id: rows the settlement already carries identically are adopted, only ` +
-      `the missing work is published, and the settled effect is never re-sent.`;
+    `${settled[0]?.operationId ?? "<uuid>"}\`. This legacy registration is declined and no execution binding is written. ` +
+    `Remote registration is local execution only: reissue this registration for the same workflow under a NEW ` +
+    `operation id; the new operation creates the local lifecycle without settling provider catalog fields or ` +
+    `re-sending the settled effect.`;
   return new StoreError(
     "remote.effect-mismatch",
     `the confirmed provider effect ${operations}${records.length === 0 ? "" : ` (record ${records.join(", ")})`} ${what}, ` +
@@ -685,7 +1454,6 @@ function remoteEffectMismatch(
 function remoteRegistrationFacts(
   facts: string,
   delta: CatalogExecutionCatalogDelta,
-  projectId: string,
 ): { catalogRevision: number; entities: PublishedRegistrationEntity[] } {
   let parsed: unknown;
   try {
@@ -745,25 +1513,6 @@ function remoteRegistrationFacts(
         settled,
         `publishes ${entity.kind} ${JSON.stringify(entity.id)} with different portable content than the reviewed delta`,
         { mismatched_entity: { kind: entity.kind, id: entity.id } },
-        `Inspect the settled effect with \`mstar store collaboration remote outbox-show --harness <abs> --operation ` +
-          `${settled[0]?.operationId ?? "<uuid>"}\`; re-observe the settled project with ` +
-          `\`mstar store collaboration remote observe --harness <abs> --input <file|->\`; settle the reviewed field in ` +
-          `that journal with \`mstar catalog update ${entity.kind} ${entity.id} --project ${projectId} ` +
-          `--expect <observed-revision> --operation-id <uuid> --actor <role>\` plus the reviewed ` +
-          `--title/--description/--document-kind/--lifecycle; dispatch and confirm that write with ` +
-          `\`mstar store collaboration remote outbox-dispatch\` and \`outbox-receipt\`; re-observe the confirmed journal ` +
-          `again. That write leaves the provider on a new head, so this binding can no longer dispatch the ` +
-          `registration, and the supported order from here is: (1) an authorized lane owner publishes the reviewed ` +
-          `fenced successor for the selector - no lane verb performs that publication, so it happens outside this CLI; ` +
-          `(2) run \`mstar store collaboration remote bind --harness <abs> --input <file|->\` against that successor, ` +
-          `which is the only step that advances this checkout's lane: binding the selector this checkout already ` +
-          `records replays that binding and does not advance the generation; (3) record a complete observation of the ` +
-          `new generation with \`mstar store collaboration remote observe --harness <abs> --input <file|->\`; (4) prepare ` +
-          `this registration ONCE under a NEW operation id - reissue this SAME registration for the SAME workflow ` +
-          `under that new operation id, and the old operation id stays declined and is never reused; ` +
-          `(5) \`mstar store collaboration remote outbox-dispatch\` then \`outbox-receipt\` that registration under the ` +
-          `new generation; (6) replay the same verb with that SAME new operation id until it reports the terminal ` +
-          `outcome. A settled row is adopted as-is and is never rewritten.`,
       );
     }
   }
@@ -934,28 +1683,9 @@ export async function registerShippedCatalogExecution(
     expectedCatalogRevision: 0,
   };
   const identity = canonicalRegistrationIdentity(request);
-  const requestHash = registrationRequestHash(context.caller, identity);
-  const legacyRequestHash = legacyRegistrationRequestHash(context.caller, identity);
-  // This release widened the reviewed delta (iteration plan-row membership and
-  // project links), which moved the fingerprint: a receipt committed before the
-  // upgrade carries the prior, smaller delta's fingerprint, so the replay
-  // lookup matches the prior release's forms too (the identity form, and the
-  // pointer-normalized form an even earlier release hashed) and an unchanged
-  // retry still replays.
-  const priorDelta = priorReleaseDelta(input.workflow);
-  let normalizedForm: CatalogExecutionRequest | null = null;
-  try {
-    normalizedForm = normalizeIterationPlanPaths(identity);
-  } catch {
-    normalizedForm = null;
-  }
-  const replayHashes = [
-    legacyRequestHash,
-    priorDelta === null ? null : registrationRequestHash(context.caller, { ...identity, delta: priorDelta }),
-    normalizedForm !== null && priorDelta !== null
-      ? registrationRequestHash(context.caller, { ...normalizedForm, delta: priorDelta })
-      : null,
-  ].filter((entry, index, all): entry is string => entry !== null && !all.slice(0, index).includes(entry));
+  const replayForms = registrationReplayForms(context.caller, identity);
+  const replayHashes = replayForms.map((form) => form.hash);
+  const requestHash = replayHashes[0]!;
   // Only a DERIVED id moved with the identity and delta forms: a caller-supplied
   // id keeps its single lookup plus the legacy fingerprints.
   const legacyOperationIds =
@@ -986,6 +1716,12 @@ export async function registerShippedCatalogExecution(
         });
         if (legacyReplayed !== null) return { replayed: legacyReplayed.data };
       }
+      for (const declinedId of [identity.operationId, ...legacyOperationIds]) {
+        const declined = declinedRegistrationRow(tx.db, tx.storeId, tx.epoch, identity.workflow.workflowId, declinedId);
+        if (declined !== null) {
+          throw declinedRegistrationReplay(declinedId, declined, replayHashes);
+        }
+      }
       const canonical = resolveCatalogExecutionPlan(context, request);
       assertRegisteredCompassDocument(canonical.request.workflow);
       assertRegisteredPlanDocuments(canonical.request.workflow);
@@ -1014,10 +1750,25 @@ export async function registerShippedCatalogExecution(
     },
   );
   if ("replayed" in replay) return replay.replayed;
-  const authority =
-    resolveCollaborationLocation(context).mode === "remote"
-      ? await readRemoteCacheAuthority(context)
-      : await readCollaborationAuthority(context);
+  const remote = resolveCollaborationLocation(context).mode === "remote";
+  /*
+   * Remote registration is execution-only: no local catalog is read, and the
+   * receipt records the absent catalog as revision 0. A supplied non-zero
+   * expectation is refused instead of being overwritten.
+   * see docs/specs/architecture/collaboration-authority.md
+   */
+  if (remote) {
+    if (input.expectedCatalogRevision !== undefined && input.expectedCatalogRevision !== 0) {
+      throw new CatalogError(
+        "catalog.revision-conflict",
+        `remote registration is execution-only and has no local catalog revision, so an expectation of ` +
+          `${String(input.expectedCatalogRevision)} cannot be satisfied. Omit the catalog expectation or supply 0; ` +
+          `nothing was registered.`,
+      );
+    }
+    return commitExecutionRegistration(context, { ...request, expectedCatalogRevision: 0, expected: replay.expected });
+  }
+  const authority = await readCollaborationAuthority(context);
   if (!replay.resuming && input.expectedCatalogRevision !== undefined && input.expectedCatalogRevision !== authority.catalogRevision) {
     throw new CatalogError(
       "catalog.revision-conflict",
