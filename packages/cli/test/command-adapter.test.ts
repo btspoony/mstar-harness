@@ -780,20 +780,14 @@ describe("schema selector routes", () => {
     // tracks is the typed array, not an opaque placeholder.
     expect(envelope.data.descriptor.input.properties.tracks).toMatchObject({ type: "array" });
     expect(envelope.data.descriptor.input.properties.commitBoundary).toMatchObject({ type: "object" });
-    // The published schema carries the engine's admitted ranges, not only a type.
-    // reason: the descriptor's `input` is an open JSON-Schema record; this test
-    // reads only the two numeric members it just asserted exist.
-    const publishedCommitBoundary = envelope.data.descriptor.input.properties.commitBoundary as {
-      properties: Record<string, { minimum?: number; maximum?: number }>;
-    };
-    expect(publishedCommitBoundary.properties.maxCommits).toMatchObject({ minimum: 1, maximum: 1500 });
-    expect(publishedCommitBoundary.properties.timeoutMs).toMatchObject({ minimum: 1, maximum: 2_147_483_647 });
-    // The command contract names its single bounded walk and the named
-    // refusals a caller can meet; the retired two-phase claim is gone.
+    expect(envelope.data.descriptor.payloadSchemas.commitBoundary).toMatchObject({
+      properties: { maxCommits: { minimum: 1, maximum: 1500 }, timeoutMs: { minimum: 1, maximum: 2_147_483_647 } },
+    });
     expect(envelope.data.descriptor.description).toContain("reverse-topological");
     expect(envelope.data.descriptor.description).toContain("traversal bound");
     expect(envelope.data.descriptor.description).toContain("worktree.commit.range-timeout");
     expect(envelope.data.descriptor.description).toContain("raise maxCommits up to 1500");
+    expect(envelope.data.descriptor.description).toContain("can only split at 1500");
     expect(envelope.data.descriptor.description).toContain("id-budget overflow");
     expect(envelope.data.descriptor.description).not.toContain("two-phase");
     expect(envelope.data.descriptor.payloadSchemas).toHaveProperty("tracks");

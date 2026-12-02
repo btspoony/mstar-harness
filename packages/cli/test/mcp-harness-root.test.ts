@@ -1894,7 +1894,6 @@ describe("MCP per-call root selectors and operation targets", () => {
   });
 });
 
-/** Main worktree checkout (with its `.mstar`) plus one green commit inside `base..HEAD`. */
 function boundaryCheckFixture(root: string): { repo: string; harness: string; base: string } {
   const repo = gitMainWorktree(root, "repo");
   writeFileSync(path.join(repo, "ready.txt"), "ready\n");
@@ -1904,7 +1903,6 @@ function boundaryCheckFixture(root: string): { repo: string; harness: string; ba
   return { repo, harness: path.join(repo, ".mstar"), base };
 }
 
-/** A connection-level root pin, the shape a pinned transport hands the registration. */
 function pinnedResolver(harness: string): ResolveContext {
   const pinned: ResolveContext = () => ({
     cwd: path.dirname(harness),
@@ -1934,9 +1932,6 @@ describe("MCP worktree check commit boundary", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "mcp-commit-boundary-pinned-"));
     roots.push(root);
     const fixture = boundaryCheckFixture(root);
-    // why: the call names NO root - a pinned connection injects `defaultHarness`
-    // into the handler input after admission, so the selector must tolerate the
-    // transport-owned `harness` field instead of refusing it as a conflict.
     const envelope = await callWorktreeCheck(pinnedResolver(fixture.harness), {
       commitBoundary: { repo: fixture.repo, base: fixture.base, head: "HEAD", testCommand: "test -f ready.txt" },
     });
@@ -1945,7 +1940,6 @@ describe("MCP worktree check commit boundary", () => {
   });
 });
 
-/** Two-commit range plus the log each boundary command appends to before it blocks. */
 function cancellableBoundaryFixture(root: string): { repo: string; harness: string; base: string; log: string } {
   const repo = gitMainWorktree(root, "repo");
   const log = path.join(root, "boundaries.log");
@@ -1960,15 +1954,13 @@ function cancellableBoundaryFixture(root: string): { repo: string; harness: stri
 }
 
 describe("MCP worktree check commit boundary cancellation", () => {
-  test("a cancelled request returns worktree.commit.cancelled, starts no later boundary, and still cleans up", async () => {
+  test("a cancelled request returns worktree.commit.cancelled, starts no later boundary, and leaves only the main worktree", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "mcp-commit-boundary-cancel-"));
     roots.push(root);
     const fixture = cancellableBoundaryFixture(root);
     const definition = getCommandDefinitions().find((entry) => entry.id === "worktree.check");
     if (definition === undefined) throw new Error("missing command: worktree.check");
-    // The transport drops a cancelled response, so the envelope the handler
-    // produced is captured at the definition boundary; cancellation itself is
-    // the real request signal from the SDK.
+    // see packages/cli/src/mcp/register.ts - a cancelled request drops its response, so the handler envelope is captured at the definition boundary.
     const captured = Promise.withResolvers<CommandEnvelope>();
     const instrumented: CommandDefinition = {
       ...definition,
@@ -1998,8 +1990,7 @@ describe("MCP worktree check commit boundary cancellation", () => {
           },
         }),
       }, { signal: controller.signal });
-      // Cross-process marker: fake timers cannot observe the engine's child, and
-      // the abort must arrive while the first boundary command runs.
+      // see skills/mstar-coding-behavior/references/test-reliability.md - fake timers cannot observe the engine's child; the poll is the awaited condition.
       const deadline = Date.now() + 10_000;
       while (readFileSync(fixture.log, "utf8").trim() === "") {
         if (Date.now() > deadline) throw new Error("timed out waiting for the first boundary to start");
@@ -2010,7 +2001,6 @@ describe("MCP worktree check commit boundary cancellation", () => {
       const envelope = await captured.promise;
       expect(envelope).toMatchObject({ status: "refused", code: "worktree.commit.cancelled" });
       expect(envelope.status === "refused" && envelope.message.includes("cancelled during boundary 1/2")).toBe(true);
-      // The abort stopped scheduling, and the bounded cleanup still completed.
       expect(readFileSync(fixture.log, "utf8").trim().split("\n")).toHaveLength(1);
       const worktrees = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: fixture.repo, encoding: "utf8" })
         .split("\n").filter((line) => line.startsWith("worktree "));

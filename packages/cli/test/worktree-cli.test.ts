@@ -633,7 +633,6 @@ describe("mstar worktree check — L2 (parallel writable tracks)", () => {
 
 
 describe("mstar worktree check — commit boundary (--commit-boundary)", () => {
-  /** Repo at `root` with a base commit; returns the base sha (the known-good predecessor). */
   function boundaryFixture(root: string): { repo: string; base: string } {
     git(["init", "-q"], root);
     git(["config", "user.email", "worktree-cli-test@example.com"], root);
@@ -644,7 +643,6 @@ describe("mstar worktree check — commit boundary (--commit-boundary)", () => {
     return { repo: root, base: git(["rev-parse", "HEAD"], root) };
   }
 
-  /** Commit one file set and return the new commit sha; a null content deletes the file. */
   function commitFiles(repo: string, files: Record<string, string | null>, message: string): string {
     for (const [name, content] of Object.entries(files)) {
       if (content === null) rmSync(join(repo, name), { force: true });
@@ -726,9 +724,7 @@ describe("mstar worktree check — commit boundary (--commit-boundary)", () => {
     }
   });
 
-  // A spawned CLI writes the boundary marker, so this is a cross-process wait:
-  // fake timers cannot observe it, and the poll is the awaited condition (a
-  // signal must arrive while the boundary command is running).
+  // see skills/mstar-coding-behavior/references/test-reliability.md - a spawned CLI writes the marker, so the poll is the awaited condition; fake timers cannot observe the child.
   async function waitFor(predicate: () => boolean, what: string, timeoutMs = 10_000): Promise<void> {
     const deadline = Date.now() + timeoutMs;
     while (!predicate()) {
@@ -737,7 +733,6 @@ describe("mstar worktree check — commit boundary (--commit-boundary)", () => {
     }
   }
 
-  /** Spawn the real CLI so a signal can arrive mid-boundary, then collect its envelope. */
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     test(`${signal} during a boundary → worktree.commit.cancelled, no later boundary, cleanup completes`, async () => {
       const root = tmpRoot(`mstar-wt-boundary-${signal.toLowerCase()}-`);
@@ -762,9 +757,7 @@ describe("mstar worktree check — commit boundary (--commit-boundary)", () => {
           const output = JSON.parse(stdout) as CommandOutput;
           expect(output).toMatchObject({ command: "worktree.check", status: "refused", code: "worktree.commit.cancelled", exitCode: 1 });
           expect(output.message).toContain("cancelled during boundary 1/2");
-          // The abort stopped scheduling: the second boundary's command never ran.
           expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(1);
-          // The bounded cleanup still completed: only the main worktree remains.
           const worktrees = git(["worktree", "list", "--porcelain"], repo).split("\n").filter((line) => line.startsWith("worktree "));
           expect(worktrees).toHaveLength(1);
         } finally {
@@ -833,7 +826,6 @@ describe("mstar worktree check — commit boundary (--commit-boundary)", () => {
   test("--help publishes the payload members, bounds, defaults and termination contract", () => {
     const help = runCli(["worktree", "check", "--help"]);
     expect(help.exitCode).toBe(0);
-    // commander wraps option help at the terminal width; compare unwrapped prose.
     const helpText = help.stdout.replace(/\s+/g, " ");
     expect(helpText).toContain("--commit-boundary <json>");
     expect(helpText).toContain("maxCommits");
@@ -857,13 +849,13 @@ describe("mstar worktree check — commit boundary (--commit-boundary)", () => {
     expect(helpText).toContain("worktree.commit.range-timeout");
     expect(helpText).toContain("worktree.commit.range-too-large");
     expect(helpText).toContain("raise maxCommits (up to 1500) or split the range");
+    expect(helpText).toContain("at the 1500 ceiling only splitting helps");
     expect(helpText).toContain("Git id-budget overflow can only narrow or split");
     expect(helpText).toContain("does not widen the fixed id budget");
     expect(helpText).toContain("attempts to terminate");
     expect(helpText).toContain("does not confirm a descendant exited");
     expect(helpText).toContain("reported separately");
     expect(helpText).toContain("cancelled");
-    // The retired two-phase and confirmed-cleanup claims are gone.
     expect(helpText).not.toContain("two-phase");
     expect(helpText).not.toContain("still cleans up");
     expect(helpText).not.toContain("terminates the active tree");

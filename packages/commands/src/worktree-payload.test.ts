@@ -123,9 +123,6 @@ describe("worktree commit boundary payload", () => {
     const definition = worktreeCheckDefinition();
     const descriptor = commitBoundaryDescriptor();
     expect(descriptor.schema.safeParse(commitBoundaryPayload).success).toBe(true);
-    // The published input schema IS the runtime contract: a typed object whose
-    // member descriptions carry the engine defaults and the shell semantics a
-    // caller cannot otherwise discover.
     const inputSchema = definition.input.toJSONSchema() as {
       properties: Record<string, {
         type?: string;
@@ -136,8 +133,6 @@ describe("worktree commit boundary payload", () => {
     const published = inputSchema.properties.commitBoundary;
     expect(published).toMatchObject({ type: "object" });
     expect(published.required).toEqual(expect.arrayContaining(["repo", "base", "head", "testCommand"]));
-    // The engine's admitted ranges, defaults, shell contract and termination
-    // bound are published: a caller cannot otherwise know what is accepted.
     expect(published.properties?.maxCommits?.description).toContain("default 50");
     expect(published.properties?.maxCommits?.description).toContain("1..1500");
     expect(published.properties?.maxCommits).toMatchObject({ minimum: 1, maximum: 1500 });
@@ -145,37 +140,29 @@ describe("worktree commit boundary payload", () => {
     expect(published.properties?.timeoutMs?.description).toContain("1..2147483647");
     expect(published.properties?.timeoutMs?.description).toContain("independent");
     expect(published.properties?.timeoutMs).toMatchObject({ minimum: 1, maximum: 2_147_483_647 });
-    // No process argument can carry a NUL byte, so every member publishes the
-    // same refusal instead of failing inside Git or the shell.
     for (const member of ["repo", "base", "head", "testCommand"] as const) {
       expect(published.properties?.[member]?.pattern).toContain("\\u0000");
     }
     expect(published.properties?.testCommand?.description).toContain("shell-interpreted");
     expect(published.properties?.testCommand?.description).toContain("install/build");
     expect(published.properties?.testCommand?.description).toContain("not a sandbox");
-    // Termination is an ATTEMPT; an unreached tree leaves a descendant
-    // unconfirmed, and an escaped descendant is bounded only by the grace return.
     expect(published.properties?.testCommand?.description).toContain("attempted");
     expect(published.properties?.testCommand?.description).toContain("process group");
     expect(published.properties?.testCommand?.description).toContain("win32");
     expect(published.properties?.testCommand?.description).toContain("unconfirmed");
     expect(published.properties?.testCommand?.description).toContain("grace");
-    // The command contract names the single bounded walk and its named
-    // refusals, so a refused range is discoverable before it happens.
     expect(worktreeCheckDefinition().description).toContain("reverse-topological");
     expect(worktreeCheckDefinition().description).toContain("traversal bound");
     expect(worktreeCheckDefinition().description).toContain("worktree.commit.range-timeout");
     expect(worktreeCheckDefinition().description).toContain("worktree.commit.range-too-large");
     expect(worktreeCheckDefinition().description).toContain("after enumeration");
     expect(worktreeCheckDefinition().description).not.toContain("two-phase");
-    // range-too-large has two distinct recoveries: a count over maxCommits may
-    // raise the cap, while a Git id-budget overflow can only narrow/split.
     expect(worktreeCheckDefinition().description).toContain("raise maxCommits up to 1500");
+    expect(worktreeCheckDefinition().description).toContain("can only split at 1500");
     expect(worktreeCheckDefinition().description).toContain("id-budget overflow");
     expect(worktreeCheckDefinition().description).toContain("does not widen");
-    // Cancellation and cleanup are attempt-only: the bounded return makes no
-    // claim that a descendant exited and leftovers are reported separately.
     expect(published.properties?.maxCommits?.description).toContain("after the range is enumerated");
+    expect(published.properties?.maxCommits?.description).toContain("at the 1500 ceiling only splitting helps");
     expect(published.properties?.maxCommits?.description).toContain("never widens the fixed Git id budget");
     expect(published.properties?.testCommand?.description).toContain("attempts to terminate");
     expect(published.properties?.testCommand?.description).toContain("reported separately");
@@ -224,13 +211,10 @@ describe("worktree commit boundary payload", () => {
         context(),
       );
       expect(result).toMatchObject({ status: "usage", exitCode: 2 });
-      // The refusal carries the offending member and the admitted range, so a
-      // caller learns the bound instead of only "expected number >= 1".
       const serialized = JSON.stringify(result);
       expect(serialized).toContain(`commitBoundary.${member}`);
       expect(serialized).toContain(range);
     }
-    // The range edges stay admissible.
     for (const [member, value] of [["maxCommits", 1], ["maxCommits", 1500], ["timeoutMs", 1], ["timeoutMs", 2_147_483_647]] as const) {
       expect(commitBoundaryDescriptor().schema.safeParse({ ...commitBoundaryPayload, [member]: value }).success).toBe(true);
     }
@@ -251,9 +235,6 @@ describe("worktree commit boundary payload", () => {
   });
 
   test("an aborted invocation context reaches the engine as worktree.commit.cancelled", async () => {
-    // The command forwards the invocation signal, so a cancellation that
-    // arrives before the first boundary returns the engine's cancelled verdict
-    // instead of creating a checkout.
     const controller = new AbortController();
     controller.abort();
     const result = await executeCommand(
