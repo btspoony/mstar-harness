@@ -2340,35 +2340,6 @@ insert into project_milestones select * from project_milestones_v24_stage;
 drop table project_milestones_v24_stage;
 `;
 
-/** see docs/specs/architecture/collaboration-authority.md — classify fenced catalog/milestone/roadmap layout before SQL. */
-function prepareCatalogRelocation(db: StoreDb): void {
-  const tables = tableNamesOn(db);
-  const fence = readCollaborationFence(db);
-  const missingCatalog = CATALOG_RELOCATION_TABLES.filter((table) => !tables.has(table));
-  if (missingCatalog.length === CATALOG_RELOCATION_TABLES.length && fence === null) {
-    throw new StoreError(
-      "store.corrupt",
-      `The execution store holds none of ${CATALOG_RELOCATION_TABLES.join(", ")} and records no collaboration cutover ` +
-        `fence that would account for it. Restore the store from its verified backup; nothing was modified.`,
-    );
-  }
-  for (const [table, sql] of [
-    ["project_roadmaps", MIGRATION_24_ROADMAPS_SQL],
-    ["project_milestones", MIGRATION_24_MILESTONES_SQL],
-  ] as const) {
-    if (tables.has(table)) {
-      db.exec(sql);
-      continue;
-    }
-    if (fence === null) {
-      throw new StoreError(
-        "store.corrupt",
-        `The execution store is missing ${table} and records no collaboration cutover fence that would account for ` +
-          `it. Restore the store from its verified backup; nothing was modified.`,
-      );
-    }
-  }
-}
 
 /**
  * Migration 24 - the document catalog's execution home and the remaining
@@ -2594,6 +2565,51 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 23, name: "milestone-effort-sessions", sql: MIGRATION_23_SQL, requiresTable: "project_milestones" },
   { version: 24, name: "catalog-relocation", sql: MIGRATION_24_SQL, prepare: prepareCatalogRelocation },
 ];
+
+/** see docs/specs/architecture/collaboration-authority.md — schema version that declares the execution catalog. */
+const CATALOG_RELOCATION_SCHEMA_VERSION = MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version;
+
+/** see docs/specs/architecture/collaboration-authority.md — only a pre-v24 fence explains an absent catalog; project tables move together. */
+function prepareCatalogRelocation(db: StoreDb): void {
+  const tables = tableNamesOn(db);
+  const fence = readCollaborationFence(db);
+  const movedByPreviousCutover = fence !== null && fence.sourceSchemaVersion < CATALOG_RELOCATION_SCHEMA_VERSION;
+  const missingCatalog = CATALOG_RELOCATION_TABLES.filter((table) => !tables.has(table));
+  if (missingCatalog.length === CATALOG_RELOCATION_TABLES.length && !movedByPreviousCutover) {
+    const evidence =
+      fence === null
+        ? "records no collaboration cutover fence"
+        : `records a collaboration cutover fence that moved them at schema ${String(fence.sourceSchemaVersion)}, which ` +
+          `already declares them`;
+    throw new StoreError(
+      "store.corrupt",
+      `The execution store holds none of ${CATALOG_RELOCATION_TABLES.join(", ")} and ${evidence}. Restore the store ` +
+        `from its verified backup; nothing was modified.`,
+    );
+  }
+  const hasMilestones = tables.has("project_milestones");
+  const hasRoadmaps = tables.has("project_roadmaps");
+  if (hasMilestones !== hasRoadmaps) {
+    throw new StoreError(
+      "store.corrupt",
+      `The execution store holds ${hasMilestones ? "project_milestones" : "project_roadmaps"} without ` +
+        `${hasMilestones ? "project_roadmaps" : "project_milestones"}; a released collaboration cutover moves both ` +
+        `tables together, so this layout is damage. Restore the store from its verified backup; nothing was modified.`,
+    );
+  }
+  if (hasMilestones) {
+    db.exec(MIGRATION_24_ROADMAPS_SQL);
+    db.exec(MIGRATION_24_MILESTONES_SQL);
+    return;
+  }
+  if (fence === null) {
+    throw new StoreError(
+      "store.corrupt",
+      `The execution store holds neither project_milestones nor project_roadmaps and records no collaboration cutover ` +
+        `fence that would account for it. Restore the store from its verified backup; nothing was modified.`,
+    );
+  }
+}
 const DSH_HOST_STATE_MIGRATION = MIGRATIONS.find((migration) => migration.name === "dsh-host-ledgers");
 
 const RELEASED_COMBINED_SCHEMA_MAX = 19;
