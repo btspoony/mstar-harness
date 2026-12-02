@@ -2132,6 +2132,23 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
+  test("an unusable repo is reported as repo-invalid before the env discovery", async () => {
+    const root = tmpRoot("worktree-boundary-unusable-repo-");
+    try {
+      const missing = join(root, "missing-repo");
+      const missingResult = await commitBoundaryCheck({ repo: missing, base: "HEAD", head: "HEAD", testCommand: "true" });
+      expect(codesOf(missingResult)).toEqual(["worktree.commit.repo-invalid"]);
+      expect(findViolation(missingResult, "worktree.commit.repo-invalid")?.message).toContain(missing);
+      const file = join(root, "file-repo");
+      writeFileSync(file, "not a repo\n");
+      const fileResult = await commitBoundaryCheck({ repo: file, base: "HEAD", head: "HEAD", testCommand: "true" });
+      expect(codesOf(fileResult)).toEqual(["worktree.commit.repo-invalid"]);
+      expect(findViolation(fileResult, "worktree.commit.repo-invalid")?.message).toContain("not a directory");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("testCommand with a NUL byte is refused by name", async () => {
     const root = tmpRoot("worktree-boundary-nul-");
     try {

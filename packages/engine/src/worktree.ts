@@ -40,7 +40,7 @@
  *   § "单一待审 Git 快照（派 QC 前置条件）".
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, realpathSync, rmdirSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import type { GateResult, ValidationResult, Severity } from "./core.js";
@@ -1353,6 +1353,32 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
         "worktree.commit.cancelled",
         "the commit-boundary check was cancelled before the first boundary - no checkout was created",
         "Rerun the check when the invocation is not being cancelled.",
+      ),
+    );
+    return gate(violations);
+  }
+
+  let repoStat: ReturnType<typeof statSync>;
+  try {
+    repoStat = statSync(repo);
+  } catch {
+    violations.push(
+      violation(
+        "high",
+        "worktree.commit.repo-invalid",
+        `repo "${repo}" does not exist or cannot be inspected - the boundary check needs an accessible checkout directory`,
+        "Pass an existing absolute directory that is a Git checkout, then rerun.",
+      ),
+    );
+    return gate(violations);
+  }
+  if (!repoStat.isDirectory()) {
+    violations.push(
+      violation(
+        "high",
+        "worktree.commit.repo-invalid",
+        `repo "${repo}" is not a directory - the boundary check needs a checkout directory, not a file`,
+        "Pass an existing absolute directory that is a Git checkout, then rerun.",
       ),
     );
     return gate(violations);
