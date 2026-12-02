@@ -34,6 +34,19 @@ function tracksDescriptor(): NonNullable<CommandDefinition["payloads"]>[string] 
   return descriptor;
 }
 
+function commitBoundaryDescriptor(): NonNullable<CommandDefinition["payloads"]>[string] {
+  const descriptor = worktreeCheckDefinition().payloads?.commitBoundary;
+  if (descriptor === undefined) throw new Error("commitBoundary payload descriptor not declared");
+  return descriptor;
+}
+
+const commitBoundaryPayload = {
+  repo: "/tmp/mstar-commit-boundary-repo",
+  base: "1111111111111111111111111111111111111111",
+  head: "2222222222222222222222222222222222222222",
+  testCommand: "bun test packages/engine/test/worktree.test.ts",
+};
+
 describe("worktree tracks payload", () => {
   test("tracks publishes a typed payload descriptor instead of an opaque string", () => {
     const definition = worktreeCheckDefinition();
@@ -102,5 +115,76 @@ describe("worktree tracks payload", () => {
     if (wrong.success) throw new Error("expected wrong-typed track member to fail validation");
     expect(wrong.success).toBe(false);
     expect(wrong.error.issues[0]?.path).toEqual([0, "worktreePath"]);
+  });
+});
+
+describe("worktree commit boundary payload", () => {
+  test("commitBoundary publishes a typed payload with its defaults and shell contract", () => {
+    const definition = worktreeCheckDefinition();
+    const descriptor = commitBoundaryDescriptor();
+    expect(descriptor.schema.safeParse(commitBoundaryPayload).success).toBe(true);
+    // The published input schema IS the runtime contract: a typed object whose
+    // member descriptions carry the engine defaults and the shell semantics a
+    // caller cannot otherwise discover.
+    const inputSchema = definition.input.toJSONSchema() as {
+      properties: Record<string, {
+        type?: string;
+        required?: readonly string[];
+        properties?: Record<string, { description?: string }>;
+      }>;
+    };
+    const published = inputSchema.properties.commitBoundary;
+    expect(published).toMatchObject({ type: "object" });
+    expect(published.required).toEqual(expect.arrayContaining(["repo", "base", "head", "testCommand"]));
+    expect(published.properties?.maxCommits?.description).toContain("default 50");
+    expect(published.properties?.timeoutMs?.description).toContain("default 10000");
+    expect(published.properties?.testCommand?.description).toContain("shell-interpreted");
+    expect(published.properties?.testCommand?.description).toContain("install/build");
+  });
+
+  test("family validates commitBoundary at the input boundary", async () => {
+    const withoutCommand = {
+      repo: commitBoundaryPayload.repo,
+      base: commitBoundaryPayload.base,
+      head: commitBoundaryPayload.head,
+    };
+    const missing = await executeCommand("worktree.check", { commitBoundary: withoutCommand }, context());
+    expect(missing).toMatchObject({ status: "usage", exitCode: 2 });
+    expect(missing.status === "usage" && missing.message.includes("commitBoundary.testCommand")).toBe(true);
+
+    const wrongType = await executeCommand(
+      "worktree.check",
+      { commitBoundary: { ...commitBoundaryPayload, maxCommits: "lots" } },
+      context(),
+    );
+    expect(wrongType).toMatchObject({ status: "usage", exitCode: 2 });
+    expect(wrongType.status === "usage" && wrongType.message.includes("commitBoundary.maxCommits")).toBe(true);
+
+    const nonPositive = await executeCommand(
+      "worktree.check",
+      { commitBoundary: { ...commitBoundaryPayload, timeoutMs: -1 } },
+      context(),
+    );
+    expect(nonPositive).toMatchObject({ status: "usage", exitCode: 2 });
+    expect(nonPositive.status === "usage" && nonPositive.message.includes("commitBoundary.timeoutMs")).toBe(true);
+
+    const rawString = await executeCommand("worktree.check", { commitBoundary: "{not json" }, context());
+    expect(rawString).toMatchObject({ status: "usage", exitCode: 2 });
+  });
+
+  test("--commit-boundary is an exclusive selector", async () => {
+    const conflicts = [
+      ["--l2", { l2: true, tracks: [{ worktreePath: "/tmp/wt", workingBranch: "feature/x" }] }],
+      ["--control-clean", { controlClean: true }],
+      ["the <plan-id> argument", { planId: "plan-a" }],
+      ["--workflow", { planId: "plan-a", workflow: "wf-1" }],
+    ] as const;
+    for (const [label, extra] of conflicts) {
+      const result = await executeCommand("worktree.check", { ...extra, commitBoundary: commitBoundaryPayload }, context());
+      expect(result).toMatchObject({ status: "usage", exitCode: 2 });
+      if (result.status !== "usage") continue;
+      expect(result.message).toContain("--commit-boundary");
+      expect(result.message).toContain(label);
+    }
   });
 });

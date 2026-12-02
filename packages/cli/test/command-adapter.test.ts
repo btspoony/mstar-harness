@@ -641,10 +641,14 @@ describe("generated CLI adapter", () => {
     expect(persistMcp).not.toContain("Payload fields:");
 
     const worktreeCli = renderCommandContract(worktree, "cli");
-    expect(worktreeCli).toContain("Payload fields: tracks");
+    const worktreePayloadLine = worktreeCli.split("\n").find((line) => line.startsWith("Payload fields: "));
+    expect(worktreePayloadLine).toBeDefined();
+    expect(worktreePayloadLine).toContain("tracks");
+    expect(worktreePayloadLine).toContain("commitBoundary");
     expect(worktreeCli).toContain("Payload field values arrive as JSON strings and are decoded against the declared schema.");
     const worktreeMcp = renderCommandContract(worktree, "mcp");
-    expect(worktreeMcp).toContain("Payload fields: tracks");
+    expect(worktreeMcp).toContain("Payload fields:");
+    expect(worktreeMcp).toContain("commitBoundary");
     expect(worktreeMcp).not.toContain("arrive as JSON strings");
     for (const id of ["issue.close", "issue.reopen"]) {
       const definition = getCommandDefinitions().find((candidate) => candidate.id === id);
@@ -775,7 +779,9 @@ describe("schema selector routes", () => {
     // The discovery route publishes the same contract the runtime enforces:
     // tracks is the typed array, not an opaque placeholder.
     expect(envelope.data.descriptor.input.properties.tracks).toMatchObject({ type: "array" });
+    expect(envelope.data.descriptor.input.properties.commitBoundary).toMatchObject({ type: "object" });
     expect(envelope.data.descriptor.payloadSchemas).toHaveProperty("tracks");
+    expect(envelope.data.descriptor.payloadSchemas).toHaveProperty("commitBoundary");
   });
 
   test("plan.progress publishes the PlanProgress payload and its help names the JSON object", async () => {
