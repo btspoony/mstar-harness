@@ -1,8 +1,7 @@
 /**
- * Steering helpers : the structural lineage and
- * steering-compass reads the planMode bridge consumes via an explicit
- * no-barrel import (no barrel — no bridge imports another, so there is no
- * cycle):
+ * Steering helpers: the structural lineage the planMode bridge consumes via an
+ * explicit no-barrel import (no barrel — no bridge imports another, so there
+ * is no cycle). see docs/knowledge/architecture-patterns/dsh-goal-planmode-bridges.md
  *
  * - {@link isRootLikeAgent} — the root discriminator (`session.header.
  *   parentSession === undefined` ⇒ root-like; in-process subagent children
@@ -11,18 +10,11 @@
  * - {@link rootAgentOf} — the `parentSession` walk from a published child to
  *   its delegating ROOT (upstream `subagent/src/continuation.ts:819-831`
  *   precedent) with the `seen`-set cycle guard.
- * - {@link steeringCompass} — the FIRST `{ITERATION_DIR}/<id>/
- *   delivery-compass.md` whose frontmatter `status` is `active` or `locked`
- *   (`resolveCompassEnforcement` parity); completed / status-less / archived
- *   compasses do not steer.
  *
  * Every read is structural (the consumers never trust the runtime shape) and
- * degrades silently: an unresolvable lineage, a missing `{ITERATION_DIR}`, or
- * an unreadable compass returns `undefined` instead of throwing.
+ * degrades silently: an unresolvable lineage returns `undefined` instead of
+ * throwing.
  */
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
-import { resolveIterationDir } from '@mstar-harness/engine'
 
 /* ---------------------------------- structural views ---------------------------------- */
 
@@ -83,44 +75,4 @@ export function rootAgentOf(agent: unknown, agents: AgentsView): unknown | undef
     if (parent === undefined) return undefined // registry gap — abandon
     current = parent
   }
-}
-
-/* ---------------------------------- steering compass ---------------------------------- */
-
-/**
- * Locate the steering iteration compass (mirror of the engine's
- * `resolveCompassEnforcement` scan + the catalog's `steeringCompassPath`):
- * the FIRST `{ITERATION_DIR}/<id>/delivery-compass.md` whose frontmatter
- * `status` is `active` or `locked` — the directory name IS the iteration id
- * (plan-conventions `{ITERATION_DIR}/<id>/`). Completed/status-less/archived
- * compasses do not steer. Silent on any read failure (advisory degrade).
- * The same "is an active iteration steering" read the planMode bridge consumes.
- * @param harnessDir - the resolved `{HARNESS_DIR}`.
- */
-export function steeringCompass(harnessDir: string): { iterationId: string } | undefined {
-  const iterationsDir = resolveIterationDir(harnessDir)
-  if (!existsSync(iterationsDir)) return undefined
-  let entries
-  try {
-    entries = readdirSync(iterationsDir, { withFileTypes: true })
-  } catch {
-    return undefined
-  }
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue
-    const compassPath = join(iterationsDir, entry.name, 'delivery-compass.md')
-    if (!existsSync(compassPath)) continue
-    let content: string
-    try {
-      content = readFileSync(compassPath, 'utf8')
-    } catch {
-      continue
-    }
-    // Frontmatter only: leading `---` fence through the closing fence; only
-    // steering compasses count (resolveCompassEnforcement parity).
-    const frontmatter = content.match(/^---\r?\n([\s\S]*?)\r?\n---/)
-    if (frontmatter === null || !/^status[ \t]*:[ \t]*(?:active|locked)[ \t]*$/m.test(frontmatter[1]!)) continue
-    return { iterationId: entry.name }
-  }
-  return undefined
 }
