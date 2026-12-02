@@ -497,6 +497,27 @@ test("store init --discard-legacy resumes a partial retirement and reports the f
       stagedStore.close();
     }
 
+    const movedStatus = (partial.details as { moved: Array<{ kind: string; toPath: string }> }).moved.find(
+      (entry) => entry.kind === "status",
+    )!;
+    const statusBytes = readFileSync(movedStatus.toPath);
+    rmSync(movedStatus.toPath, { force: true });
+    const archiveMissing = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(archiveMissing).toMatchObject({ status: "refused", code: "store.upgrade-state-changed" });
+    if (archiveMissing.status !== "ok" && archiveMissing.status !== "usage") {
+      expect(archiveMissing.details).toMatchObject({ reason: "discard-legacy-archive-missing" });
+    }
+    const stillStaged = await openStore(context, "read");
+    try {
+      expect(stillStaged.db.prepare("select authority_state from store_meta where id = 1").get()).toEqual({
+        authority_state: "staged",
+      });
+    } finally {
+      stillStaged.close();
+    }
+    mkdirSync(dirname(movedStatus.toPath), { recursive: true });
+    writeFileSync(movedStatus.toPath, statusBytes);
+
     rmSync(blocker, { force: true });
     const resumed = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
     expect(resumed.status, resumed.status !== "ok" ? JSON.stringify(resumed) : "").toBe("ok");
@@ -517,6 +538,42 @@ test("store init --discard-legacy resumes a partial retirement and reports the f
     ]);
     const ledger = await readLegacyRetirement(context);
     expect(ledger.every((row) => row.state === "moved")).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("store init --discard-legacy removes its fresh staged store when retirement fails before any ledger row", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-preflight-"));
+  try {
+    const { harness, epoch, context } = await pendingDiscardRecovery(root);
+    const occupied = join(harness, "retired-legacy", String(epoch), "status.json");
+    mkdirSync(dirname(occupied), { recursive: true });
+    writeFileSync(occupied, "occupied");
+
+    const refused = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(refused).toMatchObject({ status: "refused", code: "store.upgrade-state-changed" });
+    if (refused.status !== "ok" && refused.status !== "usage") {
+      expect(refused.details).toMatchObject({ reason: "discard-legacy-destination-occupied" });
+    }
+    expect(existsSync(join(harness, "store.db"))).toBe(false);
+    expect(existsSync(join(harness, "iterations", "README.md"))).toBe(true);
+
+    rmSync(occupied, { force: true });
+    const retried = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(retried.status, retried.status !== "ok" ? JSON.stringify(retried) : "").toBe("ok");
+    if (retried.status !== "ok") throw new Error("expected the retry to succeed");
+    const data = retried.data as { resumed: boolean; discardedInputs: unknown[] };
+    expect(data.resumed).toBe(false);
+    expect(data.discardedInputs).toHaveLength(3);
+    const store = await openStore(context, "read");
+    try {
+      expect(store.db.prepare("select authority_state from store_meta where id = 1").get()).toEqual({
+        authority_state: "active",
+      });
+    } finally {
+      store.close();
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

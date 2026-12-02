@@ -2801,6 +2801,19 @@ export async function retireLegacyInputs(
     await activateStagedExecutionStore(context);
     return rows;
   }
+  // A moved row is durable evidence: its archive must still exist and hash to
+  // the recorded bytes, or the retry never activates the store.
+  // see docs/specs/architecture/collaboration-authority.md
+  for (const row of rows) {
+    if (row.state !== "moved") continue;
+    if (!existsSync(row.toPath)) {
+      throw retirementNeedsOperator(root, "discard-legacy-archive-missing", `the archived copy ${row.toPath} for the retired input ${row.fromPath} is missing`, rows);
+    }
+    // hash-gate: authorized — every retired row's archive must still hash to the bytes the ledger recorded.
+    if (sha256OfFileBytes(row.toPath) !== row.sha256) {
+      throw retirementNeedsOperator(root, "discard-legacy-archive-changed", `the archived copy ${row.toPath} for the retired input ${row.fromPath} no longer matches the recorded sha256`, rows);
+    }
+  }
   // see docs/specs/architecture/collaboration-authority.md
   for (const row of rows) {
     if (row.state === "moved" || !existsSync(row.toPath)) continue;

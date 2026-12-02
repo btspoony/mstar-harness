@@ -367,7 +367,8 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
         if (input.discardLegacy === true) {
           const { epoch: laneEpoch, resumed } = await assertDiscardLegacyApplicable(context);
           const collaboration = await ensureCollaborationAuthority(context);
-          if (!existsSync(storeDbPath(context))) {
+          const freshStore = !existsSync(storeDbPath(context));
+          if (freshStore) {
             (await initializeStore(context, { authorityState: "staged" })).close();
           }
           const root = path.join(context.harnessDir, "retired-legacy", String(laneEpoch));
@@ -378,7 +379,28 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
                 fromPath: input.path,
                 toPath: path.join(root, path.relative(context.harnessDir, input.path)),
               }));
-          const discarded = await retireLegacyInputs(context, root, plan, resumed);
+          let discarded: LegacyRetirementRow[];
+          try {
+            discarded = await retireLegacyInputs(context, root, plan, resumed);
+          } catch (error) {
+            // A retirement that failed before recording any ledger row leaves no
+            // resume work; remove only the store this attempt created so a plain
+            // init or a retry is not blocked by a zero-row staged store.
+            // see docs/specs/architecture/collaboration-authority.md
+            if (freshStore) {
+              let rows: LegacyRetirementRow[] | null = null;
+              try {
+                rows = await readLegacyRetirement(context);
+              } catch {
+                rows = null;
+              }
+              if (rows !== null && rows.length === 0) {
+                const storePath = storeDbPath(context);
+                for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${storePath}${suffix}`, { force: true });
+              }
+            }
+            throw error;
+          }
           const handle = await openStore(context, "read");
           try {
             return ok(id, {
