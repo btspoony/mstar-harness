@@ -71,7 +71,7 @@ async function expectUsableAssets(modulePath: string) {
   expect(typeof generated.dashboardCss).toBe("string");
   const shell = elementsOf(fromHtml(generated.dashboardHtml));
   expect(shell.some((el) => el.tagName === "link" && el.properties.rel?.toString() === "stylesheet" && el.properties.href === "/assets/app.css")).toBe(true);
-  expect(shell.some((el) => el.tagName === "script" && el.properties.src === "/assets/app.js")).toBe(true);
+  expect(shell.some((el) => el.tagName === "script" && el.properties.src === "/assets/app.js" && el.properties.type === "module")).toBe(true);
   expect(shell.some((el) => el.tagName === "div" && el.properties.id === "app")).toBe(true);
   expect(new Bun.Transpiler({ loader: "js" }).scan(generated.dashboardJs).imports).toEqual([]);
   expect(generated.dashboardJs).toContain("getElementById");
