@@ -597,6 +597,12 @@ function catalogEntity(value: unknown, path: string): RemoteCatalogEntity {
   };
 }
 
+/** Reading a legacy project catalog: the retired roadmap kind maps to `other` at the same identity. */
+function legacyCatalogEntity(value: unknown, path: string): RemoteCatalogEntity {
+  const normalized = isRecord(value) && value.documentKind === "roadmap" ? { ...value, documentKind: "other" } : value;
+  return catalogEntity(normalized, path);
+}
+
 function catalogLink(value: unknown, path: string): RemoteCatalogLink {
   const body = record(value, path);
   const ordinal = body.ordinal === null ? null : nonNegativeInteger(body.ordinal, `${path}.ordinal`);
@@ -948,15 +954,21 @@ function snapshot(value: unknown, check: ScopeCheck): RemoteSnapshot {
   if (new Set(milestones.map((entry) => entry.milestoneId)).size !== milestones.length) {
     invalid("submission.snapshot.project.milestones", "must not repeat a milestone id");
   }
-  const catalogEntities = list(project.catalogEntities, "submission.snapshot.project.catalogEntities").map(
-    (entry, index) => catalogEntity(entry, `submission.snapshot.project.catalogEntities[${index}]`),
-  );
+  // note: A current project document carries no document catalog; an old (5.0.1) journal may carry the exact arrays.
+  // An absent member is an empty catalog, and a present one is still validated exactly.
+  const catalogEntities = project.catalogEntities === undefined || project.catalogEntities === null
+    ? []
+    : list(project.catalogEntities, "submission.snapshot.project.catalogEntities").map((entry, index) =>
+        legacyCatalogEntity(entry, `submission.snapshot.project.catalogEntities[${index}]`),
+      );
   if (new Set(catalogEntities.map((entry) => `${entry.kind}:${entry.id}`)).size !== catalogEntities.length) {
     invalid("submission.snapshot.project.catalogEntities", "must not repeat a (kind, id) pair");
   }
-  const catalogLinks = list(project.catalogLinks, "submission.snapshot.project.catalogLinks").map((entry, index) =>
-    catalogLink(entry, `submission.snapshot.project.catalogLinks[${index}]`),
-  );
+  const catalogLinks = project.catalogLinks === undefined || project.catalogLinks === null
+    ? []
+    : list(project.catalogLinks, "submission.snapshot.project.catalogLinks").map((entry, index) =>
+        catalogLink(entry, `submission.snapshot.project.catalogLinks[${index}]`),
+      );
   const issues = list(body.issues, "submission.snapshot.issues").map((entry, index) =>
     remoteIssue(entry, `submission.snapshot.issues[${index}]`),
   );
@@ -2333,18 +2345,27 @@ function frozenIssueSubject(value: unknown, path: string, errors?: string[]): Re
   };
 }
 
-function frozenProjectSubject(value: unknown, path: string, projectKey: string, errors?: string[]): Record<string, unknown> {
+type EventValidation = "freeze" | "read";
+
+function frozenProjectSubject(
+  value: unknown,
+  path: string,
+  projectKey: string,
+  errors: string[] | undefined,
+  validation: EventValidation,
+): Record<string, unknown> {
   const body = collected(errors, () => record(value, path), {} as Record<string, unknown>);
   if ("head" in body) invalid(`${path}.head`, "is derived and is not frozen");
   if ("binding" in body) invalid(`${path}.binding`, "is supplied by the selected scope");
-  // note: The document catalog is execution authority in every mode, so a project journal never carries it.
-  // These two members stay in the allowOnly list only so the refusal above owns their message instead of the
-  // generic unknown-field one; every other unknown member is still refused below.
-  for (const member of ["catalogEntities", "catalogLinks"] as const) {
-    if (!(member in body)) continue;
-    const detail = "the document catalog is execution authority and is never written to the provider journal";
-    if (errors === undefined) invalid(`${path}.${member}`, detail);
-    errors.push(`${path}.${member}: ${detail}`);
+  // note: The document catalog is execution authority in every mode, so a NEWLY FROZEN project journal never carries
+  // it. Reading an already frozen request, receipt or conflict evidence must keep accepting the exact legacy arrays.
+  if (validation === "freeze") {
+    for (const member of ["catalogEntities", "catalogLinks"] as const) {
+      if (!(member in body)) continue;
+      const detail = "the document catalog is execution authority and is never written to the provider journal";
+      if (errors === undefined) invalid(`${path}.${member}`, detail);
+      errors.push(`${path}.${member}: ${detail}`);
+    }
   }
   allowOnly(body, path, ["projectId", "milestones", "catalogEntities", "catalogLinks"], errors);
   const projectId = collected(errors, () => text(body.projectId, `${path}.projectId`), "");
@@ -2366,9 +2387,31 @@ function frozenProjectSubject(value: unknown, path: string, projectKey: string, 
     milestones.map((entry) => entry.milestoneId).filter((id): id is string => typeof id === "string" && id !== ""),
     "must not repeat a milestone id",
   );
+  if (validation === "freeze") return { projectId, milestones };
+  const catalogEntities = "catalogEntities" in body
+    ? collected(errors, () => list(body.catalogEntities, `${path}.catalogEntities`), []).map((entry, index) =>
+        collected(errors, () => legacyCatalogEntity(entry, `${path}.catalogEntities[${index}]`), {} as unknown as RemoteCatalogEntity),
+      )
+    : undefined;
+  if (catalogEntities !== undefined) {
+    repeated(
+      "catalogEntities",
+      catalogEntities
+        .filter((entry) => typeof entry.kind === "string" && typeof entry.id === "string")
+        .map((entry) => `${entry.kind}:${entry.id}`),
+      "must not repeat a (kind, id) pair",
+    );
+  }
+  const catalogLinks = "catalogLinks" in body
+    ? collected(errors, () => list(body.catalogLinks, `${path}.catalogLinks`), []).map((entry, index) =>
+        collected(errors, () => catalogLink(entry, `${path}.catalogLinks[${index}]`), {} as unknown as RemoteCatalogLink),
+      )
+    : undefined;
   return {
     projectId,
     milestones,
+    ...(catalogEntities === undefined ? {} : { catalogEntities }),
+    ...(catalogLinks === undefined ? {} : { catalogLinks }),
   };
 }
 
@@ -2406,7 +2449,13 @@ function intentExecutionKey(raw: unknown, operationId: string): RemoteIntentExec
   };
 }
 
-function remoteEvent(raw: unknown, binding: RemoteIntentBinding, errors?: string[], path = "request.event"): RemoteEvent {
+function remoteEvent(
+  raw: unknown,
+  binding: RemoteIntentBinding,
+  errors?: string[],
+  path = "request.event",
+  validation: EventValidation = "read",
+): RemoteEvent {
   const body = record(raw, path);
   allowOnly(body, path, ["version", "repoKey", "projectId", "operationId", "parents", "change"], errors);
   const versionOk = body.version === 1;
@@ -2431,7 +2480,7 @@ function remoteEvent(raw: unknown, binding: RemoteIntentBinding, errors?: string
   let frozen: RemoteEventChange;
   if (kind === "project-replace") {
     allowOnly(change, `${path}.change`, ["kind", "project"], errors);
-    frozen = { kind, project: frozenProjectSubject(change.project, `${path}.change.project`, projectId, errors) };
+    frozen = { kind, project: frozenProjectSubject(change.project, `${path}.change.project`, projectId, errors, validation) };
   } else {
     allowOnly(change, `${path}.change`, ["kind", "issueRef", "mstar"], errors);
     frozen = {
@@ -2492,7 +2541,7 @@ export async function prepareRemoteIntent(
     "binding", "event", "target", "expectedHeads", "executionKey", "origin", "result",
   ]);
   const binding = intentBinding(body.binding);
-  const event = remoteEvent(body.event, binding);
+  const event = remoteEvent(body.event, binding, undefined, "request.event", "freeze");
   const target = intentTarget(body.target, event.change, binding);
   const expectedHeads = digestHead(body.expectedHeads, "request.expectedHeads");
   const origin = body.origin === undefined || body.origin === null ? null : writeOrigin(body.origin, "request.origin");

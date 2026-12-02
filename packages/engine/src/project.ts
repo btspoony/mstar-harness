@@ -759,8 +759,24 @@ export async function readProjectIdentity(context: StoreContext, projectId: stri
   if (resolveCollaborationLocation(context).mode === "remote") {
     const { openRemoteReadView, remoteProjectIdentities } = await import("./collaboration-remote-read.js");
     const view = await openRemoteReadView(context);
-    const identity = remoteProjectIdentities(view, view.projectIds).find((row) => row.id === id);
-    if (identity === undefined) return null;
+    const evidence = view.projects.get(id);
+    // A bound selected project is identity even when its journal never carried a portable project row: the binding id
+    // is the fallback identity, exactly like the projects view.
+    if (evidence === undefined) return null;
+    const identity = remoteProjectIdentities(view, [id]).find((row) => row.id === id);
+    if (identity === undefined) {
+      return {
+        projectId: id,
+        title: id,
+        description: null,
+        relativePath: null,
+        lifecycle: "active",
+        revision: Math.max(1, evidence.revision),
+        registeredAt: null,
+        updatedAt: null,
+        sourceHash: null,
+      };
+    }
     return {
       projectId: id,
       title: identity.title,

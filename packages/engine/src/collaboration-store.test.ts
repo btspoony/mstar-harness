@@ -5298,6 +5298,133 @@ describe("remote outbox lifecycle", () => {
     ).rejects.toMatchObject({ code: "remote.dispatch-refused" });
   });
 
+  test("a legacy project-replace with catalog arrays is inspectable and settles a confirmed receipt", async () => {
+    const cache = await outboxCache("outbox-legacy-project-catalog");
+    const operationId = "00000000-0000-4000-8000-0000000000f1";
+    const intent = await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, operationId));
+    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, operationId));
+    const snapshot = completeSnapshot();
+    const legacyEntities = [
+      ...snapshot.project.catalogEntities,
+      {
+        kind: "document",
+        id: "doc-legacy-roadmap",
+        title: "Legacy roadmap",
+        description: null,
+        documentKind: "roadmap",
+        lifecycle: "active",
+        revision: 2,
+      },
+    ];
+    const legacyEvent = {
+      version: 1,
+      repoKey: cache.fixture.repoKey,
+      projectId: SELECTED_PROJECT.localProjectId,
+      operationId,
+      parents: [OBSERVED_PROJECT_HEAD],
+      change: {
+        kind: "project-replace",
+        project: {
+          ...completeProjectSubject(),
+          catalogEntities: legacyEntities,
+          catalogLinks: snapshot.project.catalogLinks,
+        },
+      },
+    };
+    // A 5.0.1 outbox row stored the document catalog in its frozen request; inspection must still parse it.
+    const lane = new DatabaseSync(cache.dbPath);
+    try {
+      const row = lane.prepare("select request_json from remote_outbox where operation_id = ?").get(operationId) as {
+        request_json?: string;
+      } | undefined;
+      if (typeof row?.request_json !== "string") throw new Error("fixture: the intent recorded no frozen request");
+      const stored = JSON.parse(row.request_json) as Record<string, unknown>;
+      lane.prepare("update remote_outbox set request_json = ? where operation_id = ?").run(
+        JSON.stringify({ ...stored, event: legacyEvent }),
+        operationId,
+      );
+    } finally {
+      lane.close();
+    }
+    const inspected = await readRemoteIntent(cache.context, operationId);
+    const change = (inspected.event as { change?: { project?: { catalogEntities?: unknown[]; catalogLinks?: unknown[] } } } | null)?.change;
+    expect(change?.project?.catalogEntities).toHaveLength(legacyEntities.length);
+    expect(change?.project?.catalogLinks).toHaveLength(snapshot.project.catalogLinks.length);
+    expect(
+      (change?.project?.catalogEntities as Array<{ id: string; documentKind: string | null }>).find(
+        (entity) => entity.id === "doc-legacy-roadmap",
+      ),
+    ).toMatchObject({ documentKind: "other" });
+
+    const reconciled = await reconcileRemoteIntent(
+      cache.context,
+      receiptInput(cache.commit, operationId, attemptId, intent.requestHash, { kind: "unconfirmed", reason: "no-response" }),
+    );
+    expect(reconciled.state).toBe("unconfirmed");
+
+    const confirmed = await recordRemoteReceipt(
+      cache.context,
+      receiptInput(cache.commit, operationId, attemptId, intent.requestHash, confirmedJournal({ event: legacyEvent })),
+    );
+    expect(confirmed).toMatchObject({ state: "confirmed", attemptId });
+  });
+
+  test("historical conflict evidence carrying the legacy catalog arrays is accepted and inspectable", async () => {
+    const cache = await outboxCache("outbox-legacy-conflict-catalog");
+    const operationId = "00000000-0000-4000-8000-0000000000f2";
+    const intent = await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, operationId));
+    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, operationId));
+    const snapshot = completeSnapshot();
+    const legacyProject = {
+      ...completeProjectSubject(),
+      catalogEntities: snapshot.project.catalogEntities,
+      catalogLinks: snapshot.project.catalogLinks,
+    };
+    const competing = forkRecords(cache.fixture).map((record) => ({
+      ...record,
+      event: {
+        ...(record.event as Record<string, unknown>),
+        change: { kind: "project-replace", project: legacyProject },
+      },
+    }));
+    const heads = competing.map((record) => remoteEventHead(record.event as unknown as RemoteEvent)).sort();
+    const conflicted = await recordRemoteReceipt(
+      cache.context,
+      receiptInput(cache.commit, operationId, attemptId, intent.requestHash, {
+        kind: "conflict",
+        expectedHeads: [OBSERVED_PROJECT_HEAD],
+        observedHeads: heads,
+        observedRecords: competing,
+      }),
+    );
+    expect(conflicted.state).toBe("conflict");
+    const inspected = await readRemoteIntent(cache.context, operationId);
+    expect(inspected.state).toBe("conflict");
+  });
+
+  test("an observation whose project document omits the catalog arrays is admitted as an empty catalog", async () => {
+    const cache = await outboxCache("observation-catalog-free");
+    const check = positiveCheck();
+    const snapshot = completeSnapshot(check);
+    const { catalogEntities: _entities, catalogLinks: _links, ...project } = snapshot.project;
+    const result = await ingestRemoteObservation(
+      cache.context,
+      observation(check, {
+        selectorCommit: cache.commit,
+        generation: 3,
+        expectRevision: 1,
+        snapshot: { ...snapshot, project },
+      }),
+    );
+    expect(result.completeness).toBe("complete");
+    expect(observationCompleteness(cache.dbPath)).toBe("complete");
+    const view = await openRemoteReadView(cache.context);
+    // No catalog project row exists, so the project roll-up keeps the bound project id.
+    expect(remoteProjectList(view).items.map(({ project: identity }) => identity)).toEqual([
+      { id: SELECTED_PROJECT.localProjectId, title: SELECTED_PROJECT.localProjectId, description: null, lifecycle: null },
+    ]);
+  });
+
   test("one receipt refusal aggregates the subject's field and history defects together", async () => {
     const cache = await outboxCache("receipt-subject-aggregate");
     const operationId = "00000000-0000-4000-8000-000000000211";

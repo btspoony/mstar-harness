@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { linkCatalogEntities, registerCatalogEntity } from "./catalog.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { bindRemoteAuthority, ingestRemoteObservation } from "./collaboration-remote.js";
 import { completeSnapshot, createRemoteScope, positiveCheck, REMOTE_IDS, submission } from "./remote-scope.fixture.js";
@@ -342,5 +343,42 @@ describe("remote project binding", () => {
     await expect(
       updateProject(context, REMOTE_IDS.projectId, { title: "Renamed" }, 1, { operationId: randomUUID() }),
     ).rejects.toMatchObject({ code: "collaboration.mode-unavailable" });
+  });
+
+  test("a bound project without a catalog project row still links and reads its identity", async () => {
+    const fixture = createRemoteScope(ROOT, "remote-project-identity");
+    const commit = fixture.publish();
+    const context = fixture.context();
+    await bindRemoteAuthority(context, fixture.batch(commit));
+    const check = positiveCheck();
+    const snapshot = completeSnapshot(check);
+    const project = {
+      ...snapshot.project,
+      catalogEntities: snapshot.project.catalogEntities.filter((row) => row.kind !== "project"),
+      catalogLinks: snapshot.project.catalogLinks.filter((row) => row.fromKind !== "project" && row.toKind !== "project"),
+    };
+    await ingestRemoteObservation(context, submission(commit, check, { ...snapshot, project }, 0));
+
+    expect(await projectExists(context, REMOTE_IDS.projectId)).toBe(true);
+    expect(await readProjectIdentity(context, REMOTE_IDS.projectId)).toMatchObject({
+      projectId: REMOTE_IDS.projectId,
+      title: REMOTE_IDS.projectId,
+      description: null,
+      lifecycle: "active",
+    });
+    expect((await readProjectBinding(context, REMOTE_IDS.projectId)).kind).toBe("bound");
+
+    (await initializeStore(context)).close();
+    await registerCatalogEntity(
+      context,
+      { kind: "plan", id: "remote-plan", title: "Remote Plan", rootKind: "plans", relativePath: "remote-plan.md" },
+      { operationId: "remote-plan", actor: "test" },
+    );
+    const linked = await linkCatalogEntities(
+      context,
+      { from: { kind: "plan", id: "remote-plan" }, relation: "belongs-to", to: { kind: "project", id: REMOTE_IDS.projectId } },
+      { operationId: "remote-link", actor: "test" },
+    );
+    expect(linked).toMatchObject({ kind: "plan", id: "remote-plan", revision: 2 });
   });
 });
