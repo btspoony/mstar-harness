@@ -1007,13 +1007,15 @@ export async function readCatalogCompleteness(
     try {
       const location = resolveCollaborationLocation(context);
       if (location.mode === "remote") {
-        // The same active-binding proof `readProjectIdentity` enforces: a
-        // project counts only while the bound selector still names it. An
-        // unbound checkout proves none; a changed selector refuses.
-        for (const project of discovered.filter((entry) => entry.rootKind === "projects")) {
-          if ((await readProjectIdentity(context, project.id)) === null) continue;
-          registered.add(`projects\u0000${project.relativePath}`);
-          registeredProjects.add(projectLocationIdentity(project.relativePath));
+        // Count the BOUND selection's project identities, not on-disk
+        // directories: `readProjectIdentity` proves the active binding still
+        // matches the selector commit/generation, so every selected project is
+        // registered even without a local directory. Discovered directories
+        // remain the gap-detection input below.
+        for (const project of location.selection?.projects ?? []) {
+          if ((await readProjectIdentity(context, project.localProjectId)) === null) continue;
+          registered.add(`projects\u0000${project.localProjectId}`);
+          registeredProjects.add(projectLocationIdentity(project.localProjectId));
         }
       } else {
         const lane = await openCollaborationStore(context, "read");

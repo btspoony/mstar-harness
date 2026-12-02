@@ -378,18 +378,26 @@ describe("catalog discovery \u2014 the completeness query over store.db", () => 
     expect(knowledge.violations.map((violation) => violation.code)).toEqual(["catalog.discovery.missing-document"]);
   });
 
-  test("catalog discovery: remote project completeness uses the active binding proof", async () => {
+  test("catalog discovery: remote project completeness counts bound identities without a local directory", async () => {
     const fixture = createRemoteScope(ROOT, "completeness-remote");
     const commit = fixture.publish();
     const context = fixture.context();
     await bindRemoteAuthority(context, fixture.batch(commit));
     (await initializeStore(context)).close();
-    mkdirSync(join(context.harnessDir, "projects", REMOTE_IDS.projectId), { recursive: true });
-    expect((await readCatalogCompleteness(context, ["projects"])).gaps).toEqual([]);
 
-    // An unbound checkout proves no project: the directory is a gap.
+    // A bound selection is registered authority even with no local project
+    // directory; the count matches the local/mirror `projects` row semantics.
+    const unlocated = await readCatalogCompleteness(context, ["projects"]);
+    expect(unlocated).toMatchObject({ ok: true, gaps: [], registered: 1 });
+
+    mkdirSync(join(context.harnessDir, "projects", REMOTE_IDS.projectId), { recursive: true });
+    expect((await readCatalogCompleteness(context, ["projects"])).registered).toBe(1);
+
+    // An unbound checkout proves no project: nothing is counted, and the
+    // discovered directory becomes a gap.
     rmSync(join(fixture.harness, "collaboration-binding.json"), { force: true });
     const unbound = await readCatalogCompleteness(context, ["projects"]);
+    expect(unbound.registered).toBe(0);
     expect(unbound.gaps.map((gap) => [gap.kind, gap.id])).toEqual([["project", REMOTE_IDS.projectId]]);
 
     // A changed selector refuses instead of counting a project under a stale binding.
