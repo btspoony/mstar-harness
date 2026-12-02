@@ -61,9 +61,9 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 - **Codex** —— 需要 `codex` CLI
   - CLI：`npx @mstar-harness/cli init --target codex`
   - 原生：`codex plugin marketplace add btspoony/mstar-harness --ref main`，再执行 `codex plugin add morning-star-harness@mstar-repo`
-- **Qoder** —— 原生插件安装，见 [Qoder 配置](INSTALL.md#qoder)
-  - CLI：`qoder plugins install /path/to/mstar-harness`，然后 `/plugins reload`
-  - Desktop：在 **Extensions → Plugins → Add Plugins** 导入插件 ZIP
+- **Qoder** —— 从 [Releases](https://github.com/btspoony/mstar-harness/releases) 下载 Qoder ZIP 并安装对应版本的 CLI，见 [Qoder 配置](INSTALL.md#qoder)
+  - Desktop：在 **Extensions → Plugins → Add Plugins** 导入 ZIP
+  - CLI：解压 ZIP，执行 `qoder plugins install /path/to/extracted-plugin`，然后 `/plugins reload`
 - **Antigravity CLI（`agy`）** —— 需要 `agy` CLI
   - CLI：`npx @mstar-harness/cli init --target agy --scope project`
   - 原生：`agy plugin install https://github.com/btspoony/mstar-harness`

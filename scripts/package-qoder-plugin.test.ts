@@ -1,0 +1,144 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { describe, expect, test } from "bun:test";
+import { parse } from "yaml";
+import { isQoderSharedFile, packageQoderPlugin, pinQoderMcp, qoderHostSkill, qoderSkillDocument } from "./package-qoder-plugin.ts";
+
+const root = resolve(import.meta.dir, "..");
+
+describe("Qoder release package", () => {
+  test("ships the Qoder plugin and its runtime resources without other host packages", () => {
+    const temp = mkdtempSync(join(tmpdir(), "mstar-qoder-package-"));
+    try {
+      const archive = packageQoderPlugin(temp);
+      expect(archive).toEndWith(".zip");
+      expect(statSync(archive).size).toBeLessThanOrEqual(20_000_000);
+      const entries = execFileSync("unzip", ["-Z1", archive], { encoding: "utf8" }).split("\n").filter(Boolean);
+      const unpacked = join(temp, "unpacked");
+      execFileSync("unzip", ["-q", archive, "-d", unpacked]);
+      expect(entries).toContain(".qoder-plugin/plugin.json");
+      expect(entries).toContain("README.md");
+      for (const forbidden of [".git/", "node_modules/", ".zcode-plugin/", ".cursor-plugin/", ".claude-plugin/", "packages/", "scripts/"]) {
+        expect(entries.some((entry) => entry.startsWith(forbidden))).toBe(false);
+      }
+      expect(entries.some((entry) => /(^|\/)(\.env(?:\.|$)|\.DS_Store$|__MACOSX\/)/.test(entry))).toBe(false);
+      const manifest = JSON.parse(readFileSync(join(unpacked, ".qoder-plugin/plugin.json"), "utf8"));
+      const project = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+      expect(manifest.version).toBe(project.version);
+      expect(existsSync(join(unpacked, manifest.hooks))).toBe(true);
+      expect(existsSync(join(unpacked, manifest.mcpServers))).toBe(true);
+      const mcp = JSON.parse(readFileSync(join(unpacked, manifest.mcpServers), "utf8"));
+      expect(mcp.mcpServers["morning-star"].args).toContain("mcp");
+      expect(mcp.mcpServers["morning-star"].args.includes(`@mstar-harness/cli@${manifest.version}`)).toBe(true);
+      const hooks = JSON.parse(readFileSync(join(unpacked, manifest.hooks), "utf8"));
+      for (const groups of Object.values(hooks.hooks) as Array<Array<{ hooks: Array<{ command: string }> }>>) {
+        for (const hook of groups.flatMap((group) => group.hooks)) {
+          const match = /\$\{QODER_PLUGIN_ROOT\}\/([^"\s]+)/.exec(hook.command);
+          expect(match).not.toBeNull();
+          expect(existsSync(join(unpacked, match![1]!))).toBe(true);
+        }
+      }
+      const skills = readdirSync(join(root, "skills"), { withFileTypes: true }).filter((entry) => entry.isDirectory() && existsSync(join(root, "skills", entry.name, "SKILL.md")));
+      for (const skill of skills) expect(existsSync(join(unpacked, "skills", skill.name, "SKILL.md"))).toBe(true);
+      for (const directory of ["agents", "commands"]) {
+        for (const file of readdirSync(join(root, directory)).filter((name) => name.endsWith(".md"))) {
+          expect(existsSync(join(unpacked, directory, file))).toBe(true);
+        }
+      }
+      const cwd = join(temp, "work");
+      mkdirSync(cwd);
+      execFileSync("git", ["init", "-q"], { cwd });
+      const bashHook = hooks.hooks.PreToolUse.find((group: { matcher?: string }) => group.matcher === "Bash").hooks[0];
+      const env = { ...process.env, QODER_PLUGIN_ROOT: unpacked };
+      delete env.MSTAR_BRANCH_GUARD;
+      const result = spawnSync("sh", ["-c", bashHook.command], {
+        cwd,
+        env,
+        input: JSON.stringify({ cwd, tool_name: "Bash", tool_input: { command: "git push --force origin main" } }),
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(0);
+      expect(JSON.parse(result.stdout).hookSpecificOutput.permissionDecision).toBe("deny");
+      const hostRoot = join(unpacked, "skills/mstar-host");
+      const hostSkill = readFileSync(join(hostRoot, "SKILL.md"), "utf8");
+      expect(hostSkill).toContain("references/qoder.md");
+      expect(hostSkill).not.toContain("references/zcode.md");
+      expect(existsSync(join(hostRoot, "references/qoder.md"))).toBe(true);
+      expect(existsSync(join(hostRoot, "references/zcode.md"))).toBe(false);
+      expect(readFileSync(join(unpacked, "skills/mstar-iteration/references/phase-1-prepare.md"), "utf8")).toContain("mstar plan bind --workflow <id>");
+      expect(readFileSync(join(unpacked, "skills/mstar-issue-mirror/references/linear-mcp.md"), "utf8")).not.toContain("## DSH specifics");
+      for (const entry of entries.filter((name) => name.startsWith("skills/") && name.endsWith(".md"))) {
+        const body = readFileSync(join(unpacked, entry), "utf8");
+        expect(body).not.toMatch(/(?:mstar-host\/)?references\/(?:agy|codex|cursor|devin|dsh|kimi|omp|opencode|zcode)(?:[-\w]*)?\.md/i);
+        expect(body).not.toMatch(/\b(?:agy|opencode|dsh|codex|zcode|kimi|devin|omp|antigravity)\b/i);
+        expect(body).not.toMatch(/\bCursor\b|(?:~\/|\/)\.cursor\//);
+      }
+      const hostInputs = execFileSync("git", ["ls-files", "-z", "--", "skills/mstar-host/references"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
+      for (const file of hostInputs.filter((file) => !isQoderSharedFile(file))) {
+        expect(existsSync(join(unpacked, file))).toBe(false);
+      }
+      expect(() => packageQoderPlugin(temp)).toThrow(/already exists/);
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  test("CLI writes the archive path for the release workflow", () => {
+    const temp = mkdtempSync(join(tmpdir(), "mstar-qoder-cli-"));
+    try {
+      const output = join(temp, "output");
+      const githubOutput = join(temp, "github-output");
+      mkdirSync(output);
+      writeFileSync(githubOutput, "");
+      const stdout = execFileSync(process.execPath, [join(root, "scripts/package-qoder-plugin.ts"), "--", output], {
+        cwd: root,
+        env: { ...process.env, GITHUB_OUTPUT: githubOutput },
+        encoding: "utf8",
+      }).trim();
+      expect(stdout.startsWith(output)).toBe(true);
+      expect(existsSync(stdout)).toBe(true);
+      expect(readFileSync(githubOutput, "utf8")).toContain(`archive=${stdout}`);
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  test("excludes local state and other hosts' private files", () => {
+    for (const file of ["skills/demo/.env.production", "skills/demo/node_modules/index.js", "skills/demo/secrets.env", "skills/demo/secrets/token.json", "skills/demo/credentials.json", "skills/demo/id_rsa", "skills/demo/private.pem", "skills/demo/debug.log", "skills/mstar-host/references/zcode.md"]) {
+      expect(isQoderSharedFile(file)).toBe(false);
+    }
+    expect(isQoderSharedFile("skills/mstar-host/references/qoder.md")).toBe(true);
+    expect(isQoderSharedFile("skills/demo/references/guide.md")).toBe(true);
+  });
+
+  test("pins prerelease MCP launches to the plugin version", () => {
+    const version = "1.2.3-alpha.4";
+    const config = JSON.stringify({ mcpServers: { "morning-star": { command: "npx", args: ["@mstar-harness/cli", "mcp"] } } });
+    const args = JSON.parse(pinQoderMcp(config, version)).mcpServers["morning-star"].args;
+    expect(args.includes(`@mstar-harness/cli@${version}`)).toBe(true);
+    expect(args).toContain("mcp");
+    expect(() => pinQoderMcp(JSON.stringify({ mcpServers: {} }), version)).toThrow(/repair/);
+  });
+
+  test("refuses to project incompatible or dangling host references", () => {
+    expect(() => qoderHostSkill("---\nname: synthetic\n---\n")).toThrow(/no longer matches/);
+    expect(() => qoderSkillDocument("skills/example/SKILL.md", "Read mstar-host/references/dsh.md")).toThrow(/unavailable host reference/);
+  });
+
+  test("release builds the archive before publishing and attaches it to GitHub Release", () => {
+    const workflow = parse(readFileSync(join(root, ".github/workflows/release.yml"), "utf8"));
+    const steps = workflow.jobs.release.steps as Array<Record<string, unknown>>;
+    const build = steps.findIndex((step) => step.id === "qoder_package");
+    const publish = steps.findIndex((step) => step.name === "Publish @mstar-harness/engine");
+    const release = steps.find((step) => step.name === "Create GitHub Release")!;
+    expect(build).toBeGreaterThanOrEqual(0);
+    expect(build).toBeLessThan(publish);
+    expect(String(steps[build]!.run)).toContain("scripts/package-qoder-plugin.ts");
+    expect((release.with as Record<string, unknown>).files).toContain("steps.qoder_package.outputs.archive");
+    expect((release.with as Record<string, unknown>).fail_on_unmatched_files).toBe(true);
+    const prep = parse(readFileSync(join(root, ".github/workflows/release-prep.yml"), "utf8"));
+    expect(prep.jobs.prepare.steps.some((step: { run?: string }) => step.run?.includes("scripts/package-qoder-plugin.ts"))).toBe(true);
+  });
+});

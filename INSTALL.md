@@ -270,21 +270,23 @@ The LLM-fallbacks row is optional and must carry the **pinned** version: an unpi
 
 ### Qoder
 
-Qoder uses native plugin installation; `mstar-harness init` and `doctor` do not have a Qoder target. With a local checkout, install into Qoder CLI and reload:
+Download `morning-star-harness-qoder-v<version>.zip` from the desired [GitHub Release](https://github.com/btspoony/mstar-harness/releases); older releases may not include it. In Qoder Desktop, import the ZIP via **Extensions → Plugins → Add Plugins → Import plugin**. In Qoder CLI, extract it to a directory and install that directory:
 
 ```bash
-qoder plugins validate /path/to/mstar-harness
-qoder plugins install /path/to/mstar-harness
+qoder plugins validate /path/to/extracted-plugin
+qoder plugins install /path/to/extracted-plugin
 # In the Qoder CLI session: /plugins reload
 ```
 
-Qoder Desktop imports a ZIP via **Extensions → Plugins → Add Plugins → Import plugin**. From a committed checkout, create a ZIP containing the plugin at its root:
+The ZIP contains Qoder's manifest, hooks, MCP configuration, shared skills, commands, and agents, but not other hosts' plugin packages. Node >=24.18.0 and `npx` must be on PATH. Install the CLI matching the ZIP's version with `npm install -g @mstar-harness/cli@<version>` (replace `<version>` with the version without `v`); coordinated workflows use `mstar` on PATH. The ZIP's MCP launch uses the same version and may need network access to npm. Select `/morning-star-harness:pm` after installation; named roles are registered as `morning-star-harness:<role-id>`. Qoder uses native installation only: `mstar-harness init` and `doctor` have no Qoder target. Plugin discovery does not prove hook or MCP execution.
+
+Maintainers can build the ZIP from a checkout with Bun, Git, and `zip` installed:
 
 ```bash
-git archive --format=zip --output=morning-star-harness-qoder.zip HEAD
+bun run release:package-qoder -- /path/to/output-directory
 ```
 
-The archive contains only committed files at `HEAD`; commit or otherwise include intended changes before packaging. The plugin reuses `skills/`, `commands/`, `agents/`, the Qoder-specific hook declarations, and `.zcode-plugin/mcp.json` for the shared `npx @mstar-harness/cli mcp` launch. Node >=24.18.0 must be on PATH. Select `/morning-star-harness:pm` after installation; named roles are registered as `morning-star-harness:<role-id>`. Reload or start a new session and verify the components in that environment; static validation alone does not prove hook or MCP execution.
+The packager uses tracked shared resources and the working-tree versions of those files. It refuses an existing output file; remove that generated ZIP or choose another output directory to rebuild.
 
 ### Antigravity CLI (`agy`)
 
@@ -348,7 +350,7 @@ All supported hosts launch the CLI with `npx @mstar-harness/cli mcp`: host-nativ
 | Kimi | Kimi TUI: `/plugins install https://github.com/btspoony/mstar-harness`, then `/plugins reload`. | `.kimi-plugin/mcp.json` runs `command: "npx"` with args `["@mstar-harness/cli", "mcp"]`. |
 | Devin | Web Customize > Plugins: add `btspoony/mstar-harness`, or `devin plugins install btspoony/mstar-harness`. | `.devin-plugin/plugin.json` inline `mcpServers` runs `npx @mstar-harness/cli mcp`. |
 | ZCode | Install **morning-star-harness** from the `mstar-local` marketplace (see [ZCode](#zcode)). | `.zcode-plugin/mcp.json` runs `command: "npx"` with args `["@mstar-harness/cli", "mcp"]`. |
-| Qoder | Install the plugin as described in [Qoder](#qoder). | `.qoder-plugin/plugin.json` points to the shared `.zcode-plugin/mcp.json` launch. |
+| Qoder | Install the ZIP as described in [Qoder](#qoder). | The packaged `.qoder-plugin/mcp.json` launches the CLI version matching the ZIP through `npx`. |
 | Antigravity CLI (`agy`) | `agy plugin install https://github.com/btspoony/mstar-harness` (or `npx @mstar-harness/cli init --target agy`). | Root `mcp_config.json` (active with plugin) or `agy mcp add morning-star npx @mstar-harness/cli mcp` (`~/.gemini/config/mcp_config.json`). |
 
 There is no separate MCP package, committed per-host stdio bundle, or native bridge.
