@@ -230,7 +230,7 @@ async function callWorktreeCheck(resolver: ResolveContext, args: Record<string, 
     await client.connect(clientEnd);
     const result = await client.callTool({
       name: "mstar_worktree",
-      arguments: withAction("worktree.check", { workflow: "wf-absent", plan: "p-absent", ...args }),
+      arguments: withAction("worktree.check", args),
     });
     if (result.structuredContent !== undefined) return result.structuredContent as CommandEnvelope;
     const text = (result.content ?? []).filter((block) => block.type === "text").map((block) => block.text).join("\n");
@@ -319,7 +319,7 @@ describe("MCP harness root", () => {
     const previousCwd = process.cwd();
     process.chdir(fixture.cwd);
     try {
-      const envelope = await callWorktreeCheck(createContextResolver(), { harness: fixture.harness });
+      const envelope = await callWorktreeCheck(createContextResolver(), { workflow: "wf-absent", plan: "p-absent", harness: fixture.harness });
       // why: The refusal echoes the authority it actually read, which is the
       // outside-cwd harness the call named.
       expect(envelope).toMatchObject({ status: "refused", code: "worktree.l1.workflow-not-found" });
@@ -1891,5 +1891,56 @@ describe("MCP per-call root selectors and operation targets", () => {
     } finally {
       process.chdir(previousCwd);
     }
+  });
+});
+
+/** Main worktree checkout (with its `.mstar`) plus one green commit inside `base..HEAD`. */
+function boundaryCheckFixture(root: string): { repo: string; harness: string; base: string } {
+  const repo = gitMainWorktree(root, "repo");
+  writeFileSync(path.join(repo, "ready.txt"), "ready\n");
+  execFileSync("git", ["add", "-A"], { cwd: repo });
+  execFileSync("git", ["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "commit", "-q", "-m", "green boundary"], { cwd: repo });
+  const base = execFileSync("git", ["rev-parse", "HEAD~1"], { cwd: repo, encoding: "utf8" }).trim();
+  return { repo, harness: path.join(repo, ".mstar"), base };
+}
+
+/** A connection-level root pin, the shape a pinned transport hands the registration. */
+function pinnedResolver(harness: string): ResolveContext {
+  const pinned: ResolveContext = () => ({
+    cwd: path.dirname(harness),
+    controlRoot: harness,
+    versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+    signal: new AbortController().signal,
+    effects: createMcpEffects([]),
+  });
+  Object.defineProperty(pinned, "defaultHarness", { value: harness, enumerable: true });
+  return pinned;
+}
+
+describe("MCP worktree check commit boundary", () => {
+  test("an unpinned call executes the boundary check with the harness selector and typed payload", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-commit-boundary-unpinned-"));
+    roots.push(root);
+    const fixture = boundaryCheckFixture(root);
+    const envelope = await callWorktreeCheck(createContextResolver(), {
+      harness: fixture.harness,
+      commitBoundary: { repo: fixture.repo, base: fixture.base, head: "HEAD", testCommand: "test -f ready.txt" },
+    });
+    expect(envelope).toMatchObject({ status: "ok", code: "worktree.check.ok" });
+    expect((envelope.data as { violations?: unknown[] }).violations).toEqual([]);
+  });
+
+  test("a pinned call executes after the adapter injects its default harness", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "mcp-commit-boundary-pinned-"));
+    roots.push(root);
+    const fixture = boundaryCheckFixture(root);
+    // why: the call names NO root - a pinned connection injects `defaultHarness`
+    // into the handler input after admission, so the selector must tolerate the
+    // transport-owned `harness` field instead of refusing it as a conflict.
+    const envelope = await callWorktreeCheck(pinnedResolver(fixture.harness), {
+      commitBoundary: { repo: fixture.repo, base: fixture.base, head: "HEAD", testCommand: "test -f ready.txt" },
+    });
+    expect(envelope).toMatchObject({ status: "ok", code: "worktree.check.ok" });
+    expect((envelope.data as { violations?: unknown[] }).violations).toEqual([]);
   });
 });
