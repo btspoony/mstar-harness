@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { linkCatalogEntities, registerCatalogEntity } from "./catalog.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { bindRemoteAuthority, ingestRemoteObservation } from "./collaboration-remote.js";
-import { completeSnapshot, createRemoteScope, positiveCheck, REMOTE_IDS, submission } from "./remote-scope.fixture.js";
+import { completeSnapshot, createRemoteScope, positiveCheck, REMOTE_IDS, SECOND_IDS, submission } from "./remote-scope.fixture.js";
 import { initializeCollaborationStore, openCollaborationStore, writeCollaborationBinding } from "./collaboration-store.js";
 import { captureIssue, listIssues } from "./issue.js";
 import { addMilestone } from "./milestone-store.js";
@@ -447,5 +447,51 @@ describe("remote project binding", () => {
         { operationId: "remote-link-stale", actor: "test" },
       ),
     ).toMatchObject({ kind: "plan", id: "remote-plan-stale", revision: 2 });
+  });
+
+  test("a selector advance with the old binding active refuses identity, show and link", async () => {
+    const fixture = createRemoteScope(ROOT, "remote-selector-advance");
+    const first = fixture.publish();
+    const context = fixture.context();
+    await bindRemoteAuthority(context, fixture.batch(first));
+    expect(await projectExists(context, REMOTE_IDS.projectId)).toBe(true);
+
+    // A new selector generation selects the same project plus a new one, while the old binding file stays active.
+    fixture.publish({
+      generation: 4,
+      projects: [
+        {
+          localProjectId: REMOTE_IDS.projectId,
+          provider: "linear",
+          workspaceId: REMOTE_IDS.workspaceId,
+          teamId: REMOTE_IDS.teamId,
+          projectId: REMOTE_IDS.providerProjectId,
+          journalIssueId: REMOTE_IDS.journalIssueId,
+          writerId: REMOTE_IDS.writerId,
+        },
+        {
+          localProjectId: SECOND_IDS.projectId,
+          provider: "linear",
+          workspaceId: REMOTE_IDS.workspaceId,
+          teamId: REMOTE_IDS.teamId,
+          projectId: SECOND_IDS.providerProjectId,
+          journalIssueId: SECOND_IDS.journalIssueId,
+          writerId: REMOTE_IDS.writerId,
+        },
+      ],
+    });
+
+    for (const projectId of [REMOTE_IDS.projectId, SECOND_IDS.projectId]) {
+      await expect(projectExists(context, projectId)).rejects.toMatchObject({ code: "collaboration.stale-binding" });
+      await expect(readProjectIdentity(context, projectId)).rejects.toMatchObject({ code: "collaboration.stale-binding" });
+      await expect(readProjectBinding(context, projectId)).rejects.toMatchObject({ code: "collaboration.stale-binding" });
+    }
+    await expect(
+      linkCatalogEntities(
+        context,
+        { from: { kind: "plan", id: "remote-plan-unwritten" }, relation: "belongs-to", to: { kind: "project", id: SECOND_IDS.projectId } },
+        { operationId: "remote-link-advance", actor: "test" },
+      ),
+    ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
   });
 });

@@ -744,6 +744,18 @@ function projectRow(db: StoreDb, projectId: string): ProjectIdentity | null {
   };
 }
 
+/** An evidence gap in one project's observation; selector/binding/cache refusals are NOT gaps. */
+function observationGap(error: unknown): boolean {
+  if (!(error instanceof StoreError)) return false;
+  const code = String(error.code);
+  return (
+    code === "remote.unavailable" ||
+    code === "remote.effect-conflict" ||
+    code === "collaboration.observation-incomplete" ||
+    code === "collaboration.observation-stale"
+  );
+}
+
 /**
  * One project identity row, or `null` when the project is not registered. The
  * collaboration lane is collaboration authority in local/mirror mode; a remote
@@ -755,9 +767,22 @@ export async function readProjectIdentity(context: StoreContext, projectId: stri
   const location = resolveCollaborationLocation(context);
   if (location.mode === "remote") {
     // The admitted selection/binding is the existence proof; an observation only enriches the optional metadata.
-    const selected = location.selection?.projects.some((project) => project.localProjectId === id) ?? false;
+    const selection = location.selection;
+    const selected = selection?.projects.some((project) => project.localProjectId === id) ?? false;
     const binding = readCollaborationBinding(context);
     if (!selected || binding === null || binding.version !== 3 || binding.state !== "active") return null;
+    if (
+      selection === undefined ||
+      binding.selectorCommit !== selection.commit ||
+      binding.generation !== selection.generation
+    ) {
+      throw new StoreError(
+        "collaboration.stale-binding",
+        `This checkout is bound to selector commit ${binding.selectorCommit} generation ${String(binding.generation)}, ` +
+          `but the origin now publishes ${selection?.commit ?? "no selector"} generation ${String(selection?.generation ?? "none")}. ` +
+          "Project existence is not proven by a new selector while the old binding stays active; complete the reviewed remote bind and retry. Nothing was read as authority.",
+      );
+    }
     const fallback: ProjectIdentity = {
       projectId: id,
       title: id,
@@ -769,9 +794,11 @@ export async function readProjectIdentity(context: StoreContext, projectId: stri
       updatedAt: null,
       sourceHash: null,
     };
+    const { openRemoteReadView, remoteProjectIdentities } = await import("./collaboration-remote-read.js");
+    // Only the OBSERVATION may be absent/incomplete/unavailable/stale here. Selector, binding and cache-authority
+    // refusals propagate: existence is never granted by a predecessor or a mismatched generation.
+    const view = await openRemoteReadView(context);
     try {
-      const { openRemoteReadView, remoteProjectIdentities } = await import("./collaboration-remote-read.js");
-      const view = await openRemoteReadView(context);
       const identity = remoteProjectIdentities(view, [id]).find((row) => row.id === id);
       if (identity !== undefined) {
         return {
@@ -786,11 +813,10 @@ export async function readProjectIdentity(context: StoreContext, projectId: stri
           sourceHash: null,
         };
       }
-      return { ...fallback, revision: Math.max(1, view.projects.get(id)?.revision ?? 1) };
-    } catch {
-      // A missing, incomplete, unavailable or stale observation (or a cache read problem) never erases the admitted identity.
-      return fallback;
+    } catch (error) {
+      if (!observationGap(error)) throw error;
     }
+    return { ...fallback, revision: Math.max(1, view.projects.get(id)?.revision ?? 1) };
   }
   const handle = await openCollaborationStore(context, "read");
   try {
