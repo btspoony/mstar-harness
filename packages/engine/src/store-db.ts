@@ -111,6 +111,8 @@ export type StoreErrorCode =
   | "remote.dispatch-refused"
   | "remote.effect-pending"
   | "remote.effect-mismatch"
+  | "migration.output-exists"
+  | "migration.publish-failed"
   | "collaboration.cutover-required"
   | "collaboration.restore-legacy-catalog"
   | "catalog.duplicate"

@@ -867,7 +867,9 @@ function provenanceLink(value: unknown, path: string, errors?: string[]): Record
   };
 }
 
-const PROJECT_MOVE_KEYS = ["eventId", "fromProject", "toProject", "actor", "reason", "occurredAt", "issueRevision"] as const;
+const PROJECT_MOVE_KEYS = [
+  "eventId", "fromProject", "toProject", "actor", "reason", "occurredAt", "recordedAt", "issueRevision",
+] as const;
 
 function projectMove(value: unknown, path: string, errors?: string[]): Record<string, unknown> {
   const body = record(value, path);
@@ -879,6 +881,7 @@ function projectMove(value: unknown, path: string, errors?: string[]): Record<st
     actor: collected(errors, () => text(body.actor, `${path}.actor`), ""),
     reason: collected(errors, () => text(body.reason, `${path}.reason`), ""),
     occurredAt: collected(errors, () => instant(body.occurredAt, `${path}.occurredAt`), ""),
+    recordedAt: collected(errors, () => nullableInstant(body.recordedAt, `${path}.recordedAt`), null),
     issueRevision: collected(errors, () => nonNegativeInteger(body.issueRevision, `${path}.issueRevision`), 0),
   };
 }
@@ -2535,6 +2538,7 @@ type FreezeRequestPlan = Readonly<{
   requestJson: string;
   executionJson: string | null;
   result: unknown | null;
+  migrationKey: string | null;
   guard?: (observed: { observationRevision: number }, db: StoreDb) => void;
 }>;
 
@@ -2546,7 +2550,7 @@ type FreezeRequestPlan = Readonly<{
  * about what a frozen intent is.
  */
 function freezeIntentOn(handle: CollaborationStoreHandle, plan: FreezeRequestPlan): RemoteIntent {
-  const { binding, event, target, executionKey, requestHash, requestJson, executionJson, result, guard } = plan;
+  const { binding, event, target, executionKey, requestHash, requestJson, executionJson, result, migrationKey, guard } = plan;
   const db = handle.db;
   const stored = db
     .prepare(
@@ -2607,8 +2611,18 @@ function freezeIntentOn(handle: CollaborationStoreHandle, plan: FreezeRequestPla
   guard?.({ observationRevision: observationRevisionOf(db, binding.generation, binding.projectKey) }, db);
   db.prepare(
     "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, " +
-      "execution_key_json, state, created_at, updated_at) values (?, ?, ?, ?, ?, ?, 'enqueued', ?, ?)",
-  ).run(event.operationId, binding.generation, binding.projectKey, requestHash, requestJson, executionJson, at, at);
+      "execution_key_json, state, created_at, updated_at, migration_key) values (?, ?, ?, ?, ?, ?, 'enqueued', ?, ?, ?)",
+  ).run(
+    event.operationId,
+    binding.generation,
+    binding.projectKey,
+    requestHash,
+    requestJson,
+    executionJson,
+    at,
+    at,
+    migrationKey,
+  );
   return {
     version: 1,
     operationId: event.operationId,
@@ -2711,6 +2725,7 @@ export async function prepareRemoteIntent(
     requestJson,
     executionJson,
     result: result ?? null,
+    migrationKey: null,
     ...(guard === undefined ? {} : { guard }),
   };
   if (reservation === undefined || reservation === null) return withRemoteCacheWrite(context, (handle) => freezeIntentOn(handle, plan));
@@ -4080,24 +4095,23 @@ function settleReceiptOn(
   };
 }
 
-/** note: One item of an admitted batch: the frozen request the host performs and its own attempt id. */
+/**
+ * note: One window item of an admission. `outstanding` carries the request the host performs in
+ * array order; `replayed` names a durable outcome of this migration that is never sent again.
+ */
 export type RemoteMigrationPermitItem = Readonly<{
   operationId: string;
-  attemptId: string;
+  state: "replayed" | "outstanding";
+  intentState: RemoteIntentState;
+  attemptId: string | null;
   requestHash: string;
   frozenRequest: RemoteIntentRequest;
 }>;
 
-export type RemoteBatchExcluded = Readonly<{
-  operationId: string;
-  issueRef: string | null;
-  state: RemoteIntentState;
-}>;
-
 /**
- * note: `migrate-admit`: either the one permit for this admission's frozen items, or — when every
- * item of the slice already holds an attempt or a recorded outcome — the state answer, which never
- * authorizes a second send.
+ * note: `migrate-admit`: either the one permit for this admission's window, or — when every window
+ * item already holds a recorded non-abandoned outcome — the state answer, which never authorizes a
+ * send.
  */
 export type RemoteBatchAdmission =
   | Readonly<{
@@ -4110,9 +4124,8 @@ export type RemoteBatchAdmission =
       from: number;
       total: number;
       permits: readonly RemoteMigrationPermitItem[];
-      excluded: readonly RemoteBatchExcluded[];
     }>
-  | Readonly<{ kind: "state"; batchId: string; attemptId: string; excluded: readonly RemoteBatchExcluded[] }>;
+  | Readonly<{ kind: "state"; batchId: string; attemptId: string; permits: readonly RemoteMigrationPermitItem[] }>;
 
 /** note: `migrate-receipt`: one settlement per item, one observation-base invalidation. */
 export type RemoteBatchReceiptItem = Readonly<{
@@ -4148,7 +4161,6 @@ function migrationDocument(raw: unknown): ParsedMigration {
   collected(errors, () => positiveInteger(source.epoch, "manifest.source.epoch"), 0);
   const milestones = collected(errors, () => list(body.milestones, "manifest.milestones"), [] as readonly unknown[]);
   const entries = collected(errors, () => list(body.issues, "manifest.issues"), [] as readonly unknown[]);
-  const seen = new Set<string>();
   const issues = entries.map((entry, index) => {
     const path = `manifest.issues[${index}]`;
     const item = collected(errors, () => record(entry, path), {} as Record<string, unknown>);
@@ -4162,10 +4174,6 @@ function migrationDocument(raw: unknown): ParsedMigration {
       },
       "" as IssueRef,
     );
-    if (issueRef !== "") {
-      if (seen.has(issueRef)) errors.push(`${path}.issueRef: repeats ${issueRef}; a manifest names each issue once`);
-      seen.add(issueRef);
-    }
     const subject = { ...item };
     delete subject.issueRef;
     return { issueRef, subject };
@@ -4186,6 +4194,8 @@ function freezePlanOf(
   target: string | null,
   expectedHeads: readonly string[],
   guard: (observed: { observationRevision: number }, db: StoreDb) => void,
+  origin: RemoteWriteOrigin | null,
+  migrationKey: string | null,
 ): FreezeRequestPlan {
   const frozen = { binding, event, target, expectedHeads };
   return {
@@ -4195,19 +4205,49 @@ function freezePlanOf(
     expectedHeads,
     executionKey: null,
     requestHash: createHash("sha256").update(canonicalJson(frozen), "utf8").digest("hex"),
-    requestJson: canonicalJson(frozen),
+    requestJson: origin === null ? canonicalJson(frozen) : canonicalJson({ ...frozen, origin }),
     executionJson: null,
     result: null,
+    migrationKey,
     guard,
   };
 }
 
+type MigrationOutboxRow = Readonly<{
+  operationId: string;
+  migrationKey: string;
+  state: RemoteIntentState;
+  attemptId: string | null;
+  requestHash: string;
+  requestJson: string;
+  batchId: string | null;
+  createdAt: string;
+}>;
+
+type MigrationWindowPlan =
+  | Readonly<{ kind: "replayed"; operationId: string }>
+  | Readonly<{ kind: "outstanding"; issueRef: IssueRef | null; keyPart: string; position: number; attempt: number }>;
+
+function replayedPermit(db: StoreDb, operationId: string): RemoteMigrationPermitItem {
+  const row = intentRow(db, operationId);
+  const stored = storedRequest(row);
+  return {
+    operationId,
+    state: "replayed",
+    intentState: row.state,
+    attemptId: row.attemptId,
+    requestHash: row.requestHash,
+    frozenRequest: stored.request,
+  };
+}
+
 /**
- * `migrate-admit` / `admitRemoteBatch`: one complete observation authorizes one bounded batch. Every
- * item is frozen as its own `remote_outbox` intent with an id derived from `(migrationId, issueRef)`
- * (`:milestones` for the one project-replace), the batch record binds them to this observation, and
- * each fresh item is marked `unconfirmed` with its own attempt before the permit is returned. The
- * whole admission is one transaction: a refusal anywhere leaves no intent, no batch and no attempt.
+ * `migrate-admit` / `admitRemoteBatch`: one complete observation authorizes one bounded window. A
+ * migration item is addressed by its key `(migrationId, issueRef)` — `(migrationId, "milestones")`
+ * for the one project-replace — recorded in `remote_outbox.migration_key`; its operation id is
+ * derived per attempt, so a re-admission after a provably-unsent attempt never reuses an id. Only the
+ * requested window is validated: an observation that already carries an earlier window's real
+ * effects is the expected input to the next window. The whole admission is one transaction.
  */
 export async function admitRemoteBatch(
   context: StoreContext,
@@ -4232,33 +4272,6 @@ export async function admitRemoteBatch(
     );
   }
   const scope = await readWriteScope(context, manifest.projectId);
-  const observedRefs = new Set(
-    scope.snapshot.issues.flatMap((issue) => (issue.mstar === null ? [] : [issue.mstar.issueRef])),
-  );
-  for (const item of manifest.issues) {
-    if (!observedRefs.has(item.issueRef)) continue;
-    throw new StoreError(
-      "remote.scope-mismatch",
-      `Issue ${item.issueRef} is already bound to an observed provider issue, so this migration would create a second ` +
-        "identity for it. Export that project after the authority has retired its lane, or migrate only the unbound " +
-        "issues; nothing was admitted.",
-      { issueRef: item.issueRef },
-    );
-  }
-  const observedMilestones = new Set(scope.snapshot.project.milestones.map((entry) => entry.milestoneId));
-  manifest.milestones.forEach((entry, offset) => {
-    const milestone = record(entry, `manifest.milestones[${offset}]`);
-    if (typeof milestone.milestoneId !== "string" || milestone.milestoneId === "") {
-      invalid(`manifest.milestones[${offset}].milestoneId`, "must be a non-empty string");
-    }
-    if (!observedMilestones.has(milestone.milestoneId)) return;
-    throw new StoreError(
-      "remote.scope-mismatch",
-      `Milestone ${milestone.milestoneId} already exists in the observed project journal, so a project-replace would ` +
-        "repeat its identity. Nothing was admitted.",
-      { milestoneId: milestone.milestoneId },
-    );
-  });
   const withMilestones = manifest.milestones.length > 0 && index === 0;
   const capacity = REMOTE_MIGRATION_BATCH_LIMIT - (withMilestones ? 1 : 0);
   const slice = manifest.issues.slice(index, index + capacity);
@@ -4269,116 +4282,279 @@ export async function admitRemoteBatch(
         "nothing. Inspect the manifest's issue count; nothing was admitted.",
     );
   }
-  const guard = proveSampledBase(manifest.projectId, scope.observationRevision, undefined);
-  const milestoneOperationId = derivedOperationUuid(`migrate:${manifest.migrationId}:milestones`);
-  const planned: Array<Readonly<{ operationId: string; issueRef: IssueRef | null; plan: FreezeRequestPlan }>> = [];
-  for (const [offset, item] of slice.entries()) {
-    const operationId = derivedOperationUuid(`migrate:${manifest.migrationId}:${item.issueRef}`);
-    const event = remoteEvent(
-      {
-        version: 1,
-        repoKey: scope.location.repoKey,
-        projectId: scope.binding.projectKey,
-        operationId,
-        parents: [],
-        change: { kind: "issue-create", issueRef: item.issueRef, mstar: item.subject },
-      },
-      scope.binding,
-      undefined,
-      `manifest.issues[${String(index + offset)}]`,
-      "freeze",
-    );
-    const target = intentTarget(null, event.change, scope.binding);
-    planned.push({ operationId, issueRef: item.issueRef, plan: freezePlanOf(scope.binding, event, target, [], guard) });
+  const windowRefs = new Set<string>();
+  for (const item of slice) {
+    if (windowRefs.has(item.issueRef)) {
+      throw new StoreError(
+        "remote.input-invalid",
+        `The window repeats issue ${item.issueRef}; one admission names each issue once. Nothing was admitted.`,
+        { issueRef: item.issueRef },
+      );
+    }
+    windowRefs.add(item.issueRef);
   }
+  const observedRefs = new Set(
+    scope.snapshot.issues.flatMap((issue) => (issue.mstar === null ? [] : [issue.mstar.issueRef])),
+  );
+  const observedMilestones = new Set(scope.snapshot.project.milestones.map((entry) => entry.milestoneId));
   const head = scope.snapshot.project.head ?? [];
-  if (withMilestones) {
-    const event = remoteEvent(
-      {
-        version: 1,
-        repoKey: scope.location.repoKey,
-        projectId: scope.binding.projectKey,
-        operationId: milestoneOperationId,
-        parents: head,
-        change: {
-          kind: "project-replace",
-          project: {
-            projectId: scope.binding.projectKey,
-            milestones: [...scope.snapshot.project.milestones, ...manifest.milestones],
-          },
-        },
-      },
-      scope.binding,
-      undefined,
-      "manifest.milestones",
-      "freeze",
-    );
-    const target = intentTarget(scope.binding.journalIssueId, event.change, scope.binding);
-    planned.push({ operationId: milestoneOperationId, issueRef: null, plan: freezePlanOf(scope.binding, event, target, head, guard) });
-  }
-  const origin = canonicalJson({ migrationId: manifest.migrationId });
+  const guard = proveSampledBase(manifest.projectId, scope.observationRevision, undefined);
+  const keyOf = (part: string): string => `${manifest.migrationId}:${part}`;
+  const windowKeys = [...slice.map((item) => keyOf(item.issueRef)), ...(withMilestones ? [keyOf("milestones")] : [])];
+  const originJson = canonicalJson({ migrationId: manifest.migrationId });
+  const manifestDigest = createHash("sha256")
+    .update(typeof rawManifest === "string" ? rawManifest : JSON.stringify(rawManifest), "utf8")
+    .digest("hex");
+
   return withRemoteCacheWrite(context, (handle) => {
     const db = handle.db;
-    if (manifest.milestones.length > 0 && !withMilestones) {
-      const recorded = db.prepare("select 1 as found from remote_outbox where operation_id = ?").get(milestoneOperationId) ?? undefined;
-      if (recorded === undefined) {
+    const generation = scope.binding.generation;
+    const projectKey = scope.binding.projectKey;
+    const recordedRows = (
+      db
+        .prepare(
+          "select operation_id, migration_key, state, attempt_id, request_hash, request_json, batch_id, created_at " +
+            `from remote_outbox where project_key = ? and migration_key in (${windowKeys.map(() => "?").join(", ")}) ` +
+            "order by created_at, operation_id",
+        )
+        .all(projectKey, ...windowKeys) as Array<Record<string, unknown>>
+    ).map((row): MigrationOutboxRow => {
+      const state = row.state;
+      if (
+        typeof row.operation_id !== "string" ||
+        typeof row.migration_key !== "string" ||
+        typeof row.request_hash !== "string" ||
+        typeof row.request_json !== "string" ||
+        typeof row.created_at !== "string" ||
+        typeof state !== "string" ||
+        !INTENT_STATES.includes(state as RemoteIntentState)
+      ) {
         throw new StoreError(
-          "remote.scope-mismatch",
-          "The manifest carries milestones, and one milestone set is admitted only with --from 0 (it is one " +
-            "project-replace for the whole set). Nothing was admitted.",
-          { milestones: manifest.milestones.length },
+          "collaboration.unreadable",
+          "A recorded migration intent is unreadable, so this window cannot be classified. Nothing was admitted.",
         );
       }
+      return {
+        operationId: row.operation_id,
+        migrationKey: row.migration_key,
+        state: state as RemoteIntentState,
+        attemptId: typeof row.attempt_id === "string" ? row.attempt_id : null,
+        requestHash: row.request_hash,
+        requestJson: row.request_json,
+        batchId: typeof row.batch_id === "string" ? row.batch_id : null,
+        createdAt: row.created_at,
+      };
+    });
+    const byKey = new Map<string, MigrationOutboxRow[]>();
+    for (const row of recordedRows) {
+      const history = byKey.get(row.migrationKey);
+      if (history === undefined) byKey.set(row.migrationKey, [row]);
+      else history.push(row);
     }
-    const ids = planned.map((entry) => entry.operationId);
-    const blocking = db
+    const historyOf = (key: string): readonly MigrationOutboxRow[] => byKey.get(key) ?? [];
+
+    // A migration runs its own FIFO: an unsettled intent of another owner blocks, but a conflict
+    // whose resolved_by chain reaches a confirmed repair that the observation carries as its single
+    // current head is settled history (the dispatchRemoteIntent exemption). A withdrawn repair blocks.
+    const chain = outboxChain(db, generation, projectKey);
+    const outside = db
       .prepare(
-        `select operation_id, state from remote_outbox where generation = ? and project_key = ? ` +
-          `and state in ('enqueued','unconfirmed','conflict') and operation_id not in (${ids.map(() => "?").join(", ")}) ` +
-          "order by created_at, operation_id limit 1",
+        "select operation_id, state from remote_outbox where generation = ? and project_key = ? " +
+          "and state in ('enqueued','unconfirmed','conflict') " +
+          "and (migration_key is null or migration_key not like ?) order by created_at, operation_id",
       )
-      .get(scope.binding.generation, scope.binding.projectKey, ...ids) as
-      | { operation_id?: unknown; state?: unknown }
-      | undefined;
+      .all(generation, projectKey, `${manifest.migrationId}:%`) as Array<{ operation_id?: unknown; state?: unknown }>;
+    const blocking = outside.find((entry) => {
+      if (entry.state !== "conflict" || typeof entry.operation_id !== "string") return true;
+      return !conflictMerged(db, chain, entry.operation_id, scope.snapshot);
+    });
     if (blocking !== undefined) {
       const aheadId = typeof blocking.operation_id === "string" ? blocking.operation_id : "?";
       const aheadState = typeof blocking.state === "string" ? blocking.state : "?";
       throw new StoreError(
         "remote.dispatch-refused",
-        `Operation ${aheadId} is ${aheadState}, so no migration batch is admitted until it is reconciled or resolved: ` +
-          "a migration owns the binding's FIFO for its duration. Nothing was admitted.",
-        { operationId: ids[0], ahead: aheadId, aheadState },
+        `Operation ${aheadId} is ${aheadState}, so no migration batch is admitted until it is reconciled or resolved. ` +
+          "Nothing was admitted.",
+        { ahead: aheadId, aheadState, migrationId: manifest.migrationId },
       );
     }
-    const frozen = planned.map((entry) => ({ ...entry, intent: freezeIntentOn(handle, entry.plan) }));
-    const excluded: RemoteBatchExcluded[] = frozen
-      .filter((entry) => entry.intent.state !== "enqueued")
-      .map((entry) => ({ operationId: entry.operationId, issueRef: entry.issueRef, state: entry.intent.state }));
-    const permitted = frozen.filter((entry) => entry.intent.state === "enqueued");
-    if (permitted.length === 0) {
+
+    const foreignOwner = (issueRef: IssueRef): string | null => {
+      const candidates = db
+        .prepare(
+          "select operation_id, request_json from remote_outbox where project_key = ? " +
+            "and (migration_key is null or migration_key not like ?) and request_json like ?",
+        )
+        .all(projectKey, `${manifest.migrationId}:%`, `%${issueRef}%`) as Array<{
+        operation_id?: unknown;
+        request_json?: unknown;
+      }>;
+      for (const candidate of candidates) {
+        if (typeof candidate.operation_id !== "string" || typeof candidate.request_json !== "string") continue;
+        try {
+          const body = record(JSON.parse(candidate.request_json), "request");
+          const event = record(body.event, "request.event");
+          const change = record(event.change, "request.event.change");
+          if (change.issueRef === issueRef) return candidate.operation_id;
+        } catch {
+          continue;
+        }
+      }
+      return null;
+    };
+    const refuseForeign = (issueRef: IssueRef): never => {
+      const owner = foreignOwner(issueRef);
+      throw new StoreError(
+        "remote.scope-mismatch",
+        `Issue ${issueRef} is already bound in the observed project by ` +
+          `${owner === null ? "provider state no intent of this migration owns" : `operation ${owner}`}, so this migration ` +
+          "would create a second identity for it. Nothing was admitted.",
+        { issueRef, owner },
+      );
+    };
+
+    const windowPlan: MigrationWindowPlan[] = [];
+    for (const [offset, item] of slice.entries()) {
+      const history = historyOf(keyOf(item.issueRef));
+      const current = history.at(-1);
+      if (current !== undefined && current.state !== "abandoned") {
+        windowPlan.push({ kind: "replayed", operationId: current.operationId });
+        continue;
+      }
+      if (observedRefs.has(item.issueRef)) refuseForeign(item.issueRef);
+      windowPlan.push({
+        kind: "outstanding",
+        issueRef: item.issueRef,
+        keyPart: item.issueRef,
+        position: index + offset,
+        attempt: history.length + 1,
+      });
+    }
+    if (withMilestones) {
+      const history = historyOf(keyOf("milestones"));
+      const current = history.at(-1);
+      if (current !== undefined && current.state !== "abandoned") {
+        windowPlan.push({ kind: "replayed", operationId: current.operationId });
+      } else {
+        manifest.milestones.forEach((entry, offset) => {
+          const milestone = record(entry, `manifest.milestones[${offset}]`);
+          if (typeof milestone.milestoneId !== "string" || milestone.milestoneId === "") {
+            invalid(`manifest.milestones[${offset}].milestoneId`, "must be a non-empty string");
+          }
+          if (!observedMilestones.has(milestone.milestoneId)) return;
+          throw new StoreError(
+            "remote.scope-mismatch",
+            `Milestone ${milestone.milestoneId} already exists in the observed project journal, so a project-replace ` +
+              "would repeat its identity. Nothing was admitted.",
+            { milestoneId: milestone.milestoneId },
+          );
+        });
+        windowPlan.push({
+          kind: "outstanding",
+          issueRef: null,
+          keyPart: "milestones",
+          position: 0,
+          attempt: history.length + 1,
+        });
+      }
+    }
+
+    const frozenItems: Array<Readonly<{ operationId: string; attemptId: string; plan: FreezeRequestPlan }>> = [];
+    for (const plan of windowPlan) {
+      if (plan.kind !== "outstanding") continue;
+      const operationId = derivedOperationUuid(
+        `migrate:${manifest.migrationId}:${plan.keyPart}:${String(plan.attempt)}`,
+      );
+      const origin: RemoteWriteOrigin = {
+        verb: "remote-migrate",
+        request: {
+          migrationId: manifest.migrationId,
+          issueRef: plan.issueRef,
+          attempt: plan.attempt,
+          manifestDigest,
+        },
+      };
+      let event: RemoteEvent;
+      let target: string | null;
+      let expectedHeads: readonly string[];
+      if (plan.issueRef === null) {
+        event = remoteEvent(
+          {
+            version: 1,
+            repoKey: scope.location.repoKey,
+            projectId: projectKey,
+            operationId,
+            parents: head,
+            change: {
+              kind: "project-replace",
+              project: {
+                projectId: projectKey,
+                milestones: [...scope.snapshot.project.milestones, ...manifest.milestones],
+              },
+            },
+          },
+          scope.binding,
+          undefined,
+          "manifest.milestones",
+          "freeze",
+        );
+        target = intentTarget(scope.binding.journalIssueId, event.change, scope.binding);
+        expectedHeads = head;
+      } else {
+        const item = slice[plan.position - index];
+        if (item === undefined) {
+          throw new StoreError("store.corrupt", "The admitted window lost one of its issues; nothing was admitted.");
+        }
+        event = remoteEvent(
+          {
+            version: 1,
+            repoKey: scope.location.repoKey,
+            projectId: projectKey,
+            operationId,
+            parents: [],
+            change: { kind: "issue-create", issueRef: plan.issueRef, mstar: item.subject },
+          },
+          scope.binding,
+          undefined,
+          `manifest.issues[${String(plan.position)}]`,
+          "freeze",
+        );
+        target = intentTarget(null, event.change, scope.binding);
+        expectedHeads = [];
+      }
+      const freezePlan = freezePlanOf(scope.binding, event, target, expectedHeads, guard, origin, keyOf(plan.keyPart));
+      const intent = freezeIntentOn(handle, freezePlan);
+      frozenItems.push({ operationId: intent.operationId, attemptId: randomUUID(), plan: freezePlan });
+    }
+
+    const permits: RemoteMigrationPermitItem[] = [];
+    if (frozenItems.length === 0) {
       const batch = db
         .prepare(
           "select batch_id, attempt_id from remote_outbox_batches where kind = 'migration' and generation = ? " +
             "and project_key = ? and from_index = ? and origin_json = ? order by admitted_at desc, batch_id desc limit 1",
         )
-        .get(scope.binding.generation, scope.binding.projectKey, index, origin) as
-        | { batch_id?: unknown; attempt_id?: unknown }
-        | undefined;
+        .get(generation, projectKey, index, originJson) as { batch_id?: unknown; attempt_id?: unknown } | undefined;
       if (batch === undefined) {
         throw new StoreError(
           "remote.dispatch-refused",
-          "Every item of this admission already holds a recorded outcome, and no batch record names them. Inspect each " +
-            "with `mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>`; nothing was admitted.",
-          { operationIds: ids },
+          "Every item of this window already holds a recorded outcome, and no batch record names them. Inspect each with " +
+            "`mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>`; nothing was admitted.",
+          { migrationId: manifest.migrationId, from: index },
         );
+      }
+      for (const plan of windowPlan) {
+        if (plan.kind !== "replayed") continue;
+        permits.push(replayedPermit(db, plan.operationId));
       }
       return {
         kind: "state",
         batchId: String(batch.batch_id),
         attemptId: String(batch.attempt_id),
-        excluded,
+        permits,
       } satisfies RemoteBatchAdmission;
     }
+
     const batchId = randomUUID();
     const attemptId = randomUUID();
     const at = nowRfc3339();
@@ -4388,12 +4564,12 @@ export async function admitRemoteBatch(
     ).run(
       batchId,
       attemptId,
-      scope.binding.generation,
-      scope.binding.projectKey,
-      origin,
+      generation,
+      projectKey,
+      originJson,
       scope.observationRevision,
       scope.asOf ?? at,
-      permitted.length,
+      frozenItems.length,
       index,
       at,
     );
@@ -4401,40 +4577,52 @@ export async function admitRemoteBatch(
       "update remote_outbox set state = 'unconfirmed', attempt_id = ?, updated_at = ?, batch_id = ? " +
         "where operation_id = ? and state = 'enqueued'",
     );
-    const permits = permitted.map((entry): RemoteMigrationPermitItem => {
-      const itemAttempt = randomUUID();
-      const changed = mark.run(itemAttempt, at, batchId, entry.operationId) as { changes?: number };
+    for (const item of frozenItems) {
+      const changed = mark.run(item.attemptId, at, batchId, item.operationId) as { changes?: number };
       if (changed.changes !== 1) {
         throw new StoreError(
           "remote.dispatch-refused",
-          `Operation ${entry.operationId} changed state while its batch permit was issued; no permit was returned. ` +
+          `Operation ${item.operationId} changed state while its batch permit was issued; no permit was returned. ` +
             "Nothing was admitted.",
-          { operationId: entry.operationId },
+          { operationId: item.operationId },
         );
       }
-      return {
-        operationId: entry.operationId,
-        attemptId: itemAttempt,
-        requestHash: entry.plan.requestHash,
+    }
+    let outstandingIndex = 0;
+    for (const plan of windowPlan) {
+      if (plan.kind === "replayed") {
+        permits.push(replayedPermit(db, plan.operationId));
+        continue;
+      }
+      const frozen = frozenItems[outstandingIndex];
+      outstandingIndex += 1;
+      if (frozen === undefined) {
+        throw new StoreError("store.corrupt", "An outstanding window item was never frozen; nothing was admitted.");
+      }
+      permits.push({
+        operationId: frozen.operationId,
+        state: "outstanding",
+        intentState: "unconfirmed",
+        attemptId: frozen.attemptId,
+        requestHash: frozen.plan.requestHash,
         frozenRequest: {
-          binding: entry.plan.binding,
-          event: entry.plan.event,
-          target: entry.plan.target,
-          expectedHeads: entry.plan.expectedHeads,
+          binding: frozen.plan.binding,
+          event: frozen.plan.event,
+          target: frozen.plan.target,
+          expectedHeads: frozen.plan.expectedHeads,
         },
-      };
-    });
+      });
+    }
     return {
       kind: "permit",
       version: 1,
       batchId,
       attemptId,
       binding: scope.binding,
-      observation: { generation: scope.binding.generation, revision: scope.observationRevision, asOf: scope.asOf },
+      observation: { generation, revision: scope.observationRevision, asOf: scope.asOf },
       from: index,
       total: manifest.issues.length,
       permits,
-      excluded,
     } satisfies RemoteBatchAdmission;
   });
 }

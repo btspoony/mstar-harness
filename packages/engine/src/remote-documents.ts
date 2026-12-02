@@ -167,6 +167,7 @@ const projectMoveRecord = z.object({
   actor: z.string(),
   reason: z.string(),
   occurredAt: rfc3339,
+  recordedAt: rfc3339.nullish().describe("null only for a row a 5.0.1 build froze without it"),
   issueRevision: z.number().int().nonnegative(),
 }).strict();
 
@@ -399,7 +400,14 @@ export const remoteMigrationManifestSchema = z
     version: z.literal(1),
     migrationId: providerId,
     projectId: z.string(),
-    source: z.object({ repoKey: z.string(), storeId: z.string(), epoch: z.number().int().positive() }).strict(),
+    source: z
+      .object({
+        repoKey: z.string(),
+        storeId: z.string(),
+        epoch: z.number().int().positive(),
+        revision: z.number().int().nonnegative().describe("the lane revision this one snapshot read"),
+      })
+      .strict(),
     milestones: z.array(milestoneDocument),
     issues: z.array(migrationIssueDocument),
   })

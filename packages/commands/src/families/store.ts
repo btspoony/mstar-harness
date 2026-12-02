@@ -169,6 +169,10 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
                         ? "Resolve the scope again with mstar path resolve and correct the configured origin or .mstarc mode; a checkout that must bind an already published authority uses mstar store collaboration adopt --harness <abs> --expect-store <store-id>, and store init is never the binding route; a bound checkout is never retargeted by editing its mode."
         : code === "remote.selector-unavailable" || code === "remote.unavailable" || code === "collaboration.observation-incomplete" || code === "collaboration.observation-stale"
           ? "Restore Git access to the canonical origin and the protected selector ref, then inspect mstar store collaboration remote status --harness <abs>; the Host Agent refreshes the scope and resubmits mstar store collaboration remote observe --input <file|->. A required read is never answered from local rows."
+          : code === "migration.output-exists"
+            ? "Choose a new absolute --out path: a migration manifest is create-only and never overwrites an existing file. The existing file is unchanged."
+          : code === "migration.publish-failed"
+            ? "Resolve the named filesystem condition (permissions, space or a missing directory), then rerun the same migrate-export with the same --out; no temp file remains and any existing file is unchanged."
           : code === "remote.intent-not-found" || code === "remote.dispatch-refused"
             ? "An intent ahead of this batch is not dispatchable. Read it with mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>; settle an uncertain send with outbox-reconcile, a recorded fork with outbox-resolve, or a pre-send item with outbox-abandon, then rerun the same migrate-admit with the same --from."
           : code === "remote.input-invalid" || code === "remote.scope-mismatch" || code === "remote.denied" || code === "remote.revoked" || code === "remote.unsafe-fidelity"
@@ -532,19 +536,12 @@ async function executeCollaboration(id: string, input: StoreInput, invocation: I
       return ok(id, { authority, manifestPath: receipt.manifestPath, receiptFile: report.out, reportError: report.reportError });
     }
     if (verb === "migrate-export") {
-      if (out === undefined) throw new SddScriptError("--out is required", 2);
       const exported = await exportRemoteMigration(context, {
         projectId: required(input.project, "--project"),
         migrationId: required(input.migrationId, "--migration-id"),
+        out: absoluteFile(required(input.out, "--out"), "--out"),
       });
-      const report = writeReceipt(exported.manifest);
-      return ok(id, {
-        manifestDigest: exported.manifestDigest,
-        issues: exported.manifest.issues.length,
-        milestones: exported.manifest.milestones.length,
-        manifestFile: report.out,
-        reportError: report.reportError,
-      });
+      return ok(id, exported);
     }
     throw new SddScriptError(`unknown store collaboration verb ${verb}`, 2);
   } catch (error) {
@@ -595,7 +592,7 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
     restore: "Restore the collaboration image of a verified pair into an ABSENT canonical target, create-only, with a bumped collaboration epoch and a recorded restore receipt. Never overwrites, quarantines or deletes an existing authority.",
     adopt: "Bind THIS checkout to an already published authority whose recorded lineage proves the exact live store and epoch. Mutates no collaboration data; refuses a missing, ambiguous or mismatched lineage and never overwrites a binding.",
     "migrate-export":
-      "Read one project's issues, their five history members and its milestones from a local/mirror lane as the portable manifest `remote migrate-admit` consumes. Writes ONE JSON document and discloses its digest; identity, timestamps and revision are preserved, the document catalog is never carried, and a remote checkout is refused (export BEFORE the remote bind retires the lane).",
+      "Read one project's issues, their five history members and its milestones from ONE deferred collaboration read transaction, then publish the portable manifest `remote migrate-admit` consumes. Exit 0 discloses {manifestDigest, issues, milestones, sourceRevision} only after a create-only publish; an existing --out refuses migration.output-exists and stays byte-identical, and any publish failure removes the temp file and exits non-zero. Identity, timestamps and revision are preserved, the document catalog is never carried, and a remote checkout is refused (export BEFORE the remote bind retires the lane).",
   };
   return {
     id,
@@ -708,7 +705,7 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
     "adopt-issue":
       "Validate a strict adoption document against the exact observed, UNMARKED native issue and freeze it as ONE durable outbox intent under --operation. The returned state is the durable fact: an enqueued intent is not an adopted issue. A marked or differently referenced issue refuses, and no title, native status or caller-supplied project adopts.",
     "migrate-admit":
-      "Admit one bounded migration batch from ONE complete observation: freeze each issue and the milestone set as its own outbox intent (ids derived from migrationId + issueRef), bind them to one batch record, mark every fresh item unconfirmed with its own attempt, and return the ONE permit the host performs in array order. A replay returns state only - an unconfirmed item is never re-sent. --from selects the next issues window; the milestone set rides only with --from 0.",
+      "Admit one bounded migration window from ONE complete observation. Every window item is identified by its migration key (migrationId + issueRef, or migrationId + milestones) and reports state replayed|outstanding: a recorded outcome is never sent again, and a provably-unsent abandoned item is re-admitted under attempt + 1 with a fresh operation id and the content present now. Only the requested window is validated, so an observation carrying earlier windows' real effects is expected. A conflict that a confirmed repair has merged is exempt from the binding's FIFO; any other unsettled intent outside this migration refuses remote.dispatch-refused. Items outside the window are not examined.",
     "migrate-receipt":
       "Settle every per-item outcome of one admitted batch in ONE transaction and invalidate the observation base at most once. A partial receipt is legal: unsettled items stay recoverable with outbox-reconcile, outbox-resolve or outbox-abandon.",
   };

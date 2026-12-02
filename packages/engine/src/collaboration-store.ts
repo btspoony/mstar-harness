@@ -923,6 +923,8 @@ create table remote_outbox_batches(
 create index remote_outbox_batches_binding on remote_outbox_batches(generation, project_key, admitted_at);
 alter table remote_outbox add column batch_id text references remote_outbox_batches(batch_id);
 create index remote_outbox_batch on remote_outbox(batch_id, operation_id);
+alter table remote_outbox add column migration_key text;
+create index remote_outbox_migration_key on remote_outbox(project_key, migration_key) where migration_key is not null;
 `;
 
 const COLLABORATION_REMOTE_BATCH_SCHEMA: Migration = {
@@ -1172,7 +1174,7 @@ const COLLABORATION_V8_COLUMNS: Readonly<Record<string, readonly string[]>> = {
 /** The current v9 inventory: v8 plus the batch table and its outbox membership column. */
 export const COLLABORATION_CURRENT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ...COLLABORATION_V8_COLUMNS,
-  remote_outbox: [...COLLABORATION_V8_COLUMNS.remote_outbox!, "batch_id"],
+  remote_outbox: [...COLLABORATION_V8_COLUMNS.remote_outbox!, "batch_id", "migration_key"],
   remote_outbox_batches: [
     "batch_id", "attempt_id", "kind", "generation", "project_key", "origin_json", "observation_revision", "as_of",
     "item_count", "from_index", "admitted_at",

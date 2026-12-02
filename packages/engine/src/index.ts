@@ -145,7 +145,6 @@ export type {
   RemoteStatus,
   RemoteWriteOrigin,
   RemoteBatchAdmission,
-  RemoteBatchExcluded,
   RemoteBatchReceiptItem,
   RemoteBatchReceiptResult,
   RemoteMigrationPermitItem,

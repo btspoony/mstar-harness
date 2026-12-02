@@ -3428,6 +3428,7 @@ export function portableSubjectOfCopy(copy: MoveCopy, policy: PortableSubjectPol
         actor: row.actor,
         reason: row.reason,
         occurredAt: row.occurred_at,
+        recordedAt: row.recorded_at ?? null,
         issueRevision: row.issue_revision,
       })),
       ...(policy.appendProjectMove === false
@@ -3440,6 +3441,7 @@ export function portableSubjectOfCopy(copy: MoveCopy, policy: PortableSubjectPol
               actor: policy.appendProjectMove.actor,
               reason: policy.appendProjectMove.reason,
               occurredAt: policy.appendProjectMove.at,
+              recordedAt: policy.appendProjectMove.at,
               issueRevision: revision,
             },
           ]),

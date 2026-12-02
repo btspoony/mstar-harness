@@ -1,4 +1,15 @@
-import { createHash } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  rmSync,
+  writeSync,
+} from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { openCollaborationStore, type IssueRef } from "./collaboration-store.js";
 import type { RemoteMilestone } from "./collaboration-remote.js";
@@ -34,7 +45,7 @@ export type RemoteMigrationManifest = Readonly<{
   version: 1;
   migrationId: string;
   projectId: string;
-  source: Readonly<{ repoKey: string; storeId: string; epoch: number }>;
+  source: Readonly<{ repoKey: string; storeId: string; epoch: number; revision: number }>;
   milestones: readonly RemoteMilestone[];
   issues: readonly RemoteMigrationIssue[];
 }>;
@@ -111,16 +122,18 @@ function milestonesOf(db: StoreDb, projectId: string): RemoteMilestone[] {
 }
 
 /**
- * `store collaboration migrate-export`: read one project out of a local/mirror lane as the portable
- * document the remote checkout admits. Identity, timestamps, revision and every history member are
- * preserved (the move path's `advance`/append policy is not used here), and no document-catalog
- * payload is carried. The digest is the SHA-256 of the manifest's compact JSON, so a reviewer can
- * recompute it from the written file.
+ * `store collaboration migrate-export`: read one project out of a local/mirror lane in ONE deferred
+ * read transaction, then publish the manifest create-only. Identity, timestamps, revision and every
+ * history member are preserved; `source.revision` names the exact lane snapshot the export read.
+ * Exit-success facts are produced only after the publish; a failure leaves any existing `--out`
+ * byte-identical.
  */
 export async function exportRemoteMigration(
   context: StoreContext,
-  request: Readonly<{ projectId: string; migrationId: string }>,
-): Promise<Readonly<{ manifest: RemoteMigrationManifest; manifestDigest: string }>> {
+  request: Readonly<{ projectId: string; migrationId: string; out: string }>,
+): Promise<
+  Readonly<{ manifestDigest: string; issues: number; milestones: number; sourceRevision: number; manifestFile: string }>
+> {
   const projectId = typeof request?.projectId === "string" ? request.projectId.trim() : "";
   const migrationId = typeof request?.migrationId === "string" ? request.migrationId.trim() : "";
   if (projectId === "" || !UUID.test(migrationId)) {
@@ -129,6 +142,13 @@ export async function exportRemoteMigration(
       `${projectId === "" ? "--project" : "--migration-id"} is missing or malformed (a lowercase UUID for ` +
         "--migration-id). Nothing was read or written. Run `mstar schema --command store.collaboration.migrate-export` " +
         "for this verb's options.",
+    );
+  }
+  const out = typeof request?.out === "string" ? request.out : "";
+  if (out === "" || !isAbsolute(out)) {
+    throw new StoreError(
+      "remote.input-invalid",
+      "--out must be an absolute path for the manifest this export publishes. Nothing was read or written.",
     );
   }
   const location = resolveCollaborationLocation(context);
@@ -149,48 +169,144 @@ export async function exportRemoteMigration(
   const handle = await openCollaborationStore(context, "read");
   try {
     const db = handle.db;
-    const history = historyOf(db, projectId);
-    const issues = (db.prepare(`select ${ISSUE_COLUMNS} from issues where project_id = ? order by id asc`).all(projectId) as Array<
-      Record<string, unknown>
-    >).map((row): RemoteMigrationIssue => {
-      const issueRef = row.issue_ref;
-      if (typeof issueRef !== "string" || issueRef === "") {
+    let manifest: RemoteMigrationManifest;
+    let sourceRevision: number;
+    db.exec("begin");
+    try {
+      const revision = db.prepare("select revision from collaboration_meta where id = 1").get() as
+        | { revision?: unknown }
+        | undefined;
+      if (typeof revision?.revision !== "number" || !Number.isSafeInteger(revision.revision)) {
         throw new StoreError(
           "collaboration.unreadable",
-          `Issue ${String(row.id)} carries no portable reference, so it cannot be migrated without inventing an identity. ` +
-            "Nothing was exported.",
-          { issueId: row.id },
+          "The lane records no readable revision, so the export cannot name the snapshot it read. Nothing was exported.",
         );
       }
-      const carried = history.get(String(row.id));
-      const copy: MoveCopy = {
-        issue: row,
-        occurrences: carried?.occurrences ?? [],
-        transitions: carried?.transitions ?? [],
-        provenance: carried?.provenance ?? [],
-        projectMoves: carried?.projectMoves ?? [],
-        relations: carried?.relations ?? [],
+      sourceRevision = revision.revision;
+      const history = historyOf(db, projectId);
+      const issues = (db.prepare(`select ${ISSUE_COLUMNS} from issues where project_id = ? order by id asc`).all(projectId) as Array<
+        Record<string, unknown>
+      >).map((row): RemoteMigrationIssue => {
+        const issueRef = row.issue_ref;
+        if (typeof issueRef !== "string" || issueRef === "") {
+          throw new StoreError(
+            "collaboration.unreadable",
+            `Issue ${String(row.id)} carries no portable reference, so it cannot be migrated without inventing an identity. ` +
+              "Nothing was exported.",
+            { issueId: row.id },
+          );
+        }
+        const carried = history.get(String(row.id));
+        const copy: MoveCopy = {
+          issue: row,
+          occurrences: carried?.occurrences ?? [],
+          transitions: carried?.transitions ?? [],
+          provenance: carried?.provenance ?? [],
+          projectMoves: carried?.projectMoves ?? [],
+          relations: carried?.relations ?? [],
+        };
+        return {
+          issueRef: issueRef as IssueRef,
+          ...(portableSubjectOfCopy(copy, {
+            revision: "preserve",
+            milestoneId: "source",
+            appendProjectMove: false,
+          }) as Omit<RemoteMigrationIssue, "issueRef">),
+        };
+      });
+      manifest = {
+        version: 1,
+        migrationId,
+        projectId,
+        source: {
+          repoKey: location.repoKey,
+          storeId: handle.authority.storeId,
+          epoch: handle.authority.epoch,
+          revision: sourceRevision,
+        },
+        milestones: milestonesOf(db, projectId),
+        issues,
       };
-      return {
-        issueRef: issueRef as IssueRef,
-        ...(portableSubjectOfCopy(copy, {
-          revision: "preserve",
-          milestoneId: "source",
-          appendProjectMove: false,
-        }) as Omit<RemoteMigrationIssue, "issueRef">),
-      };
-    });
-    const manifest: RemoteMigrationManifest = {
-      version: 1,
-      migrationId,
-      projectId,
-      source: { repoKey: location.repoKey, storeId: handle.authority.storeId, epoch: handle.authority.epoch },
-      milestones: milestonesOf(db, projectId),
-      issues,
+      db.exec("commit");
+    } catch (error) {
+      try {
+        db.exec("rollback");
+      } catch {
+        // The read transaction already ended; the original refusal is the fact that matters.
+      }
+      throw error;
+    }
+    const manifestDigest = manifestDigestOf(manifest);
+    const manifestFile = publishManifest(out, manifest);
+    return {
+      manifestDigest,
+      issues: manifest.issues.length,
+      milestones: manifest.milestones.length,
+      sourceRevision,
+      manifestFile,
     };
-    return { manifest, manifestDigest: manifestDigestOf(manifest) };
   } finally {
     handle.close();
+  }
+}
+
+/**
+ * note: Serialize to a temp file in the target directory, fsync it, then publish create-only. The
+ * publish uses link(2) rather than rename(2): both are atomic, but a rename would silently replace a
+ * target a concurrent writer created after the existence check, and `--out` is never overwritten.
+ */
+function publishManifest(out: string, manifest: RemoteMigrationManifest): string {
+  if (existsSync(out)) {
+    throw new StoreError(
+      "migration.output-exists",
+      `A file already exists at ${out}; a manifest is create-only and is never overwritten. The existing file is ` +
+        "byte-identical and unchanged. Choose a new --out path.",
+    );
+  }
+  const dir = dirname(out);
+  const tmp = join(dir, `.${basename(out)}.${String(process.pid)}.${randomUUID()}.tmp`);
+  try {
+    mkdirSync(dir, { recursive: true });
+    const fd = openSync(tmp, "wx", 0o600);
+    try {
+      writeSync(fd, `${JSON.stringify(manifest, null, 2)}\n`);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    linkSync(tmp, out);
+    try {
+      const directory = openSync(dir, "r");
+      try {
+        fsyncSync(directory);
+      } finally {
+        closeSync(directory);
+      }
+    } catch {
+      // Best effort: the file itself is durable; directory-entry fsync is not portable everywhere.
+    }
+    return out;
+  } catch (error) {
+    if (error instanceof StoreError) throw error;
+    const code = error !== null && typeof error === "object" && "code" in error ? String(error.code) : "";
+    if (code === "EEXIST" && existsSync(out)) {
+      throw new StoreError(
+        "migration.output-exists",
+        `A file was published at ${out} while this manifest was being written; a manifest is create-only and never ` +
+          "overwrites. That file is unchanged and no temp file remains.",
+      );
+    }
+    throw new StoreError(
+      "migration.publish-failed",
+      `The manifest could not be published at ${out}: ${error instanceof Error ? error.message : String(error)}. The temp ` +
+        "file was removed and any existing file is unchanged.",
+    );
+  } finally {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+      // The target directory never accepted a temp file; there is nothing to remove.
+    }
   }
 }
 
