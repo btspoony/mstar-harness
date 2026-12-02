@@ -385,22 +385,17 @@ describe("catalog discovery \u2014 the completeness query over store.db", () => 
     await bindRemoteAuthority(context, fixture.batch(commit));
     (await initializeStore(context)).close();
 
-    // A bound selection is registered authority even with no local project
-    // directory; the count matches the local/mirror `projects` row semantics.
     const unlocated = await readCatalogCompleteness(context, ["projects"]);
     expect(unlocated).toMatchObject({ ok: true, gaps: [], registered: 1 });
 
     mkdirSync(join(context.harnessDir, "projects", REMOTE_IDS.projectId), { recursive: true });
     expect((await readCatalogCompleteness(context, ["projects"])).registered).toBe(1);
 
-    // An unbound checkout proves no project: nothing is counted, and the
-    // discovered directory becomes a gap.
     rmSync(join(fixture.harness, "collaboration-binding.json"), { force: true });
     const unbound = await readCatalogCompleteness(context, ["projects"]);
     expect(unbound.registered).toBe(0);
     expect(unbound.gaps.map((gap) => [gap.kind, gap.id])).toEqual([["project", REMOTE_IDS.projectId]]);
 
-    // A changed selector refuses instead of counting a project under a stale binding.
     await bindRemoteAuthority(context, fixture.batch(commit));
     fixture.publish({
       generation: 4,
@@ -604,8 +599,6 @@ describe("catalog consumers \u2014 scaffold and execution routing boundaries", (
     const replacement = workspace("clone-replacement", "shared-plan-repo");
     expect(existsSync(join(replacement.harness, "store.db"))).toBe(false);
     expect(existsSync(join(replacement.harness, "plans", "plan-clone.md"))).toBe(false);
-    // The catalog is execution state: a clone with no store of its own has no
-    // catalog to read, and it never borrows the source's.
     await expect(getCatalog(replacement.context, { kind: "plan", id: "plan-clone" })).rejects.toMatchObject({
       code: "store.not-initialized",
     });

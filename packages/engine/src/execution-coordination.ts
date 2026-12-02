@@ -1158,8 +1158,6 @@ export function deriveResidualEntries(entries: readonly unknown[], projectId: st
     } catch (error) {
       if (!(error instanceof IssueError)) throw error;
       const path = `entries[${index}]`;
-      // The shared schema reports one entry per invalid field; prefix each with
-      // the plan entry it belongs to, so the caller can address it.
       const causes = Array.isArray(error.details.errors)
         ? error.details.errors.flatMap((entryError) =>
             isPlainObject(entryError) && typeof entryError.path === "string"

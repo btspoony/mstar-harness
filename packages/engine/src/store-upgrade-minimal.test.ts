@@ -4022,8 +4022,6 @@ test("the source digest is code-unit ordered, so the same bytes keep one identit
 test("execution import commits with no collaboration lane and no composite reservation", async () => {
   const { context } = legacyWorkspace("import-execution-only");
   const workflowId = "wf-import-execution-only";
-  // A resolvable repository identity with NO lane file: the import must succeed
-  // from the execution store alone and must not create the collaboration file.
   const checkout = dirname(context.harnessDir);
   execFileSync("git", ["init", "-q"], { cwd: checkout, stdio: "ignore" });
   writeFileSync(join(checkout, ".mstarc"), "[collaboration]\nmode=local\nrepo_id=import-execution-only\n");

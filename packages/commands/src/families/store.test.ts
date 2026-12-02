@@ -1427,8 +1427,6 @@ test("store.upgrade refuses a prepared legacy composite before either file moves
     );
     expect(recoveryOf(refused)).toContain("legacy-register");
 
-    // The refusal is a pre-write verdict: the collaboration lane was never
-    // created and the execution schema still sits at its predecessor version.
     const location = resolveCollaborationLocation({ harnessDir: harness, checkoutRoot: root });
     expect(existsSync(location.dbPath)).toBe(false);
     const after = new DatabaseSync(join(harness, "store.db"));
@@ -1441,8 +1439,6 @@ test("store.upgrade refuses a prepared legacy composite before either file moves
       after.close();
     }
 
-    // The published recovery verb releases the row, and the SAME upgrade command
-    // re-evaluates the guard and proceeds.
     const abandon = getStoreCommandDefinitions().find(({ id }) => id === "store.composite-abandon");
     if (abandon === undefined) throw new Error("missing store.composite-abandon definition");
     const released = await abandon.execute(

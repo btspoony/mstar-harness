@@ -148,14 +148,12 @@ describe("catalog command family", () => {
       expect(payload.catalogRevision).toEqual(expect.any(Number));
       expect(payload).not.toHaveProperty("storeRevision");
     }
-    // Project identity is read through its own authority.
     const shownProject = await project["project.show"]!.execute({ project: "proj", harness }, invocation(cwd));
     expect(shownProject.status).toBe("ok");
     if (shownProject.status === "ok") {
       expect(shownProject.data).toMatchObject({ kind: "absent", project: { projectId: "proj", title: "Project", revision: 1 } });
     }
 
-    // note: The catalog is execution authority, so a sibling checkout holds no catalog until it has its own store.
     const clone = checkout("catalog-read-data-clone", "catalog-read-data");
     const cloneList = await catalog["catalog.list"]!.execute({ harness: clone.harness, kind: "project" }, invocation(clone.cwd));
     expect(cloneList.status).toBe("refused");
@@ -332,7 +330,6 @@ describe("catalog command family", () => {
     const listed = await catalog["catalog.list"]!.execute({ harness }, invocation(cwd));
     expect(listed.status).toBe("ok");
     if (listed.status === "ok") {
-      // note: The catalog is execution authority: its page reports catalogRevision and no collaboration observation.
       expect(listed.data).not.toHaveProperty("collaboration");
       expect(listed.data).toMatchObject({ catalogRevision: expect.any(Number) });
     }
@@ -394,7 +391,6 @@ describe("catalog command family", () => {
       expect(injected).toBe(true);
       const page = listed.data as { links: unknown[]; catalogRevision: number };
       expect(page.links).toEqual([]);
-      // doc-late is the only execution catalog row (the project fixture lives in collaboration).
       expect(page.catalogRevision).toBe(1);
     } finally {
       execSpy.mockRestore();

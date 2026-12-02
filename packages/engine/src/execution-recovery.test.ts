@@ -343,7 +343,6 @@ describe("execution-backup", () => {
       expect(receipt.execution!.manifestId).toBeNull();
       expect(receipt.counts.issues).toBe(0);
       expect(receipt.counts.occurrences).toBe(0);
-      // The plan row registerPlan wrote is catalog authority in the execution image.
       expect(receipt.counts.catalogEntities).toBe(1);
 
       // …and the bytes behind it hold the committed, never-checkpointed rows.
@@ -493,8 +492,6 @@ describe("execution-restore", () => {
     });
     expect(receipt.storeId).toBe(world.storeId);
     expect(receipt.epoch).toBe(Math.max(world.epoch, point.epoch) + 1);
-    // The point's catalog authority is what survives: the post-point catalog
-    // receipts are part of the disclosed loss, not resurrected rows.
     expect(
       rawAll<{ operation_id: string }>(world.dbPath, "select operation_id from catalog_operations order by operation_id").map(
         (row) => row.operation_id,

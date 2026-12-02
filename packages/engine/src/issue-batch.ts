@@ -44,9 +44,6 @@ export type IssueBatchReceipt = {
 };
 
 function issueBatchRequestHash(actor: string, batch: IssueBatchManifest): string {
-  // The pin is part of the request: adding, changing or dropping `expectStore`
-  // under one operation id is a different request, never a replay. `null` keeps
-  // "absent" distinct from every revision number.
   const pin = batch.expectStore === undefined ? null : batch.expectStore;
   return createHash("sha256")
     .update(`issueBatch\n${JSON.stringify({ actor, expectStore: pin, operations: batch.operations })}`, "utf8")
@@ -59,11 +56,6 @@ function referenceRefusal(reference: string, index: number, detail: string): Iss
   return error;
 }
 
-/**
- * `$<index>` names the issue an earlier add in this manifest produced; a
- * portable `mstar:issue:<uuid>` reference resolves against the local rows;
- * anything else is a display id the composing body resolves (and refuses).
- */
 function resolveBatchId(
   db: StoreDb,
   reference: string,
@@ -102,12 +94,6 @@ function resolveBatchId(
   return id;
 }
 
-/**
- * `occurrence` has never required a revision, but a batch that supplies one
- * means it: a stale expectation refuses before the observation is appended,
- * exactly like the CAS the other composing bodies enforce. A missing issue is
- * left to the body's own `issue.not-found`.
- */
 function requireOptionalRevision(db: StoreDb, issueId: string, expected: number | undefined): void {
   if (expected === undefined) return;
   const row = db.prepare("select revision from issues where id = ?").get(issueId) as { revision: number } | undefined;
@@ -119,11 +105,6 @@ function requireOptionalRevision(db: StoreDb, issueId: string, expected: number 
   }
 }
 
-/**
- * The store revision a store-pinned item compares against. The manifest schema
- * already requires `expectStore` beside every move and assign-milestone, so the
- * remaining branch is unreachable from a validated manifest.
- */
 function pinnedStoreRevision(manifest: IssueBatchManifest): number {
   if (manifest.expectStore === undefined) {
     throw new IssueError(
@@ -198,11 +179,6 @@ function runBatchOperation(
         };
     }
   } catch (error) {
-    // The batch is atomic, so a refusal names the item that stopped it while the
-    // transaction's rollback leaves every earlier item unwritten. A lane trigger
-    // abort is a raw driver error, so it becomes the frozen-move refusal first,
-    // exactly as the single-item path maps it; both refusal classes then keep
-    // their own code and details and only gain the item position.
     const refusal =
       error instanceof IssueError || error instanceof StoreError ? error : frozenMoveRefusal(db, error, issueId ?? undefined);
     if (refusal === null) throw error;

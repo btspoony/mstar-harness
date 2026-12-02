@@ -92,11 +92,6 @@ afterAll(() => {
 });
 
 
-/**
- * Give a workspace a repository identity WITHOUT creating a collaboration
- * lane: the checkout can resolve its lane path, and the tests prove the lane
- * file is never created or opened by registration.
- */
 function repoIdentity(workspace: string): { context: StoreContext; lanePath: string } {
   execFileSync("git", ["init", "-q"], { cwd: workspace, stdio: "ignore" });
   const repoId = workspace.split("/").pop()!.toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/^[^a-z0-9]/, "x");
@@ -316,7 +311,6 @@ async function fixtureWrite(context: StoreContext, sql: string, ...params: Array
   }
 }
 
-/** The execution catalog revision a reviewed delta states as its expectation. */
 function catalogRevisionOf(context: StoreContext): number {
   const db = new DatabaseSync(storeDbPath(context));
   try {
@@ -327,10 +321,6 @@ function catalogRevisionOf(context: StoreContext): number {
   }
 }
 
-/**
- * Everything a registration may touch, as one comparable value: the two
- * revisions, the execution rows it creates and the catalog rows it publishes.
- */
 async function footprint(context: StoreContext): Promise<Record<string, unknown>> {
   return (
     (await one<Record<string, unknown>>(
@@ -483,9 +473,6 @@ describe("execution-registration", () => {
 
   test("execution-registration-commits-with-no-collaboration-file-and-writes-no-composite-intent", async () => {
     const fixture = await activeFixture("no-collaboration-file");
-    // A resolvable repository identity whose collaboration lane was never
-    // created: registration must succeed from the execution store alone and must
-    // not create the lane file.
     const { lanePath } = repoIdentity(fixture.workspace);
     expect(existsSync(lanePath)).toBe(false);
     const receipt = await registerPlanWorkflow(fixture, "op-no-lane");
@@ -500,8 +487,6 @@ describe("execution-registration", () => {
   test("execution-registration-commits-while-the-collaboration-lane-path-is-obstructed", async () => {
     const fixture = await activeFixture("obstructed-collaboration-lane");
     const { lanePath } = repoIdentity(fixture.workspace);
-    // A directory where the lane database file is expected: opening the lane as a
-    // file fails for every user, without relying on permission bits.
     mkdirSync(lanePath, { recursive: true });
     const receipt = await registerPlanWorkflow(fixture, "op-obstructed-lane");
     expect(receipt).toEqual({
@@ -510,15 +495,12 @@ describe("execution-registration", () => {
       catalogRevision: 1,
       recovered: false,
     });
-    // The obstruction is untouched: still a directory, still empty.
     expect(statSync(lanePath).isDirectory()).toBe(true);
     expect(readdirSync(lanePath)).toEqual([]);
   });
 
   test("registration creates no catalog journal row and ignores a would-be derived child id", async () => {
     const fixture = await activeFixture("no-catalog-journal");
-    // An explicit catalog operation deliberately occupies the id the old
-    // composite registration derived for its first entity.
     await registerCatalogEntity(
       fixture.context,
       { kind: "plan", id: SIDE_PLAN_ID, title: "Side plan", rootKind: "plans", relativePath: `${SIDE_PLAN_ID}.md` },
@@ -544,8 +526,6 @@ describe("execution-registration", () => {
       catalogRevision: catalogRevisionOf(fixture.context),
       recovered: false,
     });
-    // No journal row: the explicit operation is the only one, and no row was
-    // created under the registration's operation id or a derived child id.
     expect(await one<{ n: number }>(fixture.context, "select count(*) as n from catalog_operations")).toEqual(journalBefore);
     expect(
       await one<{ n: number }>(
@@ -1274,7 +1254,6 @@ describe("execution-registration", () => {
     expect(refusal.code).toBe("catalog.duplicate");
     expect(refusal.message).toContain("elsewhere.md");
 
-    // One transaction: the first reviewed entity is not left published either.
     expect(await footprint(fixture.context)).toEqual(before);
     expect(await bindingOf(fixture.context, WORKFLOW_ID)).toBeUndefined();
     expect((await listCatalog(fixture.context, { kind: "plan" })).total).toBe(1);

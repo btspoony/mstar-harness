@@ -2218,7 +2218,6 @@ describe("portable project-move history", () => {
           recordedAt,
           issueRevision: 3,
         },
-        // A row an older build froze without recordedAt falls back to its occurredAt.
         { fromProject: "project-b", toProject: "project-a", actor: "dev", reason: "older", occurredAt, issueRevision: 2 },
       ],
     };

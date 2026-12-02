@@ -629,8 +629,6 @@ describe("read envelope and transaction", () => {
   test("one request discloses the store, catalog and projection revisions it read at", async () => {
     const { context } = await projectedWorkspace("envelope-");
     const envelope = await withStoreRead(context, queryDashboard("workflows"));
-    // An execution-only view reports the execution store's catalog counter and
-    // no collaboration revision; the execution block names its own revision.
     expect(envelope.storeRevision).toBeNull();
     expect(envelope.catalogRevision).toBeGreaterThan(0);
     expect(envelope.execution).toMatchObject({ revision: expect.any(Number) });
@@ -1587,7 +1585,6 @@ describe("collaboration read boundary", () => {
     rmSync(resolveCollaborationLocation(context).dbPath, { force: true });
     const envelope = await withStoreRead(context, queryDashboard("workflows"));
     expect(envelope.data.items.map((item) => item.id)).toEqual(["wf-read"]);
-    // The catalog identity is execution authority, so it survives the lane's absence.
     expect(envelope.data.items[0]?.catalog).toMatchObject({ kind: "plan", id: "wf-read" });
     expect(envelope.storeRevision).toBeNull();
     expect(envelope.catalogRevision).toBeGreaterThan(0);
@@ -1631,8 +1628,6 @@ describe("collaboration projection sources", () => {
   test("a missing catalog store refuses instead of publishing empty rows", async () => {
     const { context } = await projectedWorkspace("projection-sources-missing-");
     rmSync(storeDbPath(context), { force: true });
-    // The catalog belongs to the execution store, so its absence is the
-    // store's own refusal, never a captured source that publishes empty rows.
     await expect(refreshProjections(context)).rejects.toMatchObject({ code: "store.not-initialized" });
     await expect(withStoreRead(context, queryDashboard("workflows"))).rejects.toMatchObject({
       code: "store.not-initialized",
@@ -2122,7 +2117,6 @@ describe("remote read boundary", () => {
     };
 
     expectation(await filtered());
-    // Remote cache health is not a source of an execution catalog read.
     const partialB = secondCheck();
     await ingestRemoteObservation(context, submission(commit, partialB, secondSnapshot(partialB, "partial"), 0));
     expectation(await filtered());
@@ -2211,8 +2205,6 @@ describe("remote read boundary", () => {
       expect(envelope.collaboration).toBeNull();
     }
 
-    // Missing, partial or expired provider access is not a source of an
-    // execution catalog read.
     expireBinding(context, REMOTE_IDS.projectId);
     const expired = await filtered();
     expect(expired.data).toMatchObject({ total: 0 });

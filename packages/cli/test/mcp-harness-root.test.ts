@@ -1677,9 +1677,6 @@ describe("MCP control-root admission class", () => {
       await server.connect(serverEnd);
       await client.connect(clientEnd);
 
-      // `issue.close` is a plain action input (its disposition evidence rule is
-      // the engine's), so the per-action line publishes the admission fields in
-      // the schema's own order.
       const { tools } = await client.listTools();
       const issue = tools.find((entry) => entry.name === "mstar_issue")!;
       expect(issue.description).toContain("- close: id, expect, actor, harness");
@@ -1720,19 +1717,13 @@ describe("MCP control-root admission class", () => {
       // second attempt to learn it.
       const refused = await toolEnvelope(client, "mstar_issue", withAction("issue.close", { bogus: 1 }));
       expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input" });
-      // The refusal's message is the shared diagnostic summary: the root
-      // requirement and the undeclared key arrive in one response.
       expect(refused.message).toContain("harness");
       expect(refused.message).toContain("bogus");
-      // A plain action input is gated at admission; its recovery points at the
-      // action's published shape.
       expect(refused.details?.recovery).toContain("mstar_schema");
       const diagnostics = refused.details?.diagnostics as Array<{ path?: string; code?: string; message?: string }>;
       const paths = diagnostics.map((entry) => entry.path);
       expect(paths).toContain("bogus");
       expect(paths).toContain("harness");
-      // A plain action input makes the selector a required schema field, so
-      // admission reports it as a type diagnostic; the message above names it.
       expect(diagnostics.find((entry) => entry.path === "harness")).toBeDefined();
       // The undeclared key is still a field refusal, not an admission failure.
       expect(diagnostics[0]).toMatchObject({ path: "bogus", code: "not_allowed" });

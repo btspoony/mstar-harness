@@ -682,7 +682,6 @@ describe("catalog import final revision", () => {
     expect(receipt.entities.map((entity) => entity.catalogRevision)).toEqual([meta.catalog_revision, meta.catalog_revision]);
     expect(receipt.entities.every((entity) => !("storeRevision" in entity))).toBe(true);
 
-    // A resumed replay returns the unchanged final value and does not advance the counter again.
     const replay = await importCatalog(fixture.context, plan, { operationId: "imp-final", actor: "project-manager" });
     expect(replay.catalogRevision).toBe(receipt.catalogRevision);
     expect(replay.entities.every((entity) => entity.catalogRevision === receipt.catalogRevision)).toBe(true);

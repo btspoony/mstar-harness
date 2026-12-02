@@ -394,12 +394,6 @@ function readRows(
   return rows.map((row) => columns.map((column) => (typeof row[column] === "bigint" ? String(row[column]) : row[column])));
 }
 
-/**
- * Read the copied row set on one side of the cutover. `projects` is lane-only:
- * on the combined source it is derived from the catalog's project rows (the
- * source keeps those catalog tables as execution authority), while on the staged
- * target it is the `projects` table itself.
- */
 function readCutoverRows(db: StoreDb, role: "source" | "target"): Record<string, unknown[][]> {
   const rows: Record<string, unknown[][]> = {};
   for (const table of COLLABORATION_CUTOVER_TABLES) {
@@ -407,7 +401,6 @@ function readCutoverRows(db: StoreDb, role: "source" | "target"): Record<string,
       if (role === "target") {
         rows.projects = readRows(db, "projects", COLLABORATION_COLUMNS.projects!);
       } else {
-        // A v24 source keeps its legacy project identities in the staging table the execution rebuild wrote.
         const table = tableExists(db, "catalog_project_identity_legacy")
           ? "catalog_project_identity_legacy"
           : "catalog_entities";
@@ -819,9 +812,6 @@ function assertManifest(manifest: CutoverManifest): string {
   if (manifest.counts === null || typeof manifest.counts !== "object") {
     throw conflict("The supplied manifest carries no row counts. Re-run `store collaboration plan` and review its output.");
   }
-  // A manifest planned by 5.0.1 still carries the document catalog: the catalog
-  // never leaves the execution store now, so applying it would stage entities
-  // the lane no longer owns. Refuse it by evidence and require a re-plan.
   for (const retired of ["catalog_entities", "catalog_links", "catalog_operations"]) {
     if (manifest.counts[retired] !== undefined) {
       throw conflict(

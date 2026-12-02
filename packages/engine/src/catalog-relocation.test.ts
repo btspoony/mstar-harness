@@ -1,11 +1,4 @@
-/**
- * catalog-relocation.test.ts — the reviewed move of the document catalog from
- * the v7 collaboration lane into the execution store.
- *
- * Assertions are consumer-visible: rows, links, journal rows, pins, project
- * identity and the refusals' codes. The staged digest is runtime protocol
- * evidence (used to build a re-stage fixture), never asserted byte-for-byte.
- */
+/** see packages/engine/src/catalog-relocation.ts for the relocation contract under test. */
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -296,8 +289,6 @@ test("a pending journal, a populated destination, a foreign receipt, a done rece
     const execution = await openStore(context, "read");
     try {
       expect(execution.schemaVersion).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version);
-      // The refusal wrote no catalog row: a foreign/done/diverged receipt is
-      // evidence, not a copy.
       expect(execution.db.prepare("select count(*) as n from catalog_entities").get()).toEqual({ n: occupiedBefore });
     } finally {
       execution.close();
@@ -311,7 +302,6 @@ test("a crash after the switch resumes at the finalize", async () => {
   await initExecution(context);
   await relocateCatalogHome(context, { operator: "ops-engineer" });
 
-  // Simulate the crash between the switch commit and the finalize.
   const db = new DatabaseSync(storeDbPath(context));
   try {
     db.prepare("update catalog_relocation set phase = 'staged', done_at = NULL where id = 1").run();
@@ -325,14 +315,11 @@ test("a crash after the switch resumes at the finalize", async () => {
 });
 
 test("a lane write after the stage makes the destination re-stage instead of switching stale rows", async () => {
-  // Fixture A: an empty lane produces the digest of an empty destination.
   const empty = await laneAndContext("restage-empty");
   await initExecution(empty.context);
   const emptyReceipt = await relocateCatalogHome(empty.context, { operator: "ops-engineer" });
   expect(emptyReceipt?.phase).toBe("done");
 
-  // Fixture B: a v7 lane with rows, a destination still equal to the empty
-  // staged copy, and a receipt recorded before the lane's rows were added.
   const moved = await laneAndContext("restage-moved", seedCatalog);
   await initExecution(moved.context);
   seedReceipt(moved.context, { stagedDigest: emptyReceipt!.stagedDigest });
@@ -366,7 +353,6 @@ values ('document', 'doc-roadmap', 'Roadmap', null, 'projects', 'p-one/roadmap.m
   } finally {
     setCatalogRelocationStageGapForTest(undefined);
   }
-  // The stage committed; the lane did not switch.
   expect((await readCatalogRelocationReceipt(context))?.phase).toBe("staged");
   expect(await laneVersion(location)).toBe(6);
 
@@ -386,7 +372,6 @@ values ('document', 'doc-roadmap', 'Roadmap', null, 'projects', 'p-one/roadmap.m
 test("a direct lane upgrade refuses any catalog-bearing lane, even with a staged receipt", async () => {
   const { context } = await laneAndContext("guard", seedCatalog);
   await initExecution(context);
-  // A receipt is evidence, not authorization: the direct switch still refuses.
   seedReceipt(context);
   const refusal = await upgradeCollaborationStore(context, "ops-engineer").then(
     () => undefined,

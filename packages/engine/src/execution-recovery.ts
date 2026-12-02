@@ -276,7 +276,6 @@ const DSH_LEGACY_PROVENANCE_MIGRATION_VERSION =
   MIGRATIONS.find((migration) => migration.name === "dsh-ledger-legacy-provenance")?.version ?? Number.POSITIVE_INFINITY;
 const EXECUTION_INTENTS_MIGRATION_VERSION =
   MIGRATIONS.find((migration) => migration.name === "execution-collaboration-intents")?.version ?? Number.POSITIVE_INFINITY;
-/** The migration that archived terminal legacy composite rows beside the ledger. */
 const EXECUTION_LEGACY_INTENTS_MIGRATION_VERSION =
   MIGRATIONS.find((migration) => migration.name === "catalog-relocation")?.version ?? Number.POSITIVE_INFINITY;
 
@@ -437,9 +436,6 @@ const AUTHORITY_TABLES: readonly AuthorityTable[] = [
     key: (row) => `catalog-operation:${text(row, "operation_id")}`,
   },
   {
-    // Project rows a v24 upgrade moved out of the execution catalog. They are
-    // cutover evidence, not catalog authority: a combined source derives its
-    // lane `projects` rows from this table, so a restore must carry it too.
     domain: "execution",
     table: "catalog_project_identity_legacy",
     columns: ["id", "title", "description", "relative_path", "lifecycle", "revision", "registered_at", "updated_at", "source_hash"],

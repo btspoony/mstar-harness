@@ -62,14 +62,7 @@ const COMMAND_OWNING_SKILL: Readonly<Record<string, string>> = {
   "store.execution.restore-preview": "mstar-artifacts",
   "store.execution.restore": "mstar-artifacts",
   "store.execution.export": "mstar-artifacts",
-  // why: The migration lane is a remote-collaboration procedure (export before bind, admit/receipt
-  // in the remote checkout), so the skill that documents that lane owns the export verb too.
   "store.collaboration.migrate-export": "mstar-remote-collaboration",
-  // checks-and-lints names mstar-project-governance (capture/source mapping)
-  // as the staged issue/catalog migration's callout home, ahead of the
-  // store family's mstar-conventions default.
-  // why: releasing a composite reservation repairs execution-ledger state, and
-  // mstar-artifacts owns the execution export/recovery surface that names it.
   "store.composite-abandon": "mstar-artifacts",
   "store.migrate": "mstar-project-governance",
 };

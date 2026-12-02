@@ -498,8 +498,6 @@ export async function readProjectBinding(
       throw new BindingError("linear.binding-absent", `Project ${id} is not one of the selected remote projects.`);
     }
     const collaboration = remoteCollaborationObservation(view, { kind: "project", key: id });
-    // The admitted binding is the correspondence; a missing/stale/incomplete observation only makes the optional
-    // metadata (provider scope revision, asOf) older, never absent.
     return {
       kind: "bound",
       binding: {
@@ -657,10 +655,6 @@ export function bindProject(
   });
 }
 
-// ---------------------------------------------------------------------------
-// Project identity authority (collaboration `projects`)
-// ---------------------------------------------------------------------------
-
 export type ProjectIdentityLifecycle = "active" | "archived" | "superseded";
 
 /** One collaboration project identity row. */
@@ -668,7 +662,6 @@ export type ProjectIdentity = {
   projectId: string;
   title: string;
   description: string | null;
-  /** Project-root-relative location; `null` when read from a remote selection. */
   relativePath: string | null;
   lifecycle: ProjectIdentityLifecycle;
   revision: number;
@@ -744,7 +737,6 @@ function projectRow(db: StoreDb, projectId: string): ProjectIdentity | null {
   };
 }
 
-/** An evidence gap in one project's observation; selector/binding/cache refusals are NOT gaps. */
 function observationGap(error: unknown): boolean {
   if (!(error instanceof StoreError)) return false;
   const code = String(error.code);
@@ -766,7 +758,6 @@ export async function readProjectIdentity(context: StoreContext, projectId: stri
   const id = projectId.trim();
   const location = resolveCollaborationLocation(context);
   if (location.mode === "remote") {
-    // The admitted selection/binding is the existence proof; an observation only enriches the optional metadata.
     const selection = location.selection;
     const selected = selection?.projects.some((project) => project.localProjectId === id) ?? false;
     const binding = readCollaborationBinding(context);
@@ -795,8 +786,6 @@ export async function readProjectIdentity(context: StoreContext, projectId: stri
       sourceHash: null,
     };
     const { openRemoteReadView, remoteProjectIdentities } = await import("./collaboration-remote-read.js");
-    // Only the OBSERVATION may be absent/incomplete/unavailable/stale here. Selector, binding and cache-authority
-    // refusals propagate: existence is never granted by a predecessor or a mismatched generation.
     const view = await openRemoteReadView(context);
     try {
       const identity = remoteProjectIdentities(view, [id]).find((row) => row.id === id);

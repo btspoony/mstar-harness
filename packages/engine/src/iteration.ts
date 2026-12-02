@@ -1002,16 +1002,9 @@ export async function readCatalogCompleteness(
   }
 
   if (covered.has("projects")) {
-    // Project identity is collaboration authority: the lane's `projects` table
-    // in local/mirror mode, the admitted provider selection under remote.
     try {
       const location = resolveCollaborationLocation(context);
       if (location.mode === "remote") {
-        // Count the BOUND selection's project identities, not on-disk
-        // directories: `readProjectIdentity` proves the active binding still
-        // matches the selector commit/generation, so every selected project is
-        // registered even without a local directory. Discovered directories
-        // remain the gap-detection input below.
         for (const project of location.selection?.projects ?? []) {
           if ((await readProjectIdentity(context, project.localProjectId)) === null) continue;
           registered.add(`projects\u0000${project.localProjectId}`);

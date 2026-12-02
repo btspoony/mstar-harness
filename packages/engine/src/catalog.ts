@@ -68,7 +68,6 @@ const ENTITY_KINDS: Record<CatalogEntityKind, true> = {
   plan: true,
   document: true,
 };
-/** Execution catalog rows: project identity is collaboration authority, so it is never a stored entity. */
 const STORED_ENTITY_KINDS: Record<Exclude<CatalogEntityKind, "project">, true> = {
   iteration: true,
   plan: true,
@@ -419,11 +418,6 @@ function requireEntityKind(kind: unknown, code: CatalogErrorCode = "catalog.inva
   return kind as CatalogEntityKind;
 }
 
-/**
- * A stored catalog row's kind. Project identity belongs to collaboration's
- * `projects` table, so a project here is the retired route, refused with the
- * verb that now owns it (agent-facing recovery).
- */
 function requireStoredEntityKind(kind: unknown, code: CatalogErrorCode = "catalog.invalid-entity"): Exclude<CatalogEntityKind, "project"> {
   if (kind === "project") {
     throw new CatalogError(
@@ -776,11 +770,6 @@ function assertCatalogActive(db: StoreDb): void {
   }
 }
 
-/**
- * Only a published catalog mutation advances the catalog revision (§2). The
- * shared `store_meta.revision` is deliberately untouched: a document registration
- * must not invalidate a coordinator's `--expect` token (O8-B).
- */
 function bumpCatalogRevisions(db: StoreDb): CatalogStoreVersions {
   db.prepare("update store_meta set catalog_revision = catalog_revision + 1 where id = 1").run();
   return readCatalogStoreVersionsOn(db);
@@ -844,12 +833,6 @@ function journalObject(label: string, raw: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
-/**
- * Duplicate operation + identical request returns the receipt that operation
- * actually committed at. A row relocated from a 5.0.1 lane still carries the
- * retired `result_json.storeRevision`; the catalog revision comes from the row's
- * own `after_versions_json`, never from that collaboration counter.
- */
 function replayOperation(
   existing: { request_hash: string; result_json: string | null; after_versions_json: string },
   hash: string,
@@ -886,12 +869,6 @@ function receiptOf(row: EntityRow, catalogRevision: number): CatalogReceipt {
   return { kind: row.kind, id: row.id, revision: row.revision, catalogRevision };
 }
 
-/**
- * The public catalog verbs are execution-domain writes: they open `store.db`'s
- * one transaction. The import is dynamic because `coordination.ts`, on
- * `execution-store.ts`'s static graph, imports `CatalogError` from here — a static
- * import would close that cycle.
- */
 async function withCatalogWrite<T>(context: StoreContext, fn: (db: StoreDb) => T): Promise<T> {
   const { withExecutionTransaction } = await import("./execution-store.js");
   return withExecutionTransaction(context, (tx) => fn(tx.db));
@@ -919,10 +896,6 @@ export async function registerCatalogEntity(
   return withCatalogWrite(context, (db) => registerCatalogEntityOn(db, context, input, operation));
 }
 
-/**
- * One register mutation's facts: the receipt the caller returns, the versions
- * it started and ended at, and the journal delta an explicit verb records.
- */
 type CatalogMutation = Readonly<{
   receipt: CatalogReceipt;
   before: CatalogStoreVersions;
@@ -930,12 +903,6 @@ type CatalogMutation = Readonly<{
   delta: CatalogDelta;
 }>;
 
-/**
- * The create/attach rule itself: the identity/location/uniqueness checks and
- * the row write, without the journal. The explicit verb records a journal row
- * around it; the registration transaction applies it as a transaction-local
- * mutation and records nothing but its own execution receipt.
- */
 function registerEntityMutation(db: StoreDb, record: ReturnType<typeof normalizeEntityInput>): CatalogMutation {
   const before = readCatalogStoreVersionsOn(db);
   const existing = readEntity(db, record.kind, record.id);
@@ -1128,8 +1095,6 @@ export async function linkCatalogEntities(
   const from = requireKey("link.from", link.from);
   const to = requireKey("link.to", link.to);
   assertAllowedLink(from, link.relation, to);
-  // note: Project identity is collaboration authority; this is the ONE catalog verb that opens the lane, read-only,
-  // and only when an endpoint is a project. Non-project links never open it.
   for (const endpoint of [from, to]) {
     if (endpoint.kind !== "project") continue;
     const { projectExists } = await import("./project.js");
@@ -1143,7 +1108,6 @@ export async function linkCatalogEntities(
   return withCatalogWrite(context, (db) => linkCatalogEntitiesOn(db, context, link, operation));
 }
 
-/** The validated operands of one link, before any row is read. */
 function normalizeLinkInput(link: CatalogLinkInput): { from: CatalogKey; to: CatalogKey; ordinal: number | null } {
   if (!link || typeof link !== "object") throw invalid("a catalog link is required");
   const from = requireKey("link.from", link.from);
@@ -1152,10 +1116,6 @@ function normalizeLinkInput(link: CatalogLinkInput): { from: CatalogKey; to: Cat
   return { from, to, ordinal: normalizeOrdinal(link.ordinal) };
 }
 
-/**
- * The relation mutation itself: endpoint existence, the optional `from`
- * revision expectation and the link/ordinal write, without the journal.
- */
 function linkEntitiesMutation(
   db: StoreDb,
   link: CatalogLinkInput,
@@ -1172,8 +1132,6 @@ function linkEntitiesMutation(
       `${to.kind} ${to.id} is not registered; a catalog relation may not dangle (\u00a72).`,
     );
   }
-  // note: A project endpoint was proven by `projectExists` before this transaction; its revision is collaboration
-  // authority, so it has no execution revision to compare here.
   if (expectedRevision !== undefined && fromRow !== undefined) {
     const expected = requireExpectedRevision(expectedRevision);
     if (fromRow.revision !== expected) {
@@ -1246,8 +1204,6 @@ export function linkCatalogEntitiesOn(
   assertCatalogActive(db);
   const op = requireOperation(operation);
   const normalized = normalizeLinkInput(link);
-  // The key order is the pre-cutover order and part of the persisted fingerprint:
-  // an unchanged retry of a receipt written before this release must replay.
   const hash = requestHash("linkCatalogEntities", {
     from: normalized.from,
     relation: link.relation,
@@ -1334,11 +1290,8 @@ export async function listCatalog(
   try {
     const db = handle.db;
     db.exec("begin");
-    // note: A staged execution catalog is inspectable read-only (restore preview, between migrate-apply and
-    // activate); only writes require the active authority.
     const versions = readCatalogStoreVersionsOn(db);
     if (filter.kind === "project") {
-      // Project identity is collaboration authority: no execution catalog page projects it.
       db.exec("commit");
       return {
         items: [],

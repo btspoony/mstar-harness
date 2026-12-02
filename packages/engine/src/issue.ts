@@ -329,7 +329,6 @@ export type IssueTriage = {
 export type ClosureEvidence = {
   reason: string;
   scope?: string;
-  /** Required by the registry for `resolved`/`obsolete`, refused when empty. */
   references?: string[];
   canonicalIssueId?: string | null;
   alignmentRef?: string;
@@ -535,7 +534,6 @@ export function occurrenceColumns(input: OccurrenceInput): OccurrenceColumns {
     }
   }
   if (failures.length > 0) {
-    // Both keys are one dedup identity, so report every guess at once.
     throw Object.assign(
       new IssueError("issue.ambiguous-identity", failures.map((error) => error.message.replace(/^\[[^\]]+\]\s*/, "")).join("; ")),
       { details: { causes: failures.map((error) => ({ code: error.code, message: error.message.replace(/^\[[^\]]+\]\s*/, ""), ...error.details })) } },
@@ -655,7 +653,6 @@ function insertCaptureProvenance(db: StoreDb, issueId: string, cols: OccurrenceC
  * public verbs keep advancing the counter themselves.
  */
 export type ComposedTransactionRevision = {
-  /** The `store_meta.revision` this transaction found on entry: the CAS basis of a store-pinned body. */
   entryStoreRevision: number;
   /** The `store_meta.revision` value this transaction commits at. */
   committedStoreRevision: number;
@@ -1309,10 +1306,6 @@ export function appendOccurrenceOn(
   if (!issue) {
     throw new IssueError("issue.not-found", `Issue ${issueId} does not exist`);
   }
-  // The id-addressed half of the mirrored-row invariant. `captureIssueOn`
-  // refuses a local capture whose identity collides with an imported row; this
-  // verb addresses the row directly, so the same boundary has to be stated
-  // here or a local recurrence can still land on an externally mirrored issue.
   if (issue.provider !== "local") {
     throw new IssueError(
       "issue.scope-refused",
@@ -1320,8 +1313,6 @@ export function appendOccurrenceOn(
         `Record it against a local issue, or let the import carry the remote revision.`,
     );
   }
-  // A recurrence is another observation of the SAME identity (contract §3):
-  // a distinct source/root-cause/acceptance pair belongs to its own issue.
   if (computeIdentityKey(issue.project_id, cols.sourceIdentity, cols.rootCauseKey, cols.acceptanceKey) !== issue.identity_key) {
     throw new IssueError(
       "issue.ambiguous-identity",
@@ -2820,8 +2811,6 @@ export async function linkIssue(
   mutation: MutationContext,
 ): Promise<IssueReceipt> {
   assertIssueWriteSeat(mutation.actor);
-  // The schema trims `issueId`/`target`, so lookup, hash and storage all see
-  // the same value and a padded replay is the same request.
   const parsed = parseIssuePayload<IssueLink>("IssueLink", link, "relation" in link ? "relation" : "kind");
   if (resolveCollaborationLocation(context).mode === "remote") {
     return queueRemoteIssueWrite(context, {

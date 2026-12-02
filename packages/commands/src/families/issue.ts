@@ -451,9 +451,6 @@ function validatePayload(
 ): unknown {
   const value = payload(input);
   if (typeName === "ClosureEvidence") {
-    // The engine maps a disposition-rule failure to `issue.invalid-disposition`
-    // with the actionable text; the CLI must report the same code, because one
-    // schema admits on both routes.
     return parseIssuePayload<ClosureEvidence>("ClosureEvidence", value, condition);
   }
   const result = issuePayloadSchema(typeName).safeParse(value);

@@ -1180,7 +1180,6 @@ describe("issue dispositions, revisions, and relations", () => {
     const created = await captureIssue(context, baseInput(), mut("cap-obsolete"));
     const evidence = { reason: "subject removed", references: ["commit abc123 removes packages/engine/src/gone.ts"] };
 
-    // No removal evidence: the required payload field is refused before any write.
     let refusal: unknown;
     try {
       await closeIssue(context, created.issueId, "obsolete", { reason: "gone", references: [] }, {

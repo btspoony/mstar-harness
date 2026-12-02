@@ -468,7 +468,6 @@ describe("remote project binding", () => {
     await bindRemoteAuthority(context, fixture.batch(first));
     expect(await projectExists(context, REMOTE_IDS.projectId)).toBe(true);
 
-    // A new selector generation selects the same project plus a new one, while the old binding file stays active.
     fixture.publish({
       generation: 4,
       projects: [

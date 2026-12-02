@@ -232,7 +232,6 @@ export async function exportRemoteMigration(
       try {
         db.exec("rollback");
       } catch {
-        // The read transaction already ended; the original refusal is the fact that matters.
       }
       throw error;
     }
@@ -250,11 +249,6 @@ export async function exportRemoteMigration(
   }
 }
 
-/**
- * note: Serialize to a temp file in the target directory, fsync it, then publish create-only. The
- * publish uses link(2) rather than rename(2): both are atomic, but a rename would silently replace a
- * target a concurrent writer created after the existence check, and `--out` is never overwritten.
- */
 function publishManifest(out: string, manifest: RemoteMigrationManifest): string {
   if (existsSync(out)) {
     throw new StoreError(
@@ -283,7 +277,6 @@ function publishManifest(out: string, manifest: RemoteMigrationManifest): string
         closeSync(directory);
       }
     } catch {
-      // Best effort: the file itself is durable; directory-entry fsync is not portable everywhere.
     }
     return out;
   } catch (error) {
@@ -305,7 +298,6 @@ function publishManifest(out: string, manifest: RemoteMigrationManifest): string
     try {
       rmSync(tmp, { force: true });
     } catch {
-      // The target directory never accepted a temp file; there is nothing to remove.
     }
   }
 }

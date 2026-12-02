@@ -1059,9 +1059,6 @@ export async function upgradeStoreMinimal(input: {
 }): Promise<MinimalStoreUpgradeResult> {
   const { context } = input;
   assertOperationId(input.operationId);
-  // Read-only preflight before any schema advance: every relocation
-  // precondition and the receipt classification, with both files untouched on
-  // refusal. The write phase revalidates under the held lane lock.
   await preflightUpgrade(context);
   const attestation: MigrationContext["attestation"] =
     input.attestation === undefined ? undefined : validateActivationAttestation(input.attestation);

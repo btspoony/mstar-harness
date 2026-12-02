@@ -44,11 +44,6 @@ const COMPOSITE_KINDS: ReadonlySet<string> = new Set<CompositeKind>([
   "issue-move",
 ]);
 
-/**
- * Kinds a STORED row may carry: the issue-writing composites, plus the retired
- * registration/import kinds a pre-v24 store may still hold. Reading them is the
- * only way `store composite-abandon` can release such a legacy reservation.
- */
 type StoredCompositeKind = CompositeKind | "execution-register" | "execution-import";
 
 const STORED_COMPOSITE_KINDS: ReadonlySet<string> = new Set<StoredCompositeKind>([
@@ -589,9 +584,6 @@ async function applyCollaborationEffect(
   intent: CompositeIntent,
   apply: (handle: CollaborationStoreHandle) => string,
 ): Promise<EffectOutcome> {
-  // invariant: A reservation the operator released leaves nothing for this admission to write.
-  // The decline-effect row read INSIDE the lane below closes the interleaving where this check ran
-  // before the release settled the execution half.
   const released = await declinedReservationCause(context, intent.key);
   if (released !== null) return { kind: "declined", cause: released };
   return withCollaborationWrite(
@@ -1541,10 +1533,8 @@ export type CompositeAbandonReceipt = Readonly<{
   cause: Readonly<{ code: string; message: string; details: Record<string, unknown> | null }>;
 }>;
 
-/** One confirmed provider record a release preserves by reference. */
 type ConfirmedRecord = Readonly<{ operationId: string; recordId: string; issueRef: string | null }>;
 
-/** What the held lane read before the execution half is settled. */
 type ResolutionRecord = Readonly<{ operationId: string; resolvedBy: string }>;
 
 type CompositeEvidence = Readonly<{
@@ -1714,7 +1704,6 @@ function unreadLaneRefusal(operationId: string, error: unknown): ExecutionError 
   );
 }
 
-/** The lane's revisions, tolerating the v8 lane that no longer carries a catalog counter. */
 function laneRevisions(db: StoreDb): Readonly<{ revision: number; catalogRevision: number }> {
   const withCatalog = (db.prepare("pragma table_info(collaboration_meta)").all() as Array<{ name?: unknown }>).some(
     (column) => column.name === "catalog_revision",
@@ -1747,13 +1736,6 @@ function insertDeclineEffect(db: StoreDb, intent: StoredCompositeIntent, cause: 
   );
 }
 
-/**
- * note: One composite's provider intents are addressed by ids derived from its
- * reservation key: the single-intent kinds by the composite id, and a
- * multi-entry residual by one id per frozen entry. The frozen payload is the
- * only record of the entry set, so a payload that cannot be read refuses
- * instead of guessing that no provider intent exists.
- */
 function remoteOperationIdsOf(row: StoredIntent): string[] {
   const ids = [remoteCompositeOperationId(row.key)];
   const payload = parseJson(row.frozenPayload, "execution_collaboration_intents.frozen_payload");
@@ -1835,10 +1817,6 @@ function remoteEvidence(
     if (chain.kind === "abandoned") {
       const parent = chain.steps.at(-2);
       if (parent !== undefined && parent.state === "conflict") {
-        // A withdrawn reviewed replacement reopens its parent fork: the chain is
-        // NOT settled, so refuse and let the resolution protocol freeze a fresh
-        // replacement. Only a confirmed tail settles a chain that followed a
-        // conflict; a plain abandoned entry (no conflict) still releases below.
         blocking.push({ operationId: parent.operationId, state: "conflict" });
         continue;
       }
@@ -1846,9 +1824,6 @@ function remoteEvidence(
       continue;
     }
     if (chain.kind === "enqueued") {
-      // Only a plain, provably-unsent entry is abandoned here; an undispatched
-      // REPLACEMENT reached through resolved_by may still be dispatched, so it
-      // blocks like any other unsettled tail.
       if (chain.steps.length > 1) {
         blocking.push({ operationId: String(chain.tail), state: "enqueued" });
         continue;
@@ -1897,7 +1872,6 @@ function compositeAbandonCause(input: {
   };
 }
 
-/** The settlement half: the execution row is re-read INSIDE its own transaction. */
 async function settleAbandonment(
   context: StoreContext,
   input: { operationId: string; operator: string; reason: string },

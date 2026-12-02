@@ -288,7 +288,6 @@ export type BackupReceipt = {
     transitions: number;
     catalogEntities?: number;
     catalogLinks?: number;
-    /** Table-name keys, the same emitter `inspectCollaborationImage` uses. */
     catalog_entities?: number;
     catalog_links?: number;
     catalog_operations?: number;
@@ -767,7 +766,6 @@ export async function inspectBackupCopy(backupPath: string): Promise<BackupInspe
   }
 }
 
-/** Catalog table-name counts a pre-unification manifest never recorded. */
 const CATALOG_COUNT_KEYS = ["catalog_entities", "catalog_links", "catalog_operations"] as const;
 
 function executionCountsMatch(
@@ -777,8 +775,6 @@ function executionCountsMatch(
   for (const key of CATALOG_COUNT_KEYS) {
     const expected = recorded[key];
     if (expected === undefined) {
-      // A manifest written before the catalog home moved carries no table-name
-      // key; its pair is admissible only when the execution catalog is empty.
       if ((image[key] ?? 0) !== 0) return false;
     } else if (image[key] !== expected) {
       return false;
@@ -2192,8 +2188,6 @@ export async function restoreCollaborationBackup(
       `The collaboration image at ${collaborationImagePath} does not describe the generation the manifest records.`,
     );
   }
-  // Legacy-catalog guard: a v7 image that still carries catalog rows (or only
-  // journal evidence) is never restored into a lane this build does not read.
   if (collaborationInspection.authority.schemaVersion <= 7) {
     const entities = collaborationInspection.counts.catalog_entities ?? 0;
     const links = collaborationInspection.counts.catalog_links ?? 0;
@@ -2216,7 +2210,6 @@ export async function restoreCollaborationBackup(
       );
     }
   }
-  // Pair consistency: one snapshot of two consistent authorities.
   if (collaborationInspection.authority.schemaVersion >= 8 && executionCopy.schemaVersion < 24) {
     throw incompletePair(
       `The collaboration image is at schema ${String(collaborationInspection.authority.schemaVersion)} while its execution image ` +
@@ -2286,7 +2279,6 @@ export async function restoreCollaborationBackup(
       throw incompletePair(`The staged copy of ${collaborationImagePath} does not hold the verified rows.`);
     }
     if (collaborationInspection.authority.schemaVersion < COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version) {
-      // An all-zero v7 catalog carries nothing to lose; the ladder advance is safe.
       const db = await connect(stagingPath, "write", busyTimeoutMs(), { keepJournalMode: true });
       try {
         db.exec("begin immediate");

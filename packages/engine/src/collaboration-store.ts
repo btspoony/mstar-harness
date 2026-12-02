@@ -786,23 +786,6 @@ const COLLABORATION_ROADMAP_REMOVAL_SCHEMA: Migration = {
   sql: COLLABORATION_ROADMAP_REMOVAL_SQL,
 };
 
-/**
- * v8 `collaboration-catalog-home` - the document catalog leaves the lane.
- *
- * Project identity stays here as a first-class `projects` table so the
- * collaboration write transactions that check a project (`bindProject`, issue
- * moves, milestones) stay inside one file; every other catalog row now belongs
- * to the execution store, which is why this migration only promotes project
- * rows and drops the three catalog tables. `project_milestones` and
- * `project_bindings` lose their catalog reference and point at `projects`
- * instead, so no table is left holding an unresolvable foreign key.
- * `collaboration_meta` is rebuilt without `catalog_revision`: this lane no
- * longer keeps a catalog counter.
- *
- * `defer_foreign_keys` is what admits the empty window between deleting the
- * staged children and restoring them under the parent tables' new names - the
- * same staging the v2 issue rebuild and the v7 catalog rebuild use.
- */
 const COLLABORATION_CATALOG_HOME_V8_SQL = `
 pragma defer_foreign_keys = ON;
 create table projects(
@@ -898,11 +881,6 @@ const COLLABORATION_CATALOG_HOME_SCHEMA: Migration = {
   sql: COLLABORATION_CATALOG_HOME_V8_SQL,
 };
 
-/**
- * v10 `collaboration-batch-state` — an admitted batch a later re-admission has drained is marked
- * `superseded`, so its identity is retained for receipts and inspection while it can no longer
- * dispatch. Every lane takes the column; `admitted` is the default.
- */
 const COLLABORATION_BATCH_STATE_V10_SQL = `
 alter table remote_outbox_batches add column state text not null default 'admitted'
   check (state in ('admitted','superseded'));
@@ -914,13 +892,6 @@ const COLLABORATION_BATCH_STATE_SCHEMA: Migration = {
   sql: COLLABORATION_BATCH_STATE_V10_SQL,
 };
 
-/**
- * v9 `collaboration-remote-batch` - the durable proof that a bounded set of
- * outbox intents was admitted under ONE observation. Membership is a column on
- * each intent, so a re-admission can find its batch in one index probe instead
- * of re-deriving it from `origin_json`. Every lane takes the tables; a
- * `local`/`mirror` lane leaves them empty.
- */
 const COLLABORATION_REMOTE_BATCH_V9_SQL = `
 create table remote_outbox_batches(
   batch_id text not null primary key,
@@ -988,7 +959,6 @@ function applyRemoteCacheSchema(db: StoreDb): number {
   return rows.length;
 }
 
-/** The v7 inventory: the lane before the document catalog left it. */
 const COLLABORATION_V7_TABLES: readonly string[] = [
   "catalog_entities",
   "catalog_links",
@@ -1019,13 +989,11 @@ const COLLABORATION_V7_TABLES: readonly string[] = [
 
 const COLLABORATION_CATALOG_TABLES: readonly string[] = ["catalog_entities", "catalog_links", "catalog_operations"];
 
-/** The v8 inventory: catalog rows gone, project identity promoted to `projects`. */
 const COLLABORATION_V8_TABLES: readonly string[] = [
   ...COLLABORATION_V7_TABLES.filter((table) => !COLLABORATION_CATALOG_TABLES.includes(table)),
   "projects",
 ];
 
-/** The current inventory: v8 plus the remote batch table. */
 const COLLABORATION_TABLES: readonly string[] = [...COLLABORATION_V8_TABLES, "remote_outbox_batches"];
 
 /**
@@ -1170,12 +1138,10 @@ const COLLABORATION_V6_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   project_roadmaps: ["project_id", "project_kind", "content_markdown", "content_hash", "revision", "updated_at"],
 };
 
-/** note: The exact v7 inventory: the v6 generation without the retired roadmap table. */
 const COLLABORATION_V7_COLUMNS: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
   Object.entries(COLLABORATION_V6_COLUMNS).filter(([table]) => table !== COLLABORATION_ROADMAP_TABLE),
 );
 
-/** The v8 inventory: the three catalog tables are gone, `projects` arrives, the meta counter leaves. */
 const COLLABORATION_V8_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ...Object.fromEntries(Object.entries(COLLABORATION_V7_COLUMNS).filter(([table]) => !COLLABORATION_CATALOG_TABLES.includes(table))),
   collaboration_meta: [
@@ -1382,7 +1348,6 @@ const COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS: KeyLayout = {
   checks: [],
 };
 
-/** The v8 layout: the v7 keys plus project identity and the binding that references it. */
 const COLLABORATION_KEY_LAYOUT_CATALOG_HOME: readonly KeyLayout[] = [
   ...COLLABORATION_KEY_LAYOUT_CURRENT,
   COLLABORATION_KEY_LAYOUT_PROJECTS,
@@ -1979,17 +1944,11 @@ function assertKeyLayout(
   }
 }
 
-/** Row count of one lane table; the caller proves the table exists. */
 function scalarCount(db: StoreDb, table: string): number {
   const row = db.prepare(`select count(*) as n from ${table}`).get() as { n?: unknown } | undefined;
   return typeof row?.n === "number" ? row.n : 0;
 }
 
-/**
- * Whether this lane still carries a catalog counter. v8 moved the document
- * catalog to the execution store and dropped the column; a v8 lane's catalog is
- * empty, so its counter reads 0 rather than disappearing from the authority.
- */
 function hasCatalogRevision(db: StoreDb): boolean {
   return (db.prepare("pragma table_info(collaboration_meta)").all() as Array<{ name?: unknown }>).some(
     (column) => column.name === "catalog_revision",
@@ -3261,11 +3220,6 @@ export async function upgradeCollaborationStore(
         epoch: meta.epoch,
         issuesBackfilled,
       });
-      // v8 drops the three catalog tables. A direct collaboration upgrade never
-      // performs the relocation — not even with a staged/done receipt, because
-      // that receipt is evidence, not a held lane lock. Only the public route,
-      // which holds this lane across the execution stage and the switch
-      // (`relocateCatalogHome`, `store upgrade`), may leave v7.
       if (tableNamesOn(db).has("catalog_entities")) {
         const held =
           scalarCount(db, "catalog_entities") + scalarCount(db, "catalog_links") + scalarCount(db, "catalog_operations");

@@ -322,8 +322,6 @@ type StagedRows = Readonly<{
 async function stagedRows(location: CollaborationLocation): Promise<StagedRows> {
   return readCollaborationStage(location, ({ db, authority }) => {
     const rows: Record<string, Array<Record<string, unknown>>> = {};
-    // The catalog stays in the combined source; the lane receives project
-    // identity in its own `projects` table.
     for (const table of [
       "projects",
       "issues",
@@ -387,7 +385,6 @@ function ids(rows: Array<Record<string, unknown>>, column: string): string[] {
   return rows.map((row) => String(row[column])).sort();
 }
 
-/** The engine's canonical JSON form, so a test can re-seal an edited manifest. */
 function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`;
@@ -423,8 +420,6 @@ describe("collaboration cutover", () => {
     expect(receipt.target).toMatchObject({ repoKey: "github.com/acme/cutover-stage", mode: "local", epoch: 1 });
 
     const staged = await stagedRows(location);
-    // The lane keeps no catalog counter after v8, and the catalog rows stay in
-    // the combined source; only project identity moves into `projects`.
     expect(staged.authority).toMatchObject({ state: "staged", revision: 7, catalogRevision: 0 });
     expect(ids(staged.rows.issues!, "id")).toEqual(["I-000001", "I-000002"]);
     expect(staged.rows.issues!.find((row) => row.id === "I-000001")?.milestone_id).toBe("m-one");
@@ -450,8 +445,6 @@ describe("collaboration cutover", () => {
     const repo = makeRepo("https://github.com/acme/cutover-roadmap-source.git");
     const source = await seedSource(repo);
     const location = locationAt(repo);
-    // note: A combined source still carries its catalog rows and the roadmap body table; the execution v24
-    // migration has already normalized the retired document kind to `other`.
     const seeded = await openStore(source.context, "write");
     try {
       seeded.db.exec(`
@@ -468,12 +461,9 @@ values ('p-one', '# Roadmap', 'roadmap-hash', 1, '2026-11-21T00:00:00.000Z');
     expect(manifest.blockers).toEqual([]);
     expect((await applyCollaborationCutover(source.context, manifest)).phase).toBe("verified");
     const staged = await stagedRows(location);
-    // The catalog never enters the lane: its rows stay authoritative in the combined source.
     expect(staged.rows.projects!.map((row) => row.project_id)).toEqual(["p-one"]);
     expect(staged.foreignKeyViolations).toEqual([]);
 
-    // Activation fences the collaboration tables and the retired roadmap body;
-    // the catalog tables (and the roadmap document row) stay in the source.
     expect((await activateCollaborationCutover(source.context, manifest, cutoverOptions(source.context, manifest.source))).phase).toBe("active");
     const fenced = await openStore(source.context, "read");
     try {
@@ -509,8 +499,6 @@ values ('op-pending', 'op-hash', 'prepared', '{}', '{}', '{}', '2026-11-21T00:00
     const subjects = manifest.blockers.map((blocker) => blocker.subject);
     expect(manifest.blockers.every((blocker) => blocker.code === "collaboration.cutover-not-quiescent")).toBe(true);
     expect(subjects.some((subject) => subject.includes("mirror run"))).toBe(true);
-    // A pending catalog journal is a relocation precondition, not a cutover
-    // blocker: the catalog stays in the execution store across the cutover.
     expect(subjects.some((subject) => subject.includes("op-pending"))).toBe(false);
 
     await expect(applyCollaborationCutover(source.context, manifest)).rejects.toMatchObject({
@@ -543,8 +531,6 @@ values ('op-prepared', 'prepared-hash', 'prepared', '{}', '{}', '{}', '2026-11-2
     const repo = makeRepo("https://github.com/acme/cutover-old-manifest.git");
     const source = await seedSource(repo);
     const plan = await planCollaborationCutover(source.context);
-    // Reproduce a 5.0.1 manifest: its counts still name the three catalog
-    // tables, and its recorded id is the digest of that very body.
     const counts = { ...plan.counts, catalog_entities: 3, catalog_links: 2, catalog_operations: 1 };
     const body = {
       version: plan.version,

@@ -656,7 +656,6 @@ describe("migration 7 - project_milestones", () => {
 
   test("milestone DDL scopes seeded rows and leaves existing issue membership null", async () => {
     const dir = mkdtempSync(join(ROOT, "milestone-guards-"));
-    // A pre-boundary store: project rows are still catalog rows here, so the legacy FKs are provable.
     const handle = historicalStore(dir, 23);
     const insertProject = handle.prepare(
       "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) values('project', ?, ?, 'projects', ?, 'now', 'now')",
@@ -2314,8 +2313,6 @@ describe("migration 19 - the obsolete disposition reaches the store CHECK", () =
       expect(
         (db.prepare("select name from sqlite_master where type='trigger' and name in ('issues_milestone_project_insert','issues_milestone_project_update')").all() as Array<{ name: string }>).length,
       ).toBe(2);
-      // The milestone trigger still refuses a cross-project link after the rebuild; a project id is a
-      // logical collaboration identity, so no execution catalog project row is inserted here.
       db.prepare(
         "insert into project_milestones(milestone_id,project_id,name,ordinal,created_at,updated_at) values('m-two','p-two','M2',0,'now','now')",
       ).run();

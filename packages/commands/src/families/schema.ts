@@ -10,9 +10,7 @@ import type { CommandDefinition, CommandEffect, CommandEnvelope, CommandRequirem
 export type PayloadSchemaField = { name: string } & PayloadFieldSchema;
 export type PayloadSchemaQuery = {
   type: string;
-  /** Empty for a union payload; its forms are published in `oneOf`. */
   fields: PayloadSchemaField[];
-  /** The closed forms of a union payload (`IssueLink`), each with its own fields. */
   oneOf?: PayloadSchemaField[][];
 };
 

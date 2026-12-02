@@ -508,17 +508,9 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
             code: "store.upgrade-dsh-ack-unmatched",
           });
         }
-        // A prepared legacy composite is a live reservation: refuse before the
-        // collaboration lane is touched, so both files stay at their versions.
         await assertNoOpenCompositeReservations(context);
-        // Read-only preflight first: every precondition and the receipt
-        // classification, before any schema advance, so a refusal here leaves
-        // both files exactly as they were.
         const resolvedAttestation = attestation === undefined ? undefined : validateActivationAttestation(attestation);
         await preflightUpgrade(context);
-        // The write phase holds the collaboration lane across the execution
-        // advance, the catalog stage and the v8/v9 switch. The CLI owns the
-        // advance (it can generate an attestation lazily).
         let relocation = await relocateCatalogHome(context, {
           operator,
           attestation: resolvedAttestation,
@@ -538,10 +530,6 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
               `Complete the cutover ladder with this newer build.`,
           );
         }
-        // The legacy execution import opens the collaboration lane, so it runs
-        // after the lane is current (or freshly created) and before the receipt
-        // is finalized: a crash between the switch and this point resumes with
-        // the same receipt and finishes here.
         const upgraded = await upgradeStoreMinimal({
           context,
           operator,
@@ -800,7 +788,6 @@ async function executeRemote(id: string, input: StoreInput, invocation: Invocati
       return ok(id, await admitRemoteBatch(context, manifest, input.from, required(input.project, "--project")));
     }
     if (verb === "migrate-dispatch") {
-      // One item at a time: an exact intent, or the batch's next enqueued item.
       if (input.operation !== undefined) {
         if (input.batch !== undefined || input.next === true) {
           throw new SddScriptError(

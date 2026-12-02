@@ -1692,8 +1692,6 @@ export async function importCatalog(
     );
   }
 
-  // Every child operation advanced `store_meta.catalog_revision`; the import publishes ONE final value read after the
-  // last proposal (or replay), so child receipts are progress markers, not independent catalog states.
   const catalogRevision = (await listCatalog(context, { limit: 1 })).catalogRevision;
   const entities = receipts.map((receipt) => ({ ...receipt, catalogRevision }));
 

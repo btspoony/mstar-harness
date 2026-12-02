@@ -3175,9 +3175,6 @@ values ('plan', 'plan-one', 'Plan One', 'plans', 'plan-one.md', 1, '2026-11-20T0
     const published = publishImageReceipt(receipt, imagePath, camelOnly);
     for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${location.dbPath}${suffix}`, { force: true });
 
-    // The guard reads the image's table-name counts, so a camelCase-keyed
-    // receipt can never satisfy it; the mismatched evidence refuses first and
-    // the target stays absent.
     await expect(
       restoreCollaborationBackup(fixture.context, published, { operator: "ops-engineer", attestation: attestation() }),
     ).rejects.toBeDefined();
@@ -4152,7 +4149,6 @@ function writeV1Image(
   }
 }
 
-/** A v7 collaboration image with its own ledger and ACTIVE meta singleton. */
 function writeV7CatalogImage(
   path: string,
   repoKey: string,
@@ -4182,7 +4178,6 @@ function writeV7CatalogImage(
   }
 }
 
-/** The image's own table-name counts, computed exactly as `inspectCollaborationImage` does. */
 function v7ImageCounts(path: string): Record<string, number> {
   const db = new DatabaseSync(path, { readOnly: true });
   try {

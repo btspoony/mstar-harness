@@ -165,7 +165,6 @@ describe("local issue batch", () => {
       [6, "reopen", 4],
       [7, "move", 5],
     ]);
-    // One revision advance for the whole batch, and every item reports it.
     expect(revision()).toBe(entry + 1);
     expect(receipt.results.every((result) => result.storeRevision === entry + 1)).toBe(true);
 
@@ -227,8 +226,6 @@ describe("local issue batch", () => {
     const issue = await seedIssue("occ-store-error", identity("store-error"));
     const before = revision();
     const issuesBefore = issueCount();
-    // A body that refuses with the other refusal class proves the decoration is
-    // not tied to `IssueError`; no validated manifest reaches it today.
     const bodySpy = spyOn(issueBodies, "triageIssueOn").mockImplementation(() => {
       throw new StoreError(
         "collaboration.operation-partial",
@@ -265,8 +262,6 @@ describe("local issue batch", () => {
     const issue = await seedIssue("occ-move-frozen", identity("move-frozen"));
     const before = revision();
     const issuesBefore = issueCount();
-    // The lane's own trigger is the fence: one staged source row freezes `issue`
-    // for every `issues` write, so the second item meets a raw driver abort.
     const move = recordIssueMove(db, {
       operationId: "batch-move-freeze",
       role: "source",
@@ -623,7 +618,6 @@ describe("local issue batch", () => {
     const unpinned = manifest("occ-pin-added");
     await batchIssues(context, unpinned, { operationId: "batch-pin-added", actor: "project-manager" });
     const settled = revision();
-    // Added pin, and changed pin, under the same operation id: both are new requests.
     await expect(
       batchIssues(context, { ...unpinned, expectStore: settled }, { operationId: "batch-pin-added", actor: "project-manager" }),
     ).rejects.toMatchObject({ code: "store.operation-conflict" });
@@ -635,7 +629,6 @@ describe("local issue batch", () => {
     const pinned = { ...manifest("occ-pin-removed"), expectStore: revision() };
     await batchIssues(context, pinned, { operationId: "batch-pin-removed", actor: "project-manager" });
     const settledPinned = revision();
-    // Removed pin under the same operation id: also a new request.
     await expect(
       batchIssues(
         context,
@@ -735,8 +728,6 @@ describe("V18b shared payload schema: malformed optional fields", () => {
     const errors = (failure as IssueError).details.errors as Array<{ index: number | null; op: string | null; path: string; code: string }>;
     expect(errors).toContainEqual(expect.objectContaining({ index: 0, op: "add", path: "operations[0].capture.owner", code: "issue.invalid-payload" }));
     expect(errors).toContainEqual(expect.objectContaining({ index: 1, op: "triage", path: "operations[1].triage.owner", code: "issue.invalid-payload" }));
-    // A disposition-rule failure on a field the disposition selects maps to the
-    // engine's own refusal code.
     expect(errors).toContainEqual(expect.objectContaining({ index: 2, op: "close", path: "operations[2].evidence.alignmentRef", code: "issue.invalid-payload" }));
     expect(errors).toContainEqual(expect.objectContaining({ index: 3, op: "close", code: "issue.invalid-disposition" }));
     expect(errors.find((entry) => entry.index === 3)?.path).toBe("operations[3].evidence.references");
@@ -842,7 +833,6 @@ describe("V18c shared payload schema: link forms, closure conditions, trimming",
     }
     expect(issuePayloadSchema("IssueLink").safeParse({ relation: "blocks", issueId: "I-000002" }).success).toBe(true);
     expect(issuePayloadSchema("IssueLink").safeParse({ kind: "plan", target: "plan-a" }).success).toBe(true);
-    // Strict forms: an extra key is not silently stripped.
     expect(issuePayloadSchema("IssueLink").safeParse({ relation: "blocks", issueId: "I-000002", extra: 1 }).success).toBe(false);
   });
 
@@ -894,7 +884,6 @@ describe("V18c shared payload schema: link forms, closure conditions, trimming",
     }
 
     expect(parseIssuePayload("ClosureEvidence", { reason: "fixed", references: ["ok"], alignmentRef: "pm" }, "resolved")).toBeDefined();
-    // One non-blank reference is enough; the other items stay strings.
     expect(parseIssuePayload("ClosureEvidence", { reason: "fixed", references: ["", "evidence"], alignmentRef: "pm" }, "resolved")).toBeDefined();
     expect(parseIssuePayload("ClosureEvidence", { reason: "gone", references: ["", "commit abc"], }, "obsolete")).toBeDefined();
     for (const disposition of ["resolved", "obsolete"] as const) {
@@ -905,8 +894,6 @@ describe("V18c shared payload schema: link forms, closure conditions, trimming",
       expect(error, disposition).toMatchObject({ code: "issue.invalid-disposition" });
     }
     expect(parseIssuePayload("ClosureEvidence", { reason: "won't", scope: "release", alignmentRef: "user" }, "waived")).toBeDefined();
-    // Optional under the active condition: an empty references array is valid
-    // for duplicate/superseded/waived, and a wrong type is refused everywhere.
     expect(parseIssuePayload("ClosureEvidence", { reason: "same", canonicalIssueId: "I-000002", references: [] }, "duplicate")).toBeDefined();
     expect(parseIssuePayload("ClosureEvidence", { reason: "newer", canonicalIssueId: "I-000002", references: [] }, "superseded")).toBeDefined();
     expect(parseIssuePayload("ClosureEvidence", { reason: "won't", scope: "release", alignmentRef: "user", references: [] }, "waived")).toBeDefined();
@@ -930,7 +917,6 @@ describe("V18c shared payload schema: link forms, closure conditions, trimming",
     const first = await linkIssue(context, issue.issueId, { relation: "blocks", issueId: padded }, { actor: "project-manager", operationId: "v18c-trim-link", expectedRevision: 1 });
     expect(first).toMatchObject({ issueId: issue.issueId, revision: 2 });
     expect(db.prepare("select to_issue from relations where from_issue = ?").all(issue.issueId)).toEqual([{ to_issue: target.issueId }]);
-    // Same operation id, unpadded id: the parsed request is identical, so replay.
     const replay = await linkIssue(context, issue.issueId, { relation: "blocks", issueId: target.issueId }, { actor: "project-manager", operationId: "v18c-trim-link", expectedRevision: 1 });
     expect(replay).toEqual(first);
 

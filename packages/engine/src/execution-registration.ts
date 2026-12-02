@@ -393,9 +393,6 @@ export async function commitExecutionRegistration(
       );
     }
 
-    // The reviewed catalog revision is a constraint on a NEW registration,
-    // checked against the same `store_meta.catalog_revision` the delta commits
-    // against, inside the one transaction that publishes it.
     const before = readCatalogStoreVersionsOn(tx.db);
     if (before.catalogRevision !== plan.request.expectedCatalogRevision) {
       throw new CatalogError(
@@ -405,9 +402,6 @@ export async function commitExecutionRegistration(
       );
     }
 
-    // The delta is applied as transaction-local catalog mutations: no journal
-    // row and no derived child operation id, because the execution receipt is
-    // this registration's only replay address.
     const published: PublishedRegistrationEntity[] = [];
     for (const entity of plan.request.delta.entities) {
       const receipt = registerCatalogEntityWithoutJournal(tx.db, context, entity);

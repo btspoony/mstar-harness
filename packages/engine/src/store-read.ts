@@ -847,8 +847,6 @@ function viewSources(view: DashboardView, filters: DashboardFilters): ViewSource
       };
     }
     case "workflows":
-      // The catalog and the projection both live in the execution store, so a
-      // workflows read opens no collaboration lane in any mode.
       return { collaboration: null, execution: "required" };
     case "workflow-detail":
       requireId(filters, "workflow-detail");

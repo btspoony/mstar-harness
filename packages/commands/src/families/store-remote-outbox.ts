@@ -92,8 +92,6 @@ function recoveryFor(code: string, verb: OutboxVerb, details?: Record<string, un
   }
   if (code === "remote.dispatch-refused") {
     if (verb === "outbox-dispatch" && typeof details?.reason === "string" && details.reason.startsWith("reservation-")) {
-      // The concrete reservation id stays in `details.reservation.operationId`; a literal recovery
-      // keeps the advertised command statically checkable against the CLI grammar.
       if (details.reason === "reservation-declined") {
         return "The composite reservation that owns this intent was released, so the intent is never sent. Abandon it with `mstar store composite-abandon --harness <abs> --operation <reservation-id> --operator <name> --reason <text>`, or abandon the intent itself with `mstar store collaboration remote outbox-abandon --harness <abs> --operation <uuid> --reason <text>`. The concrete reservation id is published in the refusal details.";
       }
@@ -104,7 +102,6 @@ function recoveryFor(code: string, verb: OutboxVerb, details?: Record<string, un
     }
     if (verb === "outbox-dispatch") {
       if (details?.reason === "batch-item") {
-        // The concrete batch id stays in `details.batchId`; the advertised command keeps one literal shape.
         return "This intent belongs to a migration batch, and a batch item is dispatched only with `mstar store collaboration remote migrate-dispatch --harness <abs> --operation <uuid>`, or by advancing the batch with `mstar store collaboration remote migrate-dispatch --harness <abs> --batch <batch-id> --next`. Its outcome is settled with migrate-receipt; a single-item dispatch never sends it. The concrete batch id is published in the refusal details.";
       }
       return "The named intent is not dispatchable in its recorded state. Read it with mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>; an enqueued reviewed resolution still needs the host fork observation through mstar store collaboration remote outbox-dispatch --harness <abs> --operation <uuid> --input <file|->, an uncertain send is reconciled under its original binding with mstar store collaboration remote outbox-reconcile --harness <abs> --input <file|->, and a moved base needs a fresh observation before a new intent. Never reuse a dispatched operation id.";

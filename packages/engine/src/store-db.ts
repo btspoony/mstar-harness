@@ -125,15 +125,6 @@ export type StoreErrorCode =
 /** Typed refusal with an actionable, stable code and optional machine facts. */
 export class StoreError extends Error {
   readonly code: StoreErrorCode;
-  /**
-   * Structured facts for the caller when a prose message cannot carry them
-   * losslessly - e.g. the three distinct version facts of a schema refusal. It
-   * is optional so the ~50 existing two-argument constructions keep their exact
-   * shape; a caller that supplies none gets no `details` key at all.
-   *
-   * Writable because a composing caller adds its own context to a refusal it
-   * caught, as `IssueError.details` already allows.
-   */
   details?: Record<string, unknown>;
 
   constructor(code: StoreErrorCode, message: string, details?: Record<string, unknown>) {
@@ -1182,12 +1173,6 @@ export function openCompositeReservations(db: StoreDb): OpenCompositeReservation
   return rows;
 }
 
-/**
- * The one pre-write refusal an open legacy composite produces. It names every
- * row and the only supported release verb, so `store upgrade` can advertise a
- * recovery the operator can actually run; re-running the upgrade re-evaluates
- * the same query and an empty result is the verification.
- */
 function compositeOpenRefusal(open: readonly OpenCompositeReservation[]): StoreError {
   const listed = open
     .map(
@@ -2673,9 +2658,6 @@ function applyPendingMigrations(
     if (priorMax > 0 && pending.some((migration) => migration.version > RELEASED_COMBINED_SCHEMA_MAX)) {
       refuseOpenMirrorRuns(db, priorMax);
     }
-    // A prepared legacy composite is a live reservation, not history: v24 retires
-    // its kind, so the whole pending batch refuses before any migration SQL runs.
-    // Re-running the upgrade re-evaluates this same query.
     if (priorMax > 0) {
       const openComposites = openCompositeReservations(db);
       if (openComposites.length > 0) throw compositeOpenRefusal(openComposites);

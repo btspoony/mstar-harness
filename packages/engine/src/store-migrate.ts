@@ -539,7 +539,6 @@ export type MigrationReceipt = {
     storeRevision: number;
   };
   storeRevision: number;
-  /** Whether the frozen catalog delta has landed in the execution store. */
   catalogApplied: boolean;
   appliedAt: string;
 };
@@ -633,9 +632,7 @@ export type StoredApply = {
   manifest: MigrationManifest;
   mapping: MigrationMappingWithId[];
   counts: MigrationReceipt["counts"];
-  /** The reviewed catalog delta frozen at preflight; absent on pre-unification rows. */
   catalogDelta?: FrozenCatalogDelta | null;
-  /** Whether step 3 (or the activation deferral) already applied it. */
   catalogApplied?: boolean;
 };
 
@@ -994,13 +991,6 @@ export type FrozenCatalogDelta = Readonly<{
   }>;
 }>;
 
-/**
- * Resolve the reviewed catalog proposals against the execution catalog WITHOUT
- * writing. A (kind,id) already registered at another location is a
- * `catalog.duplicate`; the effective id of a proposal whose location is owned by
- * another id is that owner's id (the same attachment `registerCatalogEntity`
- * uses). Links resolve through the same effective ids.
- */
 function freezeCatalogDelta(db: StoreDb, plan: CatalogImportPlan): {
   delta: FrozenCatalogDelta;
   createdEntities: number;
@@ -1072,7 +1062,6 @@ function freezeCatalogDelta(db: StoreDb, plan: CatalogImportPlan): {
 
 const MIGRATION_JOURNAL_PREFIX = "migration:";
 
-/** Refuse a delta whose identity/location no longer matches the execution catalog. */
 function assertDeltaUnclaimed(db: StoreDb, delta: FrozenCatalogDelta): void {
   for (const entity of delta.entities) {
     if (entity.kind === "project") {
@@ -1114,7 +1103,6 @@ function assertDeltaUnclaimed(db: StoreDb, delta: FrozenCatalogDelta): void {
   }
 }
 
-/** Read-only conflict probe for a recorded or newly frozen delta. */
 function applyFrozenDeltaDryRun(
   db: StoreDb,
   delta: FrozenCatalogDelta,
@@ -1132,11 +1120,8 @@ function applyFrozenDeltaDryRun(
   return "ok";
 }
 
-/** Apply one frozen delta to the execution store; the journal row is the replay proof. */
 function applyFrozenDelta(db: StoreDb, delta: FrozenCatalogDelta, manifestHash: string, at: string): "applied" | "replayed" {
   const operationId = `${MIGRATION_JOURNAL_PREFIX}${manifestHash}`;
-  // The recorded work is validated even on a replay: an intervening claim that
-  // moved or took its identity/location refuses before the journal is trusted.
   assertDeltaUnclaimed(db, delta);
   if (db.prepare("select 1 as hit from catalog_operations where operation_id = ?").get(operationId) !== undefined) {
     return "replayed";
@@ -1250,7 +1235,7 @@ export async function applyDeferredMigrationCatalog(
   try {
     handle = await openStore(context, "write");
   } catch {
-    return; // no execution store: nothing can hold the catalog yet
+    return;
   }
   try {
     handle.db.exec("begin immediate");
@@ -1342,9 +1327,6 @@ export async function applyStoreMigration(
     );
   }
 
-  // 1. Read-only preflight: lane shape, reconciliation gate, and the frozen
-  // catalog delta resolved against the execution catalog. No write happens
-  // until every check has passed.
   const preflightLane = () =>
     (db: StoreDb): {
       priorApplications: MigrationPhaseRow[];
@@ -1411,8 +1393,6 @@ export async function applyStoreMigration(
       .prepare("select authority_state from store_meta where id = 1")
       .get() as { authority_state?: unknown } | undefined;
     executionActive = state?.authority_state === "active";
-    // A persisted applied marker is the recorded work: replay its exact frozen
-    // delta instead of re-resolving today's catalog into a different shape.
     delta = persistedMarker?.catalogDelta ?? freezeCatalogDelta(executionHandle.db, manifest.catalog).delta;
     if (delta !== null && applyFrozenDeltaDryRun(executionHandle.db, delta, manifestHash) === "conflict") {
       throw new StoreError(
@@ -1426,8 +1406,6 @@ export async function applyStoreMigration(
 
   migrationMarkerGapForTest?.(manifest, manifestHash);
 
-  // 2. Lane apply: issues + the applied marker carrying the frozen delta. The
-  // gate is re-run under the write lock; the catalog is never touched here.
   const applied = await writeCollaborationStage(location, ({ db, authority }) => {
     if (authority.state !== "staged") {
       throw new StoreMigrationError(
@@ -1508,11 +1486,6 @@ export async function applyStoreMigration(
     return { stored, committedAt: at, replayed: false };
   });
 
-  // 3. Execution apply (only into an ACTIVE execution authority). The delta is
-  // ALWAYS the one on the marker the lane transaction returned — another caller
-  // may have published it after our preflight, and the caller's preflight delta
-  // is never applied past the lane boundary. A staged execution store defers the
-  // delta to `store activate`.
   const appliedDelta = applied.stored.catalogDelta ?? null;
   let catalogApplied = applied.stored.catalogApplied === true;
   if (!catalogApplied && executionActive && appliedDelta !== null) {

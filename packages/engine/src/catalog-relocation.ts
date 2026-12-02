@@ -1,20 +1,4 @@
-/**
- * catalog-relocation.ts — the reviewed move of the document catalog out of the
- * collaboration lane and into the execution store.
- *
- * v8 promotes project identity to the lane's own `projects` table and drops the
- * three `catalog_*` tables, so the rows they hold must already live in
- * `store.db`. The move is one held collaboration transaction: revalidate under
- * the lock, advance/initialize the execution schema, stage the copy inside an
- * execution transaction, apply v8/v9 in the same held lane transaction, commit,
- * then finalize the receipt.
- *
- * `preflightUpgrade` is the read-only half: it evaluates every precondition and
- * classifies the receipt before any schema advance, so its refusals leave both
- * files exactly as they were. `relocateCatalogHome` is the write half; the lane
- * lock order is lane → execution, held across everything, and a crash after the
- * stage leaves a `staged` receipt that the next run resumes or safely re-stages.
- */
+/** see docs/specs/architecture/store-authority.md for the catalog relocation contract. */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
@@ -117,7 +101,6 @@ function occupancyOf(db: StoreDb): number {
   );
 }
 
-/** Canonical JSON (sorted object keys), so one row set always digests the same. */
 function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`;
@@ -130,7 +113,6 @@ function digestOfRows(rows: CopyRows): string {
   return createHash("sha256").update(canonicalJson(rows), "utf8").digest("hex");
 }
 
-/** The rows exactly as the execution store will hold them (project excluded, roadmap reclassified). */
 function normalizeRows(rows: CopyRows): CopyRows {
   const entities: unknown[][] = [];
   for (const row of rows.entities) {
@@ -605,7 +587,6 @@ export async function relocateCatalogHome(
   options: {
     operator: string;
     attestation?: MigrationContext["attestation"];
-    /** The CLI's schema advance (it owns lazy attestation generation). */
     advanceExecution?: () => Promise<unknown>;
   },
 ): Promise<CatalogRelocationReceipt | null> {
@@ -617,8 +598,6 @@ export async function relocateCatalogHome(
   if (planned.action === "finalize") return finalizeReceipt(context);
 
   return withCatalogRelocationLaneHeld(context, async ({ db: laneDb, meta }) => {
-    // Step 1 — locked revalidation. The preflight already proved the shape; a
-    // writer that landed between preflight and this lock is caught here.
     const locked = await readLaneSnapshot(location);
     if (
       locked.storeId !== meta.storeId ||
@@ -637,7 +616,6 @@ export async function relocateCatalogHome(
     if (locked.pendingJournals.length > 0) throw pendingJournalRefusal(locked.pendingJournals);
     await assertNoOpenCompositeReservations(context);
 
-    // Step 2 — execution schema first (inside the held lane), then stage.
     if (options.advanceExecution !== undefined) await options.advanceExecution();
     else await advanceExecutionSchema(context, options.operator, options.attestation);
 
@@ -652,8 +630,6 @@ export async function relocateCatalogHome(
     relocationBeforeStageForTest?.();
     if (await stageOn(context, locked, rows, digestOfRows(rows))) relocationStageGapForTest?.();
 
-    // Step 3 — switch in the same held transaction; the lane snapshot cannot
-    // move while this process holds the write lock.
     applyCollaborationLadder(laneDb, location.dbPath);
     const current = COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version;
     laneDb

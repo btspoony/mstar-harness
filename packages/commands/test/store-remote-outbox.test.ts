@@ -156,8 +156,6 @@ function remoteFixture(label: string): Fixture {
     scope,
     async bind() {
       await bindRemoteAuthority({ harnessDir: harness }, { version: 1, selectorCommit: commit, generation: 3, checks: [check] });
-      // The document catalog is execution state, so a bound remote checkout materializes the
-      // execution store; without it each domain write refuses store.not-initialized.
       const initialized = await invoke("store.init", { harness }, repo);
       if (initialized.status !== "ok") throw new Error(`store.init refused: ${JSON.stringify(initialized)}`);
     },
@@ -641,7 +639,6 @@ describe("remote outbox commands", () => {
     await fixture.bind();
     await fixture.observe(0);
 
-    // Remote-backed domain writes freeze one durable intent and report its state, never success.
     const cases: Array<[string, Record<string, unknown>]> = [
       ["issue.add", { harness: fixture.harness, operationId: OPERATIONS.capture, actor: "project-manager", payload: capturePayload }],
       ["milestone.add", { harness: fixture.harness, project: IDS.projectId, name: "Outbox milestone", ordinal: 1, expectStore: 1, operation: OPERATIONS.milestone }],
@@ -653,8 +650,6 @@ describe("remote outbox commands", () => {
       expect(result.details?.recovery).toContain("outbox-show");
     }
 
-    // The document catalog is execution state in every mode, so its verb commits to store.db
-    // and freezes no provider intent.
     const catalog = await invoke("catalog.register", {
       harness: fixture.harness,
       kind: "document",
@@ -697,13 +692,10 @@ describe("remote outbox commands", () => {
     const refused = await invoke("catalog.update", correction, fixture.repo);
     expect(refused).toMatchObject({ status: "refused", code: "catalog.invalid-entity" });
     expect(String(refused.details?.recovery)).toContain("mstar project ");
-    // A `project` input never turns project identity into a catalog row.
     expect(await invoke("catalog.update", { ...correction, project: IDS.projectId }, fixture.repo)).toMatchObject({
       status: "refused",
       code: "catalog.invalid-entity",
     });
-    // The correction runs through the command surface with the flags that verb accepts; project
-    // identity is local/mirror authority, so a remote checkout refuses the write itself.
     const directed = await invoke("project.update", {
       harness: fixture.harness,
       project: IDS.projectId,

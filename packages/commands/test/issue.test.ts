@@ -87,30 +87,24 @@ function capture(overrides: Record<string, unknown> = {}) {
   };
 }
 
-/**
- * Evaluate one published JSON Schema conditional. The repo carries no JSON
- * Schema validator, so this reads exactly the keywords the batch manifest's
- * condition uses: `allOf` / `if` / `then` / `required` / `properties` /
- * `contains` / `enum`.
- */
 function conditionMatches(schema: Record<string, unknown>, value: unknown): boolean {
   if (Array.isArray(schema.required)) {
     if (typeof value !== "object" || value === null) return false;
-    const record = value as Record<string, unknown>; // guarded above
+    const record = value as Record<string, unknown>;
     if (schema.required.some((key) => typeof key === "string" && !(key in record))) return false;
   }
   if (Array.isArray(schema.enum) && !schema.enum.includes(value)) return false;
   if (schema.properties !== undefined && typeof schema.properties === "object" && schema.properties !== null) {
     if (typeof value !== "object" || value === null) return false;
-    const record = value as Record<string, unknown>; // guarded above
-    const properties = schema.properties as Record<string, Record<string, unknown>>; // keyword bag
+    const record = value as Record<string, unknown>;
+    const properties = schema.properties as Record<string, Record<string, unknown>>;
     for (const [key, child] of Object.entries(properties)) {
       if (record[key] !== undefined && !conditionMatches(child, record[key])) return false;
     }
   }
   if (schema.contains !== undefined) {
     if (!Array.isArray(value)) return false;
-    const contains = schema.contains as Record<string, unknown>; // keyword schema
+    const contains = schema.contains as Record<string, unknown>;
     if (!value.some((item) => conditionMatches(contains, item))) return false;
   }
   return true;
@@ -120,7 +114,7 @@ function publishedConditionHolds(schema: Record<string, unknown>, value: unknown
   if (!Array.isArray(schema.allOf)) return true;
   return schema.allOf.every((entry) => {
     if (typeof entry !== "object" || entry === null) return true;
-    const rule = entry as Record<string, unknown>; // JSON Schema keyword bag
+    const rule = entry as Record<string, unknown>;
     if (rule.if === undefined || !conditionMatches(rule.if as Record<string, unknown>, value)) return true;
     return rule.then === undefined || conditionMatches(rule.then as Record<string, unknown>, value);
   });
@@ -145,14 +139,11 @@ describe("issue command family", () => {
       const schema = definition(`issue.${verb}`).payloads?.payload?.schema;
       const contract = contracts.find(({ id }) => id === `issue.${verb}`);
       const jsonSchema = contract?.payloadSchemas.payload as { required?: string[] } | undefined;
-      // A close verb's disposition is dynamic, so its published payload schema
-      // states types only; the engine applies the disposition's evidence rule.
       expect(schema?.safeParse({ reason: "done" }).success).toBe(true);
       expect(schema?.safeParse({ reason: "done", references: "not-an-array" }).success).toBe(false);
       expect(jsonSchema?.required).toContain("reason");
       expect(jsonSchema?.required ?? []).not.toContain("references");
     }
-    // The conditions are published for the batch's closed disposition variants.
     const batchSchema = getCommandSchemas(getCommandDefinitions()).find(({ id }) => id === "issue.batch")
       ?.payloadSchemas.inputDocument as Record<string, unknown> | undefined;
     expect(batchSchema).toBeDefined();
@@ -288,7 +279,6 @@ describe("issue command family", () => {
         actor: "project-manager",
       }, context);
 
-    // The disposition's own rule is the engine's refusal, with its text.
     expect(await close("resolved", { reason: "fixed", references: ["qa/evidence.md"] })).toMatchObject({
       status: "refused",
       code: "issue.invalid-disposition",
@@ -304,12 +294,9 @@ describe("issue command family", () => {
     const nullCanonical = await close("obsolete", { reason: "subject removed", references: ["commit abc123 deletes src/gone.ts"], canonicalIssueId: null });
     expect(nullCanonical).toMatchObject({ status: "refused", code: "issue.invalid-disposition" });
     expect(JSON.stringify(nullCanonical)).toContain("takes no canonicalIssueId");
-    // A wrong type is refused by the CLI's admission of the shared schema
-    // (usage, exit 2) before any engine call.
     const wrongType = await close("resolved", { reason: "fixed", references: "not-an-array", alignmentRef: "QA gate" });
     expect(wrongType).toMatchObject({ status: "usage", code: "command.invalid-input" });
     expect(JSON.stringify(wrongType)).toContain("payload.references");
-    // A valid disposition rule reaches the engine and closes.
     const target = await executeCommand("issue.add", {
       payload: capture({ sourceIdentity: "review/closure-rules-target", rootCauseKey: "closure-rules-target", acceptanceKey: "closure-rules-target", occurrenceKey: "closure-rules-target" }),
       operationId: "closure-rules-target",
@@ -524,9 +511,6 @@ describe("issue command family", () => {
     expect(refused.status).toBe("refused");
     if (refused.status !== "refused") return;
     expect(refused.code).toBe("issue.ambiguous-identity");
-    // The engine's structured causes survive the family mapper instead of
-    // being dropped when the family has its own paths to report. Both guessed
-    // keys are one dedup identity, so the body reports each of them.
     const causes = refused.details?.causes as Array<{ code: string }> | undefined;
     expect(causes?.length).toBeGreaterThanOrEqual(2);
     expect(causes?.every((cause) => cause.code === "issue.ambiguous-identity")).toBe(true);
@@ -952,10 +936,6 @@ describe("issue command family", () => {
   });
 
   test("published issue commands are exactly the engine action vocabulary plus the batch verb, in order", () => {
-    // The family derives its verbs from the engine table, so this cannot drift;
-    // the assertion pins the published surface to that one source. `batch`
-    // composes those verbs, so it is published beside them, not inside the
-    // single-item payload/CAS vocabulary.
     expect(getCommandDefinitions().filter((command) => command.id.startsWith("issue.")).map((command) => command.id))
       .toEqual([...ISSUE_ACTION_NAMES.map((verb) => `issue.${verb}`), "issue.batch"]);
   });
@@ -979,7 +959,6 @@ describe("issue command family", () => {
     const resolved = evidenceOf("resolved");
     expect(resolved.required).toEqual(expect.arrayContaining(["reason", "references", "alignmentRef"]));
     expect(resolved.properties.references.minItems).toBe(1);
-    // One non-blank item is required (`contains`), not every item.
     expect(resolved.properties.references.items.pattern).toBeUndefined();
     expect(resolved.properties.references.contains).toEqual({ type: "string", pattern: "\\S" });
     const waived = evidenceOf("waived");
@@ -1060,9 +1039,6 @@ describe("issue command family", () => {
     expect(batch.payloads?.inputDocument?.schema.safeParse(assignWithoutPin).success).toBe(false);
     expect(batch.payloads?.inputDocument?.schema.safeParse({ ...assignWithoutPin, expectStore: 3 }).success).toBe(true);
 
-    // The published JSON Schema states the same rule as a machine-readable
-    // conditional (`if` any operation is move/assign-milestone `then` require
-    // expectStore), never only as prose.
     const publishedManifest = getCommandSchemas(getCommandDefinitions()).find((entry) => entry.id === "issue.batch")
       ?.payloadSchemas?.inputDocument as Record<string, unknown> | undefined;
     if (publishedManifest === undefined) throw new Error("issue.batch publishes no manifest JSON Schema");
@@ -1091,7 +1067,7 @@ describe("issue command family", () => {
     expect(publishedConditionHolds(publishedManifest, { version: 1, operations: [{ op: "add" }] })).toBe(true);
     const publishedProperties = publishedManifest.properties as
       | Record<string, { description?: string }>
-      | undefined; // published JSON Schema properties
+      | undefined;
     expect(publishedProperties?.expectStore?.description).toContain("move or assign-milestone");
 
     const first = await executeCommand("issue.batch", { file, actor: "project-manager", operationId: "cli-batch" }, context);

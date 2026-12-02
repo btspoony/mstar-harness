@@ -903,12 +903,6 @@ describe("store-migrate apply", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Two-authority apply ordering (issues in the lane, catalog in the execution
-// store). Every refusal must leave the execution catalog byte-for-byte at its
-// prior rows; the assertions read rows and revisions, never digests.
-// ---------------------------------------------------------------------------
-
 async function stagedApplyWithExecution(name: string): Promise<Fixture & { manifest: MigrationManifest }> {
   return createStagedApplyFixture(name);
 }
@@ -1157,7 +1151,6 @@ describe("store-migrate apply two-authority ordering", () => {
     const recorded = manifest.catalog.entities[0]!;
     const claim = new DatabaseSync(storeDbPath(context));
     try {
-      // An intervening writer moves the recorded identity to another location.
       claim
         .prepare("update catalog_entities set relative_path = ? where kind = ? and id = ?")
         .run("intervening/claim.md", recorded.kind, recorded.id);
@@ -1198,7 +1191,6 @@ describe("store-migrate apply two-authority ordering", () => {
     expect(resumed).toMatchObject({ replayed: true, catalogApplied: true });
     expect((await executionCatalog(context)).entities).toBe(manifest.catalog.entities.filter((entity) => entity.kind !== "project").length);
 
-    // Deterministic replay: identical receipt, no extra catalog rows.
     const again = await applyStoreMigration(context, manifest);
     expect(again.replayed).toBe(true);
     expect(again.issueIds).toEqual(resumed.issueIds);

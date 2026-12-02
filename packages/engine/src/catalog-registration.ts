@@ -720,16 +720,10 @@ function nowRfc3339(): string {
   return new Date().toISOString();
 }
 
-/**
- * The catalog journal lives in the execution store in every mode: there is one
- * file to settle and no cross-file half to recover.
- */
 async function withJournalWrite<T>(
   context: StoreContext,
   fn: (db: StoreDb, generation: { storeId: string; epoch: number }) => T,
 ): Promise<T> {
-  // Dynamic because `execution-store.ts` reaches this module through `coordination.ts`
-  // on its static graph (`CatalogError`), so a static import here would close that cycle.
   const { withExecutionTransaction } = await import("./execution-store.js");
   return await withExecutionTransaction(context, (tx) => {
     assertStoreActive(tx.db);

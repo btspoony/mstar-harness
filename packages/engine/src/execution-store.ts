@@ -126,8 +126,6 @@ export type ExecutionErrorCode =
   | "execution.delivery-declaration-required"
   | "execution.workflow-skip-unmatched"
   | "execution.compass-skip-unmatched"
-  // The composite-recovery verb's two terminal-row refusals: an absent
-  // reservation and a confirmed composite a decline must never rewrite.
   | "execution.composite-not-found"
   | "execution.composite-not-abandonable"
   | "collaboration.unreadable"

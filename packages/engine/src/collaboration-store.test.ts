@@ -1424,7 +1424,6 @@ function writeV6Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) 
   chmodSync(location.dbPath, 0o600);
 }
 
-/** A real v7 lane: the v6 fixture plus the roadmap-removal migration. */
 function writeV7Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
   writeV6Lane(location);
   const db = new DatabaseSync(location.dbPath);
@@ -1444,11 +1443,6 @@ function writeV7Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) 
   chmodSync(location.dbPath, 0o600);
 }
 
-/**
- * The lane may only leave v7 behind a staged relocation (v8 drops the catalog
- * tables). These ladder cases exercise the ladder itself, so they create the
- * execution store and run the same public stage the upgrade does.
- */
 async function bindLaneForLadder(context: StoreContext): Promise<void> {
   const location = resolveCollaborationLocation(context);
   const db = new DatabaseSync(location.dbPath, { readOnly: true });
@@ -1478,16 +1472,10 @@ async function stageCatalogForLadder(context: StoreContext): Promise<void> {
     const handle = await initializeStore(context);
     handle.close();
   }
-  // The catalog may only leave v7 through the held public route, so the ladder
-  // cases enter the same way `store upgrade` does.
   await bindLaneForLadder(context);
   await relocateCatalogHome(context, { operator: "ops-engineer" });
 }
 
-/**
- * Model the post-relocation lane for a case that exercises the direct ladder: the catalog rows
- * already left for the execution store, so only their (now empty) tables remain for v8 to drop.
- */
 function emptyLaneCatalog(context: StoreContext): void {
   const db = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
   try {
@@ -2590,7 +2578,6 @@ function cacheRows(dbPath: string): {
         .all() as Array<{ provider_issue_id: string; issue_ref: string | null }>,
       mode: (db.prepare("select mode from collaboration_meta where id = 1").get() as { mode: string }).mode,
       localIssues: count("issues"),
-      // note: A v8+ lane carries no catalog table; the document catalog is execution authority.
       localCatalog: 0,
       localProjectBindings: count("project_bindings"),
     };
@@ -3398,8 +3385,6 @@ describe("remote observation cache", () => {
     const register = join(context.harnessDir, "projects", "_default", "residuals.json");
     mkdirSync(dirname(register), { recursive: true });
     writeFileSync(register, JSON.stringify({ entries: { "plan-import": entries } }));
-    // The apply preconditions are a staged lane and the execution store its catalog delta lands in;
-    // `store init`/`store upgrade` (and the reviewed cutover) stage them in production.
     (await initializeStore(context)).close();
     const location = resolveCollaborationLocation(context);
     if (!existsSync(location.dbPath)) await initializeCollaborationStore(location);
@@ -5349,7 +5334,6 @@ describe("remote outbox lifecycle", () => {
         },
       },
     };
-    // A 5.0.1 outbox row stored the document catalog in its frozen request; inspection must still parse it.
     const lane = new DatabaseSync(cache.dbPath);
     try {
       const row = lane.prepare("select request_json from remote_outbox where operation_id = ?").get(operationId) as {
@@ -5545,7 +5529,6 @@ describe("remote outbox lifecycle", () => {
     expect(result.completeness).toBe("complete");
     expect(observationCompleteness(cache.dbPath)).toBe("complete");
     const view = await openRemoteReadView(cache.context);
-    // No catalog project row exists, so the project roll-up keeps the bound project id.
     expect(remoteProjectList(view).items.map(({ project: identity }) => identity)).toEqual([
       { id: SELECTED_PROJECT.localProjectId, title: SELECTED_PROJECT.localProjectId, description: null, lifecycle: null },
     ]);
@@ -5684,8 +5667,6 @@ describe("remote outbox lifecycle", () => {
       { id: "fixture-project", title: "Fixture project", description: null, lifecycle: "active" },
     ]);
 
-    // A 5.0.1 journal whose project identity row is absent (or a provider project the catalog never named) still
-    // answers its bound project id instead of inventing or dropping the row.
     const lane = new DatabaseSync(cache.dbPath);
     try {
       const row = lane.prepare("select snapshot_json from remote_observations where project_key = ? limit 1").get(
@@ -5713,8 +5694,6 @@ describe("remote outbox lifecycle", () => {
     const project = SELECTED_PROJECT.localProjectId;
     const operationId = "00000000-0000-4000-8000-000000000ad1";
 
-    // note: The document catalog is execution authority: the milestone writer's own project base never
-    // carries it, and a caller that tries to publish one is refused before any intent is frozen.
     await expect(
       prepareRemoteProjectWrite(cache.context, {
         projectId: project,
@@ -5731,8 +5710,6 @@ describe("remote outbox lifecycle", () => {
     });
     expect(outboxRows(cache.dbPath)).toEqual([]);
 
-    // note: The observation read path still admits a journal written by 5.0.1: the complete fixture
-    // snapshot carries the portable catalog, and the cache fixture ingested it above.
     const lane = new DatabaseSync(cache.dbPath);
     try {
       const row = lane.prepare("select snapshot_json from remote_observations where project_key = ? limit 1").get(project) as
@@ -7929,8 +7906,6 @@ describe("remote composite flows", () => {
     const execution = { harnessDir: cache.context.harnessDir, caller };
 
     const receipt = await commitExecutionRegistration(execution, request);
-    // The catalog is execution state now: registration writes its delta there in the same
-    // transaction, so the receipt reports the advanced catalog revision (never a lane write).
     expect(receipt).toMatchObject({
       operationId: "registration-local-1",
       workflowId: "wf-reg",
@@ -7951,8 +7926,6 @@ describe("remote composite flows", () => {
         handle.close();
       }
     };
-    // The registration's catalog delta and its execution binding are local execution state: one
-    // binding row, still no provider intent and no lane write.
     expect(await localCounts()).toEqual({ workflows: { n: 1 }, operations: { n: 1 }, bindings: { n: 1 } });
     expect(await commitExecutionRegistration(execution, request)).toEqual(receipt);
     expect(await localCounts()).toEqual({ workflows: { n: 1 }, operations: { n: 1 }, bindings: { n: 1 } });
@@ -7970,8 +7943,6 @@ describe("remote execution-import flow", () => {
     const result = await importExecutionMinimal(request);
     expect(result.verdict).toBe("upgraded");
     expect(result.imported).toBe(0);
-    // The retired execution-import composite leaves execution rows only: no provider intent is
-    // frozen, so the operation has no outbox phase at all.
     expect(outboxRows(cache.dbPath)).toEqual([]);
     expect(await intentPhases(cache.context, "import-remote-1")).toEqual([]);
     const replay = await importExecutionMinimal(request);
@@ -10081,7 +10052,6 @@ const ROADMAP_TABLE_DDL = `create table project_roadmaps(
   foreign key (project_kind, project_id) references catalog_entities(kind, id)
 );`;
 
-/** Undo the v9 remote-batch DDL so a rewound lane can take that migration again. */
 const LANE_UNDO_V9 = `
 drop index if exists remote_outbox_batch;
 drop index if exists remote_outbox_migration_key;
@@ -10090,10 +10060,6 @@ alter table remote_outbox drop column batch_id;
 alter table remote_outbox drop column migration_key;
 `;
 
-/**
- * Undo the v8 catalog-home DDL: drop the tables it created from catalog rows and restore the
- * (empty) catalog tables it dropped, so the ladder can re-apply it.
- */
 const LANE_UNDO_V8 = `
 drop table if exists projects;
 create table catalog_entities(
@@ -10121,7 +10087,6 @@ create table catalog_operations(
 );
 `;
 
-/** Rewind a lane to `version`: drop every later ledger row AND the DDL those migrations applied. */
 function rewindLane(location: CollaborationLocation, version: number): void {
   const db = new DatabaseSync(location.dbPath);
   try {
@@ -12801,12 +12766,6 @@ describe("cross-authority move route and discard", () => {
 
 });
 
-/* ------------------------------------------------------------------------ *
- * `store composite-abandon`: the public recovery for a LIVE composite
- * reservation. A terminal row is history and is archived by v24; only a
- * prepared row holds a decision, and its release is never a hand-edit.
- * ------------------------------------------------------------------------ */
-
 const LEGACY_INTENT_INSERT =
   "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, " +
   "workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, phase, receipt_json, " +
@@ -12818,7 +12777,6 @@ function abandonRepo(name: string): string {
   return makeRepo(`https://github.com/composite-abandon/${name}-${sequence++}.git`);
 }
 
-/** A v23 execution store (the last schema that admits a retired composite kind). */
 function prepareLegacyExecutionStore(context: StoreContext): { storeId: string; epoch: number } {
   const previous = MIGRATIONS.find((migration) => migration.name === "execution-issue-move-intent")!.version;
   const db = historicalStore(context.harnessDir, previous);
@@ -13079,7 +13037,6 @@ describe("store composite-abandon", () => {
       abandoned_at: expect.any(String),
     });
 
-    // Replay answers the PERSISTED decline, never the new operator text.
     const replay = await abandonCompositeReservation(context, {
       operationId: "legacy-register",
       operator: "ops-engineer",
@@ -13127,8 +13084,6 @@ describe("store composite-abandon", () => {
     expect(receipt).toMatchObject({ kind: "execution-import", phase: "declined", replayed: false });
     expect(receipt.cause.details?.confirmed_components).toEqual([]);
 
-    // [3] inserted the decline-effect fence: a writer that reaches this lane
-    // later meets the persisted decline instead of applying an effect.
     const fence = laneEffectRows(location, "legacy-import");
     expect(fence).toHaveLength(1);
     expect(JSON.parse(String(fence[0]!.result_json))).toMatchObject({
@@ -13181,10 +13136,8 @@ describe("store composite-abandon", () => {
       "collaboration_revision:7",
     ]);
     expect(receipt.cause.details?.confirmed_records).toEqual([]);
-    // The committed effect row is evidence: kept byte-identical, never rewritten.
     expect(laneEffectRows(location, "legacy-register")[0]!.result_json).toBe(committedRow);
 
-    // A late admission sees the persisted decline and applies nothing.
     let applied = 0;
     const late = await refusalOf(() =>
       runCollaborationComposite(context, reserveLocalIntent(context, { storeId, epoch }, "legacy-register", "residual-add"), {
@@ -13276,7 +13229,6 @@ describe("store composite-abandon", () => {
         phase: "confirmed",
         receipt: { planId: "plan-raced", receipt: "finalized" },
       });
-      // The lane write from [3] was rolled back with the refusal.
       expect(laneEffectRows(location, "raced-register")).toEqual([]);
     } finally {
       setCompositeAbandonBeforeSettlementForTest(undefined);
@@ -13312,7 +13264,6 @@ describe("store composite-abandon", () => {
         message: "declined first",
         details: { reason: "released by the other operator" },
       });
-      // [4] keeps the [3] fence: the lane write survives the replayed answer.
       expect(laneEffectRows(location, "raced-decline")).toHaveLength(1);
     } finally {
       setCompositeAbandonBeforeSettlementForTest(undefined);
@@ -13356,9 +13307,6 @@ describe("store composite-abandon", () => {
     const phases = await intentPhases(context, operationId);
     expect(phases).toHaveLength(1);
     if (release.status === "fulfilled") {
-      // The release settled first: the reservation is terminal and the
-      // admission either met the fence or was retained by the lane's bounded
-      // wait, but it never applied an effect.
       expect(phases).toEqual(["declined"]);
       expect(admission.status).toBe("rejected");
       expect(applied).toBe(0);
@@ -13486,11 +13434,9 @@ test("a released reservation's rolled-back entry is never dispatchable", async (
     } finally {
       setCompositeAbandonAfterSettlementForTest(undefined);
     }
-    // Execution declined; the enqueued row's abandonment rolled back.
     expect(await intentPhases(cache.context, operationId)).toEqual(["declined"]);
     expect(outboxRow(cache.location, remoteId).state).toBe("enqueued");
 
-    // The dispatch-time fence refuses the entry: no permit, no attempt, no state change.
     const refused = await refusalOf(() => dispatchRemoteIntent(cache.context, remoteId));
     expect(refused.code).toBe("remote.dispatch-refused");
     expect(detailsOf(refused)).toMatchObject({
@@ -13507,7 +13453,6 @@ test("a released reservation's rolled-back entry is never dispatchable", async (
     expect(afterRefusal.state).toBe("enqueued");
     expect(afterRefusal.attempt_id).toBeNull();
 
-    // The re-run releases the entry, so it can never be dispatched at all.
     const replay = await abandonCompositeReservation(cache.context, {
       operationId,
       operator: "ops-engineer",
@@ -13608,8 +13553,6 @@ test("a released reservation's rolled-back entry is never dispatchable", async (
     const confirmedId = remoteCompositeEntryOperationId(intent.key, 0);
     const conflictedId = remoteCompositeEntryOperationId(intent.key, 1);
     await confirmRemoteEntry(cache, confirmedId, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee21");
-    // The confirmed receipt invalidated the observation base; a fresh complete one
-    // authorizes the next dispatch.
     await reobserve(cache, 2);
 
     const conflicted = await prepareRemoteIntent(
@@ -13643,7 +13586,6 @@ test("a released reservation's rolled-back entry is never dispatchable", async (
         change: { kind: "project-replace", project: completeProjectSubject() },
       },
     });
-    // The reviewed replacement is withdrawn before it is sent: the chain tail is abandoned.
     await abandonRemoteIntent(cache.context, { operationId: resolutionId, reason: "withdrawn by review" });
 
     const before = new Map(
@@ -13659,8 +13601,6 @@ test("a released reservation's rolled-back entry is never dispatchable", async (
         reason: "one entry landed, one fork was withdrawn",
       }),
     );
-    // A withdrawn replacement does NOT settle a followed conflict: the parent
-    // fork is the actionable row and the reservation stays prepared.
     expect(refused.code).toBe("collaboration.operation-partial");
     expect(detailsOf(refused)).toMatchObject({ phase: "prepared", blocking: [conflictedId] });
     expect(String(detailsOf(refused).recovery)).toContain(`--operation ${conflictedId}`);
@@ -13717,7 +13657,6 @@ test("a released reservation's rolled-back entry is never dispatchable", async (
     expect(detailsOf(refused)).toMatchObject({ blocking: [conflictedId] });
     expect(await intentPhases(cache.context, operationId)).toEqual(["prepared"]);
 
-    // The resolution protocol freezes a fresh replacement for the reopened fork.
     const freshId = "00000000-0000-4000-8000-000000000c12";
     const freshEvent = resolutionEvent(freshId);
     await prepareRemoteResolution(cache.context, conflictedId, {
@@ -13788,8 +13727,6 @@ test("a released reservation's rolled-back entry is never dispatchable", async (
     } finally {
       setCompositeAbandonAfterSettlementForTest(undefined);
     }
-    // Execution declined durably; the lane writes rolled back, so the entry is
-    // still dispatchable-looking but the reservation is already terminal.
     expect(await intentPhases(cache.context, operationId)).toEqual(["declined"]);
     expect(outboxRow(cache.location, remoteId).state).toBe("enqueued");
 

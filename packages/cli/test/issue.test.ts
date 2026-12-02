@@ -126,7 +126,6 @@ describe("mstar issue CLI bundle", () => {
       required: false,
       requiredWhen: ["resolved", "obsolete"],
       minItems: 1,
-      // At least one non-blank reference is required, not every item.
       atLeastOneNonblank: true,
     });
     expect(closureFields.find((field) => field.name === "canonicalIssueId")).toMatchObject({
@@ -288,8 +287,6 @@ describe("mstar issue CLI bundle", () => {
       "--actor", "project-manager", "--harness", harness,
     ], root);
     expect(refused.exitCode).toBe(1);
-    // The registry states `references` is required for `obsolete`, and the
-    // engine maps that disposition rule to its own refusal code and recovery.
     expect(jsonOf(refused)).toMatchObject({ status: "refused", code: "issue.invalid-disposition" });
     expect(String(jsonOf(refused).message)).toContain("references");
 
