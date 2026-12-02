@@ -3362,6 +3362,16 @@ function batchIdOf(db: StoreDb, operationId: string): string | null {
   return typeof row?.batch_id === "string" ? row.batch_id : null;
 }
 
+/** note: The portable issue an intent addresses; null for the journal (`project-replace`) record. */
+function issueRefOfIntent(db: StoreDb, operationId: string): string | null {
+  try {
+    const change = storedRequest(intentRow(db, operationId)).request.event.change;
+    return change.kind === "project-replace" ? null : change.issueRef;
+  } catch {
+    return null;
+  }
+}
+
 type LegacyReading = Readonly<{ body: unknown; legacy: boolean }>;
 
 function legacyFrozenRequest(parsed: unknown): LegacyReading | "mixed" {
@@ -4948,16 +4958,22 @@ export async function dispatchRemoteBatch(context: StoreContext, batchId: string
       batchId: target,
       attemptId,
       binding: storedRequest(intentRow(db, first.operationId)).request.binding,
-      observation: {
-        generation,
-        revision: typeof batch.observation_revision === "number" ? batch.observation_revision : 0,
-        asOf: typeof batch.as_of === "string" ? batch.as_of : null,
-      },
+      observation,
       from: fromIndex,
       itemCount,
       replayed,
       permits,
     });
+    const observationAsOf = typeof batch.as_of === "string" ? batch.as_of : null;
+    const observationAt = observationAsOf === null ? Number.NaN : Date.parse(observationAsOf);
+    const observation = {
+      generation,
+      revision: typeof batch.observation_revision === "number" ? batch.observation_revision : 0,
+      asOf: observationAsOf,
+    };
+    const expiresAt = Number.isFinite(observationAt)
+      ? new Date(observationAt + REMOTE_SCOPE_TTL_MS).toISOString()
+      : null;
     const dispatched = members.every((member) => member.state === "unconfirmed");
     const frozen = members.every((member) => member.state === "enqueued");
     const receiptRow = db
@@ -4990,7 +5006,34 @@ export async function dispatchRemoteBatch(context: StoreContext, batchId: string
         })),
       } satisfies RemoteBatchDispatch;
     }
-    if (dispatched) return permitAnswer(permitted(), true);
+    if (dispatched) {
+      // The permit replays only while the observation that authorized it is inside its own
+      // freshness window: an expired observation cannot re-authorize the frozen requests, and the
+      // refusal discloses attempt ids (to settle each item) but never a readable request.
+      if (expiresAt === null || Date.now() > Date.parse(expiresAt)) {
+        throw new StoreError(
+          "remote.dispatch-refused",
+          `The permit for batch ${target} expired at ${expiresAt ?? "an unrecorded time"}: the observation that ` +
+            "authorized it began its provider traversal at " +
+            `${observationAsOf ?? "an unrecorded time"}, outside the ${String(REMOTE_SCOPE_TTL_MS / 1000)}-second ` +
+            "freshness window. No frozen request is disclosed and no send is authorized. Record each item's observed " +
+            "outcome with `migrate-receipt` (a provably unsent item takes a `not-sent` receipt), abandon it with " +
+            "`outbox-abandon`, then re-observe and re-admit the window under the next attempt.",
+          {
+            reason: "permit-expired",
+            batchId: target,
+            observation,
+            expiresAt,
+            items: members.map((member) => ({
+              operationId: member.operationId,
+              attemptId: member.attemptId,
+              issueRef: issueRefOfIntent(db, member.operationId),
+            })),
+          },
+        );
+      }
+      return permitAnswer(permitted(), true);
+    }
     // A fresh dispatch re-proves the observation and writer on the row this transaction reads: the
     // sample that admitted the window may have aged out while the lane waited.
     assertScopeCurrent(

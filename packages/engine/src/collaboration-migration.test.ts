@@ -1124,6 +1124,73 @@ describe("migrate-dispatch", () => {
     }
   });
 
+  test("replays inside the observation window and refuses an expired permit without disclosing requests", async () => {
+    const manifest = await exportedManifest("dispatch-expiry", 2);
+    const remote = await remoteLane("dispatch-expiry");
+    const realNow = Date.now.bind(Date);
+    const sampled = Date.now();
+    const clock = spyOn(Date, "now").mockImplementation(() => sampled);
+    try {
+      const window = await openWindow(remote, manifest, 0);
+      const first = permitsOf(window.dispatch);
+      const inside = await dispatchRemoteBatch(remote.context, window.admission.batchId);
+      expect(inside.kind).toBe("permit");
+      if (inside.kind !== "permit") throw new Error("fixture: the in-window replay answered state");
+      expect(inside.replayed).toBe(true);
+      expect(inside.attemptId).toBe(window.dispatch.attemptId);
+      expect(inside.permits.map((entry) => entry.attemptId)).toEqual(first.map((entry) => entry.attemptId));
+      expect(inside.permits.map((entry) => entry.frozenRequest)).toEqual(first.map((entry) => entry.frozenRequest));
+
+      clock.mockImplementation(() => sampled + 120_000);
+      const expired = await dispatchRemoteBatch(remote.context, window.admission.batchId).then(
+        () => null,
+        (error: unknown) => error as { code?: string; details?: Record<string, unknown> },
+      );
+      expect(expired?.code).toBe("remote.dispatch-refused");
+      const details = expired?.details ?? {};
+      expect(details.reason).toBe("permit-expired");
+      expect(details.batchId).toBe(window.admission.batchId);
+      expect(typeof details.expiresAt).toBe("string");
+      expect(details.observation).toMatchObject({ generation: inside.observation.generation });
+      const expiredItems = details.items as Array<Record<string, unknown>>;
+      expect(expiredItems).toHaveLength(first.length);
+      for (const item of expiredItems) {
+        expect(typeof item.operationId).toBe("string");
+        expect(typeof item.attemptId).toBe("string");
+        expect("issueRef" in item).toBe(true);
+        expect("frozenRequest" in item).toBe(false);
+      }
+
+      // Provably unsent: every item takes a not-sent receipt and is abandoned, then a fresh
+      // observation re-admits the window under attempt 2 with attempt ids that were never used.
+      clock.mockImplementation(() => realNow());
+      await recordRemoteBatchReceipt(remote.context, {
+        version: 1,
+        batchId: window.dispatch.batchId,
+        attemptId: window.dispatch.attemptId,
+        receipts: first.map((permit) => notSentReceipt(permit)),
+      });
+      for (const permit of first) {
+        await abandonRemoteIntent(remote.context, { operationId: permit.operationId, reason: "the permit expired" });
+      }
+      await observeBound(remote, [], observationRevision(remote));
+      const retry = await openWindow(remote, manifest, 0);
+      expect(retry.dispatch.kind).toBe("permit");
+      if (retry.dispatch.kind !== "permit") throw new Error("fixture: the attempt-2 dispatch answered state");
+      expect(retry.dispatch.replayed).toBe(false);
+      const second = permitsOf(retry.dispatch);
+      expect(second).toHaveLength(first.length);
+      const firstAttempts = new Set(first.map((entry) => entry.attemptId));
+      expect(second.every((entry) => !firstAttempts.has(entry.attemptId))).toBe(true);
+      expect(second.map((entry) => entry.operationId).sort()).not.toEqual(
+        first.map((entry) => entry.operationId).sort(),
+      );
+    } finally {
+      clock.mockRestore();
+      remote.db.close();
+    }
+  });
+
   test("refuses a batch dispatch whose observation expired after admission", async () => {
     const manifest = await exportedManifest("dispatch-stale", 1);
     const remote = await remoteLane("dispatch-stale");
