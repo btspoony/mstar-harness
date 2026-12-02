@@ -1,39 +1,83 @@
 ---
-module: collaboration store, execution store, repository identity, host write gates
+module: collaboration store, execution store, document catalog, repository identity, host write gates
 date: 2026-11-21
-last_updated: 2026-11-26
+last_updated: 2026-12-03
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: high
-plan_id: <plan-id>
+plan_id: 20261202-remote-and-issue-batch-unblock
 applies_when:
   - "adding or changing the collaboration database, its repository identity, or its authority lifecycle"
-  - "routing issue, project, milestone, roadmap, catalog, or mirror reads and writes out of the execution store"
+  - "deciding which domain owns an issue, project, milestone, catalog, mirror, or execution fact"
   - "changing host write gates that protect SQLite authority bytes"
 tags:
   - collaboration-store
   - execution-authority
+  - document-catalog
   - repository-identity
   - sqlite
   - host-gate
-  - cutover
+  - remote-batch
+  - issue-batch
 related_components:
   - packages/engine/src/collaboration-identity.ts
   - packages/engine/src/collaboration-store.ts
+  - packages/engine/src/collaboration-migration.ts
+  - packages/engine/src/execution-registration.ts
+  - packages/engine/src/issue-batch.ts
   - packages/engine/src/host-gate-paths.ts
-  - packages/commands/src/families/local.ts
+  - packages/commands/src/families/issue.ts
 ---
 
 # Collaboration authority: a separate repository-scoped store, not a second execution store
 
 ## Context
 
-Execution state is fixed at `{HARNESS_DIR}/store.db` under the Git control checkout. Collaboration records
-(issues, projects, milestones, roadmaps, catalog identity and mirror ledger) must survive a replaced checkout,
-so they move to one user-level SQLite database per canonical repository. The split cannot be a second writable
+Durable harness state has two owners. Execution state — workflows, plan rows, iterations, sessions,
+leases, worktrees, coordinator bindings, projections and the document catalog (`catalog_entities`,
+`catalog_links`, `catalog_operations`) — lives in `{HARNESS_DIR}/store.db` under the Git control
+checkout in every mode. Collaboration state — issues and their history, milestones, project identity
+with its provider bindings, and the mirror ledgers — must survive a replaced checkout, so it lives
+in one user-level SQLite database per canonical repository. The split cannot be a second writable
 copy of the same authority, and a host write gate cannot protect only the execution filename.
 
+Mode qualifies collaboration authority, never execution authority:
+
+- `local` and `mirror` select the user-level database as the collaboration authority; `mirror` adds
+  only the pre-existing one-way host-owned Linear delivery, so a local commit and a confirmed
+  delivery remain separate outcomes.
+- `remote` selects the verified provider project set named by the protected Git selector. The bound
+  provider project is authoritative for issues and milestones; the checkout's `collaboration.db` is
+  then only a verified observation cache and intent ledger. Execution and catalog facts stay in
+  `store.db` and never enter the provider journal or outbox.
+
 ## Guidance
+
+### Domain ownership
+
+- **The document catalog is execution state in `store.db` in every mode.** `catalog_entities` holds
+  only `iteration`, `plan` and `document` rows; `catalog_links` stores a project endpoint as a
+  logical id; `store_meta.catalog_revision` is the counter. A catalog write advances that counter
+  only and leaves the execution root revision untouched, so no coordinator token or plan CAS is
+  invalidated by a document registration.
+- **Collaboration owns issues, findings, milestones, project identity and the mirror ledgers.**
+  Project identity stays in the collaboration `projects` table even for execution callers:
+  `catalog link` resolves a project endpoint through the read-only `projectExists` lookup, and
+  `mstar project register|update` are collaboration writes. `catalog register --kind project` and
+  `catalog update` on a project refuse `catalog.invalid-entity` and name the project verb.
+- **Ordinary execution verbs open `store.db` only.** `plan prepare|progress|complete|bind|show`,
+  `workflow|iteration register`, `session *`, `worktree *` and the non-project `catalog` verbs never
+  open `collaboration.db`. Three operation classes open the lane on purpose: read-only
+  project-endpoint lookups, the issue-writing composites (`residual-add`, `residual-close`,
+  `issue-move`), and `store upgrade`'s catalog relocation.
+- **Registration is one execution transaction, not a cross-domain composite.** A workflow or
+  iteration registration commits its workflow rows, plan rows, catalog delta, catalog binding, the
+  frozen input pin and the receipt in one ACTIVE `store.db` transaction. There is no registration
+  reservation, split journal, prior-release resume path or provider intent in any mode. Only the
+  issue-writing composites carry a durable execution intent plus a separately confirmed
+  collaboration effect; a half-finished one reports `collaboration.operation-partial`, never success.
+
+### Repository identity and mode selection
 
 - **Repository identity comes from Git origin, not from the checkout.** Normalize the origin to
   `host/owner/repository`; preserve nested owners, strip one terminal `.git`, elide scheme-default ports, and
@@ -44,10 +88,18 @@ copy of the same authority, and a host write gate cannot protect only the execut
   `mirror` and `remote` are declared, an empty `mode=` refuses `collaboration.mode-required`, and a declared mode that
   disagrees with the published selector refuses `collaboration.stale-binding`. A published selector is never
   approximated by a local read.
+
+### Database, lifecycle and admission
+
 - **The collaboration store has its own schema and staged/active lifecycle.** It contains no `execution_*`
-  tables, workflow plans, sessions, leases, or coordinator rows. Creation is staged, verified, and only then
-  active. A newer schema must be reported as an unsupported version, not as corruption: read the migration
-  ledger before applying this version's inventory.
+  tables, workflow plans, sessions, leases, or coordinator rows, and no catalog table. Creation is staged, verified,
+  and only then active. A newer schema must be reported as an unsupported version, not as corruption: read the
+  migration ledger before applying this version's inventory.
+- **A `remote` cache is the one lane never advanced in place.** Because it is derived observation state rather
+  than authority, a reviewed `remote bind` replaces a below-current lane — staging and verifying the successor,
+  preserving the previous bytes, then swapping the name — and refuses `remote.effect-pending` while any intent is
+  `enqueued`, `unconfirmed` or an unresolved `conflict`: those rows are the only evidence of a send that may have
+  landed at the provider.
 - **Admission is private and non-redirecting.** Validate every component beneath the trusted home anchor with
   `lstat` and refuse symlinked parents. Require private directories/files for existing storage. This store uses
   DELETE-journal mode; refuse a WAL layout before opening so a read probe cannot create `-wal`/`-shm` or change
@@ -69,16 +121,60 @@ copy of the same authority, and a host write gate cannot protect only the execut
   revision, `asOf`, and completeness. Missing or incomplete collaboration data never becomes zero or success.
   A cross-domain completion gate records the observed facts and refuses known drift; it does not claim an
   atomic predicate across two SQLite files.
-- **Cross-domain effects use recoverable intents and receipts.** A provider or second SQLite file cannot join
-  the execution transaction. Persist intent and expected effects, apply one side, record a receipt, then
-  finalize the other; a partial result is not success. This document covers the local authority foundation;
-  remote authority and outbox semantics are separate decisions.
 
-## Cutover, operations and recovery
+### Remote authority and bulk at the boundary
+
+- **Remote authority is bounded to issues and milestones.** With `mode=remote` a read is answered from the
+  generation's admitted observation cache, and the observation's aggregate `asOf` is the oldest contributing
+  observation. Freshness requires both a current positive access check and a traversal inside the same
+  sixty-second window; a required view refuses a missing, partial, stale or unobserved selected project instead
+  of answering zero rows. Execution-only status, authority probes and every document-catalog verb open no
+  cache lane; only a `catalog link` project endpoint consults the admitted selection, read-only.
+- **Bulk migration is admission, dispatch and settlement over the shared per-item outbox.** Each migrated item
+  is an ordinary `remote_outbox` intent with the ordinary states and recovery; the batch adds only a bounded
+  admission, one permit per admitted item and settlement in one transaction.
+  - **Export before bind.** `migrate-export` runs in the `local`/`mirror` checkout before `remote bind` retires
+    the lane. It reads one snapshot of every issue with its five history members and every milestone, and
+    publishes the manifest create-only.
+  - **Bounded windows.** One admission freezes at most `REMOTE_MIGRATION_BATCH_LIMIT` = 100 items. A milestone
+    set is one `project-replace` item that rides only in the first window, so a manifest with milestones admits
+    99 issues plus the milestone item and the next window starts at `--from 99`; a manifest without milestones
+    admits 100 issues and the next starts at `--from 100`.
+  - **Admission classifies and freezes, but issues no permit.** Under one complete observation a window's items
+    become `outstanding`, `content-changed` (the provably unsent row is abandoned and the new content frozen at
+    attempt + 1), `rebound` (an unchanged `enqueued` row from an older observation moves into this batch with its
+    operation id, attempt and frozen request intact), `rebased` (a milestone whose frozen journal head moved is
+    re-frozen against the current head) or `replayed`. Validation examines exactly the requested window plus the
+    migration's own recorded rows.
+  - **Every dispatch is state-only after the first, and the suffix stays enqueued.** `migrate-dispatch` marks
+    exactly ONE item `unconfirmed` under its own attempt id and returns that item's single-item permit; any later
+    dispatch of the same item answers its durable state and no permit, even inside the window. The rest of the
+    window remains `enqueued`, so a crash loses at most the item whose permit the host already holds, and a lost
+    dispatch response is answered by re-reading state rather than re-sending. A permit is never reproduced.
+  - **Rebind the suffix from a fresh observation.** A receipt submitted mid-window invalidates the observation
+    base once, so every remaining item is re-admitted from a new observation and `rebound` into the new batch
+    rather than dispatched under a stale one. The batch receipt proves membership and the admission attempt,
+    settles each item through the single-item settlement body, and invalidates the base once.
+  - **Migration identities are project-scoped.** The derived operation id includes `projectKey`, as does every
+    `migration_key` read, abandonment, rebind, refreeze and settlement. Two projects sharing a `migrationId` and
+    `issueRef` therefore keep independent intents, attempts and batches, and dispatch/`--next` prove
+    batch-and-project membership; a cross-project or non-member envelope refuses.
+- **A local issue batch is one collaboration transaction.** `mstar issue batch` composes `add`, `occurrence`,
+  `triage`, `close`, `reopen`, `move`, `link` and `assign-milestone` in one collaboration `BEGIN IMMEDIATE`
+  with one store-revision advance and one receipt. The manifest is bounded at `ISSUE_BATCH_LIMIT` = 100; an
+  item's `id` may be `"$<index>"` naming the issue an earlier `add` produced. A manifest that moves or assigns
+  a milestone must carry `expectStore`, which CAS-pins the whole batch and is part of the replay identity. Any
+  item refusal rolls back every item and the batch row while keeping the body's own code and gaining the item's
+  `index`. The verb is `local`/`mirror` only and refuses `collaboration.mode-unavailable` under `remote`;
+  single-item verbs remain for one-off writes.
+
+### Cutover, operations and recovery
 
 - **Cut over as one authority switch.** Stage a transactionally consistent snapshot, verify stable IDs, foreign-key
-  closure, revisions and catalog/history closure through the copied image, and keep the reviewed manifest bytes as
-  the activation identity. Serialize plan/apply/activate/adopt/restore through one local lock; a stale same-host
+  closure and revisions through the copied image, and keep the reviewed manifest bytes as
+  the activation identity. The document catalog is not part of the cutover: it stays in the source execution
+  store, and a manifest that still names catalog tables is refused rather than staged. Serialize
+  plan/apply/activate/adopt/restore through one local lock; a stale same-host
   lock is recoverable only from a dead PID, never by an elapsed-time takeover.
 - **Fence the source before publishing.** A reviewed activation requires an operator attestation bound to the exact
   repository, mode, control root, source store/epoch and stopped handles, plus an explicit `allHandlesStopped`
@@ -100,11 +196,13 @@ copy of the same authority, and a host write gate cannot protect only the execut
   the listed states through the one write lane that still admits a below-current cache, each by the verb its own state
   names, and to rerun the same bind; only a row whose recorded state contradicts its recorded evidence, or a damaged
   repair link, takes the retained-predecessor rebuild.
-- **Cross-domain effects use intents and receipts, not one transaction.** Reserve the execution facts and frozen
-  payload first, commit the collaboration effect with one durable receipt, then finalize/release execution. Replay
-  reads receipts before CAS. A failed acknowledgement or decline settlement is an explicit `operation-partial` with
-  the original cause and a same-identity recovery; it is never a clean terminal result. Keep operation-id namespaces
-  and revision/CAS lanes separate; a shared `store_meta.revision` is not a cross-domain token.
+- **Cross-domain intents and receipts belong to the issue-writing composites only.** Reserve the execution facts and
+  frozen payload first, commit the collaboration effect with one durable receipt, then finalize/release execution.
+  Replay reads receipts before CAS. A failed acknowledgement or decline settlement is an explicit
+  `operation-partial` with the original cause and a same-identity recovery; it is never a clean terminal result.
+  Keep operation-id namespaces and revision/CAS lanes separate; a shared `store_meta.revision` is not a cross-domain
+  token. A registration is not one of these composites: a legacy registration journal or prepared import row is
+  released or settled through its named cleanup verb, never resumed.
 - **Backups are verified pairs.** Publish an execution image and a collaboration image with a manifest only after
   each image is re-verified against its own bytes and the causal boundary is quiescent (no prepared intent, no
   unacknowledged effect, no lane mutation during copy). Attempt-owned create-only credentials and private images
@@ -157,14 +255,17 @@ copy of the same authority, and a host write gate cannot protect only the execut
 The failure modes are silent: a second writable copy, a stale sandbox writing after cutover, a physical alias
 that bypasses a basename-only host gate, a schema upgrade reported as corruption, a refused write that changes
 journal state, or a callback that commits before the wrapper decides. Each looks healthy on the happy path.
-The rules above make the authority boundary observable and fail-closed instead of relying on an implicit
-single-file assumption.
+A bulk lane adds its own silent failures — a re-sent permit, a suffix dispatched under an observation the receipt
+already invalidated, or two projects settling each other's intents — so bulk keeps the per-item outbox rather than
+inventing a second state machine. The rules above make the authority boundary observable and fail-closed instead
+of relying on an implicit single-file assumption.
 
 ## When to Apply
 
 Any change to the collaboration store, identity resolver, host write classifier, collaboration command family,
-or a consumer that reads issues/projects/milestones/roadmaps/catalog/mirror state. Use the rules when planning a
-cutover from the combined store or adding a new domain to the collaboration side.
+the remote migration lane, the local issue batch, or a consumer that reads issues/projects/milestones/mirror
+state. Use the rules when planning a cutover from the combined store, adding a new domain to the collaboration
+side, or modeling new bulk work on either side of the boundary.
 
 ## Examples
 
@@ -181,8 +282,24 @@ const location = resolveCollaborationLocation({ harnessDir });
 // { repoKey: "github.com/acme/repo", mode: "local", dbPath: ".../collaboration.db" }
 ```
 
+A bulk operation is a sequence, not one giant call:
+
+```text
+# local/mirror checkout, before remote bind
+mstar store collaboration migrate-export --project <id> --migration-id <uuid> --out <abs>
+# remote checkout, after one observe
+mstar store collaboration remote migrate-admit --project <id> --input <manifest> --from 0
+mstar store collaboration remote migrate-dispatch --batch <id> --next   # one item, one permit
+mstar store collaboration remote migrate-receipt --input <batch-receipt>
+```
+
 ## Related
 
+- `docs/adr/implemented/architecture/2026-12-02-catalog-home-and-remote-scope.md` — the catalog home and the
+  remote scope decision this guidance implements.
+- `docs/adr/implemented/architecture/2026-12-02-batch-admission-over-shared-ledger.md` — bounded remote batch
+  admission and the local issue batch.
+- `docs/specs/architecture/collaboration-authority.md` — the implemented collaboration surface and its refusals.
 - `architecture-patterns/store-authority-staged-lifecycle.md` — apply, activate and retire are separate acts;
   this document adds the repository-scoped split and the host-gate/publication rules that follow from it.
 - `testing-patterns/store-bytes-are-not-a-write-proof.md` — do not assert a refusal by hashing a live WAL
