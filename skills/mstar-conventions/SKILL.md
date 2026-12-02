@@ -37,7 +37,7 @@ description: harness 路径约定：`{HARNESS_DIR}`/`{PLAN_DIR}`/`{SDD_DIR}`/`{A
 | `{WORKFLOW_DIR}` | `{HARNESS_DIR}/workflows/` (default; `.mstarc` `workflow_dir` overrides it) — retained ordinary bodies, append-only `notes.jsonl` and workflow-owned `reports/` (e.g. `<workflow-id>/reports/e2e.md`) |
 | `{PROJECT_DIR}` | `{HARNESS_DIR}/projects/`（默认；`.mstarc` `project_dir` 声明时用声明值）——project 层目录 |
 | `{REVIEW_DIR}` | `{HARNESS_DIR}/reviews/`（默认；`.mstarc` `review_dir` 声明时用声明值）——review 运行目录树（codebase audit / PR / branch / diff review 的 report 与 evidence；`mstar audit scaffold` 写入，`mstar pr-review report-path` 解析；gitignored） |
-| `{HARNESS_DIR}/store.db` | 进程/control harness 根下的 issue/catalog/milestone 与 **execution_* 执行权威** SQLite（`resolveProcessHarnessDir` 后 `<resolved root>/store.db`；尊重 `.mstarc`）。功能/集成 worktree **不**在 cwd 建库；milestone/issue 规则 → `mstar-project-governance`。 |
+| `{HARNESS_DIR}/store.db` | 进程/control harness 根下的 issue/catalog/milestone 与 **execution_* 执行权威** SQLite（`resolveProcessHarnessDir` 后 `<resolved root>/store.db`；尊重 `.mstarc`）。文档 catalog（iteration/plan/document）在 local/mirror/remote 三模式同一权威；project 身份不在 catalog（collaboration `projects` 或 bound provider）。功能/集成 worktree **不**在 cwd 建库；milestone/issue 规则 → `mstar-project-governance`。 |
 | `{HARNESS_DIR}/planboard.md` | 本地指针板（gitignored，随 `{HARNESS_DIR}` 整体忽略，**无需**新 ignore 规则）：只存 `- <id> — <ordering reason>` 与 `- ? <candidate> — <evidence>` 两类指针和一条 `review_after: yyyy-mm-dd`，不存状态；`<id>` 按 `[collaboration] mode` 取 `I-xxxxxx`（`local`/`mirror`）或 `mstar:issue:<uuid>`（`remote`）。属于 control checkout 本机，**不**镜像、不发 provider。语法与读写点 → `mstar-iteration` Phase 1 §1.1 / Phase 3 §3.3；漂移报告 → `mstar planboard check`。 |
 
 > **Engine check:** engine `resolveHarnessDir` / `resolvePlanDir` / `resolveSddDir` / `resolveIterationDir` / `resolveKnowledgeDir` / `resolveSpecsDir` / `resolveAdrDir` / `resolveWorkflowDir` / `resolveProjectDir` / `resolveReviewDir` — or run `mstar path resolve [path]`, whose JSON envelope prints the resolved dirs (including `specsDir`, `knowledgeDir`, `adrDir`) — to confirm the resolution below. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
@@ -114,11 +114,14 @@ enforcement=hard
 
 Issue/catalog/milestone and ACTIVE execution authority live in control-root `{HARNESS_DIR}/store.db`; milestone/issue rules → `mstar-project-governance`. ACTIVE root register, workflow/plan rows, coordinator sessions, registered inputs and workflow merge exclusion live in `execution_*` tables. Coordinator source metadata/configuration/progress/completion and merge exclusion are domain-written; no per-row session or sealed Assignment. Historical execution files are read-only direct `mstar store upgrade` inputs, preserving original bytes; no staging writer or runtime file-state fallback remains. Retained ordinary artifacts stay with `ArtifactStore`; notes and docs never become transactional authority.
 
+Registration (`mstar workflow register` / `mstar iteration register`) commits workflow rows, the catalog delta, the execution binding, the catalog pin and the receipt in **one execution transaction in every mode**; no composite, split journal or provider intent exists. `catalog register|update|link` are execution writes in every mode, `kind=project` is refused there (project identity → `mstar project register|update`), and only a project-endpoint `link` reads collaboration (`projectExists`, read-only, stored as a logical id).
+
 ### Catalog 字段权威（contract §1）
 
 | 数据 | 权威 | 读法 |
 |------|------|------|
-| project / iteration / plan / document 的 identity、路径、kind、description、project/iteration 归属、spec/knowledge 关系、catalog 生命周期（`active` / `archived` / `superseded`） | **DB catalog** 行 | catalog 域 API；`mstar catalog list` / `mstar catalog show` |
+| iteration / plan / document 的 identity、路径、kind、description、project/iteration 归属（project 经 `belongs-to` link 指向 collaboration `projects`）、spec/knowledge 关系、catalog 生命周期（`active` / `archived` / `superseded`） | **DB catalog** 行（execution store） | catalog 域 API；`mstar catalog list` / `mstar catalog show` |
+| project 的 identity、title、description、lifecycle | collaboration `projects` 行（local/mirror）或 bound provider project（remote） | `mstar project show`；`mstar project register` / `mstar project update`（local/mirror） |
 | 文档正文（compass 叙述、plan、spec/knowledge 内容、README 散文） | **文件** | 直接读文件 |
 | Root register and workflow status/phase/anchors/configuration/completion/coordinator/merge exclusion | ACTIVE DB `execution_*` authority（唯一） | `mstar status validate` / `mstar plan show`; dashboard is projection |
 | Row status/progress/task/QC/PM Acceptance/done_at/source branch/worktree | Same selected execution authority (`execution_plans` when ACTIVE) | Domain calls; catalog and projections never reset runtime state |
@@ -132,7 +135,7 @@ Store is process-local and gitignored. Issue/catalog and execution domains retai
 
 ### 职责：discover / import / register / query
 
-`mstar catalog discover` 是只读 dry-run 提案（配置根 tracked 正文 + legacy 索引行 → 候选证据，带 reviewed source hash、显式 `unknowns` 与拟退役索引节）；`import` 按当前语义 identity/path/revision 应用该映射（source hash 仅 provenance，reviewed 字节漂移不单独拒绝），不建 workflow session、不退休索引；`register` / `update` / `link` 是单行登记与元数据/关系变更（identity 不可改）；`query` = `list` / `show`；`reconcile` 收口注册中断（pending `catalog.registration-pending`，contract §3）；`export` 是版本化 transport，回灌用 `import`。
+`mstar catalog discover` 是只读 dry-run 提案（配置根 tracked 正文 + legacy 索引行 → 候选证据，带 reviewed source hash、显式 `unknowns` 与拟退役索引节）；`import` 按当前语义 identity/path/revision 应用该映射（source hash 仅 provenance，reviewed 字节漂移不单独拒绝），不建 workflow session、不退休索引；`register` / `update` / `link` 是单行登记与元数据/关系变更（identity 不可改；`kind=project` 拒绝 `catalog.invalid-entity`）；`query` = `list` / `show`；`reconcile` 只收口 5.0.1 遗留的 `prepared` / `execution-written` journal 行（现行注册是单事务、不写 journal，无需恢复）；`export` 是版本化 transport，回灌用 `import`。
 
 标志、revision 守卫与可改字段以 `mstar catalog --help` 为准（族名索引 → **`mstar-use-cli`**）。
 

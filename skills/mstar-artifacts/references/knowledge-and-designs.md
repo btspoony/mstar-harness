@@ -25,7 +25,7 @@
 ## `{ITERATION_DIR}` 与 `{PROJECT_DIR}/<id>/references/`
 
 - **`{ITERATION_DIR}/<iteration-id>/`**：`delivery-compass.md`（authored 迭代范围输入，非运行状态权威）、`guides/`、`specs/`、`prototypes/`、可选 package `README.md`。ACTIVE 运行状态在 store `execution_*` 行。**不放**已锁定的仓库级规范（→ `{SPECS_DIR}/`）、已提升的跨迭代经验（→ `{KNOWLEDGE_DIR}/`）、单 plan 原始 QC 报告（→ `{SDD_DIR}/review/`）。
-- **登记**：迭代 identity、compass 位置、description、project 归属与 package 内文档关系都是 catalog 行；根 `README.md` 与 package `README.md` 保留为**散文**，不维护「一行 = 一次迭代」的登记行。
+- **登记**：迭代 identity、compass 位置、description 与 package 内文档关系是 catalog 行（execution store 的 `catalog_entities` / `catalog_links`）；project 归属是 catalog `belongs-to` link 指向 collaboration `projects` 行，项目身份本身不是 catalog 行。根 `README.md` 与 package `README.md` 保留为**散文**，不维护「一行 = 一次迭代」的登记行。
 - **Compass 路径**：canonical `{ITERATION_DIR}/<iteration-id>/delivery-compass.md`；legacy flat `{ITERATION_DIR}/<iteration-id>-delivery-compass.md` 仅兼容读，**不要**新写。
 - **`{PROJECT_DIR}/<id>/references/`**：主题化研究（surveys、epic roadmaps、第三方 notes），与项目绑定（项目缺失用 `_default`）。**不放**当前状态规格 / ADR、compound 经验、迭代草稿；研究**不**迁入三层语料，三层内容也**不**迁入此处。
 - **engine 边界**：`listProjectReferenceFiles(projectDir)` 只返回文件名（相对路径、`/` 分隔、code-unit 排序；跳过根级 `roadmap.md` / `residuals.json`；缺失目录 → `[]`），**不**读正文、**不**做 markdown schema 校验——归属语义是本 reference 的契约。harness 根 `.mstar/references/` 已退役。
