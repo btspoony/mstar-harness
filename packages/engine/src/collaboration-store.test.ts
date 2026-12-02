@@ -13323,14 +13323,119 @@ test("a released reservation's rolled-back entry is never dispatchable", async (
         { row: outboxRow(cache.location, id), receipts: outboxReceiptRows(cache.location, id) },
       ]),
     );
+    const refused = await refusalOf(() =>
+      abandonCompositeReservation(cache.context, {
+        operationId,
+        operator: "ops-engineer",
+        reason: "one entry landed, one fork was withdrawn",
+      }),
+    );
+    // A withdrawn replacement does NOT settle a followed conflict: the parent
+    // fork is the actionable row and the reservation stays prepared.
+    expect(refused.code).toBe("collaboration.operation-partial");
+    expect(detailsOf(refused)).toMatchObject({ phase: "prepared", blocking: [conflictedId] });
+    expect(String(detailsOf(refused).recovery)).toContain(`--operation ${conflictedId}`);
+    expect(await intentPhases(cache.context, operationId)).toEqual(["prepared"]);
+    for (const [id, snapshot] of before) {
+      expect(outboxRow(cache.location, id)).toEqual(snapshot.row);
+      expect(outboxReceiptRows(cache.location, id)).toEqual(snapshot.receipts);
+    }
+  }, 30_000);
+
+  test("a fresh confirmed replacement settles the conflict chain and releases with the tail evidence", async () => {
+    const cache = await remoteAbandonFixture("abandon-chain-rereplaced");
+    const operationId = "abandon-chain-rereplaced";
+    const intent = await reserveRemoteComposite(cache, operationId, "residual-close", "{}");
+    const conflictedId = remoteCompositeOperationId(intent.key);
+    const conflicted = await prepareRemoteIntent(
+      cache.context,
+      journalIntent(cache.fixture, cache.commit, conflictedId, {
+        executionKey: { ...intent.key, operationId: conflictedId },
+      }),
+    );
+    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, conflictedId));
+    const fork = journalFork(cache.fixture);
+    await recordRemoteReceipt(
+      cache.context,
+      receiptInput(cache.commit, conflictedId, attemptId, conflicted.requestHash, {
+        kind: "conflict",
+        expectedHeads: [OBSERVED_PROJECT_HEAD],
+        observedHeads: fork.heads,
+        observedRecords: fork.records,
+      }),
+    );
+    const resolutionEvent = (resolutionId: string) => ({
+      version: 1,
+      repoKey: cache.fixture.repoKey,
+      projectId: SELECTED_PROJECT.localProjectId,
+      operationId: resolutionId,
+      parents: fork.heads,
+      change: { kind: "project-replace", project: completeProjectSubject() },
+    });
+    const withdrawnId = "00000000-0000-4000-8000-000000000c11";
+    await prepareRemoteResolution(cache.context, conflictedId, {
+      operationId: withdrawnId,
+      operator: "operator-one",
+      reason: "first reviewed repair",
+      event: resolutionEvent(withdrawnId),
+    });
+    await abandonRemoteIntent(cache.context, { operationId: withdrawnId, reason: "withdrawn by review" });
+
+    const refused = await refusalOf(() =>
+      abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release" }),
+    );
+    expect(refused.code).toBe("collaboration.operation-partial");
+    expect(detailsOf(refused)).toMatchObject({ blocking: [conflictedId] });
+    expect(await intentPhases(cache.context, operationId)).toEqual(["prepared"]);
+
+    // The resolution protocol freezes a fresh replacement for the reopened fork.
+    const freshId = "00000000-0000-4000-8000-000000000c12";
+    const freshEvent = resolutionEvent(freshId);
+    await prepareRemoteResolution(cache.context, conflictedId, {
+      operationId: freshId,
+      operator: "operator-one",
+      reason: "second reviewed repair",
+      event: freshEvent,
+    });
+    const dispatched = await dispatchRemoteIntent(
+      cache.context,
+      freshId,
+      forkObservationFor({ commit: cache.commit, dbPath: cache.location.dbPath }, conflictedId, fork.heads),
+    );
+    expect(dispatched.kind).toBe("permit");
+    await recordRemoteReceipt(
+      cache.context,
+      receiptInput(
+        cache.commit,
+        freshId,
+        attemptOf(dispatched),
+        (await readRemoteIntent(cache.context, freshId)).requestHash,
+        {
+          kind: "confirmed",
+          identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
+          recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee31",
+          event: freshEvent,
+        },
+      ),
+    );
+
+    const before = new Map(
+      [conflictedId, withdrawnId, freshId].map((id) => [
+        id,
+        { row: outboxRow(cache.location, id), receipts: outboxReceiptRows(cache.location, id) },
+      ]),
+    );
     const receipt = await abandonCompositeReservation(cache.context, {
       operationId,
       operator: "ops-engineer",
-      reason: "one entry landed, one fork was withdrawn",
+      reason: "the fresh replacement is durable; the execution half never finalized",
     });
-    expect(receipt.cause.details?.confirmed_components).toEqual([`provider:${confirmedId}`]);
-    expect(receipt.cause.details?.abandoned_components).toEqual([`provider:${resolutionId}`]);
-    expect(receipt.cause.details?.resolved_conflicts).toEqual([{ operationId: conflictedId, resolvedBy: resolutionId }]);
+    expect(receipt.cause.details?.confirmed_components).toEqual([`provider:${freshId}`]);
+    expect(receipt.cause.details?.confirmed_records).toEqual([
+      { operationId: freshId, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee31", issueRef: null },
+    ]);
+    expect(receipt.cause.details?.resolved_conflicts).toEqual([{ operationId: conflictedId, resolvedBy: freshId }]);
+    expect(receipt.cause.details?.abandoned_components).toEqual([]);
     for (const [id, snapshot] of before) {
       expect(outboxRow(cache.location, id)).toEqual(snapshot.row);
       expect(outboxReceiptRows(cache.location, id)).toEqual(snapshot.receipts);

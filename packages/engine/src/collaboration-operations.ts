@@ -1636,9 +1636,14 @@ function blockingProviderRefusal(
   }
   if (resolve.length > 0) {
     steps.push(
-      `record a reviewed replacement for ${resolve.join(", ")} with \`mstar store collaboration remote outbox-resolve ` +
-        `--harness <abs> --operation <id> --input <file|->\`, dispatch it, and record its result with ` +
-        `\`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\``,
+      resolve
+        .map(
+          (id) =>
+            `record a reviewed replacement for ${id} with \`mstar store collaboration remote outbox-resolve --harness ` +
+            `<abs> --operation ${id} --input <file|->\`, dispatch it, and record its result with ` +
+            `\`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\``,
+        )
+        .join("; "),
     );
   }
   if (undelivered.length > 0) {
@@ -1801,12 +1806,11 @@ function remoteEvidence(
       damaged.push(...chain.steps.map((step) => step.operationId));
       continue;
     }
-    for (const step of chain.steps) {
-      if (step.state === "conflict" && step.resolvedBy !== null) {
-        resolvedConflicts.push({ operationId: step.operationId, resolvedBy: step.resolvedBy });
-      }
-    }
+    const followed = chain.steps.filter((step) => step.state === "conflict" && step.resolvedBy !== null);
     if (chain.kind === "confirmed") {
+      for (const step of followed) {
+        resolvedConflicts.push({ operationId: step.operationId, resolvedBy: step.resolvedBy! });
+      }
       confirmedComponents.push(`provider:${chain.tail}`);
       confirmedRecords.push({
         operationId: String(chain.tail),
@@ -1816,6 +1820,15 @@ function remoteEvidence(
       continue;
     }
     if (chain.kind === "abandoned") {
+      const parent = chain.steps.at(-2);
+      if (parent !== undefined && parent.state === "conflict") {
+        // A withdrawn reviewed replacement reopens its parent fork: the chain is
+        // NOT settled, so refuse and let the resolution protocol freeze a fresh
+        // replacement. Only a confirmed tail settles a chain that followed a
+        // conflict; a plain abandoned entry (no conflict) still releases below.
+        blocking.push({ operationId: parent.operationId, state: "conflict" });
+        continue;
+      }
       abandonedComponents.push(`provider:${chain.tail}`);
       continue;
     }
