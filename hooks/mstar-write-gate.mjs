@@ -788,10 +788,10 @@ function resolvePublishedSelector(context, mainRoot, repoKey, mode, declaredMode
   if (commit === null) {
     const seen = observedSelector(context);
     if (seen !== null && seen.repoKey === repoKey) {
-      selectorStale(`This checkout observed selector ${seen.selectorCommit}` + `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but the origin now publishes no ${AUTHORITY_REF}`, SELECTOR_ABSENT_RECOVERY);
+      selectorStale(`This checkout observed selector ${seen.selectorCommit}` + `${seen.generation === undefined ? "" : ` (generation ${seen.generation})`}, but the origin now publishes no ${AUTHORITY_REF}`, SELECTOR_OBSERVED_ABSENT_RECOVERY);
     }
     if (remoteBindingRecorded(context)) {
-      selectorStale(`This checkout is recorded as bound to a remote selector, but the origin publishes no ${AUTHORITY_REF}`, SELECTOR_ABSENT_RECOVERY);
+      selectorStale(`This checkout is recorded as bound to a remote selector, but the origin publishes no ${AUTHORITY_REF}`, SELECTOR_BINDING_ABSENT_RECOVERY);
     }
     return null;
   }
@@ -900,7 +900,8 @@ var SAFE_SEGMENT;
 var SAFE_REPO_ID;
 var DEFAULT_PORT;
 var SAFE_HOST;
-var SELECTOR_ABSENT_RECOVERY;
+var SELECTOR_OBSERVED_ABSENT_RECOVERY;
+var SELECTOR_BINDING_ABSENT_RECOVERY;
 var LINEAR_ID;
 var CANONICAL_SHA256;
 var GIT_OBJECT_ID;
@@ -920,7 +921,8 @@ var init_collaboration_identity = __esm(() => {
   SAFE_REPO_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
   DEFAULT_PORT = { "https:": "443", "http:": "80", "ssh:": "22" };
   SAFE_HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/;
-  SELECTOR_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF} at the canonical origin, then re-run; this checkout keeps the observation ` + `it recorded, so a mode change alone does not clear the fence and the reviewed and observe verbs cannot bind a ref ` + `the origin does not publish`;
+  SELECTOR_OBSERVED_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF} at the canonical origin, then re-run; this checkout keeps the observation ` + `it recorded, so a mode change alone does not clear the fence and the reviewed and observe verbs cannot bind a ref ` + `the origin does not publish`;
+  SELECTOR_BINDING_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF} at the canonical origin, then re-run; this checkout's recorded remote ` + `binding keeps the fence, so a mode change alone does not clear it and the reviewed and observe verbs cannot bind ` + `a ref the origin does not publish`;
   LINEAR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   CANONICAL_SHA256 = /^[0-9a-f]{64}$/;
   GIT_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
