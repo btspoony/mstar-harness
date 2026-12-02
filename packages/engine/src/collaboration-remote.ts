@@ -4241,29 +4241,38 @@ function recordedMigrationAttempt(row: MigrationOutboxRow): number {
   }
 }
 
-function subjectMilestones(change: RemoteEvent["change"]): readonly RemoteMilestone[] {
-  if (change.kind !== "project-replace") return [];
-  const milestones = change.project.milestones;
-  return Array.isArray(milestones) ? (milestones as RemoteMilestone[]) : [];
+/** note: The source milestone set a recorded milestone intent persisted at its own admission. */
+function recordedSourceMilestones(row: MigrationOutboxRow): readonly RemoteMilestone[] | null {
+  try {
+    const body = record(JSON.parse(row.requestJson), "request");
+    const origin = record(body.origin, "request.origin");
+    const request = record(origin.request, "request.origin.request");
+    const persisted = request.sourceMilestones;
+    if (!Array.isArray(persisted)) return null;
+    return persisted.map((entry, index) => milestone(entry, `origin.request.sourceMilestones[${index}]`));
+  } catch {
+    return null;
+  }
 }
 
 /**
- * note: Whether a recorded frozen request carries the content the manifest supplies now. A project
- * subject also carries the observation's milestones, so only the supplied source milestones are
- * compared: every supplied id must already be recorded with identical content.
+ * note: Full membership and content equality of two source milestone sets. A removal (including a
+ * removal to the empty set) is a change.
  */
-function sameMigrationContent(
-  frozen: RemoteEvent,
-  fresh: RemoteEvent,
-  suppliedMilestones: ReadonlySet<string>,
+function sameMilestoneSet(
+  recorded: readonly RemoteMilestone[] | null,
+  supplied: readonly RemoteMilestone[],
 ): boolean {
-  if (frozen.change.kind === "project-replace" || fresh.change.kind === "project-replace") {
-    if (frozen.change.kind !== "project-replace" || fresh.change.kind !== "project-replace") return false;
-    const recorded = new Map(subjectMilestones(frozen.change).map((entry) => [entry.milestoneId, entry]));
-    const supplied = subjectMilestones(fresh.change).filter((entry) => suppliedMilestones.has(entry.milestoneId));
-    if (supplied.length !== suppliedMilestones.size) return false;
-    return supplied.every((entry) => isDeepStrictEqual(recorded.get(entry.milestoneId), entry));
-  }
+  if (recorded === null || recorded.length !== supplied.length) return false;
+  const byId = new Map(recorded.map((entry) => [entry.milestoneId, entry]));
+  return supplied.every((entry) => isDeepStrictEqual(byId.get(entry.milestoneId), entry));
+}
+
+/**
+ * note: Whether a recorded frozen issue request carries the content the manifest supplies now.
+ */
+function sameIssueContent(frozen: RemoteEvent, fresh: RemoteEvent): boolean {
+  if (frozen.change.kind === "project-replace" || fresh.change.kind === "project-replace") return false;
   return isDeepStrictEqual(frozen.change.mstar, fresh.change.mstar);
 }
 
@@ -4311,16 +4320,10 @@ export async function admitRemoteBatch(
     );
   }
   const scope = await readWriteScope(context, manifest.projectId);
-  const withMilestones = manifest.milestones.length > 0 && index === 0;
-  const capacity = REMOTE_MIGRATION_BATCH_LIMIT - (withMilestones ? 1 : 0);
+  const milestoneWindow = index === 0;
+  const withMilestonesItem = manifest.milestones.length > 0 && milestoneWindow;
+  const capacity = REMOTE_MIGRATION_BATCH_LIMIT - (withMilestonesItem ? 1 : 0);
   const slice = manifest.issues.slice(index, index + capacity);
-  if (slice.length === 0 && !withMilestones) {
-    throw new StoreError(
-      "remote.input-invalid",
-      `--from ${String(index)} is past the manifest's ${String(manifest.issues.length)} issues, so this admission carries ` +
-        "nothing. Inspect the manifest's issue count; nothing was admitted.",
-    );
-  }
   const windowRefs = new Set<string>();
   for (const item of slice) {
     if (windowRefs.has(item.issueRef)) {
@@ -4336,18 +4339,13 @@ export async function admitRemoteBatch(
     scope.snapshot.issues.flatMap((issue) => (issue.mstar === null ? [] : [issue.mstar.issueRef])),
   );
   const observedMilestones = new Set(scope.snapshot.project.milestones.map((entry) => entry.milestoneId));
-  const suppliedMilestoneIds = new Set<string>();
-  manifest.milestones.forEach((entry, offset) => {
-    const milestone = record(entry, `manifest.milestones[${offset}]`);
-    if (typeof milestone.milestoneId !== "string" || milestone.milestoneId === "") {
-      invalid(`manifest.milestones[${offset}].milestoneId`, "must be a non-empty string");
-    }
-    suppliedMilestoneIds.add(milestone.milestoneId);
-  });
+  const suppliedMilestones = manifest.milestones.map((entry, offset) =>
+    milestone(entry, `manifest.milestones[${offset}]`),
+  );
   const head = scope.snapshot.project.head ?? [];
   const guard = proveSampledBase(manifest.projectId, scope.observationRevision, undefined);
   const keyOf = (part: string): string => `${manifest.migrationId}:${part}`;
-  const windowKeys = [...slice.map((item) => keyOf(item.issueRef)), ...(withMilestones ? [keyOf("milestones")] : [])];
+  const windowKeys = [...slice.map((item) => keyOf(item.issueRef)), ...(milestoneWindow ? [keyOf("milestones")] : [])];
   const originJson = canonicalJson({ migrationId: manifest.migrationId });
   const manifestDigest = createHash("sha256")
     .update(typeof rawManifest === "string" ? rawManifest : JSON.stringify(rawManifest), "utf8")
@@ -4427,7 +4425,7 @@ export async function admitRemoteBatch(
               kind: "project-replace",
               project: {
                 projectId: projectKey,
-                milestones: [...scope.snapshot.project.milestones, ...manifest.milestones],
+                milestones: [...scope.snapshot.project.milestones, ...suppliedMilestones],
               },
             },
           },
@@ -4464,7 +4462,7 @@ export async function admitRemoteBatch(
       fresh: RemoteEvent,
     ): void => {
       const stored = storedRequest(intentRow(db, current.row.operationId));
-      if (sameMigrationContent(stored.request.event, fresh, suppliedMilestoneIds)) return;
+      if (sameIssueContent(stored.request.event, fresh)) return;
       throw new StoreError(
         "remote.operation-conflict",
         `Migration item ${key} is already recorded as operation ${current.row.operationId} (attempt ` +
@@ -4555,32 +4553,76 @@ export async function admitRemoteBatch(
         attempt: nextAttemptOf(history),
       });
     }
-    if (withMilestones) {
+    const milestoneConflict = (
+      key: string,
+      current: Readonly<{ row: MigrationOutboxRow; attempt: number }>,
+      recorded: readonly RemoteMilestone[] | null,
+    ): StoreError =>
+      new StoreError(
+        "remote.operation-conflict",
+        `The milestone set recorded by operation ${current.row.operationId} (attempt ${String(current.attempt)}) carries ` +
+          `[${(recorded ?? []).map((entry) => entry.milestoneId).join(", ") || "no milestones"}], but this manifest ` +
+          `supplies [${suppliedMilestones.map((entry) => entry.milestoneId).join(", ") || "no milestones"}]. A recorded ` +
+          "source set never changes, including by removing a milestone: restore the recorded set or export under a new " +
+          "--migration-id. Nothing was admitted.",
+        {
+          operationId: current.row.operationId,
+          migrationKey: key,
+          recorded: recorded === null ? null : recorded.map((entry) => entry.milestoneId),
+          supplied: suppliedMilestones.map((entry) => entry.milestoneId),
+        },
+      );
+    if (milestoneWindow) {
       const key = keyOf("milestones");
       const history = historyOf(key);
       const current = currentOf(history);
-      if (current !== undefined && current.row.state !== "abandoned") {
-        const fresh = candidateEvent(current.row.operationId, null, 0);
-        assertRecordedContent(key, current, fresh.event);
-        windowPlan.push({ kind: "replayed", operationId: current.row.operationId });
-      } else {
-        for (const milestoneId of suppliedMilestoneIds) {
-          if (!observedMilestones.has(milestoneId)) continue;
-          throw new StoreError(
-            "remote.scope-mismatch",
-            `Milestone ${milestoneId} already exists in the observed project journal, so a project-replace would repeat ` +
-              "its identity. Nothing was admitted.",
-            { milestoneId },
-          );
+      if (current === undefined) {
+        if (suppliedMilestones.length > 0) {
+          for (const entry of suppliedMilestones) {
+            if (!observedMilestones.has(entry.milestoneId)) continue;
+            throw new StoreError(
+              "remote.scope-mismatch",
+              `Milestone ${entry.milestoneId} already exists in the observed project journal, so a project-replace would ` +
+                "repeat its identity. Nothing was admitted.",
+              { milestoneId: entry.milestoneId },
+            );
+          }
+          windowPlan.push({
+            kind: "outstanding",
+            issueRef: null,
+            keyPart: "milestones",
+            position: 0,
+            attempt: 1,
+          });
         }
-        windowPlan.push({
-          kind: "outstanding",
-          issueRef: null,
-          keyPart: "milestones",
-          position: 0,
-          attempt: nextAttemptOf(history),
-        });
+      } else {
+        const recorded = recordedSourceMilestones(current.row);
+        const same = sameMilestoneSet(recorded, suppliedMilestones);
+        if (current.row.state !== "abandoned") {
+          if (!same) throw milestoneConflict(key, current, recorded);
+          windowPlan.push({ kind: "replayed", operationId: current.row.operationId });
+        } else if (suppliedMilestones.length === 0) {
+          if (!same) throw milestoneConflict(key, current, recorded);
+          windowPlan.push({ kind: "replayed", operationId: current.row.operationId });
+        } else {
+          // A provably-unsent attempt is retried with the content present now, equal or edited.
+          windowPlan.push({
+            kind: "outstanding",
+            issueRef: null,
+            keyPart: "milestones",
+            position: 0,
+            attempt: nextAttemptOf(history),
+          });
+        }
       }
+    }
+
+    if (windowPlan.length === 0) {
+      throw new StoreError(
+        "remote.input-invalid",
+        `--from ${String(index)} selects no issue and this manifest carries no milestone set, so this admission carries ` +
+          "nothing. Inspect the manifest; nothing was admitted.",
+      );
     }
 
     const frozenItems: Array<Readonly<{ operationId: string; attemptId: string; plan: FreezeRequestPlan }>> = [];
@@ -4596,6 +4638,7 @@ export async function admitRemoteBatch(
           issueRef: plan.issueRef,
           attempt: plan.attempt,
           manifestDigest,
+          ...(plan.issueRef === null ? { sourceMilestones: suppliedMilestones } : {}),
         },
       };
       const candidate = candidateEvent(operationId, plan.issueRef, plan.position);

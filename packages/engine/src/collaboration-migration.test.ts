@@ -46,6 +46,7 @@ const HOME = join(ROOT, "home");
 const AT = "2026-11-20T00:00:00.000Z";
 const PROJECT = REMOTE_IDS.projectId;
 const MILESTONE = "migrated-milestone";
+const MILESTONE_TWO = "migrated-milestone-two";
 let homeSpy: { mockRestore(): void } | undefined;
 
 beforeAll(() => {
@@ -150,6 +151,29 @@ async function exportedManifest(name: string, issueCount = 2, migrationId = rand
   const lane = await localLane(name, issueCount);
   try {
     return (await exportManifest(lane, migrationId)).manifest;
+  } finally {
+    lane.db.close();
+  }
+}
+
+function addSecondMilestone(lane: LocalLane): void {
+  lane.db
+    .prepare(
+      "insert into project_milestones(milestone_id, project_id, project_kind, name, effort_sessions, status, ordinal, revision, " +
+        "created_at, updated_at) values (?, ?, 'project', ?, 2, 'planned', 3, 1, ?, ?)",
+    )
+    .run(MILESTONE_TWO, PROJECT, "Second delivery", AT, AT);
+}
+
+async function exportedManifestWith(
+  name: string,
+  issueCount: number,
+  prepare: (lane: LocalLane) => void,
+): Promise<RemoteMigrationManifest> {
+  const lane = await localLane(name, issueCount);
+  try {
+    prepare(lane);
+    return (await exportManifest(lane, randomUUID())).manifest;
   } finally {
     lane.db.close();
   }
@@ -503,6 +527,74 @@ describe("migrate-admit", () => {
       const settled = await admitRemoteBatch(remote.context, edited, 0, PROJECT);
       expect(settled.kind).toBe("state");
       expect(permitsOf(settled)[0]).toMatchObject({ operationId: retried!.operationId, intentState: "confirmed" });
+    } finally {
+      remote.db.close();
+    }
+  });
+
+  test("replays the milestone set from its persisted source set even when the observation carries the confirmed event", async () => {
+    const manifest = await exportedManifestWith("milestone-replay", 1, addSecondMilestone);
+    const remote = await remoteLane("milestone-replay");
+    try {
+      const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const milestone = outstandingOf(admission).find(
+        (entry) => entry.frozenRequest.event.change.kind === "project-replace",
+      );
+      if (milestone === undefined) throw new Error("fixture: the window carries no milestone item");
+      const persisted = remote.db
+        .prepare("select request_json from remote_outbox where operation_id = ?")
+        .get(milestone.operationId) as { request_json?: unknown };
+      const request = JSON.parse(String(persisted.request_json)) as {
+        origin?: { request?: { sourceMilestones?: Array<{ milestoneId: string }> } };
+      };
+      expect(request.origin?.request?.sourceMilestones?.map((entry) => entry.milestoneId)).toEqual([
+        MILESTONE,
+        MILESTONE_TWO,
+      ]);
+      await settleAll(remote, admission);
+
+      // The observation now carries the milestone event the provider confirmed.
+      const check = positiveCheck();
+      const base = completeSnapshot(check);
+      const snapshot: RemoteSnapshot = {
+        ...base,
+        project: { ...base.project, milestones: [...base.project.milestones, ...manifest.milestones] },
+      };
+      await ingestRemoteObservation(
+        remote.context,
+        submission(remote.commit, check, snapshot, observationRevision(remote)),
+      );
+      const replay = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      expect(replay.kind).toBe("state");
+      const replayed = permitsOf(replay).find(
+        (entry) => entry.frozenRequest.event.change.kind === "project-replace",
+      );
+      expect(replayed).toMatchObject({
+        operationId: milestone.operationId,
+        state: "replayed",
+        intentState: "confirmed",
+      });
+    } finally {
+      remote.db.close();
+    }
+  });
+
+  test("refuses removal of a recorded source milestone, including removal to an empty set", async () => {
+    const manifest = await exportedManifestWith("milestone-removal", 1, addSecondMilestone);
+    const remote = await remoteLane("milestone-removal");
+    try {
+      await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const part: RemoteMigrationManifest = { ...manifest, milestones: manifest.milestones.slice(0, 1) };
+      await expect(admitRemoteBatch(remote.context, part, 0, PROJECT)).rejects.toMatchObject({
+        code: "remote.operation-conflict",
+      });
+      const empty: RemoteMigrationManifest = { ...manifest, milestones: [] };
+      await expect(admitRemoteBatch(remote.context, empty, 0, PROJECT)).rejects.toMatchObject({
+        code: "remote.operation-conflict",
+      });
+      expect(batchCount(remote)).toBe(1);
+      const replay = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      expect(replay.kind).toBe("state");
     } finally {
       remote.db.close();
     }
