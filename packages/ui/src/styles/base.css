@@ -3,11 +3,8 @@
  * two contract hooks the components rely on (the named container and the
  * forced-colors treatment of the status dot).
  *
- * This file styles ELEMENTS, never a component's class. A component's own
- * rules live in its sibling `*.module.css`; the only selectors here are
- * element selectors, `[data-ms-*]` contract attributes and the `.ms-container`
- * layout hook. Every colour comes from a token — a bare colour literal in this
- * file fails the token contract test.
+ * Component class rules live in `product.css`. Every colour in this file comes
+ * from a token — a bare colour literal fails the token contract test.
  *
  * Typography is deliberately small: the product register is a dense developer
  * tool (DESIGN.md § Type ramp). 13/20 is the base; 14 is the only emphasis step

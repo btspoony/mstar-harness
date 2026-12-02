@@ -62,20 +62,17 @@ import {
 } from "@mstar-harness/ui";
 ```
 
-Importing the entry point also pulls the two global stylesheets (`styles/tokens.css`,
-`styles/base.css`) as side effects. A host that wants only the tokens may import
+Importing the entry point also pulls the global stylesheets (`styles/tokens.css`,
+`styles/base.css`, `styles/product.css`) as side effects. A host that wants only the tokens may import
 `@mstar-harness/ui/styles/tokens.css` directly.
 
-### The two global sheets, and the `*.module.css` convention
+### The global sheets
 
 `tokens.css` declares every `--ms-*` custom property once, under `:root` (light) and
-`[data-ms-theme="dark"]` (dark) — **one name set, two value sets**. `base.css` is the element layer:
-reset, typography, the focus ring, the `@media (forced-colors: active)` treatment, and the named
-size container.
-
-Every component carries a sibling `*.module.css` and **nothing else in the package declares a class
-rule** — the single exception is `.ms-container` in `base.css`, which is the layout hook the
-container queries need, not a component style. `DESIGN.md` at the repository root is the token
+`[data-ms-theme="dark"]` (dark) — **one name set, two value sets**. `base.css` is the element and
+layout layer: reset, typography, the focus ring, the `@media (forced-colors: active)` treatment,
+and the named size container. `product.css` holds the component class rules, generated from the
+prototype and scoped under `.ms-container`. `DESIGN.md` at the repository root is the token
 authority; a token that exists in one place and not the other is a defect, and `tokens.test.ts`
 fails on it.
 
@@ -152,11 +149,11 @@ right and is wrong.
 ```
 src/
   index.ts            the public surface (this file's export list)
-  styles/             tokens.css, base.css, and their guard
+  styles/             tokens.css, base.css, product.css, and their guard
   view-model/         pure transforms: state (the absence resolver), status, format,
                       overview, focus, issues, workflows, iterations, projects, session
-  components/         the sixteen primitives, each with its *.module.css
-  screens/            the ten screens, each with its *.module.css
+  components/         the sixteen primitives
+  screens/            the ten screens
   locale/             en, zh, the provider, and the parity guard
 ```
 
