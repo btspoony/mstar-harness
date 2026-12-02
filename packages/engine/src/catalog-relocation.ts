@@ -1,6 +1,7 @@
 /** see skills/mstar-conventions/SKILL.md for the catalog relocation contract. */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
+import { z } from "zod";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import {
   COLLABORATION_MIGRATIONS,
@@ -44,10 +45,22 @@ export type CatalogRelocationReceipt = Readonly<{
 
 /** The read-only classification of one `store upgrade` (design receipt table). */
 export type CatalogRelocationPlan = Readonly<{
-  action: "none" | "finalize" | "fresh" | "resume" | "restage";
+  action: "none" | "finalize" | "fresh" | "import" | "resume" | "restage";
   lane: LaneSnapshot | null;
   receipt: CatalogRelocationReceipt | null;
   execution: ExecutionSnapshot;
+}>;
+
+/** see docs/specs/architecture/collaboration-authority.md — one-time shared migration evidence, never a runtime catalog. */
+type CatalogRelocationArchive = Readonly<{
+  sourceStoreId: string;
+  sourceEpoch: number;
+  sourceCatalogRevision: number;
+  sourceRevision: number;
+  entityCount: number;
+  linkCount: number;
+  digest: string;
+  rows: CopyRows;
 }>;
 
 type LaneSnapshot = Readonly<{
@@ -59,6 +72,7 @@ type LaneSnapshot = Readonly<{
   catalogRevision: number;
   pendingJournals: readonly string[];
   carriesCatalog: boolean;
+  archive: CatalogRelocationArchive | null;
 }>;
 
 type ExecutionSnapshot = Readonly<{
@@ -152,6 +166,105 @@ function normalizeRows(rows: CopyRows): CopyRows {
     entities.push(values);
   }
   return { entities, links: rows.links, operations: rows.operations };
+}
+
+function catalogArchiveOperationId(storeId: string, epoch: number): string {
+  return `upgrade:catalog-archive:${storeId}:${String(epoch)}`;
+}
+
+function corruptArchive(detail: string): StoreError {
+  return new StoreError(
+    "store.corrupt",
+    `The collaboration lane's catalog relocation archive is invalid (${detail}). Restore the lane from its verified ` +
+      "backup; nothing was written.",
+  );
+}
+
+const CATALOG_ARCHIVE_VALUE_SCHEMA = z.union([z.string(), z.number(), z.null()]);
+const CATALOG_ARCHIVE_ROWS_SCHEMA = z.object({
+  entities: z.array(z.array(CATALOG_ARCHIVE_VALUE_SCHEMA).length(ENTITY_COLUMNS.length)),
+  links: z.array(z.array(CATALOG_ARCHIVE_VALUE_SCHEMA).length(LINK_COLUMNS.length)),
+  operations: z.array(z.array(CATALOG_ARCHIVE_VALUE_SCHEMA).length(OPERATION_COLUMNS.length)),
+}).strict();
+const CATALOG_ARCHIVE_SCHEMA = z.object({
+  version: z.literal(1),
+  sourceStoreId: z.string(),
+  sourceEpoch: z.number().int().positive(),
+  sourceCatalogRevision: z.number().int().nonnegative(),
+  sourceRevision: z.number().int().nonnegative(),
+  entityCount: z.number().int().nonnegative(),
+  linkCount: z.number().int().nonnegative(),
+  digest: z.string().length(64),
+  rows: CATALOG_ARCHIVE_ROWS_SCHEMA,
+}).strict();
+
+function readCatalogArchive(db: StoreDb, storeId: string, epoch: number): CatalogRelocationArchive | null {
+  const row = db
+    .prepare(
+      "select request_hash, result_json from collaboration_operations where key_space = 'standalone' and operation_id = ?",
+    )
+    .get(catalogArchiveOperationId(storeId, epoch)) as { request_hash?: unknown; result_json?: unknown } | undefined;
+  if (row === undefined) return null;
+  if (typeof row.request_hash !== "string" || typeof row.result_json !== "string") {
+    throw corruptArchive("its receipt columns are malformed");
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(row.result_json);
+  } catch {
+    throw corruptArchive("its payload is not JSON");
+  }
+  const parsed = CATALOG_ARCHIVE_SCHEMA.safeParse(raw);
+  if (!parsed.success) throw corruptArchive("its payload does not match the archive schema");
+  const archive = parsed.data;
+  if (archive.sourceStoreId !== storeId || archive.sourceEpoch !== epoch) {
+    throw corruptArchive("it names another lane generation");
+  }
+  const rows = archive.rows;
+  const digest = digestOfRows(rows);
+  // hash-gate: authorized — the shared archive digest is frozen migration evidence; a mismatch refuses import instead of trusting unverified rows.
+  if (archive.digest !== digest) {
+    throw corruptArchive("its payload digest does not match its rows");
+  }
+  // hash-gate: authorized — the archive receipt's request_hash is the frozen migration-evidence digest, so a mismatch refuses import.
+  if (row.request_hash !== digest) {
+    throw corruptArchive("its payload digest does not match its rows");
+  }
+  if (archive.entityCount !== rows.entities.length || archive.linkCount !== rows.links.length) {
+    throw corruptArchive("its row counts do not match its payload");
+  }
+  return {
+    sourceStoreId: archive.sourceStoreId,
+    sourceEpoch: archive.sourceEpoch,
+    sourceCatalogRevision: archive.sourceCatalogRevision,
+    sourceRevision: archive.sourceRevision,
+    entityCount: archive.entityCount,
+    linkCount: archive.linkCount,
+    digest,
+    rows,
+  };
+}
+
+function writeCatalogArchive(db: StoreDb, lane: LaneSnapshot, rows: CopyRows, digest: string, at: string): void {
+  db.prepare(
+    "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
+      "values ('standalone', ?, ?, ?, ?)",
+  ).run(
+    catalogArchiveOperationId(lane.storeId, lane.epoch),
+    digest,
+    JSON.stringify({
+      version: 1,
+      sourceStoreId: lane.storeId,
+      sourceEpoch: lane.epoch,
+      sourceCatalogRevision: lane.catalogRevision,
+      sourceRevision: lane.revision,
+      entityCount: rows.entities.length,
+      linkCount: rows.links.length,
+      digest,
+      rows,
+    }),
+    at,
+  );
 }
 
 let relocationStageGapForTest: (() => void) | undefined;
@@ -255,6 +368,7 @@ async function readLaneSnapshot(location: Readonly<{ dbPath: string }>): Promise
       catalogRevision,
       pendingJournals,
       carriesCatalog,
+      archive: carriesCatalog ? null : readCatalogArchive(db, meta.store_id, meta.authority_epoch),
     };
   } finally {
     db.close();
@@ -334,6 +448,77 @@ function staleReceipt(receipt: CatalogRelocationReceipt, lane: LaneSnapshot): St
   );
 }
 
+function receiptMatchesArchive(receipt: CatalogRelocationReceipt, archive: CatalogRelocationArchive): boolean {
+  return (
+    receipt.sourceStoreId === archive.sourceStoreId &&
+    receipt.sourceEpoch === archive.sourceEpoch &&
+    receipt.sourceCatalogRevision === archive.sourceCatalogRevision &&
+    receipt.sourceRevision === archive.sourceRevision &&
+    receipt.entityCount === archive.entityCount &&
+    receipt.linkCount === archive.linkCount &&
+    // hash-gate: authorized — receipt staged_digest must equal the immutable migration-evidence digest before replay or finalize.
+    receipt.stagedDigest === archive.digest
+  );
+}
+
+function receiptMatchesRows(receipt: CatalogRelocationReceipt, lane: LaneSnapshot, rows: CopyRows, digest: string): boolean {
+  return (
+    receipt.sourceStoreId === lane.storeId &&
+    receipt.sourceEpoch === lane.epoch &&
+    receipt.sourceCatalogRevision === lane.catalogRevision &&
+    receipt.sourceRevision === lane.revision &&
+    receipt.entityCount === rows.entities.length &&
+    receipt.linkCount === rows.links.length &&
+    // hash-gate: authorized — an archive import may replay only the exact frozen migration-evidence rows recorded by this receipt.
+    receipt.stagedDigest === digest
+  );
+}
+
+function archiveReceiptRefusal(receipt: CatalogRelocationReceipt): StoreError {
+  return new StoreError(
+    "store.upgrade-state-changed",
+    `The execution catalog relocation receipt for lane ${receipt.sourceStoreId} epoch ${String(receipt.sourceEpoch)} ` +
+      "does not match the lane's shared catalog archive. Restore the verified pair; nothing was written.",
+  );
+}
+
+function completedReceiptBesideCatalog(receipt: CatalogRelocationReceipt): StoreError {
+  return new StoreError(
+    "store.upgrade-state-changed",
+    `The execution store records a completed catalog relocation from lane ${receipt.sourceStoreId} epoch ` +
+      `${String(receipt.sourceEpoch)}, but the lane still holds the catalog tables. Restore the verified pair; nothing ` +
+      `was copied twice.`,
+  );
+}
+
+function missingArchiveRefusal(receipt: CatalogRelocationReceipt): StoreError {
+  return new StoreError(
+    "store.corrupt",
+    `The execution store records a ${receipt.phase} catalog relocation from lane ${receipt.sourceStoreId} epoch ` +
+      `${String(receipt.sourceEpoch)}, but the lane holds neither the source catalog nor its shared one-time migration ` +
+      `archive. Restore the verified pair; nothing was written.`,
+  );
+}
+
+function validatedArchiveForReceipt(
+  receipt: CatalogRelocationReceipt,
+  lane: LaneSnapshot,
+): CatalogRelocationArchive {
+  if (lane.archive === null) throw missingArchiveRefusal(receipt);
+  if (!receiptMatchesArchive(receipt, lane.archive)) throw archiveReceiptRefusal(receipt);
+  return lane.archive;
+}
+
+function divergedStage(receipt: CatalogRelocationReceipt): StoreError {
+  return new StoreError(
+    "store.upgrade-state-changed",
+    `The execution catalog no longer matches the staged digest recorded for lane ${receipt.sourceStoreId} epoch ` +
+      `${String(receipt.sourceEpoch)}: something other than the relocation wrote to it after the stage. Reconcile that ` +
+      `writer's rows (or restore the store from its verified backup) before re-running "mstar store upgrade". ` +
+      `Nothing was written.`,
+  );
+}
+
 function pendingJournalRefusal(ids: readonly string[]): StoreError {
   return new StoreError(
     "collaboration.cutover-not-quiescent",
@@ -379,14 +564,8 @@ export async function preflightUpgrade(context: StoreContext): Promise<CatalogRe
   if (receipt !== null) {
     if (receipt.sourceStoreId !== lane.storeId || receipt.sourceEpoch !== lane.epoch) throw staleReceipt(receipt, lane);
     if (receipt.phase === "done") {
-      if (lane.carriesCatalog) {
-        throw new StoreError(
-          "store.upgrade-state-changed",
-          `The execution store records a completed catalog relocation from lane ${receipt.sourceStoreId} epoch ` +
-            `${String(receipt.sourceEpoch)}, but the lane still holds the catalog tables. Restore the verified pair; nothing ` +
-            `was copied twice.`,
-        );
-      }
+      if (lane.carriesCatalog) throw completedReceiptBesideCatalog(receipt);
+      validatedArchiveForReceipt(receipt, lane);
       return { action: "none", lane, receipt, execution };
     }
     if (lane.carriesCatalog) {
@@ -394,22 +573,36 @@ export async function preflightUpgrade(context: StoreContext): Promise<CatalogRe
         // hash-gate: authorized — staged_digest is the frozen copy this relocation receipt recorded; a different destination proves an execution-only writer landed after the stage, which the protocol never merges.
         execution.digest !== receipt.stagedDigest
       ) {
-        throw new StoreError(
-          "store.upgrade-state-changed",
-          `The execution catalog no longer matches the staged digest recorded for lane ${receipt.sourceStoreId} epoch ` +
-            `${String(receipt.sourceEpoch)}: something other than the relocation wrote to it after the stage. Reconcile that ` +
-            `writer's rows (or restore the store from its verified backup) before re-running "mstar store upgrade". ` +
-            `Nothing was written.`,
-        );
+        throw divergedStage(receipt);
       }
       const unchanged =
         receipt.sourceRevision === lane.revision && receipt.sourceCatalogRevision === lane.catalogRevision;
       return { action: unchanged ? "resume" : "restage", lane, receipt, execution };
     }
+    validatedArchiveForReceipt(receipt, lane);
+    if (
+      // hash-gate: authorized — staged_digest is the frozen copy this relocation receipt recorded; a different destination proves an execution-only writer landed after the stage, which the protocol never merges.
+      execution.digest !== receipt.stagedDigest
+    ) {
+      throw divergedStage(receipt);
+    }
     return { action: "finalize", lane, receipt, execution };
   }
 
-  if (!lane.carriesCatalog) return { action: "none", lane, receipt, execution };
+  if (!lane.carriesCatalog) {
+    // see docs/specs/architecture/collaboration-authority.md — one-time migration evidence; only an empty execution catalog may import it.
+    if (lane.archive === null) return { action: "none", lane, receipt, execution };
+    if (execution.occupied > 0) {
+      throw new StoreError(
+        "store.upgrade-state-changed",
+        `The execution store already holds ${String(execution.occupied)} document-catalog row(s) while this lane holds a ` +
+          `shared catalog relocation archive. Two catalogs are never merged: reconcile the unexpected rows (or restore the ` +
+          `store from its verified backup) and re-run "mstar store upgrade". Nothing was written.`,
+        { occupied: execution.occupied },
+      );
+    }
+    return { action: "import", lane, receipt, execution };
+  }
   if (execution.occupied > 0) {
     throw new StoreError(
       "store.upgrade-state-changed",
@@ -492,6 +685,7 @@ async function stageOn(
   lane: LaneSnapshot,
   rows: CopyRows,
   digest: string,
+  replayDone = false,
 ): Promise<boolean> {
   const handle = await openStore(context, "write");
   try {
@@ -513,7 +707,8 @@ async function stageOn(
         if (occupied > 0) {
           throw new StoreError(
             "store.upgrade-state-changed",
-            `The execution store already holds ${String(occupied)} catalog row(s) while this lane still carries its catalog. ` +
+            `The execution store already holds ${String(occupied)} catalog row(s) while this lane ` +
+              (replayDone ? "holds a shared catalog relocation archive. " : "still carries its catalog. ") +
               `Two catalogs are never merged: reconcile the unexpected rows (or restore the store from its verified backup) ` +
               `and re-run "mstar store upgrade". Nothing was written.`,
             { occupied },
@@ -525,7 +720,12 @@ async function stageOn(
           scalarOf(handle.db, "select catalog_revision as n from store_meta where id = 1"),
         );
         if (receipt.sourceStoreId !== lane.storeId || receipt.sourceEpoch !== lane.epoch) throw staleReceipt(receipt, lane);
+        if (replayDone && !receiptMatchesRows(receipt, lane, rows, digest)) throw archiveReceiptRefusal(receipt);
         if (receipt.phase === "done") {
+          if (replayDone) {
+            handle.db.exec("commit");
+            return false;
+          }
           throw new StoreError(
             "store.upgrade-state-changed",
             "The execution store records a completed relocation while the lane still carries its catalog; restore the pair. " +
@@ -536,12 +736,7 @@ async function stageOn(
           // hash-gate: authorized — staged_digest is the frozen copy this relocation receipt recorded; a different destination proves an execution-only writer landed after the stage, which the protocol never merges.
           digestOfRows(readExecutionRows(handle.db, tables)) !== receipt.stagedDigest
         ) {
-          throw new StoreError(
-            "store.upgrade-state-changed",
-            "The execution catalog no longer matches the staged digest recorded for the lane: something other than the " +
-              "relocation wrote to it after the stage. Reconcile that writer's rows (or restore the store from its verified " +
-              'backup) before re-running "mstar store upgrade". Nothing was written.',
-          );
+          throw divergedStage(receipt);
         }
         stage = receipt.sourceRevision !== lane.revision || receipt.sourceCatalogRevision !== lane.catalogRevision;
       }
@@ -662,35 +857,57 @@ export async function relocateCatalogHome(
     if (!existsSync(storeDbPath(context))) {
       throw new StoreError("store.not-initialized", "The execution store was not created by the schema advance; nothing was written.");
     }
-    const tables = tableNames(laneDb);
-    if (!tables.has("catalog_entities")) {
-      throw new StoreError("store.corrupt", "The lane lost its catalog tables under the relocation lock; nothing was written.");
+    let sourceLane = locked;
+    let rows: CopyRows;
+    if (locked.carriesCatalog) {
+      if (!tableNames(laneDb).has("catalog_entities")) {
+        throw new StoreError("store.corrupt", "The lane lost its catalog tables under the relocation lock; nothing was written.");
+      }
+      rows = normalizeRows(readLaneRows(laneDb));
+    } else {
+      const archive = locked.archive;
+      if (archive === null) {
+        throw new StoreError(
+          "store.upgrade-state-changed",
+          "The collaboration lane lost its catalog and carries no relocation archive under the relocation lock. " +
+            "Restore the verified pair; nothing was written.",
+        );
+      }
+      rows = archive.rows;
+      sourceLane = {
+        ...locked,
+        revision: archive.sourceRevision,
+        catalogRevision: archive.sourceCatalogRevision,
+      };
     }
-    const rows = normalizeRows(readLaneRows(laneDb));
+    const digest = digestOfRows(rows);
     relocationBeforeStageForTest?.();
-    if (await stageOn(context, locked, rows, digestOfRows(rows))) relocationStageGapForTest?.();
+    if (await stageOn(context, sourceLane, rows, digest, !locked.carriesCatalog)) relocationStageGapForTest?.();
 
-    applyCollaborationLadder(laneDb, location.dbPath);
-    const current = COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version;
-    laneDb
-      .prepare(
-        "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
-          "values ('standalone', ?, ?, ?, ?)",
-      )
-      .run(
-        `upgrade:collaboration:${String(current)}:${meta.storeId}:${String(meta.epoch)}`,
-        createHash("sha256").update("catalog-relocation-switch").digest("hex"),
-        JSON.stringify({
-          version: 1,
-          operator: options.operator,
-          fromVersion: locked.schemaVersion,
-          toVersion: current,
-          storeId: meta.storeId,
-          epoch: meta.epoch,
-          relocation: true,
-        }),
-        nowRfc3339(),
-      );
+    if (locked.carriesCatalog) {
+      applyCollaborationLadder(laneDb, location.dbPath);
+      writeCatalogArchive(laneDb, locked, rows, digest, nowRfc3339());
+      const current = COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version;
+      laneDb
+        .prepare(
+          "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
+            "values ('standalone', ?, ?, ?, ?)",
+        )
+        .run(
+          `upgrade:collaboration:${String(current)}:${meta.storeId}:${String(meta.epoch)}`,
+          createHash("sha256").update("catalog-relocation-switch").digest("hex"),
+          JSON.stringify({
+            version: 1,
+            operator: options.operator,
+            fromVersion: locked.schemaVersion,
+            toVersion: current,
+            storeId: meta.storeId,
+            epoch: meta.epoch,
+            relocation: true,
+          }),
+          nowRfc3339(),
+        );
+    }
     return null;
   }).then(async () => finalizeReceipt(context));
 }
@@ -700,8 +917,21 @@ export async function completeCatalogRelocation(context: StoreContext): Promise<
   const location = resolveCollaborationLocation(context);
   if (location.mode === "remote" || !existsSync(location.dbPath)) return null;
   const receipt = await readCatalogRelocationReceipt(context);
-  if (receipt === null || receipt.phase === "done") return receipt;
+  if (receipt === null) return null;
   const lane = await readLaneSnapshot(location);
+  if (receipt.phase === "done") {
+    if (lane.carriesCatalog) throw completedReceiptBesideCatalog(receipt);
+    validatedArchiveForReceipt(receipt, lane);
+    return receipt;
+  }
   if (lane.carriesCatalog) return receipt;
+  validatedArchiveForReceipt(receipt, lane);
+  const execution = await readExecutionSnapshot(context);
+  if (
+    // hash-gate: authorized — staged_digest is the frozen copy this relocation receipt recorded; a different destination proves an execution-only writer landed after the stage, which the protocol never merges.
+    execution.digest !== receipt.stagedDigest
+  ) {
+    throw divergedStage(receipt);
+  }
   return finalizeReceipt(context);
 }

@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, expect, test } from "bun:test";
+import { readExecutionCatalogPin } from "./coordination.js";
 import { resolveCollaborationLocation, type CollaborationLocation } from "./collaboration-identity.js";
 import {
   COLLABORATION_MIGRATIONS,
@@ -38,17 +39,17 @@ afterAll(() => {
 
 let sequence = 0;
 
-function contextAt(name: string): StoreContext {
+function contextAt(name: string, repoId = `catalog-relocation-${randomUUID()}`): StoreContext {
   const checkout = join(ROOT, `${name}-${sequence++}`);
   mkdirSync(checkout, { recursive: true });
   execFileSync("git", ["init", "-q"], { cwd: checkout, stdio: "ignore" });
-  writeFileSync(join(checkout, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=catalog-relocation-${randomUUID()}\n`);
+  writeFileSync(join(checkout, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=${repoId}\n`);
   const harnessDir = join(checkout, ".mstar");
   mkdirSync(harnessDir, { recursive: true });
   return { harnessDir, checkoutRoot: checkout };
 }
 
-const LANE_STORE_ID = "lane-store";
+const LANE_STORE_ID = "00000000-0000-4000-8000-000000000001";
 const LANE_CATALOG_REVISION = 5;
 const AT = "2026-11-21T00:00:00.000Z";
 
@@ -111,6 +112,8 @@ insert into execution_plans(workflow_id, plan_id, revision, ordinal, state_json,
 values ('wf-one', 'plan-one', 1, 0, '{}', '{}');
 insert into execution_inputs(workflow_id, plan_id, revision, input_json, input_hash, catalog_pin_json)
 values ('wf-one', 'plan-one', 1, '{}', 'hash', '{"store_id":"${pinStoreId}","entity_revision":4,"document_hash":"d","relation_hash":"r"}');
+insert into catalog_execution_bindings(workflow_id, catalog_kind, catalog_id, workflow_root_kind, workflow_relative_path, catalog_revision, input_hash, pin_json, operation_id)
+values ('wf-one', 'plan', 'plan-one', 'plans', 'plan-one.md', 4, 'hash', '{"store_id":"${pinStoreId}","entity_revision":4,"document_hash":"d","relation_hash":"r","relativePath":"plans/plan-one.md"}', 'pin-one');
 `);
   } finally {
     db.close();
@@ -175,11 +178,11 @@ function seedReceipt(
   }
 }
 
-async function laneAndContext(name: string, seed?: (db: DatabaseSync) => void, migrations = 7): Promise<{
+async function laneAndContext(name: string, seed?: (db: DatabaseSync) => void, migrations = 7, repoId?: string): Promise<{
   context: StoreContext;
   location: CollaborationLocation;
 }> {
-  const context = contextAt(name);
+  const context = contextAt(name, repoId);
   const location = resolveCollaborationLocation(context);
   writeLane(location, migrations, seed);
   writeCollaborationBinding(context, {
@@ -192,6 +195,33 @@ async function laneAndContext(name: string, seed?: (db: DatabaseSync) => void, m
   return { context, location };
 }
 
+async function sharedLaneClones(name: string): Promise<{
+  cloneA: { context: StoreContext; location: CollaborationLocation };
+  cloneBContext: StoreContext;
+}> {
+  const repoId = `catalog-relocation-${randomUUID()}`;
+  const cloneA = await laneAndContext(`${name}-a`, seedCatalog, 7, repoId);
+  const cloneBContext = contextAt(`${name}-b`, repoId);
+  expect(resolveCollaborationLocation(cloneBContext).dbPath).toBe(cloneA.location.dbPath);
+  writeCollaborationBinding(cloneBContext, {
+    repoKey: cloneA.location.repoKey,
+    mode: cloneA.location.mode,
+    storeId: LANE_STORE_ID,
+    epoch: 1,
+    binding: "active",
+  });
+  return { cloneA, cloneBContext };
+}
+
+function removeCatalogArchive(location: CollaborationLocation): void {
+  const db = new DatabaseSync(location.dbPath);
+  try {
+    db.prepare("delete from collaboration_operations where operation_id like 'upgrade:catalog-archive:%'").run();
+  } finally {
+    db.close();
+  }
+}
+
 async function laneVersion(location: CollaborationLocation): Promise<number> {
   const db = new DatabaseSync(location.dbPath, { readOnly: true });
   try {
@@ -199,6 +229,43 @@ async function laneVersion(location: CollaborationLocation): Promise<number> {
   } finally {
     db.close();
   }
+}
+
+async function expectPinProof(context: StoreContext, storeId: string): Promise<void> {
+  const execution = await openStore(context, "read");
+  let pin: unknown;
+  try {
+    const input = execution.db
+      .prepare("select catalog_pin_json as p from execution_inputs where workflow_id = 'wf-one' and plan_id = 'plan-one'")
+      .get() as { p: string };
+    const binding = execution.db
+      .prepare("select pin_json as p from catalog_execution_bindings where workflow_id = 'wf-one' and catalog_id = 'plan-one'")
+      .get() as { p: string };
+    pin = JSON.parse(input.p);
+    expect(pin).toMatchObject({ store_id: storeId, entity_revision: 4 });
+    expect(JSON.parse(binding.p)).toMatchObject({ store_id: storeId, entity_revision: 4 });
+  } finally {
+    execution.close();
+  }
+  const state = await readExecutionCatalogPin({
+    harnessRoot: context.harnessDir,
+    workflowId: "wf-one",
+    planId: "plan-one",
+    row: {
+      id: "wf-one",
+      plan_id: "plan-one",
+      title: "Plan One",
+      file: "plans/plan-one.md",
+      metadata: { catalog_pin: pin },
+    },
+  });
+  expect(state).toMatchObject({
+    source: "row",
+    store: "active",
+    current_revision: 4,
+    catalog_moved: false,
+    conflict: null,
+  });
 }
 
 test("a fresh relocation copies the catalog, rewrites pins, keeps project identity and finalizes", async () => {
@@ -222,13 +289,10 @@ test("a fresh relocation copies the catalog, rewrites pins, keeps project identi
     expect(execution.db.prepare("select catalog_revision as r from store_meta where id = 1").get()).toEqual({
       r: LANE_CATALOG_REVISION,
     });
-    const pin = execution.db
-      .prepare("select catalog_pin_json as p from execution_inputs where workflow_id = 'wf-one' and plan_id = 'plan-one'")
-      .get() as { p: string };
-    expect(JSON.parse(pin.p)).toMatchObject({ store_id: storeId, entity_revision: 4 });
   } finally {
     execution.close();
   }
+  await expectPinProof(context, storeId);
 
   const lane = new DatabaseSync(location.dbPath);
   try {
@@ -239,9 +303,187 @@ test("a fresh relocation copies the catalog, rewrites pins, keeps project identi
     expect(lane.prepare("select project_id, title, revision from projects").all()).toEqual([
       { project_id: "p-one", title: "Project One", revision: 3 },
     ]);
+    expect(
+      lane.prepare("select count(*) as n from collaboration_operations where operation_id like 'upgrade:catalog-archive:%'").get(),
+    ).toEqual({ n: 1 });
   } finally {
     lane.close();
   }
+});
+
+test("a later clone imports the shared archive once and keeps the original catalog and pin proof", async () => {
+  const { cloneA, cloneBContext } = await sharedLaneClones("clone");
+  const storeA = await initExecution(cloneA.context);
+  const storeB = await initExecution(cloneBContext);
+  expect(storeA.storeId).not.toBe(storeB.storeId);
+  seedExecutionPin(cloneA.context, LANE_STORE_ID);
+  seedExecutionPin(cloneBContext, LANE_STORE_ID);
+
+  const receiptA = await relocateCatalogHome(cloneA.context, { operator: "ops-engineer" });
+  expect(receiptA).toMatchObject({ phase: "done", entityCount: 2, linkCount: 2 });
+  expect((await preflightUpgrade(cloneBContext)).action).toBe("import");
+
+  const receiptB = await relocateCatalogHome(cloneBContext, { operator: "ops-engineer" });
+  expect(receiptB).toMatchObject({
+    phase: "done",
+    sourceStoreId: receiptA?.sourceStoreId,
+    sourceEpoch: receiptA?.sourceEpoch,
+    sourceCatalogRevision: receiptA?.sourceCatalogRevision,
+    sourceRevision: receiptA?.sourceRevision,
+    entityCount: 2,
+    linkCount: 2,
+    stagedDigest: receiptA?.stagedDigest,
+  });
+  await expectPinProof(cloneA.context, storeA.storeId);
+  await expectPinProof(cloneBContext, storeB.storeId);
+
+  for (const context of [cloneA.context, cloneBContext]) {
+    const execution = await openStore(context, "read");
+    try {
+      expect(
+        execution.db.prepare("select kind, id from catalog_entities order by kind, id").all(),
+      ).toEqual([{ kind: "document", id: "doc-one" }, { kind: "plan", id: "plan-one" }]);
+      expect(execution.db.prepare("select count(*) as n from catalog_links").get()).toEqual({ n: 2 });
+      expect(execution.db.prepare("select operation_id from catalog_operations").all()).toEqual([{ operation_id: "op-committed" }]);
+      expect(execution.db.prepare("select catalog_revision as r from store_meta where id = 1").get()).toEqual({
+        r: LANE_CATALOG_REVISION,
+      });
+    } finally {
+      execution.close();
+    }
+  }
+
+  expect((await preflightUpgrade(cloneBContext)).action).toBe("none");
+  const replay = await relocateCatalogHome(cloneBContext, { operator: "ops-engineer" });
+  expect(replay?.doneAt).toBe(receiptB?.doneAt);
+  const lane = new DatabaseSync(cloneA.location.dbPath, { readOnly: true });
+  try {
+    expect(
+      lane.prepare("select count(*) as n from collaboration_operations where operation_id like 'upgrade:catalog-archive:%'").get(),
+    ).toEqual({ n: 1 });
+  } finally {
+    lane.close();
+  }
+});
+
+test("a shared archive refuses a populated later execution store instead of merging", async () => {
+  const { cloneA, cloneBContext } = await sharedLaneClones("archive-occupied");
+  await initExecution(cloneA.context);
+  await initExecution(cloneBContext);
+  await relocateCatalogHome(cloneA.context, { operator: "ops-engineer" });
+  const foreign = new DatabaseSync(storeDbPath(cloneBContext));
+  try {
+    foreign.exec(
+      `insert into catalog_entities(kind, id, title, root_kind, relative_path, revision, registered_at, updated_at)
+       values ('plan', 'foreign-plan', 'Foreign', 'plans', 'foreign.md', 1, '${AT}', '${AT}')`,
+    );
+  } finally {
+    foreign.close();
+  }
+
+  await expect(relocateCatalogHome(cloneBContext, { operator: "ops-engineer" })).rejects.toMatchObject({
+    code: "store.upgrade-state-changed",
+  });
+  const execution = await openStore(cloneBContext, "read");
+  try {
+    expect(execution.db.prepare("select id from catalog_entities").all()).toEqual([{ id: "foreign-plan" }]);
+    expect(execution.db.prepare("select count(*) as n from catalog_relocation").get()).toEqual({ n: 0 });
+  } finally {
+    execution.close();
+  }
+});
+
+test("a shared archive with a mismatched digest refuses before a later clone writes", async () => {
+  const { cloneA, cloneBContext } = await sharedLaneClones("archive-corrupt");
+  await initExecution(cloneA.context);
+  await initExecution(cloneBContext);
+  await relocateCatalogHome(cloneA.context, { operator: "ops-engineer" });
+  const lane = new DatabaseSync(cloneA.location.dbPath);
+  try {
+    lane
+      .prepare(
+        "update collaboration_operations set request_hash = ? where operation_id like 'upgrade:catalog-archive:%'",
+      )
+      .run("0".repeat(64));
+  } finally {
+    lane.close();
+  }
+
+  await expect(preflightUpgrade(cloneBContext)).rejects.toMatchObject({ code: "store.corrupt" });
+  const execution = await openStore(cloneBContext, "read");
+  try {
+    expect(execution.db.prepare("select count(*) as n from catalog_entities").get()).toEqual({ n: 0 });
+    expect(execution.db.prepare("select count(*) as n from catalog_relocation").get()).toEqual({ n: 0 });
+  } finally {
+    execution.close();
+  }
+});
+
+test("a done receipt refuses when its switched lane has no shared archive", async () => {
+  const { context, location } = await laneAndContext("done-missing-archive", seedCatalog);
+  await initExecution(context);
+  expect((await relocateCatalogHome(context, { operator: "ops-engineer" }))?.phase).toBe("done");
+  removeCatalogArchive(location);
+
+  await expect(preflightUpgrade(context)).rejects.toMatchObject({ code: "store.corrupt" });
+  await expect(completeCatalogRelocation(context)).rejects.toMatchObject({ code: "store.corrupt" });
+  expect((await readCatalogRelocationReceipt(context))?.phase).toBe("done");
+  expect(await laneVersion(location)).toBe(COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version);
+});
+
+test("a done receipt beside a catalog-bearing lane refuses in preflight and completion", async () => {
+  const { context, location } = await laneAndContext("done-beside-catalog", seedCatalog);
+  await initExecution(context);
+  seedReceipt(context, { phase: "done" });
+
+  await expect(preflightUpgrade(context)).rejects.toMatchObject({ code: "store.upgrade-state-changed" });
+  await expect(completeCatalogRelocation(context)).rejects.toMatchObject({ code: "store.upgrade-state-changed" });
+  expect((await readCatalogRelocationReceipt(context))?.phase).toBe("done");
+  expect(await laneVersion(location)).toBe(7);
+});
+
+test("a staged receipt refuses to finalize when its switched lane has no shared archive", async () => {
+  const { context, location } = await laneAndContext("staged-missing-archive", seedCatalog);
+  await initExecution(context);
+  await relocateCatalogHome(context, { operator: "ops-engineer" });
+  const receiptDb = new DatabaseSync(storeDbPath(context));
+  try {
+    receiptDb.prepare("update catalog_relocation set phase = 'staged', done_at = NULL where id = 1").run();
+  } finally {
+    receiptDb.close();
+  }
+  removeCatalogArchive(location);
+
+  await expect(preflightUpgrade(context)).rejects.toMatchObject({ code: "store.corrupt" });
+  await expect(completeCatalogRelocation(context)).rejects.toMatchObject({ code: "store.corrupt" });
+  expect((await readCatalogRelocationReceipt(context))?.phase).toBe("staged");
+  const execution = await openStore(context, "read");
+  try {
+    expect(execution.db.prepare("select count(*) as n from catalog_entities").get()).toEqual({ n: 2 });
+  } finally {
+    execution.close();
+  }
+});
+
+test("a later clone resumes a staged archive import and finalizes it once", async () => {
+  const { cloneA, cloneBContext } = await sharedLaneClones("archive-resume");
+  const storeB = await initExecution(cloneBContext);
+  await initExecution(cloneA.context);
+  seedExecutionPin(cloneBContext, LANE_STORE_ID);
+  await relocateCatalogHome(cloneA.context, { operator: "ops-engineer" });
+
+  setCatalogRelocationStageGapForTest(() => {
+    throw new Error("archive-stage-crash");
+  });
+  try {
+    await expect(relocateCatalogHome(cloneBContext, { operator: "ops-engineer" })).rejects.toThrow(/archive-stage-crash/);
+  } finally {
+    setCatalogRelocationStageGapForTest(undefined);
+  }
+  expect((await readCatalogRelocationReceipt(cloneBContext))?.phase).toBe("staged");
+  expect((await preflightUpgrade(cloneBContext)).action).toBe("finalize");
+  expect((await completeCatalogRelocation(cloneBContext))?.phase).toBe("done");
+  await expectPinProof(cloneBContext, storeB.storeId);
 });
 
 test("a store that completed the previous release's cutover upgrades and relocates its catalog", async () => {
