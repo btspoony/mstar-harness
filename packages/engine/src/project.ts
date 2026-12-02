@@ -836,8 +836,18 @@ export async function projectExists(context: StoreContext, projectId: string): P
   return (await readProjectIdentity(context, projectId)) !== null;
 }
 
+const PROJECT_MODE_RECOVERY =
+  "Project identity is provider-authoritative in remote collaboration; this checkout's database is a verified cache " +
+  "and cannot register or update a project. Use a local/mirror checkout for project identity, or manage the project " +
+  "with provider-native tooling, then retry in a supported mode. Nothing was written.";
+
 function projectWrite<T>(context: StoreContext, apply: (db: StoreDb) => T): Promise<T> {
-  return withCollaborationWrite(context, (handle) => apply(handle.db));
+  return withCollaborationWrite(context, (handle) => apply(handle.db)).catch((error: unknown) => {
+    if (error instanceof StoreError && error.code === "collaboration.mode-unavailable") {
+      throw new StoreError("collaboration.mode-unavailable", PROJECT_MODE_RECOVERY, { recovery: PROJECT_MODE_RECOVERY });
+    }
+    throw error;
+  });
 }
 
 function collaborationRevision(db: StoreDb): number {

@@ -115,7 +115,7 @@ const RECOVERY: Record<string, string> = {
   "project.revision-conflict":
     "Re-read the project with `mstar project show --project <id>`, pass its current revision as --expect (and the collaboration store revision as --expect-store when given), then retry with a fresh --operation.",
   "collaboration.mode-unavailable":
-    "Project identity is local/mirror collaboration authority. A remote checkout reads the selected provider project; nothing was written.",
+    "Project identity is provider-authoritative in remote collaboration; this checkout's database is a verified cache and cannot register or update a project. Use a local/mirror checkout for project identity, or manage the project with provider-native tooling, then retry in a supported mode. Nothing was written.",
   "linear.rebind-refused":
     "A store project mirrors one external project. Bind the intended remote project to its own store project instead of re-pointing this one; check which project already holds the remote id with `mstar project show --project <project-id>`.",
   "linear.binding-incomplete":

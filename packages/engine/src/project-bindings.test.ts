@@ -337,12 +337,24 @@ describe("remote project binding", () => {
         { operationId: randomUUID() },
       ),
     ).rejects.toMatchObject({ code: "collaboration.mode-unavailable" });
-    await expect(
-      registerProject(context, { projectId: REMOTE_IDS.projectId, title: "Provider project" }, { operationId: randomUUID() }),
-    ).rejects.toMatchObject({ code: "collaboration.mode-unavailable" });
-    await expect(
-      updateProject(context, REMOTE_IDS.projectId, { title: "Renamed" }, 1, { operationId: randomUUID() }),
-    ).rejects.toMatchObject({ code: "collaboration.mode-unavailable" });
+    for (const refused of [
+      await registerProject(context, { projectId: REMOTE_IDS.projectId, title: "Provider project" }, { operationId: randomUUID() }).then(
+        () => null,
+        (error: unknown) => error as { code?: string; details?: { recovery?: string } },
+      ),
+      await updateProject(context, REMOTE_IDS.projectId, { title: "Renamed" }, 1, { operationId: randomUUID() }).then(
+        () => null,
+        (error: unknown) => error as { code?: string; details?: { recovery?: string } },
+      ),
+    ]) {
+      expect(refused?.code).toBe("collaboration.mode-unavailable");
+      const recovery = typeof refused?.details?.recovery === "string" ? refused.details.recovery : "";
+      expect(recovery.length).toBeGreaterThan(0);
+      expect(recovery.includes("provider-authoritative")).toBe(true);
+      expect(recovery.includes("local/mirror")).toBe(true);
+      expect(recovery.includes("provider-native")).toBe(true);
+      expect(recovery.includes("mstar project register")).toBe(false);
+    }
   });
 
   test("a bound project without a catalog project row still links and reads its identity", async () => {
