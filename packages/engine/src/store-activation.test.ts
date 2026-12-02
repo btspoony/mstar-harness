@@ -151,6 +151,34 @@ function entry(overrides: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+async function executionCatalogCount(context: StoreContext): Promise<number> {
+  const handle = await openStore(context, "read");
+  try {
+    const row = handle.db.prepare("select count(*) as n from catalog_entities").get();
+    return row !== null && typeof row === "object" && "n" in row && typeof row.n === "number" ? row.n : 0;
+  } finally {
+    handle.close();
+  }
+}
+
+async function deferredActivationFixture(
+  name: string,
+): Promise<Fixture & { manifest: MigrationManifest; apply: MigrationReceipt }> {
+  const fixture = freshWorkspace(name);
+  writeIndex(fixture.harness);
+  (await initializeStore(fixture.context)).close();
+  const stagedStore = new DatabaseSync(storeDb.storeDbPath(fixture.context));
+  try {
+    stagedStore.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
+  } finally {
+    stagedStore.close();
+  }
+  await initializeCollaborationStore(resolveCollaborationLocation(fixture.context));
+  const manifest = await planStoreMigration(fixture.context);
+  const apply = await applyStoreMigration(fixture.context, manifest);
+  return { ...fixture, manifest, apply };
+}
+
 async function stageTwoAuthority(context: StoreContext): Promise<void> {
   (await initializeStore(context)).close();
   const location = resolveCollaborationLocation(context);
@@ -742,37 +770,17 @@ describe("store activation barrier", () => {
   });
 
   test("a deferred catalog delta lands only after an accepted activation and applies once on retry", async () => {
-    const fixture = freshWorkspace("activation-deferred-catalog-");
-    writeIndex(fixture.harness);
-    (await initializeStore(fixture.context)).close();
-    const stagedStore = new DatabaseSync(storeDb.storeDbPath(fixture.context));
-    try {
-      stagedStore.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
-    } finally {
-      stagedStore.close();
-    }
-    await initializeCollaborationStore(resolveCollaborationLocation(fixture.context));
-    const manifest = await planStoreMigration(fixture.context);
-    const apply = await applyStoreMigration(fixture.context, manifest);
+    const fixture = await deferredActivationFixture("activation-deferred-catalog-");
+    const { manifest, apply } = fixture;
     expect(apply.catalogApplied).toBe(false);
     expect(manifest.catalog.entities.length).toBeGreaterThan(0);
-    const deltaSize = manifest.catalog.entities.length;
-
-    const catalogCount = async (): Promise<number> => {
-      const handle = await openStore(fixture.context, "read");
-      try {
-        const row = handle.db.prepare("select count(*) as n from catalog_entities").get();
-        return row !== null && typeof row === "object" && "n" in row && typeof row.n === "number" ? row.n : 0;
-      } finally {
-        handle.close();
-      }
-    };
+    const deltaSize = manifest.catalog.entities.filter((entity) => entity.kind !== "project").length;
 
     const refused = await refusalOf("store.attestation-invalid", () =>
       activateStore(fixture.context, apply, undefined, {}, { operator: "ops-engineer" }),
     );
     expect(refused.message).toContain("the running process is Bun");
-    expect(await catalogCount()).toBe(0);
+    expect(await executionCatalogCount(fixture.context)).toBe(0);
     expect((await metaOf(fixture.context)).authority_state).toBe("staged");
 
     const crashed = (await activateStore(
@@ -782,15 +790,64 @@ describe("store activation barrier", () => {
       failAt("flip", 0, "crash-after-flip"),
     ).catch((error: unknown) => error)) as Error;
     expect(String(crashed.message)).toContain("crash-after-flip");
-    expect(await catalogCount()).toBe(0);
+    expect(await executionCatalogCount(fixture.context)).toBe(0);
     expect((await metaOf(fixture.context)).authority_state).toBe("staged");
+    expect((await receiptRows(fixture.context, "activated")).length).toBe(0);
 
     const activation = await activateStore(fixture.context, apply, attestation());
     expect(activation.replayed).toBe(false);
-    expect(await catalogCount()).toBe(deltaSize);
+    expect(await executionCatalogCount(fixture.context)).toBe(deltaSize);
     const replay = await activateStore(fixture.context, apply, attestation());
     expect(replay.replayed).toBe(true);
-    expect(await catalogCount()).toBe(deltaSize);
+    expect(await executionCatalogCount(fixture.context)).toBe(deltaSize);
+  });
+
+  test("an execution failure after the lane commits stays resumable and applies once on retry", async () => {
+    const fixture = await deferredActivationFixture("activation-catalog-pending-");
+    const delta = fixture.manifest.catalog.entities.filter((entity) => entity.kind !== "project");
+    expect(delta.length).toBeGreaterThan(0);
+    const target = delta[0]!;
+    const conflict = new DatabaseSync(storeDb.storeDbPath(fixture.context));
+    try {
+      conflict
+        .prepare(
+          "insert into catalog_entities(kind, id, title, description, root_kind, relative_path, document_kind, lifecycle, " +
+            "revision, registered_at, updated_at, source_hash) values (?, ?, ?, null, ?, ?, null, 'active', 1, ?, ?, null)",
+        )
+        .run(
+          target.kind,
+          target.id,
+          target.title,
+          target.rootKind,
+          "elsewhere/conflict.md",
+          "2026-11-21T00:00:00.000Z",
+          "2026-11-21T00:00:00.000Z",
+        );
+    } finally {
+      conflict.close();
+    }
+
+    const pending = await refusalOf("store.activation-catalog-pending", () =>
+      activateStore(fixture.context, fixture.apply, attestation()),
+    );
+    expect(pending.message).toContain("ACTIVE");
+    expect(pending.message).toContain("applied exactly once");
+    expect((await metaOf(fixture.context)).authority_state).toBe("active");
+    expect((await receiptRows(fixture.context, "activated")).length).toBe(1);
+    expect(await executionCatalogCount(fixture.context)).toBe(1);
+
+    const repaired = new DatabaseSync(storeDb.storeDbPath(fixture.context));
+    try {
+      repaired.prepare("delete from catalog_entities where relative_path = 'elsewhere/conflict.md'").run();
+    } finally {
+      repaired.close();
+    }
+    const resumed = await activateStore(fixture.context, fixture.apply, attestation());
+    expect(resumed.replayed).toBe(true);
+    expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
+    const again = await activateStore(fixture.context, fixture.apply, attestation());
+    expect(again.replayed).toBe(true);
+    expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
   });
 
   test("activation refuses a resumed handle from the pre-activation generation", async () => {

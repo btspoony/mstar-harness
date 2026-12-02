@@ -96,6 +96,7 @@ import {
   readMigrationPhaseRows,
   receiptOfStoredApply,
   type MigrationManifest,
+  type MigrationPhaseRow,
   type MigrationReceipt,
   type StoredApply,
 } from "./store-migrate.js";
@@ -148,7 +149,8 @@ export type StoreActivationErrorCode =
   | "store.not-active"
   | "store.stale-epoch"
   | "store.migration-source-changed"
-  | "store.legacy-write-detected";
+  | "store.legacy-write-detected"
+  | "store.activation-catalog-pending";
 
 export class StoreActivationError extends Error {
   readonly code: StoreActivationErrorCode;
@@ -3255,12 +3257,12 @@ function requireGeneratedOperator(operator: string | undefined): string {
  */
 /**
  * Apply the migration deltas `store migrate --apply` deferred while the
- * execution store was staged. It runs inside the activation's lane transaction;
- * the execution handle is opened synchronously because the lane write path is
- * synchronous, and the frozen-delta apply is journal-replayed.
+ * execution store was staged. It runs in its own execution transaction after
+ * the collaboration activation has committed, so no catalog row is visible
+ * before the lane is active; the frozen-delta apply is journal-replayed.
+ * see docs/specs/architecture/collaboration-authority.md
  */
-function applyDeferredCatalogOnActivation(context: StoreContext, laneDb: StoreDb, at: string): void {
-  const rows = readMigrationPhaseRows(laneDb, "applied");
+function applyDeferredCatalogOnActivation(context: StoreContext, rows: readonly MigrationPhaseRow[], at: string): void {
   const deferred = rows.some((row) => {
     try {
       return (JSON.parse(row.resultJson) as StoredApply).catalogDelta != null;
@@ -3294,6 +3296,34 @@ function applyDeferredCatalogOnActivation(context: StoreContext, laneDb: StoreDb
   }
 }
 
+/**
+ * One resumable outcome for an activation whose lane committed before its
+ * catalog delta landed. see docs/specs/architecture/collaboration-authority.md
+ */
+function activationCatalogPending(
+  activation: Pick<ActivationReceipt, "storeId" | "epoch" | "applyManifestHash">,
+  cause: unknown,
+): StoreActivationError {
+  return Object.assign(
+    new StoreActivationError(
+      "store.activation-catalog-pending",
+      `The collaboration authority is now ACTIVE (store ${activation.storeId} epoch ${String(activation.epoch)}), but the ` +
+        `deferred catalog delta did not land in the execution store (${messageOf(cause)}). No row from that delta is visible ` +
+        `yet. Re-run "mstar store activate --manifest <path> --operator <name>" with the same manifest: the recorded ` +
+        `activation is replayed and the delta applied exactly once.`,
+    ),
+    {
+      recovery:
+        "re-run mstar store activate --manifest <path> --operator <name> with the same manifest; the recorded activation is replayed and the deferred catalog delta applied exactly once",
+      details: {
+        storeId: activation.storeId,
+        epoch: activation.epoch,
+        manifestHash: activation.applyManifestHash,
+      },
+    },
+  );
+}
+
 export async function activateStore(
   context: StoreContext,
   receipt: MigrationReceipt,
@@ -3324,6 +3354,16 @@ export async function activateStore(
   const validated = attestation === undefined ? undefined : validateActivationAttestation(attestation);
 
   const location = resolveCollaborationLocation(context);
+  const applyDeferredDelta = async (
+    activation: Pick<ActivationReceipt, "storeId" | "epoch" | "applyManifestHash" | "activatedAt">,
+  ): Promise<void> => {
+    const rows = await readCollaborationStage(location, ({ db }) => readMigrationPhaseRows(db, "applied"));
+    try {
+      applyDeferredCatalogOnActivation(context, rows, activation.activatedAt);
+    } catch (error) {
+      throw activationCatalogPending(activation, error);
+    }
+  };
   const inspection = await readCollaborationStage(location, ({ db, authority }) => ({
     authority,
     applied: readMigrationPhaseRow(db, "applied", receipt.manifestHash),
@@ -3348,6 +3388,7 @@ export async function activateStore(
           `${inspection.authority.storeId} epoch ${inspection.authority.epoch}; it cannot be served as this store's activation.`,
       );
     }
+    await applyDeferredDelta(published);
     writeCollaborationBinding(context, {
       repoKey: location.repoKey,
       mode: location.mode,
@@ -3415,7 +3456,9 @@ export async function activateStore(
     epoch: meta.epoch + 1,
   });
 
-  return writeCollaborationStage(location, ({ db, authority }) => {
+  let activated: ActivationReceipt;
+  try {
+    activated = await writeCollaborationStage(location, ({ db, authority }) => {
     // ONE instant for the whole flip: the generated document attests it and
     // every activation stamp records it.
     const at = (options.now ?? (() => new Date().toISOString()))();
@@ -3469,11 +3512,6 @@ export async function activateStore(
       );
     }
     hooks.afterStage?.("flip", 0);
-    // The deferred delta lands only after the attestation and the flip were
-    // accepted, and the apply is journal-replayed, so a crash before the lane
-    // commit re-applies nothing.
-    // see docs/specs/architecture/collaboration-authority.md
-    applyDeferredCatalogOnActivation(context, db, at);
     const stored: ActivationReceipt = {
       receiptVersion: ACTIVATION_PROTOCOL_VERSION,
       phase: "activated",
@@ -3492,20 +3530,23 @@ export async function activateStore(
     };
     insertMigrationPhaseRow(db, "activated", receipt.manifestHash, stored, at);
     return stored;
-  }).then((activated) => {
-    writeCollaborationBinding(context, {
-      repoKey: location.repoKey,
-      mode: location.mode,
-      storeId: activated.storeId,
-      epoch: activated.epoch,
-      binding: "active",
+    }).then((receiptRecord) => {
+      writeCollaborationBinding(context, {
+        repoKey: location.repoKey,
+        mode: location.mode,
+        storeId: receiptRecord.storeId,
+        epoch: receiptRecord.epoch,
+        binding: "active",
+      });
+      clearBindingClaim(context);
+      return receiptRecord;
     });
-    clearBindingClaim(context);
-    return activated;
-  }).catch((error: unknown) => {
+  } catch (error) {
     rollbackClaim();
     throw error;
-  });
+  }
+  await applyDeferredDelta(activated);
+  return activated;
 }
 
 // ---------------------------------------------------------------------------
