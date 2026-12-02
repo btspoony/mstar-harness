@@ -366,7 +366,7 @@ describe("dashboard views over a real store", () => {
     });
 
     const catalogPage = await listCatalog(context, {});
-    expect(catalogPage.collaboration).toBeUndefined();
+    expect("collaboration" in catalogPage).toBe(false);
 
     const projectPage = await readDashboardView({ context, view: "projects" });
     expect(projectPage.collaboration).toMatchObject({ completeness: "complete", revision });
