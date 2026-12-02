@@ -793,17 +793,20 @@ describe("mstar worktree check — commit boundary (--commit-boundary)", () => {
     expect(diagnostics.map((entry) => entry.path)).toContain("commitBoundary.testCommand");
   });
 
-  test("out-of-range limits and a NUL command refuse at the input boundary", () => {
-    for (const [payload, member, range] of [
+  test("out-of-range limits and NUL members refuse at the input boundary", () => {
+    for (const [payload, member, token] of [
       [{ repo: "/abs/repo", base: "base", head: "HEAD", testCommand: "true", maxCommits: 1501 }, "commitBoundary.maxCommits", "1..1500"],
       [{ repo: "/abs/repo", base: "base", head: "HEAD", testCommand: "true", timeoutMs: 2_147_483_648 }, "commitBoundary.timeoutMs", "1..2147483647"],
       [{ repo: "/abs/repo", base: "base", head: "HEAD", testCommand: "true\u0000" }, "commitBoundary.testCommand", "NUL"],
+      [{ repo: "/abs/repo\u0000", base: "base", head: "HEAD", testCommand: "true" }, "commitBoundary.repo", "NUL"],
+      [{ repo: "/abs/repo", base: "ba\u0000se", head: "HEAD", testCommand: "true" }, "commitBoundary.base", "NUL"],
+      [{ repo: "/abs/repo", base: "base", head: "HE\u0000AD", testCommand: "true" }, "commitBoundary.head", "NUL"],
     ] as const) {
       const result = runCli(["worktree", "check", "--commit-boundary", JSON.stringify(payload)]);
       expectOutput(result, "usage", "command.invalid-input", 2);
       const serialized = JSON.stringify(JSON.parse(result.stdout));
       expect(serialized).toContain(member);
-      expect(serialized).toContain(range);
+      expect(serialized).toContain(token);
     }
   });
 
@@ -843,9 +846,13 @@ describe("mstar worktree check — commit boundary (--commit-boundary)", () => {
     expect(helpText).toContain("shell-interpreted");
     expect(helpText).toContain("install/build");
     expect(helpText).toContain("not a sandbox");
+    expect(helpText).toContain("attempted");
+    expect(helpText).toContain("unconfirmed");
     expect(helpText).toContain("process group");
     expect(helpText).toContain("win32");
     expect(helpText).toContain("grace");
+    expect(helpText).toContain("two-phase");
+    expect(helpText).toContain("worktree.commit.range-timeout");
     expect(helpText).toContain("cancelled");
   });
 });

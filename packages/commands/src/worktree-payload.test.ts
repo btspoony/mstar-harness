@@ -130,7 +130,7 @@ describe("worktree commit boundary payload", () => {
       properties: Record<string, {
         type?: string;
         required?: readonly string[];
-        properties?: Record<string, { description?: string }>;
+        properties?: Record<string, { description?: string; pattern?: string }>;
       }>;
     };
     const published = inputSchema.properties.commitBoundary;
@@ -145,13 +145,25 @@ describe("worktree commit boundary payload", () => {
     expect(published.properties?.timeoutMs?.description).toContain("1..2147483647");
     expect(published.properties?.timeoutMs?.description).toContain("independent");
     expect(published.properties?.timeoutMs).toMatchObject({ minimum: 1, maximum: 2_147_483_647 });
+    // No process argument can carry a NUL byte, so every member publishes the
+    // same refusal instead of failing inside Git or the shell.
+    for (const member of ["repo", "base", "head", "testCommand"] as const) {
+      expect(published.properties?.[member]?.pattern).toContain("\\u0000");
+    }
     expect(published.properties?.testCommand?.description).toContain("shell-interpreted");
     expect(published.properties?.testCommand?.description).toContain("install/build");
     expect(published.properties?.testCommand?.description).toContain("not a sandbox");
-    expect(published.properties?.testCommand?.description).toContain("NUL");
+    // Termination is an ATTEMPT; an unreached tree leaves a descendant
+    // unconfirmed, and an escaped descendant is bounded only by the grace return.
+    expect(published.properties?.testCommand?.description).toContain("attempted");
     expect(published.properties?.testCommand?.description).toContain("process group");
     expect(published.properties?.testCommand?.description).toContain("win32");
+    expect(published.properties?.testCommand?.description).toContain("unconfirmed");
     expect(published.properties?.testCommand?.description).toContain("grace");
+    // The command contract names the two-phase range admission and its named
+    // walk timeout, so a refused range is discoverable before it happens.
+    expect(worktreeCheckDefinition().description).toContain("two-phase");
+    expect(worktreeCheckDefinition().description).toContain("worktree.commit.range-timeout");
   });
 
   test("family validates commitBoundary at the input boundary", async () => {
@@ -209,16 +221,18 @@ describe("worktree commit boundary payload", () => {
     }
   });
 
-  test("testCommand refuses a NUL byte at the input boundary", async () => {
-    const result = await executeCommand(
-      "worktree.check",
-      { commitBoundary: { ...commitBoundaryPayload, testCommand: "bun test\u0000 --watch" } },
-      context(),
-    );
-    expect(result).toMatchObject({ status: "usage", exitCode: 2 });
-    const serialized = JSON.stringify(result);
-    expect(serialized).toContain("commitBoundary.testCommand");
-    expect(serialized).toContain("NUL");
+  test("repo, base, head and testCommand refuse a NUL byte at the input boundary", async () => {
+    for (const member of ["repo", "base", "head", "testCommand"] as const) {
+      const result = await executeCommand(
+        "worktree.check",
+        { commitBoundary: { ...commitBoundaryPayload, [member]: `${String(commitBoundaryPayload[member])}\u0000` } },
+        context(),
+      );
+      expect(result).toMatchObject({ status: "usage", exitCode: 2 });
+      const serialized = JSON.stringify(result);
+      expect(serialized).toContain(`commitBoundary.${member}`);
+      expect(serialized).toContain("NUL");
+    }
   });
 
   test("an aborted invocation context reaches the engine as worktree.commit.cancelled", async () => {
