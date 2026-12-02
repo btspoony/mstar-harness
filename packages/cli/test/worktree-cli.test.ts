@@ -26,7 +26,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { cliEnv, runCli, withTempDir, type RunResult } from "./harness";
+import { cliEnv, runCli, withTempDir, SRC_ENTRY, type RunResult } from "./harness";
 import { cliEnvelope, expectUsageDiagnostic, violationCodes } from "./support/cli-assertions";
 
 const CLI_ROOT = resolve(import.meta.dir, "..");
@@ -631,6 +631,267 @@ describe("mstar worktree check — L2 (parallel writable tracks)", () => {
   });
 });
 
+
+describe("mstar worktree check — commit boundary (--commit-boundary)", () => {
+  function boundaryFixture(root: string): { repo: string; base: string } {
+    git(["init", "-q"], root);
+    git(["config", "user.email", "worktree-cli-test@example.com"], root);
+    git(["config", "user.name", "Worktree CLI Test"], root);
+    writeFileSync(join(root, "base.txt"), "base\n");
+    git(["add", "-A"], root);
+    git(["commit", "-q", "-m", "base commit"], root);
+    return { repo: root, base: git(["rev-parse", "HEAD"], root) };
+  }
+
+  function commitFiles(repo: string, files: Record<string, string | null>, message: string): string {
+    for (const [name, content] of Object.entries(files)) {
+      if (content === null) rmSync(join(repo, name), { force: true });
+      else writeFileSync(join(repo, name), content);
+    }
+    git(["add", "-A"], repo);
+    git(["commit", "-q", "-m", message], repo);
+    return git(["rev-parse", "HEAD"], repo);
+  }
+
+  test("a green range → ok, exit 0, no violations", () => {
+    const root = tmpRoot("mstar-wt-boundary-green-");
+    try {
+      const { repo, base } = boundaryFixture(root);
+      commitFiles(repo, { "ready.txt": "one\n" }, "green boundary 1");
+      commitFiles(repo, { "ready.txt": "two\n" }, "green boundary 2");
+      const result = runCli([
+        "worktree", "check", "--commit-boundary",
+        JSON.stringify({ repo, base, head: "HEAD", testCommand: "test -f ready.txt" }),
+      ]);
+      const output = expectOutput(result, "ok", "worktree.check.ok", 0);
+      expect(output.data?.violations).toEqual([]);
+      expect(result.stderr).toBe("");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("the first red boundary → worktree.commit.failed naming that commit and its exit", () => {
+    const root = tmpRoot("mstar-wt-boundary-red-");
+    try {
+      const { repo, base } = boundaryFixture(root);
+      commitFiles(repo, { "ready.txt": "one\n" }, "green boundary");
+      const red = commitFiles(repo, { "ready.txt": null }, "interleaved red boundary");
+      const result = runCli([
+        "worktree", "check", "--commit-boundary",
+        JSON.stringify({ repo, base, head: "HEAD", testCommand: "test -f ready.txt" }),
+      ]);
+      const output = expectOutput(result, "refused", "worktree.commit.failed", 1);
+      expect(output.message).toContain(red.slice(0, 12));
+      expect(output.message).toContain("commit 2/2");
+      expect(output.message).toContain("exited 1");
+      expect(violationCodes(result)).toEqual(["worktree.commit.failed"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a caller-supplied maxCommits bounds the range", () => {
+    const root = tmpRoot("mstar-wt-boundary-max-");
+    try {
+      const { repo, base } = boundaryFixture(root);
+      commitFiles(repo, { "one.txt": "one\n" }, "boundary 1");
+      commitFiles(repo, { "two.txt": "two\n" }, "boundary 2");
+      const result = runCli([
+        "worktree", "check", "--commit-boundary",
+        JSON.stringify({ repo, base, head: "HEAD", testCommand: "true", maxCommits: 1 }),
+      ]);
+      const output = expectOutput(result, "refused", "worktree.commit.range-too-large", 1);
+      expect(output.message).toContain("maxCommits=1");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a caller-supplied timeoutMs bounds the boundary command", () => {
+    const root = tmpRoot("mstar-wt-boundary-timeout-");
+    try {
+      const { repo, base } = boundaryFixture(root);
+      commitFiles(repo, { "slow.txt": "slow\n" }, "slow boundary");
+      const result = runCli([
+        "worktree", "check", "--commit-boundary",
+        JSON.stringify({ repo, base, head: "HEAD", testCommand: "sleep 5", timeoutMs: 250 }),
+      ]);
+      const output = expectOutput(result, "refused", "worktree.commit.timeout", 1);
+      expect(output.message).toContain("250ms");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // see skills/mstar-coding-behavior/references/test-reliability.md - a spawned CLI writes the marker, so the poll is the awaited condition; fake timers cannot observe the child.
+  async function waitFor(predicate: () => boolean, what: string, timeoutMs = 10_000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (!predicate()) {
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+      await Bun.sleep(20);
+    }
+  }
+
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    test(`${signal} during a boundary → worktree.commit.cancelled, no later boundary, cleanup completes`, async () => {
+      const root = tmpRoot(`mstar-wt-boundary-${signal.toLowerCase()}-`);
+      try {
+        const { repo, base } = boundaryFixture(root);
+        const log = join(root, "boundaries.log");
+        writeFileSync(log, "");
+        commitFiles(repo, { "one.txt": "one\n" }, "boundary 1");
+        commitFiles(repo, { "two.txt": "two\n" }, "boundary 2");
+        const testCommand = `echo start >> ${JSON.stringify(log)}; sleep 5`;
+        const proc = Bun.spawn([
+          process.execPath, "run", process.env.MSTAR_CLI_ENTRY ?? SRC_ENTRY,
+          "worktree", "check", "--commit-boundary",
+          JSON.stringify({ repo, base, head: "HEAD", testCommand }),
+        ], { cwd: CLI_ROOT, env: cliEnv(), stdout: "pipe", stderr: "pipe" });
+        const guard = setTimeout(() => proc.kill("SIGKILL"), 20_000);
+        try {
+          await waitFor(() => readFileSync(log, "utf8").trim() !== "", `${signal} fixture command to start`);
+          proc.kill(signal);
+          const stdout = await new Response(proc.stdout).text();
+          await proc.exited;
+          const output = JSON.parse(stdout) as CommandOutput;
+          expect(output).toMatchObject({ command: "worktree.check", status: "refused", code: "worktree.commit.cancelled", exitCode: 1 });
+          expect(output.message).toContain("cancelled during boundary 1/2");
+          expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(1);
+          const worktrees = git(["worktree", "list", "--porcelain"], repo).split("\n").filter((line) => line.startsWith("worktree "));
+          expect(worktrees).toHaveLength(1);
+        } finally {
+          clearTimeout(guard);
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+
+  test("malformed payload JSON → usage before execution", () => {
+    const result = runCli(["worktree", "check", "--commit-boundary", "{not json"]);
+    const output = expectOutput(result, "usage", "command.invalid-input", 2);
+    const diagnostics = output.details?.diagnostics as Array<{ path: string; code: string }>;
+    expect(diagnostics).toMatchObject([{ path: "commitBoundary", code: "invalid_json" }]);
+  });
+
+  test("a missing required member refuses at the input boundary", () => {
+    const result = runCli([
+      "worktree", "check", "--commit-boundary",
+      JSON.stringify({ repo: "/abs/repo", base: "base", head: "HEAD" }),
+    ]);
+    const output = expectOutput(result, "usage", "command.invalid-input", 2);
+    const diagnostics = output.details?.diagnostics as Array<{ path: string }>;
+    expect(diagnostics.map((entry) => entry.path)).toContain("commitBoundary.testCommand");
+  });
+
+  test("out-of-range limits and NUL members refuse at the input boundary", () => {
+    for (const [payload, member, token] of [
+      [{ repo: "/abs/repo", base: "base", head: "HEAD", testCommand: "true", maxCommits: 1501 }, "commitBoundary.maxCommits", "1..1500"],
+      [{ repo: "/abs/repo", base: "base", head: "HEAD", testCommand: "true", timeoutMs: 2_147_483_648 }, "commitBoundary.timeoutMs", "1..2147483647"],
+      [{ repo: "/abs/repo", base: "base", head: "HEAD", testCommand: "true\u0000" }, "commitBoundary.testCommand", "NUL"],
+      [{ repo: "/abs/repo\u0000", base: "base", head: "HEAD", testCommand: "true" }, "commitBoundary.repo", "NUL"],
+      [{ repo: "/abs/repo", base: "ba\u0000se", head: "HEAD", testCommand: "true" }, "commitBoundary.base", "NUL"],
+      [{ repo: "/abs/repo", base: "base", head: "HE\u0000AD", testCommand: "true" }, "commitBoundary.head", "NUL"],
+    ] as const) {
+      const result = runCli(["worktree", "check", "--commit-boundary", JSON.stringify(payload)]);
+      expectOutput(result, "usage", "command.invalid-input", 2);
+      const serialized = JSON.stringify(JSON.parse(result.stdout));
+      expect(serialized).toContain(member);
+      expect(serialized).toContain(token);
+    }
+  });
+
+  test("--commit-boundary conflicts with every other selector", () => {
+    const payload = JSON.stringify({ repo: "/abs/repo", base: "base", head: "HEAD", testCommand: "true" });
+    const cases = [
+      { args: ["worktree", "check", "--l2", "--tracks", "[]", "--commit-boundary", payload], token: "--l2" },
+      { args: ["worktree", "check", "plan-a", "--commit-boundary", payload], token: "the <plan-id> argument" },
+      { args: ["worktree", "check", "--plan", "plan-a", "--commit-boundary", payload], token: "--plan" },
+      { args: ["worktree", "check", "--workflow", "wf-1", "--commit-boundary", payload], token: "--workflow" },
+      { args: ["worktree", "check", "--integration", "/tmp/integration", "--commit-boundary", payload], token: "--integration" },
+      { args: ["worktree", "check", "--main-branch", "main", "--commit-boundary", payload], token: "--main-branch" },
+      { args: ["worktree", "check", "--control", "/tmp/control", "--commit-boundary", payload], token: "--control" },
+      { args: ["worktree", "check", "--entry", "--commit-boundary", payload], token: "--entry" },
+      { args: ["worktree", "check", "--control-clean", "--commit-boundary", payload], token: "--control-clean" },
+    ];
+    for (const { args, token } of cases) {
+      const output = expectOutput(runCli(args), "usage", "usage", 2);
+      expect(output.message).toContain("--commit-boundary");
+      expect(output.message).toContain(token);
+    }
+  });
+
+  test("--harness is transport context: the payload refusal is identical with and without it", () => {
+    const root = tmpRoot("mstar-wt-boundary-harness-");
+    try {
+      const { repo, base } = boundaryFixture(root);
+      commitFiles(repo, { "ready.txt": "one\n" }, "green boundary");
+      const red = commitFiles(repo, { "ready.txt": null }, "interleaved red boundary");
+      const payload = JSON.stringify({ repo, base, head: "HEAD", testCommand: "test -f ready.txt" });
+      const plain = expectOutput(
+        runCli(["worktree", "check", "--commit-boundary", payload]),
+        "refused",
+        "worktree.commit.failed",
+        1,
+      );
+      const withHarness = expectOutput(
+        runCli(["worktree", "check", "--harness", root, "--commit-boundary", payload]),
+        "refused",
+        "worktree.commit.failed",
+        1,
+      );
+      expect(withHarness.message).toBe(plain.message);
+      expect(withHarness.message).toContain(red.slice(0, 12));
+      expect(withHarness.message).toContain('"test -f ready.txt"');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("--help publishes the payload members, bounds, defaults and termination contract", () => {
+    const help = runCli(["worktree", "check", "--help"]);
+    expect(help.exitCode).toBe(0);
+    const helpText = help.stdout.replace(/\s+/g, " ");
+    expect(helpText).toContain("--commit-boundary <json>");
+    expect(helpText).toContain("maxCommits");
+    expect(helpText).toContain("default 50");
+    expect(helpText).toContain("1..1500");
+    expect(helpText).toContain("timeoutMs");
+    expect(helpText).toContain("default 10000");
+    expect(helpText).toContain("1..2147483647");
+    expect(helpText).toContain("independent");
+    expect(helpText).toContain("shell-interpreted");
+    expect(helpText).toContain("install/build");
+    expect(helpText).toContain("not a sandbox");
+    expect(helpText).toContain("attempted");
+    expect(helpText).toContain("unconfirmed");
+    expect(helpText).toContain("process group");
+    expect(helpText).toContain("win32");
+    expect(helpText).toContain("grace");
+    expect(helpText).toContain("reverse-topological");
+    expect(helpText).toContain("traversal bound");
+    expect(helpText).toContain("after enumeration");
+    expect(helpText).toContain("worktree.commit.range-timeout");
+    expect(helpText).toContain("worktree.commit.range-too-large");
+    expect(helpText).toContain("bases its recovery on the walk count");
+    expect(helpText).toContain("cannot admit it");
+    expect(helpText).toContain("to at least that count");
+    expect(helpText).toContain("Git id-budget overflow can only narrow or split");
+    expect(helpText).toContain("does not widen the fixed id budget");
+    expect(helpText).toContain("attempts to terminate");
+    expect(helpText).toContain("does not confirm a descendant exited");
+    expect(helpText).toContain("reported separately");
+    expect(helpText).toContain("MCP root admission/transport context");
+    expect(helpText).toContain("never replaces the payload's repo, base, head or testCommand");
+    expect(helpText).toContain("not a boundary mode selector");
+    expect(helpText).toContain("cancelled");
+    expect(helpText).not.toContain("two-phase");
+    expect(helpText).not.toContain("still cleans up");
+    expect(helpText).not.toContain("terminates the active tree");
+  });
+});
 
 // disposition: retired retained JSON-byte assertion and legacy coordinator operations; ACTIVE store rows are the authority.
 

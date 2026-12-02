@@ -372,6 +372,8 @@ export {
 } from "./dispatch.js";
 export type {
   BranchProbeOptions,
+  CommitBoundaryInput,
+  CommitBoundaryOptions,
   L1PreDispatchInput,
   L2PreDispatchInput,
   MainWorktreeInfo,
@@ -387,6 +389,7 @@ export {
   assertControlVsFeaturePath,
   assertMainWorktreeResidency,
   assertQcAlignment,
+  commitBoundaryCheck,
   workflowEntryPreDispatchCheck,
   hasHarnessRoot,
   isDistinctCheckout,
