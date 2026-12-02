@@ -2,15 +2,13 @@
 
 ## Layer: L2 (within-plan)
 
-This reference is **L2** worktree isolation: **same `plan_id`**, **same business repo**, **≥2 concurrent writable implement tracks**.
+This reference is **L2** worktree isolation: **same `plan_id`**, **same business repo**, **≥2 concurrent writable implement tracks**; cross-plan isolation never substitutes for it.
 
 **L1 (cross-plan)** is separate and stacks on top when iteration Phase 2 defaults apply:
 
 - The **control root** is the primary checkout (main worktree) — the process-SSOT holder whose residency is recorded as **`Main worktree branch`** in the main plan header. The **integration worktree** (`integration_worktree_path`, checked out to `spec_integration_branch`) is the sole merge cwd; status/SDD coordination reads/writes run via absolute control-root paths.
 - Each ready row uses a distinct metadata.worktree_path/source branch, different from main/control and integration; verify actual checkout before writable dispatch. This applies to serial as well as concurrent product edits.
 - Ordinary coordinator configuration/atomic writes/serial merge rules → mstar-iteration/references/phase-2-worktree-lease.md.
-
-Within-plan multiple writable tracks also require L2; cross-plan isolation never substitutes for it.
 
 ## Why this exists
 
@@ -32,9 +30,10 @@ Before the **first** concurrent writable implement dispatch in a round:
 2. **Confirm PM checkout** — PM thread operates the **integration worktree** (dedicated checkout on `spec_integration_branch`); the primary checkout (main worktree) keeps its recorded **`Main worktree branch`** and never switches. **Do not** `checkout` topic / feature branches in the PM **primary cwd** to "help" implementers.
 3. **Create isolation** — from the realpath of the Git top-level, for each writable track: `mkdir -p ../<repo>.worktrees && git worktree add ../<repo>.worktrees/<track-slug> <branch>` (or equivalent checkout-isolation capability) **before** dispatch. `<repo>` is the repo basename; create a new branch with `-b <branch>` when needed. Each writable track's Assignment front matter **must** declare its absolute `worktree_path`.
 4. **Verify paths exist** — for each track: directory exists; `git -C <path> branch --show-current` matches the Assignment's `working_branch`.
-5. **Retain track ownership** — before L2 dispatch, PM records every track's Assignment `working_branch` in the governing plan row **`metadata.track_branches: string[]`** (ACTIVE: store execution authority graph). Retain these branches while the lifecycle is active; the main-residency check consumes this record. Tracks hold no row-level execution leases.
-6. **Assignment declaration** — the parallel shape is the schema's own front-matter list: `worktree_path` (one absolute checkout per track) plus `working_branch` (one entry per track, or one shared value for all); ≥2 `worktree_path` entries is the only parallel declaration a gate reads — no marker key exists.
-7. **Merge order** — when tracks may touch overlapping paths (shared packages, migrations, lockfiles), PM assigns **explicit sequential merge order** before dispatch.
+5. **Commit-boundary check (HARD)** — path/branch alignment is not readiness: before dispatch, run `mstar worktree check --commit-boundary <json>` over the `base..head` range of commits this wave intends to create, split or publish, with one caller-supplied scoped `testCommand`; every commit must pass that command from its own fresh detached worktree, so install/build prerequisites belong to the command and are never inherited from an existing checkout. The first red boundary stops the run, blocks the whole dispatch and names the failed commit, the command and its exit/signal (fix that commit, or squash the interleaved history, then rerun). Bounds recover explicitly: raise `maxCommits` (default 50) or `timeoutMs` (default 10000), or narrow `base..head`; a cleanup refusal names the leftover worktree to remove. An explicitly serial wave replaces parallel isolation, not the boundary check.
+6. **Retain track ownership** — before L2 dispatch, PM records every track's Assignment `working_branch` in the governing plan row **`metadata.track_branches: string[]`** (ACTIVE: store execution authority graph). Retain these branches while the lifecycle is active; the main-residency check consumes this record. Tracks hold no row-level execution leases.
+7. **Assignment declaration** — the parallel shape is the schema's own front-matter list: `worktree_path` (one absolute checkout per track) plus `working_branch` (one entry per track, or one shared value for all); ≥2 `worktree_path` entries is the only parallel declaration a gate reads — no marker key exists.
+8. **Merge order** — when tracks may touch overlapping paths (shared packages, migrations, lockfiles), PM assigns **explicit sequential merge order** before dispatch.
 
 ## PM primary cwd invariants
 
@@ -54,11 +53,11 @@ Before the **first** concurrent writable implement dispatch in a round:
 
 | Looks compliant | Actually wrong |
 |----------------|----------------|
-| Two Task invokes in one message | Both writers share default repo root checkout |
+| Two Task invokes in one message | Both writers share the default repo root checkout, or their distinct paths and branches are read as readiness while a commit boundary is red |
 | Assignment declares only `working_branch` | No `worktree_path`; subagent inherits PM cwd |
 | `git checkout -b feature/...` on shared checkout | Branch exists but **no** directory isolation |
 | Sibling worktree root exists | Per-track subdirs missing — empty root ≠ isolation |
-| Prior serial plans succeeded | Assumes parallel needs no worktree setup |
+| Prior serial plans succeeded | Assumes parallel needs no worktree setup, or that a serial wave waives the boundary check |
 
 ## Emit-zero until ready
 
