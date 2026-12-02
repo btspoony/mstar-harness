@@ -493,8 +493,6 @@ describe("generated CLI adapter", () => {
         details?: { causes?: Array<{ code: string; message: string }> };
       };
       expect(body.code).toBe("issue.ambiguous-identity");
-      // The aggregated rejection keeps one typed cause per semantic key instead
-      // of collapsing them into joined prose.
       const causes = body.details?.causes ?? [];
       expect(causes).toHaveLength(2);
       expect(causes.every((cause) => cause.code === "issue.ambiguous-identity")).toBe(true);
