@@ -18,7 +18,7 @@
  * fixture harness — no live harness is ever touched.
  */
 import { describe, expect, test } from "bun:test";
-import { ensureCollaborationAuthority, initializeStore, openStore, readExecutionState, registerCatalogEntity, type ExecutionState } from "@mstar-harness/engine";
+import { ensureCollaborationAuthority, initializeStore, openStore, readExecutionState, registerProject, type ExecutionState } from "@mstar-harness/engine";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -122,10 +122,10 @@ async function setupHarness(fn: (harness: string, paths: { root: string; snapsho
   // dangle, so the named project is registered like any real workspace does.
   await initializeStore({ harnessDir: harness }).then((handle) => handle.close());
   await ensureCollaborationAuthority({ harnessDir: harness });
-  await registerCatalogEntity(
+  await registerProject(
     { harnessDir: harness },
-    { kind: "project", id: "engine", title: "engine", rootKind: "projects", relativePath: "engine" },
-    { actor: "project-manager", operationId: "fixture-register-project-engine" },
+    { projectId: "engine", title: "engine", relativePath: "engine" },
+    { operationId: "fixture-register-project-engine" },
   );
   expect(existsSync(join(harness, "store.db"))).toBe(true);
   try {

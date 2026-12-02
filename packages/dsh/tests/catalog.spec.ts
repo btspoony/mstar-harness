@@ -49,6 +49,7 @@ import {
   openStore,
   readExecutionState,
   registerCatalogEntity,
+  registerProject,
 } from '@mstar-harness/engine'
 import type { ExecutionCaller, ExecutionContext } from '@mstar-harness/engine'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
@@ -1608,14 +1609,9 @@ describe('the project milestone rollup feeds the gate from the store', () => {
   }
 
   async function seedProjectWithMilestones(harnessDir: string, projectId: string, title: string, milestones: readonly string[]): Promise<void> {
-    await registerCatalogEntity({ harnessDir }, {
-      kind: 'project',
-      id: projectId,
-      title,
-      rootKind: 'projects',
-      relativePath: projectId,
-      lifecycle: 'active',
-    }, { operationId: `seed-gate-project-${projectId}`, actor: 'project-manager' })
+    await registerProject({ harnessDir }, { projectId, title, relativePath: projectId }, {
+      operationId: `seed-gate-project-${projectId}`,
+    })
     for (const [index, name] of milestones.entries()) {
       await addMilestone({ harnessDir }, { projectId, name, effortSessions: null, ordinal: index }, {
         operationId: `seed-gate-milestone-${projectId}-${index}`,

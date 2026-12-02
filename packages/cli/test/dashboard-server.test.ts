@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { addMilestone, captureIssue, closeIssue, createExecutionWorkflow, initializeCollaborationStore, initializeStore, listIssues, openStore, readExecutionAuthority, refreshProjections, registerCatalogEntity, resolveCollaborationLocation, updateMilestone, withStoreRead, writeCollaborationBinding, type CaptureInput, type StoreContext } from "@mstar-harness/engine";
+import { addMilestone, captureIssue, closeIssue, createExecutionWorkflow, initializeCollaborationStore, initializeStore, listIssues, openStore, readExecutionAuthority, refreshProjections, registerCatalogEntity, registerProject, resolveCollaborationLocation, updateMilestone, withStoreRead, writeCollaborationBinding, type CaptureInput, type StoreContext } from "@mstar-harness/engine";
 import { startDashboard, type RunningDashboard } from "@mstar-harness/commands/dashboard";
 import { dashboardCss, dashboardHtml, dashboardJs } from "../../commands/src/dashboard/assets.generated";
 
@@ -272,9 +272,9 @@ describe("API over a real store", () => {
   afterAll(() => server.close());
 
   test("GET /api/projects answers the unpaged project list envelope", async () => {
-    await registerCatalogEntity(context, {
-      kind: "project", id: "proj-dashboard", title: "Dashboard project", rootKind: "projects", relativePath: "proj-dashboard",
-    }, { operationId: "register-dashboard-project", actor: "dashboard-test" });
+    await registerProject(context, {
+      projectId: "proj-dashboard", title: "Dashboard project", relativePath: "proj-dashboard",
+    }, { operationId: "register-dashboard-project" });
     const response = await raw(new URL("/api/projects", server.url).href);
     expect(response.status).toBe(200);
     const envelope = JSON.parse(response.body) as {
@@ -452,7 +452,7 @@ describe("API over a real store", () => {
     expect(body.error.message).toContain("{REDACTED}");
   });
 
-  test("stale projection is disclosed in the envelope, never hidden", async () => {
+  test("execution-only workflow projection stays current when collaboration disappears", async () => {
     const { dir, context } = await workspace("stale-projection-");
     await declareWorkflow(context, "wf-stale-projection");
     const staleServer = await start(dir);
@@ -466,8 +466,8 @@ describe("API over a real store", () => {
         projection: { freshness: string; diagnostics: Array<{ sourceKey: string }> };
         data: { items: Array<{ id: string }> };
       };
-      expect(envelope.projection.freshness).toBe("stale");
-      expect(envelope.projection.diagnostics.map((diagnostic) => diagnostic.sourceKey)).toContain("catalog");
+      expect(envelope.projection.freshness).toBe("current");
+      expect(envelope.projection.diagnostics.map((diagnostic) => diagnostic.sourceKey)).not.toContain("catalog");
       expect(envelope.data.items.map((item) => item.id)).toContain("wf-stale-projection");
     } finally {
       await staleServer.close();
@@ -494,7 +494,7 @@ describe("dashboard collaboration disclosure", () => {
     }
   });
 
-  test("an execution-only list serves its rows and discloses the optional gap", async () => {
+  test("an execution-only list serves its rows without reading collaboration", async () => {
     const { dir, context } = await workspace("collaboration-optional-");
     unlinkSync(resolveCollaborationLocation(context).dbPath);
     const server = await start(dir);
@@ -509,9 +509,7 @@ describe("dashboard collaboration disclosure", () => {
       };
       expect(Array.isArray(envelope.data.items)).toBe(true);
       expect(envelope.data.total).toBe(envelope.data.items.length);
-      expect(envelope.collaboration).toEqual(
-        expect.objectContaining({ completeness: "unavailable", code: "collaboration.not-initialized" }),
-      );
+      expect(envelope.collaboration).toBeNull();
       expect(envelope.storeRevision).toBeNull();
       expect(envelope.execution).not.toBeNull();
     } finally {
@@ -545,10 +543,10 @@ describe("dashboard --project selector", () => {
     await expect(start(dir, { project: "issue-only-project" })).rejects.toThrow(/no catalog project row exists/);
 
     // see packages/cli/test/dashboard-server.test.ts - // invariant: A registered catalog project is the accepted selector.
-    await registerCatalogEntity(
+    await registerProject(
       context,
-      { kind: "project", id: "registered-project", title: "Registered", rootKind: "projects", relativePath: "registered-project" },
-      { operationId: "dashboard-selector-project", actor: "dashboard-test" },
+      { projectId: "registered-project", title: "Registered", relativePath: "registered-project" },
+      { operationId: "dashboard-selector-project" },
     );
     const server = await start(dir, { project: "registered-project" });
     await server.close();
@@ -589,10 +587,10 @@ describe("the milestone write route", () => {
 
   test("creates and updates a milestone under the observed revision, refusing a stale one", async () => {
     const { dir, context } = await workspace("milestone-write-");
-    await registerCatalogEntity(
+    await registerProject(
       context,
-      { kind: "project", id: "proj-a", title: "Project A", rootKind: "projects", relativePath: "proj-a" },
-      { operationId: "milestone-write-project", actor: "dashboard-test" },
+      { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
+      { operationId: "milestone-write-project" },
     );
     const revision = await observedRevision(context, "proj-a");
 
@@ -637,10 +635,10 @@ describe("the milestone write route", () => {
 
   test("assigns an issue to a milestone and retires it under the observed revision", async () => {
     const { dir, context } = await workspace("milestone-assign-retire-");
-    await registerCatalogEntity(
+    await registerProject(
       context,
-      { kind: "project", id: "proj-a", title: "Project A", rootKind: "projects", relativePath: "proj-a" },
-      { operationId: "milestone-assign-project", actor: "dashboard-test" },
+      { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
+      { operationId: "milestone-assign-project" },
     );
     await seedIssue(context, "Assignable offer", "low");
     const projectRevision = await observedRevision(context, "proj-a");
@@ -693,10 +691,10 @@ describe("the milestone write route", () => {
 
   test("retires an EMPTY milestone successfully, and the overview read no longer carries it", async () => {
     const { dir, context } = await workspace("milestone-retire-");
-    await registerCatalogEntity(
+    await registerProject(
       context,
-      { kind: "project", id: "proj-a", title: "Project A", rootKind: "projects", relativePath: "proj-a" },
-      { operationId: "milestone-retire-project", actor: "dashboard-test" },
+      { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
+      { operationId: "milestone-retire-project" },
     );
     const revision = await observedRevision(context, "proj-a");
     const created = await post(dir, {
@@ -745,10 +743,10 @@ describe("the milestone write route", () => {
       "../web/projects-data.ts"
     );
     const { dir, context } = await workspace("milestone-host-loop-");
-    await registerCatalogEntity(
+    await registerProject(
       context,
-      { kind: "project", id: "proj-a", title: "Project A", rootKind: "projects", relativePath: "proj-a" },
-      { operationId: "milestone-host-project", actor: "dashboard-test" },
+      { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
+      { operationId: "milestone-host-project" },
     );
     const server = await start(dir);
     try {
@@ -829,10 +827,10 @@ describe("the milestone write route", () => {
 
   test("a conflict re-read re-arms the write and the operator's draft survives it", async () => {
     const { dir, context } = await workspace("milestone-conflict-draft-");
-    await registerCatalogEntity(
+    await registerProject(
       context,
-      { kind: "project", id: "proj-a", title: "Project A", rootKind: "projects", relativePath: "proj-a" },
-      { operationId: "milestone-conflict-project", actor: "dashboard-test" },
+      { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
+      { operationId: "milestone-conflict-project" },
     );
     const staleRevision = await observedRevision(context, "proj-a");
     const created = await post(dir, {
@@ -882,10 +880,10 @@ describe("the milestone write route", () => {
   test("the milestone read answers without an execution store", async () => {
     // see packages/engine/src/store-read.ts - the milestone body renders with no execution store.
     const { dir, context } = await workspace("milestone-read-no-execution-");
-    await registerCatalogEntity(
+    await registerProject(
       context,
-      { kind: "project", id: "proj-solo", title: "Solo", rootKind: "projects", relativePath: "proj-solo" },
-      { operationId: "milestone-read-solo", actor: "dashboard-test" },
+      { projectId: "proj-solo", title: "Solo", relativePath: "proj-solo" },
+      { operationId: "milestone-read-solo" },
     );
     const revision = await observedRevision(context, "proj-solo");
     await addMilestone(
@@ -908,10 +906,10 @@ describe("the milestone write route", () => {
 
   test("a project selector is checked against its own row, not the whole list", async () => {
     const { dir, context } = await workspace("milestone-selector-scope-");
-    await registerCatalogEntity(
+    await registerProject(
       context,
-      { kind: "project", id: "proj-wanted", title: "Wanted", rootKind: "projects", relativePath: "proj-wanted" },
-      { operationId: "selector-scope-wanted", actor: "dashboard-test" },
+      { projectId: "proj-wanted", title: "Wanted", relativePath: "proj-wanted" },
+      { operationId: "selector-scope-wanted" },
     );
     // see packages/commands/src/dashboard/server.ts - the selector check reads only the requested project's own row.
     const server = await start(dir, { project: "proj-wanted" });
@@ -958,10 +956,10 @@ describe("the milestone write route", () => {
 
   test("milestone reads answer GET while every API write is refused", async () => {
     const { dir, context } = await workspace("milestone-write-get-");
-    await registerCatalogEntity(
+    await registerProject(
       context,
-      { kind: "project", id: "proj", title: "Project", rootKind: "projects", relativePath: "proj" },
-      { operationId: "milestone-get-project", actor: "dashboard-test" },
+      { projectId: "proj", title: "Project", relativePath: "proj" },
+      { operationId: "milestone-get-project" },
     );
     const server = await start(dir);
     try {
@@ -1092,9 +1090,9 @@ describe("boundary and lifecycle", () => {
 
   test("a known project starts, seeds the served URL and scopes the issue list", async () => {
     const { context } = await workspace("scoped-");
-    await registerCatalogEntity(context, {
-      kind: "project", id: "proj-a", title: "Project A", rootKind: "projects", relativePath: "proj-a",
-    }, { actor: "project-manager", operationId: "register-scoped-project" });
+    await registerProject(context, {
+      projectId: "proj-a", title: "Project A", relativePath: "proj-a",
+    }, { operationId: "register-scoped-project" });
     await seedIssue(context, "scoped", "high");
     const server = remember(await startDashboard({ harnessDir: context.harnessDir, projectId: "proj-a" }));
     try {

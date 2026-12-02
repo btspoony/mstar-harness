@@ -43,7 +43,7 @@ import {
   openStore,
   readCollaborationAuthority,
   readExecutionAuthority,
-  registerCatalogEntity,
+  registerProject,
   serializeExecutionValue,
   type ExecutionIdentity,
   type ExecutionPlanView,
@@ -2378,10 +2378,10 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
 describe("mstar milestone assign — no execution identity required", () => {
   test("assign succeeds with no identity, replays its receipt, and refuses a non-PM actor", async () => {
     const fixture = await activeFixture("mstar-milestone-seat");
-    await registerCatalogEntity(fixture.context, {
-      kind: "project", id: "milestone-cli-project", title: "Milestone CLI smoke",
-      rootKind: "projects", relativePath: "milestone-cli-project",
-    }, { operationId: "register-milestone-cli-project", actor: "project-manager" });
+    await registerProject(fixture.context, {
+      projectId: "milestone-cli-project", title: "Milestone CLI smoke",
+      relativePath: "milestone-cli-project",
+    }, { operationId: "register-milestone-cli-project" });
     const captured = await captureIssue(fixture.context, {
       projectId: "milestone-cli-project", title: "CLI issue", kind: "bug", severity: "high",
       impact: "impact", acceptance: "acceptance",

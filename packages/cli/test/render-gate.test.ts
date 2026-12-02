@@ -25,7 +25,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { captureIssue, createExecutionWorkflow, ensureCollaborationAuthority, initializeStore, openCollaborationStore, openStore, readExecutionAuthority, registerCatalogEntity, withCollaborationWrite } from "@mstar-harness/engine";
+import { captureIssue, createExecutionWorkflow, ensureCollaborationAuthority, initializeStore, openCollaborationStore, openStore, readExecutionAuthority, registerCatalogEntity, registerProject, withCollaborationWrite } from "@mstar-harness/engine";
 import { startDashboard, type RunningDashboard } from "../../commands/src/dashboard/index.ts";
 
 const RECORDED_AT = "2026-10-24T09:06:22.870Z";
@@ -438,10 +438,10 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
 
     // A project so `#project/<id>/issues` renders the nested Issues screen — the
     // double-gutter case (PR 597 F3) only exists on a project feature page.
-    await registerCatalogEntity(
+    await registerProject(
       context,
-      { kind: "project", id: "proj-a", title: "Render gate project", rootKind: "projects", relativePath: "proj-a" },
-      { operationId: "render-gate-project", actor: "project-manager" },
+      { projectId: "proj-a", title: "Render gate project", relativePath: "proj-a" },
+      { operationId: "render-gate-project" },
     );
 
     // One catalog iteration, so the Iterations screen has a table to squeeze: the

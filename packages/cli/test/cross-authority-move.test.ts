@@ -21,7 +21,7 @@ import {
   openCollaborationStore,
   queryDashboard,
   queryOpenIssueRollup,
-  registerCatalogEntity,
+  registerProject as registerProjectIdentity,
   reopenIssue,
   resolveCollaborationLocation,
   withCollaborationWrite,
@@ -64,10 +64,10 @@ function authorityOf(context: StoreContext): string {
 }
 
 async function registerProject(context: StoreContext, projectId: string): Promise<void> {
-  await registerCatalogEntity(
+  await registerProjectIdentity(
     context,
-    { kind: "project", id: projectId, title: projectId, rootKind: "projects", relativePath: `projects/${projectId}` },
-    { operationId: `register-${projectId}-${String(sequence)}`, actor: "project-manager" },
+    { projectId, title: projectId, relativePath: `projects/${projectId}` },
+    { operationId: `register-${projectId}-${String(sequence)}` },
   );
 }
 

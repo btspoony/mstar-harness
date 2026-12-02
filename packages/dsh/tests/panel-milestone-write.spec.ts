@@ -10,7 +10,7 @@ import {
 } from '../src/client/panel/panel-snapshot-client.ts'
 import type { ConnectionRpcResult } from '@deepseek-ai/dsh-client-connection/client'
 import { assignableWalkOffset, assignableWalkStep, createMilestoneWrites, initialAssignableWalk, writeOperationIds } from '../src/client/panel/panel-shell.tsx'
-import { registerCatalogEntity, withCollaborationWrite } from '@mstar-harness/engine'
+import { registerProject, withCollaborationWrite } from '@mstar-harness/engine'
 import {
   PANEL_SNAPSHOT_SERVICE,
   mstarMilestoneAddInvocation,
@@ -89,10 +89,10 @@ function endpointOf(app: BootResult): WriteEndpoint {
 
 /** Register the `_default` project the milestone verbs address. */
 async function seedProject(harnessDir: string): Promise<void> {
-  await registerCatalogEntity(
+  await registerProject(
     { harnessDir },
-    { kind: 'project', id: '_default', title: 'Default project', rootKind: 'projects', relativePath: '_default', lifecycle: 'active' },
-    { operationId: `seed-project-${harnessDir}`, actor: 'project-manager' },
+    { projectId: '_default', title: 'Default project', relativePath: '_default' },
+    { operationId: `seed-project-${harnessDir}` },
   )
 }
 
