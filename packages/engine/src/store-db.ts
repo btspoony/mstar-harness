@@ -2139,12 +2139,15 @@ alter table project_milestones drop column target;
  *
  * The composite reservation ledger is rebuilt because a CHECK cannot be
  * altered: registration and minimal import are one execution transaction now,
- * so only the composites that still write issues survive. Rows of the retired
- * kinds are dropped: their code paths are gone and a reservation for them could
- * never be replayed or settled, while keeping the row would admit an operation
- * no producer can complete. Rows of the surviving kinds are copied verbatim and
- * the pending-plan index is restored - a live reservation is exactly what a
- * rebuild must not lose.
+ * so only the composites that still write issues survive. A lane that still
+ * holds a row of a retired kind cannot cross this version - its producer is
+ * gone, so the row could never be replayed or settled, and dropping it would
+ * silently release or erase a reservation the operator must first inspect.
+ * The staged copy therefore aborts on such a row (the guard trigger) before any
+ * table changes, leaving every row, its frozen payload and the recorded version
+ * exactly as they were. Rows of the surviving kinds are copied verbatim and the
+ * pending-plan index is restored - a live reservation is exactly what a rebuild
+ * must not lose.
  */
 export const MIGRATION_24_SQL = `
 create table catalog_relocation(
@@ -2159,8 +2162,14 @@ create table catalog_relocation(
   done_at text
 );
 create table execution_collaboration_intents_v24_stage as
-  select * from execution_collaboration_intents
-  where kind in ('residual-add','residual-close','issue-move');
+  select * from execution_collaboration_intents where 0;
+create trigger execution_collaboration_intents_v24_legacy_guard
+before insert on execution_collaboration_intents_v24_stage
+when new.kind not in ('residual-add','residual-close','issue-move')
+begin
+  select raise(abort, 'catalog.relocation-pending-composite');
+end;
+insert into execution_collaboration_intents_v24_stage select * from execution_collaboration_intents;
 drop table execution_collaboration_intents;
 create table execution_collaboration_intents(
   execution_store_id text not null,

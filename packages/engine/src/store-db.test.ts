@@ -881,7 +881,7 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
     "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, " +
     "workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, phase, receipt_json, " +
     "cause_code, cause_message, cause_details_json, created_at, updated_at) " +
-    "values ('store-a', 1, ?, ?, 'hash', null, ?, 'actor', 'token', 1, '{}', '{}', ?, null, null, null, null, 'now', 'now')";
+    "values ('store-a', 1, ?, ?, 'hash', null, ?, 'actor', 'token', 1, '{}', ?, ?, ?, null, null, null, 'now', 'now')";
 
   test("a fresh store carries the relocation receipt and only the issue-writing composite kinds", async () => {
     const dir = mkdtempSync(join(ROOT, "catalog-relocation-fresh-"));
@@ -895,7 +895,7 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
     expect(() => insertRelocation.run("staged")).not.toThrow();
     const insertIntent = handle.db.prepare(INTENT_INSERT);
     const insertKind = (operationId: string, kind: string): void => {
-      insertIntent.run(operationId, kind, null, "confirmed");
+      insertIntent.run(operationId, kind, null, "{}", "confirmed", null);
     };
     expect(() => insertKind("op-residual", "residual-add")).not.toThrow();
     expect(() => insertKind("op-move", "issue-move")).not.toThrow();
@@ -904,16 +904,14 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
     handle.close();
   });
 
-  test("a store at the previous version upgrades: retained reservations survive, retired kinds leave, the pending index still gates", async () => {
+  test("a store at the previous version upgrades: retained reservations survive and the pending index still gates", async () => {
     const dir = mkdtempSync(join(ROOT, "catalog-relocation-upgrade-"));
     const previous = MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version - 1;
     const db = historicalStore(dir, previous);
     try {
       const insert = db.prepare(INTENT_INSERT);
-      insert.run("op-residual", "residual-add", "plan-a", "prepared");
-      insert.run("op-move", "issue-move", null, "prepared");
-      insert.run("op-register", "execution-register", "plan-b", "confirmed");
-      insert.run("op-import", "execution-import", null, "declined");
+      insert.run("op-residual", "residual-add", "plan-a", '{"frozen":true}', "prepared", null);
+      insert.run("op-move", "issue-move", null, "{}", "prepared", null);
     } finally {
       db.close();
     }
@@ -921,10 +919,12 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
     const upgraded = new DatabaseSync(join(dir, "store.db"));
     try {
       expect(
-        upgraded.prepare("select operation_id, kind, phase, plan_id from execution_collaboration_intents order by operation_id").all(),
+        upgraded
+          .prepare("select operation_id, kind, phase, plan_id, frozen_payload from execution_collaboration_intents order by operation_id")
+          .all(),
       ).toEqual([
-        { operation_id: "op-move", kind: "issue-move", phase: "prepared", plan_id: null },
-        { operation_id: "op-residual", kind: "residual-add", phase: "prepared", plan_id: "plan-a" },
+        { operation_id: "op-move", kind: "issue-move", phase: "prepared", plan_id: null, frozen_payload: "{}" },
+        { operation_id: "op-residual", kind: "residual-add", phase: "prepared", plan_id: "plan-a", frozen_payload: '{"frozen":true}' },
       ]);
       expect(
         upgraded.prepare("select name from sqlite_master where type = 'table' and name = 'catalog_relocation'").all(),
@@ -937,8 +937,67 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
           .all(),
       ).toHaveLength(1);
       const insert = upgraded.prepare(INTENT_INSERT);
-      expect(() => insert.run("op-register", "execution-register", null, "confirmed")).toThrow();
-      expect(() => insert.run("op-new", "residual-close", null, "prepared")).not.toThrow();
+      expect(() => insert.run("op-register", "execution-register", null, "{}", "confirmed", null)).toThrow();
+      expect(() => insert.run("op-new", "residual-close", null, "{}", "prepared", null)).not.toThrow();
+    } finally {
+      upgraded.close();
+    }
+  });
+
+  test("a store holding a retired-kind reservation refuses the upgrade and keeps every row and its payload", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-legacy-"));
+    const previous = MIGRATIONS.find((migration) => migration.name === "execution-issue-move-intent")!.version;
+    const db = historicalStore(dir, previous);
+    try {
+      const insert = db.prepare(INTENT_INSERT);
+      insert.run("op-residual", "residual-add", "plan-a", '{"frozen":"residual"}', "prepared", null);
+      insert.run("op-register", "execution-register", "plan-b", '{"frozen":"register"}', "prepared", null);
+      insert.run("op-import", "execution-import", null, '{"frozen":"import"}', "confirmed", '{"receipt":"import"}');
+    } finally {
+      db.close();
+    }
+
+    await expect(upgradeStore({ harnessDir: dir })).rejects.toMatchObject({
+      code: "store.corrupt",
+      message: expect.stringContaining("catalog.relocation-pending-composite"),
+    });
+
+    const refused = new DatabaseSync(join(dir, "store.db"));
+    try {
+      // see packages/engine/src/store-db.ts - // invariant: The whole pending batch rolled back: v23's effort column and the earlier
+      // versions' ledgers are exactly as they were, and v24's receipt table never appeared.
+      expect(refused.prepare("select max(version) as version from schema_version").get()).toEqual({ version: previous });
+      expect(
+        refused.prepare("select name from sqlite_master where type = 'table' and name = 'catalog_relocation'").all(),
+      ).toEqual([]);
+      const milestoneColumns = (refused.prepare("pragma table_info(project_milestones)").all() as Array<{ name?: string }>).map(
+        (column) => column.name,
+      );
+      expect(milestoneColumns).toContain("target");
+      expect(milestoneColumns).not.toContain("effort_sessions");
+      expect(
+        refused
+          .prepare("select operation_id, kind, phase, frozen_payload, receipt_json from execution_collaboration_intents order by operation_id")
+          .all(),
+      ).toEqual([
+        { operation_id: "op-import", kind: "execution-import", phase: "confirmed", frozen_payload: '{"frozen":"import"}', receipt_json: '{"receipt":"import"}' },
+        { operation_id: "op-register", kind: "execution-register", phase: "prepared", frozen_payload: '{"frozen":"register"}', receipt_json: null },
+        { operation_id: "op-residual", kind: "residual-add", phase: "prepared", frozen_payload: '{"frozen":"residual"}', receipt_json: null },
+      ]);
+      refused.prepare("delete from execution_collaboration_intents where kind in ('execution-register','execution-import')").run();
+    } finally {
+      refused.close();
+    }
+
+    expect(await upgradeStore({ harnessDir: dir })).toEqual({ schemaVersion: MIGRATIONS.length });
+    const upgraded = new DatabaseSync(join(dir, "store.db"));
+    try {
+      expect(
+        upgraded.prepare("select operation_id, kind, frozen_payload from execution_collaboration_intents order by operation_id").all(),
+      ).toEqual([{ operation_id: "op-residual", kind: "residual-add", frozen_payload: '{"frozen":"residual"}' }]);
+      expect(
+        upgraded.prepare("select name from sqlite_master where type = 'table' and name = 'catalog_relocation'").all(),
+      ).toHaveLength(1);
     } finally {
       upgraded.close();
     }
