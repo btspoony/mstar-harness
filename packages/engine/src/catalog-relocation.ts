@@ -72,6 +72,7 @@ type LaneSnapshot = Readonly<{
   catalogRevision: number;
   pendingJournals: readonly string[];
   carriesCatalog: boolean;
+  hasArchiveEvidence: boolean;
   archiveOrigin: CatalogArchiveIdentity | null;
   archive: CatalogRelocationArchive | null;
 }>;
@@ -462,7 +463,13 @@ async function readLaneSnapshot(location: Readonly<{ dbPath: string }>): Promise
           )
           .all() as Array<{ operation_id?: unknown }>).map((row) => String(row.operation_id))
       : [];
-    const archiveLookup = carriesCatalog ? null : readCatalogArchiveLookup(db, meta.store_id, meta.authority_epoch);
+    const hasArchiveEvidence =
+      !carriesCatalog &&
+      scalarOf(
+        db,
+        "select count(*) as n from collaboration_operations " +
+          "where key_space = 'standalone' and operation_id like 'upgrade:catalog-archive:%'",
+      ) > 0;
     return {
       schemaVersion,
       state: meta.authority_state,
@@ -472,9 +479,23 @@ async function readLaneSnapshot(location: Readonly<{ dbPath: string }>): Promise
       catalogRevision,
       pendingJournals,
       carriesCatalog,
-      archiveOrigin: archiveLookup?.origin ?? null,
-      archive: archiveLookup?.archive ?? null,
+      hasArchiveEvidence,
+      archiveOrigin: null,
+      archive: null,
     };
+  } finally {
+    db.close();
+  }
+}
+
+async function loadCatalogArchive(
+  location: Readonly<{ dbPath: string }>,
+  lane: LaneSnapshot,
+): Promise<LaneSnapshot> {
+  const db = await connect(location.dbPath, "read", busyTimeoutMs(), { noCreate: true, keepJournalMode: true });
+  try {
+    const lookup = readCatalogArchiveLookup(db, lane.storeId, lane.epoch);
+    return { ...lane, archiveOrigin: lookup.origin, archive: lookup.archive };
   } finally {
     db.close();
   }
@@ -655,7 +676,7 @@ export async function preflightUpgrade(context: StoreContext): Promise<CatalogRe
   if (location.mode === "remote" || !existsSync(location.dbPath)) {
     return { action: "none", lane: null, receipt: null, execution };
   }
-  const lane = await readLaneSnapshot(location);
+  let lane = await readLaneSnapshot(location);
   if (lane.state !== "active") {
     throw new StoreError(
       "collaboration.not-active",
@@ -676,6 +697,7 @@ export async function preflightUpgrade(context: StoreContext): Promise<CatalogRe
 
   const receipt = execution.present && existsSync(storeDbPath(context)) ? await readCatalogRelocationReceipt(context) : null;
   if (receipt !== null) {
+    if (!lane.carriesCatalog) lane = await loadCatalogArchive(location, lane);
     if (!receiptMatchesLaneLineage(receipt, lane)) throw staleReceipt(receipt, lane);
     if (receipt.phase === "done") {
       if (lane.carriesCatalog) throw completedReceiptBesideCatalog(receipt);
@@ -705,6 +727,8 @@ export async function preflightUpgrade(context: StoreContext): Promise<CatalogRe
 
   if (!lane.carriesCatalog) {
     // see docs/specs/architecture/collaboration-authority.md — one-time migration evidence; only an empty execution catalog may import it.
+    if (!lane.hasArchiveEvidence) return { action: "none", lane, receipt, execution };
+    lane = await loadCatalogArchive(location, lane);
     if (lane.archive === null) return { action: "none", lane, receipt, execution };
     if (execution.occupied > 0) {
       throw new StoreError(
@@ -947,7 +971,7 @@ export async function relocateCatalogHome(
   if (planned.action === "finalize") return finalizeReceipt(context);
 
   return withCatalogRelocationLaneHeld(context, async ({ db: laneDb, meta }) => {
-    const locked = await readLaneSnapshot(location);
+    let locked = await readLaneSnapshot(location);
     if (
       locked.storeId !== meta.storeId ||
       locked.epoch !== meta.epoch ||
@@ -964,6 +988,7 @@ export async function relocateCatalogHome(
     }
     if (locked.pendingJournals.length > 0) throw pendingJournalRefusal(locked.pendingJournals);
     await assertNoOpenCompositeReservations(context);
+    if (!locked.carriesCatalog) locked = await loadCatalogArchive(location, locked);
 
     if (options.advanceExecution !== undefined) await options.advanceExecution();
     else await advanceExecutionSchema(context, options.operator, options.attestation);
@@ -1034,13 +1059,15 @@ export async function completeCatalogRelocation(context: StoreContext): Promise<
   if (location.mode === "remote" || !existsSync(location.dbPath)) return null;
   const receipt = await readCatalogRelocationReceipt(context);
   if (receipt === null) return null;
-  const lane = await readLaneSnapshot(location);
+  let lane = await readLaneSnapshot(location);
   if (receipt.phase === "done") {
     if (lane.carriesCatalog) throw completedReceiptBesideCatalog(receipt);
+    lane = await loadCatalogArchive(location, lane);
     validatedArchiveForReceipt(receipt, lane);
     return receipt;
   }
   if (lane.carriesCatalog) return receipt;
+  lane = await loadCatalogArchive(location, lane);
   validatedArchiveForReceipt(receipt, lane);
   const execution = await readExecutionSnapshot(context);
   if (

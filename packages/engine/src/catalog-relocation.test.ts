@@ -528,6 +528,27 @@ test("restore lineage preserves the original clone receipt and lets a later clon
   await expect(completeCatalogRelocation(cloneBContext)).rejects.toMatchObject({ code: "store.corrupt" });
 });
 
+test("a no-op upgrade ignores malformed restore history when no archive is needed", async () => {
+  const { context, location } = await laneAndContext("lazy-noop", undefined, 7);
+  await initExecution(context);
+  await upgradeCollaborationStore(context, "ops-engineer");
+  const historical = new DatabaseSync(location.dbPath);
+  try {
+    historical
+      .prepare(
+        "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
+          "values ('standalone', 'restore:historical-malformed', ?, ?, ?)",
+      )
+      .run("0".repeat(64), "{not-json", AT);
+  } finally {
+    historical.close();
+  }
+
+  expect((await preflightUpgrade(context)).action).toBe("none");
+  expect(await relocateCatalogHome(context, { operator: "ops-engineer" })).toBeNull();
+  expect(await completeCatalogRelocation(context)).toBeNull();
+});
+
 test("a shared archive refuses a populated later execution store instead of merging", async () => {
   const { cloneA, cloneBContext } = await sharedLaneClones("archive-occupied");
   await initExecution(cloneA.context);
