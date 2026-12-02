@@ -1,8 +1,8 @@
 # @mstar-harness/opencode-v2
 
-Morning Star harness plugin for [OpenCode](https://opencode.ai) 2.x, authored on the OpenCode V2 plugin SDK (`@opencode/plugin`, pinned to the exact `2.2.5` release).
+Morning Star harness plugin for [OpenCode](https://opencode.ai) 2.x, authored on the OpenCode V2 plugin SDK (`@opencode/plugin`, pinned to the exact `2.4.2` release).
 
-This is the harness's second, independent host package. It projects the same canonical assets — `mstar-*` skills, role agents, iteration commands — and the same engine-backed runtime gates as [`@mstar-harness/opencode`](../opencode/README.md), which stays the entry for OpenCode 1.x hosts on the V1 plugin API (`@opencode-ai/plugin` 1.4.8). The two packages share no runtime entry: install the one that matches your host generation.
+This is the harness's second, independent host package. It projects the same canonical assets — `mstar-*` skills, role agents, iteration commands — and the same engine-backed runtime gates as [`@mstar-harness/opencode`](../opencode/README.md), which stays the entry for OpenCode 1.x hosts on the V1 plugin API (`@opencode-ai/plugin` 1.19.6). The two packages share no runtime entry: install the one that matches your host generation.
 
 The published plugin is a `--target node` bundle for the OpenCode 2.x host process — a Node entry with a **Node >=24.18.0** floor (`node:sqlite`). The installer CLI is the same Node entrypoint with the same floor, including when it is invoked through `npx`: there is no second runtime to install for either entry.
 
@@ -55,7 +55,7 @@ For the V2 generation, one `init` pass writes:
 - **`plugins`** — the canonical `@mstar-harness/opencode-v2@latest` entry, appended after owned-slot dedupe. Owned slots are the V2 npm entries (string and `{package}` object forms), the V1 npm entries, and the legacy `morning-star@git+…` entries; every other entry keeps its position and shape.
 - **`agents.<role>.model`** — only for model overrides you supplied (`--pm-model`, `--dev-models`, …): the plural `agents` key, other keys preserved.
 - **`mcp.servers["morning-star"]`** — merged non-destructively with `{"type":"local","command":["npx","@mstar-harness/cli","mcp"]}`; an existing morning-star entry is never rewritten, and other servers and `mcp` keys survive.
-- **`$schema`** — preserved when present, never invented: the pinned `2.2.5` schema tag publishes no V2 `$schema` id, so the installer writes none. The V1 `$schema` pin is untouched and V1-only.
+- **`$schema`** — preserved when present, never invented: the pinned `2.4.2` schema tag publishes no V2 `$schema` id, so the installer writes none. The V1 `$schema` pin is untouched and V1-only.
 
 Preservation guarantees: repeat initialization is idempotent; the other generation's key (`plugin` vs `plugins`) is never deleted or rewritten; unrelated plugin entries — **including V2 `{package, options}` objects, not just strings** — keep their positions and shapes.
 
@@ -82,7 +82,7 @@ Explicit **non-claims**: **`patch`** (its input shape at the pinned SDK tag is n
 
 ## Verification status
 
-These claims are declaration- and source-grounded at the pinned SDK tag `2.2.5`, and the packaged artifact is exercised by a reproducible smoke (`npm pack` → temp-prefix install → a real Node child imports the installed entry and asserts the plugin id, the Effect lifecycle, the bundled agent/command/skill assets, a nested skill reference, and the engine metadata). **Installed-host behavior is not verified**: no OpenCode 2.x host run is claimed here.
+These claims are declaration- and source-grounded at the pinned SDK tag `2.4.2`, and the packaged artifact is exercised by a reproducible smoke (`npm pack` → temp-prefix install → a real Node child imports the installed entry and asserts the plugin id, the Effect lifecycle, the bundled agent/command/skill assets, a nested skill reference, and the engine metadata). **Installed-host behavior is not verified**: no OpenCode 2.x host run is claimed here.
 
 ## Docs
 

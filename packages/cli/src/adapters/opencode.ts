@@ -27,9 +27,10 @@ const UNRESOLVED_GENERATION_ANNOTATION =
 
 /**
  * V2 MCP server entry mirroring `packages/opencode/mcp.json`'s `morning-star`
- * row (`["npx","@mstar-harness/cli","mcp"]`). The V2 schema (tag v2.2.5
+ * row (`["npx","@mstar-harness/cli","mcp"]`). The V2 schema (tag v2.4.2
  * `Mcp.LocalConfig`) has no `enabled` key \u2014 `disabled` absent means enabled,
  * so the V2 translation carries `type` + `command` only.
+ * https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/mcp.ts
  */
 const MORNING_STAR_MCP_SERVER = { type: "local", command: ["npx", "@mstar-harness/cli", "mcp"] };
 
@@ -198,10 +199,11 @@ function mergeV2McpServer(config: Record<string, unknown>) {
 }
 
 /**
- * `$schema` pin rule (spec Q3): opencode v2.2.5 publishes no V2 `$schema` id
+ * `$schema` pin rule (spec Q3): opencode v2.4.2 publishes no V2 `$schema` id
  * (`OPENCODE_V2_CONFIG_SCHEMA` is null by the contracted fallback), so the V2
  * pass preserves any existing `$schema` and never invents one \u2014 deliberately
  * no write here.
+ * https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/config.ts
  */
 function applyV2Init(config: Record<string, unknown>, assignments: Record<string, string>) {
  return mergeV2McpServer(applyV2Assignments(updateV2PluginList(config), assignments));
@@ -324,7 +326,7 @@ function printV1Summary(tag: SummaryTag) {
 }
 
 function printV2Summary(tag: SummaryTag) {
- console.log(tag("v2", "Schema: preserved as-is (opencode v2.2.5 publishes no V2 $schema id \u2014 existing value kept, none invented)"));
+ console.log(tag("v2", "Schema: preserved as-is (opencode v2.4.2 publishes no V2 $schema id \u2014 existing value kept, none invented)"));
  console.log(tag("v2", `Plugin: ${OPENCODE_V2_PLUGIN} (ensured in \`plugins\`; owned slots deduped)`));
  console.log(tag("v2", `MCP: mcp.servers["morning-star"] \u2192 ["npx", "@mstar-harness/cli", "mcp"] (non-destructive merge)`));
  console.log(tag("v2", "Role models: left to OpenCode defaults (set agents.<role>.model in opencode.json only if you want overrides)"));

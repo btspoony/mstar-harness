@@ -380,7 +380,7 @@ async function readExecutionWriteRoute(harnessDir: string): Promise<ExecutionWri
  * error log channel.
  *
  * Blocking channel note (documented behavior): OpenCode's plugin API
- * (`@opencode-ai/plugin` 1.4.8) `tool.execute.before` returns
+ * (`@opencode-ai/plugin` 1.19.6) `tool.execute.before` returns
  * `Promise<void>` — there is no error/refusal return channel on this host.
  * The plugin therefore surfaces hard mode — the authority classes included —
  * as error-level log lines (captured into the OpenCode server log) + the
@@ -586,7 +586,7 @@ function validateDocByKind(doc: unknown, kind: HarnessDocKind): GateResult {
  * only — an example `**Enforcement**: hard` line in the task body does
  * not harden. *
  * Blocking channel note (documented behavior): OpenCode's plugin API
- * (`@opencode-ai/plugin` 1.4.8) `tool.execute.before` returns `Promise<void>`
+ * (`@opencode-ai/plugin` 1.19.6) `tool.execute.before` returns `Promise<void>`
  * — no error/refusal return channel on this host. The plugin therefore
  * surfaces hard mode as error-level log lines (captured into the OpenCode
  * server log) + the structured `hardBlocked` result; host bindings with a
@@ -767,7 +767,7 @@ export const MorningStarHarnessPlugin: Plugin = async () => {
  // this host cannot observe the dispatching agent (issue #156), so it
  // does not run here. Never modifies args and never throws in either
  // mode; `tool.execute.before` returns void on this host
- // (`@opencode-ai/plugin` 1.4.8 — no refusal channel), so a hard gate
+ // (packages/opencode/package.json pins `@opencode-ai/plugin` 1.19.6 — no refusal channel), so a hard gate
  // degrades to the explicit refusal-channel log below.
       if (input.tool === "task" && typeof prompt === "string") {
         const gate = validateDispatchAssignment(prompt);

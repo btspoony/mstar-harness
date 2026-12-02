@@ -10,8 +10,8 @@ import {
 /**
  * V2 `$schema` pin decision — preserve-don't-invent (spec Q3 `$schema` pin rule).
  *
- * Source: `@opencode/schema@2.2.5` (anomalyco/opencode tag
- * [`v2.2.5`](https://github.com/anomalyco/opencode/tree/v2.2.5))
+ * Source: `@opencode/schema@2.4.2` (anomalyco/opencode tag
+ * [`v2.4.2`](https://github.com/anomalyco/opencode/tree/v2.4.2))
  * `packages/schema/src/config.ts` declares `$schema` as `optional(Schema.String)`
  * with only a description annotation — **no published default id/URL** — so no
  * publishable V2 `$schema` id exists at the pinned tag. Package-level receipt:
@@ -40,7 +40,7 @@ export type OpencodeGeneration = "v1" | "v2";
 /**
  * Match the owned V2 plugin slot in the plural `plugins` array — string form
  * (`@mstar-harness/opencode-v2[@version]`) and the V2 `{package, options}`
- * object form (tag v2.2.5 `ConfigPlugin.Entry`).
+ * object form (tag v2.4.2 `ConfigPlugin.Entry`).
  */
 export function isMstarHarnessOpencodeV2Slot(plugin: unknown): boolean {
  if (typeof plugin === "string") return isV2SlotName(plugin);

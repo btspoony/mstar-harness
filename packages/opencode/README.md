@@ -26,7 +26,7 @@ npx @mstar-harness/cli init --target opencode
 
 That command executes the CLI's Node-shebang bin, so it needs **Node >=24.18.0** on PATH — `npx` fetches the package but does not supply the runtime. The equivalent explicit form is `node node_modules/@mstar-harness/cli/dist/mstar-harness.js init --target opencode`.
 
-**OpenCode 2.x hosts:** this package targets the OpenCode 1.x plugin API (`@opencode-ai/plugin` 1.4.8) — on OpenCode 2.x install [`@mstar-harness/opencode-v2`](../opencode-v2/README.md) instead. The installer selects the generation from your host version (`opencode --version`); pass `--opencode-generation <v1|v2>` to override.
+**OpenCode 2.x hosts:** this package targets the OpenCode 1.x plugin API (`@opencode-ai/plugin` 1.19.6) — on OpenCode 2.x install [`@mstar-harness/opencode-v2`](../opencode-v2/README.md) instead. The installer selects the generation from your host version (`opencode --version`); pass `--opencode-generation <v1|v2>` to override.
 
 ## What you get
 
@@ -46,7 +46,7 @@ The plugin registers a `tool.execute.before` hook for `write`/`edit` tools that 
 - a write to a retired project register while the store is the **active** authority is decided as `project.register.retired`; before activation (no store, or a staged store) the register keeps its ordinary shape validation;
 - an authority the route cannot read — below-floor runtime, missing `node:sqlite`, or a corrupt/busy store — is decided fail-closed (`store.authority-unavailable`, carrying the engine's own refusal code).
 
-**Authority protection is warn-only on this host.** OpenCode's plugin API (`@opencode-ai/plugin` 1.4.8) types `tool.execute.before` as `Promise<void>` — there is no abort or refusal return channel — so the hook cannot stop the tool call. The three authority decisions above are unconditional (they ignore the soft/hard enforcement axis, because re-creating a retired authority is not a document-validity question) and are surfaced as error-level log lines with `hardBlocked: true` set in-process, **but the write still executes**. Do not rely on this host to stop a hand write of the authority bytes; dsh, omp and the ZCode hook enforce the same decisions for real. When OpenCode gains a refusal channel, the existing `hardBlocked` result is what gets wired to abort.
+**Authority protection is warn-only on this host.** OpenCode's plugin API (`@opencode-ai/plugin` 1.19.6) types `tool.execute.before` as `Promise<void>` — there is no abort or refusal return channel — so the hook cannot stop the tool call. The three authority decisions above are unconditional (they ignore the soft/hard enforcement axis, because re-creating a retired authority is not a document-validity question) and are surfaced as error-level log lines with `hardBlocked: true` set in-process, **but the write still executes**. Do not rely on this host to stop a hand write of the authority bytes; dsh, omp and the ZCode hook enforce the same decisions for real. When OpenCode gains a refusal channel, the existing `hardBlocked` result is what gets wired to abort.
 
 Everything else keeps the original behaviour — `{HARNESS_DIR}/status.json` / snapshot writes are validated against the engine schema and reported as warnings, soft-enforced writes pass silently, and the hook never modifies a write.
 
