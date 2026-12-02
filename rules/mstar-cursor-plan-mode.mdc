@@ -9,16 +9,17 @@ When the Morning Star harness plugin or `/pm` is active and Cursor **Plan mode**
 
 ## SSOT vs CreatePlan
 
-- **SSOT** for plans and status: **`{HARNESS_DIR}`** (default `.mstar/`, legacy `.agents/`) — `{PLAN_DIR}/<plan-id>-<name>.md`, `{HARNESS_DIR}/status.json`, specs under `{SPECS_DIR}` when used.
+- Under ACTIVE, execution authority is `{HARNESS_DIR}/store.db` (fixed `.mstar/`). The main plan `{PLAN_DIR}/<plan-id>-<name>.md` remains an authored artifact; specs under `{SPECS_DIR}` when used. Read state via `mstar status validate` / `mstar plan show`; mutate only through public workflow/plan verbs. `.agents/` holds tracked corpora only and is never a harness root.
 - **CreatePlan** is a **session mirror** only; do not treat the Cursor plan file URI as the only plan record.
+- A control root with no ACTIVE store has no execution authority: bootstrap it with `mstar harness scaffold` + `mstar store init` (or `mstar store upgrade` to import historical file state), or track the work in conversation (no-plan mode). Root `status.json`, workflow snapshots, and session envelopes are read-only migration inputs — the retired file route refuses reads and writes (`execution.consumer-not-ready` / `execution.direct-write-refused`).
 
 ## CreatePlan todos (mandatory prefix)
 
 Before any implement/code todo, CreatePlan **must** list these three bootstrap todos (in order) and complete them on disk:
 
-1. **`harness-init`** — create harness dirs + initialize `status.json` from template when missing
-2. **`spec-register`** — add `plans[]` row with `plan_id` and `file` path
-3. **`mirror-plan`** — write the SSOT main plan markdown under `.mstar/plans/` (or resolved `{PLAN_DIR}`)
+1. **`harness-init`** — `{HARNESS_DIR}/`, `{PLAN_DIR}/`, process-artifact gitignore via `mstar harness scaffold`, then `mstar store init` for the ACTIVE store (or `mstar store upgrade` for historical file state)
+2. **`mirror-plan`** — write the SSOT main plan markdown under `.mstar/plans/` (or resolved `{PLAN_DIR}`)
+3. **`spec-register`** — ACTIVE registry/workflow/plan rows via `mstar workflow register`; prepared inputs via `mstar plan prepare`
 
 ## Implement todo done gate
 
@@ -27,7 +28,7 @@ Do **not** mark an implement todo complete until:
 - `git commit` on the authorized Working branch for that **task id** (no end-of-plan batch commit unless PM allowed)
   Each todo's commit uses the configured identity; missing/failing identity is Blocked, never fabricate or use `-c` identity overrides → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
 - matching checkbox `- [x]` in the SSOT plan file
-- `status.json` updated when the coordination round requires it
+- execution state (PM only): the appropriate public `mstar plan` verb for store-backed status
 - evidence: real `git log -1 --format='%h %an <%ae>'`
 
 ## Drift and paths
@@ -53,10 +54,10 @@ When the user clicks **Build** or Cursor switches from Plan mode to Agent mode:
 - Treat Build as **resume**, not as a replay of `/pm`.
 - Before editing product files, reload the Morning Star entry: `mstar-harness-core` → `mstar-host` Cursor reference → `cursor-plan-mode-bridge`.
 - If the plan belongs to Morning Star, default to `project-manager` orchestration: plan/status upkeep is allowed; implementation, tests, review, and ops execution must be dispatched.
-- Do not start an implement/code todo until the SSOT plan exists, `status.json` contains the `plan_id`, and the task has a PM Assignment with `Execute as`, `Delegation`, `Working branch` or `Branch policy`, and SSOT `Plan Path`.
+- Do not start an implement/code todo until the SSOT plan exists, `mstar status validate` / `mstar plan show` confirms the registered workflow/plan row, and the task has a PM Assignment with `Execute as`, `Delegation`, `Working branch` or `Branch policy`, and SSOT `Plan Path`.
 - If any field is missing, report **Blocked** and restore the harness state before implementation.
 - For Phase 1 Build: resume the **same** open CreatePlan carrier. Do not replay approved feedback; if the current prototype is unconfirmed, finish its checkpoint **before** formal authoring. Then follow the bridge's selected Review & Edit (mandatory writer last), PM lock and integration sequence. **Design approval is not implementation authorization; Build cannot substitute for current-prototype approval.**
 
 ## Detail
 
-Read **`mstar-host`** → `references/cursor-plan-mode-bridge.md` for templates and checklists. Conflict with harness invariants → **`mstar-harness-core`** wins.
+Shared contract → **`mstar-host`** → `references/_shared/plan-mode-bridge-core.md`. Cursor specifics → **`mstar-host`** → `references/cursor-plan-mode-bridge.md`. Conflict with harness invariants → **`mstar-harness-core`** wins.

@@ -40,8 +40,8 @@ Before first **CreatePlan**: Read `mstar-conventions`, `mstar-artifacts`, Prepar
 | Todo ID | Purpose |
 |---------|---------|
 | `harness-init` | Init `{HARNESS_DIR}`, `{PLAN_DIR}`, process-artifact gitignore set (`plans/`, `iterations/`, `sdd/`, `status.json`, `workflows/`, `projects/`, …) via `mstar harness scaffold`, then `mstar store init` for the ACTIVE store |
-| `spec-register` | Register store-backed workflow/plan rows through `mstar workflow register`; prepare via `mstar plan prepare` + spec stub if applicable |
 | `mirror-plan` | Write SSOT main plan under `{PLAN_DIR}/` |
+| `spec-register` | Register store-backed workflow/plan rows through `mstar workflow register`; the plan document already exists, because registration reads it; prepare via `mstar plan prepare` + spec stub if applicable |
 
 Each **implement todo**: per–task-ID **git commit** on the Assignment front matter `working_branch` → SSOT `- [x]` → PM public plan-state update in store.db → `git log -1 --format='%h %an <%ae>'` evidence.
 Each implement todo's commit uses the configured identity; missing/failing identity is Blocked, never fabricate or use `-c` identity overrides → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
