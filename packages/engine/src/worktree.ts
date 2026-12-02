@@ -889,9 +889,11 @@ export type CommitBoundaryInput = {
  * reverse-topological walk; a longer range is refused as
  * `worktree.commit.range-too-large`. `timeoutMs` defaults to the scoped
  * command's own 10000 ms (independent of `MSTAR_GIT_PROBE_TIMEOUT_MS`) and
- * supports 1..2147483647. `signal` cancellation stops new boundaries,
- * terminates the active command tree, and still runs the bounded cleanup
- * before the check returns `worktree.commit.cancelled`.
+ * supports 1..2147483647. `signal` cancellation stops scheduling new
+ * boundaries, attempts to signal the active command tree (POSIX process group,
+ * direct child on Windows), and runs the bounded cleanup before the check
+ * returns `worktree.commit.cancelled`; the bounded return does not confirm that
+ * a descendant exited.
  */
 export type CommitBoundaryOptions = {
   gitPath?: string;
@@ -1128,9 +1130,11 @@ function boundaryOutputTail(output: string): string {
  * the owned group is signalled at the bound and again when the command exits
  * on its own (a SIGKILL attempt into the POSIX process group, or the direct
  * child on win32), and a grace timer bounds the return even when a descendant
- * escaped the group. Aborting
- * `opts.signal` stops new boundaries, terminates the active command tree, and
- * still runs the bounded cleanup before returning `worktree.commit.cancelled`.
+ * escaped the group. Aborting `opts.signal` stops scheduling new boundaries,
+ * attempts to signal the active command tree (POSIX process group, direct
+ * child on Windows), and runs the bounded cleanup before returning
+ * `worktree.commit.cancelled`; the bounded return does not confirm that a
+ * descendant exited.
  *
  * The command runs in a FRESH checkout, so install/build prerequisites belong
  * to `testCommand`; the engine never defaults a command and never runs a
@@ -1391,9 +1395,9 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
         "high",
         "worktree.commit.range-too-large",
         `range "${base}..${head}" has ${commits.length} commits, above the admitted maxCommits=${maxCommits} - refusing instead of running an unbounded boundary matrix`,
-        maxCommits < COMMIT_BOUNDARY_MAX_MATRIX
-          ? `Raise maxCommits up to ${COMMIT_BOUNDARY_MAX_MATRIX}, or split base..head into smaller slices and validate each slice; rerun per slice.`
-          : `Split base..head into smaller slices and validate each slice; maxCommits is already at the ${COMMIT_BOUNDARY_MAX_MATRIX}-commit ceiling.`,
+        commits.length > COMMIT_BOUNDARY_MAX_MATRIX
+          ? `Narrow base..head or split it into slices; ${commits.length} commits exceed the ${COMMIT_BOUNDARY_MAX_MATRIX}-commit ceiling, so raising maxCommits cannot admit them.`
+          : `Raise maxCommits to at least ${commits.length} (up to ${COMMIT_BOUNDARY_MAX_MATRIX}), or split base..head into smaller slices and validate each slice; rerun per slice.`,
       ),
     );
     return gate(violations);
