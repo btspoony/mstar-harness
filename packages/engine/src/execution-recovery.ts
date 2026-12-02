@@ -276,6 +276,9 @@ const DSH_LEGACY_PROVENANCE_MIGRATION_VERSION =
   MIGRATIONS.find((migration) => migration.name === "dsh-ledger-legacy-provenance")?.version ?? Number.POSITIVE_INFINITY;
 const EXECUTION_INTENTS_MIGRATION_VERSION =
   MIGRATIONS.find((migration) => migration.name === "execution-collaboration-intents")?.version ?? Number.POSITIVE_INFINITY;
+/** The migration that archived terminal legacy composite rows beside the ledger. */
+const EXECUTION_LEGACY_INTENTS_MIGRATION_VERSION =
+  MIGRATIONS.find((migration) => migration.name === "catalog-relocation")?.version ?? Number.POSITIVE_INFINITY;
 
 /** §4.3: the canonical control harness root that owns this context's store. */
 function controlRootOf(context: StoreContext): string {
@@ -497,6 +500,34 @@ const AUTHORITY_TABLES: readonly AuthorityTable[] = [
   },
   {
     domain: "execution",
+    table: "execution_collaboration_intents_legacy",
+    columns: [
+      "execution_store_id",
+      "execution_epoch",
+      "operation_id",
+      "kind",
+      "request_hash",
+      "workflow_id",
+      "plan_id",
+      "actor",
+      "expected_token",
+      "reserved_revision",
+      "target_json",
+      "frozen_payload",
+      "phase",
+      "receipt_json",
+      "cause_code",
+      "cause_message",
+      "cause_details_json",
+      "created_at",
+      "updated_at",
+      "archived_at",
+    ],
+    orderBy: "execution_epoch, operation_id",
+    key: (row) => `legacy-composite:${text(row, "execution_epoch")}/${text(row, "operation_id")}`,
+  },
+  {
+    domain: "execution",
     table: "execution_migrations",
     columns: [
       "manifest_id",
@@ -569,6 +600,7 @@ const REPLACEMENT_ORDER: readonly string[] = [
   "execution_inputs",
   "execution_operations",
   "execution_collaboration_intents",
+  "execution_collaboration_intents_legacy",
   "execution_migrations",
   "dsh_ledger_events",
   "dsh_accepted_identities",
@@ -2165,6 +2197,15 @@ export async function exportExecutionState(context: StoreContext): Promise<Execu
               .prepare("select workflow_id, revision, state_json, created_at, updated_at from execution_workflows order by workflow_id")
               .all() as Array<Record<string, unknown>>)
           : [];
+      // see packages/engine/src/store-db.ts - // invariant: The terminal legacy composite rows v24 archived are evidence, not a loss: they
+      // ride the diagnostic export verbatim (every stored column plus `archived_at`).
+      const legacyCompositeIntents =
+        handle.schemaVersion >= EXECUTION_LEGACY_INTENTS_MIGRATION_VERSION &&
+        tableNamesOn(handle.db).has("execution_collaboration_intents_legacy")
+          ? (handle.db
+              .prepare("select * from execution_collaboration_intents_legacy order by execution_epoch, operation_id")
+              .all() as Array<Record<string, unknown>>)
+          : [];
 
       const payload = {
         format: "execution-diagnostic-v1",
@@ -2186,6 +2227,7 @@ export async function exportExecutionState(context: StoreContext): Promise<Execu
           updatedAt: text(row, "updated_at"),
         })),
         sources: governing === null ? [] : sourceStatusOf(root, governing.manifest_json),
+        legacyCompositeIntents,
         workflows: workflows.map((workflow) => {
           const workflowId = text(workflow, "workflow_id");
           return {

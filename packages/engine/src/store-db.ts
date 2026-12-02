@@ -2139,15 +2139,24 @@ alter table project_milestones drop column target;
  *
  * The composite reservation ledger is rebuilt because a CHECK cannot be
  * altered: registration and minimal import are one execution transaction now,
- * so only the composites that still write issues survive. A lane that still
- * holds a row of a retired kind cannot cross this version - its producer is
- * gone, so the row could never be replayed or settled, and dropping it would
- * silently release or erase a reservation the operator must first inspect.
- * The staged copy therefore aborts on such a row (the guard trigger) before any
- * table changes, leaving every row, its frozen payload and the recorded version
- * exactly as they were. Rows of the surviving kinds are copied verbatim and the
- * pending-plan index is restored - a live reservation is exactly what a rebuild
- * must not lose.
+ * so only the composites that still write issues survive. Rows a 5.0.1 release
+ * wrote under `execution-register` or `execution-import` split by phase, because
+ * only one of them needs a decision:
+ *
+ * - already settled (`declined`/`confirmed`): copied verbatim, before the live
+ *   ledger changes, into `execution_collaboration_intents_legacy` with
+ *   `archived_at` = migration time. The archive keeps the evidence (including
+ *   the frozen payload, receipt and decline cause) and is part of the execution
+ *   authority inventory, so a diagnostic export and a recovery preview still
+ *   see it.
+ * - still `prepared`: a live reservation. Dropping it would silently release or
+ *   erase an operation whose collaboration half may already be durable, so the
+ *   staged copy's guard trigger aborts the whole migration; the operator
+ *   releases the row first and the retry archives it like any terminal row.
+ *
+ * On the clean path the surviving rows are copied verbatim and the pending-plan
+ * index is restored - a live reservation is exactly what a rebuild must not
+ * lose.
  */
 export const MIGRATION_24_SQL = `
 create table catalog_relocation(
@@ -2161,6 +2170,42 @@ create table catalog_relocation(
   staged_at text not null,
   done_at text
 );
+create table execution_collaboration_intents_legacy(
+  execution_store_id text not null,
+  execution_epoch integer not null check (execution_epoch > 0),
+  operation_id text not null,
+  kind text not null,
+  request_hash text not null,
+  workflow_id text,
+  plan_id text,
+  actor text not null,
+  expected_token text not null,
+  reserved_revision integer not null check (reserved_revision > 0),
+  target_json text not null,
+  frozen_payload text not null,
+  phase text not null check (phase in ('prepared','declined','confirmed')),
+  receipt_json text,
+  cause_code text,
+  cause_message text,
+  cause_details_json text,
+  created_at text not null,
+  updated_at text not null,
+  archived_at text not null,
+  primary key (execution_store_id, execution_epoch, operation_id)
+);
+insert into execution_collaboration_intents_legacy(
+  execution_store_id, execution_epoch, operation_id, kind, request_hash, workflow_id, plan_id, actor, expected_token,
+  reserved_revision, target_json, frozen_payload, phase, receipt_json, cause_code, cause_message, cause_details_json,
+  created_at, updated_at, archived_at
+)
+select
+  execution_store_id, execution_epoch, operation_id, kind, request_hash, workflow_id, plan_id, actor, expected_token,
+  reserved_revision, target_json, frozen_payload, phase, receipt_json, cause_code, cause_message, cause_details_json,
+  created_at, updated_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+from execution_collaboration_intents
+where kind in ('execution-register','execution-import') and phase in ('declined','confirmed');
+create index execution_collaboration_intents_legacy_kind_phase
+  on execution_collaboration_intents_legacy(kind, phase);
 create table execution_collaboration_intents_v24_stage as
   select * from execution_collaboration_intents where 0;
 create trigger execution_collaboration_intents_v24_legacy_guard
@@ -2169,7 +2214,9 @@ when new.kind not in ('residual-add','residual-close','issue-move')
 begin
   select raise(abort, 'catalog.relocation-pending-composite');
 end;
-insert into execution_collaboration_intents_v24_stage select * from execution_collaboration_intents;
+insert into execution_collaboration_intents_v24_stage
+select * from execution_collaboration_intents
+where not (kind in ('execution-register','execution-import') and phase in ('declined','confirmed'));
 drop table execution_collaboration_intents;
 create table execution_collaboration_intents(
   execution_store_id text not null,

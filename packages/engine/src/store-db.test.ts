@@ -21,6 +21,7 @@ import { DatabaseSync } from "node:sqlite";
 import { applyStoreMigration, planStoreMigration } from "./store-migrate.js";
 import { historicalStore } from "./store-migration-fixtures.js";
 import { upgradeStoreMinimal } from "./execution-minimal-import.js";
+import { exportExecutionState } from "./execution-recovery.js";
 import { ACTIVATION_PROTOCOL_VERSION, activateStore, backupStore, ensureCollaborationAuthority } from "./store-activation.js";
 import { readCollaborationStage } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
@@ -944,7 +945,81 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
     }
   });
 
-  test("a store holding a retired-kind reservation refuses the upgrade and keeps every row and its payload", async () => {
+  test("terminal legacy reservations are archived verbatim and stay exportable", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-archive-"));
+    const previous = MIGRATIONS.find((migration) => migration.name === "execution-issue-move-intent")!.version;
+    const db = historicalStore(dir, previous);
+    try {
+      const insert = db.prepare(INTENT_INSERT);
+      insert.run("op-residual", "residual-add", "plan-a", '{"frozen":"residual"}', "prepared", null);
+      insert.run("op-register", "execution-register", "plan-b", '{"frozen":"register"}', "declined", null);
+      insert.run("op-import", "execution-import", null, '{"frozen":"import"}', "confirmed", '{"receipt":"import"}');
+    } finally {
+      db.close();
+    }
+
+    expect(await upgradeStore({ harnessDir: dir })).toEqual({ schemaVersion: MIGRATIONS.length });
+    const upgraded = new DatabaseSync(join(dir, "store.db"));
+    try {
+      expect(
+        upgraded.prepare("select operation_id, kind, phase from execution_collaboration_intents order by operation_id").all(),
+      ).toEqual([{ operation_id: "op-residual", kind: "residual-add", phase: "prepared" }]);
+      // see packages/engine/src/store-db.ts - // invariant: The settled legacy rows move verbatim, with their receipt and frozen payload, and
+      // carry one migration-time stamp.
+      expect(
+        upgraded
+          .prepare(
+            "select operation_id, kind, phase, frozen_payload, receipt_json, archived_at is not null as archived " +
+              "from execution_collaboration_intents_legacy order by operation_id",
+          )
+          .all(),
+      ).toEqual([
+        {
+          operation_id: "op-import",
+          kind: "execution-import",
+          phase: "confirmed",
+          frozen_payload: '{"frozen":"import"}',
+          receipt_json: '{"receipt":"import"}',
+          archived: 1,
+        },
+        {
+          operation_id: "op-register",
+          kind: "execution-register",
+          phase: "declined",
+          frozen_payload: '{"frozen":"register"}',
+          receipt_json: null,
+          archived: 1,
+        },
+      ]);
+      expect(
+        upgraded
+          .prepare(
+            "select name from sqlite_master where type = 'index' and name = 'execution_collaboration_intents_legacy_kind_phase'",
+          )
+          .all(),
+      ).toHaveLength(1);
+      const milestoneColumns = (upgraded.prepare("pragma table_info(project_milestones)").all() as Array<{ name?: string }>).map(
+        (column) => column.name,
+      );
+      expect(milestoneColumns).toContain("effort_sessions");
+    } finally {
+      upgraded.close();
+    }
+
+    const exported = JSON.parse((await exportExecutionState({ harnessDir: dir })).canonicalJson) as {
+      legacyCompositeIntents?: Array<Record<string, unknown>>;
+    };
+    expect(exported.legacyCompositeIntents?.map((row) => row.operation_id)).toEqual(["op-import", "op-register"]);
+    expect(exported.legacyCompositeIntents?.find((row) => row.operation_id === "op-import")).toMatchObject({
+      kind: "execution-import",
+      phase: "confirmed",
+      frozen_payload: '{"frozen":"import"}',
+      receipt_json: '{"receipt":"import"}',
+      archived_at: expect.any(String),
+    });
+  });
+
+  test("a store holding a prepared retired-kind reservation refuses the upgrade and keeps every row and its payload", async () => {
     const dir = mkdtempSync(join(ROOT, "catalog-relocation-legacy-"));
     const previous = MIGRATIONS.find((migration) => migration.name === "execution-issue-move-intent")!.version;
     const db = historicalStore(dir, previous);
@@ -965,10 +1040,16 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
     const refused = new DatabaseSync(join(dir, "store.db"));
     try {
       // see packages/engine/src/store-db.ts - // invariant: The whole pending batch rolled back: v23's effort column and the earlier
-      // versions' ledgers are exactly as they were, and v24's receipt table never appeared.
+      // versions' ledgers are exactly as they were, no archive table or relocation receipt appeared, and
+      // the terminal row was not archived out from under the refused migration.
       expect(refused.prepare("select max(version) as version from schema_version").get()).toEqual({ version: previous });
       expect(
         refused.prepare("select name from sqlite_master where type = 'table' and name = 'catalog_relocation'").all(),
+      ).toEqual([]);
+      expect(
+        refused
+          .prepare("select name from sqlite_master where type = 'table' and name = 'execution_collaboration_intents_legacy'")
+          .all(),
       ).toEqual([]);
       const milestoneColumns = (refused.prepare("pragma table_info(project_milestones)").all() as Array<{ name?: string }>).map(
         (column) => column.name,
@@ -984,7 +1065,7 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
         { operation_id: "op-register", kind: "execution-register", phase: "prepared", frozen_payload: '{"frozen":"register"}', receipt_json: null },
         { operation_id: "op-residual", kind: "residual-add", phase: "prepared", frozen_payload: '{"frozen":"residual"}', receipt_json: null },
       ]);
-      refused.prepare("delete from execution_collaboration_intents where kind in ('execution-register','execution-import')").run();
+      refused.prepare("delete from execution_collaboration_intents where kind = 'execution-register'").run();
     } finally {
       refused.close();
     }
@@ -995,6 +1076,11 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
       expect(
         upgraded.prepare("select operation_id, kind, frozen_payload from execution_collaboration_intents order by operation_id").all(),
       ).toEqual([{ operation_id: "op-residual", kind: "residual-add", frozen_payload: '{"frozen":"residual"}' }]);
+      expect(
+        upgraded
+          .prepare("select operation_id, kind, phase, receipt_json from execution_collaboration_intents_legacy order by operation_id")
+          .all(),
+      ).toEqual([{ operation_id: "op-import", kind: "execution-import", phase: "confirmed", receipt_json: '{"receipt":"import"}' }]);
       expect(
         upgraded.prepare("select name from sqlite_master where type = 'table' and name = 'catalog_relocation'").all(),
       ).toHaveLength(1);
