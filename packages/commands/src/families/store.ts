@@ -171,6 +171,8 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
           ? "Restore Git access to the canonical origin and the protected selector ref, then inspect mstar store collaboration remote status --harness <abs>; the Host Agent refreshes the scope and resubmits mstar store collaboration remote observe --input <file|->. A required read is never answered from local rows."
           : code === "migration.output-exists"
             ? "Choose a new absolute --out path: a migration manifest is create-only and never overwrites an existing file. The existing file is unchanged."
+          : code === "remote.operation-conflict"
+            ? "A recorded migration item already carries different content under this migration id. Restore the recorded content, or export the changed project under a NEW --migration-id; only a provably-unsent abandoned attempt is re-admitted, and its window re-run is that retry."
           : code === "migration.publish-failed"
             ? "Resolve the named filesystem condition (permissions, space or a missing directory), then rerun the same migrate-export with the same --out; no temp file remains and any existing file is unchanged."
           : code === "remote.intent-not-found" || code === "remote.dispatch-refused"

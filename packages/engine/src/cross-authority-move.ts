@@ -3276,7 +3276,7 @@ function observedRows(observed: ObservedMoveSubject, member: keyof ObservedMoveS
   return Array.isArray(value) ? (value as Array<Record<string, unknown>>) : [];
 }
 
-function moveCopyOfRemoteSubject(observed: ObservedMoveSubject): MoveCopy {
+export function moveCopyOfRemoteSubject(observed: ObservedMoveSubject): MoveCopy {
   return {
     issue: {
       project_id: observed.projectId,
@@ -3338,7 +3338,7 @@ function moveCopyOfRemoteSubject(observed: ObservedMoveSubject): MoveCopy {
       actor: observedText(row.actor),
       reason: observedText(row.reason),
       occurred_at: observedText(row.occurredAt),
-      recorded_at: observedText(row.occurredAt),
+      recorded_at: observedNullableText(row.recordedAt) ?? observedText(row.occurredAt),
       issue_revision: typeof row.issueRevision === "number" ? row.issueRevision : 0,
     })),
     relations: observedRows(observed, "relations").map((row) => ({
