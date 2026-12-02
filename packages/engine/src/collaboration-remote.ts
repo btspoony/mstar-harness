@@ -40,7 +40,15 @@ import {
 } from "./collaboration-identity.js";
 import { withCollaborationLockFile } from "./collaboration-cutover.js";
 import { declinedReservationCause } from "./execution-store.js";
-import { StoreError, nowRfc3339, type StoreContext, type StoreDb, type StoreErrorCode } from "./store-db.js";
+import {
+  StoreError,
+  nowRfc3339,
+  readExecutionReservationRowsSync,
+  type StoreContext,
+  type StoreDb,
+  type StoreErrorCode,
+} from "./store-db.js";
+import { remoteCompositeEntryOperationId, remoteCompositeOperationId } from "./composite-identity.js";
 
 let remoteBindTransitionGapForTest: (() => void) | undefined;
 export function setRemoteBindTransitionGapForTest(callback: (() => void) | undefined): void {
@@ -2714,54 +2722,216 @@ function confirmedEffectOf(db: StoreDb, operationId: string): RemoteConfirmedEff
   }
 }
 
-/** One reservation-owned provider entry, read INSIDE a held remote-cache lane. */
-export type ReservedRemoteEntry = Readonly<{
+/** One link of an intent's resolution chain, read from the held remote-cache lane. */
+export type OutboxChainStep = Readonly<{
   operationId: string;
   state: RemoteIntentState;
+  resolvedBy: string | null;
   attemptId: string | null;
-  confirmed: Readonly<{ recordId: string; issueRef: string | null }> | null;
 }>;
 
 /**
- * note: The provider entries one composite reservation owns, read from the held
- * remote-cache lane (never through a second connection). A confirmed entry is
- * returned with its receipt's record id and issue reference so a release records
- * the durable evidence without rewiring the intent; a confirmed entry whose
- * receipt is unreadable refuses instead of being reported as effect-free.
+ * The tail of one intent's resolution chain. `confirm`/`abandoned` may be
+ * reached through `resolved_by` links; `enqueued` means the tail is still
+ * unsent (plain, or an undispatched replacement); `unconfirmed` and `conflict`
+ * are the two states that still allow a provider effect; `damaged` is a cycle
+ * or a link to a missing row.
  */
-export function readReservedRemoteEntries(db: StoreDb, operationIds: readonly string[]): ReservedRemoteEntry[] {
-  const select = db.prepare("select state, attempt_id from remote_outbox where operation_id = ?");
-  const entries: ReservedRemoteEntry[] = [];
-  for (const operationId of operationIds) {
-    const row = select.get(operationId) as { state?: unknown; attempt_id?: unknown } | undefined;
-    if (row === undefined) continue;
+export type OutboxChainTail = Readonly<{
+  kind: "absent" | "confirmed" | "abandoned" | "enqueued" | "unconfirmed" | "conflict" | "damaged";
+  tail: string | null;
+  confirmed: Readonly<{ recordId: string; issueRef: string | null }> | null;
+  steps: readonly OutboxChainStep[];
+}>;
+
+/**
+ * note: Follow one intent's `resolved_by` chain inside the caller's held lane
+ * (never a second connection). Every step is returned so a release can record
+ * the conflicts it followed while leaving every row byte-identical; a chain
+ * that cycles or names a missing row is `damaged` with the visited ids, and a
+ * confirmed tail whose receipt cannot be proved refuses instead of being
+ * reported as effect-free.
+ */
+export function readOutboxChain(db: StoreDb, operationId: string): OutboxChainTail {
+  const select = db.prepare("select state, resolved_by, attempt_id from remote_outbox where operation_id = ?");
+  const steps: OutboxChainStep[] = [];
+  const visited = new Set<string>();
+  let cursor: string | null = operationId;
+  while (cursor !== null) {
+    if (visited.has(cursor)) return { kind: "damaged", tail: null, confirmed: null, steps };
+    visited.add(cursor);
+    const row = select.get(cursor) as { state?: unknown; resolved_by?: unknown; attempt_id?: unknown } | undefined;
+    if (row === undefined) {
+      if (steps.length === 0) return { kind: "absent", tail: null, confirmed: null, steps };
+      return { kind: "damaged", tail: null, confirmed: null, steps };
+    }
     if (!REMOTE_INTENT_STATES.includes(row.state as RemoteIntentState)) {
-      throw malformedIntent(operationId, "carries no readable outbox state");
+      throw malformedIntent(cursor, "carries no readable outbox state");
     }
     const state = row.state as RemoteIntentState;
-    const effect = state === "confirmed" ? confirmedEffectOf(db, operationId) : null;
-    if (state === "confirmed" && effect === null) {
-      throw new StoreError(
-        "collaboration.unreadable",
-        `Provider entry ${operationId} is confirmed but its receipt cannot be proved, so it is never reported as abandoned ` +
-          `or absent. Inspect it with mstar store collaboration remote outbox-show --harness <abs> --operation ${operationId}.`,
-        { operationId, state },
-      );
-    }
-    entries.push({
-      operationId,
+    const resolvedBy = typeof row.resolved_by === "string" ? row.resolved_by : null;
+    steps.push({
+      operationId: cursor,
       state,
+      resolvedBy,
       attemptId: typeof row.attempt_id === "string" ? row.attempt_id : null,
-      confirmed:
-        effect === null
-          ? null
-          : {
-              recordId: effect.recordId,
-              issueRef: effect.event.change.kind === "project-replace" ? null : effect.event.change.issueRef,
-            },
     });
+    if (state === "conflict") {
+      if (resolvedBy === null) return { kind: "conflict", tail: cursor, confirmed: null, steps };
+      cursor = resolvedBy;
+      continue;
+    }
+    if (state === "confirmed") {
+      const effect = confirmedEffectOf(db, cursor);
+      if (effect === null) {
+        throw new StoreError(
+          "collaboration.unreadable",
+          `Provider entry ${cursor} is confirmed but its receipt cannot be proved, so it is never reported as abandoned ` +
+            `or absent. Inspect it with mstar store collaboration remote outbox-show --harness <abs> --operation ${cursor}.`,
+          { operationId: cursor, state },
+        );
+      }
+      return {
+        kind: "confirmed",
+        tail: cursor,
+        confirmed: {
+          recordId: effect.recordId,
+          issueRef: effect.event.change.kind === "project-replace" ? null : effect.event.change.issueRef,
+        },
+        steps,
+      };
+    }
+    if (state === "abandoned") return { kind: "abandoned", tail: cursor, confirmed: null, steps };
+    if (state === "unconfirmed") return { kind: "unconfirmed", tail: cursor, confirmed: null, steps };
+    // An enqueued row that somehow holds an attempt is not provably unsent.
+    return {
+      kind: steps.at(-1)!.attemptId === null ? "enqueued" : "unconfirmed",
+      tail: cursor,
+      confirmed: null,
+      steps,
+    };
   }
-  return entries;
+  return { kind: "damaged", tail: null, confirmed: null, steps };
+}
+
+/**
+ * invariant: The dispatch-time reservation fence. A provider intent frozen under a composite
+ * reservation is sent only while that reservation is still `prepared`: a release that settled the
+ * execution decline but rolled its lane writes back (the documented crash window) must leave no
+ * dispatchable entry. The fence runs inside the held lane, before scope/base checks and before any
+ * permit, and only for the `enqueued` branch that issues one.
+ *
+ * The persisted `execution_key_json` names the INTENT (`operationId` is the frozen intent's id, as
+ * `intentExecutionKey` proves at freeze time), so the owning reservation is found by re-deriving
+ * the ids the freeze wrote (`remoteCompositeOperationId` / `remoteCompositeEntryOperationId`) across
+ * the reservations of that store epoch. An intent whose owner cannot be proved refuses rather than
+ * sending under an unproven owner.
+ */
+function assertReservationDispatchable(context: StoreContext, key: RemoteIntentExecutionKey): void {
+  const rows = readExecutionReservationRowsSync(context, key.executionStoreId, key.executionEpoch);
+  let owner: (typeof rows)[number] | null = null;
+  for (const row of rows) {
+    const reservation = {
+      executionStoreId: key.executionStoreId,
+      executionEpoch: key.executionEpoch,
+      operationId: row.operation_id,
+    };
+    if (remoteCompositeOperationId(reservation) === key.operationId) {
+      owner = row;
+      break;
+    }
+    let payload: unknown;
+    try {
+      payload = JSON.parse(row.frozen_payload);
+    } catch {
+      continue;
+    }
+    if (!isRecord(payload) || !Array.isArray(payload.entries)) continue;
+    let matched = false;
+    for (let index = 0; index < payload.entries.length; index += 1) {
+      if (remoteCompositeEntryOperationId(reservation, index) === key.operationId) {
+        matched = true;
+        break;
+      }
+    }
+    if (matched) {
+      owner = row;
+      break;
+    }
+  }
+  if (owner === null) {
+    throw new StoreError(
+      "remote.dispatch-refused",
+      `Operation ${key.operationId} carries an execution reservation key, but this store proves no reservation that ` +
+        `owns it, so it is never sent under an unproven owner. Nothing was sent.`,
+      {
+        operationId: key.operationId,
+        reason: "reservation-absent",
+        recovery:
+          "Inspect the intent with `mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>` " +
+          "and the ledger with `mstar store execution export`; a reservation this store cannot prove owns no dispatch.",
+      },
+    );
+  }
+  if (owner.phase === "prepared") return;
+  const reservation = {
+    executionStoreId: key.executionStoreId,
+    executionEpoch: key.executionEpoch,
+    operationId: owner.operation_id,
+  };
+  if (owner.phase === "declined") {
+    throw new StoreError(
+      "remote.dispatch-refused",
+      `The composite reservation ${owner.operation_id} that owns operation ${key.operationId} was released (declined), so ` +
+        `the intent is never sent. Nothing was sent.`,
+      {
+        operationId: key.operationId,
+        reason: "reservation-declined",
+        reservation,
+        cause: declinedCauseOf(owner),
+        recovery:
+          `The reservation that owns this intent was released; it is never sent. Re-run ` +
+          `\`mstar store composite-abandon --harness <abs> --operation ${owner.operation_id} --operator <name> ` +
+          `--reason <text>\` to abandon the intent, or ` +
+          `\`mstar store collaboration remote outbox-abandon --harness <abs> --operation ${key.operationId} --reason <text>\` ` +
+          `directly.`,
+      },
+    );
+  }
+  throw new StoreError(
+    "remote.dispatch-refused",
+    `The composite reservation ${owner.operation_id} that owns operation ${key.operationId} is confirmed; a completed ` +
+      `composite owns no dispatchable entry. Nothing was sent.`,
+    {
+      operationId: key.operationId,
+      reason: "reservation-confirmed",
+      reservation,
+      recovery:
+        `Inspect the intent and its owner with \`mstar store collaboration remote outbox-show --harness <abs> --operation ` +
+        `${key.operationId}\` and \`mstar store execution export\`; a completed composite needs no send.`,
+    },
+  );
+}
+
+function declinedCauseOf(row: {
+  cause_code: string | null;
+  cause_message: string | null;
+  cause_details_json: string | null;
+}): Readonly<{ code: string; message: string; details: Record<string, unknown> | null }> {
+  let details: Record<string, unknown> | null = null;
+  if (row.cause_details_json !== null) {
+    try {
+      const parsed: unknown = JSON.parse(row.cause_details_json);
+      if (isRecord(parsed)) details = parsed;
+    } catch {
+      details = null;
+    }
+  }
+  return {
+    code: row.cause_code ?? "execution.composite-abandoned",
+    message: row.cause_message ?? "the reservation was declined durably",
+    details,
+  };
 }
 
 function recordedResult(requestJson: unknown, operationId: string): unknown {
@@ -4354,6 +4524,19 @@ export async function dispatchRemoteIntent(
         { operationId: target, state: row.state },
       );
     }
+    // The reservation that owns this intent must still be prepared. The fence runs before the
+    // scope/base checks and before any permit; a state-only replay above is never fenced.
+    let executionKey: RemoteIntentExecutionKey | null = null;
+    if (row.executionKeyJson !== null) {
+      let recordedKey: unknown;
+      try {
+        recordedKey = JSON.parse(row.executionKeyJson);
+      } catch {
+        throw malformedIntent(target, "carries no readable execution key");
+      }
+      executionKey = intentExecutionKey(recordedKey, target);
+    }
+    if (executionKey !== null) assertReservationDispatchable(context, executionKey);
     const resolution = row.resolves !== null;
     if (!resolution && forkObservation !== undefined && forkObservation !== null) {
       throw new StoreError(

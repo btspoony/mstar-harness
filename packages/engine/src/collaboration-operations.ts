@@ -1,4 +1,7 @@
-import { createHash } from "node:crypto";
+import {
+  remoteCompositeEntryOperationId,
+  remoteCompositeOperationId,
+} from "./composite-identity.js";
 import {
   withCollaborationWrite,
   withCollaborationWriteHeld,
@@ -8,11 +11,10 @@ import {
 } from "./collaboration-store.js";
 import {
   declineUnderFreezeLane,
+  readOutboxChain,
   readRemoteIntent,
-  readReservedRemoteEntries,
   type RemoteIntent,
   type RemoteIntentRead,
-  type ReservedRemoteEntry,
 } from "./collaboration-remote.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { isPlainObject } from "./coordination-write.js";
@@ -28,6 +30,8 @@ import {
 } from "./execution-store.js";
 import { StoreError, nowRfc3339, openStore, type StoreContext, type StoreDb } from "./store-db.js";
 import { TERMINAL_DISPOSITIONS, terminalReopenRoute } from "./issue.js";
+
+export { remoteCompositeEntryOperationId, remoteCompositeOperationId } from "./composite-identity.js";
 
 export type CompositeKind =
   | "residual-add"
@@ -925,31 +929,6 @@ export type CollaborationCompositeEffects<T> = Readonly<{
   abandonedRetry?: string;
 }>;
 
-/**
- * note: The stable outbox operation id of one composite. An execution operation id is not a
- * provider UUID, so the composite's single provider intent is addressed by a UUID derived from
- * the reservation key: the same reservation always finds the same intent.
- */
-export function remoteCompositeOperationId(key: CompositeKey): string {
-  return derivedOperationUuid(`remote-composite:${key.executionStoreId}:${String(key.executionEpoch)}:${key.operationId}`);
-}
-
-/**
- * note: The outbox operation id of ONE entry of a multi-entry composite (a residual-add freezes one
- * genesis intent per entry). Deterministic from the reservation key and the entry index, so a retry
- * finds that entry's intent instead of minting a second identity.
- */
-export function remoteCompositeEntryOperationId(key: CompositeKey, index: number): string {
-  return derivedOperationUuid(
-    `remote-composite-entry:${key.executionStoreId}:${String(key.executionEpoch)}:${key.operationId}:${String(index)}`,
-  );
-}
-
-function derivedOperationUuid(material: string): string {
-  const bytes = createHash("sha256").update(material, "utf8").digest();
-  const hex = Buffer.from(bytes.subarray(0, 16)).toString("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
 
 type RemoteSettlement =
   | { kind: "confirmed"; repair: RemoteIntentRead; settled: RemoteIntentRead }
@@ -1555,16 +1534,20 @@ export type CompositeAbandonReceipt = Readonly<{
 type ConfirmedRecord = Readonly<{ operationId: string; recordId: string; issueRef: string | null }>;
 
 /** What the held lane read before the execution half is settled. */
+type ResolutionRecord = Readonly<{ operationId: string; resolvedBy: string }>;
+
 type CompositeEvidence = Readonly<{
   confirmedComponents: readonly string[];
   confirmedRecords: readonly ConfirmedRecord[];
   abandonedComponents: readonly string[];
+  resolvedConflicts: readonly ResolutionRecord[];
 }>;
 
 const EMPTY_EVIDENCE: CompositeEvidence = {
   confirmedComponents: [],
   confirmedRecords: [],
   abandonedComponents: [],
+  resolvedConflicts: [],
 };
 
 function compositeIntentOf(row: StoredIntent): CompositeIntent {
@@ -1633,13 +1616,17 @@ function compositeNotAbandonable(row: StoredIntent): ExecutionError {
   );
 }
 
-function blockingProviderRefusal(row: StoredIntent, blocking: readonly ReservedRemoteEntry[]): ExecutionError {
+function blockingProviderRefusal(
+  row: StoredIntent,
+  blocking: readonly Readonly<{ operationId: string; state: string }>[],
+): ExecutionError {
   const ids = blocking.map((entry) => entry.operationId);
   const named = blocking.map((entry) => `${entry.operationId} (${entry.state})`).join(", ");
   const reconcile = blocking
-    .filter((entry) => entry.state !== "conflict")
+    .filter((entry) => entry.state === "unconfirmed")
     .map((entry) => entry.operationId);
   const resolve = blocking.filter((entry) => entry.state === "conflict").map((entry) => entry.operationId);
+  const undelivered = blocking.filter((entry) => entry.state === "enqueued").map((entry) => entry.operationId);
   const steps: string[] = [];
   if (reconcile.length > 0) {
     steps.push(
@@ -1654,6 +1641,13 @@ function blockingProviderRefusal(row: StoredIntent, blocking: readonly ReservedR
         `\`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\``,
     );
   }
+  if (undelivered.length > 0) {
+    steps.push(
+      `dispatch the replacement ${undelivered.join(", ")} with \`mstar store collaboration remote outbox-dispatch ` +
+        `--harness <abs> --operation <id>\` and record its result with ` +
+        `\`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\``,
+    );
+  }
   const recovery = `Settle ${steps.join("; ")}; then retry this SAME verb with the SAME --operation id.`;
   return new ExecutionError(
     "collaboration.operation-partial",
@@ -1665,6 +1659,24 @@ function blockingProviderRefusal(row: StoredIntent, blocking: readonly ReservedR
       phase: "prepared",
       blocking: ids,
       recovery,
+    },
+  );
+}
+
+function damagedChainRefusal(row: StoredIntent, chain: readonly string[]): ExecutionError {
+  return new ExecutionError(
+    "collaboration.unreadable",
+    `Composite operation ${JSON.stringify(row.key.operationId)} (${row.kind}) owns a damaged provider resolution chain ` +
+      `(${chain.join(" -> ")}): a link cycles or names no row, so the release cannot prove what the entries settled to. ` +
+      `The reservation is retained; inspect the outbox ledger, then retry this SAME verb. Nothing was modified.`,
+    {
+      operation_id: row.key.operationId,
+      kind: row.kind,
+      phase: "prepared",
+      chain: [...chain],
+      recovery:
+        "Inspect the visited entries with `mstar store collaboration remote outbox-show --harness <abs> --operation <id>`; " +
+        "a chain that cycles or names a missing row has no in-place settlement.",
     },
   );
 }
@@ -1763,6 +1775,7 @@ function localEvidence(
       ],
       confirmedRecords: [],
       abandonedComponents: [],
+      resolvedConflicts: [],
     },
     effectAbsent: false,
   };
@@ -1774,29 +1787,59 @@ function remoteEvidence(
   operationIds: readonly string[],
   operationId: string,
 ): CompositeEvidence {
-  const entries = readReservedRemoteEntries(handle.db, operationIds);
-  const blocking = entries.filter(
-    (entry) => entry.state === "unconfirmed" || entry.state === "conflict" || (entry.state === "enqueued" && entry.attemptId !== null),
-  );
-  if (blocking.length > 0) throw blockingProviderRefusal(row, blocking);
+  const confirmedComponents: string[] = [];
+  const confirmedRecords: ConfirmedRecord[] = [];
+  const abandonedComponents: string[] = [];
+  const resolvedConflicts: ResolutionRecord[] = [];
+  const blocking: Array<Readonly<{ operationId: string; state: string }>> = [];
+  const damaged: string[] = [];
   const at = nowRfc3339();
-  const abandoned = entries.filter((entry) => entry.state === "abandoned").map((entry) => entry.operationId);
-  for (const entry of entries.filter((candidate) => candidate.state === "enqueued")) {
-    handle.db
-      .prepare("update remote_outbox set state = 'abandoned', abandon_reason = ?, updated_at = ? where operation_id = ? and state = 'enqueued'")
-      .run(`composite-abandoned:${operationId}`, at, entry.operationId);
-    abandoned.push(entry.operationId);
+  for (const id of operationIds) {
+    const chain = readOutboxChain(handle.db, id);
+    if (chain.kind === "absent") continue;
+    if (chain.kind === "damaged") {
+      damaged.push(...chain.steps.map((step) => step.operationId));
+      continue;
+    }
+    for (const step of chain.steps) {
+      if (step.state === "conflict" && step.resolvedBy !== null) {
+        resolvedConflicts.push({ operationId: step.operationId, resolvedBy: step.resolvedBy });
+      }
+    }
+    if (chain.kind === "confirmed") {
+      confirmedComponents.push(`provider:${chain.tail}`);
+      confirmedRecords.push({
+        operationId: String(chain.tail),
+        recordId: chain.confirmed!.recordId,
+        issueRef: chain.confirmed!.issueRef,
+      });
+      continue;
+    }
+    if (chain.kind === "abandoned") {
+      abandonedComponents.push(`provider:${chain.tail}`);
+      continue;
+    }
+    if (chain.kind === "enqueued") {
+      // Only a plain, provably-unsent entry is abandoned here; an undispatched
+      // REPLACEMENT reached through resolved_by may still be dispatched, so it
+      // blocks like any other unsettled tail.
+      if (chain.steps.length > 1) {
+        blocking.push({ operationId: String(chain.tail), state: "enqueued" });
+        continue;
+      }
+      handle.db
+        .prepare(
+          "update remote_outbox set state = 'abandoned', abandon_reason = ?, updated_at = ? where operation_id = ? and state = 'enqueued'",
+        )
+        .run(`composite-abandoned:${operationId}`, at, chain.tail);
+      abandonedComponents.push(`provider:${chain.tail}`);
+      continue;
+    }
+    blocking.push({ operationId: String(chain.tail), state: chain.kind });
   }
-  const confirmed = entries.filter((entry) => entry.state === "confirmed");
-  return {
-    confirmedComponents: confirmed.map((entry) => `provider:${entry.operationId}`),
-    confirmedRecords: confirmed.map((entry) => ({
-      operationId: entry.operationId,
-      recordId: entry.confirmed!.recordId,
-      issueRef: entry.confirmed!.issueRef,
-    })),
-    abandonedComponents: abandoned.map((operation) => `provider:${operation}`),
-  };
+  if (damaged.length > 0) throw damagedChainRefusal(row, damaged);
+  if (blocking.length > 0) throw blockingProviderRefusal(row, blocking);
+  return { confirmedComponents, confirmedRecords, abandonedComponents, resolvedConflicts };
 }
 
 function compositeAbandonCause(input: {
@@ -1823,6 +1866,7 @@ function compositeAbandonCause(input: {
       confirmed_components: [...input.evidence.confirmedComponents],
       confirmed_records: [...input.evidence.confirmedRecords],
       abandoned_components: [...input.evidence.abandonedComponents],
+      resolved_conflicts: [...input.evidence.resolvedConflicts],
     },
   };
 }

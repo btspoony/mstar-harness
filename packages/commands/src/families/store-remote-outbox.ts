@@ -71,7 +71,7 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
     exitCode: 1,
     message,
     ...(details === undefined ? {} : { details }),
-    recovery: recoveryFor(code, id.slice("store.collaboration.remote.".length) as OutboxVerb),
+    recovery: recoveryFor(code, id.slice("store.collaboration.remote.".length) as OutboxVerb, details),
   });
 }
 
@@ -82,7 +82,7 @@ const CACHE_REBUILD_ROUTE =
   "this checkout's binding satisfy a fresh reviewed bind, then remove the name the checkout reads, run " +
   "mstar store collaboration remote status --harness <abs>, and perform a fresh reviewed remote bind";
 
-function recoveryFor(code: string, verb: OutboxVerb): string {
+function recoveryFor(code: string, verb: OutboxVerb, details?: Record<string, unknown>): string {
   if (code === "remote.intent-not-found") {
     return "List this project's durable intents with mstar store collaboration remote outbox-pending --harness <abs> --project <local-project-id>, then address the operation id it names; an operation id is never regenerated to make a write succeed.";
   }
@@ -90,6 +90,19 @@ function recoveryFor(code: string, verb: OutboxVerb): string {
     return "This operation id already holds a different request, kind or generation. Inspect the recorded content with mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>; for a conflicted fork, prepare the reviewed replacement with mstar store collaboration remote outbox-resolve --harness <abs> --operation <conflicted-uuid> --input <file>.";
   }
   if (code === "remote.dispatch-refused") {
+    if (verb === "outbox-dispatch" && typeof details?.reason === "string" && details.reason.startsWith("reservation-")) {
+      const owner = details.reservation !== null && typeof details.reservation === "object"
+        ? (details.reservation as Record<string, unknown>).operationId
+        : undefined;
+      const reservationId = typeof owner === "string" ? owner : "<reservation id>";
+      if (details.reason === "reservation-declined") {
+        return `The composite reservation ${reservationId} that owns this intent was released; it is never sent. Re-run mstar store composite-abandon --harness <abs> --operation ${reservationId} --operator <name> --reason <text> to abandon the intent, or mstar store collaboration remote outbox-abandon --harness <abs> --operation <uuid> --reason <text> directly.`;
+      }
+      if (details.reason === "reservation-confirmed") {
+        return `The composite reservation ${reservationId} that owns this intent is confirmed, and a completed composite owns no dispatchable entry. Inspect the intent with mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>; no send is required.`;
+      }
+      return "No reservation this store can prove owns this intent, so nothing is sent under an unproven owner. Inspect the intent with mstar store collaboration remote outbox-show --harness <abs> --operation <uuid> and the ledger with mstar store execution export.";
+    }
     if (verb === "outbox-dispatch") {
       return "The named intent is not dispatchable in its recorded state. Read it with mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>; an enqueued reviewed resolution still needs the host fork observation through mstar store collaboration remote outbox-dispatch --harness <abs> --operation <uuid> --input <file|->, an uncertain send is reconciled under its original binding with mstar store collaboration remote outbox-reconcile --harness <abs> --input <file|->, and a moved base needs a fresh observation before a new intent. Never reuse a dispatched operation id.";
     }

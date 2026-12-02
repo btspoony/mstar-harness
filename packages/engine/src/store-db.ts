@@ -1223,6 +1223,42 @@ export async function assertNoOpenCompositeReservations(context: StoreContext): 
   }
 }
 
+/** One execution reservation row as the dispatch fence's synchronous read sees it. */
+export type ExecutionReservationRow = Readonly<{
+  operation_id: string;
+  kind: string;
+  phase: string;
+  frozen_payload: string;
+  cause_code: string | null;
+  cause_message: string | null;
+  cause_details_json: string | null;
+}>;
+
+/**
+ * The reservations of one store epoch, read synchronously through the cached
+ * probe connection so a lane-held dispatch can prove its owning reservation
+ * without opening a second async store. A checkout with no execution store, or
+ * a schema before the composite ledger, holds none.
+ */
+export function readExecutionReservationRowsSync(
+  context: StoreContext,
+  storeId: string,
+  epoch: number,
+): ExecutionReservationRow[] {
+  const dbPath = storeDbPath(context);
+  if (!existsSync(dbPath)) return [];
+  assertAbsentOrRegularStoreFile(dbPath);
+  const db = probeConnectionFor(dbPath);
+  if (db === null) return [];
+  if (!tableNamesOn(db).has("execution_collaboration_intents")) return [];
+  return db
+    .prepare(
+      "select operation_id, kind, phase, frozen_payload, cause_code, cause_message, cause_details_json " +
+        "from execution_collaboration_intents where execution_store_id = ? and execution_epoch = ? order by operation_id",
+    )
+    .all(storeId, epoch) as ExecutionReservationRow[];
+}
+
 /** Migration 6 - durable roadmap content authority; never import disposable projection rows. */
 export const MIGRATION_6_SQL = `
 create table project_roadmaps(

@@ -13135,6 +13135,208 @@ describe("store composite-abandon — remote reservations", () => {
     expect(await intentPhases(cache.context, operationId)).toEqual(["prepared"]);
   }, 30_000);
 
+test("a released reservation's rolled-back entry is never dispatchable", async () => {
+    const cache = await remoteAbandonFixture("abandon-dispatch-fence");
+    const operationId = "abandon-dispatch-fence";
+    const intent = await reserveRemoteComposite(cache, operationId, "residual-close", "{}");
+    const remoteId = remoteCompositeOperationId(intent.key);
+    await prepareRemoteIntent(
+      cache.context,
+      issueIntent(cache.fixture, cache.commit, remoteId, {
+        executionKey: { ...intent.key, operationId: remoteId },
+      }),
+    );
+
+    try {
+      setCompositeAbandonAfterSettlementForTest(() => {
+        throw new Error("simulated crash before the lane commit");
+      });
+      await expect(
+        abandonCompositeReservation(cache.context, { operationId, operator: "ops-engineer", reason: "release" }),
+      ).rejects.toThrow("simulated crash");
+    } finally {
+      setCompositeAbandonAfterSettlementForTest(undefined);
+    }
+    // Execution declined; the enqueued row's abandonment rolled back.
+    expect(await intentPhases(cache.context, operationId)).toEqual(["declined"]);
+    expect(outboxRow(cache.location, remoteId).state).toBe("enqueued");
+
+    // The dispatch-time fence refuses the entry: no permit, no attempt, no state change.
+    const refused = await refusalOf(() => dispatchRemoteIntent(cache.context, remoteId));
+    expect(refused.code).toBe("remote.dispatch-refused");
+    expect(detailsOf(refused)).toMatchObject({
+      operationId: remoteId,
+      reason: "reservation-declined",
+      reservation: {
+        executionStoreId: intent.key.executionStoreId,
+        executionEpoch: intent.key.executionEpoch,
+        operationId,
+      },
+      cause: { code: "execution.composite-abandoned" },
+    });
+    const afterRefusal = outboxRow(cache.location, remoteId);
+    expect(afterRefusal.state).toBe("enqueued");
+    expect(afterRefusal.attempt_id).toBeNull();
+
+    // The re-run releases the entry, so it can never be dispatched at all.
+    const replay = await abandonCompositeReservation(cache.context, {
+      operationId,
+      operator: "ops-engineer",
+      reason: "release",
+    });
+    expect(replay.replayed).toBe(true);
+    expect(outboxRow(cache.location, remoteId).state).toBe("abandoned");
+    expect(outboxRow(cache.location, remoteId).abandon_reason).toBe(`composite-abandoned:${operationId}`);
+  }, 30_000);
+
+  test("a completed conflict resolution releases with the tail evidence and keeps every chain row byte-identical", async () => {
+    const cache = await remoteAbandonFixture("abandon-chain-confirmed");
+    const operationId = "abandon-chain-confirmed";
+    const intent = await reserveRemoteComposite(cache, operationId, "residual-close", "{}");
+    const conflictedId = remoteCompositeOperationId(intent.key);
+    const conflicted = await prepareRemoteIntent(
+      cache.context,
+      journalIntent(cache.fixture, cache.commit, conflictedId, {
+        executionKey: { ...intent.key, operationId: conflictedId },
+      }),
+    );
+    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, conflictedId));
+    const fork = journalFork(cache.fixture);
+    await recordRemoteReceipt(
+      cache.context,
+      receiptInput(cache.commit, conflictedId, attemptId, conflicted.requestHash, {
+        kind: "conflict",
+        expectedHeads: [OBSERVED_PROJECT_HEAD],
+        observedHeads: fork.heads,
+        observedRecords: fork.records,
+      }),
+    );
+
+    const resolutionId = "00000000-0000-4000-8000-000000000c01";
+    const resolutionEvent = {
+      version: 1,
+      repoKey: cache.fixture.repoKey,
+      projectId: SELECTED_PROJECT.localProjectId,
+      operationId: resolutionId,
+      parents: fork.heads,
+      change: { kind: "project-replace", project: completeProjectSubject() },
+    };
+    await prepareRemoteResolution(cache.context, conflictedId, {
+      operationId: resolutionId,
+      operator: "operator-one",
+      reason: "merge the fork",
+      event: resolutionEvent,
+    });
+    const dispatched = await dispatchRemoteIntent(
+      cache.context,
+      resolutionId,
+      forkObservationFor({ commit: cache.commit, dbPath: cache.location.dbPath }, conflictedId, fork.heads),
+    );
+    expect(dispatched.kind).toBe("permit");
+    await recordRemoteReceipt(
+      cache.context,
+      receiptInput(
+        cache.commit,
+        resolutionId,
+        attemptOf(dispatched),
+        (await readRemoteIntent(cache.context, resolutionId)).requestHash,
+        {
+          kind: "confirmed",
+          identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
+          recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee11",
+          event: resolutionEvent,
+        },
+      ),
+    );
+
+    const before = new Map(
+      [conflictedId, resolutionId].map((id) => [
+        id,
+        { row: outboxRow(cache.location, id), receipts: outboxReceiptRows(cache.location, id) },
+      ]),
+    );
+    const receipt = await abandonCompositeReservation(cache.context, {
+      operationId,
+      operator: "ops-engineer",
+      reason: "the execution half never finalized",
+    });
+    expect(receipt.cause.details?.confirmed_components).toEqual([`provider:${resolutionId}`]);
+    expect(receipt.cause.details?.confirmed_records).toEqual([
+      { operationId: resolutionId, recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee11", issueRef: null },
+    ]);
+    expect(receipt.cause.details?.resolved_conflicts).toEqual([{ operationId: conflictedId, resolvedBy: resolutionId }]);
+    expect(receipt.cause.details?.abandoned_components).toEqual([]);
+    for (const [id, snapshot] of before) {
+      expect(outboxRow(cache.location, id)).toEqual(snapshot.row);
+      expect(outboxReceiptRows(cache.location, id)).toEqual(snapshot.receipts);
+    }
+  }, 30_000);
+
+  test("a mixed chain records the confirmed tail, the followed conflict and the abandoned tail", async () => {
+    const cache = await remoteAbandonFixture("abandon-chain-mixed");
+    const operationId = "abandon-chain-mixed";
+    const intent = await reserveRemoteComposite(cache, operationId, "residual-add", JSON.stringify({ entries: [{}, {}] }));
+    const confirmedId = remoteCompositeEntryOperationId(intent.key, 0);
+    const conflictedId = remoteCompositeEntryOperationId(intent.key, 1);
+    await confirmRemoteEntry(cache, confirmedId, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee21");
+    // The confirmed receipt invalidated the observation base; a fresh complete one
+    // authorizes the next dispatch.
+    await reobserve(cache, 2);
+
+    const conflicted = await prepareRemoteIntent(
+      cache.context,
+      journalIntent(cache.fixture, cache.commit, conflictedId, {
+        executionKey: { ...intent.key, operationId: conflictedId },
+      }),
+    );
+    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, conflictedId));
+    const fork = journalFork(cache.fixture);
+    await recordRemoteReceipt(
+      cache.context,
+      receiptInput(cache.commit, conflictedId, attemptId, conflicted.requestHash, {
+        kind: "conflict",
+        expectedHeads: [OBSERVED_PROJECT_HEAD],
+        observedHeads: fork.heads,
+        observedRecords: fork.records,
+      }),
+    );
+    const resolutionId = "00000000-0000-4000-8000-000000000c02";
+    await prepareRemoteResolution(cache.context, conflictedId, {
+      operationId: resolutionId,
+      operator: "operator-one",
+      reason: "merge the fork",
+      event: {
+        version: 1,
+        repoKey: cache.fixture.repoKey,
+        projectId: SELECTED_PROJECT.localProjectId,
+        operationId: resolutionId,
+        parents: fork.heads,
+        change: { kind: "project-replace", project: completeProjectSubject() },
+      },
+    });
+    // The reviewed replacement is withdrawn before it is sent: the chain tail is abandoned.
+    await abandonRemoteIntent(cache.context, { operationId: resolutionId, reason: "withdrawn by review" });
+
+    const before = new Map(
+      [confirmedId, conflictedId, resolutionId].map((id) => [
+        id,
+        { row: outboxRow(cache.location, id), receipts: outboxReceiptRows(cache.location, id) },
+      ]),
+    );
+    const receipt = await abandonCompositeReservation(cache.context, {
+      operationId,
+      operator: "ops-engineer",
+      reason: "one entry landed, one fork was withdrawn",
+    });
+    expect(receipt.cause.details?.confirmed_components).toEqual([`provider:${confirmedId}`]);
+    expect(receipt.cause.details?.abandoned_components).toEqual([`provider:${resolutionId}`]);
+    expect(receipt.cause.details?.resolved_conflicts).toEqual([{ operationId: conflictedId, resolvedBy: resolutionId }]);
+    for (const [id, snapshot] of before) {
+      expect(outboxRow(cache.location, id)).toEqual(snapshot.row);
+      expect(outboxReceiptRows(cache.location, id)).toEqual(snapshot.receipts);
+    }
+  }, 30_000);
+
   test("a crash after settlement re-runs to the persisted decline and abandons the entry once", async () => {
     const cache = await remoteAbandonFixture("abandon-remote-crash");
     const operationId = "abandon-remote-crash";

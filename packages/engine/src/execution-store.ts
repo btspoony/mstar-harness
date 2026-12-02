@@ -130,6 +130,7 @@ export type ExecutionErrorCode =
   // reservation and a confirmed composite a decline must never rewrite.
   | "execution.composite-not-found"
   | "execution.composite-not-abandonable"
+  | "collaboration.unreadable"
   // `workflow.reopen` eligibility refusals: one code per documented reason, so a
   // caller branches on the exact refusal instead of parsing the message.
   | "workflow.reopen-completed"
