@@ -1079,6 +1079,15 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     return path;
   }
 
+  /** git with a fixed author/committer date (clock-skewed topology fixtures). */
+  function gitAt(repo: string, args: string[], isoDate: string): void {
+    execFileSync("git", args, {
+      cwd: repo,
+      encoding: "utf8",
+      env: { ...process.env, GIT_AUTHOR_DATE: isoDate, GIT_COMMITTER_DATE: isoDate },
+    });
+  }
+
   test("green isolated commits pass in fresh detached worktrees, oldest to newest, with no leftover worktree", async () => {
     const root = tmpRoot("worktree-boundary-green-");
     try {
@@ -1293,8 +1302,12 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
       const feature = join(root, "wt-feature");
       git(["worktree", "add", "-q", "-b", "feature/a", feature], repo);
       writeFileSync(join(feature, "scratch.txt"), "keep\n");
+      const headBefore = git(["rev-parse", "HEAD"], repo);
+      const statusBefore = git(["status", "--porcelain"], repo);
       const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" });
       expect(result.ok).toBe(true);
+      expect(git(["rev-parse", "HEAD"], repo)).toBe(headBefore);
+      expect(git(["status", "--porcelain"], repo)).toBe(statusBefore);
       expect(readFileSync(join(feature, "scratch.txt"), "utf8")).toBe("keep\n");
       expect(git(["branch", "--show-current"], feature)).toBe("feature/a");
       expect(worktreeCount(repo)).toBe(2);
@@ -1423,6 +1436,213 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
         if (previous === undefined) delete process.env.TMPDIR;
         else process.env.TMPDIR = previous;
       }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("ordinary success terminates a descendant that closed its pipes and kept running", async () => {
+    const root = tmpRoot("worktree-boundary-exit-cleanup-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const pidFile = join(root, "helper.pid");
+      const result = await commitBoundaryCheck({
+        repo,
+        base,
+        head: "HEAD",
+        testCommand: `sleep 30 >/dev/null 2>&1 & echo $! > ${JSON.stringify(pidFile)}`,
+      });
+      expect(result.ok).toBe(true);
+      const helperPid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
+      const alive = (): boolean => {
+        try {
+          process.kill(helperPid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      for (let i = 0; i < 50 && alive(); i++) await new Promise((done) => setTimeout(done, 20));
+      expect(alive()).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("abort during the active boundary terminates the command tree, cleans up and reports cancellation", async () => {
+    const root = tmpRoot("worktree-boundary-abort-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 100);
+      try {
+        const started = Date.now();
+        const result = await commitBoundaryCheck(
+          { repo, base, head: "HEAD", testCommand: "sleep 30" },
+          { timeoutMs: 30_000, signal: controller.signal },
+        );
+        expect(Date.now() - started).toBeLessThan(5_000);
+        expect(codesOf(result)).toEqual(["worktree.commit.cancelled"]);
+        expect(findViolation(result, "worktree.commit.cancelled")?.message).toContain("during boundary");
+        expect(worktreeCount(repo)).toBe(1);
+      } finally {
+        clearTimeout(timer);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("pre-aborted signal stops before the first boundary", async () => {
+    const root = tmpRoot("worktree-boundary-preabort-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      const log = join(root, "checked.log");
+      writeFileSync(log, "");
+      commitStatus(repo, "ready", "green 1");
+      const controller = new AbortController();
+      controller.abort();
+      const result = await commitBoundaryCheck(
+        { repo, base, head: "HEAD", testCommand: `git rev-parse HEAD >> "${log}"` },
+        { signal: controller.signal },
+      );
+      expect(codesOf(result)).toEqual(["worktree.commit.cancelled"]);
+      expect(readFileSync(log, "utf8")).toBe("");
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("command timeout keeps its own 10000 ms default under a Git probe override", async () => {
+    const root = tmpRoot("worktree-boundary-default-timeout-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const previous = process.env.MSTAR_GIT_PROBE_TIMEOUT_MS;
+      process.env.MSTAR_GIT_PROBE_TIMEOUT_MS = "800";
+      try {
+        const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "sleep 1" });
+        expect(result.ok).toBe(true);
+      } finally {
+        if (previous === undefined) delete process.env.MSTAR_GIT_PROBE_TIMEOUT_MS;
+        else process.env.MSTAR_GIT_PROBE_TIMEOUT_MS = previous;
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("out-of-range timeoutMs and Git probe override are refused by name", async () => {
+    const root = tmpRoot("worktree-boundary-timer-range-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const input = { repo, base, head: "HEAD", testCommand: "true" };
+      const tooLarge = await commitBoundaryCheck(input, { timeoutMs: 2_147_483_648 });
+      expect(codesOf(tooLarge)).toEqual(["worktree.commit.options-invalid"]);
+      expect(findViolation(tooLarge, "worktree.commit.options-invalid")?.message).toContain("2147483647");
+      const zero = await commitBoundaryCheck(input, { timeoutMs: 0 });
+      expect(codesOf(zero)).toEqual(["worktree.commit.options-invalid"]);
+      const previous = process.env.MSTAR_GIT_PROBE_TIMEOUT_MS;
+      process.env.MSTAR_GIT_PROBE_TIMEOUT_MS = "2147483648";
+      try {
+        const badGit = await commitBoundaryCheck(input);
+        expect(codesOf(badGit)).toEqual(["worktree.commit.options-invalid"]);
+        expect(findViolation(badGit, "worktree.commit.options-invalid")?.message).toContain("MSTAR_GIT_PROBE_TIMEOUT_MS");
+      } finally {
+        if (previous === undefined) delete process.env.MSTAR_GIT_PROBE_TIMEOUT_MS;
+        else process.env.MSTAR_GIT_PROBE_TIMEOUT_MS = previous;
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("admitted maxCommits matches the enumeration budget; above the ceiling is refused", async () => {
+    const root = tmpRoot("worktree-boundary-matrix-cap-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const input = { repo, base, head: "HEAD", testCommand: "true" };
+      const admitted = await commitBoundaryCheck(input, { maxCommits: 1_500 });
+      expect(admitted.ok).toBe(true);
+      const refused = await commitBoundaryCheck(input, { maxCommits: 1_501 });
+      expect(codesOf(refused)).toEqual(["worktree.commit.options-invalid"]);
+      expect(findViolation(refused, "worktree.commit.options-invalid")?.fix ?? "").toContain("split");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("enumerates parent-first topological order on a clock-skewed merge graph", async () => {
+    const root = tmpRoot("worktree-boundary-topo-");
+    try {
+      const repo = gitRepo(root);
+      const base = git(["rev-parse", "HEAD"], repo);
+      git(["checkout", "-q", "-b", "left"], repo);
+      writeFileSync(join(repo, "p.txt"), "p\n");
+      git(["add", "-A"], repo);
+      gitAt(repo, ["commit", "-q", "-m", "P"], "2000-01-03T00:00:00Z");
+      const parent = git(["rev-parse", "HEAD"], repo);
+      git(["checkout", "-q", "-b", "right", parent], repo);
+      writeFileSync(join(repo, "b.txt"), "b\n");
+      git(["add", "-A"], repo);
+      gitAt(repo, ["commit", "-q", "-m", "B"], "2000-01-02T00:00:00Z");
+      const olderChild = git(["rev-parse", "HEAD"], repo);
+      git(["checkout", "-q", "left"], repo);
+      writeFileSync(join(repo, "a.txt"), "a\n");
+      git(["add", "-A"], repo);
+      gitAt(repo, ["commit", "-q", "-m", "A"], "2000-01-04T00:00:00Z");
+      const newerChild = git(["rev-parse", "HEAD"], repo);
+      gitAt(repo, ["merge", "--no-ff", "-q", "-m", "merge", "right"], "2000-01-05T00:00:00Z");
+      const merge = git(["rev-parse", "HEAD"], repo);
+      const log = join(root, "order.log");
+      writeFileSync(log, "");
+      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: `git rev-parse HEAD >> "${log}"` });
+      expect(result.ok).toBe(true);
+      const order = readFileSync(log, "utf8").trim().split("\n");
+      expect(order).toHaveLength(4);
+      expect(order.indexOf(parent)).toBeGreaterThanOrEqual(0);
+      expect(order.indexOf(parent)).toBeLessThan(order.indexOf(olderChild));
+      expect(order.indexOf(parent)).toBeLessThan(order.indexOf(newerChild));
+      expect(order[order.length - 1]).toBe(merge);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("registration-free leftover directory is reported with directory recovery", async () => {
+    const root = tmpRoot("worktree-boundary-dir-leftover-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      // Git removal succeeds and deregisters, but a stray file keeps our
+      // temporary parent from being removed: directory-only leftover.
+      const gitPath = fakeGitFixture(
+        root,
+        `if [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then "$REAL" "$@"; echo stray > "\${6%/*}/stray.txt"; exit 0; fi`,
+      );
+      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath });
+      expect(codesOf(result)).toEqual(["worktree.commit.cleanup-failed"]);
+      const v = findViolation(result, "worktree.commit.cleanup-failed")!;
+      expect(v.message).toContain("temporary directory");
+      expect(v.fix ?? "").toContain("Git registration is already gone");
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("testCommand with a NUL byte is refused by name", async () => {
+    const root = tmpRoot("worktree-boundary-nul-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true\u0000echo" });
+      expect(codesOf(result)).toEqual(["worktree.commit.test-command-invalid"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
