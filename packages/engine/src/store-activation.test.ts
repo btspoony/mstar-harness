@@ -64,6 +64,7 @@ import { initializeStore, MIGRATION_1_SQL, MIGRATIONS, migrationChecksum, openSt
 import { readHarnessVersion } from "./core.js";
 import { validateActivationAttestation } from "./store-activation.js";
 import { applyStoreMigration, planStoreMigration, type MigrationManifest, type MigrationReceipt } from "./store-migrate.js";
+import { previewExecutionRestore } from "./execution-recovery.js";
 import { activateCollaborationCutover, applyCollaborationCutover, planCollaborationCutover } from "./collaboration-cutover.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-store-activation-"));
@@ -850,29 +851,34 @@ describe("store activation barrier", () => {
     expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
   });
 
-  test("an active lane with a pending delta and no execution store stays resumable", async () => {
+  test("a missing execution store is recreated by store init and the pending delta finishes once", async () => {
     const fixture = await deferredActivationFixture("activation-missing-store-");
     const delta = fixture.manifest.catalog.entities.filter((entity) => entity.kind !== "project");
     const first = await activateStore(fixture.context, fixture.apply, attestation());
     expect(first.replayed).toBe(false);
     expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
     const storePath = storeDb.storeDbPath(fixture.context);
+    const imagePath = join(fixture.harness, "lost-execution-image.db");
+    await backupStore(fixture.context, { out: imagePath });
     for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${storePath}${suffix}`, { force: true });
 
     const pending = await refusalOf("store.activation-catalog-pending", () =>
       activateStore(fixture.context, fixture.apply, attestation()),
     );
-    expect(pending.message).toContain("verified pair");
+    expect(pending.message).toContain("mstar store init --harness");
+    expect(pending.message).toContain("another store identity");
     const recovery = (pending as Error & { recovery?: string }).recovery ?? "";
-    expect(recovery).toContain("mstar store execution restore-preview");
-    expect(recovery).toContain("mstar store execution restore --harness");
-    expect(recovery).toContain("--preview <preview>");
-    expect(recovery).toContain("--operator <name> --authorization <ref>");
+    expect(recovery).toContain("mstar store init --harness");
     expect(recovery).toContain("re-run mstar store activate");
-    expect(recovery).not.toContain("execution restore --backup");
+    expect(recovery).not.toContain("restore-preview");
     expect(existsSync(storePath)).toBe(false);
 
+    await ensureCollaborationAuthority(fixture.context);
     (await initializeStore(fixture.context)).close();
+    const preview = await previewExecutionRestore(fixture.context, imagePath).catch((error: unknown) => error);
+    expect((preview as { code?: string }).code).toBe("store.activation-stale");
+    expect(String((preview as Error).message)).toContain("belongs to store");
+
     const resumed = await activateStore(fixture.context, fixture.apply, attestation());
     expect(resumed.replayed).toBe(true);
     expect(await executionCatalogCount(fixture.context)).toBe(delta.length);

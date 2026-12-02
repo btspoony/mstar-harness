@@ -3277,15 +3277,13 @@ function applyDeferredCatalogOnActivation(context: StoreContext, rows: readonly 
       new StoreError(
         "store.not-initialized",
         `A deferred catalog delta is recorded on the lane, but no execution store exists at ${dbPath}, so it cannot land. ` +
-          `Restore the execution store from the verified pair: take its execution image from the pair manifest, run ` +
-          `"mstar store execution restore-preview --harness <abs> --backup <execution-image> --out <preview>", apply it with ` +
-          `"mstar store execution restore --harness <abs> --preview <preview> --operator <name> --authorization <ref>", then ` +
-          `re-run "mstar store activate" with the same migration manifest; the recorded activation replays and the delta ` +
-          `applies exactly once.`,
+          `Create one with "mstar store init --harness <abs>", then re-run "mstar store activate" with the same migration ` +
+          `manifest: the recorded activation replays and the delta applies exactly once. An execution image of the lost store ` +
+          `is not this route: "store execution restore-preview" refuses a point that belongs to another store identity.`,
       ),
       {
         recovery:
-          "take the execution image from the verified pair manifest, run mstar store execution restore-preview --harness <abs> --backup <execution-image> --out <preview>, apply it with mstar store execution restore --harness <abs> --preview <preview> --operator <name> --authorization <ref>, then re-run mstar store activate with the same migration manifest",
+          "run mstar store init --harness <abs> to recreate the execution store, then re-run mstar store activate with the same migration manifest; the recorded activation replays and the deferred catalog delta applies exactly once",
       },
     );
   }
