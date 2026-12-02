@@ -33,7 +33,6 @@ import { TruncatedText } from "./TruncatedText.tsx";
 // `styles/product.css`; there are no per-component modules left to read.
 const componentSheet = (): string =>
   readFileSync(join(import.meta.dir, "..", "styles", "product.css"), "utf8");
-const moduleCss = (name: string): string => readFileSync(join(import.meta.dir, `${name}.module.css`), "utf8");
 const stylesheet = (name: string): string => readFileSync(join(import.meta.dir, "..", "styles", `${name}.css`), "utf8");
 
 /**
@@ -606,7 +605,7 @@ describe("the component layer obeys the token rules", () => {
     const offenders: string[] = [];
     for (const css of [componentSheet()]) {
       const name = "product.css";
-      if (/#[0-9a-f]{3,8}\b/i.test(css)) offenders.push(`${name}.module.css`);
+      if (/#[0-9a-f]{3,8}\b/i.test(css)) offenders.push(name);
     }
     expect(offenders).toEqual([]);
   });

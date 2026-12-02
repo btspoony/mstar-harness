@@ -1009,6 +1009,10 @@ jobs:
       - name: Check tone colours
         run: bun run --cwd packages/ui check:tones
 
+      # Component class names must exist in tokens.css, base.css, or product.css.
+      - name: Check class names
+        run: bun run --cwd packages/ui check:classes
+
   lint-scripts-hooks:
     runs-on: ubuntu-latest
     steps:

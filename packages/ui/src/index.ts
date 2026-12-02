@@ -5,10 +5,7 @@
  * Technical decisions §1): a JS build would be a second artifact to keep in
  * step with the source both hosts already bundle, and a copied CSS file could
  * drift from the tokens beside it.
- *
- * Task 1 landed the design system (tokens, base layer, scheme contract);
- * Task 2 lands the view-model transforms. Components, screens and the
- * dictionary follow in Tasks 3–5 and are exported from here as they land.
+ * see packages/ui/README.md
  *
  * The stylesheets are side-effect imports; a host that wants only the tokens
  * may import `@mstar-harness/ui/styles/tokens.css` directly.

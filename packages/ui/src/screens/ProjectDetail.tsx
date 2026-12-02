@@ -461,7 +461,7 @@ function MilestoneActions(props: {
         ) : assignable.kind === "failed" ? (
           // see packages/ui/src/screens/ProjectDetail.tsx - // A failed read is stated IN PLACE: the picker must not vanish (an entry the
           // operator cannot find reads as "nothing to assign") and a retry must exist.
-          <span className={"inline-write-error"} role="alert" data-ms-assign-error="">
+          <span role="alert" data-ms-assign-error="">
             <span className="muted t-11">
               {copy.milestones.writes.assignFailed} {assignable.reason}
             </span>
