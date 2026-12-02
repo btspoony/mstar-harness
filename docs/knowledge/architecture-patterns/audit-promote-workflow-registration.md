@@ -5,7 +5,7 @@ last_updated: 2026-12-03
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: medium
-plan_id: 20261202-remote-and-issue-batch-unblock
+plan_id: <plan-id>
 tags:
   - audit
   - promote

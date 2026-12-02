@@ -5,7 +5,7 @@ last_updated: 2026-12-03
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: high
-plan_id: 20261202-remote-and-issue-batch-unblock
+plan_id: <plan-id>
 applies_when:
   - "adding or changing the collaboration database, its repository identity, or its authority lifecycle"
   - "deciding which domain owns an issue, project, milestone, catalog, mirror, or execution fact"
