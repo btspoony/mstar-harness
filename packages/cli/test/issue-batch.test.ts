@@ -90,6 +90,7 @@ describe("mstar issue batch CLI", () => {
       status: "refused",
       code: "issue.invalid-payload",
       details: {
+        recovery: expect.stringContaining("mstar schema --command issue.batch"),
         errors: [
           expect.objectContaining({ index: 0, op: "delete", path: "operations[0].op", code: "issue.invalid-payload" }),
         ],

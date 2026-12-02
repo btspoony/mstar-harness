@@ -366,7 +366,7 @@ describe("local issue batch", () => {
       ),
     ).rejects.toMatchObject({
       code: "issue.invalid-payload",
-      details: { errors: [expect.objectContaining({ index: 0, op: "move", path: "operations[0].expectStore" })] },
+      details: { errors: [expect.objectContaining({ index: null, op: null, path: "expectStore" })] },
     });
     expect(revision()).toBe(before);
   });

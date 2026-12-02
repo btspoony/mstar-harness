@@ -597,15 +597,16 @@ export const ISSUE_BATCH_SCHEMA = z
   })
   .superRefine((manifest, ctx) => {
     if (manifest.expectStore !== undefined) return;
-    (manifest.operations as Array<{ op: string }>).forEach((operation, index) => {
-      if (operation.op === "move" || operation.op === "assign-milestone") {
-        ctx.addIssue({
-          code: "custom",
-          path: ["operations", index, "expectStore"],
-          message: "expectStore is required when the manifest moves an issue or assigns a milestone",
-        });
-      }
-    });
+    const requiresStore = (manifest.operations as Array<{ op: string }>).some(
+      (operation) => operation.op === "move" || operation.op === "assign-milestone",
+    );
+    if (requiresStore) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["expectStore"],
+        message: "expectStore is required when the manifest moves an issue or assigns a milestone",
+      });
+    }
   });
 
 function publishReferenceContains(json: Record<string, unknown>): void {

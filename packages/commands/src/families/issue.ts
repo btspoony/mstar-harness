@@ -97,18 +97,19 @@ function refused(id: string, error: unknown, input?: IssueInput): CommandEnvelop
     : [];
   const { details: engineDetails, recovery: engineRecovery } = engineErrorFacts(error);
   const issueId = input?.id?.trim() || "<id>";
+  const schemaHint = id === "issue.batch" ? "mstar schema --command issue.batch" : "mstar schema --command issue.add";
   const hasPaths = paths.length > 0;
   const recovery = engineRecovery ?? (
     code === "issue.revision-conflict"
       ? `Run \`mstar issue show --id ${issueId}\` against the same harness selection if one was supplied, then rerun the original command with \`--expect <current-revision>\` added or replacing the stale value, keeping \`--operation-id\`, \`--actor\`, and the original payload unchanged.`
       : id !== "issue.reopen"
         ? code === "issue.scope-refused"
-          ? "As an authorized actor, retry the same command after acquiring the required scope. Read its contract with mstar schema --command issue.add."
+          ? "As an authorized actor, retry the same command after acquiring the required scope. Read its contract with " + schemaHint + "."
           : code === "issue.invalid-payload" && message.startsWith("invalid payload:")
-            ? "Correct the payload field(s) named in this refusal, then retry the same command. Read its schema with mstar schema --command issue.add."
+            ? "Correct the payload field(s) named in this refusal, then retry the same command. Read its schema with " + schemaHint + "."
             : code === "issue.invalid-payload" && message.includes("not valid JSON")
-              ? "Ensure the payload parses as a JSON object, then retry the same command. Read its schema with mstar schema --command issue.add."
-              : "Correct the issue input, then read the command contract with mstar schema --command issue.add."
+              ? "Ensure the payload parses as a JSON object, then retry the same command. Read its schema with " + schemaHint + "."
+              : "Correct the issue input, then read the command contract with " + schemaHint + "."
         : code === "store.operation-conflict"
           ? `Replay the original request that reserved this operation id unchanged to receive its recorded receipt, or run this operation with a fresh \`--operation-id\`.`
           : code === "issue.invalid-disposition"
