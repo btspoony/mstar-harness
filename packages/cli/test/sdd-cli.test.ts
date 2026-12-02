@@ -84,6 +84,16 @@ function expectEnvelopeMessage(result: RunResult, message: string): void {
   expect(envelopeOf(result).message).toContain(message);
 }
 
+function requiredInputs(help: string): string {
+  const line = help.split("\n").find((entry) => entry.startsWith("Required inputs:"));
+  if (line === undefined) throw new Error(help);
+  return line;
+}
+
+function helpText(help: string): string {
+  return help.replaceAll(/\s+/g, " ");
+}
+
 function tmpRoot(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
 }
@@ -198,7 +208,7 @@ describe("mstar sdd workspace — resolve/ensure {SDD_DIR}", () => {
     try {
       const result = runCli(["sdd", "workspace"], { cwd: root });
       expect(result.exitCode).toBe(2);
-      expectEnvelopeMessage(result, "PLAN_ID is required");
+      expectUsageDiagnostic(result, "planId");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -248,7 +258,8 @@ describe("mstar sdd task-brief — extract `## Task N` sections", () => {
       writeFileSync(planFile, SAMPLE_PLAN);
       const result = runCli(["sdd", "task-brief", planFile, "abc", join(root, "out.md")]);
       expect(result.exitCode).toBe(2);
-      expectEnvelopeMessage(result, "usage: mstar sdd task-brief");
+      const envelope = expectUsageDiagnostic(result, "taskNumber");
+      expect(envelope.details?.diagnostics?.find((entry) => entry.path === "taskNumber")?.message).toContain("positive integer");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -301,7 +312,8 @@ describe("mstar sdd task-brief — extract `## Task N` sections", () => {
     try {
       const result = runCli(["sdd", "task-brief"], { cwd: root });
       expect(result.exitCode).toBe(2);
-      expectEnvelopeMessage(result, "PLAN_FILE is required");
+      const envelope = expectUsageDiagnostic(result, "planFile");
+      expect(envelope.details?.diagnostics?.map((entry) => entry.path).sort()).toEqual(["planFile", "taskNumber"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -360,7 +372,8 @@ describe("mstar sdd review-package — commits + stat + diff -U10 for BASE..HEAD
     try {
       const result = runCli(["sdd", "review-package"], { cwd: root });
       expect(result.exitCode).toBe(2);
-      expectEnvelopeMessage(result, "BASE is required");
+      const envelope = expectUsageDiagnostic(result, "base");
+      expect(envelope.details?.diagnostics?.map((entry) => entry.path).sort()).toEqual(["base", "head"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -472,12 +485,17 @@ function childWriterFixture(root: string): string {
 }
 
 describe("mstar sdd check-context — gate one action seam (spec A3)", () => {
-  test("help advertises --context/--kind/--target", () => {
+  test("help advertises --context/--kind/--target and the inputs the gate requires", () => {
     const result = runCli(["sdd", "check-context", "--help"]);
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("--context");
     expect(result.stdout).toContain("--kind");
     expect(result.stdout).toContain("--target");
+    expect(requiredInputs(result.stdout)).toBe("Required inputs: context, kind");
+    const text = helpText(result.stdout);
+    expect(text).toContain("planId (non-empty string)");
+    expect(text).toContain("sddDir (absolute path)");
+    expect(text).toContain("contextDocument");
   });
 
   test("launch kind passes from the control checkout (destination is gated, not the parent cwd)", async () => {
@@ -534,11 +552,16 @@ describe("mstar sdd check-context — gate one action seam (spec A3)", () => {
       const f = await executionFixture(root);
       const missingContext = runCli(["sdd", "check-context", "--kind", "launch"], { cwd: root });
       expect(missingContext.exitCode).toBe(2);
-      expectEnvelopeMessage(missingContext, "--context is required");
+      expectUsageDiagnostic(missingContext, "context");
+
+      const missingBoth = runCli(["sdd", "check-context"], { cwd: root });
+      expect(missingBoth.exitCode).toBe(2);
+      const both = expectUsageDiagnostic(missingBoth, "context");
+      expect(both.details?.diagnostics?.map((entry) => entry.path).sort()).toEqual(["context", "kind"]);
 
       const missingKind = runCli(["sdd", "check-context", "--context", f.ctxFile], { cwd: f.control });
       expect(missingKind.exitCode).toBe(2);
-      expectEnvelopeMessage(missingKind, "--kind");
+      expectUsageDiagnostic(missingKind, "kind");
 
       const badKind = runCli(["sdd", "check-context", "--context", f.ctxFile, "--kind", "rename"], { cwd: f.control });
       expect(badKind.exitCode).toBe(2);
@@ -546,7 +569,8 @@ describe("mstar sdd check-context — gate one action seam (spec A3)", () => {
 
       const relativeCtx = runCli(["sdd", "check-context", "--context", "relative/context.json", "--kind", "launch"], { cwd: f.control });
       expect(relativeCtx.exitCode).toBe(2);
-      expectEnvelopeMessage(relativeCtx, "--context must be an absolute path");
+      const relative = expectUsageDiagnostic(relativeCtx, "context");
+      expect(relative.details?.diagnostics?.find((entry) => entry.path === "context")?.message).toContain("absolute");
 
       const noFile = runCli(["sdd", "check-context", "--context", join(root, "no-such.json"), "--kind", "launch"], { cwd: root });
       expect(noFile.exitCode).toBe(1);
@@ -682,17 +706,27 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
 });
 
 describe("mstar sdd task-brief/review-package --context — bound artifact producers (spec A3)", () => {
-  test("help advertises --context on both commands (positional surface unchanged)", () => {
+  test("help advertises required positionals, optional outfile, and the context document", () => {
     const briefHelp = runCli(["sdd", "task-brief", "--help"]);
     expect(briefHelp.exitCode).toBe(0);
     expect(briefHelp.stdout).toContain("--context");
     expect(briefHelp.stdout).toContain("[planFile]");
     expect(briefHelp.stdout).toContain("[outfile]");
+    expect(requiredInputs(briefHelp.stdout)).toBe("Required inputs: planFile, taskNumber");
+    const briefText = helpText(briefHelp.stdout);
+    expect(briefText).toContain("planId (non-empty string)");
+    expect(briefText).toContain("sddDir (absolute path)");
+    expect(briefText).toContain("contextDocument");
     const rpHelp = runCli(["sdd", "review-package", "--help"]);
     expect(rpHelp.exitCode).toBe(0);
     expect(rpHelp.stdout).toContain("--context");
     expect(rpHelp.stdout).toContain("[base]");
     expect(rpHelp.stdout).toContain("[outfile]");
+    expect(requiredInputs(rpHelp.stdout)).toBe("Required inputs: base, head");
+    const workspaceHelp = runCli(["sdd", "workspace", "--help"]);
+    expect(workspaceHelp.exitCode).toBe(0);
+    expect(workspaceHelp.stdout).toContain("[controlRoot]");
+    expect(requiredInputs(workspaceHelp.stdout)).toBe("Required inputs: planId");
   });
 
   test("bound task-brief writes into the control sddDir without SDD_DIR and prints an absolute path", async () => {

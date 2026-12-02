@@ -425,7 +425,7 @@ describe("MCP harness root", () => {
         // optional would publish a call this connection cannot answer.
         const { tools } = await client.listTools();
         const sdd = tools.find((entry) => entry.name === "mstar_sdd")!;
-        expect(sdd.description).toContain("- workspace: controlRoot");
+        expect(sdd.description).toContain("- workspace: planId, controlRoot");
         expect(sdd.inputSchema.required ?? []).not.toContain("controlRoot");
 
         // A model that omits it is refused BEFORE execution, and the refusal

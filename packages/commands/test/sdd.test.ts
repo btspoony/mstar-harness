@@ -12,7 +12,7 @@ import {
   resolveSddExecutionContext,
   SddScriptError,
 } from "@mstar-harness/engine";
-import { getSddCommandDefinitions } from "../src/index.js";
+import { executeCommand, getCommandSchemas, getSddCommandDefinitions } from "../src/index.js";
 import { failed } from "../src/families/sdd.js";
 import type { InvocationContext } from "../src/types.js";
 
@@ -154,6 +154,88 @@ describe("SDD command family", () => {
       helpRoute: "mstar sdd workspace --help",
       recovery: "Run mstar sdd workspace --help and correct the flagged input. Owning skill: mstar-sdd.",
     });
+  });
+
+  test("admission names the inputs each SDD command actually requires", () => {
+    const byId = new Map(getCommandSchemas(getSddCommandDefinitions()).map((descriptor) => [descriptor.id, descriptor]));
+    expect(byId.get("sdd.workspace")?.required).toEqual(["planId"]);
+    expect(byId.get("sdd.task-brief")?.required).toEqual(["planFile", "taskNumber"]);
+    expect(byId.get("sdd.review-package")?.required).toEqual(["base", "head"]);
+    expect(byId.get("sdd.check-context")?.required).toEqual(["context", "kind"]);
+    const document = byId.get("sdd.task-brief")?.payloadSchemas.contextDocument as {
+      required?: string[];
+      properties?: Record<string, { type?: string }>;
+    };
+    expect(document.required?.slice().sort()).toEqual([
+      "controlHarnessRoot", "featureCwd", "planFile", "planId", "sddDir", "workingBranch",
+    ]);
+    expect(document.properties?.planId?.type).toBe("string");
+    expect(document.properties?.featureCwd?.type).toBe("string");
+    expect(byId.get("sdd.workspace")?.payloadSchemas.contextDocument).toBeUndefined();
+  });
+
+  test("missing task-brief inputs are refused together", async () => {
+    const root = tempDir("commands-sdd-missing-");
+    try {
+      const admitted = await executeCommand("sdd.task-brief", {}, invocation(root));
+      const direct = await command("sdd.task-brief").execute({}, invocation(root));
+      for (const result of [admitted, direct]) {
+        expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+        if (result.status !== "usage") throw new Error("expected usage");
+        expect((result.details?.diagnostics as { path?: string }[]).map((entry) => entry.path).sort())
+          .toEqual(["planFile", "taskNumber"]);
+        expect(result.message).toContain("planFile");
+        expect(result.message).toContain("taskNumber");
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("an invalid task number is refused with the other missing inputs", async () => {
+    const root = tempDir("commands-sdd-task-number-");
+    try {
+      const result = await executeCommand("sdd.task-brief", { taskNumber: "abc" }, invocation(root));
+      expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+      if (result.status !== "usage") throw new Error("expected usage");
+      const diagnostics = result.details?.diagnostics as { path?: string; message: string }[];
+      expect(diagnostics.map((entry) => entry.path).sort()).toEqual(["planFile", "taskNumber"]);
+      expect(diagnostics.find((entry) => entry.path === "taskNumber")?.message).toContain("positive integer");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a context document reports every invalid field together", async () => {
+    const root = tempDir("commands-sdd-context-shape-");
+    try {
+      const contextFile = join(root, "context.json");
+      writeFileSync(contextFile, JSON.stringify({
+        planId: "",
+        workingBranch: "feature",
+        controlHarnessRoot: "relative",
+        featureCwd: "",
+        planFile: "relative/plan.md",
+      }));
+      const result = await executeCommand(
+        "sdd.check-context",
+        { context: contextFile, kind: "source" },
+        invocation(root),
+      );
+      expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+      if (result.status !== "usage") throw new Error("expected usage");
+      const diagnostics = result.details?.diagnostics as { path?: string; message: string }[];
+      expect(diagnostics.map((entry) => entry.path).sort()).toEqual([
+        "controlHarnessRoot", "featureCwd", "planFile", "planId", "sddDir",
+      ]);
+      expect(diagnostics.find((entry) => entry.path === "planId")?.message).toContain("non-empty");
+      expect(diagnostics.find((entry) => entry.path === "controlHarnessRoot")?.message).toContain("absolute");
+      expect(result.message).toContain("planId");
+      expect(result.message).toContain("featureCwd");
+      expect(result.message).toContain("sddDir");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test("registers the four remaining identities and excludes sdd exec", () => {
