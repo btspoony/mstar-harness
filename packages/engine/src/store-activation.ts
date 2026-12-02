@@ -3778,6 +3778,45 @@ export async function activateStore(
   const validated = attestation === undefined ? undefined : validateActivationAttestation(attestation);
 
   const location = resolveCollaborationLocation(context);
+  // A staged store created for `store init --discard-legacy` records its recovery
+  // marker in `store_meta`; until every input is retired, activation must not
+  // publish the lane or apply any catalog delta.
+  // see docs/specs/architecture/collaboration-authority.md
+  const storePath = storeDbPath(context);
+  if (existsSync(storePath)) {
+    const gate = await openStore(context, "write");
+    try {
+      gate.db.exec("begin immediate");
+      try {
+        const marker = gate.db.prepare("select legacy_input_retirement from store_meta where id = 1").get() as
+          | { legacy_input_retirement?: unknown }
+          | undefined;
+        if (marker?.legacy_input_retirement === "started") {
+          throw Object.assign(
+            new StoreActivationError(
+              "store.activation-blocked",
+              `the execution store records a started legacy-input retirement; complete "mstar store init --discard-legacy ` +
+                `--harness <abs>" before activating this store. Nothing was activated or applied.`,
+            ),
+            {
+              details: { reason: "discard-legacy-pending" },
+              recovery:
+                "complete mstar store init --discard-legacy --harness <abs> (retire every blocking legacy input) before re-running mstar store activate with the same manifest",
+            },
+          );
+        }
+        gate.db.exec("commit");
+      } catch (error) {
+        try {
+          gate.db.exec("rollback");
+        } catch {
+        }
+        throw error;
+      }
+    } finally {
+      gate.close();
+    }
+  }
   const applyDeferredDelta = async (
     activation: Pick<ActivationReceipt, "storeId" | "epoch" | "applyManifestHash" | "activatedAt">,
   ): Promise<void> => {

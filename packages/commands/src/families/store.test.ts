@@ -609,6 +609,61 @@ test("store init --discard-legacy resumes a staged store published before the fi
   }
 });
 
+test("store activate refuses a started legacy-input retirement until the discard completes", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-activate-discard-gate-"));
+  try {
+    const { harness, context, manifestPath, attestationPath } = await pendingDiscardRecovery(root);
+    (await initializeStore(context, { authorityState: "staged", legacyInputRetirement: "started" })).close();
+    expect(await readLegacyRetirement(context)).toEqual([]);
+
+    const activateInput = { harness, manifest: manifestPath, operator: "fixture-operator", attestation: attestationPath };
+    const blocked = await executeCommand("store.activate", activateInput, invocation(root));
+    expect(blocked).toMatchObject({ status: "refused", code: "store.activation-blocked" });
+    if (blocked.status !== "ok" && blocked.status !== "usage") {
+      expect(blocked.details).toMatchObject({ reason: "discard-legacy-pending" });
+      expect(blocked.message).toContain("mstar store init --discard-legacy");
+    }
+    const staged = await openStore(context, "read");
+    try {
+      expect(staged.db.prepare("select authority_state, legacy_input_retirement from store_meta where id = 1").get()).toEqual({
+        authority_state: "staged",
+        legacy_input_retirement: "started",
+      });
+      expect(staged.db.prepare("select count(*) as n from catalog_entities").get()).toEqual({ n: 0 });
+    } finally {
+      staged.close();
+    }
+
+    const discard = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(discard.status, discard.status !== "ok" ? JSON.stringify(discard) : "").toBe("ok");
+    const deltaSize = (JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      catalog: { entities: Array<{ kind: string }> };
+    }).catalog.entities.filter((entity) => entity.kind !== "project").length;
+    const activated = await executeCommand("store.activate", activateInput, invocation(root));
+    expect(activated.status, activated.status !== "ok" ? JSON.stringify(activated) : "").toBe("ok");
+    const catalog = await openStore(context, "read");
+    try {
+      const row = catalog.db.prepare("select count(*) as n from catalog_entities").get();
+      expect(row !== null && typeof row === "object" && "n" in row ? row.n : -1).toBe(deltaSize);
+    } finally {
+      catalog.close();
+    }
+    const replay = await executeCommand("store.activate", activateInput, invocation(root));
+    expect(replay.status, replay.status !== "ok" ? JSON.stringify(replay) : "").toBe("ok");
+    if (replay.status !== "ok") throw new Error("expected the replay to succeed");
+    expect((replay.data as { replayed: boolean }).replayed).toBe(true);
+    const reread = await openStore(context, "read");
+    try {
+      const row = reread.db.prepare("select count(*) as n from catalog_entities").get();
+      expect(row !== null && typeof row === "object" && "n" in row ? row.n : -1).toBe(deltaSize);
+    } finally {
+      reread.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("store init --discard-legacy creates no store when the legacy input layout is unusable", async () => {
   const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-preflight-layout-"));
   try {

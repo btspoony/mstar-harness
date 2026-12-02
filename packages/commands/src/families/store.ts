@@ -228,9 +228,7 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
       // discard-legacy refusal carries its reason, moved and remaining inputs.
       // see docs/specs/architecture/collaboration-authority.md
       ...(code === "store.upgrade-composite-open" ||
-      (code === "store.upgrade-state-changed" &&
-        typeof facts.details?.reason === "string" &&
-        facts.details.reason.startsWith("discard-legacy-"))
+      (typeof facts.details?.reason === "string" && facts.details.reason.startsWith("discard-legacy-"))
         ? { details: facts.details }
         : {}),
     });
