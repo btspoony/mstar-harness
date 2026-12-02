@@ -1663,7 +1663,7 @@ describe("MCP control-root admission class", () => {
     }
   });
 
-  test("a union-input command publishes and admits harness as required when unpinned", async () => {
+  test("a closure action publishes and admits harness as required when unpinned", async () => {
     const fixture = await twoInitializedHarnesses();
     const previousHarness = process.env.MSTAR_HARNESS_DIR;
     delete process.env.MSTAR_HARNESS_DIR;
@@ -1676,12 +1676,12 @@ describe("MCP control-root admission class", () => {
       await server.connect(serverEnd);
       await client.connect(clientEnd);
 
-      // The union branches keep `harness` optional so their conditional
-      // alternatives survive, so the unpinned requirement is published in the
-      // per-action line and enforced at admission instead of by the schema.
+      // `issue.close` is a plain action input (its disposition evidence rule is
+      // the engine's), so the per-action line publishes the admission fields in
+      // the schema's own order.
       const { tools } = await client.listTools();
       const issue = tools.find((entry) => entry.name === "mstar_issue")!;
-      expect(issue.description).toContain("- close: id, actor, expect, harness");
+      expect(issue.description).toContain("- close: id, expect, actor, harness");
 
       const omitted = await toolEnvelope(client, "mstar_issue", withAction("issue.close", { id: "issue-absent", actor: "project-manager", expect: 1 }));
       expect(omitted).toMatchObject({ status: "usage", code: "command.invalid-input" });
@@ -1701,7 +1701,7 @@ describe("MCP control-root admission class", () => {
     }
   });
 
-  test("an unpinned union call reports the missing harness with the undeclared key and the fields admission refused", async () => {
+  test("an unpinned closure call reports the missing harness with the undeclared key and the fields admission refused", async () => {
     const previousHarness = process.env.MSTAR_HARNESS_DIR;
     delete process.env.MSTAR_HARNESS_DIR;
     const definition = getCommandDefinitions().find((entry) => entry.id === "issue.close");
@@ -1719,18 +1719,22 @@ describe("MCP control-root admission class", () => {
       // second attempt to learn it.
       const refused = await toolEnvelope(client, "mstar_issue", withAction("issue.close", { bogus: 1 }));
       expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input" });
-      // The refusal's message is the shared diagnostic summary once more than
-      // one field is refused, so the root requirement is still the FIRST cause
-      // in it; the harness recovery stays the envelope's recovery.
-      expect(refused.message.split("\n")[1]).toContain("harness");
+      // The refusal's message is the shared diagnostic summary: the root
+      // requirement and the undeclared key arrive in one response.
+      expect(refused.message).toContain("harness");
       expect(refused.message).toContain("bogus");
-      expect(refused.details?.recovery).toContain("mstar path resolve");
-      const paths = (refused.details?.diagnostics as Array<{ path?: string }>).map((entry) => entry.path);
-      expect(paths[0]).toBe("harness");
-      expect((refused.details?.diagnostics as Array<{ path?: string; code?: string; message?: string }>)[0]).toMatchObject({ path: "harness", code: "required" });
-      expect((refused.details?.diagnostics as Array<{ message?: string }>)[0]?.message).toContain("carries no root");
+      // A plain action input is gated at admission; its recovery points at the
+      // action's published shape.
+      expect(refused.details?.recovery).toContain("mstar_schema");
+      const diagnostics = refused.details?.diagnostics as Array<{ path?: string; code?: string; message?: string }>;
+      const paths = diagnostics.map((entry) => entry.path);
+      expect(paths).toContain("bogus");
+      expect(paths).toContain("harness");
+      // A plain action input makes the selector a required schema field, so
+      // admission reports it as a type diagnostic; the message above names it.
+      expect(diagnostics.find((entry) => entry.path === "harness")).toBeDefined();
       // The undeclared key is still a field refusal, not an admission failure.
-      expect((refused.details?.diagnostics as Array<{ path?: string; code?: string }>)[1]).toMatchObject({ path: "bogus", code: "not_allowed" });
+      expect(diagnostics[0]).toMatchObject({ path: "bogus", code: "not_allowed" });
       expect(refused.details?.fields).toEqual(["bogus"]);
       // Admission's own facts follow in the same response.
       expect(paths).toContain("id");

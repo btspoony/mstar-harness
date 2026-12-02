@@ -1,11 +1,9 @@
 import { z } from "zod";
-import { IssueError } from "./issue-error.js";
+import { IssueError, type IssueErrorCode } from "./issue-error.js";
 import type {
   CaptureInput,
   ClosureEvidence,
   IssueLink,
-  IssueMove,
-  IssueReopen,
   IssueTriage,
   MilestoneAssignment,
   OccurrenceInput,
@@ -43,25 +41,48 @@ export type IssueRelationKind = (typeof ISSUE_RELATIONS)[number];
 export const ISSUE_PROVENANCE_KINDS = ["plan", "iteration", "pr", "report"] as const;
 export type IssueProvenanceKind = (typeof ISSUE_PROVENANCE_KINDS)[number];
 
+/** One object form of a payload (a field map) or of a polymorphic field. */
+export type PayloadForm = Record<string, PayloadFieldSchema>;
+
 export type PayloadFieldSchema = {
   required: boolean;
+  /** The admission under which an otherwise optional field becomes required. */
   requiredWhen?: readonly string[];
+  /** The admission under which the field must be absent (JSON Schema `not: {}`). */
+  forbiddenWhen?: readonly string[];
   type: string;
   description: string;
   values?: readonly string[];
   nullable?: boolean;
   nonblankWhenPresent?: boolean;
+  /** `.trim()` the string before any other constraint, lookup, hash or storage. */
+  trim?: boolean;
   minItems?: number;
   itemsNonblank?: boolean;
   properties?: Record<string, PayloadFieldSchema>;
+  /** The one-of forms of a polymorphic field (never a discriminator-less object). */
+  oneOf?: readonly PayloadForm[];
 };
+
+/** A payload is either one field map or a closed union of field maps. */
+export type IssuePayloadSpec = PayloadForm | Readonly<{ oneOf: readonly PayloadForm[] }>;
+
+function isPayloadUnion(spec: IssuePayloadSpec): spec is Readonly<{ oneOf: readonly PayloadForm[] }> {
+  return "oneOf" in spec && Array.isArray((spec as { oneOf?: unknown }).oneOf);
+}
+
+export function payloadForms(spec: IssuePayloadSpec): readonly PayloadForm[] {
+  return isPayloadUnion(spec) ? spec.oneOf : [spec as PayloadForm];
+}
 
 /**
  * Runtime payload contract; CLI help, `mstar-harness schema` and every engine
  * entry derive from this registry. `requiredWhen` names the admission (a
- * disposition, or an `IssueLink` form) under which an otherwise optional field
- * is required; the batch applies the same admission per operation, because it
- * chooses the condition dynamically.
+ * disposition) under which an otherwise optional field is required; the
+ * condition-scoped constraints (`minItems`, `itemsNonblank`,
+ * `nonblankWhenPresent`) apply only when that admission selects the field, so a
+ * supplied optional field is type-checked only — never stricter than the
+ * engine's own rules.
  */
 export const ISSUE_PAYLOAD_SCHEMAS = {
   CaptureInput: {
@@ -108,7 +129,7 @@ export const ISSUE_PAYLOAD_SCHEMAS = {
       required: false,
       requiredWhen: ["resolved", "obsolete"],
       type: "string[]",
-      description: "Acceptance (resolved) or removal (obsolete) evidence references; at least one nonblank",
+      description: "Acceptance (resolved) or removal (obsolete) evidence references; at least one nonblank when required",
       minItems: 1,
       itemsNonblank: true,
     },
@@ -116,14 +137,14 @@ export const ISSUE_PAYLOAD_SCHEMAS = {
     canonicalIssueId: {
       required: false,
       requiredWhen: ["duplicate", "superseded"],
-      type: "string | null",
-      // The disposition rule for a supplied id is the ENGINE's (obsolete refuses
-      // any of them), so the transport must not shadow it with a generic
-      // `issue.invalid-payload` on null. Declaring null admissible is what lets
-      // `null` reach `assertClosureAuthority` and its named recovery; duplicate
-      // and superseded still refuse a blank id there.
+      forbiddenWhen: ["obsolete"],
+      type: "string",
+      description: "Canonical issue for duplicate/superseded; required and nonblank there, refused for obsolete",
+      nonblankWhenPresent: true,
+      // Nullable for the type layer, so a disposition-rule refusal (obsolete's
+      // `never`, duplicate's non-null requirement) reaches the engine's mapping
+      // instead of being shadowed by an admission-time type error.
       nullable: true,
-      description: "Canonical issue for duplicate/superseded; required for those dispositions and refused for obsolete",
     },
     alignmentRef: {
       required: false,
@@ -151,10 +172,16 @@ export const ISSUE_PAYLOAD_SCHEMAS = {
     reason: { required: true, type: "string", description: "Reason for the assignment or clearing", nonblankWhenPresent: true },
   },
   IssueLink: {
-    relation: { required: false, type: "string", description: "Issue relation; pair with issueId", values: ISSUE_RELATIONS },
-    issueId: { required: false, requiredWhen: ["relation"], type: "string", description: "Target issue id; required with relation", nonblankWhenPresent: true },
-    kind: { required: false, type: "string", description: "Provenance kind; pair with target", values: ISSUE_PROVENANCE_KINDS },
-    target: { required: false, requiredWhen: ["kind"], type: "string", description: "Provenance target; required with kind", nonblankWhenPresent: true },
+    oneOf: [
+      {
+        relation: { required: true, type: "string", description: "Issue relation", values: ISSUE_RELATIONS },
+        issueId: { required: true, type: "string", description: "Target issue id", nonblankWhenPresent: true, trim: true },
+      },
+      {
+        kind: { required: true, type: "string", description: "Provenance kind", values: ISSUE_PROVENANCE_KINDS },
+        target: { required: true, type: "string", description: "Provenance target", nonblankWhenPresent: true, trim: true },
+      },
+    ],
   },
   PlanProgress: {
     status: { required: true, type: "string", description: "Progress state", values: ["InProgress", "InReview", "Blocked"] },
@@ -172,66 +199,266 @@ export const ISSUE_PAYLOAD_SCHEMAS = {
       itemsNonblank: true,
     },
   },
-} as const satisfies Record<string, Record<string, PayloadFieldSchema>>;
+} as const satisfies Record<string, IssuePayloadSpec>;
 
 export type IssuePayloadName = keyof typeof ISSUE_PAYLOAD_SCHEMAS;
 
 /**
- * The one projection from a declared field rule to its admission schema. Field
- * rules, requiredness and vocabulary stay in the registry; this module only
- * decides how one declared field is enforced.
+ * One declared field as its admission schema. Constraints are condition-scoped:
+ * `minItems`/`itemsNonblank`/`nonblankWhenPresent` decide a `requiredWhen`
+ * field only when the admission selects it; otherwise a supplied value is
+ * type-checked alone. Everything emitted here is JSON-Schema-representable
+ * (`minLength`, `pattern`, `minItems`, `not: {}`) — never a refinement.
  */
 function fieldSchema(field: PayloadFieldSchema, admission?: string): z.ZodType {
+  const selected = field.requiredWhen !== undefined && admission !== undefined && field.requiredWhen.includes(admission);
+  const forbidden = field.forbiddenWhen !== undefined && admission !== undefined && field.forbiddenWhen.includes(admission);
+  if (forbidden) return z.never().optional();
+  const applies = field.requiredWhen === undefined || selected;
   let schema: z.ZodType;
-  if (field.type === "object") {
-    schema = z.object(Object.fromEntries(Object.entries(field.properties ?? {}).map(([name, child]) => [name, fieldSchema(child, admission)])));
+  if (field.oneOf !== undefined) {
+    schema = z.union(
+      field.oneOf.map((form) => z.strictObject(buildFields(form, admission))) as unknown as [z.ZodType, z.ZodType, ...z.ZodType[]],
+    );
+  } else if (field.type === "object") {
+    schema = z.object(buildFields(field.properties ?? {}, admission));
   } else if (field.type === "string[]") {
-    let array = z.array(z.string());
-    if (field.minItems !== undefined) array = array.min(field.minItems);
-    if (field.itemsNonblank) array = array.refine((items) => items.every((item) => item.trim() !== ""));
-    schema = array;
+    const item = applies && field.itemsNonblank === true ? z.string().regex(/\S/) : z.string();
+    schema = applies && field.minItems !== undefined ? z.array(item).min(field.minItems) : z.array(item);
   } else if (field.type === "string" || field.type === "string | null") {
     if (field.values !== undefined) {
-      // An enum is its own constraint: every member is a non-empty string by
-      // construction, so `nonblankWhenPresent` has nothing to constrain.
       schema = z.enum(field.values as [string, ...string[]]);
     } else {
       let text = z.string();
-      if (field.nonblankWhenPresent) text = text.refine((value) => value.trim() !== "", `${field.description ?? "field"} must be nonblank when present`);
+      if (field.trim === true) text = text.trim();
+      if (applies && field.nonblankWhenPresent === true) text = text.min(1).regex(/\S/);
       schema = text;
     }
   } else {
     schema = z.unknown();
   }
-  if (field.nullable) schema = schema.nullable();
-  return field.required || (admission !== undefined && field.requiredWhen?.includes(admission) === true) ? schema : schema.optional();
+  if (field.nullable === true && !selected) schema = schema.nullable();
+  return field.required || selected ? schema : schema.optional();
+}
+
+function buildFields(form: PayloadForm, admission?: string): Record<string, z.ZodType> {
+  return Object.fromEntries(Object.entries(form).map(([name, field]) => [name, fieldSchema(field, admission)]));
 }
 
 /**
  * One registry type as its admission schema. `admission` names the condition
- * (a disposition, or an `IssueLink` form) whose `requiredWhen` fields become
- * required, exactly as the registry declares them.
+ * (a disposition) whose `requiredWhen`/`forbiddenWhen` rules apply. A payload
+ * declared as `oneOf` is a closed union of strict objects — no
+ * discriminator-less or mixed form passes.
  */
+export function issuePayloadSchema(name: "IssueLink", admission?: string): z.ZodType;
 export function issuePayloadSchema(
-  name: IssuePayloadName,
+  name: Exclude<IssuePayloadName, "IssueLink">,
   admission?: string,
-): z.ZodObject<Record<string, z.core.$ZodType>> {
-  const fields = ISSUE_PAYLOAD_SCHEMAS[name] as Record<string, PayloadFieldSchema>;
-  return z.object(Object.fromEntries(Object.entries(fields).map(([field, spec]) => [field, fieldSchema(spec, admission)])));
+): z.ZodObject<Record<string, z.core.$ZodType>>;
+export function issuePayloadSchema(name: IssuePayloadName, admission?: string): z.ZodType;
+export function issuePayloadSchema(name: IssuePayloadName, admission?: string): z.ZodType {
+  const spec = ISSUE_PAYLOAD_SCHEMAS[name] as IssuePayloadSpec;
+  if (isPayloadUnion(spec)) {
+    const forms = spec.oneOf.map((form) => z.strictObject(buildFields(form, admission)));
+    return forms.length === 1 ? forms[0]! : z.union(forms as unknown as [z.ZodType, z.ZodType, ...z.ZodType[]]);
+  }
+  return z.object(buildFields(spec, admission));
 }
 
-export type IssuePayloadError = { path: string; message: string };
+export type IssuePayloadError = { path: string; code: IssueErrorCode; message: string };
 
-function issuePath(path: readonly PropertyKey[]): string {
+function issuePath(path: readonly (string | number)[]): string {
   return path.reduce<string>((rendered, segment) => {
     if (typeof segment === "number") return `${rendered}[${segment}]`;
-    const key = String(segment);
-    return rendered === "" ? key : `${rendered}.${key}`;
+    return rendered === "" ? segment : `${rendered}.${segment}`;
   }, "");
 }
 
-function payloadErrors(error: z.ZodError): IssuePayloadError[] {
-  return error.issues.map((issue) => ({ path: issuePath(issue.path), message: issue.message }));
+function normalizedPath(path: readonly PropertyKey[]): (string | number)[] {
+  return path.map((segment) => (typeof segment === "number" ? segment : String(segment)));
+}
+
+type FlatIssue = { path: (string | number)[]; code: string; message: string; present: boolean; isNull: boolean };
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function valueAt(root: unknown, path: readonly (string | number)[]): unknown {
+  let current: unknown = root;
+  for (const segment of path) {
+    if (typeof segment === "number") {
+      if (!Array.isArray(current)) return undefined;
+      current = current[segment];
+    } else {
+      if (!isObject(current)) return undefined;
+      current = current[segment];
+    }
+  }
+  return current;
+}
+
+const SIMPLE_OP_NAMES = ["add", "occurrence", "triage", "reopen", "move", "link", "assign-milestone"] as const;
+
+function fewestBranch(branches: readonly (readonly z.core.$ZodIssue[])[]): readonly z.core.$ZodIssue[] {
+  return branches.reduce((best, branch) => (branch.length < best.length ? branch : best), branches[0] ?? []);
+}
+
+/**
+ * Pick the union branch an invalid payload belongs to, so the refusal names the
+ * variant the caller meant instead of interleaving every branch's issues.
+ * `undefined` means the caller's discriminator is unknown.
+ */
+function chooseBranch(
+  path: readonly (string | number)[],
+  raw: unknown,
+  branches: readonly (readonly z.core.$ZodIssue[])[],
+): number | undefined {
+  if (path.length === 0 || path[path.length - 1] === "link") {
+    if (isObject(raw)) {
+      if ("relation" in raw) return 0;
+      if ("kind" in raw) return 1;
+    }
+    return undefined;
+  }
+  if (path.length >= 2 && path[path.length - 2] === "operations") {
+    const op = isObject(raw) ? raw.op : undefined;
+    if (typeof op !== "string") return undefined;
+    const simple = SIMPLE_OP_NAMES.findIndex((name) => name === op);
+    if (simple >= 0) return simple;
+    if (op !== "close") return undefined;
+    const disposition = isObject(raw) ? raw.disposition : undefined;
+    const index = TERMINAL_DISPOSITIONS.findIndex((value) => value === disposition);
+    if (index < 0) return undefined;
+    return SIMPLE_OP_NAMES.length + index;
+  }
+  return undefined;
+}
+
+function flattenIssues(
+  issues: readonly z.core.$ZodIssue[],
+  base: readonly (string | number)[],
+  root: unknown,
+): FlatIssue[] {
+  const flat: FlatIssue[] = [];
+  for (const issue of issues) {
+    const path = [...base, ...normalizedPath(issue.path)];
+    if (issue.code === "invalid_union") {
+      const branches = Array.isArray(issue.errors) ? (issue.errors as readonly (readonly z.core.$ZodIssue[])[]) : [];
+      const choice = chooseBranch(path, valueAt(root, path), branches);
+      if (choice === undefined) {
+        const raw = valueAt(root, path);
+        const op = isObject(raw) ? raw.op : undefined;
+        if (path.length >= 2 && path[path.length - 2] === "operations") {
+          if (typeof op !== "string" || (op !== "close" && !SIMPLE_OP_NAMES.includes(op as never))) {
+            flat.push({
+              path: [...path, "op"],
+              code: "invalid_value",
+              message: `Invalid op: expected one of ${[...SIMPLE_OP_NAMES, "close"].join(", ")}`,
+              present: true,
+              isNull: false,
+            });
+            continue;
+          }
+          flat.push({
+            path: [...path, "disposition"],
+            code: "invalid_value",
+            message: `Invalid disposition: expected one of ${TERMINAL_DISPOSITIONS.join(", ")}`,
+            present: true,
+            isNull: false,
+          });
+          continue;
+        }
+      }
+      const branch = choice === undefined ? fewestBranch(branches) : branches[choice] ?? fewestBranch(branches);
+      flat.push(...flattenIssues(branch, path, root));
+      continue;
+    }
+    const value = valueAt(root, path);
+    flat.push({ path, code: issue.code, message: issue.message, present: value !== undefined, isNull: value === null });
+  }
+  return flat;
+}
+
+const CLOSURE_FIELDS: Record<string, true> = { references: true, alignmentRef: true, scope: true, canonicalIssueId: true };
+
+function closureFieldOf(path: readonly (string | number)[]): string | undefined {
+  for (const segment of path) {
+    if (typeof segment !== "string") continue;
+    const name = segment.replace(/\[\d+\]$/, "");
+    if (CLOSURE_FIELDS[name] === true) return name;
+  }
+  return undefined;
+}
+
+function closureRuleSelected(disposition: string, field: string): boolean {
+  switch (field) {
+    case "references":
+      return disposition === "resolved" || disposition === "obsolete";
+    case "alignmentRef":
+      return disposition === "resolved" || disposition === "waived";
+    case "scope":
+      return disposition === "waived";
+    case "canonicalIssueId":
+      return disposition === "duplicate" || disposition === "superseded" || disposition === "obsolete";
+    default:
+      return false;
+  }
+}
+
+const OBSOLETE_RECOVERY =
+  "Run `mstar issue close --id <id> --disposition obsolete --file <closure-evidence.json> --actor project-manager " +
+  "--expect <revision>` with a nonblank reason and at least one removal reference in references: the traceable " +
+  "removal commit for the named subject plus the check that its symbol/path has no replacement caller at the " +
+  "execution HEAD.";
+
+function closureMessage(disposition: string, field: string | undefined): string {
+  if (disposition === "resolved") {
+    return field === "alignmentRef"
+      ? "resolved requires the PM acceptance record in alignmentRef under which the references were verified"
+      : "resolved requires acceptance evidence in references";
+  }
+  if (disposition === "waived") {
+    return "waived requires rationale, named scope, and a recorded user/architect alignmentRef";
+  }
+  if (disposition === "obsolete") {
+    return field === "canonicalIssueId"
+      ? "An obsolete closure takes no canonicalIssueId: the subject was removed, not replaced by a tracked issue. Omit the field."
+      : "obsolete requires removal evidence in references";
+  }
+  return `${disposition} requires an existing canonical/replacement issue`;
+}
+
+/**
+ * Only a *rule* failure at a field the disposition selects maps to
+ * `issue.invalid-disposition`: the field is missing, its value is blank, or
+ * (for obsolete) the canonical id is present at all. A wrong-typed value stays
+ * `issue.invalid-payload`, exactly as the design's V18b list states.
+ */
+function mappedCode(name: IssuePayloadName, admission: string | undefined, issue: FlatIssue): IssueErrorCode {
+  if (name !== "ClosureEvidence" || admission === undefined) return "issue.invalid-payload";
+  const field = closureFieldOf(issue.path);
+  if (field === undefined || !closureRuleSelected(admission, field)) return "issue.invalid-payload";
+  if (field === "canonicalIssueId" && admission === "obsolete") return "issue.invalid-disposition";
+  if (field === "canonicalIssueId" && issue.isNull) return "issue.invalid-disposition";
+  if (!issue.present) return "issue.invalid-disposition";
+  if (issue.code === "too_small" || issue.code === "invalid_format" || issue.code === "invalid_value") {
+    return "issue.invalid-disposition";
+  }
+  return "issue.invalid-payload";
+}
+
+function dispositionRefusal(disposition: string, errors: readonly IssuePayloadError[]): IssueError {
+  const first = errors.find((entry) => entry.code === "issue.invalid-disposition");
+  const error = new IssueError("issue.invalid-disposition", `${first?.message ?? "invalid closure evidence"}; nothing was changed.`);
+  error.details = {
+    errors,
+    ...(disposition === "obsolete"
+      ? { disposition: "obsolete", required: ["reason", "references"], recovery: OBSOLETE_RECOVERY }
+      : {}),
+  };
+  return error;
 }
 
 function invalidPayloadRefusal(errors: readonly IssuePayloadError[]): IssueError {
@@ -245,13 +472,30 @@ function invalidPayloadRefusal(errors: readonly IssuePayloadError[]): IssueError
 
 /**
  * Validate one registry payload at the engine trust boundary. Every public issue
- * entry calls it before it opens a store; a failure is `issue.invalid-payload`
- * with `details.errors: [{path, message}]` and nothing is written.
+ * entry calls it before it opens a store. A type/vocabulary failure is
+ * `issue.invalid-payload`; a closure-evidence rule the disposition selects is
+ * `issue.invalid-disposition` with the actionable text the engine always
+ * produced. Nothing is written on either.
  */
 export function parseIssuePayload<T = unknown>(name: IssuePayloadName, input: unknown, admission?: string): T {
-  const result = issuePayloadSchema(name, admission).safeParse(input);
-  if (!result.success) throw invalidPayloadRefusal(payloadErrors(result.error));
-  return result.data as T;
+  const schema =
+    name === "IssueLink" ? issuePayloadSchema("IssueLink", admission) : issuePayloadSchema(name, admission);
+  const result = schema.safeParse(input);
+  if (result.success) return result.data as T;
+  const flat = flattenIssues(result.error.issues, [], input);
+  const errors: IssuePayloadError[] = flat.map((issue) => {
+    const code = mappedCode(name, admission, issue);
+    const field = closureFieldOf(issue.path);
+    return {
+      path: issuePath(issue.path),
+      code,
+      message: code === "issue.invalid-disposition" ? closureMessage(admission!, field) : issue.message,
+    };
+  });
+  if (admission !== undefined && errors.some((entry) => entry.code === "issue.invalid-disposition")) {
+    throw dispositionRefusal(admission, errors);
+  }
+  throw invalidPayloadRefusal(errors);
 }
 
 /** One batch manifest carries at most this many operations (see `batchIssues`). */
@@ -297,27 +541,6 @@ const expectStoreSchema = revisionSchema
     "The collaboration store revision the batch was planned against. Required when the manifest contains a move or assign-milestone operation, and CAS-checked whenever supplied. Adding, changing or dropping it under one operation id is a different request, never a replay.",
   );
 
-/**
- * Apply the registry's `requiredWhen` admission for a condition the batch picks
- * per operation (a close disposition, a link form). Same registry facts the
- * single-item entries get from `issuePayloadSchema(name, admission)`.
- */
-function admissionMissing(
-  payload: unknown,
-  name: IssuePayloadName,
-  condition: string,
-  path: (string | number)[],
-  ctx: z.RefinementCtx,
-): void {
-  if (payload === null || typeof payload !== "object") return;
-  const record = payload as Record<string, unknown>; // guarded above
-  for (const [field, spec] of Object.entries(ISSUE_PAYLOAD_SCHEMAS[name] as Record<string, PayloadFieldSchema>)) {
-    if (spec.requiredWhen?.includes(condition) === true && record[field] === undefined) {
-      ctx.addIssue({ code: "custom", path: [...path, field], message: `${field} is required for ${condition}` });
-    }
-  }
-}
-
 const addOperation = z.object({ op: z.literal("add"), capture: issuePayloadSchema("CaptureInput") });
 
 const occurrenceOperation = z.object({
@@ -334,18 +557,6 @@ const triageOperation = z.object({
   expect: revisionSchema,
 });
 
-const closeOperation = z
-  .object({
-    op: z.literal("close"),
-    id: batchIdSchema,
-    disposition: z.enum(TERMINAL_DISPOSITIONS),
-    evidence: issuePayloadSchema("ClosureEvidence"),
-    expect: revisionSchema,
-  })
-  .superRefine((operation, ctx) => {
-    admissionMissing(operation.evidence, "ClosureEvidence", operation.disposition, ["evidence"], ctx);
-  });
-
 const reopenOperation = issuePayloadSchema("IssueReopen").extend({
   op: z.literal("reopen"),
   id: batchIdSchema,
@@ -358,16 +569,12 @@ const moveOperation = issuePayloadSchema("IssueMove").extend({
   expect: revisionSchema,
 });
 
-const linkOperation = z
-  .object({
-    op: z.literal("link"),
-    id: batchIdSchema,
-    link: issuePayloadSchema("IssueLink"),
-    expect: revisionSchema,
-  })
-  .superRefine((operation, ctx) => {
-    admissionMissing(operation.link, "IssueLink", "relation" in operation.link ? "relation" : "kind", ["link"], ctx);
-  });
+const linkOperation = z.object({
+  op: z.literal("link"),
+  id: batchIdSchema,
+  link: issuePayloadSchema("IssueLink"),
+  expect: revisionSchema,
+});
 
 const assignMilestoneOperation = issuePayloadSchema("MilestoneAssignment").extend({
   op: z.literal("assign-milestone"),
@@ -376,34 +583,47 @@ const assignMilestoneOperation = issuePayloadSchema("MilestoneAssignment").exten
 });
 
 /**
+ * One strict variant per disposition: each carries the evidence schema its own
+ * admission selects, so the published document states the exact required fields
+ * (`references` for resolved/obsolete, `alignmentRef`/`scope`, the canonical id
+ * for duplicate/superseded) and `canonicalIssueId: not {}` for obsolete.
+ */
+const closeOperations = TERMINAL_DISPOSITIONS.map((disposition) =>
+  z.strictObject({
+    op: z.literal("close"),
+    id: batchIdSchema,
+    disposition: z.literal(disposition),
+    evidence: issuePayloadSchema("ClosureEvidence", disposition),
+    expect: revisionSchema,
+  }),
+);
+
+const operationSchemas = [
+  addOperation,
+  occurrenceOperation,
+  triageOperation,
+  reopenOperation,
+  moveOperation,
+  linkOperation,
+  assignMilestoneOperation,
+  ...closeOperations,
+] as unknown as [z.ZodType, z.ZodType, ...z.ZodType[]];
+
+/**
  * The one batch manifest document. Payload members are the same registry-derived
- * objects the single-item verbs use; `expectStore` is required beside every
- * store-pinned operation, and the whole manifest is refused in one pass before
- * any lane is opened.
+ * objects the single-item verbs use; `close` is a union of five strict
+ * disposition variants and `link` the two-form union. `expectStore` is required
+ * beside every store-pinned operation.
  */
 export const ISSUE_BATCH_SCHEMA = z
   .object({
     version: z.literal(1),
     expectStore: expectStoreSchema,
-    operations: z
-      .array(
-        z.discriminatedUnion("op", [
-          addOperation,
-          occurrenceOperation,
-          triageOperation,
-          closeOperation,
-          reopenOperation,
-          moveOperation,
-          linkOperation,
-          assignMilestoneOperation,
-        ]),
-      )
-      .min(1)
-      .max(ISSUE_BATCH_LIMIT),
+    operations: z.array(z.union(operationSchemas)).min(1).max(ISSUE_BATCH_LIMIT),
   })
   .superRefine((manifest, ctx) => {
     if (manifest.expectStore !== undefined) return;
-    manifest.operations.forEach((operation, index) => {
+    (manifest.operations as Array<{ op: string }>).forEach((operation, index) => {
       if (operation.op === "move" || operation.op === "assign-milestone") {
         ctx.addIssue({
           code: "custom",
@@ -415,9 +635,9 @@ export const ISSUE_BATCH_SCHEMA = z
   });
 
 /**
- * The published JSON Schema: zod's projection plus the machine-readable
- * conditional its cross-field refinement enforces. `toJSONSchema` cannot emit
- * that refinement, so the published document states it as `if/then`.
+ * The published JSON Schema: zod's projection (each variant's own `required`,
+ * `additionalProperties: false`, `minLength`/`pattern`/`minItems`, `not: {}`)
+ * plus the machine-readable store-pin conditional the superRefine enforces.
  */
 export const ISSUE_BATCH_JSON_SCHEMA: Record<string, unknown> = {
   ...ISSUE_BATCH_SCHEMA.toJSONSchema(),
@@ -441,7 +661,13 @@ export const ISSUE_BATCH_JSON_SCHEMA: Record<string, unknown> = {
   ],
 };
 
-export type IssueBatchPayloadError = { index: number | null; op: string | null; path: string; message: string };
+export type IssueBatchPayloadError = {
+  index: number | null;
+  op: string | null;
+  path: string;
+  code: IssueErrorCode;
+  message: string;
+};
 
 function operationName(value: unknown): string | null {
   if (value === null || typeof value !== "object" || !("op" in value)) return null;
@@ -450,28 +676,46 @@ function operationName(value: unknown): string | null {
 }
 
 /**
- * Validate the whole manifest before the batch opens a lane, reporting every
+ * Validate the whole manifest before the batch opens a lane and report every
  * structural failure in one pass with the operation position it belongs to.
+ * The envelope's code is the first entry's, exactly as one single-item refusal
+ * would be.
  */
 export function parseIssueBatch(manifest: unknown): IssueBatchManifest {
   const result = ISSUE_BATCH_SCHEMA.safeParse(manifest);
   if (result.success) return result.data as IssueBatchManifest;
   const record = manifest !== null && typeof manifest === "object" ? (manifest as Record<string, unknown>) : undefined; // caller-supplied JSON
   const operations = Array.isArray(record?.operations) ? record.operations : [];
-  const errors: IssueBatchPayloadError[] = result.error.issues.map((issue) => {
+  const flat = flattenIssues(result.error.issues, [], manifest);
+  const errors: IssueBatchPayloadError[] = flat.map((issue) => {
     const [head, rawIndex] = issue.path;
     const index = head === "operations" && typeof rawIndex === "number" ? rawIndex : null;
+    const raw = index === null ? undefined : operations[index];
+    const op = operationName(raw);
+    const disposition = isObject(raw) && typeof raw.disposition === "string" ? raw.disposition : undefined;
+    const admission = op === "close" ? disposition : undefined;
+    const code = mappedCode("ClosureEvidence", admission, issue);
+    const field = closureFieldOf(issue.path);
     return {
       index,
-      op: index === null ? null : operationName(operations[index]),
+      op,
       path: issuePath(issue.path),
-      message: issue.message,
+      code,
+      message: code === "issue.invalid-disposition" ? closureMessage(admission!, field) : issue.message,
     };
   });
+  const first = errors[0];
   const error = new IssueError(
-    "issue.invalid-payload",
-    `${errors.length} invalid batch field${errors.length === 1 ? "" : "s"}: ${errors.map((entry) => entry.path).join(", ")}`,
+    first?.code ?? "issue.invalid-payload",
+    first?.code === "issue.invalid-disposition"
+      ? `${first.message}; nothing was changed.`
+      : `${errors.length} invalid batch field${errors.length === 1 ? "" : "s"}: ${errors.map((entry) => entry.path).join(", ")}`,
   );
-  error.details = { errors };
+  error.details = {
+    errors,
+    ...(first?.code === "issue.invalid-disposition" && first.op === "close"
+      ? { recovery: OBSOLETE_RECOVERY }
+      : {}),
+  };
   throw error;
 }

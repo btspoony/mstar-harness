@@ -19,6 +19,7 @@ import {
   ISSUE_BATCH_LIMIT,
   ISSUE_BATCH_SCHEMA,
   issuePayloadSchema,
+  parseIssuePayload,
   ISSUE_DISPOSITIONS,
   ISSUE_PAYLOAD_SCHEMAS,
   TERMINAL_DISPOSITIONS,
@@ -43,7 +44,6 @@ import {
   type StoreContext,
   type TerminalDisposition,
 } from "@mstar-harness/engine";
-import type { PayloadFieldSchema } from "@mstar-harness/engine";
 import { z } from "zod";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { refusalEnvelope, type RefusalDiagnostic } from "../envelope.js";
@@ -431,40 +431,6 @@ const payloadType: Record<string, IssuePayloadName> = Object.fromEntries(
 );
 const expectedRevisionVerbs: Record<string, true> = Object.fromEntries(actions.filter(([, action]) => action.cas).map(([verb]) => [verb, true]));
 /**
- * The conditions whose evidence rule the ENGINE owns rather than this admission
- * schema. `obsolete` must refuse with `issue.invalid-disposition` and name the
- * removal-evidence recovery; a transport-level required field would shadow that
- * with a generic `issue.invalid-payload` and lose the actionable repair. The
- * registry still publishes the requirement (`mstar schema`, the MCP tool), so
- * the contract is declared even where admission defers.
- */
-const ENGINE_OWNED_EVIDENCE: ReadonlySet<string> = new Set<string>(["obsolete"]);
-
-/**
- * The registry condition this transport actually enforces for one admission.
- * A non-closure verb passes its own name (the registry's `requiredWhen` names
- * dispositions only), which never matches an engine-owned disposition.
- */
-function admissionCondition(condition: string | undefined): string | undefined {
-  return condition !== undefined && ENGINE_OWNED_EVIDENCE.has(condition) ? undefined : condition;
-}
-
-function closureInputSchema(input: z.ZodObject<Record<string, z.core.$ZodType>>, defaultDisposition: TerminalDisposition): z.ZodType<IssueInput> {
-  const fields = ISSUE_PAYLOAD_SCHEMAS.ClosureEvidence as Record<string, PayloadFieldSchema>;
-  const dispositions = [...new Set(Object.values(fields).flatMap((field) => field.requiredWhen ?? []))] as TerminalDisposition[];
-  return z.union([
-    input.extend({
-      disposition: z.never().optional(),
-      payload: issuePayloadSchema("ClosureEvidence", admissionCondition(defaultDisposition)).optional(),
-    }),
-    ...dispositions.map((disposition) => input.extend({
-      disposition: z.literal(disposition),
-      payload: issuePayloadSchema("ClosureEvidence", admissionCondition(disposition)).optional(),
-    })),
-  ]) as z.ZodType<IssueInput>;
-}
-
-/**
  * The nested payload rejection as refusal diagnostics. The schema is bound to
  * the `payload` input field, so its issue paths are prefixed to name the same
  * `payload.<field>` positions both routes address, and the projection runs
@@ -484,7 +450,13 @@ function validatePayload(
   condition: string | undefined,
 ): unknown {
   const value = payload(input);
-  const result = issuePayloadSchema(typeName, admissionCondition(condition)).safeParse(value);
+  if (typeName === "ClosureEvidence") {
+    // The engine maps a disposition-rule failure to `issue.invalid-disposition`
+    // with the actionable text; the CLI must report the same code, because one
+    // schema admits on both routes.
+    return parseIssuePayload<ClosureEvidence>("ClosureEvidence", value, condition);
+  }
+  const result = issuePayloadSchema(typeName).safeParse(value);
   if (!result.success) {
     const diagnostics = payloadDiagnostics(result.error, value);
     const paths = diagnostics.map((diagnostic) => diagnostic.path ?? "payload");
@@ -593,9 +565,7 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
   return {
     id,
     cli: { path: ["issue", verb], aliases: [], arguments: [], options },
-    input: terminalDisposition[verb] === undefined
-      ? commandInput
-      : closureInputSchema(commandInput, terminalDisposition[verb]),
+    input: commandInput,
     description: isBatch
       ? `apply one manifest of add/occurrence/triage/close/reopen/move/link/assign-milestone operations in one transaction; ` +
         `the manifest shape publishes as payloadSchemas.inputDocument and carries at most ${ISSUE_BATCH_LIMIT} operations, ` +
@@ -608,7 +578,7 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
       ? {
           payloads: {
             ...(payloadType[verb] !== undefined
-              ? { payload: { schema: issuePayloadSchema(payloadType[verb], terminalDisposition[verb]), registryName: payloadType[verb] } }
+              ? { payload: { schema: issuePayloadSchema(payloadType[verb]), registryName: payloadType[verb] } }
               : {}),
             ...(verb === "move" ? { inputDocument: { schema: moveHandoffDocumentSchema } } : {}),
             ...(isBatch ? { inputDocument: { schema: ISSUE_BATCH_SCHEMA, jsonSchema: ISSUE_BATCH_JSON_SCHEMA } } : {}),

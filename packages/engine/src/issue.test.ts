@@ -1131,7 +1131,7 @@ describe("issue dispositions, revisions, and relations", () => {
         { reason: "same bug" },
         pmMut(authority, "dup-missing", { expectedRevision: dup.revision }),
       ),
-    ).rejects.toMatchObject({ code: "issue.invalid-payload" });
+    ).rejects.toMatchObject({ code: "issue.invalid-disposition" });
     await expect(
       closeIssue(
         context,
@@ -1189,14 +1189,14 @@ describe("issue dispositions, revisions, and relations", () => {
     } catch (error) {
       refusal = error;
     }
-    expect(refusal).toMatchObject({ code: "issue.invalid-payload" });
+    expect(refusal).toMatchObject({ code: "issue.invalid-disposition" });
     expect((refusal as IssueError).details.errors).toContainEqual(expect.objectContaining({ path: "references" }));
     // A blank reference is no reference.
     await expect(
       closeIssue(context, created.issueId, "obsolete", { reason: "gone", references: ["   "] }, {
         operationId: "obsolete-blank-ref", actor: "project-manager", expectedRevision: created.revision,
       }),
-    ).rejects.toMatchObject({ code: "issue.invalid-payload" });
+    ).rejects.toMatchObject({ code: "issue.invalid-disposition" });
     // A canonical issue is a different claim than "the subject is gone". Every
     // spelling of it — including the empty string and an explicit null — is
     // refused by the engine, not by the transport that carried it here.
@@ -1466,7 +1466,7 @@ describe("issue dispositions, revisions, and relations", () => {
         { reason: "the QA seat said so", references: ["sdd/plan/review/qa.md"] },
         pmMut(authority, "close-no-authority", { expectedRevision: created.revision }),
       ),
-    ).rejects.toMatchObject({ code: "issue.invalid-payload" });
+    ).rejects.toMatchObject({ code: "issue.invalid-disposition" });
     // Acceptance authority without acceptance evidence refuses too: neither half
     // is a closure on its own.
     await expect(
@@ -1477,7 +1477,7 @@ describe("issue dispositions, revisions, and relations", () => {
         { reason: "trust the gate", references: [], alignmentRef: "QA gate: Approve" },
         pmMut(authority, "close-no-evidence", { expectedRevision: created.revision }),
       ),
-    ).rejects.toMatchObject({ code: "issue.invalid-payload" });
+    ).rejects.toMatchObject({ code: "issue.invalid-disposition" });
     expect((await getIssue(context, created.issueId)).disposition).toBe("open");
 
     // Acceptance provenance is recorded in the closure evidence; writing it

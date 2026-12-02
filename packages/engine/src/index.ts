@@ -950,11 +950,14 @@ export {
   issuePayloadSchema,
   parseIssueBatch,
   parseIssuePayload,
+  payloadForms,
   type IssueBatchManifest,
   type IssueBatchOpName,
   type IssueBatchOperation,
   type IssueBatchPayloadError,
   type IssuePayloadError,
+  type IssuePayloadSpec,
+  type PayloadForm,
 } from "./issue-payload-schema.js";
 export {
   batchIssues,

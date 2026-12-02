@@ -1913,47 +1913,6 @@ function requireExpectedRevision(mutation: MutationContext, current: number): vo
   }
 }
 
-/**
- * The closure rules a schema cannot state. The payload schema already enforces
- * every disposition-conditioned evidence requirement the registry declares
- * (`references`, `scope`, `alignmentRef`), including nonblank values; what is
- * left is the difference between an absent field and an explicit `null`, and
- * the obsolete refusal of any canonical target.
- */
-export function assertClosureAuthority(disposition: TerminalDisposition, evidence: ClosureEvidence): void {
-  if (disposition === "obsolete") {
-    // Any supplied canonical id — including null and "" — is a claim this
-    // disposition cannot carry: the subject is gone, not pointing elsewhere.
-    if (evidence.canonicalIssueId !== undefined) {
-      throw obsoleteRefusal(
-        "An obsolete closure takes no canonicalIssueId: the subject was removed, not replaced by a tracked issue. Omit the field.",
-      );
-    }
-    return;
-  }
-  if (disposition === "duplicate" || disposition === "superseded") {
-    if (!evidence.canonicalIssueId?.trim()) {
-      throw new IssueError("issue.invalid-disposition", `${disposition} requires an existing canonical/replacement issue`);
-    }
-  }
-}
-
-/**
- * The `obsolete` refusal names the exact command that satisfies it, because the
- * missing fact is two payload members at once — the operator cannot guess both
- * from a message that only says "evidence required".
- */
-function obsoleteRefusal(message: string): IssueError {
-  return refusalWithDetails("issue.invalid-disposition", `${message}; nothing was changed.`, {
-    disposition: "obsolete",
-    required: ["reason", "references"],
-    recovery:
-      "Run `mstar issue close --id <id> --disposition obsolete --file <closure-evidence.json> --actor project-manager --expect <revision>` " +
-      "with a nonblank reason and at least one removal reference in references: the traceable removal commit for the named subject plus " +
-      "the check that its symbol/path has no replacement caller at the execution HEAD.",
-  });
-}
-
 function linkedPlanTargets(db: StoreDb, issueId: string): string[] {
   const rows = db
     .prepare("select distinct target from provenance where issue_id = ? and kind = 'plan' and origin = 'scoped' order by target")
@@ -2293,7 +2252,6 @@ export async function closeIssue(
   assertIssueWriteSeat(mutation.actor);
   assertTerminalDisposition(disposition);
   parseIssuePayload("ClosureEvidence", evidence, disposition);
-  assertClosureAuthority(disposition, evidence);
   if (resolveCollaborationLocation(context).mode === "remote") {
     const at = nowRfc3339();
     return queueRemoteIssueWrite(context, {
@@ -2862,7 +2820,9 @@ export async function linkIssue(
   mutation: MutationContext,
 ): Promise<IssueReceipt> {
   assertIssueWriteSeat(mutation.actor);
-  parseIssuePayload("IssueLink", link, "relation" in link ? "relation" : "kind");
+  // The schema trims `issueId`/`target`, so lookup, hash and storage all see
+  // the same value and a padded replay is the same request.
+  const parsed = parseIssuePayload<IssueLink>("IssueLink", link, "relation" in link ? "relation" : "kind");
   if (resolveCollaborationLocation(context).mode === "remote") {
     return queueRemoteIssueWrite(context, {
       operationId: mutation.operationId,
@@ -2871,16 +2831,16 @@ export async function linkIssue(
       next: (current, observed) => {
         const subject = current!;
         requireExpectedRevision(mutation, Number((subject.fields as Record<string, unknown>).revision));
-        if ("relation" in link) assertObservedRelation(observed, issueId, link);
-        return linkedSubject(subject, link, "unscoped", nowRfc3339());
+        if ("relation" in parsed) assertObservedRelation(observed, issueId, parsed);
+        return linkedSubject(subject, parsed, "unscoped", nowRfc3339());
       },
       origin: {
         verb: "linkIssue",
-        request: { issueId, link, origin: "unscoped", actor: mutation.actor, expectedRevision: mutation.expectedRevision },
+        request: { issueId, link: parsed, origin: "unscoped", actor: mutation.actor, expectedRevision: mutation.expectedRevision },
       },
     });
   }
-  return withWrite(context, (handle) => linkIssueOn(handle.db, issueId, link, mutation), issueId);
+  return withWrite(context, (handle) => linkIssueOn(handle.db, issueId, parsed, mutation), issueId);
 }
 
 /** Internal plan-scoped writer; the file transport verifies its plan session before calling. */
@@ -2891,7 +2851,7 @@ export async function linkIssueScoped(
   mutation: MutationContext,
 ): Promise<IssueReceipt> {
   assertIssueWriteSeat(mutation.actor);
-  parseIssuePayload("IssueLink", link, "relation" in link ? "relation" : "kind");
+  const parsed = parseIssuePayload<IssueLink>("IssueLink", link, "relation" in link ? "relation" : "kind");
   if (resolveCollaborationLocation(context).mode === "remote") {
     return queueRemoteIssueWrite(context, {
       operationId: mutation.operationId,
@@ -2900,14 +2860,14 @@ export async function linkIssueScoped(
       next: (current, observed) => {
         const subject = current!;
         requireExpectedRevision(mutation, Number((subject.fields as Record<string, unknown>).revision));
-        if ("relation" in link) assertObservedRelation(observed, issueId, link);
-        return linkedSubject(subject, link, "scoped", nowRfc3339());
+        if ("relation" in parsed) assertObservedRelation(observed, issueId, parsed);
+        return linkedSubject(subject, parsed, "scoped", nowRfc3339());
       },
       origin: {
         verb: "linkIssue",
-        request: { issueId, link, origin: "scoped", actor: mutation.actor, expectedRevision: mutation.expectedRevision },
+        request: { issueId, link: parsed, origin: "scoped", actor: mutation.actor, expectedRevision: mutation.expectedRevision },
       },
     });
   }
-  return withWrite(context, (handle) => linkIssueOnWithOrigin(handle.db, issueId, link, mutation, undefined, "scoped"), issueId);
+  return withWrite(context, (handle) => linkIssueOnWithOrigin(handle.db, issueId, parsed, mutation, undefined, "scoped"), issueId);
 }

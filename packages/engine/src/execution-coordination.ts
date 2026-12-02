@@ -109,7 +109,6 @@ import {
   type TokenFreshness,
 } from "./execution-store.js";
 import {
-  assertClosureAuthority,
   assertIssueLinkedToPlanOn,
   assertIssueStoreActive,
   assertObservedMultiPlanAcceptance,
@@ -1514,7 +1513,7 @@ export async function residualCloseExecutionPlan(
     );
   }
   assertTerminalDisposition(operation.disposition);
-  assertClosureAuthority(operation.disposition, operation.evidence);
+  parseIssuePayload("ClosureEvidence", operation.evidence, operation.disposition);
   const requestHash = planOperationRequestHash(context.caller, resolved.read, operation);
   const actor = issueWriteSeat(context.caller.role);
   let planId = "";

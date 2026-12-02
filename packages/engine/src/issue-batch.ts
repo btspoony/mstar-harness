@@ -12,7 +12,6 @@ import {
 import {
   IssueError,
   appendOccurrenceOn,
-  assertClosureAuthority,
   assertIssueStoreActive,
   assertIssueWriteSeat,
   assertTerminalDisposition,
@@ -163,7 +162,6 @@ function runBatchOperation(
         return { index, op: operation.op, ...triageIssueOn(db, id, operation.triage, mutation, composed) };
       case "close":
         assertTerminalDisposition(operation.disposition);
-        assertClosureAuthority(operation.disposition, operation.evidence);
         return {
           index,
           op: operation.op,

@@ -287,9 +287,9 @@ describe("mstar issue CLI bundle", () => {
       "--actor", "project-manager", "--harness", harness,
     ], root);
     expect(refused.exitCode).toBe(1);
-    // The registry states `references` is required for `obsolete`, so the shared
-    // payload schema refuses it as a malformed payload rather than a domain rule.
-    expect(jsonOf(refused)).toMatchObject({ status: "refused", code: "issue.invalid-payload" });
+    // The registry states `references` is required for `obsolete`, and the
+    // engine maps that disposition rule to its own refusal code and recovery.
+    expect(jsonOf(refused)).toMatchObject({ status: "refused", code: "issue.invalid-disposition" });
     expect(String(jsonOf(refused).message)).toContain("references");
 
     const closeFile = join(root, "obsolete-close.json");
