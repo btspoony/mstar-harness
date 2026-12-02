@@ -1354,6 +1354,7 @@ export {
   backupStore,
   currentAuthorityHandle,
   ensureCollaborationAuthority,
+  assertDiscardLegacyApplicable,
   restoreCollaborationBackup,
   retireStoreSources,
   StoreActivationError,

@@ -7,9 +7,14 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { DatabaseSync } from "node:sqlite";
 import {
+  ACTIVATION_PROTOCOL_VERSION,
   COLLABORATION_MIGRATIONS,
   WORKFLOW_SNAPSHOT_FILE,
+  activateStore,
+  applyStoreMigration,
+  initializeCollaborationStore,
   initializeStore,
+  planStoreMigration,
   listIssues,
   MIGRATIONS,
   migrationChecksum,
@@ -312,6 +317,147 @@ for (const legacySurface of ["status.json", "workflows/workflow-only/snapshot.js
     }
   });
 }
+
+test("store.init --discard-legacy retires blocking inputs and the same manifest finishes the pending delta", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-"));
+  try {
+    identify(root);
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    const registerPath = join(harness, "projects", "_default", "residuals.json");
+    mkdirSync(dirname(registerPath), { recursive: true });
+    writeFileSync(
+      registerPath,
+      JSON.stringify({
+        entries: {
+          "plan-alpha": [{
+            id: "R1", title: "Legacy finding", severity: "high", impact: "it broke", acceptance: "fixed",
+            source: "qc1.md", scope: "plan", decision: "defer", owner: "pm", target: "next-iteration",
+            tracking: "issue", source_plan: "plan-1", registered_at: "2026-09-01",
+          }],
+        },
+      }),
+    );
+    const indexBytes = Buffer.from(
+      "# Iterations\n\n| Iteration | Path | Description | Status |\n|-----------|------|-------------|--------|\n" +
+        "| `iter-one` | `iter-one/` | First iteration | `active` |\n",
+    );
+    mkdirSync(join(harness, "iterations", "iter-one"), { recursive: true });
+    const indexPath = join(harness, "iterations", "README.md");
+    writeFileSync(indexPath, indexBytes);
+    writeFileSync(join(harness, "iterations", "iter-one", "delivery-compass.md"), "# iter-one compass\n");
+    writeFileSync(join(harness, "status.json"), '{"version":2,"workflows":[]}\n');
+
+    const context = { harnessDir: harness };
+    await initializeCollaborationStore(resolveCollaborationLocation(context));
+    (await initializeStore(context)).close();
+    const staged = await openStore(context, "write");
+    try {
+      staged.db.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
+    } finally {
+      staged.close();
+    }
+    const manifest = await planStoreMigration(context);
+    const applied = await applyStoreMigration(context, manifest);
+    expect(applied.catalogApplied).toBe(false);
+    const attestationPath = join(root, "attestation.json");
+    const attestation = {
+      version: ACTIVATION_PROTOCOL_VERSION,
+      attestedAt: "2026-10-04T04:00:00Z",
+      operator: { actor: "fixture-operator", authorizationRef: "fixture-authorization" },
+      consumers: [{
+        entryId: "coordinator-cli", kind: "coordinator" as const,
+        entrypoint: "packages/cli/src/index.ts", runtime: "node" as const, runtimeVersion: atOrAboveRuntime,
+        version: "0.0.0-synthetic", current: true, disposition: "reloaded" as const,
+      }],
+      stoppedSessions: [],
+    };
+    writeFileSync(attestationPath, JSON.stringify(attestation));
+    const activation = await activateStore(context, applied, attestation);
+    expect(activation.replayed).toBe(false);
+    const storePath = join(harness, "store.db");
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${storePath}${suffix}`, { force: true });
+
+    const plain = await executeCommand("store.init", { harness }, invocation(root));
+    expect(plain).toMatchObject({ status: "refused", code: "store.already-exists" });
+    if (plain.status !== "ok" && plain.status !== "usage") {
+      expect(plain.message).toContain("legacy catalog data exists at");
+      expect(plain.message).toContain(registerPath);
+    }
+
+    const discarded = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(discarded.status, discarded.status !== "ok" ? JSON.stringify(discarded) : "").toBe("ok");
+    if (discarded.status !== "ok") throw new Error("expected the discard initialization to succeed");
+    const data = discarded.data as {
+      legacyInputsDiscarded: Array<{ kind: string; from: string; to: string; sha256: string }>;
+      executionRowsRestored: number;
+    };
+    expect(data.executionRowsRestored).toBe(0);
+    expect(data.legacyInputsDiscarded.map((entry) => entry.kind).sort()).toEqual([
+      "iteration-index",
+      "project-register",
+      "status",
+    ]);
+    const retiredRoot = join(harness, "retired-legacy", String(activation.epoch));
+    for (const entry of data.legacyInputsDiscarded) {
+      expect(existsSync(entry.from)).toBe(false);
+      expect(existsSync(entry.to)).toBe(true);
+      expect(entry.to.startsWith(retiredRoot)).toBe(true);
+      expect(entry.sha256).toMatch(/^[0-9a-f]{64}$/);
+    }
+    const retiredIndex = data.legacyInputsDiscarded.find((entry) => entry.kind === "iteration-index")!;
+    expect(readFileSync(retiredIndex.to)).toEqual(indexBytes);
+
+    const manifestPath = join(root, "migration.json");
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    const activateInput = { harness, manifest: manifestPath, operator: "fixture-operator", attestation: attestationPath };
+    const resumed = await executeCommand("store.activate", activateInput, invocation(root));
+    expect(resumed.status, resumed.status !== "ok" ? JSON.stringify(resumed) : "").toBe("ok");
+    const deltaSize = manifest.catalog.entities.filter((entity) => entity.kind !== "project").length;
+    const store = await openStore(context, "read");
+    try {
+      const row = store.db.prepare("select count(*) as n from catalog_entities").get();
+      expect(row !== null && typeof row === "object" && "n" in row ? row.n : -1).toBe(deltaSize);
+    } finally {
+      store.close();
+    }
+    const again = await executeCommand("store.activate", activateInput, invocation(root));
+    expect(again.status, again.status !== "ok" ? JSON.stringify(again) : "").toBe("ok");
+    if (again.status !== "ok") throw new Error("expected the same-manifest replay to succeed");
+    expect((again.data as { replayed: boolean }).replayed).toBe(true);
+    const reread = await openStore(context, "read");
+    try {
+      const row = reread.db.prepare("select count(*) as n from catalog_entities").get();
+      expect(row !== null && typeof row === "object" && "n" in row ? row.n : -1).toBe(deltaSize);
+    } finally {
+      reread.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("store.init --discard-legacy refuses an inapplicable state before any write", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-refused-"));
+  try {
+    identify(root);
+    const harness = join(root, ".mstar");
+    mkdirSync(join(harness, "iterations"), { recursive: true });
+    const indexPath = join(harness, "iterations", "README.md");
+    const bytes = Buffer.from("# Iterations\n");
+    writeFileSync(indexPath, bytes);
+    const result = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(result).toMatchObject({ status: "refused", code: "store.upgrade-state-changed" });
+    if (result.status !== "ok" && result.status !== "usage") {
+      expect(result.message).toContain("--discard-legacy");
+      expect(result.details).toMatchObject({ reason: "discard-legacy-not-applicable" });
+    }
+    expect(existsSync(join(harness, "store.db"))).toBe(false);
+    expect(readFileSync(indexPath)).toEqual(bytes);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("default registration removes only staged protocol faces and keeps independent restore/export", () => {
   const definitions = getCommandDefinitions();

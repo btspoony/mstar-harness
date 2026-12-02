@@ -1,6 +1,6 @@
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
-import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import {
   SddScriptError,
@@ -17,6 +17,7 @@ import {
   backupPreCutoverStore,
   backupRepositoryStores,
   ensureCollaborationAuthority,
+  assertDiscardLegacyApplicable,
   initializeStore,
   planCollaborationCutover,
   planStoreMigration,
@@ -80,6 +81,7 @@ const inputSchema = z.object({
   attestation: z.string().optional(),
   out: z.string().optional(),
   preCutover: z.boolean().optional(),
+  discardLegacy: z.boolean().optional(),
   backup: z.string().optional(),
   expectStore: z.string().optional(),
   operator: z.string().optional(),
@@ -103,6 +105,7 @@ const remoteVerbs = ["status", "bind", "observe", "adopt-issue", "migrate-admit"
 const optionFlags: Record<keyof StoreInput, string> = {
   harness: "--harness <path>", apply: "--apply", manifest: "--manifest <path>", attestation: "--attestation <absolute-json>", out: "--out <path>",
   preCutover: "--pre-cutover",
+  discardLegacy: "--discard-legacy",
   backup: "--backup <path>",
   expectStore: "--expect-store <store-id>",
   operator: "--operator <name>",
@@ -212,39 +215,92 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
                           : id === "store.activate"
                             ? "Align the migration manifest and activation state to the same verified store state. Run mstar store activate --manifest <path> --operator <name>."
                             : "Resolve the retirement preconditions and recorded activation evidence named by the diagnostic. Run mstar store retire."),
-      // The guard's refusal is only actionable with the rows it names.
-      ...(code === "store.upgrade-composite-open" ? { details: facts.details } : {}),
+      // The guard's refusal is only actionable with the rows it names; the
+      // discard-legacy restriction names its reason the same way.
+      // see docs/specs/architecture/collaboration-authority.md
+      ...(code === "store.upgrade-composite-open" ||
+      (code === "store.upgrade-state-changed" && facts.details?.reason === "discard-legacy-not-applicable")
+        ? { details: facts.details }
+        : {}),
     });
+}
+
+type LegacyWorkspaceInput = {
+  kind: "project-register" | "status" | "workflow-snapshot" | "iteration-index";
+  path: string;
+  execution: boolean;
+};
+
+function legacyWorkspaceInputs(harnessDir: string): LegacyWorkspaceInput[] {
+  const inputs: LegacyWorkspaceInput[] = [];
+  const projectsDir = path.join(harnessDir, "projects");
+  if (existsSync(projectsDir)) {
+    for (const entry of readdirSync(projectsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+      const residualsPath = path.join(projectsDir, entry.name, "residuals.json");
+      if (existsSync(residualsPath)) inputs.push({ kind: "project-register", path: residualsPath, execution: false });
+    }
+  }
+  const statusPath = path.join(harnessDir, "status.json");
+  if (existsSync(statusPath)) inputs.push({ kind: "status", path: statusPath, execution: true });
+  const workflowsDir = path.join(harnessDir, "workflows");
+  if (existsSync(workflowsDir)) {
+    for (const entry of readdirSync(workflowsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+      const snapshotPath = path.join(workflowsDir, entry.name, "snapshot.json");
+      if (existsSync(snapshotPath)) inputs.push({ kind: "workflow-snapshot", path: snapshotPath, execution: true });
+    }
+  }
+  const iterationsIndex = path.join(harnessDir, "iterations", "README.md");
+  if (existsSync(iterationsIndex)) inputs.push({ kind: "iteration-index", path: iterationsIndex, execution: false });
+  return inputs;
 }
 
 function findLegacyWorkspaceFact(harnessDir: string): string | null {
   const storePath = path.join(harnessDir, "store.db");
   if (existsSync(storePath)) return `a store already exists at ${storePath} — inspect it with mstar status validate instead of initializing`;
-  const projectsDir = path.join(harnessDir, "projects");
-  if (existsSync(projectsDir)) {
-    for (const entry of readdirSync(projectsDir, { withFileTypes: true })) {
-      if (entry.isDirectory() && !entry.isSymbolicLink()) {
-        const residualsPath = path.join(projectsDir, entry.name, "residuals.json");
-        if (existsSync(residualsPath)) return `legacy catalog data exists at ${residualsPath} and prevents store initialization`;
-      }
+  const first = legacyWorkspaceInputs(harnessDir)[0];
+  if (first === undefined) return null;
+  if (!first.execution) return `legacy catalog data exists at ${first.path} and prevents store initialization`;
+  return (
+    `legacy execution state exists at ${first.path} and prevents store initialization. For a fresh workspace, run ` +
+    `"mstar harness scaffold" then "mstar store init"; to preserve historical file state, run ` +
+    `"mstar store upgrade --operator <name> --harness <control-root>"`
+  );
+}
+
+type RetiredLegacyInput = { kind: LegacyWorkspaceInput["kind"]; from: string; to: string; sha256: string };
+
+function retireLegacyInputs(harnessDir: string, epoch: number): RetiredLegacyInput[] {
+  const root = path.join(harnessDir, "retired-legacy", String(epoch));
+  const planned = legacyWorkspaceInputs(harnessDir).map((input) => ({
+    input,
+    relative: path.relative(harnessDir, input.path),
+    to: path.join(root, path.relative(harnessDir, input.path)),
+  }));
+  for (const entry of planned) {
+    if (existsSync(entry.to)) {
+      throw Object.assign(
+        new StoreError(
+          "store.upgrade-state-changed",
+          `the retirement destination ${entry.to} already exists; nothing was created or moved`,
+          { reason: "discard-legacy-destination-occupied" },
+        ),
+        {
+          recovery:
+            "move the occupied retirement file aside or choose a harness whose retired-legacy directory is free, then rerun mstar store init --discard-legacy --harness <abs>",
+        },
+      );
     }
   }
-  const statusPath = path.join(harnessDir, "status.json");
-  if (existsSync(statusPath)) return `legacy execution state exists at ${statusPath} and prevents store initialization. For a fresh workspace, run "mstar harness scaffold" then "mstar store init"; to preserve historical file state, run "mstar store upgrade --operator <name> --harness <control-root>"`;
-  const workflowsDir = path.join(harnessDir, "workflows");
-  if (existsSync(workflowsDir)) {
-    for (const entry of readdirSync(workflowsDir, { withFileTypes: true })) {
-      if (entry.isDirectory() && !entry.isSymbolicLink()) {
-        const snapshotPath = path.join(workflowsDir, entry.name, "snapshot.json");
-        if (existsSync(snapshotPath)) return `legacy execution state exists at ${snapshotPath} and prevents store initialization. For a fresh workspace, run "mstar harness scaffold" then "mstar store init"; to preserve historical file state, run "mstar store upgrade --operator <name> --harness <control-root>"`;
-      }
-    }
+  const retired: RetiredLegacyInput[] = [];
+  for (const entry of planned) {
+    const sha256 = createHash("sha256").update(readFileSync(entry.input.path)).digest("hex");
+    mkdirSync(path.dirname(entry.to), { recursive: true });
+    renameSync(entry.input.path, entry.to);
+    retired.push({ kind: entry.input.kind, from: entry.input.path, to: entry.to, sha256 });
   }
-  const iterationsIndex = path.join(harnessDir, "iterations", "README.md");
-  if (existsSync(iterationsIndex)) {
-    return `legacy catalog data exists at ${iterationsIndex} and prevents store initialization`;
-  }
-  return null;
+  return retired;
 }
 function contextOf(input: StoreInput, invocation: InvocationContext): StoreContext {
   const resolved = resolveProcessHarnessDir(invocation.cwd, input.harness);
@@ -330,6 +386,29 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
     const context = contextOf(input, invocation);
     switch (id) {
       case "store.init": {
+        if (input.discardLegacy === true) {
+          const epoch = await assertDiscardLegacyApplicable(context);
+          const collaboration = await ensureCollaborationAuthority(context);
+          const legacyInputsDiscarded = retireLegacyInputs(context.harnessDir, epoch);
+          const handle = await initializeStore(context);
+          try {
+            return ok(id, {
+              storeId: handle.storeId,
+              epoch: handle.epoch,
+              schemaVersion: handle.schemaVersion,
+              authorityState: "active",
+              collaboration: {
+                repoKey: collaboration.repoKey,
+                mode: collaboration.mode,
+                storeId: collaboration.storeId,
+                epoch: collaboration.epoch,
+                state: collaboration.state,
+              },
+              legacyInputsDiscarded,
+              executionRowsRestored: 0,
+            });
+          } finally { handle.close(); }
+        }
         const fact = findLegacyWorkspaceFact(context.harnessDir);
         if (fact !== null) throw new StoreError("store.already-exists", `${fact}. Nothing was created.`);
         const collaboration = await ensureCollaborationAuthority(context);
@@ -745,7 +824,7 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
 function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
   const verb = id.slice("store.".length) as (typeof verbs)[number];
   const optionsByVerb: Record<(typeof verbs)[number], (keyof StoreInput)[]> = {
-    init: ["harness"],
+    init: ["harness", "discardLegacy"],
     upgrade: ["harness", "operator", "operation", "attestation", "ackSkipDsh", "ackSkipWorkflow", "ackSkipCompass", "delivery"],
     backup: ["harness", "out", "preCutover"],
     migrate: ["harness", "apply", "manifest", "out"],
@@ -757,6 +836,8 @@ function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
   const attestationHelp = activationAttestationDocumentConstraints.map(({ path, rule }) => `${path}: ${rule}`).join(" ");
   const optionHelp: Partial<Record<keyof StoreInput, string>> = {
     harness: "project harness directory, including the canonical control root; defaults to discovery from the working directory",
+    discardLegacy:
+      "Move the legacy migration inputs that block store init to <harness>/retired-legacy/<epoch>/ (their bytes and sha256 are reported) and create the fresh execution store. Usable only while the execution store is missing, the collaboration lane is ACTIVE, and its recorded activation describes the live generation; any other state refuses store.upgrade-state-changed with reason discard-legacy-not-applicable before anything is created or moved. The same-manifest store activate then replays only the recorded catalog delta.",
     preCutover:
       "take the pre-cutover recovery point of a COMBINED store: one verified image of its own store.db, published beside --out as " +
       "<manifest>.execution.db under a manifest whose kind is `pre-cutover`. It refuses when a collaboration authority is ACTIVE, " +
@@ -806,7 +887,7 @@ function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
     description: `${verb === "upgrade"
       ? "Open or create the issue store, import recognizable execution state, activate the authority, and report skipped items. The optional --ack-skip-workflow <id>... explicitly skips importing named workflows whose legacy source this run refuses: a registered source that is not a real in-root directory (a linked or non-directory path), a registered source whose nested bytes cannot be read as a workflow (a linked entry, a non-regular snapshot, a session path that is not a real directory, a plan row that is missing, duplicated or unconvertible), a converted v1 lifecycle whose converted plan rows cannot be imported, or a recognized legacy id the native authority already holds with NO retained import receipt for this run's exact source bytes. A collision this store's own retained import receipt already records as imported from these exact bytes is a proven replay: it needs no acknowledgement and reports verdict \"nothing-to-import\" with the id named in dispositions. Because source bytes cannot prove which --delivery/--ack-skip-compass input an earlier import consumed, a run that carries neither relies on those bytes alone (so an older receipt still proves the replay), while a run that carries either needs the receipt to record the same input or its colliding id stays unproven. A duplicated v1 plan id is that id's own refused, skippable source: the first row in stable order (plan id, owning lifecycle id, row ordinal) survives and --ack-skip-workflow <plan id> acknowledges losing exactly the later duplicate rows. The separate --ack-skip-compass <iteration-id>... answers a non-regular v1 iteration compass: the compass is not read, that iteration produces no lifecycle, and the plans it registered convert as standalone plan rows. Every skip is reported with its loss."
       : verb === "init"
-        ? "Initialize this checkout's execution store create-only with fresh identifiers. A remote checkout initializes execution ONLY, after the reviewed remote bind created and verified its cache under the checked selector generation; it never restores, copies or republishes a prior execution lane."
+        ? "Initialize this checkout's execution store create-only with fresh identifiers. A remote checkout initializes execution ONLY, after the reviewed remote bind created and verified its cache under the checked selector generation; it never restores, copies or republishes a prior execution lane. With --discard-legacy, the legacy migration inputs that would otherwise refuse the initialization are moved to <harness>/retired-legacy/<epoch>/ (bytes and sha256 reported, execution rows restored: 0) — allowed only while the store is missing with an ACTIVE lane and a recorded activation."
         : verb === "composite-abandon"
           ? "Release ONE prepared composite reservation durably: the supported recovery for a live legacy execution-register/execution-import row, and a kind-agnostic route for a stuck issue-writing reservation. An absent or confirmed reservation refuses; on a remote checkout a durable provider intent retains the reservation; a local/mirror row records any already-committed collaboration component and never re-applies it. The terminal row is archived by `store upgrade` as evidence."
           : `Store ${verb} operation.`} The canonical control root is a supported project harness.`,

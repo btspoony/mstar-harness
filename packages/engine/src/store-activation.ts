@@ -2500,6 +2500,55 @@ function assertCausalBoundary(
  * published by a bootstrap. A combined source that still owns collaboration rows
  * is not a fresh scope: it directs to the reviewed cutover.
  */
+/**
+ * `store init --discard-legacy`'s precondition: the execution store is missing,
+ * the collaboration lane is ACTIVE, and its recorded activation describes the
+ * live generation. Any other state refuses `store.upgrade-state-changed` with
+ * reason `discard-legacy-not-applicable` before anything is created or moved.
+ * Returns the lane epoch that names the retirement directory.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+export async function assertDiscardLegacyApplicable(context: StoreContext): Promise<number> {
+  const notApplicable = (detail: string): StoreError =>
+    Object.assign(
+      new StoreError(
+        "store.upgrade-state-changed",
+        `--discard-legacy is only usable while the execution store is missing, the collaboration lane is ACTIVE, and its ` +
+          `recorded activation describes the live generation (${detail}). Nothing was created or moved.`,
+        { reason: "discard-legacy-not-applicable" },
+      ),
+      {
+        recovery:
+          "repair the state the diagnostic names until the execution store is missing beside an ACTIVE collaboration lane with a recorded activation, then rerun mstar store init --discard-legacy --harness <abs>",
+      },
+    );
+  const storePath = storeDbPath(context);
+  if (existsSync(storePath)) throw notApplicable(`an execution store already exists at ${storePath}`);
+  let inspection: { storeId: string; epoch: number; state: string; activated: string | undefined };
+  try {
+    inspection = await readCollaborationStage(resolveCollaborationLocation(context), ({ db, authority }) => ({
+      storeId: authority.storeId,
+      epoch: authority.epoch,
+      state: authority.state,
+      activated: readMigrationPhaseRows(db, "activated").at(-1)?.resultJson,
+    }));
+  } catch {
+    throw notApplicable("no readable collaboration lane exists at the resolved path");
+  }
+  if (inspection.state !== "active") throw notApplicable(`the collaboration lane is ${inspection.state}, not ACTIVE`);
+  if (inspection.activated === undefined) throw notApplicable("the lane records no activation");
+  let recorded: { storeId?: unknown; epoch?: unknown };
+  try {
+    recorded = JSON.parse(inspection.activated) as { storeId?: unknown; epoch?: unknown };
+  } catch {
+    throw notApplicable("the recorded activation is unreadable");
+  }
+  if (recorded.storeId !== inspection.storeId || recorded.epoch !== inspection.epoch) {
+    throw notApplicable("the recorded activation does not describe the live lane generation");
+  }
+  return inspection.epoch;
+}
+
 export async function ensureCollaborationAuthority(context: StoreContext): Promise<CollaborationAuthority> {
   const location = resolveCollaborationLocation(context);
   const binding = readCollaborationBinding(context);
@@ -3277,13 +3326,15 @@ function applyDeferredCatalogOnActivation(context: StoreContext, rows: readonly 
       new StoreError(
         "store.not-initialized",
         `A deferred catalog delta is recorded on the lane, but no execution store exists at ${dbPath}, so it cannot land. ` +
-          `Create one with "mstar store init --harness <abs>", then re-run "mstar store activate" with the same migration ` +
-          `manifest: the recorded activation replays and the delta applies exactly once. An execution image of the lost store ` +
-          `is not this route: "store execution restore-preview" refuses a point that belongs to another store identity.`,
+          `Create one with "mstar store init --harness <abs>"; when legacy migration inputs block that initialization, re-run ` +
+          `it with "--discard-legacy" (the blocking inputs move to "<harness>/retired-legacy/<epoch>/" and are reported), then ` +
+          `re-run "mstar store activate" with the same migration manifest: the recorded activation replays and the delta ` +
+          `applies exactly once. An execution image of the lost store is not this route: "store execution restore-preview" ` +
+          `refuses a point that belongs to another store identity.`,
       ),
       {
         recovery:
-          "run mstar store init --harness <abs> to recreate the execution store, then re-run mstar store activate with the same migration manifest; the recorded activation replays and the deferred catalog delta applies exactly once",
+          "run mstar store init --harness <abs> (add --discard-legacy when legacy migration inputs block it), then re-run mstar store activate with the same migration manifest; the recorded activation replays and the deferred catalog delta applies exactly once",
       },
     );
   }
