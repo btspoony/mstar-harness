@@ -1853,6 +1853,7 @@ describe("collaboration remote schema ladder", () => {
     expect(ledgerVersions(location.dbPath)).toEqual(COLLABORATION_MIGRATIONS.slice(0, 3).map(({ version }) => version));
     expect(hasColumn(location.dbPath, "project_milestones", "target")).toBe(true);
     await expect(readCollaborationAuthority(context)).rejects.toMatchObject({ code: "collaboration.upgrade-required" });
+    await stageCatalogForLadder(context);
 
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
     expect(receipt).toMatchObject({ fromVersion: 3, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 });
@@ -1878,6 +1879,7 @@ describe("collaboration remote schema ladder", () => {
     activate(location.dbPath);
     expect(ledgerVersions(location.dbPath)).toEqual(COLLABORATION_MIGRATIONS.slice(0, 4).map(({ version }) => version));
     await expect(readCollaborationAuthority(context)).rejects.toMatchObject({ code: "collaboration.upgrade-required" });
+    await stageCatalogForLadder(context);
 
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
     expect(receipt).toMatchObject({ fromVersion: 4, toVersion: LANE_CURRENT_VERSION });
@@ -1946,6 +1948,7 @@ describe("collaboration remote schema ladder", () => {
     activate(location.dbPath);
     expect(tableNames(location.dbPath)).toContain("project_roadmaps");
     await expect(readCollaborationAuthority(context)).rejects.toMatchObject({ code: "collaboration.upgrade-required" });
+    await stageCatalogForLadder(context);
 
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
     expect(receipt).toMatchObject({ fromVersion: 6, toVersion: LANE_CURRENT_VERSION });
@@ -2005,6 +2008,7 @@ describe("collaboration remote schema ladder", () => {
     });
     activate(location.dbPath);
     expect(ledgerVersions(location.dbPath)).toEqual(COLLABORATION_MIGRATIONS.slice(0, 7).map(({ version }) => version));
+    await stageCatalogForLadder(context);
 
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
     expect(receipt).toMatchObject({ fromVersion: 7, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 });
@@ -2049,6 +2053,7 @@ describe("collaboration remote schema ladder", () => {
       );
     });
     activate(location.dbPath);
+    await stageCatalogForLadder(context);
     const v6Tables = tableNames(location.dbPath);
     const v6Ledger = ledgerRows(location.dbPath);
     // see packages/engine/src/collaboration-store.test.ts - // note: The identity the replay must carry: the interrupted lane keeps its metadata row, so the
@@ -2156,6 +2161,7 @@ describe("collaboration remote schema ladder", () => {
       epoch: v6Meta.authority_epoch,
       binding: "active",
     });
+    await stageCatalogForLadder(replayContext);
     const receipt = await upgradeCollaborationStore(replayContext, "ops-engineer");
     expect(receipt).toMatchObject({ fromVersion: 6, toVersion: LANE_CURRENT_VERSION });
     expect(tableNames(replayLocation.dbPath)).not.toContain("project_roadmaps");

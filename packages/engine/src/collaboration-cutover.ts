@@ -381,15 +381,37 @@ function tableExists(db: StoreDb, table: string): boolean {
   return row?.n === 1;
 }
 
-function readRows(db: StoreDb, table: string, columns: readonly string[]): unknown[][] {
+function readRows(
+  db: StoreDb,
+  table: string,
+  columns: readonly string[],
+  filter = "",
+): unknown[][] {
   const list = columns.join(", ");
-  const rows = db.prepare(`select ${list} from ${table} order by ${list}`).all() as Array<Record<string, unknown>>;
+  const rows = db
+    .prepare(`select ${list} from ${table} ${filter} order by ${list}`)
+    .all() as Array<Record<string, unknown>>;
   return rows.map((row) => columns.map((column) => (typeof row[column] === "bigint" ? String(row[column]) : row[column])));
 }
 
-function readCutoverRows(db: StoreDb): Record<string, unknown[][]> {
+/**
+ * Read the copied row set on one side of the cutover. `projects` is lane-only:
+ * on the combined source it is derived from the catalog's project rows (the
+ * source keeps those catalog tables as execution authority), while on the staged
+ * target it is the `projects` table itself.
+ */
+function readCutoverRows(db: StoreDb, role: "source" | "target"): Record<string, unknown[][]> {
   const rows: Record<string, unknown[][]> = {};
   for (const table of COLLABORATION_CUTOVER_TABLES) {
+    if (table === "projects") {
+      if (role === "target") {
+        rows.projects = readRows(db, "projects", COLLABORATION_COLUMNS.projects!);
+      } else {
+        rows.projects = readRows(db, "catalog_entities", ["id", "title", "description", "relative_path", "lifecycle",
+          "revision", "registered_at", "updated_at", "source_hash"], "where kind = 'project'");
+      }
+      continue;
+    }
     if (!tableExists(db, table)) {
       throw new StoreError(
         "collaboration.cutover-required",
@@ -696,7 +718,7 @@ function readSourceSnapshot(db: StoreDb): SourceSnapshot {
   // suits a reviewed local database.
   // upgrade: stream the rows when a reviewed source can approach hundreds of
   // megabytes or the snapshot no longer fits the process budget.
-  const rows = readCutoverRows(db);
+  const rows = readCutoverRows(db, "source");
   const ledger = readSourceLedger(db);
   const source: CutoverSource = {
     storeId: authority.storeId,
@@ -1018,7 +1040,7 @@ function verifyStagedEvidence(db: StoreDb, manifest: CutoverManifest): void {
         `${manifest.source.revision}. Restage from the reviewed manifest; nothing was fenced.`,
     );
   }
-  const rows = readCutoverRows(db);
+  const rows = readCutoverRows(db, "target");
   const ledger = readStagedLedger(db);
   if (
     !sameCounts(countsOf(rows, ledger), manifest.counts) ||
@@ -1558,7 +1580,7 @@ async function verifyBackupRows(path: string, manifest: CutoverManifest): Promis
         `The recovery point at ${path} was written at another schema than the reviewed ${manifest.source.schemaVersion}.`,
       );
     }
-    rows = readCutoverRows(db);
+    rows = readCutoverRows(db, "source");
     ledger = readSourceLedger(db);
   } finally {
     db.close();
