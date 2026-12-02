@@ -318,9 +318,18 @@ export type IterationDTO = {
  */
 export type IterationListDTO = { items: IterationDTO[]; total: number; attribution: "present" | "absent" };
 
-/** One project and its current open-issue count. */
+/** One project and its current open-issue count. A registered project row carries its identity; an issue-only fallback row does not invent one. */
 export type ProjectListItem = {
-  project: Pick<CatalogIdentityDTO, "id" | "title" | "description"> & { lifecycle: CatalogLifecycle | null };
+  project: Pick<CatalogIdentityDTO, "id" | "title" | "description"> & {
+    lifecycle: CatalogLifecycle | null;
+    kind?: "project";
+    rootKind?: CatalogRootKind;
+    relativePath?: string | null;
+    documentKind?: CatalogDocumentKind | null;
+    revision?: number;
+    registeredAt?: string | null;
+    updatedAt?: string | null;
+  };
   openIssues: number;
 };
 
@@ -1522,7 +1531,8 @@ function readProjectListOn(db: StoreDb): ProjectListDTO {
          select project_id as id from projects
          union select project_id as id from issues
        )
-       select project_ids.id as id, projects.title, projects.description, projects.lifecycle,
+       select project_ids.id as id, projects.title, projects.description, projects.relative_path,
+              projects.lifecycle, projects.revision, projects.registered_at, projects.updated_at,
               count(issues.id) as open_issues
        from project_ids
        left join projects on projects.project_id = project_ids.id
@@ -1531,14 +1541,34 @@ function readProjectListOn(db: StoreDb): ProjectListDTO {
        group by project_ids.id
        order by coalesce(projects.title, project_ids.id) asc, project_ids.id asc`,
     )
-    .all() as Array<{ id: string; title: string | null; description: string | null; lifecycle: CatalogLifecycle | null; open_issues: number }>;
+    .all() as Array<{
+      id: string;
+      title: string | null;
+      description: string | null;
+      relative_path: string | null;
+      lifecycle: CatalogLifecycle | null;
+      revision: number | null;
+      registered_at: string | null;
+      updated_at: string | null;
+      open_issues: number;
+    }>;
   const items = rows.map((row) => ({
-    project: {
-      id: row.id,
-      title: row.title ?? row.id,
-      description: row.description,
-      lifecycle: row.lifecycle,
-    },
+    project:
+      row.title === null
+        ? { id: row.id, title: row.id, description: null, lifecycle: null }
+        : {
+            kind: "project" as const,
+            id: row.id,
+            title: row.title,
+            description: row.description,
+            rootKind: "projects" as const,
+            relativePath: row.relative_path,
+            documentKind: null,
+            lifecycle: row.lifecycle ?? "active",
+            revision: row.revision ?? 1,
+            registeredAt: row.registered_at,
+            updatedAt: row.updated_at,
+          },
     openIssues: row.open_issues,
   }));
   return { items, total: items.length };
@@ -1582,15 +1612,40 @@ function queryProjectRow(projectId: string): StoreReadQuery<ProjectListDTO["item
 function projectRowOn(db: StoreDb, projectId: string): ProjectListDTO["items"][number] | null {
   const row = db
     .prepare(
-      `select projects.project_id as id, projects.title as title, projects.description, projects.lifecycle,
+      `select projects.project_id as id, projects.title as title, projects.description, projects.relative_path,
+              projects.lifecycle, projects.revision, projects.registered_at, projects.updated_at,
               (select count(*) from issues where issues.project_id = projects.project_id and issues.disposition = 'open'
                  and ${SWITCHED_NOT_PRESENTED_SQL}) as open_issues
        from projects where projects.project_id = ?`,
     )
-    .get(projectId) as { id: string; title: string; description: string | null; lifecycle: CatalogLifecycle; open_issues: number } | undefined;
+    .get(projectId) as
+    | {
+        id: string;
+        title: string;
+        description: string | null;
+        relative_path: string;
+        lifecycle: CatalogLifecycle;
+        revision: number;
+        registered_at: string;
+        updated_at: string;
+        open_issues: number;
+      }
+    | undefined;
   if (row === undefined) return null;
   return {
-    project: { id: row.id, title: row.title, description: row.description, lifecycle: row.lifecycle },
+    project: {
+      kind: "project",
+      id: row.id,
+      title: row.title,
+      description: row.description,
+      rootKind: "projects",
+      relativePath: row.relative_path,
+      documentKind: null,
+      lifecycle: row.lifecycle,
+      revision: row.revision,
+      registeredAt: row.registered_at,
+      updatedAt: row.updated_at,
+    },
     openIssues: row.open_issues,
   };
 }

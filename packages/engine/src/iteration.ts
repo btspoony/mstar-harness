@@ -22,6 +22,7 @@ import { catalogRootDir } from "./catalog.js";
 import { StoreError, openStore, readStoreAuthority, type StoreContext } from "./store-db.js";
 import { openCollaborationStore } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
+import { readProjectIdentity } from "./project.js";
 import { validateStatusV2, type StatusV2Doc } from "./status.js";
 import { LEGACY_WORKTREE_PATH_CODE, isTerminalSnapshot, validateWorkflowSnapshot, type WorkflowSnapshot } from "./workflow.js";
 
@@ -1006,9 +1007,13 @@ export async function readCatalogCompleteness(
     try {
       const location = resolveCollaborationLocation(context);
       if (location.mode === "remote") {
-        for (const project of location.selection?.projects ?? []) {
-          registered.add(`projects\u0000${project.localProjectId}`);
-          registeredProjects.add(projectLocationIdentity(project.localProjectId));
+        // The same active-binding proof `readProjectIdentity` enforces: a
+        // project counts only while the bound selector still names it. An
+        // unbound checkout proves none; a changed selector refuses.
+        for (const project of discovered.filter((entry) => entry.rootKind === "projects")) {
+          if ((await readProjectIdentity(context, project.id)) === null) continue;
+          registered.add(`projects\u0000${project.relativePath}`);
+          registeredProjects.add(projectLocationIdentity(project.relativePath));
         }
       } else {
         const lane = await openCollaborationStore(context, "read");

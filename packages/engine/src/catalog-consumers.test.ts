@@ -38,6 +38,8 @@ import { assertCatalogExecutionCommitted } from "./catalog-registration.js";
 import { createExecutionWorkflow, readExecutionState } from "./execution-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { initializeCollaborationStore, readCollaborationAuthority, writeCollaborationBinding } from "./collaboration-store.js";
+import { bindRemoteAuthority } from "./collaboration-remote.js";
+import { createRemoteScope, FIXTURE_AT, REMOTE_IDS } from "./remote-scope.fixture.js";
 import { initializeStore, openStore, type StoreContext } from "./store-db.js";
 import { execFileSync } from "node:child_process";
 import * as nodeOs from "node:os";
@@ -374,6 +376,38 @@ describe("catalog discovery \u2014 the completeness query over store.db", () => 
     const knowledge = await assertKnowledgeCatalogCompleteness(context);
     expect(knowledge.ok).toBe(false);
     expect(knowledge.violations.map((violation) => violation.code)).toEqual(["catalog.discovery.missing-document"]);
+  });
+
+  test("catalog discovery: remote project completeness uses the active binding proof", async () => {
+    const fixture = createRemoteScope(ROOT, "completeness-remote");
+    const commit = fixture.publish();
+    const context = fixture.context();
+    await bindRemoteAuthority(context, fixture.batch(commit));
+    (await initializeStore(context)).close();
+    mkdirSync(join(context.harnessDir, "projects", REMOTE_IDS.projectId), { recursive: true });
+    expect((await readCatalogCompleteness(context, ["projects"])).gaps).toEqual([]);
+
+    // An unbound checkout proves no project: the directory is a gap.
+    rmSync(join(fixture.harness, "collaboration-binding.json"), { force: true });
+    const unbound = await readCatalogCompleteness(context, ["projects"]);
+    expect(unbound.gaps.map((gap) => [gap.kind, gap.id])).toEqual([["project", REMOTE_IDS.projectId]]);
+
+    // A changed selector refuses instead of counting a project under a stale binding.
+    await bindRemoteAuthority(context, fixture.batch(commit));
+    fixture.publish({
+      generation: 4,
+      previous: { selectorCommit: commit, generation: 3, mode: "remote" },
+      cutover: {
+        operator: "fixture-operator",
+        reviewedAt: FIXTURE_AT,
+        sourceFenced: true,
+        pendingOperationIds: [],
+        verifiedTargetDigest: "d".repeat(64),
+      },
+    });
+    await expect(readCatalogCompleteness(context, ["projects"])).rejects.toMatchObject({
+      code: "collaboration.stale-binding",
+    });
   });
 });
 

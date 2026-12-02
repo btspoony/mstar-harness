@@ -801,6 +801,13 @@ function readCommittedOperationIds(db: StoreDb, availability: TableAvailability)
       ids.push(`operation:${text(row, "operation_id")}`);
     }
   }
+  if (availability.tables.has("catalog_operations")) {
+    for (const row of db
+      .prepare("select operation_id from catalog_operations where phase = 'committed' order by operation_id")
+      .all() as Array<Record<string, unknown>>) {
+      ids.push(`catalog-operation:${text(row, "operation_id")}`);
+    }
+  }
   if (availability.execution) {
     for (const row of db
       .prepare("select epoch, operation_id from execution_operations order by epoch, operation_id")

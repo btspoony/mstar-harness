@@ -1453,7 +1453,9 @@ describe("projects view", () => {
     expect(first.data.items.filter(({ project }) => project.title === "Same").map(({ project }) => project.id)).toEqual(["a-project", "z-project"]);
     expect(first.data.items.find(({ project }) => project.id === "a-project")).toEqual({
       project: expect.objectContaining({
-        id: "a-project", title: "Same", description: null, lifecycle: "active",
+        kind: "project", id: "a-project", title: "Same", description: null, rootKind: "projects",
+        relativePath: "a", documentKind: null, lifecycle: "active", revision: expect.any(Number),
+        registeredAt: expect.any(String), updatedAt: expect.any(String),
       }),
       openIssues: 2,
     });

@@ -477,7 +477,11 @@ describe("execution-restore", () => {
       expect(entry.liveRevision !== null || entry.backupRevision !== null).toBe(true);
     }
     expect([...preview.lostOperationIds].sort()).toEqual(
-      [`execution:${world.epoch}:op-workflow-preview`].sort(),
+      [
+        "catalog-operation:op-document-preview",
+        `catalog-operation:register-${PLAN_2}`,
+        `execution:${world.epoch}:op-workflow-preview`,
+      ].sort(),
     );
 
     // The loss is authorized by row/operation identities, never its digest.
@@ -489,6 +493,13 @@ describe("execution-restore", () => {
     });
     expect(receipt.storeId).toBe(world.storeId);
     expect(receipt.epoch).toBe(Math.max(world.epoch, point.epoch) + 1);
+    // The point's catalog authority is what survives: the post-point catalog
+    // receipts are part of the disclosed loss, not resurrected rows.
+    expect(
+      rawAll<{ operation_id: string }>(world.dbPath, "select operation_id from catalog_operations order by operation_id").map(
+        (row) => row.operation_id,
+      ),
+    ).not.toContain("op-document-preview");
   });
 
   test("execution-restore-refuses-new-loss-and-recovers-through-a-fresh-preview", async () => {
