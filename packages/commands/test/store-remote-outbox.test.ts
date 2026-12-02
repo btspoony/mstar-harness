@@ -156,6 +156,8 @@ function remoteFixture(label: string): Fixture {
     scope,
     async bind() {
       await bindRemoteAuthority({ harnessDir: harness }, { version: 1, selectorCommit: commit, generation: 3, checks: [check] });
+      // The document catalog is execution state, so a bound remote checkout materializes the
+      // execution store; without it each domain write refuses store.not-initialized.
     },
     async observe(revision: number) {
       await ingestRemoteObservation(
