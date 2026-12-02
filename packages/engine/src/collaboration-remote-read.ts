@@ -987,24 +987,24 @@ export function remoteProjectList(view: RemoteReadView): {
   return { items, total: items.length };
 }
 
-/**
- * One project's list row from the admitted snapshot's portable catalog, or `null` when no
- * catalog project row backs that id. Scoped by construction: a sibling project being
- * unreadable cannot turn this answer into a refusal.
- */
+/** see docs/specs/architecture/collaboration-authority.md — portable catalog identity, else the bound project id fallback. */
 export function remoteProjectListItem(
   view: RemoteReadView,
   projectId: string,
-): { project: { id: string; title: string; description: string | null; lifecycle: "active" | "archived" | "superseded" }; openIssues: number } | null {
+): { project: { id: string; title: string; description: string | null; lifecycle: "active" | "archived" | "superseded" | null }; openIssues: number } {
   const identity = remoteProjectIdentities(view, [projectId]).find((row) => row.id === projectId);
-  if (identity === undefined) return null;
   const evidence = view.projects.get(projectId);
   const openIssues =
     evidence === undefined
       ? 0
       : (evidence.snapshot?.issues ?? []).filter((issue) => issue.mstar !== null && dispositionOf(projectId, issue) === "open").length;
   return {
-    project: { id: projectId, title: identity.title, description: identity.description, lifecycle: identity.lifecycle },
+    project: {
+      id: projectId,
+      title: identity?.title ?? projectId,
+      description: identity?.description ?? null,
+      lifecycle: identity?.lifecycle ?? null,
+    },
     openIssues,
   };
 }

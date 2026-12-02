@@ -90,7 +90,7 @@ import {
   type RemoteSnapshot,
   type ScopeCheck,
 } from "./collaboration-remote.js";
-import { openRemoteReadView, remoteMilestones, remoteProjectIdentities, remoteProjectList } from "./collaboration-remote-read.js";
+import { openRemoteReadView, remoteMilestones, remoteProjectIdentities, remoteProjectListItem, remoteProjectList } from "./collaboration-remote-read.js";
 import { remoteReceiptDocumentSchema } from "./remote-documents.js";
 import { MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, initializeStore, migrationChecksum, openStore, storeDbPath, upgradeStore, type StoreContext } from "./store-db.js";
 
@@ -5532,6 +5532,10 @@ describe("remote outbox lifecycle", () => {
     expect(remoteProjectList(view).items.map(({ project: identity }) => identity)).toEqual([
       { id: SELECTED_PROJECT.localProjectId, title: SELECTED_PROJECT.localProjectId, description: null, lifecycle: null },
     ]);
+    expect(remoteProjectListItem(view, SELECTED_PROJECT.localProjectId)).toEqual({
+      project: { id: SELECTED_PROJECT.localProjectId, title: SELECTED_PROJECT.localProjectId, description: null, lifecycle: null },
+      openIssues: 1,
+    });
   });
 
   test("one receipt refusal aggregates the subject's field and history defects together", async () => {
@@ -5666,6 +5670,11 @@ describe("remote outbox lifecycle", () => {
     expect(remoteProjectList(view).items.map(({ project }) => project)).toEqual([
       { id: "fixture-project", title: "Fixture project", description: null, lifecycle: "active" },
     ]);
+    expect(remoteProjectListItem(view, SELECTED_PROJECT.localProjectId)).toEqual({
+      project: { id: "fixture-project", title: "Fixture project", description: null, lifecycle: "active" },
+      openIssues: 1,
+    });
+    expect(() => remoteProjectListItem(view, SECOND_PROJECT.localProjectId)).toThrow(/\[remote\.scope-mismatch\]/);
 
     const lane = new DatabaseSync(cache.dbPath);
     try {
@@ -5687,6 +5696,10 @@ describe("remote outbox lifecycle", () => {
     expect(remoteProjectList(withoutIdentity).items.map(({ project }) => project)).toEqual([
       { id: SELECTED_PROJECT.localProjectId, title: SELECTED_PROJECT.localProjectId, description: null, lifecycle: null },
     ]);
+    expect(remoteProjectListItem(withoutIdentity, SELECTED_PROJECT.localProjectId)).toEqual({
+      project: { id: SELECTED_PROJECT.localProjectId, title: SELECTED_PROJECT.localProjectId, description: null, lifecycle: null },
+      openIssues: 1,
+    });
   });
 
   test("a project-replace carrying the document catalog is refused at that member", async () => {
