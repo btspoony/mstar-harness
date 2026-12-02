@@ -39,10 +39,10 @@
  *   SKILL.md § "QC / QA 检出对齐与多 worktree 门禁衔接" § 对齐字段契约 +
  *   § "单一待审 Git 快照（派 QC 前置条件）".
  */
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import type { GateResult, ValidationResult, Severity } from "./core.js";
 import type { ActiveLifecycleBranch } from "./lifecycle-branches.js";
 import { checkoutRoot, exitStatusOf, gitProbeTimeoutMs, worktreeList } from "./git-probe.js";
@@ -930,40 +930,76 @@ type BoundaryCommandRun = {
   output: string;
   timedOut: boolean;
   overflowed: boolean;
+  /** Set when the command could not be started at all. */
+  error?: string;
 };
 
-/** Run the caller's shell-interpreted command with a bounded timeout and output buffer. */
-function boundaryCommand(command: string, cwd: string, timeoutMs: number): BoundaryCommandRun {
-  try {
-    return {
-      status: 0,
-      signal: null,
-      output: execSync(command, {
-        cwd,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: timeoutMs,
-        maxBuffer: COMMIT_BOUNDARY_MAX_BUFFER,
-      }),
-      timedOut: false,
-      overflowed: false,
-    };
-  } catch (error) {
-    const e = error as {
-      code?: string;
-      status?: number | null;
-      signal?: string | null;
-      stdout?: string | Buffer;
-      stderr?: string | Buffer;
-    };
-    return {
-      status: e.status ?? null,
-      signal: e.signal ?? null,
-      output: `${e.stdout?.toString() ?? ""}${e.stderr?.toString() ?? ""}`,
-      timedOut: e.code === "ETIMEDOUT",
-      overflowed: e.code === "ENOBUFS",
-    };
-  }
+/**
+ * Run the caller's shell-interpreted command in its own process group with a
+ * bounded timeout and output buffer. At the bound the whole group is killed
+ * with SIGKILL, so a SIGTERM-ignoring shell or a surviving descendant cannot
+ * extend the check; the promise also settles on a short grace timer when a
+ * descendant that escaped the group still holds the pipes, so the caller's
+ * bound never depends on child cooperation. (Process-group kill is POSIX; on
+ * win32 only the shell is killed.)
+ */
+function boundaryCommand(command: string, cwd: string, timeoutMs: number): Promise<BoundaryCommandRun> {
+  const { promise, resolve } = Promise.withResolvers<BoundaryCommandRun>();
+  const child = spawn(command, {
+    cwd,
+    shell: true,
+    // POSIX: a detached child becomes its own process-group leader, so the
+    // group kill below reaches every descendant the scoped command started.
+    detached: process.platform !== "win32",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  let bytes = 0;
+  let overflowed = false;
+  let timedOut = false;
+  let settled = false;
+  let timer: Timer | undefined;
+  let grace: Timer | undefined;
+  const killTree = (): void => {
+    if (child.pid === undefined) return;
+    try {
+      if (process.platform === "win32") child.kill("SIGKILL");
+      else process.kill(-child.pid, "SIGKILL");
+    } catch {
+      child.kill("SIGKILL");
+    }
+  };
+  const finish = (status: number | null, signal: string | null, error?: string): void => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    clearTimeout(grace);
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+    resolve({ status, signal, output, timedOut, overflowed, ...(error === undefined ? {} : { error }) });
+  };
+  const collect = (chunk: Buffer): void => {
+    if (settled || overflowed) return;
+    bytes += chunk.length;
+    if (bytes > COMMIT_BOUNDARY_MAX_BUFFER) {
+      overflowed = true;
+      killTree();
+      grace = setTimeout(() => finish(null, "SIGKILL"), 250);
+      return;
+    }
+    output += chunk.toString("utf8");
+  };
+  child.stdout?.on("data", collect);
+  child.stderr?.on("data", collect);
+  child.on("error", (error) => finish(null, null, error.message));
+  child.on("close", (status, signal) => finish(status, signal));
+  timer = setTimeout(() => {
+    timedOut = true;
+    killTree();
+    grace = setTimeout(() => finish(null, "SIGKILL"), 250);
+  }, timeoutMs);
+
+  return promise;
 }
 
 function boundaryOutputTail(output: string): string {
@@ -987,8 +1023,13 @@ function boundaryOutputTail(output: string): string {
  * The command runs in a FRESH checkout, so install/build prerequisites belong
  * to `testCommand`; the engine never defaults a command and never runs a
  * project full suite.
+ *
+ * The check is async because the command must be killed as a process TREE:
+ * the command runs in its own process group and the whole group is SIGKILLed
+ * at `timeoutMs`, so a shell that ignores SIGTERM or a descendant that keeps
+ * running cannot extend the bound.
  */
-export function commitBoundaryCheck(input: CommitBoundaryInput, opts: CommitBoundaryOptions = {}): GateResult {
+export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: CommitBoundaryOptions = {}): Promise<GateResult> {
   const violations: ValidationResult[] = [];
   const gitPath = opts.gitPath ?? "git";
   const repo = input.repo?.trim() ?? "";
@@ -1124,10 +1165,23 @@ export function commitBoundaryCheck(input: CommitBoundaryInput, opts: CommitBoun
   for (let index = 0; index < commits.length; index++) {
     const sha = commits[index]!;
     const position = `${index + 1}/${commits.length}`;
-    const dir = mkdtempSync(join(tmpdir(), "mstar-commit-boundary-"));
+    let dir: string;
+    try {
+      dir = mkdtempSync(join(tmpdir(), "mstar-commit-boundary-"));
+    } catch (error) {
+      violations.push(
+        violation(
+          "high",
+          "worktree.commit.temp-dir-failed",
+          `cannot create a temporary directory for commit ${position} (${short(sha)}): ${(error as { message?: string }).message ?? "mkdtemp failed"}`,
+          "Make the system temporary directory usable (TMPDIR, free space, write permission), then rerun; nothing was checked out and no existing worktree was touched.",
+        ),
+      );
+      return gate(violations);
+    }
     const worktree = join(dir, "wt");
-    let created = false;
     let red: ValidationResult | null = null;
+    let cleanup: ValidationResult | null = null;
     try {
       const added = boundaryGit(gitPath, repo, ["worktree", "add", "--detach", worktree, sha]);
       if (!added.ok) {
@@ -1138,11 +1192,17 @@ export function commitBoundaryCheck(input: CommitBoundaryInput, opts: CommitBoun
           `Verify the checkout works with git -C ${shellQuote(repo)} worktree add --detach <path> ${short(sha)}, then rerun.`,
         );
       } else {
-        created = true;
-        const run = boundaryCommand(testCommand, worktree, commandTimeout);
+        const run = await boundaryCommand(testCommand, worktree, commandTimeout);
         const output = boundaryOutputTail(run.output);
         const detail = output === "" ? " with no output" : `; output tail: ${output}`;
-        if (run.timedOut) {
+        if (run.error !== undefined) {
+          red = violation(
+            "high",
+            "worktree.commit.failed",
+            `commit ${position} (${short(sha)}) is red: testCommand ${JSON.stringify(testCommand)} could not start: ${run.error}${detail}`,
+            "Check that the command can run in this environment, then rerun.",
+          );
+        } else if (run.timedOut) {
           red = violation(
             "high",
             "worktree.commit.timeout",
@@ -1168,9 +1228,15 @@ export function commitBoundaryCheck(input: CommitBoundaryInput, opts: CommitBoun
       }
     } finally {
       let leftover: string | null = null;
-      if (created) {
-        const removed = boundaryGit(gitPath, repo, ["worktree", "remove", "--force", worktree]);
-        if (!removed.ok) leftover = removed.detail;
+      const removed = boundaryGit(gitPath, repo, ["worktree", "remove", "--force", worktree]);
+      if (!removed.ok) {
+        // `worktree add` can register the checkout and still fail or time out;
+        // removing only the directory would leave that registration behind, so
+        // the leftover is proven through the worktree list before it is dropped.
+        const listed = boundaryGit(gitPath, repo, ["worktree", "list", "--porcelain"]);
+        const marker = basename(dir);
+        if (!listed.ok) leftover = `${removed.detail}; the leftover registration could not be checked: ${listed.detail}`;
+        else if (listed.stdout.split(/\r?\n/).some((line) => line.startsWith("worktree ") && line.includes(marker))) leftover = removed.detail;
       }
       try {
         rmSync(dir, { recursive: true, force: true });
@@ -1178,21 +1244,18 @@ export function commitBoundaryCheck(input: CommitBoundaryInput, opts: CommitBoun
         leftover ??= (error as { message?: string }).message ?? "temporary directory removal failed";
       }
       if (leftover !== null) {
-        violations.push(
-          violation(
-            "high",
-            "worktree.commit.cleanup-failed",
-            `temporary worktree "${worktree}" was not cleaned up after commit ${position} (${short(sha)}): ${leftover}`,
-            `Clear the leftover registration with git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(worktree)}; when its directory is already gone or the worktree is locked, run git -C ${shellQuote(repo)} worktree unlock ${shellQuote(worktree)} then git -C ${shellQuote(repo)} worktree prune.`,
-          ),
+        cleanup = violation(
+          "high",
+          "worktree.commit.cleanup-failed",
+          `temporary worktree "${worktree}" was not cleaned up after commit ${position} (${short(sha)}): ${leftover}`,
+          `Clear the leftover registration with git -C ${shellQuote(repo)} worktree remove --force ${shellQuote(worktree)}; when its directory is already gone or the worktree is locked, run git -C ${shellQuote(repo)} worktree unlock ${shellQuote(worktree)} then git -C ${shellQuote(repo)} worktree prune.`,
         );
       }
     }
-    if (red !== null) {
-      violations.push(red);
-      break;
-    }
-    if (violations.length > 0) break; // cleanup failure - do not check further boundaries
+    // The primary finding comes first; a cleanup failure is reported after it.
+    if (red !== null) violations.push(red);
+    if (cleanup !== null) violations.push(cleanup);
+    if (red !== null || cleanup !== null) break;
   }
 
   return gate(violations);

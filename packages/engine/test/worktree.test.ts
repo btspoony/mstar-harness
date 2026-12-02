@@ -1065,7 +1065,21 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
       .filter((line) => line.startsWith("worktree ")).length;
   }
 
-  test("green isolated commits pass in fresh detached worktrees, oldest to newest, with no leftover worktree", () => {
+  /**
+   * Fake git for checkout-failure fixtures. The engine always calls
+   * `git -C <repo> <subcommand> ...`, so `$3` is the subcommand and `$4` the
+   * operation; `body` intercepts what the fixture needs and the rest delegates
+   * to the real executable.
+   */
+  function fakeGitFixture(root: string, body: string): string {
+    const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    const path = join(root, "fake-git");
+    writeFileSync(path, `#!/bin/sh\nREAL=${JSON.stringify(realGit)}\n${body}\nexec "$REAL" "$@"\n`, { mode: 0o755 });
+    chmodSync(path, 0o755);
+    return path;
+  }
+
+  test("green isolated commits pass in fresh detached worktrees, oldest to newest, with no leftover worktree", async () => {
     const root = tmpRoot("worktree-boundary-green-");
     try {
       const { repo, base } = boundaryRepo(root);
@@ -1073,7 +1087,7 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
       writeFileSync(log, "");
       const first = commitStatus(repo, "ready one", "green 1");
       const second = commitStatus(repo, "ready two", "green 2");
-      const result = commitBoundaryCheck({
+      const result = await commitBoundaryCheck({
         repo,
         base,
         head: "HEAD",
@@ -1088,7 +1102,7 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
-  test("stops at the first red boundary and reports commit, command and exit (interleaved early split is red)", () => {
+  test("stops at the first red boundary and reports commit, command and exit (interleaved early split is red)", async () => {
     const root = tmpRoot("worktree-boundary-red-");
     try {
       const { repo, base } = boundaryRepo(root);
@@ -1096,7 +1110,7 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
       writeFileSync(log, "");
       const red = commitStatus(repo, "not-ready", "interleaved red");
       const later = commitStatus(repo, "ready", "interleaved green");
-      const result = commitBoundaryCheck({
+      const result = await commitBoundaryCheck({
         repo,
         base,
         head: "HEAD",
@@ -1118,12 +1132,12 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
-  test("signal-terminated boundary command is red and names the signal (not a timeout)", () => {
+  test("signal-terminated boundary command is red and names the signal (not a timeout)", async () => {
     const root = tmpRoot("worktree-boundary-signal-");
     try {
       const { repo, base } = boundaryRepo(root);
       const sha = commitStatus(repo, "ready", "green 1");
-      const result = commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "kill -TERM $$" });
+      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "kill -TERM $$" });
       expect(codesOf(result)).toEqual(["worktree.commit.failed"]);
       const v = findViolation(result, "worktree.commit.failed")!;
       expect(v.message).toContain(sha.slice(0, 12));
@@ -1135,13 +1149,13 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
-  test("timeout kills the boundary command inside the bound → worktree.commit.timeout", () => {
+  test("timeout kills the boundary command inside the bound → worktree.commit.timeout", async () => {
     const root = tmpRoot("worktree-boundary-timeout-");
     try {
       const { repo, base } = boundaryRepo(root);
       const sha = commitStatus(repo, "ready", "green 1");
       const started = Date.now();
-      const result = commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "sleep 30" }, { timeoutMs: 200 });
+      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "sleep 30" }, { timeoutMs: 200 });
       expect(Date.now() - started).toBeLessThan(10_000);
       expect(codesOf(result)).toEqual(["worktree.commit.timeout"]);
       const v = findViolation(result, "worktree.commit.timeout")!;
@@ -1154,12 +1168,12 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
-  test("locked temporary worktree → worktree.commit.cleanup-failed names the leftover", () => {
+  test("locked temporary worktree → worktree.commit.cleanup-failed names the leftover", async () => {
     const root = tmpRoot("worktree-boundary-cleanup-");
     try {
       const { repo, base } = boundaryRepo(root);
       commitStatus(repo, "ready", "green 1");
-      const result = commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: `git worktree lock "$PWD"` });
+      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: `git worktree lock "$PWD"` });
       expect(result.ok).toBe(false);
       expect(codesOf(result)).toEqual(["worktree.commit.cleanup-failed"]);
       const v = findViolation(result, "worktree.commit.cleanup-failed")!;
@@ -1171,20 +1185,16 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
-  test("worktree creation failure is named → worktree.commit.checkout-failed", () => {
+  test("worktree creation failure is named → worktree.commit.checkout-failed", async () => {
     const root = tmpRoot("worktree-boundary-addfail-");
     try {
       const { repo, base } = boundaryRepo(root);
       commitStatus(repo, "ready", "green 1");
-      const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
-      const fakeGit = join(root, "fake-git");
-      writeFileSync(
-        fakeGit,
-        `#!/bin/sh\nfor a in "$@"; do if [ "$a" = "worktree" ]; then echo "fatal: worktree add unavailable" >&2; exit 128; fi; done\nexec ${JSON.stringify(realGit)} "$@"\n`,
-        { mode: 0o755 },
+      const gitPath = fakeGitFixture(
+        root,
+        `if [ "$3" = "worktree" ] && [ "$4" = "add" ]; then echo "fatal: worktree add unavailable" >&2; exit 128; fi`,
       );
-      chmodSync(fakeGit, 0o755);
-      const result = commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath: fakeGit });
+      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath });
       expect(codesOf(result)).toEqual(["worktree.commit.checkout-failed"]);
       expect(findViolation(result, "worktree.commit.checkout-failed")?.message).toContain("worktree add unavailable");
     } finally {
@@ -1192,15 +1202,15 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
-  test("relative or non-repo path → worktree.commit.repo-invalid (no git work attempted)", () => {
-    expect(codesOf(commitBoundaryCheck({ repo: "relative/repo", base: "HEAD", head: "HEAD", testCommand: "true" }))).toEqual([
+  test("relative or non-repo path → worktree.commit.repo-invalid (no git work attempted)", async () => {
+    expect(codesOf(await commitBoundaryCheck({ repo: "relative/repo", base: "HEAD", head: "HEAD", testCommand: "true" }))).toEqual([
       "worktree.commit.repo-invalid",
     ]);
     const root = tmpRoot("worktree-boundary-nonrepo-");
     try {
       const dir = join(root, "not-a-repo");
       mkdirSync(dir);
-      expect(codesOf(commitBoundaryCheck({ repo: dir, base: "HEAD", head: "HEAD", testCommand: "true" }))).toEqual([
+      expect(codesOf(await commitBoundaryCheck({ repo: dir, base: "HEAD", head: "HEAD", testCommand: "true" }))).toEqual([
         "worktree.commit.repo-invalid",
       ]);
     } finally {
@@ -1208,11 +1218,11 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
-  test("empty testCommand refuses instead of defaulting a command", () => {
+  test("empty testCommand refuses instead of defaulting a command", async () => {
     const root = tmpRoot("worktree-boundary-nocmd-");
     try {
       const { repo, base } = boundaryRepo(root);
-      const result = commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "   " });
+      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "   " });
       expect(codesOf(result)).toEqual(["worktree.commit.test-command-missing"]);
       expect(findViolation(result, "worktree.commit.test-command-missing")?.fix ?? "").toContain("scoped test command");
     } finally {
@@ -1220,7 +1230,7 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
-  test("unresolved, empty, and non-ancestor ranges → worktree.commit.range-invalid", () => {
+  test("unresolved, empty, and non-ancestor ranges → worktree.commit.range-invalid", async () => {
     const root = tmpRoot("worktree-boundary-range-");
     try {
       const { repo, base } = boundaryRepo(root);
@@ -1230,13 +1240,13 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
       git(["checkout", "-q", branch], repo);
       const head = commitStatus(repo, "ready", "main commit");
 
-      expect(codesOf(commitBoundaryCheck({ repo, base: "does-not-exist", head, testCommand: "true" }))).toEqual([
+      expect(codesOf(await commitBoundaryCheck({ repo, base: "does-not-exist", head, testCommand: "true" }))).toEqual([
         "worktree.commit.range-invalid",
       ]);
-      expect(codesOf(commitBoundaryCheck({ repo, base: "", head, testCommand: "true" }))).toEqual([
+      expect(codesOf(await commitBoundaryCheck({ repo, base: "", head, testCommand: "true" }))).toEqual([
         "worktree.commit.range-invalid",
       ]);
-      const diverged = commitBoundaryCheck({ repo, base: side, head, testCommand: "true" });
+      const diverged = await commitBoundaryCheck({ repo, base: side, head, testCommand: "true" });
       expect(codesOf(diverged)).toEqual(["worktree.commit.range-invalid"]);
       expect(findViolation(diverged, "worktree.commit.range-invalid")?.message).toContain("not an ancestor");
       expect(worktreeCount(repo)).toBe(1);
@@ -1245,11 +1255,11 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
-  test("empty range (base equals head) → worktree.commit.range-empty", () => {
+  test("empty range (base equals head) → worktree.commit.range-empty", async () => {
     const root = tmpRoot("worktree-boundary-empty-");
     try {
       const { repo, base } = boundaryRepo(root);
-      const result = commitBoundaryCheck({ repo, base, head: base, testCommand: "true" });
+      const result = await commitBoundaryCheck({ repo, base, head: base, testCommand: "true" });
       expect(codesOf(result)).toEqual(["worktree.commit.range-empty"]);
       expect(findViolation(result, "worktree.commit.range-empty")?.message).toContain("no commits");
     } finally {
@@ -1257,14 +1267,14 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
-  test("oversized range refuses with the count and the raised bound → worktree.commit.range-too-large", () => {
+  test("oversized range refuses with the count and the raised bound → worktree.commit.range-too-large", async () => {
     const root = tmpRoot("worktree-boundary-large-");
     try {
       const { repo, base } = boundaryRepo(root);
       commitStatus(repo, "one", "c1");
       commitStatus(repo, "two", "c2");
       commitStatus(repo, "three", "c3");
-      const result = commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { maxCommits: 2 });
+      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { maxCommits: 2 });
       expect(codesOf(result)).toEqual(["worktree.commit.range-too-large"]);
       const v = findViolation(result, "worktree.commit.range-too-large")!;
       expect(v.message).toContain("3");
@@ -1275,7 +1285,7 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
     }
   });
 
-  test("does not mutate an existing linked worktree (dirty file and registration preserved)", () => {
+  test("does not mutate an existing linked worktree (dirty file and registration preserved)", async () => {
     const root = tmpRoot("worktree-boundary-nomutate-");
     try {
       const { repo, base } = boundaryRepo(root);
@@ -1283,11 +1293,95 @@ describe("commitBoundaryCheck — every commit in base..head must be green on it
       const feature = join(root, "wt-feature");
       git(["worktree", "add", "-q", "-b", "feature/a", feature], repo);
       writeFileSync(join(feature, "scratch.txt"), "keep\n");
-      const result = commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" });
+      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" });
       expect(result.ok).toBe(true);
       expect(readFileSync(join(feature, "scratch.txt"), "utf8")).toBe("keep\n");
       expect(git(["branch", "--show-current"], feature)).toBe("feature/a");
       expect(worktreeCount(repo)).toBe(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("timeout kills the whole command tree (SIGTERM-ignoring shell, surviving descendant)", async () => {
+    const root = tmpRoot("worktree-boundary-tree-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      for (const testCommand of [`trap '' TERM; sleep 30`, "sleep 30 &"]) {
+        const started = Date.now();
+        const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand }, { timeoutMs: 200 });
+        expect(Date.now() - started).toBeLessThan(5_000);
+        expect(codesOf(result)).toEqual(["worktree.commit.timeout"]);
+      }
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("output beyond the bound is red and names the output bound", async () => {
+    const root = tmpRoot("worktree-boundary-overflow-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "yes commit-boundary" }, { timeoutMs: 5_000 });
+      expect(codesOf(result)).toEqual(["worktree.commit.failed"]);
+      expect(findViolation(result, "worktree.commit.failed")?.message).toContain("output bound");
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("registration created before a failed add is reconciled (no leftover)", async () => {
+    const root = tmpRoot("worktree-boundary-partial-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const gitPath = fakeGitFixture(root, `if [ "$3" = "worktree" ] && [ "$4" = "add" ]; then "$REAL" "$@"; exit 1; fi`);
+      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath });
+      expect(codesOf(result)).toEqual(["worktree.commit.checkout-failed"]);
+      expect(worktreeCount(repo)).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("failed cleanup of a registration created before a failed add is reported", async () => {
+    const root = tmpRoot("worktree-boundary-partial-cleanup-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const gitPath = fakeGitFixture(
+        root,
+        `if [ "$3" = "worktree" ]; then case "$4" in add) "$REAL" "$@"; exit 1;; remove) exit 1;; esac; fi`,
+      );
+      const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" }, { gitPath });
+      expect(codesOf(result)).toEqual(["worktree.commit.checkout-failed", "worktree.commit.cleanup-failed"]);
+      expect(findViolation(result, "worktree.commit.cleanup-failed")?.message).toContain("mstar-commit-boundary-");
+      // the registration is still there and was reported, not silently dropped
+      expect(worktreeCount(repo)).toBe(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("temporary directory creation failure returns a named violation", async () => {
+    const root = tmpRoot("worktree-boundary-tmpfail-");
+    try {
+      const { repo, base } = boundaryRepo(root);
+      commitStatus(repo, "ready", "green 1");
+      const previous = process.env.TMPDIR;
+      process.env.TMPDIR = join(root, "missing-tmp");
+      try {
+        const result = await commitBoundaryCheck({ repo, base, head: "HEAD", testCommand: "true" });
+        expect(codesOf(result)).toEqual(["worktree.commit.temp-dir-failed"]);
+        expect(findViolation(result, "worktree.commit.temp-dir-failed")?.fix ?? "").toContain("TMPDIR");
+      } finally {
+        if (previous === undefined) delete process.env.TMPDIR;
+        else process.env.TMPDIR = previous;
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
