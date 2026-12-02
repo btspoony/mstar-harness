@@ -2887,6 +2887,127 @@ describe("repository backup pair", () => {
     }
   });
 
+  test("a v7 image carrying catalog entities and links refuses collaboration-only restore", async () => {
+    const fixture = await pairedWorkspace("pair-legacy-catalog-populated-");
+    const out = join(fixture.harness, "archived", "recovery", "pair.json");
+    const receipt = await backupRepositoryStores(fixture.context, { out });
+    const location = resolveCollaborationLocation(fixture.context);
+    const imagePath = pairImage(receipt, "collaboration");
+    writeV7CatalogImage(imagePath, location.repoKey, receipt.collaboration.authority, (db) => {
+      db.exec(`
+insert into catalog_entities(kind, id, title, root_kind, relative_path, revision, registered_at, updated_at)
+values ('plan', 'plan-one', 'Plan One', 'plans', 'plan-one.md', 1, '2026-11-20T00:00:00.000Z', '2026-11-20T00:00:00.000Z');
+insert into catalog_entities(kind, id, title, root_kind, relative_path, revision, registered_at, updated_at)
+values ('project', 'p-one', 'Project One', 'projects', 'p-one/roadmap.md', 1, '2026-11-20T00:00:00.000Z', '2026-11-20T00:00:00.000Z');
+insert into catalog_links(from_kind, from_id, relation, to_kind, to_id, ordinal)
+values ('plan', 'plan-one', 'belongs-to', 'project', 'p-one', null);
+`);
+    });
+    const published = publishImageReceipt(receipt, imagePath, v7ImageCounts(imagePath));
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${location.dbPath}${suffix}`, { force: true });
+
+    await expect(
+      restoreCollaborationBackup(fixture.context, published, { operator: "ops-engineer", attestation: attestation() }),
+    ).rejects.toMatchObject({
+      code: "collaboration.restore-legacy-catalog",
+      details: { catalog_entities: 2, catalog_links: 1, catalog_operations: 0, laneVersion: 7 },
+    });
+    expect(existsSync(location.dbPath)).toBe(false);
+  });
+
+  test("a journal-only v7 image is a legacy-catalog image too", async () => {
+    const fixture = await pairedWorkspace("pair-legacy-catalog-journal-");
+    const out = join(fixture.harness, "archived", "recovery", "pair.json");
+    const receipt = await backupRepositoryStores(fixture.context, { out });
+    const location = resolveCollaborationLocation(fixture.context);
+    const imagePath = pairImage(receipt, "collaboration");
+    writeV7CatalogImage(imagePath, location.repoKey, receipt.collaboration.authority, (db) => {
+      db.exec(`
+insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, after_versions_json, created_at, updated_at)
+values ('op-committed', 'hash', 'committed', '{}', '{}', '{}', '2026-11-20T00:00:00.000Z', '2026-11-20T00:00:00.000Z');
+`);
+    });
+    const published = publishImageReceipt(receipt, imagePath, v7ImageCounts(imagePath));
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${location.dbPath}${suffix}`, { force: true });
+
+    await expect(
+      restoreCollaborationBackup(fixture.context, published, { operator: "ops-engineer", attestation: attestation() }),
+    ).rejects.toMatchObject({
+      code: "collaboration.restore-legacy-catalog",
+      details: { catalog_entities: 0, catalog_links: 0, catalog_operations: 1, laneVersion: 7 },
+    });
+  });
+
+  test("an all-zero v7 image restores and advances to the current lane", async () => {
+    const fixture = await pairedWorkspace("pair-legacy-catalog-empty-");
+    const out = join(fixture.harness, "archived", "recovery", "pair.json");
+    const receipt = await backupRepositoryStores(fixture.context, { out });
+    const location = resolveCollaborationLocation(fixture.context);
+    const imagePath = pairImage(receipt, "collaboration");
+    writeV7CatalogImage(imagePath, location.repoKey, receipt.collaboration.authority);
+    const published = publishImageReceipt(receipt, imagePath, v7ImageCounts(imagePath));
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${location.dbPath}${suffix}`, { force: true });
+
+    const restored = await restoreCollaborationBackup(fixture.context, published, {
+      operator: "ops-engineer",
+      attestation: attestation(),
+    });
+    expect(restored).toMatchObject({ state: "active" });
+    const handle = await collaborationStore.openCollaborationStore(fixture.context, "read");
+    try {
+      const tables = (handle.db.prepare("select name from sqlite_master where type='table'").all() as Array<{ name: string }>).map(
+        (row) => row.name,
+      );
+      expect(tables.filter((table) => table.startsWith("catalog_"))).toEqual([]);
+    } finally {
+      handle.close();
+    }
+  });
+
+  test("a v8+ image is not subject to the legacy-catalog guard", async () => {
+    const fixture = await pairedWorkspace("pair-current-image-");
+    const out = join(fixture.harness, "archived", "recovery", "pair.json");
+    const receipt = await backupRepositoryStores(fixture.context, { out });
+    const location = resolveCollaborationLocation(fixture.context);
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${location.dbPath}${suffix}`, { force: true });
+
+    const restored = await restoreCollaborationBackup(fixture.context, receipt, {
+      operator: "ops-engineer",
+      attestation: attestation(),
+    });
+    expect(restored).toMatchObject({ state: "active" });
+  });
+
+  test("camelCase count keys never admit a populated v7 image", async () => {
+    const fixture = await pairedWorkspace("pair-legacy-catalog-camel-");
+    const out = join(fixture.harness, "archived", "recovery", "pair.json");
+    const receipt = await backupRepositoryStores(fixture.context, { out });
+    const location = resolveCollaborationLocation(fixture.context);
+    const imagePath = pairImage(receipt, "collaboration");
+    writeV7CatalogImage(imagePath, location.repoKey, receipt.collaboration.authority, (db) => {
+      db.exec(`
+insert into catalog_entities(kind, id, title, root_kind, relative_path, revision, registered_at, updated_at)
+values ('plan', 'plan-one', 'Plan One', 'plans', 'plan-one.md', 1, '2026-11-20T00:00:00.000Z', '2026-11-20T00:00:00.000Z');
+`);
+    });
+    const tableCounts = v7ImageCounts(imagePath);
+    const camelOnly: Record<string, number> = {
+      ...Object.fromEntries(Object.entries(tableCounts).filter(([table]) => !table.startsWith("catalog_"))),
+      catalogEntities: 1,
+      catalogLinks: 0,
+    };
+    const published = publishImageReceipt(receipt, imagePath, camelOnly);
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${location.dbPath}${suffix}`, { force: true });
+
+    // The guard reads the image's table-name counts, so a camelCase-keyed
+    // receipt can never satisfy it; the mismatched evidence refuses first and
+    // the target stays absent.
+    await expect(
+      restoreCollaborationBackup(fixture.context, published, { operator: "ops-engineer", attestation: attestation() }),
+    ).rejects.toBeDefined();
+    expect(existsSync(location.dbPath)).toBe(false);
+  });
+
   test("a verified version-3 collaboration image restores by advancing the staged copy", async () => {
     const fixture = await pairedWorkspace("pair-v3-image-");
     const out = join(fixture.harness, "archived", "recovery", "pair.json");
@@ -3853,6 +3974,59 @@ function writeV1Image(
   } finally {
     db.close();
   }
+}
+
+/** A v7 collaboration image with its own ledger and ACTIVE meta singleton. */
+function writeV7CatalogImage(
+  path: string,
+  repoKey: string,
+  generation: { mode: string; storeId: string; state: string; epoch: number; revision: number; catalogRevision: number },
+  seed: (db: DatabaseSync) => void = () => undefined,
+): void {
+  rmSync(path, { force: true });
+  const db = new DatabaseSync(path);
+  try {
+    db.exec(SCHEMA_VERSION_TABLE_SQL);
+    for (const migration of collaborationStore.COLLABORATION_MIGRATIONS.slice(0, 7)) {
+      db.exec(migration.sql);
+      db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
+        migration.version, migration.name, migrationChecksum(migration), "2026-11-20T00:00:00.000Z",
+      );
+    }
+    db.prepare(
+      "insert into collaboration_meta(id, repository_key, mode, store_id, authority_state, authority_epoch, revision, " +
+        "catalog_revision, created_at, activated_at) values (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(
+      repoKey, generation.mode, generation.storeId, generation.state, generation.epoch, generation.revision,
+      generation.catalogRevision, "2026-11-20T00:00:00.000Z", "2026-11-20T00:00:00.000Z",
+    );
+    seed(db);
+  } finally {
+    db.close();
+  }
+}
+
+/** The image's own table-name counts, computed exactly as `inspectCollaborationImage` does. */
+function v7ImageCounts(path: string): Record<string, number> {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const version = (db.prepare("select max(version) as n from schema_version").get() as { n: number }).n;
+    const inventory = collaborationStore.collaborationInventoryOf(version);
+    return Object.fromEntries(
+      Object.keys(inventory).map((table) => [
+        table,
+        (db.prepare(`select count(*) as n from ${table}`).get() as { n: number }).n,
+      ]),
+    );
+  } finally {
+    db.close();
+  }
+}
+
+function publishImageReceipt(receipt: RepositoryBackupReceipt, path: string, counts: Record<string, number>): RepositoryBackupReceipt {
+  const updated = { ...receipt, collaboration: { ...receipt.collaboration, counts } };
+  writeFileSync(receipt.manifestPath, `${JSON.stringify(updated, null, 2)}\n`);
+  return updated;
 }
 
 function v1ImageCounts(path: string): Record<string, number> {
