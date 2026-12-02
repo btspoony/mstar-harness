@@ -239,13 +239,11 @@ export function classifyReviewOrAuditRound(rawRole: string, rawCategory: string)
 }
 
 /**
- * Retired body-label forms of the front matter round-bounding keys.
- * `parseAssignmentFields` reads the snake_case front matter keys
- * (`budget` / `return_shape` / `task_budget`) only — these label constants
- * no longer feed any parse, but the export shape is kept for the host
- * packages Task 5 migrates; they must not be widened or re-parsed.
- * shortcut: dead vocabulary kept for export-shape parity,
- * upgrade: the host packages finish the Task 5 migration.
+ * Body-label spellings of the round-bounding keys. `parseAssignmentFields`
+ * reads the snake_case front matter keys (`budget` / `return_shape` /
+ * `task_budget`) only, so these constants do not feed that parse.
+ * `scripts/dsh-contract-lint.ts` imports both arrays and names them in
+ * bounding-refusal text. The exports stay.
  */
 export const BUDGET_LABELS: readonly string[] = ["Budget (review / QC seats)", "Budget"];
 

@@ -39,8 +39,8 @@ import { collectActiveLifecycleBranches } from "./lifecycle-branches.js";
  * recovery), non-active store → `execution.not-active`; a plan with no
  * registered running workflow row refuses `sdd.context.plan-not-registered`
  * and a plan claimed by several ACTIVE workflows refuses
- * `sdd.context.workflow-plan-ambiguous`. Branch/lease/path semantics
- * are reused from `worktree.ts` / `lease.ts` / `path.ts` — never duplicated.
+ * `sdd.context.workflow-plan-ambiguous`. Branch and path semantics
+ * are reused from `worktree.ts` and `path.ts` — never duplicated.
  * Checks are read-only: a refused action performs no write. Context-less
  * helper calls remain explicitly unbound — no protection claim. Remaining
  * blind spots are part of the contract (A3): a child can deliberately
@@ -1135,15 +1135,15 @@ export async function resolveSddExecutionContext(input: SddExecutionContext): Pr
  * will start).
  *
  * Violations minted here carry the `sdd.context.*` prefix; violations from
- * the reused branch/lease helpers keep their own codes (`worktree.*`,
- * `lease.*`, `plan-path.*`) — the rules stay single-sourced. A3 limits
+ * the reused branch helper keep their own codes (`worktree.*`) — the rules
+ * stay single-sourced. A3 limits
  * apply: this is a snapshot check, not a future-write lock, and offers no
  * protection against a concurrent hostile symlink swap.
  *
  * API contract (task-1 review Minor 2): `context` must be a
  * `resolveSddExecutionContext`-produced (or equivalently already-validated)
  * context. This function gates the action seam only and does NOT
- * re-validate the context declaration — identity, branch, lease and
+ * re-validate the context declaration — identity, branch and
  * control/feature nesting checks run at resolve time — so a hand-assembled
  * structurally-valid context gets no protection claim from this check
  * alone.
