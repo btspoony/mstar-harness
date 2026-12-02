@@ -1,4 +1,4 @@
-/** see docs/specs/architecture/store-authority.md for the catalog relocation contract. */
+/** see skills/mstar-conventions/SKILL.md for the catalog relocation contract. */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
