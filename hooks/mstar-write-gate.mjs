@@ -5853,6 +5853,17 @@ function _array(Class, element, params) {
     ...normalizeParams(params)
   });
 }
+function _custom(Class, fn, _params) {
+  const norm = normalizeParams(_params);
+  norm.abort ?? (norm.abort = true);
+  const schema = new Class({
+    type: "custom",
+    check: "custom",
+    fn,
+    ...norm
+  });
+  return schema;
+}
 function _refine(Class, fn, _params) {
   const schema = new Class({
     type: "custom",
@@ -7107,6 +7118,9 @@ function readonly(innerType) {
     type: "readonly",
     innerType
   });
+}
+function custom(fn, _params) {
+  return _custom(ZodCustom, fn ?? (() => true), _params);
 }
 function refine(fn, _params = {}) {
   return _refine(ZodCustom, fn, _params);
@@ -24976,6 +24990,12 @@ var CATALOG_RESTORE_HISTORY_SCHEMA = object({
     epoch: number3().int().positive(),
     revision: number3().int().nonnegative()
   })
+});
+var CATALOG_RESTORE_CANDIDATE_SCHEMA = object({
+  version: literal(2),
+  imageSha256: custom((value) => value !== undefined),
+  authority: custom((value) => value !== undefined),
+  restoredFrom: custom((value) => value !== undefined)
 });
 init_store_activation();
 init_coordination();
