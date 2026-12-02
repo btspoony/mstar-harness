@@ -33,6 +33,7 @@ import {
   preflightUpgrade,
   readCatalogRelocationReceipt,
   relocateCatalogHome,
+  setCatalogRelocationBeforeStageForTest,
   setCatalogRelocationStageGapForTest,
 } from "./catalog-relocation.js";
 
@@ -400,4 +401,69 @@ test("a direct lane upgrade refuses any catalog-bearing lane, even with a staged
   } finally {
     execution.close();
   }
+});
+
+test("a legacy lane journal refuses with the release that wrote it and the retry relocates once it is settled", async () => {
+  const { context, location } = await laneAndContext("legacy-journal", (db) => {
+    seedCatalog(db);
+    db.prepare(
+      "insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, " +
+        "after_versions_json, created_at, updated_at) values ('op-legacy', 'hash', 'prepared', '{}', '{}', '{}', ?, ?)",
+    ).run(AT, AT);
+  });
+  await initExecution(context);
+  const refusal = await preflightUpgrade(context).then(
+    () => undefined,
+    (error: { code?: string; message?: string }) => error,
+  );
+  expect(refusal?.code).toBe("collaboration.cutover-not-quiescent");
+  expect(String(refusal?.message)).toContain("5.0.1");
+  expect(String(refusal?.message)).toContain("mstar catalog reconcile --abort");
+
+  const lane = new DatabaseSync(location.dbPath);
+  try {
+    lane.prepare("update catalog_operations set phase = 'aborted' where operation_id = 'op-legacy'").run();
+  } finally {
+    lane.close();
+  }
+  const receipt = await relocateCatalogHome(context, { operator: "ops-engineer" });
+  expect(receipt).toMatchObject({ phase: "done", entityCount: 2 });
+  const execution = await openStore(context, "read");
+  try {
+    expect(execution.db.prepare("select count(*) as n from catalog_entities").get()).toEqual({ n: 2 });
+  } finally {
+    execution.close();
+  }
+});
+
+test("an execution catalog write landing before the stage blocks the relocation and survives", async () => {
+  const { context, location } = await laneAndContext("stage-race", seedCatalog);
+  await initExecution(context);
+  setCatalogRelocationBeforeStageForTest(() => {
+    const db = new DatabaseSync(storeDbPath(context));
+    try {
+      db.exec(
+        `insert into catalog_entities(kind, id, title, root_kind, relative_path, revision, registered_at, updated_at)
+         values ('plan', 'writer-plan', 'Writer', 'plans', 'writer.md', 1, '${AT}', '${AT}')`,
+      );
+    } finally {
+      db.close();
+    }
+  });
+  try {
+    const refusal = await relocateCatalogHome(context, { operator: "ops-engineer" }).then(
+      () => undefined,
+      (error: { code?: string; message?: string }) => error,
+    );
+    expect(refusal?.code).toBe("store.upgrade-state-changed");
+  } finally {
+    setCatalogRelocationBeforeStageForTest(undefined);
+  }
+  const execution = await openStore(context, "read");
+  try {
+    expect(execution.db.prepare("select id from catalog_entities").all()).toEqual([{ id: "writer-plan" }]);
+  } finally {
+    execution.close();
+  }
+  expect(await laneVersion(location)).toBe(7);
 });
