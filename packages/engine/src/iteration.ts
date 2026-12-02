@@ -21,6 +21,7 @@ import type { GateResult, Severity, ValidationResult } from "./core.js";
 import { catalogRootDir } from "./catalog.js";
 import { StoreError, openStore, readStoreAuthority, type StoreContext } from "./store-db.js";
 import { openCollaborationStore } from "./collaboration-store.js";
+import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { validateStatusV2, type StatusV2Doc } from "./status.js";
 import { LEGACY_WORKTREE_PATH_CODE, isTerminalSnapshot, validateWorkflowSnapshot, type WorkflowSnapshot } from "./workflow.js";
 
@@ -961,13 +962,14 @@ export async function readCatalogCompleteness(
   let storeRevision = 0;
   let catalogRevision = 0;
   try {
-    const handle = await openCollaborationStore(context, "read");
+    const handle = await openStore(context, "read");
     try {
-      storeRevision = handle.authority.revision;
-      catalogRevision = handle.authority.catalogRevision;
-      // see packages/engine/src/iteration.ts - // note: The row KIND is read with the location: only a `project` row names a project. A retained
-      // document under the `projects` root (a reclassified roadmap body, say) is not a registration of
-      // the directory it happens to sit in.
+      const authority = readStoreAuthority(handle.db);
+      storeRevision = typeof authority.revision === "number" ? authority.revision : 0;
+      catalogRevision = typeof authority.catalogRevision === "number" ? authority.catalogRevision : 0;
+      // see packages/engine/src/iteration.ts - // note: The row KIND is read with the location: only a project row names a project. The execution catalog
+      // holds iteration|plan|document rows; a project's directory identity is read from the collaboration
+      // `projects` authority below.
       const rows = handle.db
         .prepare("select kind, root_kind, relative_path from catalog_entities")
         .all() as Array<{ kind?: unknown; root_kind?: unknown; relative_path?: unknown }>;
@@ -986,10 +988,49 @@ export async function readCatalogCompleteness(
       handle.close();
     }
   } catch (error) {
-    if (error instanceof StoreError && (error.code === "collaboration.not-initialized" || error.code === "collaboration.not-active")) {
+    if (
+      error instanceof StoreError &&
+      (error.code === "store.not-initialized" ||
+        error.code === "store.not-active" ||
+        error.code === "collaboration.not-initialized" ||
+        error.code === "collaboration.not-active")
+    ) {
       return completenessRefusal(error.code, error.message, discovered.length, storeRevision, catalogRevision);
     }
     throw error;
+  }
+
+  if (covered.has("projects")) {
+    // Project identity is collaboration authority: the lane's `projects` table
+    // in local/mirror mode, the admitted provider selection under remote.
+    try {
+      const location = resolveCollaborationLocation(context);
+      if (location.mode === "remote") {
+        for (const project of location.selection?.projects ?? []) {
+          registered.add(`projects\u0000${project.localProjectId}`);
+          registeredProjects.add(projectLocationIdentity(project.localProjectId));
+        }
+      } else {
+        const lane = await openCollaborationStore(context, "read");
+        try {
+          const rows = lane.db.prepare("select relative_path from projects").all() as Array<{
+            relative_path: unknown;
+          }>;
+          for (const row of rows) {
+            if (typeof row.relative_path !== "string") continue;
+            registered.add(`projects\u0000${row.relative_path}`);
+            registeredProjects.add(projectLocationIdentity(row.relative_path));
+          }
+        } finally {
+          lane.close();
+        }
+      }
+    } catch (error) {
+      if (error instanceof StoreError && (error.code === "collaboration.not-initialized" || error.code === "collaboration.not-active")) {
+        return completenessRefusal(error.code, error.message, discovered.length, storeRevision, catalogRevision);
+      }
+      throw error;
+    }
   }
 
   const gaps: CatalogCompletenessGap[] = [];

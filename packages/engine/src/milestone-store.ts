@@ -33,7 +33,7 @@ const OTHER_RETIRED_DISPOSITION_SQL = TERMINAL_DISPOSITIONS.filter((value) => va
   .map((value) => `'${value}'`)
   .join(",");
 function project(db: StoreDb, projectId: string): void {
-  if (!db.prepare("select 1 from catalog_entities where kind='project' and id=?").get(projectId)) fail("milestone.project-not-found", `Project ${projectId} does not exist.`);
+  if (!db.prepare("select 1 from projects where project_id=?").get(projectId)) fail("milestone.project-not-found", `Project ${projectId} does not exist.`);
 }
 function validEffortSessions(value: unknown): value is number | null { return value === null || (typeof value === "number" && Number.isSafeInteger(value) && value >= 1); }
 function validName(name: unknown): name is string { return typeof name === "string" && name.trim().length > 0; }
@@ -341,25 +341,25 @@ export function queryMilestones(projectId: string, milestoneId?: string): StoreR
 /** see packages/engine/src/store-read.ts - one read answers every project's milestone names in the order the `projects` view lists projects, then by `ordinal`, then by `milestone_id`. */
 export type MilestoneNamesRead = { milestones: Array<{ projectId: string; name: string }> };
 
-/** see packages/engine/src/store-read.ts - the local statement keeps the `projects` view's project set (catalog projects plus projects that hold issues) and its order; an issue-only project the catalog never registered refuses with `milestone.project-not-found`, exactly as the per-project read this names read replaces did, instead of answering with an empty or truncated list. */
+/** see packages/engine/src/store-read.ts - the local statement keeps the `projects` view's project set (registered projects plus projects that hold issues) and its order; an issue-only project the project authority never registered refuses with `milestone.project-not-found`, exactly as the per-project read this names read replaces did, instead of answering with an empty or truncated list. */
 export function readMilestoneNamesOn(db: StoreDb): MilestoneNamesRead {
   guard(db);
   const absent = db.prepare(
     `select distinct i.project_id as id from issues i
-     where not exists (select 1 from catalog_entities c where c.kind = 'project' and c.id = i.project_id)
+     where not exists (select 1 from projects p where p.project_id = i.project_id)
      order by i.project_id asc`,
   ).get() as { id: unknown } | undefined;
   if (absent !== undefined) project(db, String(absent.id));
   const rows = db.prepare(
     `with project_ids as (
-       select id from catalog_entities where kind = 'project'
-       union select project_id from issues
+       select project_id as id from projects
+       union select project_id as id from issues
      )
      select m.project_id as project_id, m.name as name
      from project_milestones m
      join project_ids on project_ids.id = m.project_id
-     left join catalog_entities catalog on catalog.kind = 'project' and catalog.id = project_ids.id
-     order by coalesce(catalog.title, project_ids.id) asc, project_ids.id asc, m.ordinal asc, m.milestone_id asc`,
+     left join projects on projects.project_id = project_ids.id
+     order by coalesce(projects.title, project_ids.id) asc, project_ids.id asc, m.ordinal asc, m.milestone_id asc`,
   ).all() as Array<{ project_id: unknown; name: unknown }>;
   return { milestones: rows.map((row) => ({ projectId: String(row.project_id), name: String(row.name) })) };
 }

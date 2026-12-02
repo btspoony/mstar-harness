@@ -170,8 +170,6 @@ export {
   remoteEventHead,
 } from "./collaboration-remote.js";
 export type {
-  RemoteCatalogLinks,
-  RemoteCatalogRow,
   RemoteIssueRead,
   RemoteProjectEvidence,
   RemoteReadView,

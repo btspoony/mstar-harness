@@ -343,13 +343,14 @@ describe("execution-backup", () => {
       expect(receipt.execution!.manifestId).toBeNull();
       expect(receipt.counts.issues).toBe(0);
       expect(receipt.counts.occurrences).toBe(0);
-      expect(receipt.counts.catalogEntities).toBe(0);
+      // The plan row registerPlan wrote is catalog authority in the execution image.
+      expect(receipt.counts.catalogEntities).toBe(1);
 
       // …and the bytes behind it hold the committed, never-checkpointed rows.
       const copy = new DatabaseSync(receipt.backupPath, { readOnly: true });
       try {
         expect((copy.prepare("select count(*) as n from issues").get() as { n: number }).n).toBe(0);
-        expect((copy.prepare("select count(*) as n from catalog_entities").get() as { n: number }).n).toBe(0);
+        expect((copy.prepare("select count(*) as n from catalog_entities").get() as { n: number }).n).toBe(1);
         expect((copy.prepare("select count(*) as n from dsh_ledger_events").get() as { n: number }).n).toBe(1);
         expect((copy.prepare("select count(*) as n from execution_workflows").get() as { n: number }).n).toBe(1);
         expect((copy.prepare("select count(*) as n from execution_plans").get() as { n: number }).n).toBe(1);

@@ -2689,10 +2689,10 @@ export function moveIssueOn(
     );
   }
   requireExpectedRevision(mutation, issue.revision);
-  if (!db.prepare("select 1 as ok from catalog_entities where kind = 'project' and id = ?").get(projectId)) {
-    throw refusalWithDetails("issue.not-found", `Project ${projectId} is not a registered catalog project; nothing was changed.`, {
+  if (!db.prepare("select 1 as ok from projects where project_id = ?").get(projectId)) {
+    throw refusalWithDetails("issue.not-found", `Project ${projectId} is not a registered project; nothing was changed.`, {
       projectId,
-      recovery: `Register the target project with \`mstar catalog register --kind project --id <project-id> --title <title> --root-kind projects --path projects/<project-id> --actor project-manager --operation-id <operation-id>\` (run \`mstar catalog list --kind project\` to read the registered ids), then read the fresh \`storeRevision\` from \`mstar issue list --project <project-id>\` and rerun \`mstar issue move --id ${issueId} --payload '{"projectId":"<target>","reason":"<text>"}' --expect ${issue.revision} --expect-store <current-store-revision> --actor project-manager\`.`,
+      recovery: `Register the target project with \`mstar project register --project <project-id> --title <title> --operation <operation-id>\` (run \`mstar project show\` to read the registered ids), then read the fresh \`storeRevision\` from \`mstar issue list --project <project-id>\` and rerun \`mstar issue move --id ${issueId} --payload '{"projectId":"<target>","reason":"<text>"}' --expect ${issue.revision} --expect-store <current-store-revision> --actor project-manager\`.`,
     });
   }
 

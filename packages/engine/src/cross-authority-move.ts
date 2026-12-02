@@ -1193,17 +1193,16 @@ function assertDestinationReady(authority: { state: string; repoKey: string }, d
       },
     );
   }
-  if (db.prepare("select 1 as ok from catalog_entities where kind = 'project' and id = ?").get(request.destinationProject)) return;
+  if (db.prepare("select 1 as ok from projects where project_id = ?").get(request.destinationProject)) return;
   throw issueRefusal(
     "issue.not-found",
-    `Project ${request.destinationProject} is not a registered catalog project of ${request.destinationAuthority}, so the staged ` +
+    `Project ${request.destinationProject} is not a registered project of ${request.destinationAuthority}, so the staged ` +
       `copy has nowhere to land. Nothing was staged there.`,
     {
       projectId: request.destinationProject,
       recovery:
-        `Register it in a checkout bound to ${request.destinationAuthority} with \`mstar catalog register --kind project ` +
-        `--id <project-id> --title <title> --root-kind projects --path projects/<project-id> --actor project-manager ` +
-        `--operation-id <operation-id>\`, then reissue this move with the same --operation-id.`,
+        `Register it in a checkout bound to ${request.destinationAuthority} with \`mstar project register ` +
+        `--project <project-id> --title <title> --operation <operation-id>\`, then reissue this move with the same --operation-id.`,
     },
   );
 }

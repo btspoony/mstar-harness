@@ -948,81 +948,17 @@ export type RemoteProjectIdentity = Readonly<{
 /**
  * The project identities among the admitted project snapshots. Project rows are the ONE document
  * kind a remote read needs: issue, iteration, plan and document rows are execution authority.
+ * A duplicate project id keeps the first observation; a conflict was already refused by ingest.
  */
 export function remoteProjectIdentities(view: RemoteReadView, projectIds: readonly string[]): RemoteProjectIdentity[] {
-  return remoteCatalogRows(view, projectIds)
-    .filter((row) => row.kind === "project")
-    .map((row) => ({ id: row.id, title: row.title, description: row.description, lifecycle: row.lifecycle, revision: row.revision }));
-}
-
-/** note: The portable catalog identity a snapshot carries; checkout locations are deliberately absent. */
-export type RemoteCatalogRow = Readonly<{
-  kind: "project" | "iteration" | "plan" | "document";
-  id: string;
-  title: string;
-  description: string | null;
-  /** see packages/engine/src/collaboration-remote-read.ts - The catalog's own kind vocabulary: admission refuses a value outside it, so no cast remains. */
-  documentKind: CatalogDocumentKind | null;
-  lifecycle: "active" | "archived" | "superseded";
-  revision: number;
-}>;
-
-/**
- * The union of every admitted project snapshot's portable catalog, built by key.
- * A duplicate `(kind,id)` keeps the first project's row: the identity is
- * repository-wide, and a conflicting duplicate was already refused by ingest.
- */
-export function remoteCatalogRows(view: RemoteReadView, projectIds: readonly string[]): RemoteCatalogRow[] {
-  const evidence = requireRemoteProjects(view, projectIds);
-  const byToken = new Map<string, RemoteCatalogRow>();
-  for (const entry of evidence) {
+  const byId = new Map<string, RemoteProjectIdentity>();
+  for (const entry of requireRemoteProjects(view, projectIds)) {
     for (const row of entry.snapshot?.project.catalogEntities ?? []) {
-      const token = `${row.kind}\u0000${row.id}`;
-      if (!byToken.has(token)) byToken.set(token, row as RemoteCatalogRow);
+      if (row.kind !== "project" || byId.has(row.id)) continue;
+      byId.set(row.id, { id: row.id, title: row.title, description: row.description, lifecycle: row.lifecycle, revision: row.revision });
     }
   }
-  return [...byToken.values()];
-}
-
-export type RemoteCatalogLinks = Readonly<{
-  membership: ReadonlyMap<string, ReadonlySet<string>>;
-  attribution: "present" | "absent";
-  planLinks: ReadonlyMap<string, readonly string[]>;
-  documentLinks: ReadonlyMap<string, readonly string[]>;
-}>;
-
-/** note: The portable catalog relations, indexed exactly as the local catalog joins index them. */
-export function remoteCatalogLinks(view: RemoteReadView, projectIds: readonly string[]): RemoteCatalogLinks {
-  const evidence = requireRemoteProjects(view, projectIds);
-  const membership = new Map<string, Set<string>>();
-  const planLinks = new Map<string, string[]>();
-  const documentLinks = new Map<string, string[]>();
-  let attributed = false;
-  const push = (map: Map<string, string[]>, key: string, value: string): void => {
-    const list = map.get(key) ?? [];
-    list.push(value);
-    map.set(key, list);
-  };
-  for (const entry of evidence) {
-    for (const link of entry.snapshot?.project.catalogLinks ?? []) {
-      if (link.relation === "belongs-to" && link.toKind === "project") {
-        if (link.fromKind === "iteration") attributed = true;
-        const token = `${link.fromKind}\u0000${link.fromId}`;
-        const projects = membership.get(token) ?? new Set<string>();
-        projects.add(link.toId);
-        membership.set(token, projects);
-      }
-      if (link.relation === "belongs-to" && link.fromKind === "plan" && link.toKind === "iteration") {
-        push(planLinks, link.toId, link.fromId);
-      }
-      if (link.relation === "documents" && link.fromKind === "iteration" && link.toKind === "document") {
-        push(documentLinks, link.fromId, link.toId);
-      }
-    }
-  }
-  for (const list of planLinks.values()) list.sort();
-  for (const list of documentLinks.values()) list.sort();
-  return { membership, attribution: attributed ? "present" : "absent", planLinks, documentLinks };
+  return [...byId.values()];
 }
 
 /** note: The project roll-up over MStar subjects; an unmarked issue never counts as an open finding. */

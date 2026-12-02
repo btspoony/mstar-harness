@@ -32,6 +32,7 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { catalogRootDir, getCatalog, linkCatalogEntities, registerCatalogEntity, updateCatalogEntity, type CatalogOperation } from "./catalog.js";
+import { registerProject as registerProjectIdentity } from "./project.js";
 import { adoptTerminalWorkflow, createExecutionWorkflow, readExecutionState } from "./execution-store.js";
 import { queryDashboard, withStoreRead } from "./store-read.js";
 import type { ExecutionCaller } from "./execution-store.js";
@@ -341,10 +342,10 @@ async function seedStandard(f: Fixture): Promise<void> {
     { kind: "iteration", id: "iter-a", title: "Iteration A", rootKind: "iterations", relativePath: "iter-a" },
     op("cat-iter"),
   );
-  await registerCatalogEntity(
+  await registerProjectIdentity(
     f.context,
-    { kind: "project", id: "proj-a", title: "Project A", rootKind: "projects", relativePath: "proj-a" },
-    op("cat-proj"),
+    { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
+    { operationId: "cat-proj" },
   );
   await registerCatalogEntity(
     f.context,

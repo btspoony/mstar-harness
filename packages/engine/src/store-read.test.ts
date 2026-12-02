@@ -14,7 +14,7 @@ import { openRemoteReadView, setRemoteReadSampleGapForTest } from "./collaborati
 import { remoteObserveDocumentSchema } from "./remote-documents.js";
 import { closeIssue, getIssue, listIssues, showIssue, type Disposition, type Severity } from "./issue.js";
 import { queryMilestones, type MilestoneRead } from "./milestone-store.js";
-import { assertPlanFindingsCurrent, findingsCleanupGate, observePlanFindings, readProjectBinding } from "./project.js";
+import { assertPlanFindingsCurrent, findingsCleanupGate, observePlanFindings, readProjectBinding, registerProject as registerProjectIdentity } from "./project.js";
 import { executionInputHash } from "./coordination.js";
 import { captureProjectionSources, refreshProjections } from "./projection.js";
 import { createExecutionWorkflow, readExecutionState, type ExecutionCaller } from "./execution-store.js";
@@ -237,10 +237,10 @@ async function projectedWorkspace(name: string): Promise<Fixture & { generation:
   const fixture = await workspace(name);
   const { context } = fixture;
 
-  await registerCatalogEntity(
+  await registerProjectIdentity(
     context,
-    { kind: "project", id: "proj-a", title: "Project A", rootKind: "projects", relativePath: "proj-a" },
-    op("proj"),
+    { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
+    { operationId: "proj" },
   );
   await registerCatalogEntity(
     context,
@@ -295,7 +295,9 @@ async function projectedWorkspace(name: string): Promise<Fixture & { generation:
   // `initializeStore` already activated the execution authority (issue #428),
   // so the creation token is read back rather than re-initialized.
   const initialized = await readExecutionState(context);
-  const catalogAuthority = await readCollaborationAuthority(context);
+  const authorityReader = await openStore(context, "read");
+  const storeId = authorityReader.storeId;
+  authorityReader.close();
   const caller: ExecutionCaller = { sessionId: "store-read-coordinator", role: "coordinator", workflowId: "wf-read" };
   await createExecutionWorkflow({ harnessDir: fixture.harness, caller }, {
     entry: { id: "wf-read", type: "plan", started_at: STARTED_AT, dir: "workflows/wf-read" },
@@ -307,7 +309,7 @@ async function projectedWorkspace(name: string): Promise<Fixture & { generation:
         id: "wf-read", title: "Plan wf-read", file: "plans/wf-read.md", status: "InProgress",
         metadata: {
           catalog_pin: {
-            store_id: catalogAuthority.storeId,
+            store_id: storeId,
             entity_revision: plan.entity.revision,
             document_hash: executionInputHash({ id: "wf-read", plan_id: "wf-read", title: "Plan wf-read", file: "plans/wf-read.md", status: "InProgress" }, "wf-read"),
             relation_hash: "0".repeat(64),
@@ -359,10 +361,10 @@ function seedMilestone(
 }
 
 async function registerProject(context: StoreContext, id: string): Promise<void> {
-  await registerCatalogEntity(
+  await registerProjectIdentity(
     context,
-    { kind: "project", id, title: id, rootKind: "projects", relativePath: id },
-    op(`proj-${id}`),
+    { projectId: id, title: id, relativePath: id },
+    { operationId: `proj-${id}` },
   );
 }
 
@@ -586,10 +588,10 @@ describe("milestone views", () => {
     expect(again.projection.observed).toBe(false);
 
     // see packages/engine/src/store-read.test.ts - // A registered project with no milestones still answers empty grouping -- never null.
-    await registerCatalogEntity(
+    await registerProjectIdentity(
       context,
-      { kind: "project", id: "proj-known-empty", title: "Known empty", rootKind: "projects", relativePath: "proj-known-empty" },
-      op("known-empty"),
+      { projectId: "proj-known-empty", title: "Known empty", relativePath: "proj-known-empty" },
+      { operationId: "known-empty" },
     );
     const noContent = await withStoreRead(context, queryMilestones("proj-known-empty"));
     expect(noContent.data).toEqual({ projectId: "proj-known-empty", milestones: [], issues: [], unassignedIssues: 0 });
@@ -611,10 +613,10 @@ describe("milestone views", () => {
     expect(envelope.data.projectId).toBe("proj-solo");
     // A milestone belongs to exactly one project: the other project's view
     // cannot observe it even by id.
-    await registerCatalogEntity(
+    await registerProjectIdentity(
       context,
-      { kind: "project", id: "proj-other", title: "Other", rootKind: "projects", relativePath: "proj-other" },
-      op("proj-other"),
+      { projectId: "proj-other", title: "Other", relativePath: "proj-other" },
+      { operationId: "proj-other" },
     );
     const other = await withStoreRead(context, queryMilestones("proj-other"));
     expect(other.data).toEqual({ projectId: "proj-other", milestones: [], issues: [], unassignedIssues: 0 });
@@ -627,8 +629,11 @@ describe("read envelope and transaction", () => {
   test("one request discloses the store, catalog and projection revisions it read at", async () => {
     const { context } = await projectedWorkspace("envelope-");
     const envelope = await withStoreRead(context, queryDashboard("workflows"));
-    expect(envelope.storeRevision).toBeGreaterThan(0);
+    // An execution-only view reports the execution store's catalog counter and
+    // no collaboration revision; the execution block names its own revision.
+    expect(envelope.storeRevision).toBeNull();
     expect(envelope.catalogRevision).toBeGreaterThan(0);
+    expect(envelope.execution).toMatchObject({ revision: expect.any(Number) });
     // A projection view refreshes before it reads, so this request publishes
     // the current generation itself. The disclosure must name exactly the
     // generation the store holds now, not the fixture's earlier count.
@@ -1133,7 +1138,9 @@ describe("projection views", () => {
     // entity for the plan: the join by id finds nothing and must disclose a
     // badge instead of guessing.
     const created = await readExecutionState(context);
-    const catalogAuthority = await readCollaborationAuthority(context);
+    const authorityReader = await openStore(context, "read");
+    const storeId = authorityReader.storeId;
+    authorityReader.close();
     // Creation BINDS existing catalog identities (it never fabricates one), so
     // the plan entity is registered while the workflow/plan LINK is absent --
     // the join by id then finds nothing and must disclose a badge.
@@ -1153,7 +1160,7 @@ describe("projection views", () => {
           id: "wf-read", title: "Plan wf-read", file: "plans/wf-read.md", status: "InProgress",
           metadata: {
             catalog_pin: {
-              store_id: catalogAuthority.storeId,
+              store_id: storeId,
               entity_revision: 1,
               document_hash: executionInputHash({ id: "wf-read", plan_id: "wf-read" }, "wf-read"),
               relation_hash: "0".repeat(64),
@@ -1167,10 +1174,10 @@ describe("projection views", () => {
     });
     // The catalog row the workflow's plan bound at creation is gone: the join
     // by id finds nothing and must disclose a badge, never fabricate a row.
-    await withWrite(context, (db) => {
+    await withExecutionWrite(context, (db) => {
       db.prepare("delete from catalog_links where from_id = ? or to_id = ?").run("wf-read", "wf-read");
       db.prepare("delete from catalog_entities where kind = 'plan' and id = ?").run("wf-read");
-      db.prepare("update collaboration_meta set catalog_revision = catalog_revision + 1 where id = 1").run();
+      db.prepare("update store_meta set catalog_revision = catalog_revision + 1 where id = 1").run();
     });
     await refreshProjections(context);
 
@@ -1264,10 +1271,12 @@ describe("projection views", () => {
     // pre-activation file route is retired (issue #428), so the graph is built
     // through the ACTIVE producer.
     const seeded = await readExecutionState(context);
-    const catalogAuthority = await readCollaborationAuthority(context);
+    const authorityReader = await openStore(context, "read");
+    const storeId = authorityReader.storeId;
+    authorityReader.close();
     const dupPlan = await getCatalog(context, { kind: "plan", id: "wf-dup" });
     const pinFor = (revision: number) => ({
-      store_id: catalogAuthority.storeId,
+      store_id: storeId,
       entity_revision: revision,
       document_hash: executionInputHash({ id: "wf-dup", plan_id: "wf-dup", title: "Plan wf-dup" }, "wf-dup"),
       relation_hash: "0".repeat(64),
@@ -1386,9 +1395,9 @@ describe("projection views", () => {
 describe("projects view", () => {
   test("mixed catalog and issue-only projects sort by displayed title then id", async () => {
     const { context } = await workspace("mixed-project-order-");
-    await registerCatalogEntity(context, { kind: "project", id: "registered-first", title: "Alpha", rootKind: "projects", relativePath: "first" }, op("register-first"));
-    await registerCatalogEntity(context, { kind: "project", id: "a-tie", title: "middle", rootKind: "projects", relativePath: "tie" }, op("register-tie"));
-    await registerCatalogEntity(context, { kind: "project", id: "registered-last", title: "zulu", rootKind: "projects", relativePath: "last" }, op("register-last"));
+    await registerProjectIdentity(context, { projectId: "registered-first", title: "Alpha", relativePath: "first" }, { operationId: "register-first" });
+    await registerProjectIdentity(context, { projectId: "a-tie", title: "middle", relativePath: "tie" }, { operationId: "register-tie" });
+    await registerProjectIdentity(context, { projectId: "registered-last", title: "zulu", relativePath: "last" }, { operationId: "register-last" });
     await withWrite(context, (db) => {
       seedIssue(db, { id: "middle-issue", title: "Middle", projectId: "middle" });
     });
@@ -1412,7 +1421,7 @@ describe("projects view", () => {
     });
     expect(issues.total).toBe(2);
     expect(projects.items.find(({ project }) => project.id === "other")?.openIssues).toBe(0);
-    await registerCatalogEntity(context, { kind: "project", id: "default", title: "Registered default", rootKind: "projects", relativePath: "default" }, op("register-default"));
+    await registerProjectIdentity(context, { projectId: "default", title: "Registered default", relativePath: "default" }, { operationId: "register-default" });
     const registered = (await withStoreRead(context, queryDashboard("projects"))).data;
     expect(registered.total).toBe(projects.total);
     expect(registered.items.find(({ project }) => project.id === "default")?.project.title).toBe("Registered default");
@@ -1420,13 +1429,13 @@ describe("projects view", () => {
 
   test("projects returns every project in deterministic title/id order with identity and open issue counts", async () => {
     const { context } = await workspace("projects-");
-    await registerCatalogEntity(context, { kind: "project", id: "z-project", title: "Same", rootKind: "projects", relativePath: "z" }, op("project-z"));
-    await registerCatalogEntity(context, { kind: "project", id: "a-project", title: "Same", rootKind: "projects", relativePath: "a" }, op("project-a"));
+    await registerProjectIdentity(context, { projectId: "z-project", title: "Same", relativePath: "z" }, { operationId: "project-z" });
+    await registerProjectIdentity(context, { projectId: "a-project", title: "Same", relativePath: "a" }, { operationId: "project-a" });
     for (let i = 0; i < 53; i++) {
-      await registerCatalogEntity(context, {
-        kind: "project", id: `project-${String(i).padStart(2, "0")}`, title: `Project ${String(i).padStart(2, "0")}`,
-        rootKind: "projects", relativePath: `project-${i}`,
-      }, op(`project-${i}`));
+      await registerProjectIdentity(context, {
+        projectId: `project-${String(i).padStart(2, "0")}`, title: `Project ${String(i).padStart(2, "0")}`,
+        relativePath: `project-${i}`,
+      }, { operationId: `project-${i}` });
     }
     await registerCatalogEntity(context, { kind: "plan", id: "plan-only", title: "Plan", rootKind: "plans", relativePath: "plan" }, op("plan-only"));
     await registerCatalogEntity(context, { kind: "iteration", id: "iteration-only", title: "Iteration", rootKind: "plans", relativePath: "iteration" }, op("iteration-only"));
@@ -1444,9 +1453,7 @@ describe("projects view", () => {
     expect(first.data.items.filter(({ project }) => project.title === "Same").map(({ project }) => project.id)).toEqual(["a-project", "z-project"]);
     expect(first.data.items.find(({ project }) => project.id === "a-project")).toEqual({
       project: expect.objectContaining({
-        kind: "project", id: "a-project", title: "Same", description: null, rootKind: "projects",
-        relativePath: "a", documentKind: null, lifecycle: "active", revision: expect.any(Number),
-        registeredAt: expect.any(String), updatedAt: expect.any(String),
+        id: "a-project", title: "Same", description: null, lifecycle: "active",
       }),
       openIssues: 2,
     });
@@ -1460,8 +1467,8 @@ describe("projects view", () => {
   });
 });
 
-describe("collaboration creation catalog authority", () => {
-  test("direct creation seals a full catalog pin through the collaboration catalog", async () => {
+describe("execution catalog authority", () => {
+  test("direct creation seals a full catalog pin through the execution catalog", async () => {
     const { context, planRevision } = await projectedWorkspace("creation-pin-");
     const state = await readExecutionState(context);
     const flow = state.data.workflows.find((workflow) => workflow.state.id === "wf-read");
@@ -1470,15 +1477,15 @@ describe("collaboration creation catalog authority", () => {
 });
 
 
-  test("iteration views refuse when the collaboration catalog is unavailable", async () => {
+  test("iteration views read the execution catalog without the collaboration lane", async () => {
     const { context } = await projectedWorkspace("iteration-refusal-");
     rmSync(resolveCollaborationLocation(context).dbPath, { force: true });
-    await expect(withStoreRead(context, queryDashboard("iterations"))).rejects.toMatchObject({
-      code: "collaboration.not-initialized",
-    });
-    await expect(withStoreRead(context, queryDashboard("iteration-detail", { id: "iter-read" }))).rejects.toMatchObject({
-      code: "collaboration.not-initialized",
-    });
+    const list = await withStoreRead(context, queryDashboard("iterations"));
+    expect(list.data.items.map((item) => item.iterationId)).toEqual(["iter-read"]);
+    expect(list.collaboration).toBeNull();
+    const detail = await withStoreRead(context, queryDashboard("iteration-detail", { id: "iter-read" }));
+    expect(detail.data?.iterationId).toBe("iter-read");
+    expect(detail.collaboration).toBeNull();
   });
 
   test("a pinned creation replays its receipt after the collaboration catalog becomes unavailable", async () => {
@@ -1489,7 +1496,9 @@ describe("collaboration creation catalog authority", () => {
       { kind: "plan", id: "p-replay", title: "Replay plan", rootKind: "plans", relativePath: "plans/p-replay.md" },
       op("replay-plan"),
     );
-    const authority = await readCollaborationAuthority(context);
+    const executionReader = await openStore(context, "read");
+    const storeId = executionReader.storeId;
+    executionReader.close();
     const plan = await getCatalog(context, { kind: "plan", id: "p-replay" });
     const state = await readExecutionState(context);
     const row = { id: "p-replay", title: "Replay plan", file: "plans/p-replay.md", status: "InProgress" };
@@ -1506,7 +1515,7 @@ describe("collaboration creation catalog authority", () => {
           ...row,
           metadata: {
             catalog_pin: {
-              store_id: authority.storeId,
+              store_id: storeId,
               entity_revision: plan.entity.revision,
               document_hash: executionInputHash(row, "p-replay"),
               relation_hash: "0".repeat(64),
@@ -1571,15 +1580,16 @@ describe("collaboration read boundary", () => {
     await expect(withStoreRead(context, queryDashboard("workflows"))).rejects.toMatchObject({ code: "store.not-initialized" });
   });
 
-  test("an optional unavailable source is disclosed, never mapped to legacy or zero", async () => {
+  test("an execution view never opens the collaboration lane", async () => {
     const { context } = await projectedWorkspace("boundary-optional-");
     rmSync(resolveCollaborationLocation(context).dbPath, { force: true });
     const envelope = await withStoreRead(context, queryDashboard("workflows"));
     expect(envelope.data.items.map((item) => item.id)).toEqual(["wf-read"]);
-    expect(envelope.data.items[0]?.catalog).toBeNull();
+    // The catalog identity is execution authority, so it survives the lane's absence.
+    expect(envelope.data.items[0]?.catalog).toMatchObject({ kind: "plan", id: "wf-read" });
     expect(envelope.storeRevision).toBeNull();
-    expect(envelope.catalogRevision).toBeNull();
-    expect(envelope.collaboration).toMatchObject({ completeness: "unavailable" });
+    expect(envelope.catalogRevision).toBeGreaterThan(0);
+    expect(envelope.collaboration).toBeNull();
     expect(envelope.execution).toMatchObject({ asOf: expect.any(String) });
     expect(envelope.projection.observed).toBe(true);
   });
@@ -1603,7 +1613,7 @@ describe("collaboration read boundary", () => {
 });
 
 describe("collaboration projection sources", () => {
-  test("capture carries the collaboration catalog revision independently of the execution revision", async () => {
+  test("capture carries the store catalog revision independently of the execution revision", async () => {
     const { context, planRevision } = await projectedWorkspace("projection-sources-split-");
     const capture = await captureProjectionSources(context);
     expect(capture.blocked).toBe(false);
@@ -1616,28 +1626,24 @@ describe("collaboration projection sources", () => {
     expect(moved.executionRevision).toBe(capture.executionRevision);
   });
 
-  test("a missing collaboration catalog blocks publication instead of publishing empty rows", async () => {
-    const { context, generation } = await projectedWorkspace("projection-sources-missing-");
-    rmSync(resolveCollaborationLocation(context).dbPath, { force: true });
-    const report = await refreshProjections(context);
-    expect(report.published).toBe(false);
-    expect(report.generation).toBe(generation);
-    expect(report.diagnostics.some((diagnostic) => diagnostic.sourceKey === "catalog")).toBe(true);
-    const envelope = await withStoreRead(context, queryDashboard("workflows"));
-    expect(envelope.projection.freshness).toBe("stale");
-    expect(envelope.data.items.map((item) => item.id)).toEqual(["wf-read"]);
+  test("a missing catalog store refuses instead of publishing empty rows", async () => {
+    const { context } = await projectedWorkspace("projection-sources-missing-");
+    rmSync(storeDbPath(context), { force: true });
+    // The catalog belongs to the execution store, so its absence is the
+    // store's own refusal, never a captured source that publishes empty rows.
+    await expect(refreshProjections(context)).rejects.toMatchObject({ code: "store.not-initialized" });
+    await expect(withStoreRead(context, queryDashboard("workflows"))).rejects.toMatchObject({
+      code: "store.not-initialized",
+    });
   });
 
-  test("a corrupt collaboration catalog is not read as no rows", async () => {
-    const { context, generation } = await projectedWorkspace("projection-sources-corrupt-");
-    writeFileSync(resolveCollaborationLocation(context).dbPath, "not a database");
-    const report = await refreshProjections(context);
-    expect(report.published).toBe(false);
-    expect(report.generation).toBe(generation);
-    expect(report.diagnostics.some((diagnostic) => diagnostic.sourceKey === "catalog")).toBe(true);
-    const envelope = await withStoreRead(context, queryDashboard("workflows"));
-    expect(envelope.collaboration).toMatchObject({ completeness: "unavailable" });
-    expect(envelope.data.items.map((item) => item.id)).toEqual(["wf-read"]);
+  test("a corrupt catalog store is not read as no rows", async () => {
+    const { context } = await projectedWorkspace("projection-sources-corrupt-");
+    writeFileSync(storeDbPath(context), "not a database");
+    await expect(refreshProjections(context)).rejects.toMatchObject({ code: "store.corrupt" });
+    await expect(withStoreRead(context, queryDashboard("workflows"))).rejects.toMatchObject({
+      code: "store.corrupt",
+    });
   });
 });
 
@@ -1674,38 +1680,6 @@ describe("remote read boundary", () => {
       code: "remote.input-invalid",
       message: expect.stringContaining("submission.snapshot.project.milestones[0].target:"),
     });
-  });
-
-  test("a remote catalog entry carrying the retired document kind is refused by path, and a surviving kind is accepted", async () => {
-    const { context, commit, check } = await boundScope("remote-catalog-kind-removal");
-    // see packages/engine/src/store-read.test.ts - // note: The fixture's catalog carries no document row, so this case submits one: a document is the
-    // only entity kind that may carry a `documentKind`, and it is the shape the retired value rode in on.
-    const withDocument = (documentKind: string | null) => {
-      const document = JSON.parse(
-        JSON.stringify(submission(commit, check, completeSnapshot(check), 1)),
-      ) as { snapshot: { project: { catalogEntities: Array<Record<string, unknown>> } } };
-      document.snapshot.project.catalogEntities.push({
-        kind: "document",
-        id: "doc-catalog-kind",
-        title: "Catalog document",
-        description: null,
-        documentKind,
-        lifecycle: "active",
-        revision: 1,
-      });
-      return document as unknown as Record<string, unknown>;
-    };
-    const retiredIndex = 2;
-    const withRetired = withDocument("roadmap");
-    // see packages/engine/src/store-read.test.ts - // invariant: The retired kind never re-enters through the nested catalog vocabulary, even though the
-    // top-level `project.roadmap` field is already gone.
-    expect(remoteObserveDocumentSchema.safeParse(withRetired).success).toBe(false);
-    await expect(ingestRemoteObservation(context, withRetired as never)).rejects.toMatchObject({
-      code: "remote.input-invalid",
-      message: expect.stringContaining(`submission.snapshot.project.catalogEntities[${retiredIndex}].documentKind`),
-    });
-    // see packages/engine/src/store-read.test.ts - // invariant: A surviving kind is the accepted shape.
-    expect(remoteObserveDocumentSchema.safeParse(withDocument("spec")).success).toBe(true);
   });
 
   test("a cache admitted before the retirement serves its retired document kind as other, never as roadmap", async () => {
@@ -1881,7 +1855,6 @@ describe("remote read boundary", () => {
       const count = (table: string): number => (db.prepare(`select count(*) as n from ${table}`).get() as { n: number }).n;
       return {
         issues: count("issues"),
-        catalog: count("catalog_entities"),
         bindings: count("remote_bindings"),
         observations: count("remote_observations"),
         identities: count("remote_issue_identities"),
@@ -2123,26 +2096,19 @@ describe("remote read boundary", () => {
     });
   });
 
-  test("a project-filtered iteration list reads only the declared project", async () => {
+  test("a project-filtered iteration list reads membership from the execution catalog", async () => {
     const { context, commit } = await twoProjectBind("remote-read-iteration-scope");
     await initializeStore(context);
-    const checkA = positiveCheck();
-    const base = completeSnapshot(checkA);
-    const withIteration = {
-      ...base,
-      project: {
-        ...base.project,
-        catalogEntities: [
-          ...base.project.catalogEntities,
-          { kind: "iteration", id: "iteration-a", title: "Iteration A", description: null, documentKind: null, lifecycle: "active", revision: 1 },
-        ],
-        catalogLinks: [
-          ...base.project.catalogLinks,
-          { fromKind: "iteration", fromId: "iteration-a", relation: "belongs-to", toKind: "project", toId: REMOTE_IDS.projectId, ordinal: 0 },
-        ],
-      },
-    } satisfies RemoteSnapshot;
-    await ingestRemoteObservation(context, submission(commit, checkA, withIteration, 1));
+    await registerCatalogEntity(
+      context,
+      { kind: "iteration", id: "iteration-a", title: "Iteration A", rootKind: "iterations", relativePath: "iteration-a" },
+      op("reg-iteration-a"),
+    );
+    await linkCatalogEntities(
+      context,
+      { from: { kind: "iteration", id: "iteration-a" }, relation: "belongs-to", to: { kind: "project", id: REMOTE_IDS.projectId } },
+      op("link-iteration-a"),
+    );
     const filtered = () => withStoreRead(context, queryDashboard("iterations", { projectId: REMOTE_IDS.projectId }));
     const expectation = (envelope: ReadEnvelope<IterationListDTO>): void => {
       expect(envelope.data).toMatchObject({
@@ -2150,13 +2116,11 @@ describe("remote read boundary", () => {
         items: [{ iterationId: "iteration-a", projects: [REMOTE_IDS.projectId] }],
         attribution: "present",
       });
-      expect(envelope.collaboration).toMatchObject({
-        completeness: "complete",
-        providerScopes: [expect.objectContaining({ projectId: REMOTE_IDS.projectId })],
-      });
+      expect(envelope.collaboration).toBeNull();
     };
 
     expectation(await filtered());
+    // Remote cache health is not a source of an execution catalog read.
     const partialB = secondCheck();
     await ingestRemoteObservation(context, submission(commit, partialB, secondSnapshot(partialB, "partial"), 0));
     expectation(await filtered());
@@ -2165,15 +2129,22 @@ describe("remote read boundary", () => {
     expectation(await filtered());
 
     expireBinding(context, SECOND_IDS.projectId);
-    await expect(withStoreRead(context, queryDashboard("iterations"))).rejects.toMatchObject({
-      code: "collaboration.observation-stale",
-    });
-    expectation(await filtered());
+    expectation(await withStoreRead(context, queryDashboard("iterations")));
   });
 
-  test("a project-filtered workflow list reads identities only from the declared project", async () => {
-    const { context, commit } = await twoProjectBind("remote-read-workflow-scope");
+  test("a project-filtered workflow list reads identities from the execution catalog", async () => {
+    const { context } = await twoProjectBind("remote-read-workflow-scope");
     await initializeStore(context);
+    await registerCatalogEntity(
+      context,
+      { kind: "plan", id: "plan-1", title: "Plan one", rootKind: "plans", relativePath: "plan-1.md" },
+      op("reg-plan-1"),
+    );
+    await linkCatalogEntities(
+      context,
+      { from: { kind: "plan", id: "plan-1" }, relation: "belongs-to", to: { kind: "project", id: REMOTE_IDS.projectId } },
+      op("link-plan-1"),
+    );
     await withExecutionWrite(context, (db) => {
       db.prepare("update projection_meta set generation = 1, checked_at = ?, freshness = 'current' where id = 1").run(FIXTURE_AT);
       db.prepare(
@@ -2184,29 +2155,14 @@ describe("remote read boundary", () => {
     });
     const filtered = () =>
       withStoreRead(context, { ...queryDashboard("workflows", { projectId: REMOTE_IDS.projectId }), needsProjection: false });
-    const expectation = (envelope: ReadEnvelope<WorkflowListDTO>): void => {
+    const unfiltered = await withStoreRead(context, { ...queryDashboard("workflows"), needsProjection: false });
+    for (const envelope of [await filtered(), unfiltered]) {
       expect(envelope.data).toMatchObject({
         total: 1,
-        items: [{ id: "plan-1", catalog: { kind: "plan", id: "plan-1", title: "Plan one" }, badges: [] }],
+        items: [{ id: "plan-1", catalog: { kind: "plan", id: "plan-1", title: "Plan one" } }],
       });
-      expect(envelope.collaboration).toMatchObject({
-        completeness: "complete",
-        providerScopes: [expect.objectContaining({ projectId: REMOTE_IDS.projectId })],
-      });
-    };
-
-    expectation(await filtered());
-    const partialB = secondCheck();
-    await ingestRemoteObservation(context, submission(commit, partialB, secondSnapshot(partialB, "partial"), 0));
-    expectation(await filtered());
-
-    const unfiltered = await withStoreRead(context, { ...queryDashboard("workflows"), needsProjection: false });
-    expect(unfiltered.data.items[0]).toMatchObject({ id: "plan-1", catalog: null, badges: [] });
-    expect(unfiltered.collaboration).toMatchObject({ completeness: "partial" });
-
-    const completeB = secondCheck();
-    await ingestRemoteObservation(context, submission(commit, completeB, secondSnapshot(completeB), 1));
-    expectation(await filtered());
+      expect(envelope.collaboration).toBeNull();
+    }
   });
 
   test("observation stamps cover exactly the projects a narrowed read contributes", async () => {
@@ -2240,7 +2196,7 @@ describe("remote read boundary", () => {
     });
   });
 
-  test("a project-filtered workflow list refuses missing, partial or expired membership instead of zero", async () => {
+  test("a project-filtered workflow list never opens the collaboration lane", async () => {
     const fixture = createRemoteScope(ROOT, "remote-read-workflow-required");
     const commit = fixture.publish();
     const context = fixture.context();
@@ -2248,45 +2204,31 @@ describe("remote read boundary", () => {
     await initializeStore(context);
     const filtered = () => withStoreRead(context, queryDashboard("workflows", { projectId: REMOTE_IDS.projectId }));
 
-    await expect(filtered()).rejects.toMatchObject({ code: "remote.unavailable" });
+    for (const envelope of [await filtered(), await withStoreRead(context, queryDashboard("workflows"))]) {
+      expect(envelope.data).toMatchObject({ total: 0 });
+      expect(envelope.collaboration).toBeNull();
+    }
 
-    const check = positiveCheck();
-    await ingestRemoteObservation(context, submission(commit, check, completeSnapshot(check), 0));
-    const empty = await filtered();
-    expect(empty.data).toMatchObject({ total: 0 });
-    expect(empty.collaboration).toMatchObject({ completeness: "complete" });
-
-    await ingestRemoteObservation(context, submission(commit, check, partialSnapshot(check), 1));
-    await expect(filtered()).rejects.toMatchObject({ code: "collaboration.observation-incomplete" });
-
-    const refreshed = positiveCheck();
-    await ingestRemoteObservation(context, submission(commit, refreshed, completeSnapshot(refreshed), 2));
+    // Missing, partial or expired provider access is not a source of an
+    // execution catalog read.
     expireBinding(context, REMOTE_IDS.projectId);
-    await expect(filtered()).rejects.toMatchObject({ code: "collaboration.observation-stale" });
+    const expired = await filtered();
+    expect(expired.data).toMatchObject({ total: 0 });
+    expect(expired.collaboration).toBeNull();
   });
 
-  test("an optional workflow view discloses expired access instead of a complete observation", async () => {
+  test("an expired provider access never changes an execution-only workflow view", async () => {
     const { context } = await boundScope("remote-read-workflow-optional");
     await initializeStore(context);
     expireBinding(context, REMOTE_IDS.projectId);
 
     const list = await withStoreRead(context, queryDashboard("workflows"));
     expect(list.data).toMatchObject({ total: 0 });
-    expect(list.collaboration).toMatchObject({
-      completeness: "unavailable",
-      asOf: null,
-      authority: null,
-      code: "collaboration.observation-stale",
-    });
+    expect(list.collaboration).toBeNull();
 
     const detail = await withStoreRead(context, queryDashboard("workflow-detail", { id: "missing-workflow" }));
     expect(detail.data).toBeNull();
-    expect(detail.collaboration).toMatchObject({
-      completeness: "unavailable",
-      asOf: null,
-      authority: null,
-      code: "collaboration.observation-stale",
-    });
+    expect(detail.collaboration).toBeNull();
   });
 
   test("a current access check over an old traversal never serves a count, rollup or findings gate", async () => {
@@ -2309,12 +2251,8 @@ describe("remote read boundary", () => {
 
     await initializeStore(context);
     const optional = await withStoreRead(context, queryDashboard("workflows"));
-    expect(optional.collaboration).toMatchObject({
-      completeness: "unavailable",
-      asOf: null,
-      authority: null,
-      code: "collaboration.observation-stale",
-    });
+    expect(optional.collaboration).toBeNull();
+    expect(optional.data).toMatchObject({ total: 0 });
   });
 
   test("a completion witness from a previous selector generation is never reused after a rebind", async () => {
@@ -2468,6 +2406,16 @@ describe("remote read boundary", () => {
   test("a project-scoped overview never carries another project's catalog identity", async () => {
     const { context, commit } = await twoProjectBind("remote-read-overview-scope");
     await initializeStore(context);
+    await registerCatalogEntity(
+      context,
+      { kind: "plan", id: "plan-1", title: "Plan one", rootKind: "plans", relativePath: "plan-1.md" },
+      op("reg-plan-1"),
+    );
+    await linkCatalogEntities(
+      context,
+      { from: { kind: "plan", id: "plan-1" }, relation: "belongs-to", to: { kind: "project", id: REMOTE_IDS.projectId } },
+      op("link-plan-1"),
+    );
     await withExecutionWrite(context, (db) => {
       db.prepare("update projection_meta set generation = 1, checked_at = ?, freshness = 'current' where id = 1").run(FIXTURE_AT);
       db.prepare(
@@ -2476,33 +2424,6 @@ describe("remote read boundary", () => {
           "values (1, 'plan-1', 'plan', 'running', null, ?, null, null, null, null, null, null, 1)",
       ).run(FIXTURE_AT);
     });
-    const checkA = positiveCheck();
-    const baseA = completeSnapshot(checkA);
-    const scopedA: RemoteSnapshot = {
-      ...baseA,
-      project: {
-        ...baseA.project,
-        catalogEntities: baseA.project.catalogEntities.filter((entity) => entity.kind !== "plan"),
-        catalogLinks: [
-          ...baseA.project.catalogLinks.filter((link) => link.fromKind !== "plan"),
-          { fromKind: "plan", fromId: "plan-1", relation: "belongs-to", toKind: "project", toId: REMOTE_IDS.projectId, ordinal: 0 },
-        ],
-      },
-    };
-    await ingestRemoteObservation(context, submission(commit, checkA, scopedA, 1));
-    const checkB = secondCheck();
-    const baseB = secondSnapshot(checkB);
-    const withIdentityB: RemoteSnapshot = {
-      ...baseB,
-      project: {
-        ...baseB.project,
-        catalogEntities: [
-          ...baseB.project.catalogEntities,
-          { kind: "plan", id: "plan-1", title: "Plan from B", description: null, documentKind: null, lifecycle: "active", revision: 1 },
-        ],
-      },
-    };
-    await ingestRemoteObservation(context, submission(commit, checkB, withIdentityB, 0));
 
     const overviewFor = (projectId?: string) =>
       withStoreRead(context, {
@@ -2513,13 +2434,15 @@ describe("remote read boundary", () => {
     const workflows = scoped.data.workflows;
     if (workflows.state !== "read") throw new Error(`fixture: overview workflows is ${workflows.state}`);
     expect(workflows.data.items).toEqual([
-      expect.objectContaining({ id: "plan-1", catalog: null, badges: ["catalog-missing"] }),
+      expect.objectContaining({ id: "plan-1", catalog: expect.objectContaining({ id: "plan-1", title: "Plan one" }) }),
     ]);
     expect(scoped.collaboration).toMatchObject({
       completeness: "complete",
       providerScopes: [expect.objectContaining({ projectId: REMOTE_IDS.projectId })],
     });
 
+    const checkB = secondCheck();
+    await ingestRemoteObservation(context, submission(commit, checkB, secondSnapshot(checkB), 0));
     const corrupt = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
     try {
       corrupt.prepare("update remote_observations set snapshot_json = 'not json' where project_key = ?").run(SECOND_IDS.projectId);
@@ -2530,7 +2453,7 @@ describe("remote read boundary", () => {
     await expect(overviewFor()).rejects.toMatchObject({ code: "collaboration.unreadable" });
   });
 
-  test("an execution-only workflow view degrades when the selector or the cache is unavailable", async () => {
+  test("an execution-only workflow view ignores selector and cache availability", async () => {
     const originOutage = createRemoteScope(ROOT, "remote-read-origin-outage");
     const commit = originOutage.publish();
     const context = originOutage.context();
@@ -2542,12 +2465,7 @@ describe("remote read boundary", () => {
 
     const degraded = await withStoreRead(context, queryDashboard("workflows"));
     expect(degraded.data).toMatchObject({ total: 0 });
-    expect(degraded.collaboration).toMatchObject({
-      completeness: "unavailable",
-      asOf: null,
-      authority: null,
-      code: "remote.selector-unavailable",
-    });
+    expect(degraded.collaboration).toBeNull();
 
     const unbound = createRemoteScope(ROOT, "remote-read-unbound-cache");
     const cachedCommit = unbound.publish();
@@ -2558,13 +2476,6 @@ describe("remote read boundary", () => {
 
     const unboundList = await withStoreRead(unboundContext, queryDashboard("workflows"));
     expect(unboundList.data).toMatchObject({ total: 0 });
-    expect(unboundList.collaboration).toMatchObject({
-      source: "remote",
-      selectorCommit: cachedCommit,
-      generation: 3,
-      completeness: "unavailable",
-      authority: null,
-      code: "collaboration.stale-binding",
-    });
+    expect(unboundList.collaboration).toBeNull();
   });
 });
