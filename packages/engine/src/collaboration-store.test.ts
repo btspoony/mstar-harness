@@ -1484,6 +1484,19 @@ async function stageCatalogForLadder(context: StoreContext): Promise<void> {
   await relocateCatalogHome(context, { operator: "ops-engineer" });
 }
 
+/**
+ * Model the post-relocation lane for a case that exercises the direct ladder: the catalog rows
+ * already left for the execution store, so only their (now empty) tables remain for v8 to drop.
+ */
+function emptyLaneCatalog(context: StoreContext): void {
+  const db = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
+  try {
+    db.exec("delete from catalog_links; delete from catalog_operations; delete from catalog_entities;");
+  } finally {
+    db.close();
+  }
+}
+
 function writeV3RemoteLane(location: CollaborationLocation): void {
   writeV3Lane(location);
   const db = new DatabaseSync(location.dbPath);
@@ -3385,6 +3398,11 @@ describe("remote observation cache", () => {
     const register = join(context.harnessDir, "projects", "_default", "residuals.json");
     mkdirSync(dirname(register), { recursive: true });
     writeFileSync(register, JSON.stringify({ entries: { "plan-import": entries } }));
+    // The apply preconditions are a staged lane and the execution store its catalog delta lands in;
+    // `store init`/`store upgrade` (and the reviewed cutover) stage them in production.
+    (await initializeStore(context)).close();
+    const location = resolveCollaborationLocation(context);
+    if (!existsSync(location.dbPath)) await initializeCollaborationStore(location);
     await applyStoreMigration(context, await planStoreMigration(context));
     return locationAt(repo);
   }
@@ -7911,10 +7929,12 @@ describe("remote composite flows", () => {
     const execution = { harnessDir: cache.context.harnessDir, caller };
 
     const receipt = await commitExecutionRegistration(execution, request);
+    // The catalog is execution state now: registration writes its delta there in the same
+    // transaction, so the receipt reports the advanced catalog revision (never a lane write).
     expect(receipt).toMatchObject({
       operationId: "registration-local-1",
       workflowId: "wf-reg",
-      catalogRevision: 0,
+      catalogRevision: 1,
       recovered: false,
     });
     expect(outboxRows(cache.dbPath)).toEqual([]);
@@ -7931,9 +7951,11 @@ describe("remote composite flows", () => {
         handle.close();
       }
     };
-    expect(await localCounts()).toEqual({ workflows: { n: 1 }, operations: { n: 1 }, bindings: { n: 0 } });
+    // The registration's catalog delta and its execution binding are local execution state: one
+    // binding row, still no provider intent and no lane write.
+    expect(await localCounts()).toEqual({ workflows: { n: 1 }, operations: { n: 1 }, bindings: { n: 1 } });
     expect(await commitExecutionRegistration(execution, request)).toEqual(receipt);
-    expect(await localCounts()).toEqual({ workflows: { n: 1 }, operations: { n: 1 }, bindings: { n: 0 } });
+    expect(await localCounts()).toEqual({ workflows: { n: 1 }, operations: { n: 1 }, bindings: { n: 1 } });
 
     rmSync(cache.dbPath, { force: true });
     expect(await commitExecutionRegistration(execution, request)).toEqual(receipt);
@@ -7948,11 +7970,13 @@ describe("remote execution-import flow", () => {
     const result = await importExecutionMinimal(request);
     expect(result.verdict).toBe("upgraded");
     expect(result.imported).toBe(0);
+    // The retired execution-import composite leaves execution rows only: no provider intent is
+    // frozen, so the operation has no outbox phase at all.
     expect(outboxRows(cache.dbPath)).toEqual([]);
-    expect(await intentPhases(cache.context, "import-remote-1")).toEqual(["confirmed"]);
+    expect(await intentPhases(cache.context, "import-remote-1")).toEqual([]);
     const replay = await importExecutionMinimal(request);
     expect(replay).toEqual(result);
-    expect(await intentPhases(cache.context, "import-remote-1")).toEqual(["confirmed"]);
+    expect(await intentPhases(cache.context, "import-remote-1")).toEqual([]);
   });
 });
 
@@ -10057,29 +10081,68 @@ const ROADMAP_TABLE_DDL = `create table project_roadmaps(
   foreign key (project_kind, project_id) references catalog_entities(kind, id)
 );`;
 
-function downgradeToV5(location: CollaborationLocation): void {
+/** Undo the v9 remote-batch DDL so a rewound lane can take that migration again. */
+const LANE_UNDO_V9 = `
+drop index if exists remote_outbox_batch;
+drop index if exists remote_outbox_migration_key;
+drop table if exists remote_outbox_batches;
+alter table remote_outbox drop column batch_id;
+alter table remote_outbox drop column migration_key;
+`;
+
+/**
+ * Undo the v8 catalog-home DDL: drop the tables it created from catalog rows and restore the
+ * (empty) catalog tables it dropped, so the ladder can re-apply it.
+ */
+const LANE_UNDO_V8 = `
+drop table if exists projects;
+create table catalog_entities(
+  kind text not null, id text not null, title text not null, description text,
+  root_kind text not null, relative_path text not null, document_kind text,
+  lifecycle text not null default 'active', revision integer not null default 1,
+  registered_at text not null, updated_at text not null, source_hash text,
+  primary key (kind, id)
+);
+create table catalog_links(
+  from_kind text not null, from_id text not null, relation text not null,
+  to_kind text not null, to_id text not null, ordinal integer,
+  primary key (from_kind, from_id, relation, to_kind, to_id)
+);
+create table catalog_operations(
+  operation_id text primary key,
+  request_hash text not null,
+  phase text not null,
+  catalog_delta_json text not null,
+  before_versions_json text not null,
+  after_versions_json text not null,
+  result_json text,
+  created_at text not null,
+  updated_at text not null
+);
+`;
+
+/** Rewind a lane to `version`: drop every later ledger row AND the DDL those migrations applied. */
+function rewindLane(location: CollaborationLocation, version: number): void {
   const db = new DatabaseSync(location.dbPath);
   try {
     db.exec("begin immediate");
-    db.prepare("delete from schema_version where version in (?, ?)").run(6, 7);
+    db.prepare("delete from schema_version where version > ?").run(version);
+    db.exec(LANE_UNDO_V9);
+    db.exec(LANE_UNDO_V8);
     db.exec(ROADMAP_TABLE_DDL);
+    if (version < 5) db.exec("alter table issue_moves drop column route");
     db.exec("commit");
   } finally {
     db.close();
   }
 }
 
+function downgradeToV5(location: CollaborationLocation): void {
+  rewindLane(location, 5);
+}
+
 function downgradeToV4(location: CollaborationLocation): void {
-  const db = new DatabaseSync(location.dbPath);
-  try {
-    db.exec("begin immediate");
-    db.prepare("delete from schema_version where version in (?, ?, ?)").run(5, 6, 7);
-    db.exec("alter table issue_moves drop column route");
-    db.exec(ROADMAP_TABLE_DDL);
-    db.exec("commit");
-  } finally {
-    db.close();
-  }
+  rewindLane(location, 4);
 }
 
 function routeOfRow(dbPath: string, operationId: string, role: "source" | "destination"): unknown {
@@ -12671,6 +12734,8 @@ describe("cross-authority move route and discard", () => {
     activate(sourceLocation.dbPath);
     activate(destLocation.dbPath);
     (await initializeStore(sourceContext)).close();
+    emptyLaneCatalog(sourceContext);
+    emptyLaneCatalog(destContext);
 
     const sourceReceipt = await upgradeCollaborationStore(sourceContext, "ops-engineer");
     expect(sourceReceipt.fromVersion).toBe(4);
@@ -12726,7 +12791,7 @@ describe("cross-authority move route and discard", () => {
       });
     });
     activate(sourceLocation.dbPath);
-    await stageCatalogForLadder(sourceContext);
+    emptyLaneCatalog(sourceContext);
 
     const receipt = await upgradeCollaborationStore(sourceContext, "ops-engineer");
     expect(receipt.fromVersion).toBe(4);

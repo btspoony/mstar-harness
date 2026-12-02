@@ -11,12 +11,14 @@ import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import {
   abandonRemoteIntent,
   admitRemoteBatch,
   bindRemoteAuthority,
+  conflictMerged,
+  dispatchRemoteBatch,
   dispatchRemoteIntent,
   ingestRemoteObservation,
   prepareRemoteProjectWrite,
@@ -26,8 +28,10 @@ import {
   recordRemoteBatchReceipt,
   recordRemoteReceipt,
   remoteEventHead,
+  setRemoteWriteScopeGapForTest,
   type RemoteBatchAdmission,
-  type RemoteMigrationPermitItem,
+  type RemoteBatchAdmissionItem,
+  type RemoteBatchDispatch,
   type RemoteSnapshot,
 } from "./collaboration-remote.js";
 import {
@@ -40,6 +44,10 @@ import { derivedOperationUuid } from "./composite-identity.js";
 import { remoteBatchReceiptDocumentSchema, remoteMigrationManifestSchema } from "./remote-documents.js";
 import type { StoreContext } from "./store-db.js";
 import { completeSnapshot, conflictFrozenIntent, createRemoteScope, positiveCheck, REMOTE_IDS, submission } from "./remote-scope.fixture.js";
+
+// One transaction per dispatched item: a 100-item window is 100 dispatches, each proving the
+// admission observation, so the per-test wall clock is generous rather than the batch being one call.
+setDefaultTimeout(240_000);
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-migration-test-"));
 const HOME = join(ROOT, "home");
@@ -212,15 +220,43 @@ async function observeBound(lane: RemoteLane, refs: readonly string[], expectRev
   await ingestRemoteObservation(lane.context, submission(lane.commit, check, snapshot, expectRevision));
 }
 
-function permitsOf(admission: RemoteBatchAdmission): readonly RemoteMigrationPermitItem[] {
-  return admission.permits;
+type WindowPermit = Extract<RemoteBatchDispatch, { kind: "permit" }>;
+
+/** One admitted window and every item it dispatched, in admission order. */
+type OpenedWindow = Readonly<{
+  admission: RemoteBatchAdmission;
+  permits: readonly WindowPermit[];
+}>;
+
+/** Dispatch every enqueued item of an admitted batch, one permit at a time. */
+async function dispatchAll(lane: RemoteLane, batchId: string): Promise<readonly WindowPermit[]> {
+  const permits: WindowPermit[] = [];
+  for (;;) {
+    const next = await dispatchRemoteBatch(lane.context, { batchId, next: true });
+    if (next.kind !== "permit") return permits;
+    permits.push(next);
+  }
 }
 
-function outstandingOf(admission: RemoteBatchAdmission): readonly RemoteMigrationPermitItem[] {
-  return admission.permits.filter((entry) => entry.state === "outstanding");
+function permitsOf(window: OpenedWindow): readonly WindowPermit[] {
+  return window.permits;
 }
 
-function confirmedReceipt(permit: RemoteMigrationPermitItem, recordId: string): Record<string, unknown> {
+function outstandingOf(admission: RemoteBatchAdmission): readonly RemoteBatchAdmissionItem[] {
+  return admission.items.filter((entry) => entry.state === "outstanding");
+}
+
+/** Admit one window and dispatch its whole suffix: the two steps every sending window performs. */
+async function openWindow(
+  lane: RemoteLane,
+  manifest: RemoteMigrationManifest,
+  from = 0,
+): Promise<OpenedWindow> {
+  const admission = await admitRemoteBatch(lane.context, manifest, from, PROJECT);
+  return { admission, permits: await dispatchAll(lane, admission.batchId) };
+}
+
+function confirmedReceipt(permit: WindowPermit, recordId: string): Record<string, unknown> {
   const request = permit.frozenRequest;
   return {
     version: 1,
@@ -246,18 +282,17 @@ function confirmedReceipt(permit: RemoteMigrationPermitItem, recordId: string): 
   };
 }
 
-async function settleAll(lane: RemoteLane, admission: RemoteBatchAdmission): Promise<void> {
-  const outstanding = outstandingOf(admission);
+async function settleAll(lane: RemoteLane, window: OpenedWindow): Promise<void> {
   const result = await recordRemoteBatchReceipt(lane.context, {
     version: 1,
-    batchId: admission.batchId,
-    attemptId: admission.attemptId,
-    receipts: outstanding.map((permit) => confirmedReceipt(permit, randomUUID())),
+    batchId: window.admission.batchId,
+    attemptId: window.admission.attemptId,
+    receipts: window.permits.map((permit) => confirmedReceipt(permit, randomUUID())),
   });
   expect(result.items.every((item) => item.state === "confirmed")).toBe(true);
 }
 
-function notSentReceipt(permit: RemoteMigrationPermitItem): Record<string, unknown> {
+function notSentReceipt(permit: WindowPermit): Record<string, unknown> {
   const request = permit.frozenRequest;
   return {
     version: 1,
@@ -275,7 +310,7 @@ function notSentReceipt(permit: RemoteMigrationPermitItem): Record<string, unkno
 async function notSentAndAbandon(
   lane: RemoteLane,
   admission: RemoteBatchAdmission,
-  permit: RemoteMigrationPermitItem,
+  permit: WindowPermit,
 ): Promise<void> {
   await recordRemoteBatchReceipt(lane.context, {
     version: 1,
@@ -295,6 +330,22 @@ function observationRevision(lane: RemoteLane): number {
 
 function batchCount(lane: RemoteLane): number {
   return Number((lane.db.prepare("select count(*) as n from remote_outbox_batches").get() as { n: number }).n);
+}
+
+/** The lane's live resolution chain, exactly as conflictMerged reads it. */
+function chainOf(lane: RemoteLane): Map<string, Readonly<{ state: string; resolvedBy: string | null }>> {
+  const rows = lane.db
+    .prepare("select operation_id, state, resolved_by from remote_outbox")
+    .all() as Array<Record<string, unknown>>;
+  const chain = new Map<string, Readonly<{ state: string; resolvedBy: string | null }>>();
+  for (const row of rows) {
+    if (typeof row.operation_id !== "string" || typeof row.state !== "string") continue;
+    chain.set(row.operation_id, {
+      state: row.state,
+      resolvedBy: typeof row.resolved_by === "string" ? row.resolved_by : null,
+    });
+  }
+  return chain;
 }
 
 describe("migrate-export", () => {
@@ -394,9 +445,9 @@ describe("migrate-admit", () => {
     const remote = await remoteLane("admit-bound");
     try {
       const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
-      expect(admission.kind).toBe("permit");
+      expect(admission.kind).toBe("admitted");
       expect(outstandingOf(admission)).toHaveLength(REMOTE_MIGRATION_BATCH_LIMIT);
-      expect(permitsOf(admission)).toHaveLength(REMOTE_MIGRATION_BATCH_LIMIT);
+      expect(admission.items).toHaveLength(REMOTE_MIGRATION_BATCH_LIMIT);
       const batch = remote.db
         .prepare("select item_count, from_index, observation_revision from remote_outbox_batches where batch_id = ?")
         .get(admission.batchId) as { item_count?: unknown; from_index?: unknown; observation_revision?: unknown };
@@ -406,15 +457,22 @@ describe("migrate-admit", () => {
         .all(admission.batchId) as Array<Record<string, unknown>>;
       expect(rows).toHaveLength(100);
       for (const row of rows) {
-        expect(row.state).toBe("unconfirmed");
+        // Admission freezes only: no permit, no attempt id, so a lost response is provably unsent.
+        expect(row.state).toBe("enqueued");
+        expect(row.attempt_id).toBeNull();
         expect(typeof row.migration_key).toBe("string");
         const request = JSON.parse(String(row.request_json)) as Record<string, unknown>;
         expect(request.origin).toMatchObject({ verb: "remote-migrate" });
         expect((request.origin as { request: unknown }).request).toMatchObject({ migrationId: manifest.migrationId, attempt: 1 });
       }
-      const milestone = outstandingOf(admission).find(
-        (entry) => entry.frozenRequest.event.change.kind === "project-replace",
+
+      const permits = await dispatchAll(remote, admission.batchId);
+      expect(permits).toHaveLength(100);
+      expect(new Set(permits.map((entry) => entry.attemptId)).size).toBe(100);
+      expect(permits.map((entry) => entry.remaining)).toEqual(
+        Array.from({ length: 100 }, (_, offset) => 99 - offset),
       );
+      const milestone = permits.find((entry) => entry.frozenRequest.event.change.kind === "project-replace");
       const change = milestone?.frozenRequest.event.change;
       if (change?.kind !== "project-replace") throw new Error("fixture: the milestone item is not a project-replace");
       expect((change.project.milestones as Array<{ milestoneId: string }>).map((entry) => entry.milestoneId)).toEqual([
@@ -423,67 +481,75 @@ describe("migrate-admit", () => {
       ]);
       expect("catalogEntities" in change.project).toBe(false);
       expect("catalogLinks" in change.project).toBe(false);
+      const dispatched = remote.db
+        .prepare("select state, attempt_id from remote_outbox where batch_id = ?")
+        .all(admission.batchId) as Array<Record<string, unknown>>;
+      expect(dispatched.every((row) => row.state === "unconfirmed" && typeof row.attempt_id === "string")).toBe(true);
 
       // The next window is admitted while the first window is unsettled: a migration runs its own FIFO.
       const next = await admitRemoteBatch(remote.context, manifest, 99, PROJECT);
       expect(outstandingOf(next)).toHaveLength(2);
-      expect(outstandingOf(next).some((entry) => entry.frozenRequest.event.change.kind === "project-replace")).toBe(false);
+      expect(outstandingOf(next).some((entry) => entry.issueRef === null)).toBe(false);
       await expect(admitRemoteBatch(remote.context, manifest, 500, PROJECT)).rejects.toMatchObject({
         code: "remote.input-invalid",
       });
     } finally {
       remote.db.close();
     }
-  });
+  }, 60_000);
 
   test("runs 206 issues over three windows while earlier windows' effects are present", async () => {
     const manifest = await exportedManifest("admit-multi-window", 206);
     const remote = await remoteLane("admit-multi-window");
     try {
-      const first = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
-      expect(outstandingOf(first)).toHaveLength(100);
-      expect(permitsOf(first).some((entry) => entry.frozenRequest.event.change.kind === "project-replace")).toBe(true);
+      const first = await openWindow(remote, manifest, 0);
+      expect(outstandingOf(first.admission)).toHaveLength(100);
+      expect(permitsOf(first).some((entry) => entry.frozenRequest.event.change.kind === "project-replace")).toBe(
+        true,
+      );
       await settleAll(remote, first);
 
       const firstRefs = manifest.issues.slice(0, 99).map((item) => item.issueRef);
       await observeBound(remote, firstRefs, observationRevision(remote));
-      const second = await admitRemoteBatch(remote.context, manifest, 99, PROJECT);
-      expect(outstandingOf(second)).toHaveLength(100);
-      expect(outstandingOf(second).some((entry) => entry.frozenRequest.event.change.kind === "project-replace")).toBe(false);
+      const second = await openWindow(remote, manifest, 99);
+      expect(outstandingOf(second.admission)).toHaveLength(100);
+      expect(permitsOf(second).some((entry) => entry.frozenRequest.event.change.kind === "project-replace")).toBe(
+        false,
+      );
       await settleAll(remote, second);
 
       const secondRefs = manifest.issues.slice(99, 199).map((item) => item.issueRef);
       await observeBound(remote, secondRefs, observationRevision(remote));
-      const third = await admitRemoteBatch(remote.context, manifest, 199, PROJECT);
-      expect(outstandingOf(third)).toHaveLength(7);
+      const third = await openWindow(remote, manifest, 199);
+      expect(outstandingOf(third.admission)).toHaveLength(7);
       await settleAll(remote, third);
 
       // The first window replays by state — the milestone set included — and is never re-admitted.
       const remaining = manifest.issues.slice(199).map((item) => item.issueRef);
       await observeBound(remote, remaining, observationRevision(remote));
       const replay = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
-      expect(replay.kind).toBe("state");
-      expect(permitsOf(replay)).toHaveLength(100);
-      expect(permitsOf(replay).every((entry) => entry.state === "replayed" && entry.intentState === "confirmed")).toBe(true);
-      expect(
-        permitsOf(replay).filter((entry) => entry.frozenRequest.event.change.kind === "project-replace"),
-      ).toHaveLength(1);
+      expect(replay.kind).toBe("admitted");
+      expect(replay.items).toHaveLength(100);
+      expect(replay.items.every((entry) => entry.state === "replayed" && entry.intentState === "confirmed")).toBe(true);
+      expect(replay.items.filter((entry) => entry.issueRef === null)).toHaveLength(1);
+      // A settled batch never reproduces a permit.
+      expect((await dispatchRemoteBatch(remote.context, { batchId: replay.batchId, next: true })).kind).toBe("state");
     } finally {
       remote.db.close();
     }
-  });
+  }, 60_000);
 
   test("re-admits a provably-unsent item under attempt + 1 with the content present now", async () => {
     const manifest = await exportedManifest("admit-reattempt", 1);
     const remote = await remoteLane("admit-reattempt");
     try {
-      const first = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
-      const [original] = outstandingOf(first);
+      const first = await openWindow(remote, manifest, 0);
+      const [original] = permitsOf(first);
       expect(original).toBeDefined();
       const notSent = await recordRemoteBatchReceipt(remote.context, {
         version: 1,
-        batchId: first.batchId,
-        attemptId: first.attemptId,
+        batchId: first.admission.batchId,
+        attemptId: first.admission.attemptId,
         receipts: [
           {
             version: 1,
@@ -500,22 +566,30 @@ describe("migrate-admit", () => {
       });
       expect(notSent.items[0]?.state).toBe("unconfirmed");
 
-      // An unconfirmed attempt is never re-admitted: the window reports it by state.
+      // An unconfirmed attempt is never re-admitted: the window leaves it in its own batch.
       const whileUncertain = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
-      expect(whileUncertain.kind).toBe("state");
-      expect(permitsOf(whileUncertain)[0]).toMatchObject({ operationId: original!.operationId, state: "replayed" });
+      expect(whileUncertain.kind).toBe("admitted");
+      expect(whileUncertain.leftBehind[0]).toMatchObject({
+        operationId: original!.operationId,
+        state: "unconfirmed",
+      });
+      expect(whileUncertain.items.some((entry) => entry.operationId === original!.operationId)).toBe(false);
+      // Its receipt exists, so no permit is reproduced.
+      expect((await dispatchRemoteBatch(remote.context, { batchId: first.admission.batchId, next: true })).kind).toBe(
+        "state",
+      );
 
       await abandonRemoteIntent(remote.context, { operationId: original!.operationId, reason: "the provider refused" });
       const edited: RemoteMigrationManifest = {
         ...manifest,
         issues: manifest.issues.map((item) => ({ ...item, fields: { ...item.fields, title: "Issue 1 (edited)" } })),
       };
-      const retry = await admitRemoteBatch(remote.context, edited, 0, PROJECT);
-      const [retried] = outstandingOf(retry);
+      const retry = await openWindow(remote, edited, 0);
+      const [retried] = permitsOf(retry);
       expect(retried).toBeDefined();
       expect(retried!.operationId).not.toBe(original!.operationId);
       expect(retried!.operationId).toBe(
-        derivedOperationUuid(`migrate:${manifest.migrationId}:${manifest.issues[0]!.issueRef}:2`),
+        derivedOperationUuid(`migrate:${PROJECT}:${manifest.migrationId}:${manifest.issues[0]!.issueRef}:2`),
       );
       const retriedChange = retried!.frozenRequest.event.change;
       if (retriedChange.kind === "project-replace") throw new Error("fixture: an issue item carried a project-replace");
@@ -525,8 +599,8 @@ describe("migrate-admit", () => {
       await settleAll(remote, retry);
       await observeBound(remote, [manifest.issues[0]!.issueRef], observationRevision(remote));
       const settled = await admitRemoteBatch(remote.context, edited, 0, PROJECT);
-      expect(settled.kind).toBe("state");
-      expect(permitsOf(settled)[0]).toMatchObject({ operationId: retried!.operationId, intentState: "confirmed" });
+      expect(settled.kind).toBe("admitted");
+      expect(settled.items[0]).toMatchObject({ operationId: retried!.operationId, intentState: "confirmed" });
     } finally {
       remote.db.close();
     }
@@ -536,8 +610,8 @@ describe("migrate-admit", () => {
     const manifest = await exportedManifestWith("milestone-replay", 1, addSecondMilestone);
     const remote = await remoteLane("milestone-replay");
     try {
-      const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
-      const milestone = outstandingOf(admission).find(
+      const window = await openWindow(remote, manifest, 0);
+      const milestone = permitsOf(window).find(
         (entry) => entry.frozenRequest.event.change.kind === "project-replace",
       );
       if (milestone === undefined) throw new Error("fixture: the window carries no milestone item");
@@ -551,7 +625,7 @@ describe("migrate-admit", () => {
         MILESTONE,
         MILESTONE_TWO,
       ]);
-      await settleAll(remote, admission);
+      await settleAll(remote, window);
 
       // The observation now carries the milestone event the provider confirmed.
       const check = positiveCheck();
@@ -565,10 +639,8 @@ describe("migrate-admit", () => {
         submission(remote.commit, check, snapshot, observationRevision(remote)),
       );
       const replay = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
-      expect(replay.kind).toBe("state");
-      const replayed = permitsOf(replay).find(
-        (entry) => entry.frozenRequest.event.change.kind === "project-replace",
-      );
+      expect(replay.kind).toBe("admitted");
+      const replayed = replay.items.find((entry) => entry.issueRef === null);
       expect(replayed).toMatchObject({
         operationId: milestone.operationId,
         state: "replayed",
@@ -579,22 +651,29 @@ describe("migrate-admit", () => {
     }
   });
 
-  test("refuses removal of a recorded source milestone, including removal to an empty set", async () => {
+  test("a changed milestone set replaces the unsent row instead of refusing", async () => {
     const manifest = await exportedManifestWith("milestone-removal", 1, addSecondMilestone);
     const remote = await remoteLane("milestone-removal");
     try {
-      await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const first = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const original = first.items.find((entry) => entry.issueRef === null);
+      if (original === undefined) throw new Error("fixture: the window carries no milestone item");
       const part: RemoteMigrationManifest = { ...manifest, milestones: manifest.milestones.slice(0, 1) };
-      await expect(admitRemoteBatch(remote.context, part, 0, PROJECT)).rejects.toMatchObject({
-        code: "remote.operation-conflict",
-      });
+      const changed = await admitRemoteBatch(remote.context, part, 0, PROJECT);
+      const replacement = changed.items.find((entry) => entry.issueRef === null);
+      expect(replacement?.state).toBe("content-changed");
+      expect(replacement?.operationId).not.toBe(original.operationId);
+      const old = remote.db
+        .prepare("select state, abandon_reason from remote_outbox where operation_id = ?")
+        .get(original.operationId) as Record<string, unknown> | undefined;
+      expect(old).toMatchObject({ state: "abandoned", abandon_reason: "content-changed" });
+      // The issue item is untouched: the same observation replays it.
+      expect(changed.items.find((entry) => entry.issueRef !== null)?.state).toBe("replayed");
+      // An empty set is another content change of the now-enqueued replacement.
       const empty: RemoteMigrationManifest = { ...manifest, milestones: [] };
-      await expect(admitRemoteBatch(remote.context, empty, 0, PROJECT)).rejects.toMatchObject({
-        code: "remote.operation-conflict",
-      });
-      expect(batchCount(remote)).toBe(1);
-      const replay = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
-      expect(replay.kind).toBe("state");
+      const emptied = await admitRemoteBatch(remote.context, empty, 0, PROJECT);
+      expect(emptied.items.find((entry) => entry.issueRef === null)?.state).toBe("content-changed");
+      expect(batchCount(remote)).toBe(3);
     } finally {
       remote.db.close();
     }
@@ -619,18 +698,20 @@ describe("migrate-admit", () => {
       );
       expect(batchCount(remote)).toBe(1);
       const replay = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
-      expect(replay.kind).toBe("state");
+      expect(replay.kind).toBe("admitted");
+      expect(replay.items.every((entry) => entry.state === "replayed" && entry.intentState === "enqueued")).toBe(true);
     } finally {
       remote.db.close();
     }
   });
 
-  test("refuses changed content for a recorded item, even when other window items are new", async () => {
+  test("replaces changed content for an unsent item and replays the untouched ones", async () => {
     const manifest = await exportedManifest("admit-content", 2);
     const remote = await remoteLane("admit-content");
     try {
-      await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
-      const rowsBefore = Number((remote.db.prepare("select count(*) as n from remote_outbox").get() as { n: number }).n);
+      const first = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const original = first.items.find((entry) => entry.issueRef === manifest.issues[0]!.issueRef);
+      if (original === undefined) throw new Error("fixture: the window carries no first issue");
       const newcomer = { ...manifest.issues[0]!, issueRef: mintIssueRef() };
       const edited: RemoteMigrationManifest = {
         ...manifest,
@@ -640,16 +721,425 @@ describe("migrate-admit", () => {
           newcomer,
         ],
       };
-      await expect(admitRemoteBatch(remote.context, edited, 0, PROJECT)).rejects.toMatchObject({
-        code: "remote.operation-conflict",
-      });
-      expect(Number((remote.db.prepare("select count(*) as n from remote_outbox").get() as { n: number }).n)).toBe(rowsBefore);
-      expect(batchCount(remote)).toBe(1);
+      const changed = await admitRemoteBatch(remote.context, edited, 0, PROJECT);
+      const replaced = changed.items.find((entry) => entry.issueRef === manifest.issues[0]!.issueRef);
+      expect(replaced?.state).toBe("content-changed");
+      expect(replaced?.operationId).not.toBe(original.operationId);
+      expect(changed.items.find((entry) => entry.issueRef === manifest.issues[1]!.issueRef)?.state).toBe("replayed");
+      expect(changed.items.find((entry) => entry.issueRef === newcomer.issueRef)?.state).toBe("outstanding");
+      expect(batchCount(remote)).toBe(2);
+      const old = remote.db
+        .prepare("select state, abandon_reason from remote_outbox where operation_id = ?")
+        .get(original.operationId) as Record<string, unknown> | undefined;
+      expect(old).toMatchObject({ state: "abandoned", abandon_reason: "content-changed" });
+      // The prior batch still holds enqueued items, so it is not superseded.
+      const prior = remote.db
+        .prepare("select state from remote_outbox_batches where batch_id = ?")
+        .get(first.batchId) as { state?: unknown };
+      expect(prior.state).toBe("admitted");
+    } finally {
+      remote.db.close();
+    }
+  });
 
-      // The unchanged manifest replays every window item by state.
-      const replay = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
-      expect(replay.kind).toBe("state");
-      expect(permitsOf(replay).every((entry) => entry.state === "replayed")).toBe(true);
+  test("V11f an externally bound issue is abandoned and never refrozen", async () => {
+    const manifest = await exportedManifest("rebase-observed-binding", 1);
+    const remote = await remoteLane("rebase-observed-binding");
+    try {
+      const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const original = admission.items.find((entry) => entry.issueRef !== null);
+      if (original === undefined || original.operationId === null) throw new Error("fixture: no issue item");
+      // Another owner already holds the portable reference (a confirmed intent, so the FIFO admits).
+      const foreignId = randomUUID();
+      remote.db
+        .prepare(
+          "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, " +
+            "execution_key_json, state, created_at, updated_at) values (?, 3, ?, 'foreign-hash', ?, null, 'confirmed', ?, ?)",
+        )
+        .run(
+          foreignId,
+          PROJECT,
+          JSON.stringify({
+            event: { change: { kind: "issue-create", issueRef: original.issueRef } },
+            origin: { verb: "issue-create", request: { issueRef: original.issueRef } },
+          }),
+          AT,
+          AT,
+        );
+      await observeBound(remote, [original.issueRef!], observationRevision(remote));
+      const again = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const entry = again.items.find((item) => item.issueRef === original.issueRef);
+      expect(entry).toMatchObject({
+        state: "observed-binding",
+        operationId: original.operationId,
+        alreadyPresent: true,
+        ownerProven: true,
+        owner: { operationId: foreignId, kind: "issue-create" },
+      });
+      const old = remote.db
+        .prepare("select state, abandon_reason from remote_outbox where operation_id = ?")
+        .get(original.operationId) as Record<string, unknown> | undefined;
+      expect(old).toMatchObject({ state: "abandoned", abandon_reason: "observed-binding" });
+      const frozenCount = remote.db
+        .prepare("select count(*) as n from remote_outbox where migration_key = ?")
+        .get(`${manifest.migrationId}:${original.issueRef}`) as { n?: unknown } | undefined;
+      expect(frozenCount?.n).toBe(1);
+    } finally {
+      remote.db.close();
+    }
+  });
+
+  test("V11f a moved single journal head rebases the milestone item; an unchanged head rebinds it", async () => {
+    const manifest = await exportedManifestWith("rebase-heads", 1, addSecondMilestone);
+    const remote = await remoteLane("rebase-heads");
+    try {
+      const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const milestone = admission.items.find((entry) => entry.issueRef === null);
+      if (milestone === undefined) throw new Error("fixture: the window carries no milestone item");
+      // Same head, new observation: rebound.
+      await observeBound(remote, [], observationRevision(remote));
+      const unchanged = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      expect(unchanged.items.find((entry) => entry.issueRef === null)).toMatchObject({
+        state: "rebound",
+        operationId: milestone.operationId,
+      });
+
+      // Moved head, new observation: the frozen project-replace is abandoned and rebased at attempt 2.
+      const moved = "a".repeat(64);
+      const check = positiveCheck();
+      const base = completeSnapshot(check);
+      await ingestRemoteObservation(
+        remote.context,
+        submission(remote.commit, check, { ...base, project: { ...base.project, head: [moved] } }, observationRevision(remote)),
+      );
+      const rebased = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const entry = rebased.items.find((item) => item.issueRef === null);
+      expect(entry?.state).toBe("rebased");
+      expect(entry?.operationId).not.toBe(milestone.operationId);
+      const old = remote.db
+        .prepare("select state, abandon_reason from remote_outbox where operation_id = ?")
+        .get(milestone.operationId) as Record<string, unknown> | undefined;
+      expect(old).toMatchObject({ state: "abandoned", abandon_reason: "journal-head-moved" });
+      const frozen = remote.db
+        .prepare("select request_json from remote_outbox where operation_id = ?")
+        .get(entry!.operationId!) as { request_json?: unknown } | undefined;
+      if (frozen === undefined) throw new Error("fixture: the rebased item was not frozen");
+      const request = JSON.parse(String(frozen.request_json)) as {
+        event: { parents: string[] };
+        origin?: { request?: { sourceMilestones?: Array<{ milestoneId: string }> } };
+      };
+      expect(request.event.parents).toEqual([moved]);
+      expect(request.origin?.request?.sourceMilestones?.map((item) => item.milestoneId)).toEqual(
+        manifest.milestones.map((item) => item.milestoneId),
+      );
+    } finally {
+      remote.db.close();
+    }
+  });
+
+  test("V11f an observed reference stops our own unsent create even with no foreign owner", async () => {
+    const manifest = await exportedManifest("observed-own-unsent", 1);
+    const remote = await remoteLane("observed-own-unsent");
+    try {
+      const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const original = admission.items.find((entry) => entry.issueRef !== null);
+      if (original === undefined) throw new Error("fixture: the window carries no issue item");
+      await observeBound(remote, [original.issueRef!], observationRevision(remote));
+      const again = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const entry = again.items.find((item) => item.issueRef === original.issueRef);
+      // Our enqueued row cannot own the observed effect: no confirmed evidence exists, so the
+      // unsent create is abandoned and no new intent is frozen.
+      expect(entry).toMatchObject({
+        state: "observed-binding",
+        operationId: original.operationId,
+        alreadyPresent: true,
+        ownerProven: false,
+      });
+      expect(entry?.owner).toBeUndefined();
+      const old = remote.db
+        .prepare("select state, abandon_reason from remote_outbox where operation_id = ?")
+        .get(original.operationId) as Record<string, unknown> | undefined;
+      expect(old).toMatchObject({ state: "abandoned", abandon_reason: "observed-binding" });
+    } finally {
+      remote.db.close();
+    }
+  });
+
+  test("V11f a journal fork refuses before a content replacement or an unsent retry", async () => {
+    const contentLane = await remoteLane("fork-content-change");
+    try {
+      const manifest = await exportedManifestWith("fork-content-change", 1, addSecondMilestone);
+      await admitRemoteBatch(contentLane.context, manifest, 0, PROJECT);
+      const check = positiveCheck();
+      const base = completeSnapshot(check);
+      await ingestRemoteObservation(
+        contentLane.context,
+        submission(
+          contentLane.commit,
+          check,
+          { ...base, project: { ...base.project, head: ["a".repeat(64), "b".repeat(64)] } },
+          observationRevision(contentLane),
+        ),
+      );
+      // A changed milestone set would freeze a replacement: the fork refuses that set first.
+      const part: RemoteMigrationManifest = { ...manifest, milestones: manifest.milestones.slice(0, 1) };
+      const contentForked = await admitRemoteBatch(contentLane.context, part, 0, PROJECT);
+      expect(contentForked.items.find((entry) => entry.issueRef === null)?.state).toBe("journal-fork");
+      expect(contentForked.items.find((entry) => entry.issueRef !== null)?.state).toBe("rebound");
+      const contentKept = contentLane.db
+        .prepare("select state from remote_outbox where migration_key = ?")
+        .get(`${manifest.migrationId}:milestones`) as { state?: unknown } | undefined;
+      expect(contentKept?.state).toBe("enqueued");
+    } finally {
+      contentLane.db.close();
+    }
+
+    const retryLane = await remoteLane("fork-retry");
+    try {
+      const manifest = await exportedManifestWith("fork-retry", 1, addSecondMilestone);
+      const admission = await admitRemoteBatch(retryLane.context, manifest, 0, PROJECT);
+      const milestone = admission.items.find((entry) => entry.issueRef === null);
+      if (milestone?.operationId === null || milestone === undefined) throw new Error("fixture: no milestone item");
+      await abandonRemoteIntent(retryLane.context, { operationId: milestone.operationId, reason: "never sent" });
+      const check = positiveCheck();
+      const base = completeSnapshot(check);
+      await ingestRemoteObservation(
+        retryLane.context,
+        submission(
+          retryLane.commit,
+          check,
+          { ...base, project: { ...base.project, head: ["a".repeat(64), "b".repeat(64)] } },
+          observationRevision(retryLane),
+        ),
+      );
+      // An abandoned retry would freeze a new request: the fork refuses that set, leaving it abandoned.
+      const retryForked = await admitRemoteBatch(retryLane.context, manifest, 0, PROJECT);
+      expect(retryForked.items.find((entry) => entry.issueRef === null)?.state).toBe("journal-fork");
+      const retryKept = retryLane.db
+        .prepare("select state from remote_outbox where operation_id = ?")
+        .get(milestone.operationId) as { state?: unknown } | undefined;
+      expect(retryKept?.state).toBe("abandoned");
+    } finally {
+      retryLane.db.close();
+    }
+  });
+
+  test("V11f an unconfirmed send that the observation binds is never replayed", async () => {
+    const manifest = await exportedManifest("observed-in-flight", 1);
+    const remote = await remoteLane("observed-in-flight");
+    try {
+      const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const item = admission.items.find((entry) => entry.issueRef !== null);
+      if (item === undefined || item.operationId === null) throw new Error("fixture: no issue item");
+      const permit = await dispatchRemoteBatch(remote.context, { operationId: item.operationId });
+      expect(permit.kind).toBe("permit");
+      await observeBound(remote, [item.issueRef!], observationRevision(remote));
+      const again = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const entry = again.items.find((candidate) => candidate.issueRef === item.issueRef);
+      // No confirmed receipt proves it: observed-binding, the owner is unproven, and the in-flight
+      // row is reported truthfully rather than replayed.
+      expect(entry).toMatchObject({
+        state: "observed-binding",
+        ownerProven: false,
+        intentState: "unconfirmed",
+      });
+      expect(entry?.owner).toBeUndefined();
+      expect(again.leftBehind.some((candidate) => candidate.operationId === item.operationId)).toBe(false);
+      const row = remote.db
+        .prepare("select state from remote_outbox where operation_id = ?")
+        .get(item.operationId) as { state?: unknown } | undefined;
+      expect(row?.state).toBe("unconfirmed");
+    } finally {
+      remote.db.close();
+    }
+  });
+
+  test("V11f a journal fork refuses only the milestone set and its share of a source-id conflict", async () => {
+    const manifest = await exportedManifestWith("rebase-fork", 1, addSecondMilestone);
+    const remote = await remoteLane("rebase-fork");
+    try {
+      const first = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const milestone = first.items.find((entry) => entry.issueRef === null);
+      const check = positiveCheck();
+      const base = completeSnapshot(check);
+      await ingestRemoteObservation(
+        remote.context,
+        submission(
+          remote.commit,
+          check,
+          { ...base, project: { ...base.project, head: ["a".repeat(64), "b".repeat(64)] } },
+          observationRevision(remote),
+        ),
+      );
+      // The milestone set refuses with reason journal-fork; the issue items still rebind.
+      const forked = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      expect(forked.items.find((entry) => entry.issueRef === null)).toMatchObject({
+        state: "journal-fork",
+        operationId: milestone?.operationId,
+      });
+      expect(forked.items.find((entry) => entry.issueRef !== null)?.state).toBe("rebound");
+      const kept = remote.db
+        .prepare("select state from remote_outbox where migration_key = ?")
+        .get(`${manifest.migrationId}:milestones`) as { state?: unknown } | undefined;
+      expect(kept?.state).toBe("enqueued");
+    } finally {
+      remote.db.close();
+    }
+
+    const conflictLane = await remoteLane("rebase-milestone-observed");
+    try {
+      const conflictManifest = await exportedManifestWith("rebase-milestone-observed", 1, addSecondMilestone);
+      await admitRemoteBatch(conflictLane.context, conflictManifest, 0, PROJECT);
+      const check = positiveCheck();
+      const base = completeSnapshot(check);
+      await ingestRemoteObservation(
+        conflictLane.context,
+        submission(
+          conflictLane.commit,
+          check,
+          {
+            ...base,
+            project: {
+              ...base.project,
+              head: ["c".repeat(64)],
+              milestones: [...base.project.milestones, ...conflictManifest.milestones],
+            },
+          },
+          observationRevision(conflictLane),
+        ),
+      );
+      await expect(admitRemoteBatch(conflictLane.context, conflictManifest, 0, PROJECT)).rejects.toMatchObject({
+        code: "remote.scope-mismatch",
+        details: { milestoneId: conflictManifest.milestones[0]!.milestoneId },
+      });
+    } finally {
+      conflictLane.db.close();
+    }
+  });
+
+  test("V11g two projects sharing a migration id and reference stay independent", async () => {
+    const manifest = await exportedManifest("two-projects", 1);
+    const remote = await remoteLane("two-projects");
+    try {
+      const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const item = admission.items.find((entry) => entry.issueRef !== null);
+      if (item === undefined || item.operationId === null) throw new Error("fixture: no issue item");
+      // The same (migrationId, issueRef, attempt) in another project derives a different id.
+      const otherProject = "other-project";
+      const otherOperationId = derivedOperationUuid(
+        `migrate:${otherProject}:${manifest.migrationId}:${item.issueRef}:1`,
+      );
+      expect(otherOperationId).not.toBe(item.operationId);
+      const otherBatchId = randomUUID();
+      const otherAttempt = randomUUID();
+      // The second project needs its own binding for the row/batch foreign keys; it is never read
+      // by project A's admission.
+      remote.db
+        .prepare(
+          "insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, " +
+            "provider_project_id, journal_issue_id, writer_id, verified_at, verification_json) " +
+            "values (3, ?, ?, 'linear', ?, ?, ?, ?, ?, ?, '{}')",
+        )
+        .run(
+          otherProject,
+          "b".repeat(40),
+          REMOTE_IDS.workspaceId,
+          REMOTE_IDS.teamId,
+          "other-linear-project",
+          "other-journal-issue",
+          REMOTE_IDS.writerId,
+          AT,
+        );
+      remote.db
+        .prepare(
+          "insert into remote_outbox_batches(batch_id, attempt_id, kind, generation, project_key, origin_json, " +
+            "observation_revision, as_of, item_count, from_index, admitted_at) " +
+            "values (?, ?, 'migration', 3, ?, ?, 1, ?, 1, 0, ?)",
+        )
+        .run(otherBatchId, otherAttempt, otherProject, JSON.stringify({ migrationId: manifest.migrationId }), AT, AT);
+      remote.db
+        .prepare(
+          "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, " +
+            "execution_key_json, state, created_at, updated_at, batch_id, migration_key) " +
+            "values (?, 3, ?, ?, ?, null, 'enqueued', ?, ?, ?, ?)",
+        )
+        .run(
+          otherOperationId,
+          otherProject,
+          "a".repeat(64),
+          JSON.stringify({ event: { change: { kind: "issue-create", issueRef: item.issueRef } } }),
+          AT,
+          AT,
+          otherBatchId,
+          `${manifest.migrationId}:${item.issueRef}`,
+        );
+
+      // Project A observes the reference: only A's enqueued row is stopped.
+      await observeBound(remote, [item.issueRef!], observationRevision(remote));
+      const again = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      expect(again.items.find((candidate) => candidate.issueRef === item.issueRef)).toMatchObject({
+        state: "observed-binding",
+        ownerProven: false,
+      });
+      const otherRow = remote.db
+        .prepare("select state, batch_id from remote_outbox where operation_id = ?")
+        .get(otherOperationId) as { state?: unknown; batch_id?: unknown } | undefined;
+      expect(otherRow).toMatchObject({ state: "enqueued", batch_id: otherBatchId });
+      const otherBatch = remote.db
+        .prepare("select state, project_key from remote_outbox_batches where batch_id = ?")
+        .get(otherBatchId) as { state?: unknown; project_key?: unknown } | undefined;
+      expect(otherBatch).toMatchObject({ state: "admitted", project_key: otherProject });
+
+      // Dispatch and receipt responses name their project, and a cross-project envelope refuses.
+      const lost = await dispatchRemoteBatch(remote.context, { operationId: item.operationId });
+      expect(lost).toMatchObject({ projectKey: PROJECT });
+      const binding = remote.db
+        .prepare("select selector_commit from remote_bindings where project_key = ?")
+        .get(PROJECT) as { selector_commit?: unknown } | undefined;
+      if (typeof binding?.selector_commit !== "string") throw new Error("fixture: no binding");
+      await expect(
+        recordRemoteBatchReceipt(remote.context, {
+          version: 1,
+          batchId: admission.batchId,
+          attemptId: admission.attemptId,
+          receipts: [
+            {
+              version: 1,
+              selectorCommit: binding.selector_commit,
+              generation: 3,
+              projectId: PROJECT,
+              operationId: otherOperationId,
+              attemptId: otherAttempt,
+              requestHash: "a".repeat(64),
+              observedAt: AT,
+              outcome: { kind: "not-sent", code: "cross-project" },
+            },
+          ],
+        }),
+      ).rejects.toMatchObject({ code: "remote.input-invalid", details: { reason: "not-a-member" } });
+
+      // Independent invalidation: settling A's rebound milestone moves A's base only.
+      const milestone = again.items.find((entry) => entry.issueRef === null);
+      if (milestone?.operationId === null || milestone === undefined) throw new Error("fixture: no milestone item");
+      const permit = await dispatchRemoteBatch(remote.context, { operationId: milestone.operationId });
+      if (permit.kind !== "permit") throw new Error("fixture: the rebound milestone issued no permit");
+      const before = observationRevision(remote);
+      const settled = await recordRemoteBatchReceipt(remote.context, {
+        version: 1,
+        batchId: again.batchId,
+        attemptId: again.attemptId,
+        receipts: [confirmedReceipt(permit, randomUUID())],
+      });
+      expect(settled.projectKey).toBe(PROJECT);
+      expect(observationRevision(remote)).toBe(before + 1);
+      const otherRowAfter = remote.db
+        .prepare("select state, batch_id from remote_outbox where operation_id = ?")
+        .get(otherOperationId) as { state?: unknown; batch_id?: unknown } | undefined;
+      expect(otherRowAfter).toMatchObject({ state: "enqueued", batch_id: otherBatchId });
+      const otherBatchAfter = remote.db
+        .prepare("select state from remote_outbox_batches where batch_id = ?")
+        .get(otherBatchId) as { state?: unknown } | undefined;
+      expect(otherBatchAfter?.state).toBe("admitted");
     } finally {
       remote.db.close();
     }
@@ -658,27 +1148,33 @@ describe("migrate-admit", () => {
   test("selects the current attempt by durable origin attempt, not timestamps", async () => {
     const manifest = await exportedManifest("admit-attempt", 1);
     const remote = await remoteLane("admit-attempt");
-    const issuePermit = (admission: RemoteBatchAdmission): RemoteMigrationPermitItem => {
-      const permit = permitsOf(admission).find((entry) => entry.frozenRequest.event.change.kind === "issue-create");
+    const ref = manifest.issues[0]!.issueRef;
+    const issueItem = (admission: RemoteBatchAdmission): RemoteBatchAdmissionItem => {
+      const item = admission.items.find((entry) => entry.issueRef === ref);
+      if (item === undefined) throw new Error("fixture: the window carries no issue item");
+      return item;
+    };
+    const issuePermit = (window: OpenedWindow): WindowPermit => {
+      const permit = permitsOf(window).find((entry) => entry.frozenRequest.event.change.kind === "issue-create");
       if (permit === undefined) throw new Error("fixture: the window carries no issue item");
       return permit;
     };
     try {
-      const first = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const first = await openWindow(remote, manifest, 0);
       const attempt1 = issuePermit(first);
-      await notSentAndAbandon(remote, first, attempt1);
+      await notSentAndAbandon(remote, first.admission, attempt1);
 
-      const second = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const second = await openWindow(remote, manifest, 0);
       const attempt2 = issuePermit(second);
       expect(attempt2.operationId).toBe(
-        derivedOperationUuid(`migrate:${manifest.migrationId}:${manifest.issues[0]!.issueRef}:2`),
+        derivedOperationUuid(`migrate:${PROJECT}:${manifest.migrationId}:${manifest.issues[0]!.issueRef}:2`),
       );
-      await notSentAndAbandon(remote, second, attempt2);
+      await notSentAndAbandon(remote, second.admission, attempt2);
 
-      const third = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const third = await openWindow(remote, manifest, 0);
       const attempt3 = issuePermit(third);
       expect(attempt3.operationId).toBe(
-        derivedOperationUuid(`migrate:${manifest.migrationId}:${manifest.issues[0]!.issueRef}:3`),
+        derivedOperationUuid(`migrate:${PROJECT}:${manifest.migrationId}:${manifest.issues[0]!.issueRef}:3`),
       );
 
       // Reversed timestamps: the live attempt 3 is older than both abandoned rows, and must still win.
@@ -687,28 +1183,26 @@ describe("migrate-admit", () => {
       reorder.run("2030-01-01T00:00:01.000Z", attempt2.operationId);
       reorder.run("1999-01-01T00:00:00.000Z", attempt3.operationId);
       const replay = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
-      expect(replay.kind).toBe("state");
-      const replayed = issuePermit(replay);
-      expect(replayed.operationId).toBe(attempt3.operationId);
-      expect(replayed.state).toBe("replayed");
-      expect(replayed.intentState).toBe("unconfirmed");
+      expect(replay.kind).toBe("admitted");
+      expect(replay.leftBehind[0]).toMatchObject({ operationId: attempt3.operationId, state: "unconfirmed" });
+      expect(replay.items.some((entry) => entry.issueRef === ref)).toBe(false);
 
       // Next attempt comes from the maximum recorded attempt + 1, not from the row count.
       remote.db
         .prepare("update remote_outbox set request_json = json_set(request_json, '$.origin.request.attempt', 9) where operation_id = ?")
         .run(attempt1.operationId);
       const advanced = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
-      const attempt10 = issuePermit(advanced);
+      const attempt10 = issueItem(advanced);
       expect(attempt10.state).toBe("outstanding");
       expect(attempt10.operationId).toBe(
-        derivedOperationUuid(`migrate:${manifest.migrationId}:${manifest.issues[0]!.issueRef}:10`),
+        derivedOperationUuid(`migrate:${PROJECT}:${manifest.migrationId}:${manifest.issues[0]!.issueRef}:10`),
       );
     } finally {
       remote.db.close();
     }
   });
 
-  test("refuses a foreign identity collision and an unsettled foreign intent", async () => {
+  test("reports a foreign identity collision and refuses an unsettled foreign intent", async () => {
     const manifest = await exportedManifest("admit-foreign", 2);
     const remote = await remoteLane("admit-foreign");
     try {
@@ -718,14 +1212,20 @@ describe("migrate-admit", () => {
           index === 0 ? { ...item, issueRef: REMOTE_IDS.issueRef as typeof item.issueRef } : item,
         ),
       };
-      await expect(admitRemoteBatch(remote.context, bound, 0, PROJECT)).rejects.toMatchObject({
-        code: "remote.scope-mismatch",
+      // The observation already binds that reference and no intent owns it: nothing is frozen for it.
+      const collided = await admitRemoteBatch(remote.context, bound, 0, PROJECT);
+      expect(collided.items.find((entry) => entry.issueRef === REMOTE_IDS.issueRef)).toMatchObject({
+        state: "observed-binding",
+        operationId: null,
+        alreadyPresent: true,
       });
-      expect(remote.db.prepare("select count(*) as n from remote_outbox").get()).toEqual({ n: 0 });
-      expect(batchCount(remote)).toBe(0);
+      expect(collided.items.some((entry) => entry.issueRef === REMOTE_IDS.issueRef && entry.owner !== undefined)).toBe(
+        false,
+      );
+      // Only the untouched issue and the milestone item were frozen; the collided reference was not.
+      expect(remote.db.prepare("select count(*) as n from remote_outbox").get()).toEqual({ n: 2 });
+      expect(batchCount(remote)).toBe(1);
 
-      // A different owner's unsettled intent blocks the binding's FIFO before anything freezes.
-      const foreignRef = mintIssueRef();
       const binding = remote.db
         .prepare("select selector_commit, generation from remote_bindings where project_key = ?")
         .get(PROJECT) as { selector_commit: string; generation: number };
@@ -738,18 +1238,44 @@ describe("migrate-admit", () => {
         provenance: sourceItem.provenance,
         projectMoves: sourceItem.projectMoves,
       };
+      const intentBinding = {
+        generation: binding.generation,
+        projectKey: PROJECT,
+        selectorCommit: binding.selector_commit,
+        provider: "linear" as const,
+        workspaceId: REMOTE_IDS.workspaceId,
+        teamId: REMOTE_IDS.teamId,
+        projectId: REMOTE_IDS.providerProjectId,
+        journalIssueId: REMOTE_IDS.journalIssueId,
+        writerId: REMOTE_IDS.writerId,
+      };
+
+      // An abandoned intent was provably never sent, so it never owns the observed binding: the
+      // refusal names no operation instead of sending the operator to a row that never created it.
+      const abandonedId = randomUUID();
       await prepareRemoteIntent(remote.context, {
-        binding: {
-          generation: binding.generation,
-          projectKey: PROJECT,
-          selectorCommit: binding.selector_commit,
-          provider: "linear",
-          workspaceId: REMOTE_IDS.workspaceId,
-          teamId: REMOTE_IDS.teamId,
-          projectId: REMOTE_IDS.providerProjectId,
-          journalIssueId: REMOTE_IDS.journalIssueId,
-          writerId: REMOTE_IDS.writerId,
+        binding: intentBinding,
+        event: {
+          version: 1,
+          repoKey: resolveCollaborationLocation(remote.context).repoKey,
+          projectId: PROJECT,
+          operationId: abandonedId,
+          parents: [],
+          change: { kind: "issue-create", issueRef: REMOTE_IDS.issueRef, mstar: foreignSubject },
         },
+        target: null,
+        expectedHeads: [],
+      });
+      await abandonRemoteIntent(remote.context, { operationId: abandonedId, reason: "never sent" });
+      const again = await admitRemoteBatch(remote.context, bound, 0, PROJECT);
+      const abandonedOwner = again.items.find((entry) => entry.issueRef === REMOTE_IDS.issueRef);
+      expect(abandonedOwner).toMatchObject({ state: "observed-binding", operationId: null, alreadyPresent: true });
+      expect(abandonedOwner?.owner).toBeUndefined();
+
+      // A different owner's unsettled intent blocks the binding's FIFO before anything freezes.
+      const foreignRef = mintIssueRef();
+      await prepareRemoteIntent(remote.context, {
+        binding: intentBinding,
         event: {
           version: 1,
           repoKey: resolveCollaborationLocation(remote.context).repoKey,
@@ -774,7 +1300,7 @@ describe("migrate-admit", () => {
   });
 
   test("a confirmed repair exempts its conflict from the FIFO; a withdrawn repair still blocks", async () => {
-    const manifest = await exportedManifest("admit-repair", 1);
+    const manifest = await exportedManifest("admit-repair", 101);
     const remote = await remoteLane("admit-repair");
     try {
       const conflictedId = randomUUID();
@@ -841,8 +1367,30 @@ describe("migrate-admit", () => {
         project: { ...base.project, head: [remoteEventHead(replacement)] },
       };
       await ingestRemoteObservation(remote.context, submission(remote.commit, check, snapshot, observationRevision(remote)));
-      const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
-      expect(outstandingOf(admission)).toHaveLength(2);
+      const first = await openWindow(remote, manifest, 0);
+      expect(outstandingOf(first.admission)).toHaveLength(100);
+      const milestonePermit = permitsOf(first).find(
+        (entry) => entry.frozenRequest.event.change.kind === "project-replace",
+      );
+      if (milestonePermit === undefined) throw new Error("fixture: the first window carries no milestone item");
+      const milestoneHead = remoteEventHead(milestonePermit.frozenRequest.event);
+
+      // The migration's own child of the repair proves nothing until its receipt confirms it.
+      const descendantTip: RemoteSnapshot = { ...base, project: { ...base.project, head: [milestoneHead] } };
+      expect(conflictMerged(remote.db, chainOf(remote), conflictedId, descendantTip)).toBe(false);
+      await settleAll(remote, first);
+      expect(conflictMerged(remote.db, chainOf(remote), conflictedId, descendantTip)).toBe(true);
+
+      // After the receipt the truthful journal tip is the confirmed milestone event, so the next
+      // issue-only window is admitted instead of re-blocking on the already-repaired fork.
+      await ingestRemoteObservation(
+        remote.context,
+        submission(remote.commit, positiveCheck(), descendantTip, observationRevision(remote)),
+      );
+      const next = await admitRemoteBatch(remote.context, manifest, 99, PROJECT);
+      expect(next.kind).toBe("admitted");
+      expect(outstandingOf(next)).toHaveLength(2);
+      expect(outstandingOf(next).every((entry) => entry.issueRef !== null)).toBe(true);
 
       // A withdrawn repair is actionable again and blocks the next window.
       const secondRemote = await remoteLane("admit-repair-withdrawn");
@@ -879,7 +1427,7 @@ describe("migrate-admit", () => {
     } finally {
       remote.db.close();
     }
-  }, 30_000);
+  }, 120_000);
 });
 
 describe("migrate-receipt", () => {
@@ -887,15 +1435,15 @@ describe("migrate-receipt", () => {
     const manifest = await exportedManifest("receipt-settle");
     const remote = await remoteLane("receipt-settle");
     try {
-      const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
-      const outstanding = outstandingOf(admission);
+      const window = await openWindow(remote, manifest, 0);
+      const outstanding = permitsOf(window);
       expect(outstanding).toHaveLength(3);
       const before = observationRevision(remote);
       const receipts = outstanding.map((permit) => confirmedReceipt(permit, randomUUID()));
       const document = {
         version: 1 as const,
-        batchId: admission.batchId,
-        attemptId: admission.attemptId,
+        batchId: window.admission.batchId,
+        attemptId: window.admission.attemptId,
         receipts,
       };
       expect(remoteBatchReceiptDocumentSchema.safeParse(document).error?.issues ?? []).toEqual([]);
@@ -915,4 +1463,333 @@ describe("migrate-receipt", () => {
       remote.db.close();
     }
   });
+});
+
+describe("migrate-dispatch", () => {
+  test("a lost admission response replays the same window without issuing a permit", async () => {
+    const manifest = await exportedManifest("dispatch-admit-lost", 2);
+    const remote = await remoteLane("dispatch-admit-lost");
+    try {
+      const first = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const replay = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      expect(replay.batchId).toBe(first.batchId);
+      expect(replay.items.map((entry) => entry.operationId)).toEqual(first.items.map((entry) => entry.operationId));
+      // Replayed by key, but still frozen and undispatched: no permit has ever existed for them.
+      expect(
+        replay.items.every(
+          (entry) => entry.state === "replayed" && entry.intentState === "enqueued" && entry.attemptId === null,
+        ),
+      ).toBe(true);
+      expect(batchCount(remote)).toBe(1);
+      const rows = remote.db
+        .prepare("select state, attempt_id from remote_outbox where batch_id = ?")
+        .all(first.batchId) as Array<Record<string, unknown>>;
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.every((row) => row.state === "enqueued" && row.attempt_id === null)).toBe(true);
+    } finally {
+      remote.db.close();
+    }
+  });
+
+  test("V11 dispatch touches one item at a time and leaves the suffix enqueued", async () => {
+    const manifest = await exportedManifest("dispatch-per-item", 2);
+    const remote = await remoteLane("dispatch-per-item");
+    try {
+      const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      expect(admission.items).toHaveLength(3);
+      const first = await dispatchRemoteBatch(remote.context, { batchId: admission.batchId, next: true });
+      if (first.kind !== "permit") throw new Error("fixture: the first item issued no permit");
+      expect(first.batchId).toBe(admission.batchId);
+      expect(first.operationId).toBe(admission.items[0]!.operationId!);
+      expect(first.remaining).toBe(2);
+      expect(first.expiresAt).toBe(new Date(Date.parse(first.observation.asOf!) + 60_000).toISOString());
+      const rows = remote.db
+        .prepare("select operation_id, state, attempt_id from remote_outbox where batch_id = ? order by rowid")
+        .all(admission.batchId) as Array<Record<string, unknown>>;
+      expect(rows.filter((row) => row.state === "unconfirmed")).toHaveLength(1);
+      expect(rows.filter((row) => row.state === "enqueued")).toHaveLength(2);
+      expect(rows[0]!.attempt_id).toBe(first.attemptId);
+
+      // Out of order: the last item may be dispatched by its exact operation id.
+      const lastItem = admission.items[admission.items.length - 1]!;
+      const outOfOrder = await dispatchRemoteBatch(remote.context, { operationId: lastItem.operationId! });
+      if (outOfOrder.kind !== "permit") throw new Error("fixture: the out-of-order item issued no permit");
+      expect(outOfOrder.operationId).toBe(lastItem.operationId!);
+      expect(outOfOrder.remaining).toBe(1);
+      expect(outOfOrder.attemptId).not.toBe(first.attemptId);
+
+      // `--next` then picks the only item still enqueued, never one already dispatched.
+      const middle = await dispatchRemoteBatch(remote.context, { batchId: admission.batchId, next: true });
+      if (middle.kind !== "permit") throw new Error("fixture: the middle item issued no permit");
+      expect(middle.operationId).toBe(admission.items[1]!.operationId!);
+      expect(middle.remaining).toBe(0);
+      expect((await dispatchRemoteBatch(remote.context, { batchId: admission.batchId, next: true })).kind).toBe("state");
+    } finally {
+      remote.db.close();
+    }
+  });
+
+  test("V11c a crash resumes at the next enqueued item and one receipt settles every append", async () => {
+    const manifest = await exportedManifest("dispatch-crash-suffix", 2);
+    const remote = await remoteLane("dispatch-crash-suffix");
+    try {
+      const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const first = await dispatchRemoteBatch(remote.context, { batchId: admission.batchId, next: true });
+      if (first.kind !== "permit") throw new Error("fixture: the first item issued no permit");
+      // The host crashed after appending the first item and lost the rest of the loop.
+      const resumed = await dispatchRemoteBatch(remote.context, { batchId: admission.batchId, next: true });
+      if (resumed.kind !== "permit") throw new Error("fixture: the suffix did not resume");
+      expect(resumed.operationId).not.toBe(first.operationId);
+      const third = await dispatchRemoteBatch(remote.context, { batchId: admission.batchId, next: true });
+      if (third.kind !== "permit") throw new Error("fixture: the last item issued no permit");
+      expect(third.remaining).toBe(0);
+
+      // One receipt after the last append, in reverse order, settles every item once.
+      const before = observationRevision(remote);
+      const result = await recordRemoteBatchReceipt(remote.context, {
+        version: 1,
+        batchId: admission.batchId,
+        attemptId: admission.attemptId,
+        receipts: [third, resumed, first].map((permit) => confirmedReceipt(permit, randomUUID())),
+      });
+      expect(result.items.every((item) => item.state === "confirmed")).toBe(true);
+      expect(result.baseInvalidated).toBe(true);
+      expect(observationRevision(remote)).toBe(before + 1);
+      expect((await dispatchRemoteBatch(remote.context, { operationId: first.operationId })).kind).toBe("state");
+    } finally {
+      remote.db.close();
+    }
+  });
+
+  test("V11c a mid-window receipt invalidates the base and the suffix refuses observation-stale", async () => {
+    const manifest = await exportedManifest("dispatch-mid-receipt", 2);
+    const remote = await remoteLane("dispatch-mid-receipt");
+    try {
+      const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const first = await dispatchRemoteBatch(remote.context, { batchId: admission.batchId, next: true });
+      if (first.kind !== "permit") throw new Error("fixture: the first item issued no permit");
+      await recordRemoteBatchReceipt(remote.context, {
+        version: 1,
+        batchId: admission.batchId,
+        attemptId: admission.attemptId,
+        receipts: [confirmedReceipt(first, randomUUID())],
+      });
+      const refused = await dispatchRemoteBatch(remote.context, { batchId: admission.batchId, next: true }).then(
+        () => null,
+        (error: unknown) => error as { code?: string; details?: Record<string, unknown> },
+      );
+      expect(refused?.code).toBe("collaboration.observation-stale");
+      const suffix = remote.db
+        .prepare("select state, attempt_id from remote_outbox where batch_id = ? and state = 'enqueued'")
+        .all(admission.batchId) as Array<Record<string, unknown>>;
+      expect(suffix).toHaveLength(2);
+      expect(suffix.every((row) => row.attempt_id === null)).toBe(true);
+    } finally {
+      remote.db.close();
+    }
+  });
+
+  test("V11c a replaced snapshot and revoked access refuse without changing a row", async () => {
+    const snapshotLane = await remoteLane("dispatch-replaced-snapshot");
+    try {
+      const manifest = await exportedManifest("dispatch-replaced-snapshot", 1);
+      const admission = await admitRemoteBatch(snapshotLane.context, manifest, 0, PROJECT);
+      // A fresh complete observation replaces the admitted one: the batch base moved.
+      await ingestRemoteObservation(
+        snapshotLane.context,
+        submission(snapshotLane.commit, positiveCheck(), completeSnapshot(positiveCheck()), observationRevision(snapshotLane)),
+      );
+      const replaced = await dispatchRemoteBatch(snapshotLane.context, { batchId: admission.batchId, next: true }).then(
+        () => null,
+        (error: unknown) => error as { code?: string; details?: Record<string, unknown> },
+      );
+      expect(replaced?.code).toBe("collaboration.observation-stale");
+      const rows = snapshotLane.db
+        .prepare("select state, attempt_id from remote_outbox where batch_id = ?")
+        .all(admission.batchId) as Array<Record<string, unknown>>;
+      expect(rows.every((row) => row.state === "enqueued" && row.attempt_id === null)).toBe(true);
+    } finally {
+      snapshotLane.db.close();
+    }
+
+    const revokedLane = await remoteLane("dispatch-access-revoked");
+    try {
+      const manifest = await exportedManifest("dispatch-access-revoked", 1);
+      const admission = await admitRemoteBatch(revokedLane.context, manifest, 0, PROJECT);
+      revokedLane.db
+        .prepare("update remote_bindings set verified_at = ? where project_key = ?")
+        .run(new Date(Date.now() - 61_000).toISOString(), PROJECT);
+      const revoked = await dispatchRemoteBatch(revokedLane.context, { batchId: admission.batchId, next: true }).then(
+        () => null,
+        (error: unknown) => error as { code?: string; details?: Record<string, unknown> },
+      );
+      expect(revoked?.code).toBe("remote.revoked");
+      expect(revoked?.details).toMatchObject({ batchId: admission.batchId, reason: "access-revoked" });
+      const rows = revokedLane.db
+        .prepare("select state, attempt_id from remote_outbox where batch_id = ?")
+        .all(admission.batchId) as Array<Record<string, unknown>>;
+      expect(rows.every((row) => row.state === "enqueued" && row.attempt_id === null)).toBe(true);
+    } finally {
+      revokedLane.db.close();
+    }
+  });
+
+  test("outbox-dispatch refuses a batch item with reason batch-item", async () => {
+    const manifest = await exportedManifest("dispatch-single-refusal", 1);
+    const remote = await remoteLane("dispatch-single-refusal");
+    try {
+      const window = await openWindow(remote, manifest, 0);
+      const [permit] = permitsOf(window);
+      await expect(dispatchRemoteIntent(remote.context, permit!.operationId)).rejects.toMatchObject({
+        code: "remote.dispatch-refused",
+        details: { reason: "batch-item", batchId: window.admission.batchId },
+      });
+    } finally {
+      remote.db.close();
+    }
+  });
+
+  test("V11d a dispatched item answers state and an expired window refuses the next permit", async () => {
+    const manifest = await exportedManifest("dispatch-expiry", 1);
+    const remote = await remoteLane("dispatch-expiry");
+    const realNow = Date.now.bind(Date);
+    const sampled = Date.now();
+    const clock = spyOn(Date, "now").mockImplementation(() => sampled);
+    try {
+      const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const first = await dispatchRemoteBatch(remote.context, { batchId: admission.batchId, next: true });
+      if (first.kind !== "permit") throw new Error("fixture: the first item issued no permit");
+      // A lost dispatch response is answered by the item's durable state: no second permit, ever.
+      const lost = await dispatchRemoteBatch(remote.context, { operationId: first.operationId });
+      expect(lost.kind).toBe("state");
+      if (lost.kind !== "state") throw new Error("fixture: the dispatched item reproduced a permit");
+      expect(lost).toMatchObject({
+        batchId: admission.batchId,
+        operationId: first.operationId,
+        attemptId: first.attemptId,
+        state: "unconfirmed",
+        requestHash: first.requestHash,
+      });
+      expect((await dispatchRemoteBatch(remote.context, { operationId: first.operationId })).kind).toBe("state");
+
+      // The suffix item's window has closed: no permit and no row change.
+      clock.mockImplementation(() => sampled + 120_000);
+      const expired = await dispatchRemoteBatch(remote.context, { batchId: admission.batchId, next: true }).then(
+        () => null,
+        (error: unknown) => error as { code?: string; details?: Record<string, unknown> },
+      );
+      expect(expired?.code).toBe("remote.dispatch-refused");
+      expect((expired?.details ?? {}).reason).toBe("permit-expired");
+      const untouched = remote.db
+        .prepare("select state, attempt_id from remote_outbox where batch_id = ? and state = 'enqueued'")
+        .all(admission.batchId) as Array<Record<string, unknown>>;
+      expect(untouched).toHaveLength(1);
+      expect(untouched[0]!.attempt_id).toBeNull();
+
+      // Recovery: not-sent proof, abandonment, a fresh observation. The window then re-admits the
+      // unsent item as attempt 2 and rebinds the untouched suffix item; the new permit expires with
+      // the new observation, not the old one.
+      clock.mockImplementation(() => realNow());
+      await notSentAndAbandon(remote, admission, first);
+      await observeBound(remote, [], observationRevision(remote));
+      const retry = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const change = first.frozenRequest.event.change;
+      if (change.kind === "project-replace") throw new Error("fixture: the first item is not an issue create");
+      const retried = retry.items.find((entry) => entry.issueRef === change.issueRef);
+      expect(retried?.state).toBe("outstanding");
+      expect(retry.items.some((entry) => entry.state === "rebound")).toBe(true);
+      const fresh = await dispatchRemoteBatch(remote.context, { operationId: retried!.operationId! });
+      if (fresh.kind !== "permit") throw new Error("fixture: the attempt-2 permit was refused");
+      expect(fresh.attemptId).not.toBe(first.attemptId);
+      expect(fresh.expiresAt).toBe(new Date(Date.parse(fresh.observation.asOf!) + 60_000).toISOString());
+      expect(fresh.expiresAt).not.toBe(first.expiresAt);
+    } finally {
+      clock.mockRestore();
+      remote.db.close();
+    }
+  });
+
+  test("V11e re-admission rebinds the unchanged suffix and supersedes the old batch", async () => {
+    const manifest = await exportedManifest("dispatch-rebind", 2);
+    const remote = await remoteLane("dispatch-rebind");
+    try {
+      const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const first = await dispatchRemoteBatch(remote.context, { batchId: admission.batchId, next: true });
+      if (first.kind !== "permit") throw new Error("fixture: the first item issued no permit");
+      await observeBound(remote, [], observationRevision(remote));
+      const rebound = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      expect(rebound.batchId).not.toBe(admission.batchId);
+      expect(rebound.leftBehind).toEqual([
+        expect.objectContaining({ operationId: first.operationId, state: "unconfirmed", attemptId: first.attemptId }),
+      ]);
+      const suffix = rebound.items.filter((entry) => entry.state === "rebound");
+      expect(suffix).toHaveLength(2);
+      expect(suffix.map((entry) => entry.operationId).sort()).toEqual(
+        admission.items
+          .filter((entry) => entry.operationId !== first.operationId)
+          .map((entry) => entry.operationId)
+          .sort(),
+      );
+      const moved = remote.db
+        .prepare("select operation_id, batch_id, state from remote_outbox where operation_id in (?, ?, ?) order by operation_id")
+        .all(first.operationId, suffix[0]!.operationId, suffix[1]!.operationId) as Array<Record<string, unknown>>;
+      expect(moved.filter((row) => row.batch_id === rebound.batchId && row.state === "enqueued")).toHaveLength(2);
+      expect(moved.find((row) => row.operation_id === first.operationId)?.batch_id).toBe(admission.batchId);
+      // The drained prior batch keeps its identity for the receipt of the item it already dispatched.
+      const prior = remote.db
+        .prepare("select state from remote_outbox_batches where batch_id = ?")
+        .get(admission.batchId) as { state?: unknown };
+      expect(prior.state).toBe("superseded");
+
+      // Same observation: idempotent replay in the same batch, no new batch row.
+      const before = batchCount(remote);
+      const again = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      expect(again.batchId).toBe(rebound.batchId);
+      expect(again.leftBehind).toHaveLength(1);
+      expect(again.items.filter((entry) => entry.state === "replayed")).toHaveLength(2);
+      expect(batchCount(remote)).toBe(before);
+
+      // The drained prior batch still settles the item it dispatched (last: a confirmed receipt
+      // invalidates the observation base).
+      const settled = await recordRemoteBatchReceipt(remote.context, {
+        version: 1,
+        batchId: admission.batchId,
+        attemptId: admission.attemptId,
+        receipts: [confirmedReceipt(first, randomUUID())],
+      });
+      expect(settled.items[0]!.state).toBe("confirmed");
+    } finally {
+      remote.db.close();
+    }
+  });
+
+  test("V11e changed content abandons the unsent row and freezes attempt 2", async () => {
+    const manifest = await exportedManifest("dispatch-content-changed", 1);
+    const remote = await remoteLane("dispatch-content-changed");
+    try {
+      const admission = await admitRemoteBatch(remote.context, manifest, 0, PROJECT);
+      const original = admission.items.find((entry) => entry.issueRef !== null);
+      if (original === undefined) throw new Error("fixture: the window carries no issue item");
+      const edited: RemoteMigrationManifest = {
+        ...manifest,
+        issues: manifest.issues.map((item) => ({ ...item, fields: { ...item.fields, title: "Changed after review" } })),
+      };
+      const changed = await admitRemoteBatch(remote.context, edited, 0, PROJECT);
+      const entry = changed.items.find((item) => item.issueRef === manifest.issues[0]!.issueRef);
+      expect(entry?.state).toBe("content-changed");
+      expect(entry?.operationId).not.toBe(original.operationId);
+      const old = remote.db
+        .prepare("select state, abandon_reason from remote_outbox where operation_id = ?")
+        .get(original.operationId) as Record<string, unknown> | undefined;
+      expect(old).toMatchObject({ state: "abandoned", abandon_reason: "content-changed" });
+      const frozen = await dispatchRemoteBatch(remote.context, { operationId: entry!.operationId! });
+      expect(frozen.kind).toBe("permit");
+      // The unchanged milestone item in the same window is not refrozen: the same observation replays it.
+      const milestone = changed.items.find((item) => item.issueRef === null);
+      expect(milestone?.state).toBe("replayed");
+    } finally {
+      remote.db.close();
+    }
+  });
+
 });
