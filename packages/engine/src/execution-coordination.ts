@@ -20,10 +20,7 @@ import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import {
   assertCatalogExecutionCommittedOn,
-  openSplitJournal,
-  pendingRegistrationInTransaction,
-  withSplitJournal,
-  type SplitJournal,
+  pendingRegistrationOf,
 } from "./catalog-registration.js";
 import {
   CoordinationError,
@@ -52,7 +49,6 @@ import {
   integrationProof,
   pinIdentityIsProven,
   planAreaRoots,
-  readCatalogFacts,
   revalidateGitProofWitness,
   selectCatalogPinOn,
   type CatalogExecutionPin,
@@ -793,11 +789,6 @@ function assertWorkingBranchIsFeature(context: ExecutionContext, workingBranch: 
   }
 }
 
-let prepareJournalGapForTest: (() => void) | undefined;
-export function setPrepareJournalGapForTest(callback: (() => void) | undefined): void {
-  prepareJournalGapForTest = callback;
-}
-
 /**
  * §3 `prepare` records the ordinary revisable execution configuration — the
  * explicit scope facts, the acceptance gate and the findings-cleanup mode — in one
@@ -828,26 +819,21 @@ export async function prepareExecutionPlan(
     requestHash,
   });
   if (replayed !== null) return replayed;
-  const catalogFacts = await readCatalogFacts(controlHarnessRoot(context), resolved.read.planId);
-  const splitJournal = await openSplitJournal(context);
-  return withSplitJournal(splitJournal, async () => {
-    prepareJournalGapForTest?.();
-    return await withExecutionPlanOperation<ExecutionPlanView>(
-      context,
-      resolved,
-      requestHash,
-      (witness) => {
-        assertPrepareAdmission({ planId: witness.planId, row: witness.view.plan as PlanRow });
-        const effective = effectiveScope(witness.view, inputs.config);
-        assertWorkingBranchIsFeature(context, effective.workingBranch);
-        if (effective.worktreePath !== undefined) {
-          validateSuppliedCheckout(effective.worktreePath, effective.workingBranch, witness.planId);
-        }
-      },
-      (witness, tx, at) => writePreparedConfig(context, resolved.read, inputs, witness, tx, at, catalogFacts, splitJournal),
-      (witness, tx) => alreadyPrepared(witness.view, inputs, witness.token, tx, resolved.read, catalogFacts, splitJournal),
-    );
-  });
+  return await withExecutionPlanOperation<ExecutionPlanView>(
+    context,
+    resolved,
+    requestHash,
+    (witness) => {
+      assertPrepareAdmission({ planId: witness.planId, row: witness.view.plan as PlanRow });
+      const effective = effectiveScope(witness.view, inputs.config);
+      assertWorkingBranchIsFeature(context, effective.workingBranch);
+      if (effective.worktreePath !== undefined) {
+        validateSuppliedCheckout(effective.worktreePath, effective.workingBranch, witness.planId);
+      }
+    },
+    (witness, tx, at) => writePreparedConfig(context, resolved.read, inputs, witness, tx, at),
+    (witness, tx) => alreadyPrepared(witness.view, inputs, witness.token, tx, resolved.read),
+  );
 }
 
 /**
@@ -866,22 +852,15 @@ function alreadyPrepared(
   token: ExecutionToken,
   tx: ExecutionTransaction,
   read: ResolvedPlanRead,
-  catalogFacts: CatalogFacts,
-  splitJournal: SplitJournal | null,
 ): ExecutionRead<ExecutionPlanView> | undefined {
-  assertCatalogExecutionCommittedOn(
-    tx.db,
-    read.workflowId,
-    pendingRegistrationInTransaction(splitJournal, tx.db, read.workflowId),
-  );
+  assertCatalogExecutionCommittedOn(tx.db, read.workflowId, pendingRegistrationOf(tx.db, read.workflowId));
   const prior = view.coordination?.prepared;
   if (prior === undefined) return undefined;
   assertPinIdentityProven(
     read.planId,
     read.workflowId,
     readExecutionSealedInput(tx, read.workflowId, read.planId).pin,
-    catalogFacts,
-    tx.storeId,
+    catalogFactsOn(tx.db, read.planId),
   );
   if (prior.qa_gate !== inputs.config.acceptanceGate || (inputs.findingsCleanupSupplied && prior.findings_cleanup !== inputs.config.findingsCleanup)) {
     return undefined;
@@ -922,18 +901,16 @@ function assertPinIdentityProven(
   workflowId: string,
   pin: CatalogExecutionPin | null,
   catalogFacts: CatalogFacts,
-  executionStoreId: string,
 ): void {
   if (pin === null || catalogFacts.store !== "active" || catalogFacts.storeId === null) return;
-  if (pinIdentityIsProven(pin, catalogFacts, executionStoreId)) return;
+  if (pinIdentityIsProven(pin, catalogFacts)) return;
   throw new ExecutionPinConflictError(
-    `plan ${planId}'s recorded catalog identity cannot be proven as the migration source of the active catalog`,
+    `plan ${planId}'s recorded catalog identity names a store that is not the active catalog`,
     {
       workflow_id: workflowId,
       plan_id: planId,
       pin_store_id: pin.store_id,
       catalog_store_id: catalogFacts.storeId,
-      verified_source_stores: [...catalogFacts.lineage],
     },
   );
 }
@@ -946,8 +923,6 @@ function writePreparedConfig(
   witness: ExecutionPlanWitness,
   tx: ExecutionTransaction,
   at: string,
-  catalogFacts: CatalogFacts,
-  splitJournal: SplitJournal | null,
 ): ExecutionRead<ExecutionPlanView> {
   const { planId, workflowId } = read;
   const plan = witness.view.plan as PlanRow;
@@ -957,14 +932,11 @@ function writePreparedConfig(
     : canonicalTarget(inputs.config.worktreePath);
   const nextBranch = inputs.config.workingBranch ??
     (isNonEmptyString(storedMetadata.working_branch) ? storedMetadata.working_branch : undefined);
-  assertCatalogExecutionCommittedOn(
-    tx.db,
-    workflowId,
-    pendingRegistrationInTransaction(splitJournal, tx.db, workflowId),
-  );
+  assertCatalogExecutionCommittedOn(tx.db, workflowId, pendingRegistrationOf(tx.db, workflowId));
+  const catalogFacts = catalogFactsOn(tx.db, planId);
   const sealed = readExecutionSealedInput(tx, workflowId, planId);
   const catalogActive = catalogFacts.store === "active" && catalogFacts.storeId !== null;
-  assertPinIdentityProven(planId, workflowId, sealed.pin, catalogFacts, tx.storeId);
+  assertPinIdentityProven(planId, workflowId, sealed.pin, catalogFacts);
   const selected = catalogActive
     ? selectCatalogPinOn(catalogFacts, sealed.inputHash)
     : sealed.pin;

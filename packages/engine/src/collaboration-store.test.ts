@@ -13122,7 +13122,7 @@ describe("store composite-abandon", () => {
     // A late admission sees the persisted decline and applies nothing.
     let applied = 0;
     const late = await refusalOf(() =>
-      runCollaborationComposite(context, reserveLocalIntent(context, { storeId, epoch }, "legacy-register", "execution-register"), {
+      runCollaborationComposite(context, reserveLocalIntent(context, { storeId, epoch }, "legacy-register", "residual-add"), {
         apply: () => {
           applied += 1;
           return "never";

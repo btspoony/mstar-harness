@@ -6,26 +6,12 @@ import { isNonEmptyString, isPlainObject } from "./coordination-write.js";
 import { rowPlanId, validatePlanRow, validateStatusV2, validateWorkflowEntry, type StatusV2Doc, type WorkflowEntry } from "./status.js";
 import { validateWorkflowSnapshot, WORKFLOW_SNAPSHOT_FILE, type WorkflowSnapshot } from "./workflow.js";
 import { CompassSkipError, convertLegacyV1Tree, DeliveryDeclarationError, MIGRATE_STATUS_FILE, type DeliveryLiftDeclarations, type LegacyV1Conversion } from "./migrate.js";
-import { ExecutionError, assertOperationId, executionRootTokenOf, suppliedCatalogPin, withExecutionTransaction, type ExecutionTransaction } from "./execution-store.js";
-import { readCatalogStoreVersionsOn } from "./catalog.js";
+import { ExecutionError, assertOperationId, suppliedCatalogPin, withExecutionTransaction, type ExecutionTransaction } from "./execution-store.js";
 import { preflightUpgrade } from "./catalog-relocation.js";
-import {
-  reserveCompositeIntent,
-  runCollaborationComposite,
-  type CollaborationEffectReceipt,
-  type CompositeIntent,
-} from "./collaboration-operations.js";
-import { openCollaborationStore, readRemoteCacheAuthority, type CollaborationStamp } from "./collaboration-store.js";
-import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { canonicalPath, isPathWithin, validateActivationAttestation } from "./store-activation.js";
 import { legacySnapshotInventory, projectLegacySnapshot, writeImportedExecutionWorkflow, type ImportedPlan, type ImportedSessionBinding } from "./execution-import-rows.js";
 import { SettlementAttestationNeeded, initializeStore, openStore, StoreError, storeDbPath, upgradeStore, type MigrationContext, type StoreContext, type StoreDb } from "./store-db.js";
 import { provisionActivationDocument, type ProvisionProcessFacts } from "./activation-provisioning.js";
-import {
-  noteOutstandingAcknowledgement,
-  repairCompositeAcknowledgement,
-  type CompositeKey,
-} from "./collaboration-operations.js";
 import { importDshHostStateFiles, type DshHostStateImportReport } from "./host-state-import.js";
 
 /** One registered workflow an execution-specific acknowledgement skipped importing. */
@@ -917,16 +903,6 @@ function admitExecutionImport(
   };
 }
 
-async function repairImportAcknowledgement<T extends MinimalImportResult>(
-  context: StoreContext,
-  key: CompositeKey,
-  result: T,
-): Promise<T> {
-  const fact = await repairCompositeAcknowledgement(context, key);
-  if (fact === null) return result;
-  return noteOutstandingAcknowledgement({ ...result, warnings: [...(result.warnings ?? [])] }, fact);
-}
-
 function commitExecutionImport(
   tx: ExecutionTransaction,
   input: {
@@ -934,7 +910,6 @@ function commitExecutionImport(
     admission: Readonly<{ importable: Source[]; result: MinimalImportResult }>;
     operationId: string;
     requestHash: string;
-    effect: CollaborationEffectReceipt;
   },
 ): MinimalImportResult {
   const { source, admission } = input;
@@ -1013,101 +988,18 @@ export async function importExecutionMinimal(input: { context: StoreContext; ope
     operationId,
     ...intentOperands,
   })).digest("hex");
-  const frozenPayload = JSON.stringify({
-    operator,
-    root: intentOperands.root,
-    deliveryDeclarations: intentOperands.deliveryDeclarations,
-    acknowledgedWorkflowSkips: intentOperands.acknowledgedWorkflowSkips,
-    acknowledgedCompassSkips: intentOperands.acknowledgedCompassSkips,
-    sourceDigest: intentOperands.sourceDigest,
-  });
-  const preflight = await withExecutionTransaction(context, (tx) => {
+  const result = await withExecutionTransaction<MinimalImportResult>(context, (tx) => {
     const replayed = readImportReceipt(tx, operationId, requestHash);
-    return replayed === null
-      ? null
-      : { result: replayed, key: { executionStoreId: tx.storeId, executionEpoch: tx.epoch, operationId } };
+    if (replayed !== null) return replayed;
+    return commitExecutionImport(tx, {
+      source,
+      admission: admitExecutionImport(tx, source, conversionInput, workflowSkips),
+      operationId,
+      requestHash,
+    });
   });
-  if (preflight !== null) {
-    if (source.refusal !== undefined) conflict(source.refusal);
-    return repairImportAcknowledgement(context, preflight.key, preflight.result);
-  }
-  await withExecutionTransaction(context, (tx) => {
-    admitExecutionImport(tx, source, conversionInput, workflowSkips);
-  });
-  const target = await collaborationTargetOf(context);
-  const prepared = await withExecutionTransaction<
-    | { kind: "replay"; result: MinimalImportResult; key: CompositeKey }
-    | { kind: "reserved"; intent: CompositeIntent }
-  >(context, (tx) => {
-    const replayed = readImportReceipt(tx, operationId, requestHash);
-    if (replayed !== null) {
-      return { kind: "replay" as const, result: replayed, key: { executionStoreId: tx.storeId, executionEpoch: tx.epoch, operationId } };
-    }
-    const pending = tx.db
-      .prepare(
-        "select operation_id, request_hash from execution_collaboration_intents where execution_epoch = ? and " +
-          "kind = 'execution-import' and phase = 'prepared' and frozen_payload = ?",
-      )
-      .get(tx.epoch, frozenPayload) as { operation_id?: unknown; request_hash?: unknown } | undefined;
-    const pendingId = typeof pending?.operation_id === "string" ? pending.operation_id : null;
-    const intent: CompositeIntent = {
-      key: { executionStoreId: tx.storeId, executionEpoch: tx.epoch, operationId: pendingId ?? operationId },
-      kind: "execution-import",
-      requestHash: typeof pending?.request_hash === "string" ? pending.request_hash : requestHash,
-      target,
-      scope: { workflowId: null, planId: null },
-      actor: operator,
-      expectedExecution: executionRootTokenOf(tx),
-      frozenPayload,
-    };
-    const reservation = reserveCompositeIntent(tx, intent, { revision: tx.execution.revision });
-    return { kind: "reserved" as const, intent: { ...intent, requestHash: reservation.requestHash } };
-  });
-  if (prepared.kind === "replay") {
-    if (source.refusal !== undefined) conflict(source.refusal);
-    return repairImportAcknowledgement(context, prepared.key, prepared.result);
-  }
-  return runCollaborationComposite<MinimalImportResult>(context, prepared.intent, {
-    apply(handle) {
-      const versions = readCatalogStoreVersionsOn(handle.db);
-      return JSON.stringify({
-        lane: "active",
-        repoKey: handle.authority.repoKey,
-        mode: handle.authority.mode,
-        storeId: handle.authority.storeId,
-        epoch: handle.authority.epoch,
-        revision: versions.storeRevision,
-        catalogRevision: versions.catalogRevision,
-      });
-    },
-    remote: async () => null,
-    finalize: (tx, effect) =>
-      commitExecutionImport(tx, {
-        source,
-        admission: admitExecutionImport(tx, source, conversionInput, workflowSkips),
-        operationId: prepared.intent.key.operationId,
-        requestHash: prepared.intent.requestHash,
-        effect,
-      }),
-  });
-}
-
-async function collaborationTargetOf(context: StoreContext): Promise<CollaborationStamp> {
-  if (resolveCollaborationLocation(context).mode === "remote") {
-    const authority = await readRemoteCacheAuthority(context);
-    return { repoKey: authority.repoKey, mode: "remote", storeId: authority.storeId, epoch: authority.epoch };
-  }
-  const handle = await openCollaborationStore(context, "write");
-  try {
-    return {
-      repoKey: handle.authority.repoKey,
-      mode: handle.authority.mode,
-      storeId: handle.authority.storeId,
-      epoch: handle.authority.epoch,
-    };
-  } finally {
-    handle.close();
-  }
+  if (source.refusal !== undefined) conflict(source.refusal);
+  return result;
 }
 
 export async function upgradeStoreMinimal(input: {

@@ -36,21 +36,37 @@ export { remoteCompositeEntryOperationId, remoteCompositeOperationId } from "./c
 export type CompositeKind =
   | "residual-add"
   | "residual-close"
-  | "execution-register"
-  | "execution-import"
   | "issue-move";
 
 const COMPOSITE_KINDS: ReadonlySet<string> = new Set<CompositeKind>([
   "residual-add",
   "residual-close",
+  "issue-move",
+]);
+
+/**
+ * Kinds a STORED row may carry: the issue-writing composites, plus the retired
+ * registration/import kinds a pre-v24 store may still hold. Reading them is the
+ * only way `store composite-abandon` can release such a legacy reservation.
+ */
+type StoredCompositeKind = CompositeKind | "execution-register" | "execution-import";
+
+const STORED_COMPOSITE_KINDS: ReadonlySet<string> = new Set<StoredCompositeKind>([
+  "residual-add",
+  "residual-close",
+  "issue-move",
   "execution-register",
   "execution-import",
-  "issue-move",
 ]);
 
 function assertCompositeKind(value: string, what: string): CompositeKind {
   if (!COMPOSITE_KINDS.has(value)) throw corrupt(`${what} is ${JSON.stringify(value)}`);
   return value as CompositeKind;
+}
+
+function assertStoredCompositeKind(value: string, what: string): StoredCompositeKind {
+  if (!STORED_COMPOSITE_KINDS.has(value)) throw corrupt(`${what} is ${JSON.stringify(value)}`);
+  return value as StoredCompositeKind;
 }
 
 /**
@@ -83,7 +99,7 @@ export type CollaborationEffectReceipt = Readonly<{
 
 type StoredIntent = Readonly<{
   key: CompositeKey;
-  kind: CompositeKind;
+  kind: StoredCompositeKind;
   requestHash: string;
   workflowId: string | null;
   planId: string | null;
@@ -252,7 +268,7 @@ function recordedRefusal(operationId: string, cause: DeclineCause | null): Error
   return error;
 }
 
-function assertIntentGeneration(tx: ExecutionTransaction, intent: CompositeIntent): void {
+function assertIntentGeneration(tx: ExecutionTransaction, intent: StoredCompositeIntent): void {
   if (intent.key.executionStoreId === tx.storeId && intent.key.executionEpoch === tx.epoch) return;
   throw new StoreError(
     "collaboration.stale-binding",
@@ -305,7 +321,7 @@ function readIntent(db: StoreDb, key: CompositeKey): StoredIntent | null {
   if (phase !== "prepared" && phase !== "declined" && phase !== "confirmed") {
     throw corrupt(`${what}.phase is ${JSON.stringify(phase)}`);
   }
-  const kind = assertCompositeKind(text(row.kind, `${what}.kind`), `${what}.kind`);
+  const kind = assertStoredCompositeKind(text(row.kind, `${what}.kind`), `${what}.kind`);
   if (typeof row.reserved_revision !== "number" || !Number.isSafeInteger(row.reserved_revision)) {
     throw corrupt(`${what}.reserved_revision is not a safe integer`);
   }
@@ -588,17 +604,12 @@ async function applyCollaborationEffect(
         return existing.outcome;
       }
       const facts = apply(handle);
-      const meta = handle.db
-        .prepare("select revision, catalog_revision from collaboration_meta where id = 1")
-        .get() as { revision?: unknown; catalog_revision?: unknown } | undefined;
-      if (typeof meta?.revision !== "number" || typeof meta.catalog_revision !== "number") {
-        throw corrupt("collaboration_meta revisions are unreadable after the effect");
-      }
+      const meta = laneRevisions(handle.db);
       const receipt: CollaborationEffectReceipt = {
         key: intent.key,
         requestHash: intent.requestHash,
         collaborationRevision: meta.revision,
-        catalogRevision: meta.catalog_revision,
+        catalogRevision: meta.catalogRevision,
         committedAt: nowRfc3339(),
         facts,
       };
@@ -640,12 +651,7 @@ async function declineEffect(context: StoreContext, intent: CompositeIntent, err
         if (existing.requestHash !== intent.requestHash) throw intentConflict(intent, existing.requestHash);
         return existing.outcome;
       }
-      const meta = handle.db
-        .prepare("select revision, catalog_revision from collaboration_meta where id = 1")
-        .get() as { revision?: unknown; catalog_revision?: unknown } | undefined;
-      if (typeof meta?.revision !== "number" || typeof meta.catalog_revision !== "number") {
-        throw corrupt("collaboration_meta revisions are unreadable while recording a decline");
-      }
+      const meta = laneRevisions(handle.db);
       handle.db
         .prepare(
           "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, request_hash, " +
@@ -658,7 +664,7 @@ async function declineEffect(context: StoreContext, intent: CompositeIntent, err
           intent.requestHash,
           JSON.stringify({ declined: { ...cause, at: nowRfc3339() } }),
           meta.revision,
-          meta.catalog_revision,
+          meta.catalogRevision,
           nowRfc3339(),
         );
       return { kind: "declined", cause };
@@ -669,7 +675,7 @@ async function declineEffect(context: StoreContext, intent: CompositeIntent, err
 
 function markDeclinedIn(
   tx: ExecutionTransaction,
-  intent: CompositeIntent,
+  intent: StoredCompositeIntent,
   cause: DeclineCause,
 ): void {
   assertIntentGeneration(tx, intent);
@@ -1038,7 +1044,14 @@ function repairedOutcomeMismatch(settlement: Extract<RemoteSettlement, { kind: "
         `outcome cannot be proved. Nothing was acknowledged.`,
     );
   }
-  if (frozen.change.kind === "project-replace" || confirmed.event.change.kind === "project-replace") return null;
+  if (frozen.change.kind !== "issue-replace" || confirmed.event.change.kind !== "issue-replace") {
+    return new StoreError(
+      "collaboration.unreadable",
+      `The settlement of operation ${settlement.settled.operationId} is confirmed, but its frozen request and the ` +
+        `repair's confirmed event are not both issue replacements, so the settled outcome cannot be proved. Nothing ` +
+        `was acknowledged.`,
+    );
+  }
   const expected = (frozen.change.mstar.fields as Record<string, unknown>).disposition;
   const actual = (confirmed.event.change.mstar.fields as Record<string, unknown>).disposition;
   if (expected === actual) return null;
@@ -1395,13 +1408,11 @@ async function finalizeComposite<T>(
   finalize: CollaborationCompositeEffects<T>["finalize"],
 ): Promise<T> {
   return withExecutionTransaction(context, (tx) => {
-    if (intent.kind !== "execution-import") {
-      assertActiveExecutionAuthority(
-        tx,
-        `the execution authority is ${tx.execution.authorityState}; a composite operation requires an active authority. ` +
-          `No execution delta was committed.`,
-      );
-    }
+    assertActiveExecutionAuthority(
+      tx,
+      `the execution authority is ${tx.execution.authorityState}; a composite operation requires an active authority. ` +
+        `No execution delta was committed.`,
+    );
     assertIntentGeneration(tx, intent);
     const row = readIntent(tx.db, intent.key);
     if (row === null) {
@@ -1522,7 +1533,7 @@ export async function runCollaborationComposite<T>(
  */
 export type CompositeAbandonReceipt = Readonly<{
   operationId: string;
-  kind: CompositeKind;
+  kind: StoredCompositeKind;
   workflowId: string | null;
   planId: string | null;
   phase: "declined";
@@ -1550,7 +1561,9 @@ const EMPTY_EVIDENCE: CompositeEvidence = {
   resolvedConflicts: [],
 };
 
-function compositeIntentOf(row: StoredIntent): CompositeIntent {
+type StoredCompositeIntent = Omit<CompositeIntent, "kind"> & { kind: StoredCompositeKind };
+
+function compositeIntentOf(row: StoredIntent): StoredCompositeIntent {
   return {
     key: row.key,
     kind: row.kind,
@@ -1716,7 +1729,7 @@ function laneRevisions(db: StoreDb): Readonly<{ revision: number; catalogRevisio
   };
 }
 
-function insertDeclineEffect(db: StoreDb, intent: CompositeIntent, cause: DeclineCause): void {
+function insertDeclineEffect(db: StoreDb, intent: StoredCompositeIntent, cause: DeclineCause): void {
   const meta = laneRevisions(db);
   const at = nowRfc3339();
   db.prepare(
@@ -1857,7 +1870,7 @@ function remoteEvidence(
 
 function compositeAbandonCause(input: {
   operationId: string;
-  kind: CompositeKind;
+  kind: StoredCompositeKind;
   operator: string;
   reason: string;
   evidence: CompositeEvidence;
@@ -1913,7 +1926,7 @@ async function settleAbandonment(
 
 /**
  * Release one prepared composite reservation durably — the supported recovery
- * for a live `execution-register`/`execution-import` row a 5.0.1 release left
+ * for a live legacy registration/import reservation a 5.0.1 release left
  * behind, and a kind-agnostic route for a stuck issue-writing reservation.
  *
  * Lock order: the collaboration (or remote-cache) write lane is taken first and

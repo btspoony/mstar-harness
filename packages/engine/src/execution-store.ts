@@ -41,7 +41,7 @@ import {
   ExecutionPinConflictError,
   executionInputHash,
   executionInputSelection,
-  readCatalogPlanSelection,
+  catalogPlanSelectionOn,
   type CatalogExecutionPin,
 } from "./coordination.js";
 import {
@@ -2615,10 +2615,6 @@ export async function createExecutionWorkflow(
   });
   if (replay !== null) return replay;
   const pinnedPlanIds = [...new Set(creation.plans.filter((plan) => plan.pin !== null).map((plan) => plan.planId))];
-  const catalog: CreationCatalogSelection =
-    pinnedPlanIds.length === 0
-      ? { storeId: null, planIds: [] }
-      : await readCatalogPlanSelection(context.harnessDir, pinnedPlanIds);
   return withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
       tx,
@@ -2655,6 +2651,10 @@ export async function createExecutionWorkflow(
     });
 
     const now = new Date().toISOString();
+    const catalog: CreationCatalogSelection =
+      pinnedPlanIds.length === 0
+        ? { storeId: null, planIds: [] }
+        : { storeId: tx.storeId, planIds: catalogPlanSelectionOn(tx.db, pinnedPlanIds) };
     writeExecutionCreation(tx, { caller: context.caller, creation, catalog, now });
 
     const meta = readExecutionMetaRow(tx.db);
