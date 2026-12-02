@@ -13083,6 +13083,45 @@ describe("store composite-abandon", () => {
     });
   }, 30_000);
 
+  test("a prepared reservation on a below-current lane is released, and the store upgrade then advances the lane", async () => {
+    const repo = abandonRepo("v7-lane-release");
+    const context = contextAt(repo);
+    const location = locationAt(repo);
+    writeV7Lane(location);
+    activate(location.dbPath);
+    const { storeId, epoch } = prepareLegacyExecutionStore(context);
+    insertLegacyIntent(context, {
+      storeId,
+      epoch,
+      operationId: "legacy-register",
+      kind: "execution-register",
+      phase: "prepared",
+      workflowId: "wf-v7",
+      planId: "plan-v7",
+    });
+    const v7Ledger = COLLABORATION_MIGRATIONS.slice(0, 7).map(({ version }) => version);
+    expect(ledgerVersions(location.dbPath)).toEqual(v7Ledger);
+    const blocked = await refusalOf(() => relocateCatalogHome(context, { operator: "ops-engineer" }));
+    expect(blocked.code).toBe("store.upgrade-composite-open");
+
+    const receipt = await abandonCompositeReservation(context, {
+      operationId: "legacy-register",
+      operator: "ops-engineer",
+      reason: "the owning registration verb no longer exists",
+    });
+    expect(receipt).toMatchObject({
+      operationId: "legacy-register",
+      kind: "execution-register",
+      phase: "declined",
+      replayed: false,
+    });
+    expect(receipt.cause.details?.confirmed_components).toEqual([]);
+    expect(ledgerVersions(location.dbPath)).toEqual(v7Ledger);
+
+    expect(await relocateCatalogHome(context, { operator: "ops-engineer" })).toMatchObject({ phase: "done" });
+    expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
+  }, 30_000);
+
   test("a present lane without a committed effect declines durably and leaves an admission fence", async () => {
     const repo = abandonRepo("lane-without-effect");
     const { context, location } = await publishedLocalLane(repo);

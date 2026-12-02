@@ -3,6 +3,7 @@ import {
   remoteCompositeOperationId,
 } from "./composite-identity.js";
 import {
+  withCatalogRelocationLaneHeld,
   withCollaborationWrite,
   withCollaborationWriteHeld,
   withRemoteCacheWriteHeld,
@@ -1761,10 +1762,10 @@ async function readCompositeReservation(context: StoreContext, operationId: stri
 }
 
 function localEvidence(
-  handle: CollaborationStoreHandle,
+  db: StoreDb,
   row: StoredIntent,
 ): Readonly<{ evidence: CompositeEvidence; effectAbsent: boolean }> {
-  const existing = readEffect(handle.db, row.key);
+  const existing = readEffect(db, row.key);
   if (existing === null) return { evidence: EMPTY_EVIDENCE, effectAbsent: true };
   if (existing.outcome.kind === "declined") return { evidence: EMPTY_EVIDENCE, effectAbsent: false };
   return {
@@ -1782,7 +1783,7 @@ function localEvidence(
 }
 
 function remoteEvidence(
-  handle: CollaborationStoreHandle,
+  db: StoreDb,
   row: StoredIntent,
   operationIds: readonly string[],
   operationId: string,
@@ -1795,7 +1796,7 @@ function remoteEvidence(
   const damaged: string[] = [];
   const at = nowRfc3339();
   for (const id of operationIds) {
-    const chain = readOutboxChain(handle.db, id);
+    const chain = readOutboxChain(db, id);
     if (chain.kind === "absent") continue;
     if (chain.kind === "damaged") {
       damaged.push(...chain.steps.map((step) => step.operationId));
@@ -1828,7 +1829,7 @@ function remoteEvidence(
         blocking.push({ operationId: String(chain.tail), state: "enqueued" });
         continue;
       }
-      handle.db
+      db
         .prepare(
           "update remote_outbox set state = 'abandoned', abandon_reason = ?, updated_at = ? where operation_id = ? and state = 'enqueued'",
         )
@@ -1903,10 +1904,14 @@ async function settleAbandonment(
  * for a live legacy registration/import reservation a 5.0.1 release left
  * behind, and a kind-agnostic route for a stuck issue-writing reservation.
  *
+ * see docs/specs/architecture/collaboration-authority.md — the release and upgrade share the lane's held lock.
  * Lock order: the collaboration (or remote-cache) write lane is taken first and
- * HELD across the execution settlement, which is opened inside it. The composite
- * writer never holds an execution transaction while it takes the lane, so the
- * wait-for graph has no cycle. The lane is what makes the two decisions one:
+ * HELD across the execution settlement, which is opened inside it. A local lane
+ * below the current schema has no ordinary writer, and the upgrade that would
+ * advance it refuses while a reservation is prepared, so that case takes the
+ * lane's own relocation lock (the same lock the upgrade takes) for the release.
+ * The composite writer never holds an execution transaction while it takes the
+ * lane, so the wait-for graph has no cycle. The lane is what makes the two decisions one:
  * confirmed provider/collaboration effects are recorded and kept, enqueued
  * provider entries are abandoned because they were provably unsent, and a later
  * admission meets either the persisted decline or the decline-effect fence.
@@ -1918,14 +1923,14 @@ export async function abandonCompositeReservation(
   const operationId = assertOperationId(input.operationId);
   const mode = resolveCollaborationLocation(context).mode;
   let entered = false;
-  const release = async (handle: CollaborationStoreHandle | null): Promise<CompositeAbandonReceipt> => {
+  const release = async (db: StoreDb | null): Promise<CompositeAbandonReceipt> => {
     const pre = await readCompositeReservation(context, operationId);
-    const local = handle !== null && mode !== "remote" && pre !== null ? localEvidence(handle, pre) : null;
+    const local = db !== null && mode !== "remote" && pre !== null ? localEvidence(db, pre) : null;
     const evidence =
-      handle === null || pre === null
+      db === null || pre === null
         ? EMPTY_EVIDENCE
         : mode === "remote"
-          ? remoteEvidence(handle, pre, remoteOperationIdsOf(pre), operationId)
+          ? remoteEvidence(db, pre, remoteOperationIdsOf(pre), operationId)
           : local!.evidence;
     if (local !== null && local.effectAbsent) {
       const fenceCause = compositeAbandonCause({
@@ -1935,7 +1940,7 @@ export async function abandonCompositeReservation(
         reason: input.reason,
         evidence,
       });
-      insertDeclineEffect(handle!.db, compositeIntentOf(pre!), fenceCause);
+      insertDeclineEffect(db!, compositeIntentOf(pre!), fenceCause);
     }
     await compositeAbandonBeforeSettlementForTest?.();
     const receipt = await settleAbandonment(context, { operationId, operator: input.operator, reason: input.reason }, evidence);
@@ -1946,15 +1951,26 @@ export async function abandonCompositeReservation(
     return mode === "remote"
       ? await withRemoteCacheWriteHeld(context, async (handle) => {
           entered = true;
-          return release(handle);
+          return release(handle.db);
         })
       : await withCollaborationWriteHeld(context, async (handle) => {
           entered = true;
-          return release(handle);
+          return release(handle.db);
         });
   } catch (error) {
     if (entered) throw error;
     if (codeOf(error) === "collaboration.not-initialized") return release(null);
-    throw unreadLaneRefusal(operationId, error);
+    if (codeOf(error) !== "collaboration.upgrade-required" || mode === "remote") throw unreadLaneRefusal(operationId, error);
   }
+  // see docs/specs/architecture/collaboration-authority.md — the old lane admits only the held lock shared with upgrade.
+  return withCatalogRelocationLaneHeld(context, async ({ db, location, meta }) => {
+    if (meta.state !== "active") {
+      throw new StoreError(
+        "collaboration.not-active",
+        `The collaboration store at ${location.dbPath} is ${meta.state}, not active, so this release is refused. ` +
+          `Complete the reviewed collaboration apply/activate sequence for this scope, then retry. Nothing was modified.`,
+      );
+    }
+    return release(db);
+  });
 }
