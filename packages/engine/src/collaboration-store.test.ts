@@ -13306,7 +13306,7 @@ describe("store composite-abandon", () => {
   }, 30_000);
 });
 
-describe("store composite-abandon — remote reservations", () => {
+describe("store composite-abandon - remote reservations", () => {
   test("an enqueued entry is provably unsent: the release abandons it and records the evidence", async () => {
     const cache = await remoteAbandonFixture("abandon-remote-enqueued");
     const operationId = "abandon-remote-enqueued";
