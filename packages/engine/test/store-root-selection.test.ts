@@ -9,7 +9,6 @@ import { resolveProcessHarnessDir } from "../src/coordination.js";
 import { upgradeStoreMinimal } from "../src/execution-minimal-import.js";
 import { readExecutionState } from "../src/execution-store.js";
 import { ensureCollaborationAuthority } from "../src/store-activation.js";
-import { openCollaborationStore, readCollaborationAuthority, writeCollaborationBinding } from "../src/collaboration-store.js";
 import { initializeStore, openStore, upgradeStore, type StoreContext } from "../src/store-db.js";
 import { planFrontMatter } from "../src/plan-frontmatter.test-support.js";
 
@@ -46,20 +45,18 @@ async function authorityFacts(context: StoreContext) {
   const authority = await readExecutionState(context);
   const catalog = await listCatalog(context);
   const handle = await openStore(context, "read");
-  const collaboration = await openCollaborationStore(context, "read");
   try {
     return {
       storeId: authority.storeId,
       epoch: authority.epoch,
       root: authority.data.root,
       workflowIds: authority.data.workflows.map((workflow) => workflow.state.id),
-      revisions: readCatalogStoreVersionsOn(collaboration.db),
+      revisions: readCatalogStoreVersionsOn(handle.db),
       catalogRows: catalog.items.map(({ kind, id, title, relativePath, revision }) => ({ kind, id, title, relativePath, revision })),
       catalogTotal: catalog.total,
     };
   } finally {
     handle.close();
-    collaboration.close();
   }
 }
 
@@ -83,7 +80,6 @@ describe("explicit store-root selection", () => {
     expect(existsSync(selected.harnessDir)).toBe(shape === "empty");
     if (shape === "empty") expect(readdirSync(selected.harnessDir)).toEqual([]);
 
-    writeCollaborationBinding(selected, await readCollaborationAuthority(selected));
     // The supported empty-workspace upgrade creates even a missing selected
     // directory, then initializes/activates that store, not the alternative.
     const recovered = await upgradeStoreMinimal({ context: selected, operator: "fixture-operator", operationId: "recover-selected" });
@@ -106,7 +102,6 @@ describe("explicit store-root selection", () => {
     } finally {
       own.close();
     }
-    writeCollaborationBinding(selected, await readCollaborationAuthority(selected));
     writeFileSync(join(selected.harnessDir, "plans", "selected.md"), planFrontMatter("selected", "# Selected plan\n"));
     await registerCatalogEntity(
       selected,
@@ -116,9 +111,8 @@ describe("explicit store-root selection", () => {
     const catalog = await readCatalogCompleteness(selected, ["plans"]);
     expect(catalog.ok).toBe(true);
     expect(catalog.discovered).toBe(1);
-    expect(catalog.registered).toBe(2);
-    expect((await listCatalog(selected)).items.map((item) => item.id).sort()).toEqual(["alternative", "selected"]);
-    const after = await authorityFacts(alternative);
-    expect({ storeId: after.storeId, epoch: after.epoch }).toEqual({ storeId: before.storeId, epoch: before.epoch });
+    expect(catalog.registered).toBe(1);
+    expect((await listCatalog(selected)).items.map((item) => item.id)).toEqual(["selected"]);
+    expect(await authorityFacts(alternative)).toEqual(before);
   });
 });
