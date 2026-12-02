@@ -69,8 +69,8 @@ beforeAll(async () => {
   mkdirSync(context.harnessDir!, { recursive: true });
   await initializeCollaborationStore(resolveCollaborationLocation(context));
   db = new DatabaseSync(activateLocation(context));
-  db.prepare("insert into catalog_entities(kind,id,title,root_kind,relative_path,registered_at,updated_at) values('project',?,?,'projects',?,'now','now')").run(projectId,"Test project",`${projectId}/roadmap.md`);
-  db.prepare("insert into catalog_entities(kind,id,title,root_kind,relative_path,registered_at,updated_at) values('project',?,?,'projects',?,'now','now')").run(otherProjectId,"Other project",`${otherProjectId}/roadmap.md`);
+  db.prepare("insert into projects(project_id,title,description,relative_path,lifecycle,revision,registered_at,updated_at) values(?,?,null,?,'active',1,'now','now')").run(projectId,"Test project",`${projectId}/roadmap.md`);
+  db.prepare("insert into projects(project_id,title,description,relative_path,lifecycle,revision,registered_at,updated_at) values(?,?,null,?,'active',1,'now','now')").run(otherProjectId,"Other project",`${otherProjectId}/roadmap.md`);
 });
 afterAll(() => { db.close(); homeSpy?.mockRestore(); rmSync(root,{recursive:true,force:true}); });
 

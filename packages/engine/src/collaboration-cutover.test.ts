@@ -232,8 +232,8 @@ async function seedSource(repo: string): Promise<{ context: StoreContext; storeI
   try {
     const db = handle.db;
     db.exec(`
-insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at)
-values ('project', 'p-one', 'Project One', 'projects', 'p-one/roadmap.md', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
+insert into catalog_project_identity_legacy(id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash)
+values ('p-one', 'Project One', null, 'p-one/roadmap.md', 'active', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', null);
 insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at)
 values ('plan', 'plan-one', 'Plan One', 'plans', 'plan-one.md', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
 insert into catalog_entities(kind, id, title, root_kind, relative_path, document_kind, registered_at, updated_at)
@@ -323,8 +323,7 @@ async function stagedRows(location: CollaborationLocation): Promise<StagedRows> 
   return readCollaborationStage(location, ({ db, authority }) => {
     const rows: Record<string, Array<Record<string, unknown>>> = {};
     for (const table of [
-      "catalog_entities",
-      "catalog_links",
+      "projects",
       "issues",
       "issue_counter",
       "occurrences",
@@ -386,11 +385,20 @@ function ids(rows: Array<Record<string, unknown>>, column: string): string[] {
   return rows.map((row) => String(row[column])).sort();
 }
 
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).filter((key) => record[key] !== undefined).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`;
+}
+
 describe("collaboration cutover", () => {
   test("a combined source below the cutover source floor is refused with the store-upgrade recovery", async () => {
     const repo = makeRepo("https://github.com/acme/cutover-below-floor.git");
     const context = contextAt(repo);
-    const db = historicalStore(context.harnessDir, MIGRATIONS.length - 1);
+    const floor = MIGRATIONS.find((migration) => migration.name === "milestone-effort-sessions")!.version;
+    const db = historicalStore(context.harnessDir, floor - 1);
     db.close();
     const refusal = await refusalOf(() => planCollaborationCutover(context));
     expect(refusal.code).toBe("collaboration.cutover-required");
@@ -413,13 +421,13 @@ describe("collaboration cutover", () => {
     expect(receipt.target).toMatchObject({ repoKey: "github.com/acme/cutover-stage", mode: "local", epoch: 1 });
 
     const staged = await stagedRows(location);
-    expect(staged.authority).toMatchObject({ state: "staged", revision: 7, catalogRevision: 3 });
+    expect(staged.authority).toMatchObject({ state: "staged", revision: 7, catalogRevision: 0 });
     expect(ids(staged.rows.issues!, "id")).toEqual(["I-000001", "I-000002"]);
     expect(staged.rows.issues!.find((row) => row.id === "I-000001")?.milestone_id).toBe("m-one");
     expect(staged.rows.issues!.find((row) => row.id === "I-000002")?.disposition).toBe("resolved");
     expect(staged.rows.issue_counter![0]?.next_value).toBe(3);
-    expect(ids(staged.rows.catalog_entities!, "id")).toEqual(["doc-one", "p-one", "plan-one"]);
-    expect(staged.rows.catalog_links).toHaveLength(2);
+    expect(ids(staged.rows.projects!, "project_id")).toEqual(["p-one"]);
+    expect(staged.rows.projects![0]).toMatchObject({ title: "Project One", relative_path: "p-one/roadmap.md" });
     expect(ids(staged.rows.issue_transitions!, "to_disposition")).toEqual(["resolved"]);
     expect(staged.rows.project_bindings![0]?.remote_project).toBe("acme/eng");
     expect(staged.foreignKeyViolations).toEqual([]);
@@ -434,17 +442,15 @@ describe("collaboration cutover", () => {
     }
   });
 
-  test("a source roadmap document is copied as other, and the fence drops the roadmap table", async () => {
+  test("the catalog stays in the combined source and the fence drops only collaboration tables", async () => {
     const repo = makeRepo("https://github.com/acme/cutover-roadmap-source.git");
     const source = await seedSource(repo);
     const location = locationAt(repo);
-    // see packages/engine/src/collaboration-cutover.test.ts - // note: A combined source still carries both the retired marker row and the roadmap table that
-    // immutable execution-store migration 6 created.
     const seeded = await openStore(source.context, "write");
     try {
       seeded.db.exec(`
 insert into catalog_entities(kind, id, title, root_kind, relative_path, document_kind, revision, registered_at, updated_at)
-values ('document', 'doc-roadmap', 'Roadmap', 'projects', 'p-one/roadmap.md', 'roadmap', 5, '2026-09-02T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
+values ('document', 'doc-roadmap', 'Roadmap', 'projects', 'p-one/roadmap.md', 'other', 5, '2026-09-02T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
 insert into project_roadmaps(project_id, content_markdown, content_hash, revision, updated_at)
 values ('p-one', '# Roadmap', 'roadmap-hash', 1, '2026-11-21T00:00:00.000Z');
 `);
@@ -455,22 +461,10 @@ values ('p-one', '# Roadmap', 'roadmap-hash', 1, '2026-11-21T00:00:00.000Z');
     const manifest = await planCollaborationCutover(source.context);
     expect(manifest.blockers).toEqual([]);
     expect((await applyCollaborationCutover(source.context, manifest)).phase).toBe("verified");
-    // see packages/engine/src/collaboration-cutover.test.ts - // invariant: The retired kind becomes `other` on the combined-to-lane path with its identity,
-    // revision and registration intact - the lane's CHECK no longer admits the value.
     const staged = await stagedRows(location);
-    // see packages/engine/src/collaboration-cutover.test.ts - // invariant: Only the retired KIND changes: identity, revision and the registration instant are
-    // the source row's own values, so the registration is preserved rather than re-created.
-    expect(staged.rows.catalog_entities!.find((row) => row.id === "doc-roadmap")).toMatchObject({
-      document_kind: "other",
-      kind: "document",
-      relative_path: "p-one/roadmap.md",
-      revision: 5,
-      registered_at: "2026-09-02T00:00:00.000Z",
-      updated_at: "2026-11-21T00:00:00.000Z",
-    });
+    expect(staged.rows.projects!.map((row) => row.project_id)).toEqual(["p-one"]);
     expect(staged.foreignKeyViolations).toEqual([]);
 
-    // see packages/engine/src/collaboration-cutover.test.ts - // invariant: Activation fences the source and drops the retired table with it, child first.
     expect((await activateCollaborationCutover(source.context, manifest, cutoverOptions(source.context, manifest.source))).phase).toBe("active");
     const fenced = await openStore(source.context, "read");
     try {
@@ -478,13 +472,16 @@ values ('p-one', '# Roadmap', 'roadmap-hash', 1, '2026-11-21T00:00:00.000Z');
         (row) => row.name,
       );
       expect(tables).not.toContain("project_roadmaps");
-      expect(tables).not.toContain("catalog_entities");
+      expect(tables).toContain("catalog_entities");
+      expect(
+        fenced.db.prepare("select document_kind, revision from catalog_entities where id = 'doc-roadmap'").get(),
+      ).toEqual({ document_kind: "other", revision: 5 });
     } finally {
       fenced.close();
     }
   });
 
-  test("pending catalog and mirror work block the manifest and its apply", async () => {
+  test("an open mirror run blocks the manifest and its apply", async () => {
     const repo = makeRepo("https://github.com/acme/cutover-pending.git");
     const source = await seedSource(repo);
     const seed = await openStore(source.context, "write");
@@ -503,7 +500,7 @@ values ('op-pending', 'op-hash', 'prepared', '{}', '{}', '{}', '2026-11-21T00:00
     const subjects = manifest.blockers.map((blocker) => blocker.subject);
     expect(manifest.blockers.every((blocker) => blocker.code === "collaboration.cutover-not-quiescent")).toBe(true);
     expect(subjects.some((subject) => subject.includes("mirror run"))).toBe(true);
-    expect(subjects.some((subject) => subject.includes("op-pending"))).toBe(true);
+    expect(subjects.some((subject) => subject.includes("op-pending"))).toBe(false);
 
     await expect(applyCollaborationCutover(source.context, manifest)).rejects.toMatchObject({
       code: "collaboration.cutover-not-quiescent",
@@ -511,7 +508,7 @@ values ('op-pending', 'op-hash', 'prepared', '{}', '{}', '{}', '2026-11-21T00:00
     expect(existsSync(locationAt(repo).dbPath)).toBe(false);
   });
 
-  test("a settled aborted catalog journal is not pending work", async () => {
+  test("catalog journals never block the cutover", async () => {
     const repo = makeRepo("https://github.com/acme/cutover-journal-settled.git");
     const source = await seedSource(repo);
     const seed = await openStore(source.context, "write");
@@ -527,21 +524,32 @@ values ('op-prepared', 'prepared-hash', 'prepared', '{}', '{}', '{}', '2026-11-2
     }
 
     const manifest = await planCollaborationCutover(source.context);
-    const subjects = manifest.blockers.map((blocker) => blocker.subject);
-    expect(subjects.filter((subject) => subject.includes("catalog operation"))).toHaveLength(1);
-    expect(subjects.some((subject) => subject.includes("op-prepared"))).toBe(true);
-    expect(subjects.some((subject) => subject.includes("op-aborted"))).toBe(false);
-    expect(subjects.find((subject) => subject.includes("op-prepared"))).toContain("prepared");
+    expect(manifest.blockers).toEqual([]);
+    expect((await applyCollaborationCutover(source.context, manifest)).phase).toBe("verified");
+  });
 
-    const settled = await openStore(source.context, "write");
-    try {
-      settled.db.exec("delete from catalog_operations where operation_id = 'op-prepared'");
-    } finally {
-      settled.close();
-    }
-    const replanned = await planCollaborationCutover(source.context);
-    expect(replanned.blockers).toEqual([]);
-    expect((await applyCollaborationCutover(source.context, replanned)).phase).toBe("verified");
+  test("a manifest planned before the catalog home is refused by evidence, never mis-applied", async () => {
+    const repo = makeRepo("https://github.com/acme/cutover-old-manifest.git");
+    const source = await seedSource(repo);
+    const plan = await planCollaborationCutover(source.context);
+    const counts = { ...plan.counts, catalog_entities: 3, catalog_links: 2, catalog_operations: 1 };
+    const body = {
+      version: plan.version,
+      source: plan.source,
+      repoKey: plan.repoKey,
+      mode: plan.mode,
+      counts,
+      sourceDigest: plan.sourceDigest,
+      blockers: plan.blockers.map((blocker) => ({ code: blocker.code, subject: blocker.subject })),
+    };
+    const manifestId = createHash("sha256").update(canonicalJson(body)).digest("hex").slice(0, 32);
+    const stale = { ...plan, counts, manifestId };
+
+    const refusal = await refusalOf(() => applyCollaborationCutover(source.context, stale));
+    expect(refusal.code).toBe("collaboration.cutover-conflict");
+    expect(refusal.message).toContain("before the catalog home moved");
+    expect(refusal.message).toContain("store collaboration plan");
+    expect(existsSync(locationAt(repo).dbPath)).toBe(false);
   });
 
   test("a repeated identical apply reuses the verified receipt and copies once", async () => {
@@ -640,7 +648,7 @@ values ('I-000003', 'p-one', 'Late finding', 'bug', 'low', 'open', 'late', 'stay
     expect(receipt.activatedAt).toBeDefined();
 
     const active = await readCollaborationAuthority(source.context);
-    expect(active).toMatchObject({ state: "active", storeId: receipt.target.storeId, revision: 7, catalogRevision: 3 });
+    expect(active).toMatchObject({ state: "active", storeId: receipt.target.storeId, revision: 7, catalogRevision: 0 });
   });
 
   test("an exact activation replay returns the recorded receipt", async () => {
@@ -765,7 +773,7 @@ values ('I-000003', 'p-one', 'Late finding', 'bug', 'low', 'open', 'late', 'stay
       storeId: activated.target.storeId,
       epoch: activated.target.epoch,
       revision: 7,
-      catalogRevision: 3,
+      catalogRevision: 0,
     });
     await expect(openStore(cloneContext, "read")).rejects.toMatchObject({ code: "store.not-initialized" });
   });
@@ -1505,7 +1513,7 @@ values ('incomplete-op', 'incomplete-hash', '{"verdict":"upgraded","importedIds"
     }
 
     const staged = await stagedRows(location);
-    expect(staged.authority).toMatchObject({ state: "active", revision: 7, catalogRevision: 3 });
+    expect(staged.authority).toMatchObject({ state: "active", revision: 7, catalogRevision: 0 });
     expect(staged.rows.issues!.map((row) => ({ id: row.id, disposition: row.disposition, revision: row.revision }))).toEqual(
       historyBefore,
     );
@@ -1614,6 +1622,7 @@ values ('incomplete-op', 'incomplete-hash', '{"verdict":"upgraded","importedIds"
           "'target-store', 1, '/tmp/pre-fence.db', '2026-11-21T00:00:00.000Z')",
       );
       fenced.exec("drop table project_milestones");
+      fenced.exec("drop table project_roadmaps");
     } finally {
       fenced.close();
     }
@@ -1633,6 +1642,7 @@ values ('incomplete-op', 'incomplete-hash', '{"verdict":"upgraded","importedIds"
     const unfenced = historicalStore(damaged.harnessDir, MIGRATIONS.length - 1);
     try {
       unfenced.exec("drop table project_milestones");
+      unfenced.exec("drop table project_roadmaps");
     } finally {
       unfenced.close();
     }

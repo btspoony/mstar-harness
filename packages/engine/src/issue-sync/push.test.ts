@@ -72,7 +72,7 @@ async function openedStore(name: string): Promise<{ db: StoreDb; harnessDir: str
   const db = await connect(location.dbPath, "write", busyTimeoutMs(), { noCreate: true, keepJournalMode: true });
   db.exec("begin immediate");
   db.prepare(
-    "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) values('project', ?, 'Push', 'projects', ?, 'now', 'now')",
+    "insert into projects(project_id, title, relative_path, registered_at, updated_at) values (?, 'Push', ?, 'now', 'now')",
   ).run(PROJECT, PROJECT + "/roadmap.md");
   return {
     db,

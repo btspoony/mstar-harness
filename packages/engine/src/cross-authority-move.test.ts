@@ -16,6 +16,8 @@ import {
   frozenMoveRefusal,
   isForwardMoveTransition,
   moveAcrossAuthorities,
+  moveCopyOfRemoteSubject,
+  portableSubjectOfCopy,
   publishMove,
   readIssueMove,
   recordIssueMove,
@@ -419,8 +421,8 @@ async function destinationLane(projectId: string): Promise<{ repoKey: string; lo
   await writeCollaborationStage(location, ({ db }) => {
     db.prepare("update collaboration_meta set authority_state = 'active' where id = 1").run();
     db.prepare(
-      "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) " +
-        "values ('project', ?, ?, 'projects', ?, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z')",
+      "insert into projects(project_id, title, description, relative_path, lifecycle, revision, registered_at, updated_at) " +
+        "values (?, ?, null, ?, 'active', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z')",
     ).run(projectId, projectId, `projects/${projectId}`);
   });
   return { repoKey, location };
@@ -1782,8 +1784,8 @@ describe("cross-authority move phase engine", () => {
       try {
         peer.db
           .prepare(
-            "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) " +
-              "values ('project', 'p-dest', 'p-dest', 'projects', 'projects/p-dest', '2026-11-21T00:00:00.000Z', " +
+            "insert into projects(project_id, title, description, relative_path, lifecycle, revision, registered_at, updated_at) " +
+              "values ('p-dest', 'p-dest', null, 'projects/p-dest', 'active', 1, '2026-11-21T00:00:00.000Z', " +
               "'2026-11-21T00:00:00.000Z')",
           )
           .run();
@@ -2179,5 +2181,60 @@ describe("cross-authority move package surface", () => {
     ]) {
       expect(surface[name]).toBeUndefined();
     }
+  });
+});
+
+describe("portable project-move history", () => {
+  test("carries occurredAt and recordedAt through the observed-subject round trip", () => {
+    const occurredAt = "2026-01-02T03:04:05.000Z";
+    const recordedAt = "2026-02-03T04:05:06.500Z";
+    const observed = {
+      projectId: "project-a",
+      issueRef: "mstar:issue:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      generation: 1,
+      storeRevision: 1,
+      fields: {
+        title: "Issue",
+        kind: "bug",
+        severity: "high",
+        disposition: "open",
+        impact: "impact",
+        acceptance: "acceptance",
+        revision: 3,
+        createdAt: occurredAt,
+        updatedAt: recordedAt,
+      },
+      occurrences: [],
+      transitions: [],
+      relations: [],
+      provenance: [],
+      projectMoves: [
+        {
+          fromProject: "project-a",
+          toProject: "project-b",
+          actor: "dev",
+          reason: "moved",
+          occurredAt,
+          recordedAt,
+          issueRevision: 3,
+        },
+        { fromProject: "project-b", toProject: "project-a", actor: "dev", reason: "older", occurredAt, issueRevision: 2 },
+      ],
+    };
+    const copy = moveCopyOfRemoteSubject(observed);
+    expect(copy.projectMoves.map((row) => [row.occurred_at, row.recorded_at])).toEqual([
+      [occurredAt, recordedAt],
+      [occurredAt, occurredAt],
+    ]);
+    const subject = portableSubjectOfCopy(copy, {
+      revision: "preserve",
+      milestoneId: "source",
+      appendProjectMove: false,
+    });
+    const moves = subject.projectMoves as Array<Record<string, unknown>>;
+    expect(moves.map((row) => [row.occurredAt, row.recordedAt])).toEqual([
+      [occurredAt, recordedAt],
+      [occurredAt, occurredAt],
+    ]);
   });
 });

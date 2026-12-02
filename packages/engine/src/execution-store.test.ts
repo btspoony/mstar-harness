@@ -305,8 +305,17 @@ describe("execution-schema: append-only coverage migration", () => {
         expect(all(db, "select kind, id, revision from catalog_entities order by kind, id")).toEqual([
           { kind: "document", id: "doc-1", revision: 3 },
           { kind: "plan", id: "plan-1", revision: 5 },
-          { kind: "project", id: "proj-1", revision: 2 },
         ]);
+        // see docs/specs/architecture/collaboration-authority.md — legacy project identity is preserved for cutover, not served as an execution entity.
+        expect(
+          one(db, "select id, title, relative_path, lifecycle, revision from catalog_project_identity_legacy"),
+        ).toEqual({
+          id: "proj-1",
+          title: "Project",
+          relative_path: "projects/proj-1/roadmap.md",
+          lifecycle: "active",
+          revision: 2,
+        });
         expect(scalar(db, "select count(*) as n from catalog_links")).toBe(2);
         expect(one(db, "select workflow_id, catalog_revision from catalog_execution_bindings")).toEqual({
           workflow_id: "wf-legacy",
@@ -875,7 +884,9 @@ describe("execution-initialize: \u00A73 create-only empty execution authority", 
     try {
       expect(scalar(raw, "select count(*) as n from issues")).toBe(1);
       expect(scalar(raw, "select count(*) as n from occurrences")).toBe(1);
-      expect(scalar(raw, "select count(*) as n from catalog_entities")).toBe(3);
+      // see docs/specs/architecture/collaboration-authority.md — migration 24 keeps only non-project rows in the execution catalog.
+      expect(scalar(raw, "select count(*) as n from catalog_entities")).toBe(2);
+      expect(scalar(raw, "select count(*) as n from catalog_project_identity_legacy")).toBe(1);
       expect(scalar(raw, "select count(*) as n from execution_workflows")).toBe(0);
       expect(
         one(raw, "select authority_state, authority_epoch, revision, catalog_revision from store_meta where id = 1"),
@@ -2003,12 +2014,12 @@ describe("execution-domain: \u00A73 workflow creation, sealed input and authorit
   test("an unrelated current catalog edit never rewrites the sealed input", async () => {
     const { context } = await freshStore("domain-sealed-input");
     const initialized = await readExecutionState(context);
-    const catalogAuthority = await readCollaborationAuthority(context);
     const planRevision = await registerPlan(context, "p-1");
     await registerPlan(context, "p-2");
     const row = planRow("p-1");
+    // see docs/specs/architecture/collaboration-authority.md — the pin names store.db, which now carries the catalog.
     const pin: CatalogExecutionPin = {
-      store_id: catalogAuthority.storeId,
+      store_id: initialized.storeId,
       entity_revision: planRevision,
       document_hash: executionInputHash(row, "p-1"),
       relation_hash: "0".repeat(64),
@@ -2026,8 +2037,8 @@ describe("execution-domain: \u00A73 workflow creation, sealed input and authorit
       return { store_id: parsed.store_id, entity_revision: parsed.entity_revision };
     };
     const before = await sealedSelection();
-    expect(before).toEqual({ store_id: catalogAuthority.storeId, entity_revision: planRevision });
-    const catalogRevisionBefore = (await readCollaborationAuthority(context)).catalogRevision;
+    expect(before).toEqual({ store_id: initialized.storeId, entity_revision: planRevision });
+    const catalogRevisionBefore = executionFootprint(context).catalogRevision;
 
     // The CURRENT catalog moves: an unrelated plan entity is renamed, which
     // bumps its entity revision and the catalog revision.
@@ -2038,7 +2049,7 @@ describe("execution-domain: \u00A73 workflow creation, sealed input and authorit
       1,
       { operationId: "rename-p-2", actor: "execution-store.test" },
     );
-    expect((await readCollaborationAuthority(context)).catalogRevision).not.toBe(catalogRevisionBefore);
+    expect(executionFootprint(context).catalogRevision).not.toBe(catalogRevisionBefore);
 
     // The sealed selection is still the one captured at creation, and the
     // authoritative read keeps serving it beside the renamed entity.

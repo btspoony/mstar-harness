@@ -1,56 +1,28 @@
 import {
   CatalogError,
-  linkCatalogEntitiesOn,
+  linkCatalogEntitiesWithoutJournal,
   readCatalogStoreVersionsOn,
-  registerCatalogEntityOn,
-  type CatalogEntityInput,
+  registerCatalogEntityWithoutJournal,
   type CatalogKey,
-  type CatalogLinkInput,
-  type CatalogReceipt,
-  type ComposedStoreRevision,
 } from "./catalog.js";
-import {
-  advanceCollaborationRevision,
-  hasPreparedCompositeIntent,
-  noteOutstandingAcknowledgement,
-  repairCompositeAcknowledgement,
-  remoteCompositeOperationId,
-  reserveCompositeIntent,
-  runCollaborationComposite,
-  type CompositeIntent,
-  type CompositeKey,
-} from "./collaboration-operations.js";
-import {
-  openCollaborationStore,
-  readCollaborationAuthority,
-  readRemoteCacheAuthority,
-  withRemoteCacheWriteHeld,
-  type CollaborationStamp,
-} from "./collaboration-store.js";
-import { resolveCollaborationLocation } from "./collaboration-identity.js";
-import { prepareRemoteProjectWrite, readRemoteIntent, type RemoteIntentRead } from "./collaboration-remote.js";
 import {
   assertRegisteredCompassDocument,
   assertRegisteredPlanDocuments,
   bindingInputOf,
   canonicalRegistrationIdentity,
   normalizeIterationPlanPaths,
-  openSplitJournal,
-  pendingRegistrationInTransaction,
+  pendingRegistrationOf,
   refusePendingRegistration,
   resolveCatalogExecutionPlan,
-  withSplitJournal,
   workflowEntryOf,
   writeBinding,
   type CatalogExecutionCatalogDelta,
-  type CatalogExecutionPlan,
   type CatalogExecutionReceipt,
   type CatalogExecutionRequest,
   type CatalogExecutionWorkflow,
-  type SplitJournal,
 } from "./catalog-registration.js";
 import { isPlainObject } from "./coordination-write.js";
-import { readCatalogPlanSelection } from "./coordination.js";
+import { catalogPlanSelectionOn } from "./coordination.js";
 import { canonicalRegisteredPlanPath } from "./plan-path.js";
 import { relative, sep } from "node:path";
 import {
@@ -70,7 +42,7 @@ import {
   type ExecutionToken,
   type ExecutionTransaction,
 } from "./execution-store.js";
-import { StoreError, openStore, type StoreDb } from "./store-db.js";
+import { StoreError } from "./store-db.js";
 import { selectSemanticFields, type SemanticSelection } from "./recovery-intent.js";
 import { createHash } from "node:crypto";
 import { derivePlanRegistration, stableJson } from "./workflow.js";
@@ -307,25 +279,6 @@ function priorReleaseDelta(workflow: CatalogExecutionWorkflow): CatalogExecution
   };
 }
 
-let registrationJournalGapForTest: (() => void) | undefined;
-export function setRegistrationJournalGapForTest(callback: (() => void) | undefined): void {
-  registrationJournalGapForTest = callback;
-}
-
-let registrationSettlementGapForTest: (() => void | Promise<void>) | undefined;
-export function setRegistrationSettlementGapForTest(
-  callback: (() => void | Promise<void>) | undefined,
-): void {
-  registrationSettlementGapForTest = callback;
-}
-
-let registrationAbsenceGapForTest: (() => void | Promise<void>) | undefined;
-export function setRegistrationAbsenceGapForTest(
-  callback: (() => void | Promise<void>) | undefined,
-): void {
-  registrationAbsenceGapForTest = callback;
-}
-
 /**
  * §7 register one execution lifecycle together with its reviewed catalog delta,
  * atomically, on an ACTIVE execution authority.
@@ -384,894 +337,7 @@ export async function commitExecutionRegistration(
   const replayForms = registrationReplayForms(context.caller, identity);
   const replayHashes = replayForms.map((form) => form.hash);
   const requestHash = replayHashes[0]!;
-  const legacyRequestHash = replayHashes[1] ?? null;
 
-  const preflight = await withExecutionTransaction(context, (tx) => {
-    assertActiveExecutionAuthority(
-      tx,
-      `state: ${tx.execution.authorityState}; registration requires the active execution authority. ` +
-        `Upgrade required: mstar store upgrade --operator <name>.`,
-    );
-    return readOperationReplay<CatalogExecutionReceipt>(tx, {
-      operationId: identity.operationId,
-      requestHash,
-      legacyRequestHash: replayHashes,
-      workflowId: identity.workflow.workflowId,
-      planId: null,
-      token: { kind: "root", key: [] },
-    });
-  });
-  if (preflight !== null) {
-    return noteOutstandingAcknowledgement(
-      preflight.data,
-      await repairCompositeAcknowledgement(context, {
-        executionStoreId: preflight.storeId,
-        executionEpoch: preflight.epoch,
-        operationId: identity.operationId,
-      }),
-    );
-  }
-
-  const remote = resolveCollaborationLocation(context).mode === "remote";
-  let remoteSettlements: readonly RegistrationSettlement[] = [];
-  let remoteResumeRequest: CatalogExecutionRequest | null = null;
-  let remoteAbsentReservations: readonly RegistrationReservation[] = [];
-  if (remote) {
-    const decision = await prepareRemoteRegistration(context, request, identity, requestHash, replayForms);
-    if (decision.kind === "done") return decision.receipt;
-    remoteSettlements = decision.settlements;
-    remoteResumeRequest = decision.request;
-    remoteAbsentReservations = decision.absentReservations;
-  }
-  const runComposite = (): Promise<CatalogExecutionReceipt> =>
-    commitCompositeRegistration(
-      context,
-      request,
-      identity,
-      requestHash,
-      legacyRequestHash,
-      remote,
-      remoteSettlements,
-      remoteResumeRequest,
-    );
-  if (remote && remoteAbsentReservations.length > 0) {
-    return withAbsentReservationLane(context, remoteAbsentReservations, runComposite);
-  }
-  return runComposite();
-}
-
-async function commitCompositeRegistration(
-  context: ExecutionContext,
-  request: CatalogExecutionRequest & { expected: ExecutionToken },
-  identity: CatalogExecutionRequest,
-  requestHash: string,
-  legacyRequestHash: string | null,
-  remote: boolean,
-  remoteSettlements: readonly RegistrationSettlement[],
-  remoteResumeRequest: CatalogExecutionRequest | null,
-): Promise<CatalogExecutionReceipt> {
-  const journalProject = remote ? remoteRegistrationProject(request.workflow) : null;
-  if (remote && journalProject === null) {
-    throw new CatalogError(
-      "catalog.invalid-entity",
-      "A remote registration publishes its catalog delta into one project journal, so the reviewed workflow must name " +
-        "exactly one project (a plan's `project`, or one iteration project). Split a multi-project iteration into one " +
-        "registration per project. Nothing was reserved.",
-    );
-  }
-  const splitJournal = await openSplitJournal(context);
-  const prepared = await withSplitJournal(splitJournal, async () => {
-    const target = await collaborationStamp(context);
-    registrationJournalGapForTest?.();
-    return await withExecutionTransaction(context, (tx) => {
-      const replayed = readOperationReplay<CatalogExecutionReceipt>(tx, {
-        operationId: identity.operationId,
-        requestHash,
-        legacyRequestHash,
-        workflowId: identity.workflow.workflowId,
-        planId: null,
-        token: { kind: "root", key: [] },
-      });
-      if (replayed !== null) return { kind: "replay" as const, receipt: replayed };
-
-      const plan = resolveCatalogExecutionPlan(context, remoteResumeRequest ?? request);
-      const operationId = plan.request.operationId;
-      const creation = resolveCreateWorkflow(context.caller, workflowEntryOf(plan, plan.snapshot), plan.snapshot, operationId);
-      if (remote) {
-        const pinned = creation.plans.filter((entry) => entry.pin !== null);
-        if (pinned.length > 0) {
-          throw new StoreError(
-            "collaboration.mode-unavailable",
-            `Plan ${pinned.map((entry) => entry.planId).join(", ")} carries a catalog pin from a local catalog store, which a ` +
-              `remote registration cannot satisfy. Re-register these plans against the provider project, or drop the pin. ` +
-              `Nothing was reserved.`,
-          );
-        }
-      }
-      assertRegisteredCompassDocument(plan.request.workflow);
-      assertRegisteredPlanDocuments(plan.request.workflow);
-
-      assertExecutionToken(request.expected, {
-        kind: "root",
-        storeId: tx.storeId,
-        epoch: tx.epoch,
-        key: [],
-        revision: tx.execution.revision,
-      });
-
-      const pending = pendingRegistrationInTransaction(splitJournal, tx.db, plan.workflowId);
-      if (pending !== null) refusePendingRegistration(plan.workflowId, pending);
-
-      // Create-only admission: a workflow identity another lifecycle already
-      // holds is a deterministic conflict, so it is refused BEFORE the catalog
-      // delta publishes. `writeExecutionCreation` remains the authoritative check
-      // at finalization; admitting it here is what keeps a duplicate from
-      // publishing an effect and then reporting an unresumable partial. The
-      // wording is kept identical to that guard deliberately.
-      // simplify: a second copy of the create-only guard, not yet composable
-      // because execution-store keeps `assertWorkflowIdentityIsNew` private.
-      // upgrade: export `assertWorkflowIdentityIsNew` from execution-store and
-      // compose the guard, or when a third copy would be required.
-      const existing = tx.db
-        .prepare("select revision from execution_workflows where workflow_id = ?")
-        .get(plan.workflowId) as { revision?: unknown } | undefined;
-      if (existing !== undefined) {
-        throw new ExecutionError(
-          "execution.not-empty",
-          `execution_workflows already holds workflow ${plan.workflowId} (revision ${String(existing.revision)}). A workflow ` +
-            `identity is create-only: re-creating it never restores registry membership, resets revisions or rewrites its ` +
-            `rows. Nothing was created.`,
-        );
-      }
-
-      const key: CompositeKey = { executionStoreId: tx.storeId, executionEpoch: tx.epoch, operationId };
-      const expectedCatalogRevision = frozenCatalogExpectation(tx, key) ?? plan.request.expectedCatalogRevision;
-      const intent: CompositeIntent = {
-        key,
-        kind: "execution-register",
-        requestHash,
-        target,
-        scope: { workflowId: plan.workflowId, planId: null },
-        actor: plan.request.actor,
-        expectedExecution: executionRootTokenOf(tx),
-        frozenPayload: stableJson({
-          operationId,
-          actor: plan.request.actor,
-          workflow: plan.request.workflow,
-          delta: plan.request.delta,
-          expectedCatalogRevision,
-        }),
-      };
-      const reservation = reserveCompositeIntent(tx, intent, { revision: tx.execution.revision });
-      return {
-        kind: "reserved" as const,
-        intent: { ...intent, requestHash: reservation.requestHash },
-        plan,
-        creation,
-        expectedCatalogRevision,
-      };
-    });
-  });
-  if (prepared.kind === "replay") {
-    return noteOutstandingAcknowledgement(
-      prepared.receipt.data,
-      await repairCompositeAcknowledgement(context, {
-        executionStoreId: prepared.receipt.storeId,
-        executionEpoch: prepared.receipt.epoch,
-        operationId: identity.operationId,
-      }),
-    );
-  }
-
-  const { plan, creation, expectedCatalogRevision } = prepared;
-  const pinnedPlanIds = [...new Set(creation.plans.filter((entry) => entry.pin !== null).map((entry) => entry.planId))];
-  const selection = remote ? { storeId: null, planIds: [] } : await readCatalogPlanSelection(context.harnessDir, pinnedPlanIds);
-  const reviewedPlanIds = (plan.request.delta.entities ?? [])
-    .filter((entity) => entity.kind === "plan")
-    .map((entity) => entity.id);
-  const creationCatalog: CreationCatalogSelection = {
-    storeId: selection.storeId,
-    planIds: [...new Set([...selection.planIds, ...reviewedPlanIds])],
-  };
-  return runCollaborationComposite<CatalogExecutionReceipt>(context, prepared.intent, {
-    apply(handle) {
-      const before = readCatalogStoreVersionsOn(handle.db);
-      if (before.catalogRevision !== expectedCatalogRevision) {
-        throw new CatalogError(
-          "catalog.revision-conflict",
-          `the reviewed delta expects catalog revision ${expectedCatalogRevision}, but the collaboration catalog is at ` +
-            `${before.catalogRevision}; nothing was registered.`,
-        );
-      }
-      const composed: ComposedStoreRevision = { committedStoreRevision: advanceCollaborationRevision(handle) };
-      const entities: PublishedRegistrationEntity[] = [];
-      for (const [index, entity] of plan.request.delta.entities.entries()) {
-        const receipt = registerCatalogEntityOn(
-          handle.db,
-          context,
-          entity,
-          { operationId: `${plan.request.operationId}:entity:${index}`, actor: plan.request.actor },
-          composed,
-        );
-        entities.push({
-          reviewed: { kind: entity.kind, id: entity.id },
-          published: { kind: receipt.kind, id: receipt.id, revision: receipt.revision },
-        });
-      }
-      for (const [index, link] of (plan.request.delta.links ?? []).entries()) {
-        linkCatalogEntitiesOn(
-          handle.db,
-          context,
-          link,
-          { operationId: `${plan.request.operationId}:link:${index}`, actor: plan.request.actor },
-          composed,
-        );
-      }
-      return stableJson({ catalogRevision: readCatalogStoreVersionsOn(handle.db).catalogRevision, entities });
-    },
-    async remote(context) {
-      const operationId = remoteCompositeOperationId(prepared.intent.key);
-      return prepareRemoteProjectWrite(context, {
-        projectId: journalProject as string,
-        operationId,
-        executionKey: { ...prepared.intent.key, operationId },
-        reservation: prepared.intent.key,
-        next: (current) => {
-          const entities = current.catalogEntities as Array<Record<string, unknown>>;
-          const nextEntities = [...entities];
-          for (const entity of plan.request.delta.entities) {
-            const desired = portableCatalogRow(entity);
-            const existing = nextEntities.find((row) => row.kind === entity.kind && row.id === entity.id);
-            if (existing !== undefined) {
-              if (!samePortableCatalogRow(existing, desired)) {
-                throw new CatalogError(
-                  "catalog.duplicate",
-                  `${entity.kind} ${entity.id} is already registered in the observed project with different content; ` +
-                    `nothing was enqueued. Settle the reviewed field first with its own remote catalog write ` +
-                    `(\`mstar catalog update ${entity.kind} ${entity.id} --project ${journalProject as string} ` +
-                    `--expect <observed-revision> --operation-id <uuid> --actor <role>\`), dispatch and confirm that ` +
-                    `journal write, re-observe, then reissue this SAME registration: the settled row is adopted ` +
-                    `identically instead of rewritten.`,
-                );
-              }
-              continue;
-            }
-            nextEntities.push(desired);
-          }
-          const known = new Set(nextEntities.map((row) => `${String(row.kind)}:${String(row.id)}`));
-          let nextLinks = [...(current.catalogLinks as Array<Record<string, unknown>>)];
-          for (const link of plan.request.delta.links ?? []) {
-            for (const endpoint of [link.from, link.to]) {
-              if (!known.has(`${endpoint.kind}:${endpoint.id}`)) {
-                throw new CatalogError(
-                  "catalog.link-refused",
-                  `${endpoint.kind} ${endpoint.id} is not registered in the observed project; a dangling link is never published.`,
-                );
-              }
-            }
-            const desired = portableCatalogLink(link);
-            nextLinks = [...nextLinks.filter((row) => !samePortableLinkEndpoints(row, desired)), desired];
-          }
-          return { ...current, catalogEntities: nextEntities, catalogLinks: nextLinks };
-        },
-        origin: {
-          verb: "execution-register",
-          request: { projectId: journalProject, delta: plan.request.delta },
-        },
-      });
-    },
-    finalize(tx, receipt) {
-      const facts = remote
-        ? remoteRegistrationFacts(receipt.facts, plan.request.delta)
-        : registrationEffectFacts(receipt.facts);
-      const binding = plan.request.delta.binding;
-      const bound = facts.entities.find(
-        (entity) => entity.reviewed.kind === binding.catalogKind && entity.reviewed.id === binding.catalogId,
-      );
-      if (bound === undefined) {
-        throw new StoreError(
-          "store.corrupt",
-          `the committed catalog effect of registration ${JSON.stringify(prepared.intent.key.operationId)} carries no ` +
-            `published row for its binding entity ${binding.catalogKind} ${JSON.stringify(binding.catalogId)}; the binding is ` +
-            `not written from a guessed identity.`,
-        );
-      }
-      const now = new Date().toISOString();
-      if (remote) {
-        declineRegistrationSettlements(tx, remoteSettlements, now);
-        assertNoOtherPreparedRegistration(tx, plan.workflowId, plan.request.operationId);
-      }
-      writeExecutionCreation(tx, { caller: context.caller, creation, catalog: creationCatalog, now });
-      writeBinding(
-        tx.db,
-        plan,
-        bound.published.id,
-        { ...bindingInputOf(plan), id: bound.published.id },
-        receipt.catalogRevision,
-      );
-      const result: CatalogExecutionReceipt = {
-        operationId: plan.request.operationId,
-        workflowId: plan.workflowId,
-        catalogRevision: receipt.catalogRevision,
-        recovered: false,
-      };
-      writeOperationReceipt(tx, {
-        operationId: plan.request.operationId,
-        requestHash: prepared.intent.requestHash,
-        workflowId: plan.workflowId,
-        planId: null,
-        now,
-        receipt: { data: result, token: executionRootTokenOf(tx), storeId: tx.storeId, epoch: tx.epoch },
-        allowReservedIntent: true,
-      });
-      return result;
-    },
-    remoteIds: () => [remoteCompositeOperationId(prepared.intent.key)],
-    abandonedRetry:
-      `reissue this registration for the same workflow under a NEW operation id; remote registration is local execution ` +
-      `only, so the new operation creates the local lifecycle without applying the abandoned provider effect`,
-  });
-}
-
-type PublishedRegistrationEntity = Readonly<{
-  reviewed: CatalogKey;
-  published: Readonly<{ kind: string; id: string; revision: number }>;
-}>;
-
-type RegistrationReservation = Readonly<{ operationId: string; remoteOperationId: string; requestHash: string }>;
-type RemoteEffectState = RemoteIntentRead | "absent";
-
-function errorCode(error: unknown): string | null {
-  if (error === null || typeof error !== "object" || !("code" in error)) return null;
-  return typeof error.code === "string" ? error.code : null;
-}
-
-function preparedRegistrationRows(
-  db: StoreDb,
-  storeId: string,
-  epoch: number,
-  workflowId: string,
-): RegistrationReservation[] {
-  const rows = db
-    .prepare(
-      "select operation_id, request_hash from execution_collaboration_intents where execution_store_id = ? " +
-        "and execution_epoch = ? and phase = 'prepared' and kind = 'execution-register' and workflow_id = ? " +
-        "order by created_at, operation_id",
-    )
-    .all(storeId, epoch, workflowId) as Array<{ operation_id?: unknown; request_hash?: unknown }>;
-  return rows.flatMap((row) => {
-    if (typeof row.operation_id !== "string" || typeof row.request_hash !== "string") return [];
-    return [
-      {
-        operationId: row.operation_id,
-        remoteOperationId: remoteCompositeOperationId({
-          executionStoreId: storeId,
-          executionEpoch: epoch,
-          operationId: row.operation_id,
-        }),
-        requestHash: row.request_hash,
-      },
-    ];
-  });
-}
-
-async function preparedRegistrationReservations(
-  context: ExecutionContext,
-  workflowId: string,
-): Promise<RegistrationReservation[]> {
-  const handle = await openStore(context, "read");
-  try {
-    return preparedRegistrationRows(handle.db, handle.storeId, handle.epoch, workflowId);
-  } finally {
-    handle.close();
-  }
-}
-
-type DeclinedRegistration = Readonly<{
-  requestHash: string;
-  code: string;
-  message: string;
-  details: Record<string, unknown>;
-}>;
-
-function declinedRegistrationRow(
-  db: StoreDb,
-  storeId: string,
-  epoch: number,
-  workflowId: string,
-  operationId: string,
-): DeclinedRegistration | null {
-  const row = db
-    .prepare(
-      "select request_hash, cause_code, cause_message, cause_details_json from execution_collaboration_intents " +
-        "where execution_store_id = ? and execution_epoch = ? and phase = 'declined' and kind = 'execution-register' " +
-        "and workflow_id = ? and operation_id = ?",
-    )
-    .get(storeId, epoch, workflowId, operationId) as
-    | { request_hash?: unknown; cause_code?: unknown; cause_message?: unknown; cause_details_json?: unknown }
-    | undefined;
-  if (row === undefined) return null;
-  let details: Record<string, unknown> = {};
-  if (typeof row.cause_details_json === "string") {
-    try {
-      const parsed: unknown = JSON.parse(row.cause_details_json);
-      if (isPlainObject(parsed)) details = parsed;
-    } catch {
-      details = {};
-    }
-  }
-  return {
-    requestHash: typeof row.request_hash === "string" ? row.request_hash : "",
-    code: typeof row.cause_code === "string" && row.cause_code !== "" ? row.cause_code : "collaboration.operation-partial",
-    message:
-      typeof row.cause_message === "string" && row.cause_message !== ""
-        ? row.cause_message
-        : `registration operation ${JSON.stringify(operationId)} was declined before any effect`,
-    details,
-  };
-}
-
-function assertNoOtherPreparedRegistration(
-  tx: ExecutionTransaction,
-  workflowId: string,
-  operationId: string,
-): void {
-  const rows = tx.db
-    .prepare(
-      "select operation_id from execution_collaboration_intents where execution_store_id = ? and execution_epoch = ? " +
-        "and phase = 'prepared' and kind = 'execution-register' and workflow_id = ? and operation_id != ? " +
-        "order by created_at",
-    )
-    .all(tx.storeId, tx.epoch, workflowId, operationId) as Array<{ operation_id?: unknown }>;
-  const pending = rows.flatMap((row) => (typeof row.operation_id === "string" ? [row.operation_id] : []));
-  if (pending.length === 0) return;
-  throw new StoreError(
-    "collaboration.operation-partial",
-    `workflow ${JSON.stringify(workflowId)} still has other prepared registration operations ` +
-      `${pending.map((id) => JSON.stringify(id)).join(", ")}. This confirmed settlement is not finalized until every ` +
-      `sibling reservation is settled; nothing was written.`,
-    {
-      operation_id: operationId,
-      pending_operations: pending,
-      recovery:
-        `Inspect each listed operation with \`mstar store collaboration remote outbox-show --harness <abs> ` +
-        `--operation <uuid>\`. An enqueued or unconfirmed sibling must be dispatched with ` +
-        `\`mstar store collaboration remote outbox-dispatch --harness <abs> --operation <uuid>\` and receipted with ` +
-        `\`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\` until confirmed; a ` +
-        `conflicted sibling must be resolved. Only absent, confirmed or abandoned siblings can be settled by the ` +
-        `canonical registration. Then reissue this canonical operation id.`,
-    },
-  );
-}
-
-async function declinedRegistrationReservation(
-  context: ExecutionContext,
-  workflowId: string,
-  operationId: string,
-): Promise<DeclinedRegistration | null> {
-  const handle = await openStore(context, "read");
-  try {
-    return declinedRegistrationRow(handle.db, handle.storeId, handle.epoch, workflowId, operationId);
-  } finally {
-    handle.close();
-  }
-}
-
-/**
- * The settled effect of one reservation: a conflict taken over by a reviewed
- * `outbox-resolve` replacement is read through `resolvedBy` to its terminal
- * intent, with a cycle guard. The first id being absent is the unfrozen case;
- * a missing replacement in a recorded chain is corruption and refuses.
- * see docs/specs/architecture/collaboration-authority.md
- */
-async function remoteEffectState(
-  context: ExecutionContext,
-  remoteOperationId: string,
-): Promise<RemoteEffectState> {
-  const visited = new Set<string>();
-  let cursor = remoteOperationId;
-  for (;;) {
-    if (visited.has(cursor)) {
-      throw new StoreError(
-        "collaboration.unreadable",
-        `the outbox replacement chain from ${JSON.stringify(remoteOperationId)} loops at ${JSON.stringify(cursor)}; ` +
-          `the settled provider effect cannot be classified. Nothing was registered.`,
-        { operation_id: remoteOperationId, cycle_at: cursor },
-      );
-    }
-    visited.add(cursor);
-    let read: RemoteIntentRead;
-    try {
-      read = await readRemoteIntent(context, cursor);
-    } catch (error) {
-      if (errorCode(error) === "remote.intent-not-found" && cursor === remoteOperationId) return "absent";
-      throw error;
-    }
-    if (read.state !== "conflict" || read.resolvedBy === null) return read;
-    cursor = read.resolvedBy;
-  }
-}
-
-function unfrozenRegistrationCause(operationId: string): Readonly<{
-  code: string;
-  message: string;
-  details: Record<string, unknown>;
-}> {
-  return {
-    code: "collaboration.operation-partial",
-    message:
-      `Prepared registration operation ${JSON.stringify(operationId)} froze no provider effect before it was ` +
-      `interrupted, so it was settled locally without a provider intent; remote registration is execution-only.`,
-    details: {
-      operation_id: operationId,
-      recovery: localRegistrationRetryRecovery(),
-    },
-  };
-}
-
-function supersededRegistrationCause(
-  operationId: string,
-  supersededBy: string,
-): Readonly<{ code: string; message: string; details: Record<string, unknown> }> {
-  return {
-    code: "collaboration.operation-partial",
-    message:
-      `Registration operation ${operationId} is superseded by ${supersededBy}; its confirmed provider effect is ` +
-      `durable and is never re-sent.`,
-    details: {
-      operation_id: operationId,
-      superseded_by: supersededBy,
-      recovery:
-        `Registration operation ${supersededBy} owns this workflow. The confirmed provider effect of ` +
-        `${operationId} remains durable and is never re-sent; use a NEW operation id only for a different workflow.`,
-    },
-  };
-}
-
-type RegistrationCause = Readonly<{ code: string; message: string; details: Record<string, unknown> }>;
-
-type RegistrationSettlement = Readonly<{
-  reservation: RegistrationReservation;
-  cause: RegistrationCause;
-}>;
-
-/**
- * Decline the given prepared reservations inside the caller's transaction; returns the ids actually settled.
- * see docs/specs/architecture/collaboration-authority.md
- */
-function declineRegistrationSettlements(
-  tx: ExecutionTransaction,
-  settlements: readonly RegistrationSettlement[],
-  now: string,
-): Set<string> {
-  const settled = new Set<string>();
-  if (settlements.length === 0) return settled;
-  const update = tx.db.prepare(
-    "update execution_collaboration_intents set phase = 'declined', cause_code = ?, cause_message = ?, " +
-      "cause_details_json = ?, updated_at = ? where execution_store_id = ? and execution_epoch = ? " +
-      "and operation_id = ? and phase = 'prepared'",
-  );
-  for (const settlement of settlements) {
-    const result = update.run(
-      settlement.cause.code,
-      settlement.cause.message,
-      JSON.stringify(settlement.cause.details),
-      now,
-      tx.storeId,
-      tx.epoch,
-      settlement.reservation.operationId,
-    ) as { changes?: number | bigint };
-    if (Number(result.changes) > 0) settled.add(settlement.reservation.operationId);
-  }
-  return settled;
-}
-
-function localRegistrationRetryRecovery(): string {
-  return (
-    `Remote registration is local execution only: reissue this registration for the same workflow under a NEW ` +
-    `operation id; the new operation creates the local lifecycle without applying or re-sending the declined ` +
-    `provider effect.`
-  );
-}
-
-function registrationIntentConflict(
-  operationId: string,
-  recordedFingerprint: string,
-  requestedFingerprint: string | null,
-): ExecutionError {
-  return new ExecutionError(
-    "execution.operation-conflict",
-    `operation id ${JSON.stringify(operationId)} is reserved for a different reviewed registration (actor, ` +
-      `workflow or payload differs from the recorded fingerprint). Reissue the original intent under this operation ` +
-      `id, or use a NEW operation id for a different intent. Nothing was registered.`,
-    {
-      operation_id: operationId,
-      recorded_fingerprint: recordedFingerprint,
-      requested_fingerprint: requestedFingerprint,
-      recovery:
-        "Reissue the original registration intent under this operation id, or use a NEW operation id for a different " +
-        "actor, workflow or payload.",
-    },
-  );
-}
-
-function declinedRegistrationReplay(
-  operationId: string,
-  declined: DeclinedRegistration,
-  acceptedHashes: ReadonlyArray<string | null>,
-): Error & { code: string; details: Record<string, unknown> } {
-  const hashes = acceptedHashes.filter((hash): hash is string => typeof hash === "string");
-  if (!hashes.includes(declined.requestHash)) {
-    throw registrationIntentConflict(operationId, declined.requestHash, hashes[0] ?? null);
-  }
-  const supersededBy = typeof declined.details.superseded_by === "string" ? declined.details.superseded_by : null;
-  const recovery =
-    supersededBy === null
-      ? localRegistrationRetryRecovery()
-      : `This reservation was superseded by canonical registration operation ${JSON.stringify(supersededBy)}, which ` +
-        `created the workflow. Operation ${JSON.stringify(operationId)} is closed; its provider intent record is ` +
-        `retained and is never re-sent. No further action is required for this operation id.`;
-  const message =
-    supersededBy === null
-      ? `${declined.message} ${recovery}`
-      : `Registration operation ${JSON.stringify(operationId)} was superseded by canonical operation ` +
-        `${JSON.stringify(supersededBy)}, which created the workflow. This operation id is closed and cannot create ` +
-        `or finalize another lifecycle.`;
-  const error = new Error(message) as Error & {
-    code: string;
-    details: Record<string, unknown>;
-  };
-  error.name = "RecordedCompositeRefusal";
-  error.code = declined.code;
-  error.details = {
-    ...declined.details,
-    operation_id: operationId,
-    phase: "declined",
-    recovery,
-  };
-  return error;
-}
-
-function pendingRegistrationRefusal(
-  workflowId: string,
-  pendingOperationId: string,
-  requestedOperationId: string,
-): StoreError {
-  return new StoreError(
-    "collaboration.operation-partial",
-    `workflow ${JSON.stringify(workflowId)} still has prepared registration operation ` +
-      `${JSON.stringify(pendingOperationId)}; a different operation id (${JSON.stringify(requestedOperationId)}) ` +
-      `cannot start another lifecycle for it. Reissue this same registration with --operation ` +
-      `${pendingOperationId}: that resumes the frozen provider intent until it is confirmed, and no second workflow ` +
-      `is created. Nothing was registered.`,
-    {
-      operation_id: pendingOperationId,
-      requested_operation_id: requestedOperationId,
-      recovery:
-        `Reissue the same registration with --operation ${pendingOperationId}, dispatch and confirm its frozen provider ` +
-        `intent, then reissue it again under that same operation id to finalize the local lifecycle.`,
-    },
-  );
-}
-
-type RegistrationJournal = Readonly<{ splitJournal: SplitJournal | null; checked: boolean }>;
-
-const JOURNAL_FALLBACK_CODES = new Set([
-  "collaboration.not-initialized",
-  "collaboration.repo-identity-unresolved",
-  "collaboration.stale-binding",
-  "collaboration.upgrade-required",
-  "collaboration.cutover-required",
-  "collaboration.unreadable",
-  "collaboration.not-active",
-  "store.corrupt",
-  "store.schema-drift",
-  "store.schema-unsupported",
-  "store.not-initialized",
-]);
-
-let registrationJournalOpenerForTest: (() => Promise<SplitJournal | null>) | undefined;
-export function setRegistrationJournalOpenerForTest(
-  opener: (() => Promise<SplitJournal | null>) | undefined,
-): void {
-  registrationJournalOpenerForTest = opener;
-}
-
-async function openRegistrationJournal(context: ExecutionContext): Promise<RegistrationJournal> {
-  try {
-    const opened = registrationJournalOpenerForTest === undefined
-      ? await openSplitJournal(context)
-      : await registrationJournalOpenerForTest();
-    return { splitJournal: opened, checked: true };
-  } catch (error) {
-    const code = errorCode(error);
-    if (code !== null && JOURNAL_FALLBACK_CODES.has(code)) {
-      return { splitJournal: null, checked: false };
-    }
-    throw error;
-  }
-}
-
-async function withRegistrationJournal<T>(
-  context: ExecutionContext,
-  run: (journal: RegistrationJournal) => Promise<T>,
-): Promise<T> {
-  const journal = await openRegistrationJournal(context);
-  try {
-    return await run(journal);
-  } finally {
-    journal.splitJournal?.close();
-  }
-}
-
-class RegistrationSettlementFailure {
-  constructor(readonly cause: unknown) {}
-}
-
-/**
- * Hold the remote-cache write lane from the absence proof through the execution settlement commit.
- * see docs/specs/architecture/collaboration-authority.md
- */
-async function withAbsentReservationLane<T>(
-  context: ExecutionContext,
-  reservations: readonly RegistrationReservation[],
-  run: () => Promise<T>,
-): Promise<T> {
-  if (reservations.length === 0) return run();
-  try {
-    return await withRemoteCacheWriteHeld(context, async (handle) => {
-      const durable = reservations.filter(
-        (reservation) =>
-          handle.db
-            .prepare("select 1 as found from remote_outbox where operation_id = ?")
-            .get(reservation.remoteOperationId) !== undefined,
-      );
-      if (durable.length > 0) {
-        throw new StoreError(
-          "collaboration.operation-partial",
-          `unfrozen sibling ${durable.map((entry) => JSON.stringify(entry.operationId)).join(", ")} now holds a frozen ` +
-            `provider intent, so it cannot be declined as unfrozen. Nothing was settled.`,
-          {
-            operation_ids: durable.map((entry) => entry.operationId),
-            recovery:
-              "Reissue this registration after the frozen sibling is dispatched and confirmed or resolved; a frozen " +
-              "provider intent is never orphaned.",
-          },
-        );
-      }
-      try {
-        return await run();
-      } catch (error) {
-        throw new RegistrationSettlementFailure(error);
-      }
-    });
-  } catch (error) {
-    if (error instanceof RegistrationSettlementFailure) throw error.cause;
-    if (errorCode(error) === "collaboration.operation-partial") throw error;
-    throw new StoreError(
-      "collaboration.operation-partial",
-      `the remote-cache lane could not prove the unfrozen reservations absent (${errorCode(error) ?? "unreadable cache"}); ` +
-        `nothing was settled.`,
-      {
-        recovery:
-          "Repair the remote cache lane, then reissue this registration; a clean registration with no unfrozen " +
-          "reservation does not require this lane.",
-      },
-    );
-  }
-}
-
-async function prepareRemoteRegistration(
-  context: ExecutionContext,
-  request: CatalogExecutionRequest & { expected: ExecutionToken },
-  identity: CatalogExecutionRequest,
-  requestHash: string,
-  replayForms: readonly RegistrationReplayForm[],
-): Promise<
-  | { kind: "done"; receipt: CatalogExecutionReceipt }
-  | {
-      kind: "resume";
-      settlements: readonly RegistrationSettlement[];
-      absentReservations: readonly RegistrationReservation[];
-      request: CatalogExecutionRequest;
-    }
-> {
-  const replayHashes = replayForms.map((form) => form.hash);
-  const workflowId = identity.workflow.workflowId;
-  const declined = await declinedRegistrationReservation(context, workflowId, identity.operationId);
-  if (declined !== null) throw declinedRegistrationReplay(identity.operationId, declined, replayHashes);
-
-  const pending = await preparedRegistrationReservations(context, workflowId);
-  if (pending.length === 0) {
-    return withRegistrationJournal(context, async (journal) => ({
-      kind: "done",
-      receipt: await commitRemoteExecutionRegistration(context, request, identity, requestHash, replayHashes, [], journal),
-    }));
-  }
-  const canonical = pending[0]!;
-  if (canonical.operationId !== identity.operationId) {
-    throw pendingRegistrationRefusal(workflowId, canonical.operationId, identity.operationId);
-  }
-  const matchedForm = replayForms.find((form) => form.hash === canonical.requestHash);
-  if (matchedForm === undefined) {
-    throw registrationIntentConflict(identity.operationId, canonical.requestHash, replayHashes[0] ?? null);
-  }
-
-  const states: Array<{ reservation: RegistrationReservation; state: RemoteEffectState }> = [];
-  for (const reservation of pending) {
-    states.push({ reservation, state: await remoteEffectState(context, reservation.remoteOperationId) });
-  }
-  await registrationAbsenceGapForTest?.();
-  const requested = states[0]!;
-  const absentReservations: RegistrationReservation[] = [];
-  const absentSettlements: RegistrationSettlement[] = [];
-  const terminalSettlements: RegistrationSettlement[] = [];
-  for (const sibling of states.slice(1)) {
-    if (sibling.state === "absent") {
-      absentReservations.push(sibling.reservation);
-      absentSettlements.push({
-        reservation: sibling.reservation,
-        cause: unfrozenRegistrationCause(sibling.reservation.operationId),
-      });
-    } else if (sibling.state.state === "confirmed" || sibling.state.state === "abandoned") {
-      terminalSettlements.push({
-        reservation: sibling.reservation,
-        cause: supersededRegistrationCause(sibling.reservation.operationId, canonical.operationId),
-      });
-    }
-  }
-  if (requested.state === "absent") {
-    absentReservations.unshift(canonical);
-    absentSettlements.unshift({ reservation: canonical, cause: unfrozenRegistrationCause(canonical.operationId) });
-    return withRegistrationJournal(context, async (journal) => ({
-      kind: "done",
-      receipt: await withAbsentReservationLane(context, absentReservations, () =>
-        commitRemoteExecutionRegistration(
-          context,
-          request,
-          identity,
-          requestHash,
-          replayHashes,
-          [...absentSettlements, ...terminalSettlements],
-          journal,
-        ),
-      ),
-    }));
-  }
-  return {
-    kind: "resume",
-    settlements: [...absentSettlements, ...terminalSettlements],
-    absentReservations,
-    request: matchedForm.request,
-  };
-}
-
-/**
- * The execution-only remote registration: a remote checkout keeps its catalog
- * on the provider, so a registration with no frozen provider effect commits the
- * local lifecycle and its receipt without a catalog delta, a composite
- * reservation, a catalog binding or a provider intent. Prepared reservations
- * that froze no provider effect are settled in the same transaction.
- * see docs/specs/architecture/collaboration-authority.md
- */
-async function commitRemoteExecutionRegistration(
-  context: ExecutionContext,
-  request: CatalogExecutionRequest & { expected: ExecutionToken },
-  identity: CatalogExecutionRequest,
-  requestHash: string,
-  replayHashes: readonly string[],
-  settlements: readonly RegistrationSettlement[],
-  journal: RegistrationJournal,
-): Promise<CatalogExecutionReceipt> {
-  if (request.expectedCatalogRevision !== 0) {
-    throw new CatalogError(
-      "catalog.revision-conflict",
-      `remote registration is execution-only and has no local catalog revision, so an expectation of ` +
-        `${String(request.expectedCatalogRevision)} cannot be satisfied. Omit the catalog expectation or supply 0; ` +
-        `nothing was registered.`,
-    );
-  }
-  await registrationSettlementGapForTest?.();
   return withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
       tx,
@@ -1291,17 +357,9 @@ async function commitRemoteExecutionRegistration(
     const plan = resolveCatalogExecutionPlan(context, request);
     const operationId = plan.request.operationId;
     const creation = resolveCreateWorkflow(context.caller, workflowEntryOf(plan, plan.snapshot), plan.snapshot, operationId);
-    const pinned = creation.plans.filter((entry) => entry.pin !== null);
-    if (pinned.length > 0) {
-      throw new StoreError(
-        "collaboration.mode-unavailable",
-        `Plan ${pinned.map((entry) => entry.planId).join(", ")} carries a catalog pin from a local catalog store, which a ` +
-          `remote registration cannot satisfy. Re-register these plans against the provider project, or drop the pin. ` +
-          `Nothing was reserved.`,
-      );
-    }
     assertRegisteredCompassDocument(plan.request.workflow);
     assertRegisteredPlanDocuments(plan.request.workflow);
+
     assertExecutionToken(request.expected, {
       kind: "root",
       storeId: tx.storeId,
@@ -1309,23 +367,86 @@ async function commitRemoteExecutionRegistration(
       key: [],
       revision: tx.execution.revision,
     });
-    if (journal.checked) {
-      const pending = pendingRegistrationInTransaction(journal.splitJournal, tx.db, plan.workflowId);
-      if (pending !== null) refusePendingRegistration(plan.workflowId, pending);
+
+    const pending = pendingRegistrationOf(tx.db, plan.workflowId);
+    if (pending !== null) refusePendingRegistration(plan.workflowId, pending);
+
+    // Create-only admission: a workflow identity another lifecycle already
+    // holds is a deterministic conflict, so it is refused BEFORE the catalog
+    // delta publishes. `writeExecutionCreation` remains the authoritative check
+    // at finalization; admitting it here is what keeps a duplicate from
+    // publishing an effect and then reporting an unresumable partial. The
+    // wording is kept identical to that guard deliberately.
+    // simplify: a second copy of the create-only guard, not yet composable
+    // because execution-store keeps `assertWorkflowIdentityIsNew` private.
+    // upgrade: export `assertWorkflowIdentityIsNew` from execution-store and
+    // compose the guard, or when a third copy would be required.
+    const existing = tx.db
+      .prepare("select revision from execution_workflows where workflow_id = ?")
+      .get(plan.workflowId) as { revision?: unknown } | undefined;
+    if (existing !== undefined) {
+      throw new ExecutionError(
+        "execution.not-empty",
+        `execution_workflows already holds workflow ${plan.workflowId} (revision ${String(existing.revision)}). A workflow ` +
+          `identity is create-only: re-creating it never restores registry membership, resets revisions or rewrites its ` +
+          `rows. Nothing was created.`,
+      );
     }
+
+    const before = readCatalogStoreVersionsOn(tx.db);
+    if (before.catalogRevision !== plan.request.expectedCatalogRevision) {
+      throw new CatalogError(
+        "catalog.revision-conflict",
+        `the reviewed delta expects catalog revision ${plan.request.expectedCatalogRevision}, but the execution catalog is at ` +
+          `${before.catalogRevision}; nothing was registered.`,
+      );
+    }
+
+    const published: PublishedRegistrationEntity[] = [];
+    for (const entity of plan.request.delta.entities) {
+      const receipt = registerCatalogEntityWithoutJournal(tx.db, context, entity);
+      published.push({
+        reviewed: { kind: entity.kind, id: entity.id },
+        published: { kind: receipt.kind, id: receipt.id, revision: receipt.revision },
+      });
+    }
+    for (const link of plan.request.delta.links ?? []) {
+      linkCatalogEntitiesWithoutJournal(tx.db, context, link);
+    }
+    const catalogRevision = readCatalogStoreVersionsOn(tx.db).catalogRevision;
+
+    const binding = plan.request.delta.binding;
+    const bound = published.find(
+      (entity) => entity.reviewed.kind === binding.catalogKind && entity.reviewed.id === binding.catalogId,
+    );
+    if (bound === undefined) {
+      throw new StoreError(
+        "store.corrupt",
+        `the committed catalog effect of registration ${JSON.stringify(operationId)} carries no published row for its ` +
+          `binding entity ${binding.catalogKind} ${JSON.stringify(binding.catalogId)}; the binding is not written from a ` +
+          `guessed identity.`,
+      );
+    }
+
     const now = new Date().toISOString();
-    const settled = declineRegistrationSettlements(tx, settlements, now);
-    assertNoOtherPreparedRegistration(tx, plan.workflowId, plan.request.operationId);
-    writeExecutionCreation(tx, {
-      caller: context.caller,
-      creation,
-      catalog: { storeId: null, planIds: [] },
-      now,
-    });
+    const pinnedPlanIds = [...new Set(creation.plans.filter((entry) => entry.pin !== null).map((entry) => entry.planId))];
+    const reviewedPlanIds = plan.request.delta.entities.filter((entity) => entity.kind === "plan").map((entity) => entity.id);
+    const catalog: CreationCatalogSelection = {
+      storeId: tx.storeId,
+      planIds: [...new Set([...catalogPlanSelectionOn(tx.db, pinnedPlanIds), ...reviewedPlanIds])],
+    };
+    writeExecutionCreation(tx, { caller: context.caller, creation, catalog, now });
+    writeBinding(
+      tx.db,
+      plan,
+      bound.published.id,
+      { ...bindingInputOf(plan), id: bound.published.id },
+      catalogRevision,
+    );
     const result: CatalogExecutionReceipt = {
       operationId,
       workflowId: plan.workflowId,
-      catalogRevision: 0,
+      catalogRevision,
       recovered: false,
     };
     writeOperationReceipt(tx, {
@@ -1335,238 +456,15 @@ async function commitRemoteExecutionRegistration(
       planId: null,
       now,
       receipt: { data: result, token: executionRootTokenOf(tx), storeId: tx.storeId, epoch: tx.epoch },
-      ...(settled.has(identity.operationId) ? { allowReservedIntent: true as const } : {}),
     });
     return result;
   });
 }
 
-
-function frozenCatalogExpectation(tx: ExecutionTransaction, key: CompositeKey): number | null {
-  const row = tx.db
-    .prepare(
-      "select frozen_payload from execution_collaboration_intents where execution_store_id = ? and execution_epoch = ? " +
-        "and operation_id = ? and phase = 'prepared'",
-    )
-    .get(key.executionStoreId, key.executionEpoch, key.operationId) as { frozen_payload?: unknown } | undefined;
-  if (typeof row?.frozen_payload !== "string") return null;
-  try {
-    const parsed: unknown = JSON.parse(row.frozen_payload);
-    return isPlainObject(parsed) && typeof parsed.expectedCatalogRevision === "number"
-      ? parsed.expectedCatalogRevision
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-function registrationEffectFacts(facts: string): { catalogRevision: number; entities: PublishedRegistrationEntity[] } {
-  const parsed: unknown = JSON.parse(facts);
-  if (!isPlainObject(parsed) || typeof parsed.catalogRevision !== "number" || !Array.isArray(parsed.entities)) {
-    throw new StoreError("store.corrupt", "the committed registration effect carries no readable catalog facts");
-  }
-  return parsed as unknown as { catalogRevision: number; entities: PublishedRegistrationEntity[] };
-}
-
-function remoteRegistrationProject(workflow: CatalogExecutionWorkflow): string | null {
-  if (workflow.kind === "plan") {
-    const project = workflow.options.project;
-    return typeof project === "string" && project.trim() !== "" ? project.trim() : null;
-  }
-  const declared = workflow.options.projects ?? (workflow.options.project === undefined ? [] : [workflow.options.project]);
-  const projects = [...new Set(declared.filter((entry) => typeof entry === "string" && entry.trim() !== ""))];
-  return projects.length === 1 ? projects[0]! : null;
-}
-
-function portableCatalogRow(entity: CatalogEntityInput): Record<string, unknown> {
-  return {
-    kind: entity.kind,
-    id: entity.id,
-    title: entity.title,
-    description: entity.description ?? null,
-    documentKind: entity.documentKind ?? null,
-    lifecycle: entity.lifecycle ?? "active",
-    revision: 1,
-  };
-}
-
-function portableCatalogLink(link: CatalogLinkInput): Record<string, unknown> {
-  return {
-    fromKind: link.from.kind,
-    fromId: link.from.id,
-    relation: link.relation,
-    toKind: link.to.kind,
-    toId: link.to.id,
-    ordinal: link.ordinal ?? 0,
-  };
-}
-
-function samePortableCatalogRow(row: Record<string, unknown>, desired: Record<string, unknown>): boolean {
-  const field = (value: unknown): unknown => value ?? null;
-  return (
-    row.kind === desired.kind &&
-    row.id === desired.id &&
-    row.title === desired.title &&
-    field(row.description) === desired.description &&
-    field(row.documentKind) === desired.documentKind &&
-    (row.lifecycle ?? "active") === desired.lifecycle
-  );
-}
-
-function samePortableLinkEndpoints(row: Record<string, unknown>, desired: Record<string, unknown>): boolean {
-  return (
-    row.fromKind === desired.fromKind &&
-    row.fromId === desired.fromId &&
-    row.relation === desired.relation &&
-    row.toKind === desired.toKind &&
-    row.toId === desired.toId
-  );
-}
-
-function remoteEffectMismatch(
-  settled: ReadonlyArray<{ operationId: string; recordId: string | null }>,
-  what: string,
-  details: Record<string, unknown>,
-): StoreError {
-  const operations = settled.map((entry) => entry.operationId).join(", ") || "(unrecorded)";
-  const records = settled.map((entry) => entry.recordId).filter((id): id is string => id !== null);
-  const route =
-    `Inspect the settled effect with \`mstar store collaboration remote outbox-show --harness <abs> --operation ` +
-    `${settled[0]?.operationId ?? "<uuid>"}\`. This legacy registration is declined and no execution binding is written. ` +
-    `Remote registration is local execution only: reissue this registration for the same workflow under a NEW ` +
-    `operation id; the new operation creates the local lifecycle without settling provider catalog fields or ` +
-    `re-sending the settled effect.`;
-  return new StoreError(
-    "remote.effect-mismatch",
-    `the confirmed provider effect ${operations}${records.length === 0 ? "" : ` (record ${records.join(", ")})`} ${what}, ` +
-      `so the reviewed registration's business outcome never fully landed and the execution binding is not written from ` +
-      `a guessed identity. ${route}`,
-    {
-      settled_operations: settled.map((entry) => entry.operationId),
-      settled_records: records,
-      confirmed_components: settled.map((entry) => `provider:${entry.operationId}`),
-      recovery: route,
-      ...details,
-    },
-  );
-}
-
-function remoteRegistrationFacts(
-  facts: string,
-  delta: CatalogExecutionCatalogDelta,
-): { catalogRevision: number; entities: PublishedRegistrationEntity[] } {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(facts);
-  } catch {
-    parsed = null;
-  }
-  if (!isPlainObject(parsed) || !("remote" in parsed) || !Array.isArray(parsed.remote)) {
-    throw new StoreError(
-      "store.corrupt",
-      "the committed remote registration effect carries no readable remote facts",
-    );
-  }
-  const rows = new Map<string, Record<string, unknown>>();
-  const links: Array<Record<string, unknown>> = [];
-  const settled: Array<{ operationId: string; recordId: string | null }> = [];
-  for (const entry of parsed.remote) {
-    if (!isPlainObject(entry) || !isPlainObject(entry.event)) {
-      throw new StoreError(
-        "collaboration.unreadable",
-        "the confirmed remote registration effect carries no readable provider event, so it proves no published row",
-      );
-    }
-    const change = entry.event.change;
-    if (
-      !isPlainObject(change) ||
-      change.kind !== "project-replace" ||
-      !isPlainObject(change.project) ||
-      !Array.isArray(change.project.catalogEntities)
-    ) {
-      throw new StoreError(
-        "collaboration.unreadable",
-        "the confirmed remote registration effect is not a readable project journal with catalog rows",
-      );
-    }
-    settled.push({
-      operationId: typeof entry.operationId === "string" ? entry.operationId : "(unrecorded)",
-      recordId: typeof entry.recordId === "string" ? entry.recordId : null,
-    });
-    for (const row of change.project.catalogEntities) {
-      if (!isPlainObject(row) || typeof row.kind !== "string" || typeof row.id !== "string") continue;
-      rows.set(`${row.kind}:${row.id}`, row);
-    }
-    for (const link of Array.isArray(change.project.catalogLinks) ? change.project.catalogLinks : []) {
-      if (isPlainObject(link)) links.push(link);
-    }
-  }
-  for (const entity of delta.entities) {
-    const row = rows.get(`${entity.kind}:${entity.id}`);
-    if (row === undefined) {
-      throw remoteEffectMismatch(settled, `publishes no ${entity.kind} ${JSON.stringify(entity.id)} row`, {
-        missing_entity: { kind: entity.kind, id: entity.id },
-      });
-    }
-    if (!samePortableCatalogRow(row, portableCatalogRow(entity))) {
-      throw remoteEffectMismatch(
-        settled,
-        `publishes ${entity.kind} ${JSON.stringify(entity.id)} with different portable content than the reviewed delta`,
-        { mismatched_entity: { kind: entity.kind, id: entity.id } },
-      );
-    }
-  }
-  for (const link of delta.links ?? []) {
-    const desired = portableCatalogLink(link);
-    const edges = links.filter((row) => samePortableLinkEndpoints(row, desired)).length;
-    if (edges !== 1) {
-      throw remoteEffectMismatch(
-        settled,
-        edges === 0
-          ? `publishes no ${link.from.kind} ${JSON.stringify(link.from.id)} ${link.relation} ${link.to.kind} ` +
-              `${JSON.stringify(link.to.id)} link`
-          : `publishes ${String(edges)} parallel ${link.from.kind} ${JSON.stringify(link.from.id)} ${link.relation} ` +
-              `${link.to.kind} ${JSON.stringify(link.to.id)} edges for one reviewed relation`,
-        {
-          ...(edges === 0 ? { missing_link: { from: { kind: link.from.kind, id: link.from.id }, relation: link.relation, to: { kind: link.to.kind, id: link.to.id } } } : {}),
-          link_edges: edges,
-        },
-      );
-    }
-  }
-  return {
-    catalogRevision: 0,
-    entities: delta.entities.map((entity) => {
-      const row = rows.get(`${entity.kind}:${entity.id}`) as Record<string, unknown>;
-      return {
-        reviewed: { kind: entity.kind, id: entity.id },
-        published: {
-          kind: entity.kind,
-          id: entity.id,
-          revision: typeof row.revision === "number" ? row.revision : 1,
-        },
-      };
-    }),
-  };
-}
-
-async function collaborationStamp(context: ExecutionContext): Promise<CollaborationStamp> {
-  if (resolveCollaborationLocation(context).mode === "remote") {
-    const authority = await readRemoteCacheAuthority(context);
-    return { repoKey: authority.repoKey, mode: "remote", storeId: authority.storeId, epoch: authority.epoch };
-  }
-  const handle = await openCollaborationStore(context, "write");
-  try {
-    return {
-      repoKey: handle.authority.repoKey,
-      mode: handle.authority.mode,
-      storeId: handle.authority.storeId,
-      epoch: handle.authority.epoch,
-    };
-  } finally {
-    handle.close();
-  }
-}
+type PublishedRegistrationEntity = Readonly<{
+  reviewed: CatalogKey;
+  published: Readonly<{ kind: string; id: string; revision: number }>;
+}>;
 
 /**
  * Derive the catalog delta from the ACTIVE workflow intent: a plan entity
@@ -1641,9 +539,8 @@ function catalogDeltaFor(workflow: CatalogExecutionWorkflow): CatalogExecutionCa
 }
 /**
  * Register a shipped workflow on the ACTIVE store. The reviewed catalog
- * revision is read from the repository's ACTIVE collaboration lane (the catalog
- * moved there), the root token from one execution transaction, and
- * `commitExecutionRegistration` rechecks both under its own composite.
+ * revision and the root token are read from one execution transaction, and
+ * `commitExecutionRegistration` rechecks both under its own transaction.
  *
  * §4.1 the recorded receipt is resolved BEFORE the optional supplied
  * expectations are enforced: an identical retry after a lost response
@@ -1690,8 +587,8 @@ export async function registerShippedCatalogExecution(
   // id keeps its single lookup plus the legacy fingerprints.
   const legacyOperationIds =
     input.operationId === undefined ? legacyDerivedOperationIds(input.actor, identity) : [];
-  const replay = await withExecutionTransaction<
-    { replayed: CatalogExecutionReceipt } | { expected: ExecutionToken; resuming: boolean }
+  const preflight = await withExecutionTransaction<
+    { replayed: CatalogExecutionReceipt } | { expected: ExecutionToken; catalogRevision: number }
   >(
     context,
     (tx) => {
@@ -1716,12 +613,6 @@ export async function registerShippedCatalogExecution(
         });
         if (legacyReplayed !== null) return { replayed: legacyReplayed.data };
       }
-      for (const declinedId of [identity.operationId, ...legacyOperationIds]) {
-        const declined = declinedRegistrationRow(tx.db, tx.storeId, tx.epoch, identity.workflow.workflowId, declinedId);
-        if (declined !== null) {
-          throw declinedRegistrationReplay(declinedId, declined, replayHashes);
-        }
-      }
       const canonical = resolveCatalogExecutionPlan(context, request);
       assertRegisteredCompassDocument(canonical.request.workflow);
       assertRegisteredPlanDocuments(canonical.request.workflow);
@@ -1741,47 +632,21 @@ export async function registerShippedCatalogExecution(
           );
         }
       }
-      const resuming = hasPreparedCompositeIntent(tx, {
-        executionStoreId: tx.storeId,
-        executionEpoch: tx.epoch,
-        operationId: identity.operationId,
-      });
-      return { expected, resuming };
+      return { expected, catalogRevision: readCatalogStoreVersionsOn(tx.db).catalogRevision };
     },
   );
-  if ("replayed" in replay) return replay.replayed;
-  const remote = resolveCollaborationLocation(context).mode === "remote";
-  /*
-   * Remote registration is execution-only: no local catalog is read, and the
-   * receipt records the absent catalog as revision 0. A supplied non-zero
-   * expectation is refused instead of being overwritten.
-   * see docs/specs/architecture/collaboration-authority.md
-   */
-  if (remote) {
-    if (input.expectedCatalogRevision !== undefined && input.expectedCatalogRevision !== 0) {
-      throw new CatalogError(
-        "catalog.revision-conflict",
-        `remote registration is execution-only and has no local catalog revision, so an expectation of ` +
-          `${String(input.expectedCatalogRevision)} cannot be satisfied. Omit the catalog expectation or supply 0; ` +
-          `nothing was registered.`,
-      );
-    }
-    return commitExecutionRegistration(context, { ...request, expectedCatalogRevision: 0, expected: replay.expected });
-  }
-  const authority = await readCollaborationAuthority(context);
-  if (!replay.resuming && input.expectedCatalogRevision !== undefined && input.expectedCatalogRevision !== authority.catalogRevision) {
+  if ("replayed" in preflight) return preflight.replayed;
+  if (input.expectedCatalogRevision !== undefined && input.expectedCatalogRevision !== preflight.catalogRevision) {
     throw new CatalogError(
       "catalog.revision-conflict",
-      `the supplied catalog expectation is ${input.expectedCatalogRevision}, but the collaboration catalog is at ` +
-        `${authority.catalogRevision}. Read the current store and catalog revisions (the ACTIVE catalog-revisions read), ` +
+      `the supplied catalog expectation is ${input.expectedCatalogRevision}, but the execution catalog is at ` +
+        `${preflight.catalogRevision}. Read the current store and catalog revisions (the ACTIVE catalog-revisions read), ` +
         "or omit the catalog expectation on the shipped registration so it derives the current revision, then retry.",
     );
   }
   return commitExecutionRegistration(context, {
     ...request,
-    expectedCatalogRevision: replay.resuming
-      ? input.expectedCatalogRevision ?? authority.catalogRevision
-      : authority.catalogRevision,
-    expected: replay.expected,
+    expectedCatalogRevision: preflight.catalogRevision,
+    expected: preflight.expected,
   });
 }

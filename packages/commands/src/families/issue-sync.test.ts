@@ -119,7 +119,7 @@ async function fixture(
   writeCollaborationBinding({ harnessDir }, await readCollaborationAuthority({ harnessDir }));
   await withCollaborationWrite({ harnessDir }, ({ db }) => {
     db.prepare(
-      "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) values('project', ?, 'Mirror', 'projects', ?, 'now', 'now')",
+      "insert into projects(project_id, title, relative_path, registered_at, updated_at) values (?, 'Mirror', ?, 'now', 'now')",
     ).run(PROJECT, PROJECT + "/roadmap.md");
     db.prepare(
       "insert into project_bindings(project_id, provider, workspace, team, remote_project, revision, updated_at)" +

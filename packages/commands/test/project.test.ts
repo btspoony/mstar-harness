@@ -15,7 +15,7 @@ import {
   initializeStore,
   openCollaborationStore,
   readCollaborationAuthority,
-  registerCatalogEntity,
+  registerProject,
   resolveCollaborationLocation,
   writeCollaborationBinding,
 } from "@mstar-harness/engine";
@@ -51,11 +51,7 @@ async function repo(mstarc: string | null, projects: string[] = ["proj-a"]): Pro
   }
   writeCollaborationBinding({ harnessDir: harness }, await readCollaborationAuthority({ harnessDir: harness }));
   for (const id of projects) {
-    await registerCatalogEntity(
-      { harnessDir: harness },
-      { kind: "project", id, title: `Project ${id}`, rootKind: "projects", relativePath: `projects/${id}` },
-      { operationId: `register-${id}`, actor: "test" },
-    );
+    await registerProject({ harnessDir: harness }, { projectId: id, title: `Project ${id}` }, { operationId: `register-${id}` });
   }
   if (mstarc === null) rmSync(path.join(root, ".mstarc"), { force: true });
   const effects: CommandEffects = {
@@ -141,12 +137,12 @@ describe("mstar project bind", () => {
     expect(refused.message).toContain('"jira"');
   });
 
-  test("linear.project-unregistered — the project has no catalog row", async () => {
+  test("linear.project-unregistered — the project has no collaboration identity row", async () => {
     const context = await repo(LINEAR_BLOCK, []);
     const refused = await bind({ project: "ghost", provider: "linear", remoteProject: "Team Roadmap", operation: "op-1" }, context);
     expect(refused.status).toBe("refused");
     expect(refused.code).toBe("linear.project-unregistered");
-    expect(recoveryOf(refused)).toContain("catalog register");
+    expect(recoveryOf(refused)).toContain("mstar project register");
   });
 
   test("linear.rebind-refused — the project already mirrors a different remote project", async () => {
@@ -230,11 +226,7 @@ describe("QC fix wave", () => {
     );
     await (await initializeStore({ harnessDir: harness })).close();
     await ensureCollaborationAuthority({ harnessDir: harness });
-    await registerCatalogEntity(
-      { harnessDir: harness },
-      { kind: "project", id: "proj-a", title: "Project A", rootKind: "projects", relativePath: "projects/proj-a" },
-      { operationId: "register-proj-a", actor: "test" },
-    );
+    await registerProject({ harnessDir: harness }, { projectId: "proj-a", title: "Project A" }, { operationId: "register-proj-a" });
     rmSync(path.join(root, ".mstarc"), { force: true });
     const context: InvocationContext = {
       cwd: root,
@@ -298,13 +290,19 @@ describe("QC fix wave", () => {
 });
 
 describe("project family definitions", () => {
-  test("both verbs are registered with effects and descriptions", () => {
+  test("every project verb is registered with effects and descriptions", () => {
     const ids = getCommandDefinitions().map((item) => item.id).filter((id) => id.startsWith("project."));
-    expect(ids.sort()).toEqual(["project.bind", "project.show"]);
+    expect(ids.sort()).toEqual(["project.bind", "project.register", "project.show", "project.update"]);
     expect(definition("project.bind").effects).toEqual(["write"]);
+    expect(definition("project.register").effects).toEqual(["write"]);
+    expect(definition("project.update").effects).toEqual(["write"]);
     expect(definition("project.show").effects).toEqual(["read"]);
     expect(definition("project.bind").description).toContain("mirrors");
+    expect(definition("project.register").description).toContain("projects authority");
+    expect(definition("project.update").description).toContain("lifecycle");
     expect(definition("project.bind").cli?.path).toEqual(["project", "bind"]);
+    expect(definition("project.register").cli?.path).toEqual(["project", "register"]);
+    expect(definition("project.update").cli?.path).toEqual(["project", "update"]);
     expect(definition("project.show").cli?.path).toEqual(["project", "show"]);
   });
 });

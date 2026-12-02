@@ -67,6 +67,7 @@ export type StoreErrorCode =
   | "store.busy"
   | "store.upgrade-attestation-missing"
   | "store.upgrade-sync-run-open"
+  | "store.upgrade-composite-open"
   | "store.upgrade-state-changed"
   | "store.upgrade-staged-record-missing"
   | "store.upgrade-staged-record-malformed"
@@ -110,7 +111,11 @@ export type StoreErrorCode =
   | "remote.dispatch-refused"
   | "remote.effect-pending"
   | "remote.effect-mismatch"
+  | "migration.output-exists"
+  | "migration.publish-failed"
   | "collaboration.cutover-required"
+  | "collaboration.restore-legacy-catalog"
+  | "catalog.duplicate"
   | "collaboration.cutover-conflict"
   | "collaboration.cutover-not-quiescent"
   | "collaboration.cutover-unconfirmed"
@@ -120,13 +125,7 @@ export type StoreErrorCode =
 /** Typed refusal with an actionable, stable code and optional machine facts. */
 export class StoreError extends Error {
   readonly code: StoreErrorCode;
-  /**
-   * Structured facts for the caller when a prose message cannot carry them
-   * losslessly - e.g. the three distinct version facts of a schema refusal. It
-   * is optional so the ~50 existing two-argument constructions keep their exact
-   * shape; a caller that supplies none gets no `details` key at all.
-   */
-  readonly details?: Record<string, unknown>;
+  details?: Record<string, unknown>;
 
   constructor(code: StoreErrorCode, message: string, details?: Record<string, unknown>) {
     super(`[${code}] ${message}`);
@@ -1113,6 +1112,8 @@ export type Migration = {
   version: number;
   name: string;
   sql: string;
+  /** see docs/specs/architecture/collaboration-authority.md — same-transaction pre-step for layout-dependent DDL. */
+  prepare?: (db: StoreDb) => void;
   normalize?: (db: StoreDb, context: MigrationContext) => void;
   requiresTable?: string;
 };
@@ -1141,6 +1142,115 @@ function refuseOpenMirrorRuns(db: StoreDb, currentVersion: number): void {
         "neither build can settle the run.",
     },
   );
+}
+
+/**
+ * One live legacy composite reservation: a v22/v23 ledger row whose `kind` the
+ * v24 rebuild retires. It holds a collaboration or provider half that may
+ * already have committed, so only the operator can release it.
+ */
+export type OpenCompositeReservation = Readonly<{
+  operation_id: string;
+  kind: string;
+  workflow_id: string | null;
+  plan_id: string | null;
+  reserved_revision: number;
+  created_at: string;
+}>;
+
+/**
+ * Every prepared `execution-register`/`execution-import` reservation in one
+ * store, in ledger order. A store whose schema predates the composite ledger
+ * holds none.
+ */
+export function openCompositeReservations(db: StoreDb): OpenCompositeReservation[] {
+  if (!tableNamesOn(db).has("execution_collaboration_intents")) return [];
+  const rows = db
+    .prepare(
+      "select operation_id, kind, workflow_id, plan_id, reserved_revision, created_at " +
+        "from execution_collaboration_intents where kind in ('execution-register', 'execution-import') " +
+        "and phase = 'prepared' order by created_at, operation_id",
+    )
+    .all() as OpenCompositeReservation[];
+  return rows;
+}
+
+function compositeOpenRefusal(open: readonly OpenCompositeReservation[]): StoreError {
+  const listed = open
+    .map(
+      (row) =>
+        `${row.operation_id} (${row.kind}` +
+        `${row.workflow_id === null ? "" : `, workflow ${row.workflow_id}`}` +
+        `${row.plan_id === null ? "" : `, plan ${row.plan_id}`})`,
+    )
+    .join("; ");
+  const recovery =
+    `Run \`mstar store composite-abandon --harness <abs> --operation <id> --operator <name> --reason <text>\` for each ` +
+    `listed operation (${open.map((row) => row.operation_id).join(", ")}), then retry ` +
+    `\`mstar store upgrade --operator <name>\`. A terminal legacy row needs no release: v24 archives it as evidence.`;
+  return Object.assign(
+    new StoreError(
+      "store.upgrade-composite-open",
+      `The execution ledger still holds ${open.length === 1 ? "a prepared legacy composite reservation" : `${open.length} prepared legacy composite reservations`}: ` +
+        `${listed}. The upgrade narrows the composite ledger to issue-writing kinds, and a prepared legacy reservation may ` +
+        `already hold a committed collaboration or provider component, so it is never archived or dropped silently. ` +
+        `Nothing was modified.`,
+      { open_composites: open },
+    ),
+    { recovery },
+  );
+}
+
+/**
+ * The same refusal as a standalone pre-write check, for an upgrade entry that
+ * touches the collaboration lane before it advances the execution schema. A
+ * checkout with no execution store has nothing to release.
+ */
+export async function assertNoOpenCompositeReservations(context: StoreContext): Promise<void> {
+  if (!existsSync(storeDbPath(context))) return;
+  const handle = await openStore(context, "read");
+  try {
+    const open = openCompositeReservations(handle.db);
+    if (open.length > 0) throw compositeOpenRefusal(open);
+  } finally {
+    handle.close();
+  }
+}
+
+/** One execution reservation row as the dispatch fence's synchronous read sees it. */
+export type ExecutionReservationRow = Readonly<{
+  operation_id: string;
+  kind: string;
+  phase: string;
+  frozen_payload: string;
+  cause_code: string | null;
+  cause_message: string | null;
+  cause_details_json: string | null;
+}>;
+
+/**
+ * The reservations of one store epoch, read synchronously through the cached
+ * probe connection so a lane-held dispatch can prove its owning reservation
+ * without opening a second async store. A checkout with no execution store, or
+ * a schema before the composite ledger, holds none.
+ */
+export function readExecutionReservationRowsSync(
+  context: StoreContext,
+  storeId: string,
+  epoch: number,
+): ExecutionReservationRow[] {
+  const dbPath = storeDbPath(context);
+  if (!existsSync(dbPath)) return [];
+  assertAbsentOrRegularStoreFile(dbPath);
+  const db = probeConnectionFor(dbPath);
+  if (db === null) return [];
+  if (!tableNamesOn(db).has("execution_collaboration_intents")) return [];
+  return db
+    .prepare(
+      "select operation_id, kind, phase, frozen_payload, cause_code, cause_message, cause_details_json " +
+        "from execution_collaboration_intents where execution_store_id = ? and execution_epoch = ? order by operation_id",
+    )
+    .all(storeId, epoch) as ExecutionReservationRow[];
 }
 
 /** Migration 6 - durable roadmap content authority; never import disposable projection rows. */
@@ -2128,6 +2238,306 @@ alter table project_milestones add column effort_sessions integer check (
 alter table project_milestones drop column target;
 `;
 
+const MIGRATION_24_CATALOG_LINKS_DDL = `create table catalog_links(
+  from_kind text not null check (from_kind in ('project','iteration','plan','document')),
+  from_id text not null,
+  relation text not null check (relation in ('belongs-to','documents','spec-ref','knowledge-ref','derived-from','supersedes')),
+  to_kind text not null check (to_kind in ('project','iteration','plan','document')),
+  to_id text not null,
+  ordinal integer,
+  primary key (from_kind, from_id, relation, to_kind, to_id),
+  check (from_kind != to_kind or from_id != to_id),
+  check (ordinal is null or ordinal >= 0),
+  check (
+    (relation = 'belongs-to' and from_kind in ('plan','iteration','document') and to_kind = 'project')
+    or (relation = 'belongs-to' and from_kind = 'plan' and to_kind = 'iteration')
+    or (relation = 'documents' and from_kind in ('iteration','project','plan') and to_kind = 'document')
+    or (relation in ('spec-ref','knowledge-ref','derived-from') and from_kind in ('plan','iteration','document') and to_kind = 'document')
+    or (relation = 'supersedes' and from_kind = to_kind)
+  )
+)`;
+const MIGRATION_24_CATALOG_OPERATIONS_DDL = `create table catalog_operations(
+  operation_id text primary key,
+  request_hash text not null,
+  phase text not null check (phase in ('prepared','execution-written','committed','aborted')),
+  catalog_delta_json text not null,
+  before_versions_json text not null,
+  after_versions_json text not null,
+  result_json text,
+  created_at text not null,
+  updated_at text not null
+)`;
+const MIGRATION_24_PROJECT_ROADMAPS_DDL = `create table project_roadmaps(
+  project_id text primary key,
+  project_kind text not null default 'project' check (project_kind = 'project'),
+  content_markdown text not null,
+  content_hash text not null,
+  revision integer not null check (revision > 0),
+  updated_at text not null
+)`;
+const MIGRATION_24_PROJECT_MILESTONES_DDL = `create table project_milestones(
+  milestone_id text primary key not null,
+  project_id text not null,
+  project_kind text not null default 'project' check (project_kind = 'project'),
+  name text not null check (length(trim(name)) > 0),
+  status text not null default 'planned'
+    check (status in ('planned','active','delivered','dropped')),
+  ordinal integer not null check (typeof(ordinal) = 'integer' and ordinal >= 0),
+  revision integer not null default 1 check (revision > 0),
+  created_at text not null,
+  updated_at text not null,
+  effort_sessions integer check (
+    effort_sessions is null or
+    (typeof(effort_sessions) = 'integer' and effort_sessions >= 1)
+  )
+)`;
+const MIGRATION_24_CATALOG_ENTITIES_DDL = `create table catalog_entities(
+  kind text not null check (kind in ('iteration','plan','document')),
+  id text not null,
+  title text not null,
+  description text,
+  root_kind text not null check (root_kind in ('repository','harness','plans','iterations','specs','knowledge','projects')),
+  relative_path text not null,
+  document_kind text check (document_kind in ('spec','knowledge','guide','compass','plan','review','other')),
+  lifecycle text not null default 'active' check (lifecycle in ('active','archived','superseded')),
+  revision integer not null default 1 check (revision > 0),
+  registered_at text not null,
+  updated_at text not null,
+  source_hash text,
+  primary key (kind, id),
+  check (document_kind is null or kind = 'document')
+)`;
+
+/** see docs/specs/architecture/collaboration-authority.md — catalog tables a fence may have moved. */
+const CATALOG_RELOCATION_TABLES = ["catalog_entities", "catalog_links", "catalog_operations"] as const;
+
+function seedIfAbsent(ddl: string): string {
+  return ddl.replace("create table ", "create table if not exists ");
+}
+
+const MIGRATION_24_ROADMAPS_SQL = `
+pragma defer_foreign_keys = ON;
+create table project_roadmaps_v24_stage as select * from project_roadmaps;
+drop table project_roadmaps;
+${MIGRATION_24_PROJECT_ROADMAPS_DDL};
+insert into project_roadmaps select * from project_roadmaps_v24_stage;
+drop table project_roadmaps_v24_stage;
+`;
+const MIGRATION_24_MILESTONES_SQL = `
+pragma defer_foreign_keys = ON;
+create table project_milestones_v24_stage as select * from project_milestones;
+drop table project_milestones;
+${MIGRATION_24_PROJECT_MILESTONES_DDL};
+create index project_milestones_order
+  on project_milestones(project_id, ordinal, milestone_id);
+create trigger project_milestones_identity_immutable
+before update of milestone_id, project_id on project_milestones
+when new.milestone_id != old.milestone_id or new.project_id != old.project_id
+begin
+  select raise(abort, 'milestone.identity-immutable');
+end;
+insert into project_milestones select * from project_milestones_v24_stage;
+drop table project_milestones_v24_stage;
+`;
+
+
+/**
+ * Migration 24 - the document catalog's execution home and the remaining
+ * issue-writing composite kinds.
+ *
+ * `catalog_relocation` is the receipt of the one `store upgrade` step that
+ * copies a v7 collaboration catalog here: `staged` means the rows are in this
+ * store and the lane switch has not committed, `done` means both sides are
+ * final. A fresh store carries no row - there is nothing to relocate.
+ *
+ * The composite reservation ledger is rebuilt because a CHECK cannot be
+ * altered: registration and minimal import are one execution transaction now,
+ * so only the composites that still write issues survive. Rows a 5.0.1 release
+ * wrote under `execution-register` or `execution-import` split by phase, because
+ * only one of them needs a decision:
+ *
+ * - already settled (`declined`/`confirmed`): copied verbatim, before the live
+ *   ledger changes, into `execution_collaboration_intents_legacy` with
+ *   `archived_at` = migration time. The archive keeps the evidence (including
+ *   the frozen payload, receipt and decline cause) and is part of the execution
+ *   authority inventory, so a diagnostic export and a recovery preview still
+ *   see it.
+ * - still `prepared`: a live reservation. Dropping it would silently release or
+ *   erase an operation whose collaboration half may already be durable, so the
+ *   staged copy's guard trigger aborts the whole migration; the operator
+ *   releases the row first and the retry archives it like any terminal row.
+ *
+ * On the clean path the surviving rows are copied verbatim and the pending-plan
+ * index is restored - a live reservation is exactly what a rebuild must not
+ * lose.
+ *
+ * A store whose previous-release collaboration cutover moved the catalog into
+ * the lane holds NONE of `catalog_entities`, `catalog_links` and
+ * `catalog_operations`: that fence recorded a schema BELOW this migration and
+ * dropped them here, and this migration is their new home. Each is seeded with
+ * this migration's own shape first, so the staging copy reads an empty table
+ * instead of one the fence removed; a store that never cut over still holds all
+ * three and the guarded create is a no-op. Holding only some of them, none of
+ * them with no fence, or none of them behind a fence already recorded at this
+ * generation is no released layout: the pre-step refuses those, and the layout
+ * guard below refuses the partial set rather than fabricating the missing half.
+ */
+export const MIGRATION_24_SQL = `
+pragma defer_foreign_keys = ON;
+create table catalog_relocation_layout_guard(
+  present integer not null constraint catalog_relocation_partial_catalog check (present in (0, 3))
+);
+insert into catalog_relocation_layout_guard(present)
+  select count(*) from sqlite_master
+  where type = 'table' and name in ('catalog_entities','catalog_links','catalog_operations');
+drop table catalog_relocation_layout_guard;
+alter table store_meta add column legacy_input_retirement text check (legacy_input_retirement in ('started','complete'));
+create table catalog_relocation(
+  id integer primary key check (id = 1),
+  source_store_id text not null,
+  source_epoch integer not null,
+  source_catalog_revision integer not null,
+  source_revision integer not null,
+  entity_count integer not null,
+  link_count integer not null,
+  staged_digest text not null,
+  phase text not null check (phase in ('staged','done')),
+  staged_at text not null,
+  done_at text
+);
+create table legacy_input_retirement(
+  from_path text primary key,
+  kind text not null check (kind in ('project-register','status','workflow-snapshot','iteration-index')),
+  to_path text not null,
+  sha256 text not null check (length(sha256) = 64),
+  state text not null check (state in ('pending','moved')),
+  cause text,
+  moved_at text
+);
+create index legacy_input_retirement_state on legacy_input_retirement(state);
+create table execution_collaboration_intents_legacy(
+  execution_store_id text not null,
+  execution_epoch integer not null check (execution_epoch > 0),
+  operation_id text not null,
+  kind text not null,
+  request_hash text not null,
+  workflow_id text,
+  plan_id text,
+  actor text not null,
+  expected_token text not null,
+  reserved_revision integer not null check (reserved_revision > 0),
+  target_json text not null,
+  frozen_payload text not null,
+  phase text not null check (phase in ('prepared','declined','confirmed')),
+  receipt_json text,
+  cause_code text,
+  cause_message text,
+  cause_details_json text,
+  created_at text not null,
+  updated_at text not null,
+  archived_at text not null,
+  primary key (execution_store_id, execution_epoch, operation_id)
+);
+insert into execution_collaboration_intents_legacy(
+  execution_store_id, execution_epoch, operation_id, kind, request_hash, workflow_id, plan_id, actor, expected_token,
+  reserved_revision, target_json, frozen_payload, phase, receipt_json, cause_code, cause_message, cause_details_json,
+  created_at, updated_at, archived_at
+)
+select
+  execution_store_id, execution_epoch, operation_id, kind, request_hash, workflow_id, plan_id, actor, expected_token,
+  reserved_revision, target_json, frozen_payload, phase, receipt_json, cause_code, cause_message, cause_details_json,
+  created_at, updated_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+from execution_collaboration_intents
+where kind in ('execution-register','execution-import') and phase in ('declined','confirmed');
+create index execution_collaboration_intents_legacy_kind_phase
+  on execution_collaboration_intents_legacy(kind, phase);
+create table execution_collaboration_intents_v24_stage as
+  select * from execution_collaboration_intents where 0;
+create trigger execution_collaboration_intents_v24_legacy_guard
+before insert on execution_collaboration_intents_v24_stage
+when new.kind not in ('residual-add','residual-close','issue-move')
+begin
+  select raise(abort, 'catalog.relocation-pending-composite');
+end;
+insert into execution_collaboration_intents_v24_stage
+select * from execution_collaboration_intents
+where not (kind in ('execution-register','execution-import') and phase in ('declined','confirmed'));
+drop table execution_collaboration_intents;
+create table execution_collaboration_intents(
+  execution_store_id text not null,
+  execution_epoch integer not null check (execution_epoch > 0),
+  operation_id text not null,
+  kind text not null check (kind in ('residual-add','residual-close','issue-move')),
+  request_hash text not null,
+  workflow_id text,
+  plan_id text,
+  actor text not null,
+  expected_token text not null,
+  reserved_revision integer not null check (reserved_revision > 0),
+  target_json text not null,
+  frozen_payload text not null,
+  phase text not null check (phase in ('prepared','declined','confirmed')),
+  receipt_json text,
+  cause_code text,
+  cause_message text,
+  cause_details_json text,
+  created_at text not null,
+  updated_at text not null,
+  primary key (execution_store_id, execution_epoch, operation_id)
+);
+insert into execution_collaboration_intents select * from execution_collaboration_intents_v24_stage;
+drop table execution_collaboration_intents_v24_stage;
+create unique index execution_collaboration_intents_pending_plan
+  on execution_collaboration_intents(execution_epoch, workflow_id, plan_id)
+  where phase = 'prepared' and plan_id is not null;
+-- The relocated catalog keeps project identity in the collaboration lane's
+-- projects table, so a link endpoint of kind project is a logical id here:
+-- the two catalog_entities foreign keys would refuse a row whose project half
+-- never comes home. Rebuild the table without them; every other endpoint still
+-- resolves through the entity table at the application boundary.
+${seedIfAbsent(MIGRATION_24_CATALOG_LINKS_DDL)};
+create table catalog_links_v24_stage as select * from catalog_links;
+drop table catalog_links;
+${MIGRATION_24_CATALOG_LINKS_DDL};
+create index catalog_links_target on catalog_links(to_kind, to_id);
+insert into catalog_links select * from catalog_links_v24_stage;
+drop table catalog_links_v24_stage;
+${seedIfAbsent(MIGRATION_24_CATALOG_OPERATIONS_DDL)};
+-- Project identity is collaboration authority (the lane's projects table), so the
+-- execution catalog holds iteration|plan|document rows only. Catalog rows lived in
+-- collaboration before this plan, so this store's catalog is empty on a real
+-- upgrade; a row of a retired kind is not an entity this table may serve.
+-- Project identity is collaboration authority, but a legacy combined source derives its
+-- lane projects rows from this table. Preserve those rows here for the cutover, then
+-- close the execution catalog to project rows.
+${seedIfAbsent(MIGRATION_24_CATALOG_ENTITIES_DDL)};
+create table catalog_project_identity_legacy(
+  id text primary key,
+  title text not null,
+  description text,
+  relative_path text not null,
+  lifecycle text not null,
+  revision integer not null,
+  registered_at text not null,
+  updated_at text not null,
+  source_hash text
+);
+insert into catalog_project_identity_legacy
+  select id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash
+  from catalog_entities where kind = 'project';
+create table catalog_entities_v24_stage as
+  select kind, id, title, description, root_kind, relative_path,
+         case when document_kind = 'roadmap' then 'other' else document_kind end as document_kind,
+         lifecycle, revision, registered_at, updated_at, source_hash
+  from catalog_entities where kind in ('iteration','plan','document');
+drop table catalog_entities;
+${MIGRATION_24_CATALOG_ENTITIES_DDL};
+create unique index catalog_entities_location on catalog_entities(kind, root_kind, relative_path);
+create index catalog_entities_document_kind on catalog_entities(document_kind) where document_kind is not null;
+insert into catalog_entities select * from catalog_entities_v24_stage;
+drop table catalog_entities_v24_stage;
+`;
+
 /** Ordered immutable migrations. Never mutate an applied entry - append only. */
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "issue-core", sql: MIGRATION_1_SQL },
@@ -2153,7 +2563,58 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 21, name: "execution-collaboration-intents", sql: MIGRATION_21_SQL },
   { version: 22, name: "execution-issue-move-intent", sql: MIGRATION_22_SQL },
   { version: 23, name: "milestone-effort-sessions", sql: MIGRATION_23_SQL, requiresTable: "project_milestones" },
+  { version: 24, name: "catalog-relocation", sql: MIGRATION_24_SQL, prepare: prepareCatalogRelocation },
 ];
+
+/** see docs/specs/architecture/collaboration-authority.md — schema version that declares the execution catalog. */
+const CATALOG_RELOCATION_SCHEMA_VERSION = MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version;
+
+/** see docs/specs/architecture/collaboration-authority.md — only a pre-v24 fence explains an absent catalog; project tables move together. */
+function prepareCatalogRelocation(db: StoreDb): void {
+  const tables = tableNamesOn(db);
+  const fence = readCollaborationFence(db);
+  const movedByPreviousCutover = fence !== null && fence.sourceSchemaVersion < CATALOG_RELOCATION_SCHEMA_VERSION;
+  const missingCatalog = CATALOG_RELOCATION_TABLES.filter((table) => !tables.has(table));
+  if (missingCatalog.length === CATALOG_RELOCATION_TABLES.length && !movedByPreviousCutover) {
+    const evidence =
+      fence === null
+        ? "records no collaboration cutover fence"
+        : `records a collaboration cutover fence that moved them at schema ${String(fence.sourceSchemaVersion)}, which ` +
+          `already declares them`;
+    throw new StoreError(
+      "store.corrupt",
+      `The execution store holds none of ${CATALOG_RELOCATION_TABLES.join(", ")} and ${evidence}. Restore the store ` +
+        `from its verified backup; nothing was modified.`,
+    );
+  }
+  const hasMilestones = tables.has("project_milestones");
+  const hasRoadmaps = tables.has("project_roadmaps");
+  if (hasMilestones !== hasRoadmaps) {
+    throw new StoreError(
+      "store.corrupt",
+      `The execution store holds ${hasMilestones ? "project_milestones" : "project_roadmaps"} without ` +
+        `${hasMilestones ? "project_roadmaps" : "project_milestones"}; a released collaboration cutover moves both ` +
+        `tables together, so this layout is damage. Restore the store from its verified backup; nothing was modified.`,
+    );
+  }
+  if (hasMilestones) {
+    db.exec(MIGRATION_24_ROADMAPS_SQL);
+    db.exec(MIGRATION_24_MILESTONES_SQL);
+    return;
+  }
+  if (!movedByPreviousCutover) {
+    const evidence =
+      fence === null
+        ? "records no collaboration cutover fence"
+        : `records a collaboration cutover fence that moved them at schema ${String(fence.sourceSchemaVersion)}, which ` +
+          `already declares them`;
+    throw new StoreError(
+      "store.corrupt",
+      `The execution store holds neither project_milestones nor project_roadmaps and ${evidence}. Restore the store ` +
+        `from its verified backup; nothing was modified.`,
+    );
+  }
+}
 const DSH_HOST_STATE_MIGRATION = MIGRATIONS.find((migration) => migration.name === "dsh-host-ledgers");
 
 const RELEASED_COMBINED_SCHEMA_MAX = 19;
@@ -2298,13 +2759,20 @@ function applyPendingMigrations(
     if (priorMax > 0 && pending.some((migration) => migration.version > RELEASED_COMBINED_SCHEMA_MAX)) {
       refuseOpenMirrorRuns(db, priorMax);
     }
+    if (priorMax > 0) {
+      const openComposites = openCompositeReservations(db);
+      if (openComposites.length > 0) throw compositeOpenRefusal(openComposites);
+    }
     if (prior.length === 0) db.exec(SCHEMA_VERSION_TABLE_SQL);
     for (const migration of pending) {
       const movedByFence =
         migration.requiresTable !== undefined &&
         !tableNamesOn(db).has(migration.requiresTable) &&
         readCollaborationFence(db) !== null;
-      if (!movedByFence) db.exec(migration.sql);
+      if (!movedByFence) {
+        migration.prepare?.(db);
+        db.exec(migration.sql);
+      }
       if (!movedByFence && migration.normalize !== undefined) {
         migration.normalize(db, {
           attestation: options.attestation, operator: options.operator, processFacts: options.processFacts, now: options.now,
@@ -2428,9 +2896,6 @@ const COLLABORATION_HELD_TABLES: readonly string[] = [
   "sync_runs",
   "project_bindings",
   "project_milestones",
-  "catalog_entities",
-  "catalog_links",
-  "catalog_operations",
 ];
 
 const COLLABORATION_AUTHORITY_TABLES: readonly string[] = COLLABORATION_HELD_TABLES.filter(
@@ -3297,6 +3762,8 @@ export async function initializeStore(
      * retry. Every other caller gets the named refusal instead of the marker.
      */
     raiseSettlementSignal?: boolean;
+    authorityState?: "active" | "staged";
+    legacyInputRetirement?: "started";
   } = {},
 ): Promise<StoreHandle> {
   assertStoreRuntimeSupported();
@@ -3350,8 +3817,18 @@ export async function initializeStore(
         alreadyInTransaction: true, attestation, operator: options.operator, processFacts: options.processFacts,
         now: () => at, busyTimeoutMs: timeout,
       });
-      db.prepare("update store_meta set authority_state = 'active', activated_at = ?, created_at = ? where id = 1").run(at, at);
-      db.prepare("update execution_meta set authority_state = 'active', activated_at = ?, root_updated_at = ? where id = 1").run(at, at);
+      const authorityState = options.authorityState === "staged" ? "staged" : "active";
+      db.prepare("update store_meta set authority_state = ?, activated_at = ?, created_at = ?, legacy_input_retirement = ? where id = 1").run(
+        authorityState,
+        authorityState === "active" ? at : null,
+        at,
+        options.legacyInputRetirement ?? null,
+      );
+      db.prepare("update execution_meta set authority_state = ?, activated_at = ?, root_updated_at = ? where id = 1").run(
+        authorityState,
+        authorityState === "active" ? at : null,
+        at,
+      );
       db.prepare("update projection_meta set checked_at = ? where id = 1").run(at);
       db.exec("commit");
     } catch (error) {

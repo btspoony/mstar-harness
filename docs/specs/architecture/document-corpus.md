@@ -2,7 +2,7 @@
 
 ## Scope
 
-This page describes the tracked document corpora the harness maintains, what each one owns, how their directories resolve, and where registration lives. Path symbols (`{HARNESS_DIR}`, `{SPECS_DIR}`, `{KNOWLEDGE_DIR}`, `{ADR_DIR}`, `{ITERATION_DIR}`, `{PLAN_DIR}`, `{SDD_DIR}`, `{REVIEW_DIR}`, `{PROJECT_DIR}`, `{WORKFLOW_DIR}`) are resolved by `packages/engine/src/path.ts` and summarized in `skills/mstar-conventions/SKILL.md`. Process state is described in [store-authority.md](store-authority.md) (execution) and [collaboration-authority.md](collaboration-authority.md) (the document catalog and other collaboration facts).
+This page describes the tracked document corpora the harness maintains, what each one owns, how their directories resolve, and where registration lives. Path symbols (`{HARNESS_DIR}`, `{SPECS_DIR}`, `{KNOWLEDGE_DIR}`, `{ADR_DIR}`, `{ITERATION_DIR}`, `{PLAN_DIR}`, `{SDD_DIR}`, `{REVIEW_DIR}`, `{PROJECT_DIR}`, `{WORKFLOW_DIR}`) are resolved by `packages/engine/src/path.ts` and summarized in `skills/mstar-conventions/SKILL.md`. Process state is described in [store-authority.md](store-authority.md) (execution, including the document catalog) and [collaboration-authority.md](collaboration-authority.md) (issues, project identity, milestones).
 
 ## Current state
 
@@ -28,7 +28,7 @@ The remaining harness directories are process artifacts, gitignored, with the st
 - `{WORKFLOW_DIR}` (`{HARNESS_DIR}/workflows/`) — retained workflow bodies, the append-only `notes.jsonl` ledger, workflow-owned `reports/`.
 - `{REVIEW_DIR}` (`{HARNESS_DIR}/reviews/`) — review run trees for codebase audits and PR/branch/diff reviews (`mstar audit scaffold` writes; `mstar pr-review report-path` resolves).
 - `{PROJECT_DIR}` (`{HARNESS_DIR}/projects/`) — project files including `<id>/references/` research corpora bound to one project.
-- `{HARNESS_DIR}/store.db` — the execution authority itself (see [store-authority.md](store-authority.md)). The collaboration authority, which owns document catalog registration, is a separate user-level database outside the harness root (see [collaboration-authority.md](collaboration-authority.md)).
+- `{HARNESS_DIR}/store.db` — the execution authority itself, and the home of the document catalog (see [store-authority.md](store-authority.md)). The collaboration authority, a separate user-level database outside the harness root, owns issues, project identity and milestones (see [collaboration-authority.md](collaboration-authority.md)).
 
 ### Path resolution chains
 
@@ -47,12 +47,13 @@ Principle: process stays local; results are shared. Under the default layout, tr
 
 ### Catalog registration
 
-The registry for documents is the catalog domain of the repository's collaboration database (`catalog_entities`, `catalog_links`, `catalog_operations`; the execution-side pin `catalog_execution_bindings` stays with the workflow that pinned it; see [collaboration-authority.md](collaboration-authority.md)):
+The registry for documents is the catalog domain of the control checkout's execution store — `catalog_entities`, `catalog_links`, `catalog_operations` in `{HARNESS_DIR}/store.db`, with `store_meta.catalog_revision` as the counter — in every collaboration mode (see [store-authority.md](store-authority.md)). The catalog kinds are `iteration`, `plan` and `document`:
 
-- Queries go through `mstar catalog list` / `mstar catalog show`; registration through `mstar catalog register` / `mstar catalog link` or reviewed `mstar catalog discover` + `mstar catalog import`.
+- Queries go through `mstar catalog list` / `mstar catalog show`; registration through `mstar catalog register` / `mstar catalog link` or reviewed `mstar catalog discover` + `mstar catalog import`. `catalog list|show` also read a `staged` execution store and disclose `authorityState`; `register|update|link` require an `active` one.
 - README files in any corpus (including this one) are prose navigation only — no table in them is a registry, and no document owes a README row.
-- Catalog rows carry identity, path, kind, description, membership, relations, and lifecycle (`active` / `archived` / `superseded`); a revision is frozen into a plan's `execution_inputs` when registered as a plan input, so catalog edits never silently relocate an active plan. A pin resolves its `(kind, id)` against the collaboration catalog, which is why the cross-file reference is logical, not a foreign key.
-- Because the catalog database is user-level and per repository, tracked bodies alone cannot rebuild catalog history; transport is `catalog export` + reviewed `import`.
+- Catalog rows carry identity, path, kind, description, membership, relations, and lifecycle (`active` / `archived` / `superseded`); a revision is frozen into a plan's `execution_inputs` when registered as a plan input, so catalog edits never silently relocate an active plan. A pin resolves its `(kind, id)` against the catalog in the same store. A link to a project (`belongs-to`, `documents`) stores the project id as a logical reference: project identity is collaboration state (`mstar project register|update`; the `projects` view and `mstar project show` read it), `catalog register --kind project` refuses `catalog.invalid-entity`, and `catalog link` proves the project exists through a read-only collaboration lookup — the one catalog verb that opens the collaboration lane. `catalog list --project <id>` filters on those links in the execution store.
+- Every catalog verb is an execution verb and behaves identically under `local`, `mirror` and `remote`; no catalog verb enqueues a provider intent. Receipts and pages carry `catalogRevision` and no `storeRevision`. A catalog write advances the catalog counter only, so it invalidates no coordinator token.
+- Because the catalog lives in a per-checkout control store, tracked bodies alone cannot rebuild catalog history; transport is `catalog export` + reviewed `import`, whose receipt stamps one final `catalogRevision`. A collaboration lane that still holds the catalog is relocated once by `mstar store upgrade` ([collaboration-authority.md](collaboration-authority.md)); `catalog reconcile` and `catalog purge-registration` remain only to settle journal rows an earlier release left pending.
 
 ## Invariants
 
@@ -61,14 +62,14 @@ The registry for documents is the catalog domain of the repository's collaborati
 - **Process local, results shared.** Tracked corpora are the cross-clone handoff; the execution store, the collaboration database, plans, iterations, and review trees stay local.
 - **README is navigation.** No README table is a registry, and no document owes a README row for its existence.
 - **Declared config wins.** A `.mstarc` directory key is authoritative and skips the candidate chain for that corpus.
-- **The catalog is the only document registry**, and it lives in the repository's collaboration database; file layout alone never registers a document.
+- **The catalog is the only document registry**, and it lives in the control checkout's execution store in every mode; file layout alone never registers a document, and project identity is not a catalog kind.
 
 ## Where it lives
 
 - Resolvers: `resolveSpecsDir`, `resolveKnowledgeDir`, `resolveAdrDir`, and `resolveHarnessDir` in `packages/engine/src/path.ts`; path symbols are summarized in `skills/mstar-conventions/SKILL.md`.
 - Declared overrides: `.mstarc` `[config]` (`specs_dir`, `knowledge_dir`, `adr_dir`, plus the process-directory keys); `harness_dir` is parsed and ignored.
 - Git reality check: `mstar path check`; the harness root is gitignored in this repository's `.gitignore`.
-- Registration: the `catalog_*` tables in the repository's user-level collaboration database and the `mstar catalog` verb family (see [collaboration-authority.md](collaboration-authority.md)).
+- Registration: the `catalog_*` tables in the control checkout's execution store (see [store-authority.md](store-authority.md)) and the `mstar catalog` verb family; project identity through `mstar project register|update` (see [collaboration-authority.md](collaboration-authority.md)).
 - ADR contract: `mstar-doc-corpus/references/adr.md`; this repository's tree and gate: `docs/adr/README.md`, with records filed under `docs/adr/{bucket}/{class}/`.
 
 ## Change obligations
@@ -76,5 +77,5 @@ The registry for documents is the catalog domain of the repository's collaborati
 - **New, moved, or retired corpus** → update the corpora table, both resolution lists it belongs to, the `.mstarc` pin statement, and the tracking policy in the same PR.
 - **New directory key in `.mstarc`** → add it to the resolution description and to `skills/mstar-conventions/SKILL.md`.
 - **Change to a resolution chain or probe order** → update the affected chain here and in [store-authority.md](store-authority.md) when the harness root itself moves.
-- **Change to catalog schema or verbs** → update catalog registration here, [collaboration-authority.md](collaboration-authority.md), and [store-authority.md](store-authority.md) when the execution-side pin changes.
+- **Change to catalog schema or verbs** → update catalog registration here, [store-authority.md](store-authority.md) (the owning tables and refusals), and [collaboration-authority.md](collaboration-authority.md) when the project boundary or the relocation changes.
 - **Change to the ADR bucket set or record contract** → update this table, `mstar-doc-corpus/references/adr.md` (the contract), `docs/adr/README.md` (this repository's tree and gate) and the seeded consumer copy `ADR_README` in `packages/engine/src/path.ts` together.

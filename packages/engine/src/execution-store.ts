@@ -41,7 +41,7 @@ import {
   ExecutionPinConflictError,
   executionInputHash,
   executionInputSelection,
-  readCatalogPlanSelection,
+  catalogPlanSelectionOn,
   type CatalogExecutionPin,
 } from "./coordination.js";
 import {
@@ -126,6 +126,9 @@ export type ExecutionErrorCode =
   | "execution.delivery-declaration-required"
   | "execution.workflow-skip-unmatched"
   | "execution.compass-skip-unmatched"
+  | "execution.composite-not-found"
+  | "execution.composite-not-abandonable"
+  | "collaboration.unreadable"
   // `workflow.reopen` eligibility refusals: one code per documented reason, so a
   // caller branches on the exact refusal instead of parsing the message.
   | "workflow.reopen-completed"
@@ -2610,10 +2613,6 @@ export async function createExecutionWorkflow(
   });
   if (replay !== null) return replay;
   const pinnedPlanIds = [...new Set(creation.plans.filter((plan) => plan.pin !== null).map((plan) => plan.planId))];
-  const catalog: CreationCatalogSelection =
-    pinnedPlanIds.length === 0
-      ? { storeId: null, planIds: [] }
-      : await readCatalogPlanSelection(context.harnessDir, pinnedPlanIds);
   return withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
       tx,
@@ -2650,6 +2649,10 @@ export async function createExecutionWorkflow(
     });
 
     const now = new Date().toISOString();
+    const catalog: CreationCatalogSelection =
+      pinnedPlanIds.length === 0
+        ? { storeId: null, planIds: [] }
+        : { storeId: tx.storeId, planIds: catalogPlanSelectionOn(tx.db, pinnedPlanIds) };
     writeExecutionCreation(tx, { caller: context.caller, creation, catalog, now });
 
     const meta = readExecutionMetaRow(tx.db);

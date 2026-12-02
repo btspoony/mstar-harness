@@ -22,6 +22,7 @@ export type DecodeResult<T> =
 export type PayloadDescriptor = Readonly<{
   schema: ZodType;
   registryName?: string;
+  jsonSchema?: Readonly<Record<string, unknown>>;
 }>;
 
 export type CommandRequirementOwnership = "caller" | "derivable" | "unknown";
@@ -150,6 +151,8 @@ export interface CommandDefinition<I = unknown, O = unknown> {
   readonly id: string;
   readonly cli: CliSyntax;
   readonly input: ZodType<I>;
+  /** see packages/cli/src/mcp/fold.ts — MCP-only published shape when runtime admission intentionally stays broader. */
+  readonly mcpInputOverrides?: Readonly<Record<string, ZodType>>;
   readonly output: ZodType<CommandEnvelope<O>>;
   readonly effects: readonly CommandEffect[];
   readonly description: string;

@@ -1,22 +1,32 @@
 import { refusalEnvelope } from "../envelope.js";
-import { ISSUE_PAYLOAD_SCHEMAS } from "@mstar-harness/engine";
-import type { IssuePayloadName, PayloadFieldSchema } from "@mstar-harness/engine";
+import { ISSUE_PAYLOAD_SCHEMAS, payloadForms } from "@mstar-harness/engine";
+import type { IssuePayloadName, IssuePayloadSpec, PayloadFieldSchema } from "@mstar-harness/engine";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { getCommandDefinitions } from "../definitions.js";
 import { isCliOnlyCommand } from "../cli-only.js";
 import type { CommandDefinition, CommandEffect, CommandEnvelope, CommandRequirement } from "../types.js";
 
-export type PayloadSchemaQuery = { type: string; fields: ({ name: string } & PayloadFieldSchema)[] };
+export type PayloadSchemaField = { name: string } & PayloadFieldSchema;
+export type PayloadSchemaQuery = {
+  type: string;
+  fields: PayloadSchemaField[];
+  oneOf?: PayloadSchemaField[][];
+};
+
+function schemaFields(form: Record<string, PayloadFieldSchema>): PayloadSchemaField[] {
+  return Object.entries(form).map(([name, field]) => ({ name, ...field }));
+}
 
 export function getPayloadSchema(typeName: string): PayloadSchemaQuery {
   if (!Object.hasOwn(ISSUE_PAYLOAD_SCHEMAS, typeName)) {
     throw new RangeError(`Unknown payload type: ${typeName}`);
   }
-  const fields = ISSUE_PAYLOAD_SCHEMAS[typeName as IssuePayloadName] as Record<string, PayloadFieldSchema>;
+  const forms = payloadForms(ISSUE_PAYLOAD_SCHEMAS[typeName as IssuePayloadName] as IssuePayloadSpec);
   return {
     type: typeName,
-    fields: Object.entries(fields).map(([name, field]) => ({ name, ...field })),
+    fields: forms.length === 1 ? schemaFields(forms[0]!) : [],
+    ...(forms.length === 1 ? {} : { oneOf: forms.map(schemaFields) }),
   };
 }
 
@@ -180,13 +190,17 @@ function commandSchemaDescriptor(definition: CommandDefinition): CommandSchemaDe
     defaults,
     input,
     payloadSchemas: Object.fromEntries(
-      Object.entries(definition.payloads ?? {}).map(([name, descriptor]) => [name, descriptor.schema.toJSONSchema()]),
+      Object.entries(definition.payloads ?? {}).map(([name, descriptor]) => [
+        name,
+        descriptor.jsonSchema ?? descriptor.schema.toJSONSchema(),
+      ]),
     ),
     payloadFields: Object.fromEntries(
-      Object.entries(definition.payloads ?? {}).flatMap(([name, descriptor]) => descriptor.registryName === undefined
-        ? []
-        : [[name, Object.entries(ISSUE_PAYLOAD_SCHEMAS[descriptor.registryName as IssuePayloadName] as Record<string, PayloadFieldSchema>)
-          .map(([fieldName, field]) => ({ name: fieldName, ...field }))]]),
+      Object.entries(definition.payloads ?? {}).flatMap(([name, descriptor]) => {
+        if (descriptor.registryName === undefined) return [];
+        const forms = payloadForms(ISSUE_PAYLOAD_SCHEMAS[descriptor.registryName as IssuePayloadName] as IssuePayloadSpec);
+        return [[name, forms.length === 1 ? schemaFields(forms[0]!) : []]];
+      }),
     ),
   };
 }

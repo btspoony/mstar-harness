@@ -907,8 +907,8 @@ describe('collaboration host authority — source combinations and diagnostics',
     expect((register as StatusVetoError).violations.map((violation) => violation.code)).toEqual(['project.register.retired'])
 
     const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
-    expect(state?.storeFacts).toMatchObject({ kind: 'store', completeness: 'complete' })
-    expect(typeof state?.storeFacts?.asOf).toBe('string')
+    expect(state?.storeFacts).toMatchObject({ kind: 'unavailable', completeness: 'unavailable', asOf: null, storeRevision: null })
+    expect(state?.storeFacts?.diagnostic).toContain('store.not-initialized')
   })
 
   it('hard and soft enforcement refuse a staged collaboration lane identically', async () => {

@@ -167,6 +167,7 @@ const projectMoveRecord = z.object({
   actor: z.string(),
   reason: z.string(),
   occurredAt: rfc3339,
+  recordedAt: rfc3339.nullish().describe("null only for a row a 5.0.1 build froze without it"),
   issueRevision: z.number().int().nonnegative(),
 }).strict();
 
@@ -231,8 +232,8 @@ const catalogLinkDocument = z.object({
 const projectDocument = z.object({
   projectId: z.string(),
   milestones: z.array(milestoneDocument),
-  catalogEntities: z.array(catalogEntityDocument),
-  catalogLinks: z.array(catalogLinkDocument),
+  catalogEntities: z.array(catalogEntityDocument).optional(),
+  catalogLinks: z.array(catalogLinkDocument).optional(),
 }).strict();
 
 const remoteSnapshot = z
@@ -380,6 +381,43 @@ export const remoteReconcileDocumentSchema = z
   .object({
     ...receiptEnvelopeFields,
     outcome: z.union([confirmedOutcome, unconfirmedOutcome, conflictOutcome]),
+  })
+  .strict();
+
+const migrationIssueDocument = z
+  .object({ issueRef, fields: mstarSubjectFields, ...subjectHistory })
+  .strict()
+  .describe("one issue as the provider journal carries it: identity, preserved fields and all five history members");
+
+/**
+ * `remote migrate-admit --input`: one migration manifest. Identity, timestamps, revision and history
+ * are preserved; no operation ids travel in it (each item's id derives from migrationId + issueRef).
+ */
+export const remoteMigrationManifestSchema = z
+  .object({
+    version: z.literal(1),
+    migrationId: providerId,
+    projectId: z.string(),
+    source: z
+      .object({
+        repoKey: z.string(),
+        storeId: z.string(),
+        epoch: z.number().int().positive(),
+        revision: z.number().int().nonnegative().describe("the lane revision this one snapshot read"),
+      })
+      .strict(),
+    milestones: z.array(milestoneDocument),
+    issues: z.array(migrationIssueDocument),
+  })
+  .strict();
+
+/** `remote migrate-receipt --input`: one batch attempt and its per-item receipts. */
+export const remoteBatchReceiptDocumentSchema = z
+  .object({
+    version: z.literal(1),
+    batchId: providerId,
+    attemptId: providerId,
+    receipts: z.array(remoteReceiptDocumentSchema).min(1),
   })
   .strict();
 

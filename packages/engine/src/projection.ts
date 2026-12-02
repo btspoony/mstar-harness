@@ -36,7 +36,6 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { openStore, type StoreContext, type StoreDb, type StoreHandle } from "./store-db.js";
-import { openCollaborationStore } from "./collaboration-store.js";
 import { catalogRootDir, type CatalogLifecycle, type CatalogRootKind } from "./catalog.js";
 import { isPlainObject } from "./coordination-write.js";
 import { parseCompassFrontmatterText, validateCompassFrontmatter } from "./iteration.js";
@@ -298,23 +297,23 @@ function catalogRefusalCode(error: unknown): string {
     const { code } = error;
     if (typeof code === "string" && code !== "") return code;
   }
-  return "collaboration.unreadable";
+  return "store.authority-unreadable";
 }
 
 async function readCatalogInputs(context: StoreContext): Promise<CatalogInputs> {
   const empty: CatalogInputs = { catalogRevision: null, executionRevision: null, bindings: [], compassDocs: [], unavailable: null };
 
-  let collaboration: { catalogRevision: number; documents: CatalogDocumentRow[]; links: Array<Record<string, unknown>>; owners: Array<Record<string, unknown>> };
+  let catalog: { catalogRevision: number; documents: CatalogDocumentRow[]; links: Array<Record<string, unknown>>; owners: Array<Record<string, unknown>> };
   try {
-    const handle = await openCollaborationStore(context, "read");
+    const handle = await openStore(context, "read");
     try {
       const db = handle.db;
       db.exec("begin deferred");
-      const meta = db.prepare("select catalog_revision from collaboration_meta where id = 1").get() as
+      const meta = db.prepare("select catalog_revision from store_meta where id = 1").get() as
         | { catalog_revision?: unknown }
         | undefined;
       if (typeof meta?.catalog_revision !== "number") {
-        return { ...empty, unavailable: { code: "collaboration.unreadable", message: "collaboration authority has no readable catalog revision" } };
+        return { ...empty, unavailable: { code: "store.corrupt", message: "the store has no readable catalog revision" } };
       }
       const documents = (
         db
@@ -347,20 +346,20 @@ async function readCatalogInputs(context: StoreContext): Promise<CatalogInputs> 
         .prepare("select id, lifecycle from catalog_entities where kind = 'iteration'")
         .all() as Array<Record<string, unknown>>;
       db.exec("commit");
-      collaboration = { catalogRevision: meta.catalog_revision, documents, links, owners };
+      catalog = { catalogRevision: meta.catalog_revision, documents, links, owners };
     } finally {
       handle.close();
     }
   } catch (error) {
     const code = catalogRefusalCode(error);
-    return { ...empty, unavailable: { code, message: `collaboration catalog unavailable (${code})` } };
+    return { ...empty, unavailable: { code, message: `catalog store unavailable (${code})` } };
   }
 
   const executionFacts = await readExecutionBindings(context);
   const bindings = executionFacts.bindings;
-  const byId = new Map(collaboration.documents.map((doc) => [doc.id, doc]));
+  const byId = new Map(catalog.documents.map((doc) => [doc.id, doc]));
   const pick = (ownerId: string): CatalogDocumentRow | null => {
-    const candidates = collaboration.links
+    const candidates = catalog.links
       .filter(
         (link) =>
           link.from_kind === "iteration" &&
@@ -379,7 +378,7 @@ async function readCatalogInputs(context: StoreContext): Promise<CatalogInputs> 
   };
 
   const compassDocs: CatalogInputs["compassDocs"] = [];
-  for (const owner of collaboration.owners) {
+  for (const owner of catalog.owners) {
     const ownerId = text(owner.id);
     if (ownerId === null) continue;
     const doc = pick(ownerId);
@@ -394,7 +393,7 @@ async function readCatalogInputs(context: StoreContext): Promise<CatalogInputs> 
   }
 
   return {
-    catalogRevision: collaboration.catalogRevision,
+    catalogRevision: catalog.catalogRevision,
     executionRevision: executionFacts.revision,
     bindings,
     compassDocs,
@@ -1446,9 +1445,9 @@ function selectWhereIn<T>(db: StoreDb, sql: (placeholders: string) => string, id
 
 async function currentCatalogRevision(context: StoreContext): Promise<number | null> {
   try {
-    const handle = await openCollaborationStore(context, "read");
+    const handle = await openStore(context, "read");
     try {
-      const row = handle.db.prepare("select catalog_revision from collaboration_meta where id = 1").get() as
+      const row = handle.db.prepare("select catalog_revision from store_meta where id = 1").get() as
         | { catalog_revision?: unknown }
         | undefined;
       return typeof row?.catalog_revision === "number" ? row.catalog_revision : null;

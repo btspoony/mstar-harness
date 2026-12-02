@@ -19,6 +19,7 @@ import { catalogRootDir, linkCatalogEntities, registerCatalogEntity } from "./ca
 import { createExecutionWorkflow, readExecutionState } from "./execution-store.js";
 import { captureIssue, getIssue, ISSUE_DISPOSITIONS, ISSUE_KINDS, ISSUE_SEVERITIES } from "./issue.js";
 import { addMilestone } from "./milestone-store.js";
+import { registerProject as registerProjectIdentity } from "./project.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { initializeCollaborationStore, readCollaborationAuthority, writeCollaborationBinding } from "./collaboration-store.js";
 import { bindRemoteAuthority, ingestRemoteObservation } from "./collaboration-remote.js";
@@ -281,7 +282,7 @@ describe("dashboard collaboration disclosure", () => {
     expect(keyed.message).not.toContain("sk-live-123");
   });
 
-  test("an execution-only list keeps its rows and discloses the optional gap", async () => {
+  test("an execution-only list never opens the collaboration lane", async () => {
     const context = await workspace("disclosure-optional-");
     await createPlanWorkflow(context, "p-disclosure", "Todo");
     const published = await readDashboardView({ context, view: "workflows" });
@@ -290,12 +291,9 @@ describe("dashboard collaboration disclosure", () => {
     const envelope = await readDashboardView({ context, view: "workflows" });
     const list = envelope.data as WorkflowListDTO;
     expect(list.items.map((item) => item.id)).toContain("p-disclosure");
-    expect(envelope.collaboration).toMatchObject({
-      completeness: "unavailable",
-      code: "collaboration.not-initialized",
-    });
+    expect(envelope.collaboration).toBeNull();
     expect(envelope.storeRevision).toBeNull();
-    expect(envelope.catalogRevision).toBeNull();
+    expect(envelope.catalogRevision).not.toBeNull();
     expect(envelope.execution).not.toBeNull();
   });
 
@@ -482,6 +480,14 @@ async function createPlanWorkflow(context: StoreContext, planId: string, planSta
 async function scopedOverviewWorkspace(name: string): Promise<StoreContext> {
   const context = await workspace(name);
   const register = async (input: CatalogEntityInput): Promise<void> => {
+    if (input.kind === "project") {
+      await registerProjectIdentity(
+        context,
+        { projectId: input.id, title: input.title, description: input.description, relativePath: input.relativePath },
+        { operationId: `register-project-${input.id}` },
+      );
+      return;
+    }
     await registerCatalogEntity(context, input, operation(`register-${input.kind}-${input.id}`));
   };
 
@@ -735,10 +741,10 @@ describe("overview read model", () => {
     // C4: one iteration, two projects -- both disclosed sorted, and the list
     // filter matches either of them.
     for (const projectId of ["proj-b", "proj-a"]) {
-      await registerCatalogEntity(
+      await registerProjectIdentity(
         context,
-        { kind: "project", id: projectId, title: projectId, rootKind: "projects", relativePath: projectId },
-        operation(`register-${projectId}`),
+        { projectId, title: projectId, relativePath: projectId },
+        { operationId: `register-${projectId}` },
       );
       await linkCatalogEntities(
         context,
@@ -817,10 +823,10 @@ describe("overview read model", () => {
 
   test("a resolved project with no milestones answers milestones with data, never not-applicable", async () => {
     const context = await workspace("overview-empty-project-");
-    await registerCatalogEntity(
+    await registerProjectIdentity(
       context,
-      { kind: "project", id: "proj-empty", title: "Empty project", rootKind: "projects", relativePath: "proj-empty" },
-      operation("register-proj-empty"),
+      { projectId: "proj-empty", title: "Empty project", relativePath: "proj-empty" },
+      { operationId: "register-proj-empty" },
     );
 
     const overview = (await readDashboardView({ context, view: "overview", params: { project: "proj-empty" } }))
@@ -860,10 +866,10 @@ describe("overview read model", () => {
 
   test("an unreadable projection is reported per member, not as empty work", async () => {
     const context = await workspace("overview-projection-unavailable-");
-    await registerCatalogEntity(
+    await registerProjectIdentity(
       context,
-      { kind: "project", id: "proj-a", title: "Project A", rootKind: "projects", relativePath: "proj-a" },
-      operation("register-proj-a"),
+      { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
+      { operationId: "register-proj-a" },
     );
     // A malformed registry entry makes the first projection capture unusable
     // WITHOUT throwing: the refresh retains health (`freshness: unavailable`,
@@ -920,14 +926,14 @@ describe("overview read model", () => {
 
   test("one throwing reader degrades only its own member", async () => {
     const context = await workspace("overview-unavailable-");
-    await registerCatalogEntity(
+    await registerProjectIdentity(
       context,
-      { kind: "project", id: "proj-a", title: "Project A", rootKind: "projects", relativePath: "proj-a" },
-      operation("register-proj-a"),
+      { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
+      { operationId: "register-proj-a" },
     );
     const lane = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
     try {
-      lane.exec("delete from catalog_entities where kind = 'project' and id = 'proj-a'");
+      lane.exec("delete from projects where project_id = 'proj-a'");
       lane.prepare("update collaboration_meta set revision = revision + 1 where id = 1").run();
     } finally {
       lane.close();

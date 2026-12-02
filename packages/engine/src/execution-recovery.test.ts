@@ -343,13 +343,13 @@ describe("execution-backup", () => {
       expect(receipt.execution!.manifestId).toBeNull();
       expect(receipt.counts.issues).toBe(0);
       expect(receipt.counts.occurrences).toBe(0);
-      expect(receipt.counts.catalogEntities).toBe(0);
+      expect(receipt.counts.catalogEntities).toBe(1);
 
       // …and the bytes behind it hold the committed, never-checkpointed rows.
       const copy = new DatabaseSync(receipt.backupPath, { readOnly: true });
       try {
         expect((copy.prepare("select count(*) as n from issues").get() as { n: number }).n).toBe(0);
-        expect((copy.prepare("select count(*) as n from catalog_entities").get() as { n: number }).n).toBe(0);
+        expect((copy.prepare("select count(*) as n from catalog_entities").get() as { n: number }).n).toBe(1);
         expect((copy.prepare("select count(*) as n from dsh_ledger_events").get() as { n: number }).n).toBe(1);
         expect((copy.prepare("select count(*) as n from execution_workflows").get() as { n: number }).n).toBe(1);
         expect((copy.prepare("select count(*) as n from execution_plans").get() as { n: number }).n).toBe(1);
@@ -476,7 +476,11 @@ describe("execution-restore", () => {
       expect(entry.liveRevision !== null || entry.backupRevision !== null).toBe(true);
     }
     expect([...preview.lostOperationIds].sort()).toEqual(
-      [`execution:${world.epoch}:op-workflow-preview`].sort(),
+      [
+        "catalog-operation:op-document-preview",
+        `catalog-operation:register-${PLAN_2}`,
+        `execution:${world.epoch}:op-workflow-preview`,
+      ].sort(),
     );
 
     // The loss is authorized by row/operation identities, never its digest.
@@ -488,6 +492,11 @@ describe("execution-restore", () => {
     });
     expect(receipt.storeId).toBe(world.storeId);
     expect(receipt.epoch).toBe(Math.max(world.epoch, point.epoch) + 1);
+    expect(
+      rawAll<{ operation_id: string }>(world.dbPath, "select operation_id from catalog_operations order by operation_id").map(
+        (row) => row.operation_id,
+      ),
+    ).not.toContain("op-document-preview");
   });
 
   test("execution-restore-refuses-new-loss-and-recovers-through-a-fresh-preview", async () => {

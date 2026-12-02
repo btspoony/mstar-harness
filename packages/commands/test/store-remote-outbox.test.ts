@@ -156,6 +156,8 @@ function remoteFixture(label: string): Fixture {
     scope,
     async bind() {
       await bindRemoteAuthority({ harnessDir: harness }, { version: 1, selectorCommit: commit, generation: 3, checks: [check] });
+      const initialized = await invoke("store.init", { harness }, repo);
+      if (initialized.status !== "ok") throw new Error(`store.init refused: ${JSON.stringify(initialized)}`);
     },
     async observe(revision: number) {
       await ingestRemoteObservation(
@@ -640,19 +642,6 @@ describe("remote outbox commands", () => {
     const cases: Array<[string, Record<string, unknown>]> = [
       ["issue.add", { harness: fixture.harness, operationId: OPERATIONS.capture, actor: "project-manager", payload: capturePayload }],
       ["milestone.add", { harness: fixture.harness, project: IDS.projectId, name: "Outbox milestone", ordinal: 1, expectStore: 1, operation: OPERATIONS.milestone }],
-      ["catalog.register", {
-        harness: fixture.harness,
-        kind: "document",
-        id: "fixture-spec",
-        title: "Fixture spec",
-        rootKind: "specs",
-        path: "specs/fixture.md",
-        documentKind: "spec",
-        expect: 1,
-        operationId: OPERATIONS.catalog,
-        actor: "project-manager",
-        project: IDS.projectId,
-      }],
     ];
     for (const [id, input] of cases) {
       const result = await invoke(id, input, fixture.repo);
@@ -660,6 +649,20 @@ describe("remote outbox commands", () => {
       expect(result.status === "refused" ? result.details : {}).toMatchObject({ operationId: expect.any(String), state: "enqueued" });
       expect(result.details?.recovery).toContain("outbox-show");
     }
+
+    const catalog = await invoke("catalog.register", {
+      harness: fixture.harness,
+      kind: "document",
+      id: "fixture-spec",
+      title: "Fixture spec",
+      rootKind: "specs",
+      path: "specs/fixture.md",
+      documentKind: "spec",
+      operationId: OPERATIONS.catalog,
+      actor: "project-manager",
+    }, fixture.repo);
+    expect(catalog).toMatchObject({ status: "ok", exitCode: 0 });
+    expect(dataOf(catalog)).toMatchObject({ kind: "document", id: "fixture-spec", catalogRevision: expect.any(Number) });
 
     const sync = await invoke("issue-sync.pending", { harness: fixture.harness, project: IDS.projectId }, fixture.repo);
     expect(sync).toMatchObject({ status: "refused", exitCode: 1 });
@@ -673,7 +676,7 @@ describe("remote outbox commands", () => {
     expect(Array.isArray(intents) ? intents.length : -1).toBe(cases.length);
   });
 
-  test("the advertised catalog correction runs through the command surface with its project", async () => {
+  test("a project-row catalog update refuses and names the project correction", async () => {
     const fixture = remoteFixture("catalog-correction");
     await fixture.bind();
     await fixture.observe(0);
@@ -686,13 +689,21 @@ describe("remote outbox commands", () => {
       operationId: "00000000-0000-4000-8000-0000000000c1",
       actor: "project-manager",
     };
-    expect(await invoke("catalog.update", correction, fixture.repo)).toMatchObject({
+    const refused = await invoke("catalog.update", correction, fixture.repo);
+    expect(refused).toMatchObject({ status: "refused", code: "catalog.invalid-entity" });
+    expect(String(refused.details?.recovery)).toContain("mstar project ");
+    expect(await invoke("catalog.update", { ...correction, project: IDS.projectId }, fixture.repo)).toMatchObject({
       status: "refused",
       code: "catalog.invalid-entity",
     });
-    const corrected = await invoke("catalog.update", { ...correction, project: IDS.projectId }, fixture.repo);
-    expect(corrected).toMatchObject({ status: "refused", code: "remote.effect-pending" });
-    expect(corrected.details).toMatchObject({ operationId: correction.operationId, state: "enqueued" });
+    const directed = await invoke("project.update", {
+      harness: fixture.harness,
+      project: IDS.projectId,
+      title: "Fixture renamed",
+      expect: 1,
+      operation: correction.operationId,
+    }, fixture.repo);
+    expect(directed).toMatchObject({ status: "refused", code: "collaboration.mode-unavailable" });
   });
 
   test("each remote/outbox verb publishes its --input document through the real schema command", async () => {

@@ -16,7 +16,7 @@ import {
 } from "@mstar-harness/engine";
 import { registerMcpCommand } from "../src/mcp/command";
 import { decodePayloadInputs, mapParserError, registerCliCommands, renderCommandContract, resolveCliSessionIdentity } from "../src/command-adapter";
-import { clearIdentityChannels, IDENTITY_CHANNELS, restoreIdentityChannels } from "./harness";
+import { clearIdentityChannels, IDENTITY_CHANNELS, restoreIdentityChannels, writeFixtureRepoId } from "./harness";
 import type { CommandDefinition, InvocationContext } from "@mstar-harness/commands";
 
 // why: Every case here runs in-process, so an ambient leaf-seat or session marker
@@ -50,10 +50,12 @@ function context(): InvocationContext {
 async function cliHarness(): Promise<{ root: string; harness: string; invocation: InvocationContext }> {
   const root = mkdtempSync(path.join(os.tmpdir(), "cli-adapter-issue-"));
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
+  writeFixtureRepoId(root);
   execFileSync("git", ["-c", "user.email=f@f", "-c", "user.name=f", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: root });
   const harness = path.join(root, ".mstar");
   mkdirSync(harness, { recursive: true });
   (await initializeStore({ harnessDir: harness })).close();
+  await ensureCollaborationAuthority({ harnessDir: harness });
   (await openStore({ harnessDir: harness }, "read")).close();
   return { root, harness, invocation: { ...context(), cwd: root, controlRoot: root } };
 }
@@ -491,14 +493,9 @@ describe("generated CLI adapter", () => {
         details?: { causes?: Array<{ code: string; message: string }> };
       };
       expect(body.code).toBe("issue.ambiguous-identity");
-      // The aggregated rejection is not collapsed to joined prose: the
-      // structured cause (and its per-key sub-causes) survives the CLI mapping
-      // instead of being replaced by a diagnostic-paths table.
       const causes = body.details?.causes ?? [];
-      expect(causes.length).toBeGreaterThanOrEqual(1);
+      expect(causes).toHaveLength(2);
       expect(causes.every((cause) => cause.code === "issue.ambiguous-identity")).toBe(true);
-      const nested = (causes[0] as { causes?: Array<{ code: string }> } | undefined)?.causes ?? [];
-      expect(nested.length).toBeGreaterThanOrEqual(2);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

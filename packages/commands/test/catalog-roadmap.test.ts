@@ -8,12 +8,9 @@ import { join } from "node:path";
 import { getMilestoneCommandDefinitions } from "../src/families/milestone.js";
 import {
   ensureCollaborationAuthority,
-  initializeCollaborationStore,
   initializeStore,
-  readCollaborationAuthority,
   registerCatalogEntity,
-  resolveCollaborationLocation,
-  writeCollaborationBinding,
+  registerProject,
 } from "@mstar-harness/engine";
 import { getCatalogCommandDefinitions, getCommandDefinitions } from "../src/index.js";
 import { getProjectCommandDefinitions } from "../src/families/project.js";
@@ -69,9 +66,9 @@ async function activeFixture(name: string): Promise<{ cwd: string; harness: stri
   const store = await initializeStore({ harnessDir: harness });
   store.close();
   await ensureCollaborationAuthority({ harnessDir: harness });
-  await registerCatalogEntity({ harnessDir: harness }, {
-    kind: "project", id: "proj", title: "Project", rootKind: "projects", relativePath: "proj",
-  }, { operationId: `${name}-project`, actor: "test" });
+  await registerProject({ harnessDir: harness }, { projectId: "proj", title: "Project" }, {
+    operationId: `${name}-project`,
+  });
   return { cwd, harness };
 }
 
@@ -96,18 +93,18 @@ describe("catalog command family", () => {
     const { cwd, harness } = checkout("inactive");
     const result = await catalog["catalog.list"]!.execute({ harness }, invocation(cwd));
     expect(result.status).toBe("refused");
-    expect(result.code).toBe("collaboration.not-initialized");
+    expect(result.code).toBe("store.not-initialized");
+    expect(result.message).toContain("mstar store init");
   });
-  test("inactive catalog mutation exposes the collaboration activation recovery", async () => {
+  test("inactive catalog mutation exposes the store activation recovery", async () => {
     const { cwd, harness } = checkout("inactive-mutation");
-    await initializeCollaborationStore(resolveCollaborationLocation({ harnessDir: harness }));
     const result = await catalog["catalog.register"]!.execute({
       harness, kind: "document", id: "doc", title: "Doc", rootKind: "specs", path: "doc.md",
       operationId: "inactive-register", actor: "test",
     }, invocation(cwd));
     expect(result.status).toBe("refused");
-    expect(result.code).toBe("collaboration.not-active");
-    expect(result.message).toContain("apply/activate");
+    expect(result.code).toBe("store.not-initialized");
+    expect(result.message).toContain("mstar store init");
   });
 
 
@@ -126,33 +123,81 @@ describe("catalog command family", () => {
     expect(JSON.parse(readFileSync(snapshotPath, "utf8"))).toEqual(JSON.parse(snapshot));
   });
 
-  test("catalog list, show and export expose stored authority data", async () => {
+  test("catalog list/show exclude project identity, and a checkout without a store has none", async () => {
     const { cwd, harness } = await activeFixture("catalog-read-data");
+    await catalog["catalog.register"]!.execute({
+      harness, kind: "document", id: "doc-a", title: "Doc A", rootKind: "specs", path: "doc-a.md", documentKind: "spec",
+      operationId: "read-data-doc", actor: "test",
+    }, invocation(cwd));
     const listed = await catalog["catalog.list"]!.execute({ harness, kind: "project" }, invocation(cwd));
     const shown = await catalog["catalog.show"]!.execute({ harness, kind: "project", id: "proj" }, invocation(cwd));
     const exported = await catalog["catalog.export"]!.execute({ harness }, invocation(cwd));
     expect(listed.status).toBe("ok");
-    expect(shown.status).toBe("ok");
+    if (listed.status === "ok") {
+      expect(listed.data).toMatchObject({ items: [], total: 0, authorityState: "active" });
+      expect(listed.data).toMatchObject({ catalogRevision: expect.any(Number) });
+    }
+    expect(shown.status).toBe("refused");
+    expect(shown.code).toBe("catalog.not-found");
+    expect(shown.message).toContain("mstar project show");
     expect(exported.status).toBe("ok");
-    if (listed.status === "ok") expect(JSON.stringify(listed.data)).toContain("proj");
-    if (shown.status === "ok") expect(JSON.stringify(shown.data)).toContain("Project");
-    if (exported.status === "ok") expect(JSON.stringify(exported.data)).toContain("proj");
+    if (exported.status === "ok") {
+      const payload = exported.data as { entities: unknown[]; links: unknown[]; catalogRevision: number };
+      expect(payload.entities).toHaveLength(1);
+      expect(payload.links).toHaveLength(0);
+      expect(payload.catalogRevision).toEqual(expect.any(Number));
+      expect(payload).not.toHaveProperty("storeRevision");
+    }
+    const shownProject = await project["project.show"]!.execute({ project: "proj", harness }, invocation(cwd));
+    expect(shownProject.status).toBe("ok");
+    if (shownProject.status === "ok") {
+      expect(shownProject.data).toMatchObject({ kind: "absent", project: { projectId: "proj", title: "Project", revision: 1 } });
+    }
 
     const clone = checkout("catalog-read-data-clone", "catalog-read-data");
-    writeCollaborationBinding({ harnessDir: clone.harness }, await readCollaborationAuthority({ harnessDir: harness }));
     const cloneList = await catalog["catalog.list"]!.execute({ harness: clone.harness, kind: "project" }, invocation(clone.cwd));
-    expect(cloneList.status).toBe("ok");
-    const cloneShow = await catalog["catalog.show"]!.execute({ harness: clone.harness, kind: "project", id: "proj" }, invocation(clone.cwd));
-    expect(cloneShow.status).toBe("ok");
-    if (cloneShow.status === "ok") {
-      expect(cloneShow.data).toMatchObject({ entity: { relativePath: "proj", present: false } });
-    }
+    expect(cloneList.status).toBe("refused");
+    expect(cloneList.code).toBe("store.not-initialized");
     const missingPlan = await catalog["catalog.register"]!.execute({
       harness: clone.harness, kind: "plan", file: join(clone.harness, "plans", "plan-missing.md"), operationId: "clone-plan", actor: "test",
     }, invocation(clone.cwd));
     expect(missingPlan.status).toBe("refused");
     expect(missingPlan.code).toBe("plan-path.not-a-file");
     expect(existsSync(join(clone.harness, "store.db"))).toBe(false);
+  });
+
+  test("project register/update own the identity row while catalog names the retired route", async () => {
+    const { cwd, harness } = await activeFixture("project-verbs");
+    const refused = await catalog["catalog.register"]!.execute({
+      harness, kind: "project", id: "proj-2", title: "Two", rootKind: "projects", path: "proj-2",
+      operationId: "catalog-project", actor: "test",
+    }, invocation(cwd));
+    expect(refused.status).toBe("refused");
+    expect(refused.code).toBe("catalog.invalid-entity");
+    expect(refused.details?.recovery).toContain("mstar project register");
+
+    const registered = await project["project.register"]!.execute({
+      project: "proj-2", title: "Project Two", description: "second", operation: "project-register-2", harness,
+    }, invocation(cwd));
+    expect(registered.status).toBe("ok");
+    if (registered.status === "ok") expect(registered.data).toMatchObject({ projectId: "proj-2", revision: 1, changed: true });
+
+    const shown = await project["project.show"]!.execute({ project: "proj-2", harness }, invocation(cwd));
+    expect(shown.status).toBe("ok");
+    if (shown.status === "ok") {
+      expect(shown.data).toMatchObject({ project: { projectId: "proj-2", title: "Project Two", description: "second", lifecycle: "active", revision: 1 } });
+    }
+
+    const updated = await project["project.update"]!.execute({
+      project: "proj-2", title: "Project Two Renamed", expect: 1, operation: "project-update-2", harness,
+    }, invocation(cwd));
+    expect(updated.status).toBe("ok");
+    if (updated.status === "ok") expect(updated.data).toMatchObject({ projectId: "proj-2", revision: 2, changed: true });
+    const stale = await project["project.update"]!.execute({
+      project: "proj-2", title: "Stale", expect: 1, operation: "project-update-stale", harness,
+    }, invocation(cwd));
+    expect(stale.status).toBe("refused");
+    expect(stale.code).toBe("project.revision-conflict");
   });
 
   test("sparse catalog register derives a plan row's identity, title and location from its document", async () => {
@@ -244,7 +289,7 @@ describe("catalog command family", () => {
     }, invocation(cwd));
     expect(imported.status).toBe("ok");
     if (imported.status !== "ok") throw new Error("reviewed import did not apply");
-    expect(imported.data).toMatchObject({ operationId: "import-notes", storeRevision: expect.any(Number) });
+    expect(imported.data).toMatchObject({ operationId: "import-notes", catalogRevision: expect.any(Number) });
     // Replaying the SAME reviewed import returns the recorded receipt: current
     // success with no duplicate row or revision churn (A09).
     const replayed = await catalog["catalog.import"]!.execute({
@@ -254,10 +299,10 @@ describe("catalog command family", () => {
     expect(replayed.data).toEqual(imported.data);
     const listed = await catalog["catalog.list"]!.execute({ harness }, invocation(cwd));
     expect(listed.status).toBe("ok");
-    if (listed.status === "ok") expect((listed.data as { total: number }).total).toBe(2);
+    if (listed.status === "ok") expect((listed.data as { total: number }).total).toBe(1);
   });
 
-  test("collaboration command evidence: catalog list, catalog show and project show share their read's observation", async () => {
+  test("collaboration command evidence: a catalog page carries no collaboration observation, project show does", async () => {
     const { cwd, harness } = await activeFixture("command-evidence");
     type Evidence = { scope: { kind: string; key: string }; completeness: string; asOf: string; revision: number };
     const observation = (container: unknown): Evidence => {
@@ -285,15 +330,8 @@ describe("catalog command family", () => {
     const listed = await catalog["catalog.list"]!.execute({ harness }, invocation(cwd));
     expect(listed.status).toBe("ok");
     if (listed.status === "ok") {
-      const evidence = observation(listed.data);
-      expect(evidence.scope.kind).toBe("query");
-      expect(evidence.scope.key.startsWith("catalog:")).toBe(true);
-    }
-
-    const shownCatalog = await catalog["catalog.show"]!.execute({ kind: "project", id: "proj", harness }, invocation(cwd));
-    expect(shownCatalog.status).toBe("ok");
-    if (shownCatalog.status === "ok") {
-      expect(observation(shownCatalog.data).scope).toEqual({ kind: "query", key: "catalog:project:proj" });
+      expect(listed.data).not.toHaveProperty("collaboration");
+      expect(listed.data).toMatchObject({ catalogRevision: expect.any(Number) });
     }
 
     const binding = await project["project.show"]!.execute({ project: "proj", harness }, invocation(cwd));
@@ -312,12 +350,12 @@ describe("catalog command family", () => {
     }
   });
 
-  test("collaboration command evidence: a catalog page reads links in the same snapshot as its rows", async () => {
+  test("catalog command evidence: a catalog page reads links in the same execution-store snapshot as its rows", async () => {
     const { cwd, harness } = await activeFixture("catalog-link-snapshot");
     await registerCatalogEntity({ harnessDir: harness }, {
       kind: "document", id: "doc-late", title: "Late doc", documentKind: "spec", rootKind: "specs", relativePath: "doc-late.md",
     }, { operationId: "late-doc", actor: "test" });
-    const lanePath = resolveCollaborationLocation({ harnessDir: harness }).dbPath;
+    const storePath = join(harness, "store.db");
 
     const realPrepare = DatabaseSync.prototype.prepare;
     const realExec = DatabaseSync.prototype.exec;
@@ -326,13 +364,13 @@ describe("catalog command family", () => {
     const commitLateLink = () => {
       if (injected) return;
       injected = true;
-      const writer = new DatabaseSync(lanePath);
+      const writer = new DatabaseSync(storePath);
       try {
         writer.exec("pragma busy_timeout=2000");
         writer.prepare(
           "insert into catalog_links(from_kind, from_id, relation, to_kind, to_id) values ('project', 'proj', 'documents', 'document', 'doc-late')",
         ).run();
-        writer.prepare("update collaboration_meta set revision = revision + 1, catalog_revision = catalog_revision + 1 where id = 1").run();
+        writer.prepare("update store_meta set catalog_revision = catalog_revision + 1 where id = 1").run();
       } finally {
         writer.close();
       }
@@ -351,9 +389,9 @@ describe("catalog command family", () => {
       expect(listed.status).toBe("ok");
       if (listed.status !== "ok") return;
       expect(injected).toBe(true);
-      const page = listed.data as { links: unknown[]; storeRevision: number; collaboration: { revision: number } };
+      const page = listed.data as { links: unknown[]; catalogRevision: number };
       expect(page.links).toEqual([]);
-      expect(page.collaboration.revision).toBe(page.storeRevision);
+      expect(page.catalogRevision).toBe(1);
     } finally {
       execSpy.mockRestore();
       prepareSpy.mockRestore();

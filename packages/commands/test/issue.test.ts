@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import path from "node:path";
-import { ensureCollaborationAuthority, initializeStore, ISSUE_ACTION_NAMES, openStore, registerCatalogEntity } from "@mstar-harness/engine";
-import { admitCommandInput, executeCommand, getCommandDefinitions, getCommandSchemas } from "../src/index.js";
+import { ensureCollaborationAuthority, initializeStore, ISSUE_ACTION_NAMES, openStore, registerProject } from "@mstar-harness/engine";
+import { admitCommandInput, executeCommand, getCommandDefinitions, getCommandSchemas, getPayloadSchema } from "../src/index.js";
 import { failure as milestoneFailure } from "../src/families/milestone.js";
 import type { CommandEffects, InvocationContext } from "../src/types.js";
 import { z } from "zod";
@@ -87,6 +87,39 @@ function capture(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function conditionMatches(schema: Record<string, unknown>, value: unknown): boolean {
+  if (Array.isArray(schema.required)) {
+    if (typeof value !== "object" || value === null) return false;
+    const record = value as Record<string, unknown>;
+    if (schema.required.some((key) => typeof key === "string" && !(key in record))) return false;
+  }
+  if (Array.isArray(schema.enum) && !schema.enum.includes(value)) return false;
+  if (schema.properties !== undefined && typeof schema.properties === "object" && schema.properties !== null) {
+    if (typeof value !== "object" || value === null) return false;
+    const record = value as Record<string, unknown>;
+    const properties = schema.properties as Record<string, Record<string, unknown>>;
+    for (const [key, child] of Object.entries(properties)) {
+      if (record[key] !== undefined && !conditionMatches(child, record[key])) return false;
+    }
+  }
+  if (schema.contains !== undefined) {
+    if (!Array.isArray(value)) return false;
+    const contains = schema.contains as Record<string, unknown>;
+    if (!value.some((item) => conditionMatches(contains, item))) return false;
+  }
+  return true;
+}
+
+function publishedConditionHolds(schema: Record<string, unknown>, value: unknown): boolean {
+  if (!Array.isArray(schema.allOf)) return true;
+  return schema.allOf.every((entry) => {
+    if (typeof entry !== "object" || entry === null) return true;
+    const rule = entry as Record<string, unknown>;
+    if (rule.if === undefined || !conditionMatches(rule.if as Record<string, unknown>, value)) return true;
+    return rule.then === undefined || conditionMatches(rule.then as Record<string, unknown>, value);
+  });
+}
+
 describe("issue command family", () => {
   test("closure input schemas allow optional payloads while admission retains payload requirements", () => {
     const definitions = getCommandDefinitions();
@@ -100,28 +133,30 @@ describe("issue command family", () => {
       expect(admitCommandInput(command, actorOnly, contract).success).toBe(false);
     }
   });
-  test("published issue payload schema requires engine-conditional closure evidence", () => {
+  test("MCP disposition publication follows each action's terminal disposition", () => {
+    const close = definition("issue.close").mcpInputOverrides?.disposition;
+    expect(close?.safeParse("resolved").success).toBe(true);
+    expect(close?.safeParse("obsolete").success).toBe(true);
+    expect(close?.safeParse("open").success).toBe(false);
+    const add = definition("issue.add").mcpInputOverrides?.disposition;
+    expect(add?.safeParse("open").success).toBe(true);
+  });
+  test("issue payload schemas publish types; disposition rules belong to the engine", () => {
     const contracts = getCommandSchemas(getCommandDefinitions());
-    for (const [verb, fields] of [
-      ["close", ["references", "alignmentRef"]],
-      ["waive", ["scope", "alignmentRef"]],
-      ["duplicate", ["canonicalIssueId"]],
-      ["supersede", ["canonicalIssueId"]],
-    ] as const) {
+    for (const verb of ["close", "waive", "duplicate", "supersede"] as const) {
       const schema = definition(`issue.${verb}`).payloads?.payload?.schema;
       const contract = contracts.find(({ id }) => id === `issue.${verb}`);
       const jsonSchema = contract?.payloadSchemas.payload as { required?: string[] } | undefined;
-      expect(schema?.safeParse({ reason: "done" }).success).toBe(false);
-      expect(jsonSchema?.required).toEqual(expect.arrayContaining(fields));
-      const valid = {
-        reason: "done",
-        references: ["evidence"],
-        alignmentRef: "authority",
-        scope: "scope",
-        canonicalIssueId: "issue-canonical",
-      };
-      expect(schema?.safeParse(valid).success).toBe(true);
+      expect(schema?.safeParse({ reason: "done" }).success).toBe(true);
+      expect(schema?.safeParse({ reason: "done", references: "not-an-array" }).success).toBe(false);
+      expect(jsonSchema?.required).toContain("reason");
+      expect(jsonSchema?.required ?? []).not.toContain("references");
     }
+    const batchSchema = getCommandSchemas(getCommandDefinitions()).find(({ id }) => id === "issue.batch")
+      ?.payloadSchemas.inputDocument as Record<string, unknown> | undefined;
+    expect(batchSchema).toBeDefined();
+    expect(JSON.stringify(batchSchema)).toContain("resolved");
+    expect(JSON.stringify(batchSchema)).toContain("obsolete");
   });
 
   test("public admission and execution preserve numeric CAS and structured issue refusals", async () => {
@@ -231,152 +266,53 @@ describe("issue command family", () => {
     expect(await issueState(context)).toEqual(beforeReplay);
   });
 
-  test("closure payload requiredness follows effective disposition", async () => {
+  test("closure evidence rules follow the effective disposition at execution", async () => {
     const context = await testContext();
     const added = await executeCommand("issue.add", {
-      payload: capture({ sourceIdentity: "review/closure-target", rootCauseKey: "closure-target", acceptanceKey: "closure-target", occurrenceKey: "closure-target" }),
-      operationId: "closure-target-seed",
+      payload: capture({ sourceIdentity: "review/closure-rules", rootCauseKey: "closure-rules", acceptanceKey: "closure-rules", occurrenceKey: "closure-rules" }),
+      operationId: "closure-rules-seed",
       actor: "project-manager",
     }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
-    const target = added.data as { issueId: string };
-    const duplicateDefinition = definition("issue.duplicate");
-    const duplicateContract = getCommandSchemas(getCommandDefinitions()).find(({ id }) => id === "issue.duplicate");
-    if (duplicateContract === undefined) throw new Error("missing issue.duplicate contract");
-    const composedSchema = duplicateDefinition.input;
-    const resolvedAdmission = admitCommandInput(duplicateDefinition, {
-      id: "I-000002",
-      expect: 0,
-      disposition: "resolved",
-      payload: { reason: "acceptance verified", references: ["qa/evidence.md"], alignmentRef: "QA gate" },
-      actor: "project-manager",
-    }, duplicateContract, composedSchema);
-    expect(resolvedAdmission.success).toBe(true);
-    const waivedAdmission = admitCommandInput(duplicateDefinition, {
-      id: "I-000002",
-      expect: 0,
-      disposition: "waived",
-      payload: { reason: "outside accepted scope", scope: "legacy behavior", alignmentRef: "user approval" },
-      actor: "project-manager",
-    }, duplicateContract, composedSchema);
-    expect(waivedAdmission.success).toBe(true);
-    expect(admitCommandInput(duplicateDefinition, {
-      id: "I-000002",
-      expect: 0,
-      disposition: "resolved",
-      payload: { reason: "incomplete", references: ["qa/evidence.md"] },
-      actor: "project-manager",
-    }, duplicateContract, composedSchema).success).toBe(false);
-    expect(admitCommandInput(duplicateDefinition, {
-      id: "I-000002",
-      expect: 0,
-      disposition: "duplicate",
-      payload: { reason: "same issue", canonicalIssueId: target.issueId },
-      actor: "project-manager",
-    }, duplicateContract, composedSchema).success).toBe(true);
-    expect(admitCommandInput(duplicateDefinition, {
-      id: "I-000002",
-      expect: 0,
-      disposition: "resolved",
-      payload: { reason: "wrong branch", scope: "scope", alignmentRef: "approval" },
-      actor: "project-manager",
-    }, duplicateContract, composedSchema).success).toBe(false);
-    // `obsolete` is an admitted disposition whose evidence rule belongs to the
-    // ENGINE: the transport must not shadow `issue.invalid-disposition` (and its
-    // removal-evidence recovery) with a generic payload refusal.
-    expect(admitCommandInput(duplicateDefinition, {
-      id: "I-000002",
-      expect: 0,
-      disposition: "obsolete",
-      payload: { reason: "subject removed", references: ["commit abc123 deletes src/gone.ts"] },
-      actor: "project-manager",
-    }, duplicateContract, composedSchema).success).toBe(true);
-    expect(admitCommandInput(duplicateDefinition, {
-      id: "I-000002",
-      expect: 0,
-      disposition: "obsolete",
-      payload: { reason: "subject removed" },
-      actor: "project-manager",
-    }, duplicateContract, composedSchema).success).toBe(true);
-    // The published contract still declares the requirement the engine enforces.
-    const closureSchema = getCommandSchemas(getCommandDefinitions()).find(({ id }) => id === "issue.close");
-    expect(JSON.stringify(closureSchema?.descriptor?.payloads ?? closureSchema)).toContain("obsolete");
-    // An explicitly null id is the same claim: the transport carries it so the
-    // engine can name `issue.invalid-disposition` and its recovery, instead of
-    // the schema answering with a generic payload error.
-    expect(admitCommandInput(duplicateDefinition, {
-      id: "I-000002",
-      expect: 0,
-      disposition: "obsolete",
-      payload: { reason: "subject removed", references: ["commit abc123 deletes src/gone.ts"], canonicalIssueId: null },
-      actor: "project-manager",
-    }, duplicateContract, composedSchema).success).toBe(true);
+    const issue = added.data as { issueId: string; revision: number };
+    let sequence = 0;
+    const close = (disposition: string | undefined, payload: Record<string, unknown>) =>
+      executeCommand("issue.duplicate", {
+        id: issue.issueId,
+        expect: issue.revision,
+        ...(disposition === undefined ? {} : { disposition }),
+        payload,
+        operationId: `closure-rules-${++sequence}`,
+        actor: "project-manager",
+      }, context);
 
-    const duplicateSource = await executeCommand("issue.add", {
-      payload: capture({ sourceIdentity: "review/closure-duplicate", rootCauseKey: "closure-duplicate", acceptanceKey: "closure-duplicate", occurrenceKey: "closure-duplicate" }),
-      operationId: "closure-duplicate-seed",
-      actor: "project-manager",
-    }, context);
-    expect(duplicateSource.status).toBe("ok");
-    if (duplicateSource.status !== "ok") return;
-    const duplicate = duplicateSource.data as { issueId: string; revision: number };
-    const duplicateClosure = await executeCommand("issue.close", {
-      id: duplicate.issueId,
-      expect: duplicate.revision,
-      disposition: "duplicate",
-      payload: { reason: "same issue", canonicalIssueId: target.issueId },
-      operationId: "closure-duplicate",
-      actor: "project-manager",
-    }, context);
-    expect(duplicateClosure).toMatchObject({ status: "ok" });
-
-    const unresolvedSource = await executeCommand("issue.add", {
-      payload: capture({ sourceIdentity: "review/closure-default", rootCauseKey: "closure-default", acceptanceKey: "closure-default", occurrenceKey: "closure-default" }),
-      operationId: "closure-default-seed",
-      actor: "project-manager",
-    }, context);
-    expect(unresolvedSource.status).toBe("ok");
-    if (unresolvedSource.status !== "ok") return;
-    const unresolved = unresolvedSource.data as { issueId: string; revision: number };
-    const missingReferences = await executeCommand("issue.close", {
-      id: unresolved.issueId,
-      expect: unresolved.revision,
-      payload: { reason: "acceptance verified", alignmentRef: "QA gate" },
-      operationId: "closure-default",
-      actor: "project-manager",
-    }, context);
-    expect(missingReferences).toMatchObject({ status: "usage", code: "command.invalid-input" });
-    const invalidOpen = await executeCommand("issue.duplicate", {
-      id: unresolved.issueId,
-      expect: unresolved.revision,
-      disposition: "open",
-      payload: { reason: "not terminal" },
-      operationId: "closure-open",
-      actor: "project-manager",
-    }, context);
-    expect(invalidOpen).toMatchObject({ status: "usage", code: "command.invalid-input" });
-
-    // The null id's refusal comes from the engine, with the disposition's own
-    // recovery — never the transport's generic payload error.
-    const obsoleteSource = await executeCommand("issue.add", {
-      payload: capture({ sourceIdentity: "review/closure-obsolete-null", rootCauseKey: "closure-obsolete-null", acceptanceKey: "closure-obsolete-null", occurrenceKey: "closure-obsolete-null" }),
-      operationId: "closure-obsolete-null-seed",
-      actor: "project-manager",
-    }, context);
-    expect(obsoleteSource.status).toBe("ok");
-    if (obsoleteSource.status !== "ok") return;
-    const obsolete = obsoleteSource.data as { issueId: string; revision: number };
-    const nullCanonical = await executeCommand("issue.close", {
-      id: obsolete.issueId,
-      expect: obsolete.revision,
-      disposition: "obsolete",
-      payload: { reason: "subject removed", references: ["commit abc123 deletes src/gone.ts"], canonicalIssueId: null },
-      operationId: "closure-obsolete-null",
-      actor: "project-manager",
-    }, context);
+    expect(await close("resolved", { reason: "fixed", references: ["qa/evidence.md"] })).toMatchObject({
+      status: "refused",
+      code: "issue.invalid-disposition",
+    });
+    expect(await close("resolved", { reason: "fixed", alignmentRef: "QA gate" })).toMatchObject({
+      status: "refused",
+      code: "issue.invalid-disposition",
+    });
+    expect(await close("duplicate", { reason: "same issue" })).toMatchObject({
+      status: "refused",
+      code: "issue.invalid-disposition",
+    });
+    const nullCanonical = await close("obsolete", { reason: "subject removed", references: ["commit abc123 deletes src/gone.ts"], canonicalIssueId: null });
     expect(nullCanonical).toMatchObject({ status: "refused", code: "issue.invalid-disposition" });
     expect(JSON.stringify(nullCanonical)).toContain("takes no canonicalIssueId");
+    const wrongType = await close("resolved", { reason: "fixed", references: "not-an-array", alignmentRef: "QA gate" });
+    expect(wrongType).toMatchObject({ status: "usage", code: "command.invalid-input" });
+    expect(JSON.stringify(wrongType)).toContain("payload.references");
+    const target = await executeCommand("issue.add", {
+      payload: capture({ sourceIdentity: "review/closure-rules-target", rootCauseKey: "closure-rules-target", acceptanceKey: "closure-rules-target", occurrenceKey: "closure-rules-target" }),
+      operationId: "closure-rules-target",
+      actor: "project-manager",
+    }, context);
+    if (target.status !== "ok") throw new Error("target seed failed");
+    const canonical = (target.data as { issueId: string }).issueId;
+    expect(await close("duplicate", { reason: "same issue", canonicalIssueId: canonical })).toMatchObject({ status: "ok" });
   });
 
   test("malformed capture is rejected without creating an issue", async () => {
@@ -583,12 +519,9 @@ describe("issue command family", () => {
     expect(refused.status).toBe("refused");
     if (refused.status !== "refused") return;
     expect(refused.code).toBe("issue.ambiguous-identity");
-    // The engine's structured causes survive the family mapper instead of
-    // being dropped when the family has its own paths to report.
-    const causes = refused.details?.causes as Array<{ code: string; causes?: Array<{ code: string }> }> | undefined;
-    expect(causes?.length).toBeGreaterThanOrEqual(1);
+    const causes = refused.details?.causes as Array<{ code: string }> | undefined;
+    expect(causes?.length).toBeGreaterThanOrEqual(2);
     expect(causes?.every((cause) => cause.code === "issue.ambiguous-identity")).toBe(true);
-    expect(causes?.[0]?.causes?.length).toBeGreaterThanOrEqual(2);
   });
 
   test("a declared string-or-null payload field keeps its type instead of accepting any JSON", async () => {
@@ -749,9 +682,7 @@ describe("issue command family", () => {
     const seed = added.data as { issueId: string; revision: number };
     const harnessDir = context.controlRoot;
     if (harnessDir === null) throw new Error("test context must provide an isolated harness");
-    await registerCatalogEntity({ harnessDir }, {
-      kind: "project", id: "proj-b", title: "Project B", rootKind: "projects", relativePath: "proj-b",
-    }, { operationId: "move-project-b", actor: "project-manager" });
+    await registerProject({ harnessDir }, { projectId: "proj-b", title: "Project B", relativePath: "proj-b" }, { operationId: "move-project-b" });
 
     const command = definition("issue.move");
     const contract = getCommandSchemas(getCommandDefinitions()).find((entry) => entry.id === command.id);
@@ -801,7 +732,7 @@ describe("issue command family", () => {
     expect(refused).toMatchObject({ status: "refused", code: "issue.not-found" });
     if (refused.status === "refused") {
       expect(refused.details?.projectId).toBe("proj-absent");
-      expect(refused.details?.recovery).toEqual(expect.stringContaining("mstar catalog register"));
+      expect(refused.details?.recovery).toEqual(expect.stringContaining("mstar project register"));
     }
   });
 
@@ -1012,10 +943,159 @@ describe("issue command family", () => {
     }
   });
 
-  test("published issue commands are exactly the engine action vocabulary, in order", () => {
-    // The family derives its verbs from the engine table, so this cannot drift;
-    // the assertion pins the published surface to that one source.
+  test("published issue commands are exactly the engine action vocabulary plus the batch verb, in order", () => {
     expect(getCommandDefinitions().filter((command) => command.id.startsWith("issue.")).map((command) => command.id))
-      .toEqual(ISSUE_ACTION_NAMES.map((verb) => `issue.${verb}`));
+      .toEqual([...ISSUE_ACTION_NAMES.map((verb) => `issue.${verb}`), "issue.batch"]);
+  });
+
+  test("the published batch document states every close and link variant machine-readably", () => {
+    const published = getCommandSchemas(getCommandDefinitions()).find((entry) => entry.id === "issue.batch")
+      ?.payloadSchemas.inputDocument as Record<string, unknown> | undefined;
+    if (published === undefined) throw new Error("issue.batch publishes no manifest JSON Schema");
+    const operations = (published.properties as Record<string, any>).operations;
+    const variants = operations.items.anyOf as Array<Record<string, any>>;
+    expect(variants).toHaveLength(12);
+    const closeVariants = variants.filter((variant) => variant.properties?.op?.const === "close");
+    expect(closeVariants).toHaveLength(5);
+    for (const variant of closeVariants) {
+      expect(variant.additionalProperties).toBe(false);
+      expect(variant.required).toEqual(expect.arrayContaining(["op", "id", "disposition", "evidence", "expect"]));
+    }
+    const evidenceOf = (disposition: string) =>
+      (closeVariants.find((variant) => variant.properties.disposition.const === disposition) as Record<string, any>)
+        .properties.evidence as Record<string, any>;
+    const resolved = evidenceOf("resolved");
+    expect(resolved.required).toEqual(expect.arrayContaining(["reason", "references", "alignmentRef"]));
+    expect(resolved.properties.references.minItems).toBe(1);
+    expect(resolved.properties.references.items.pattern).toBeUndefined();
+    expect(resolved.properties.references.contains).toEqual({ type: "string", pattern: "\\S" });
+    const waived = evidenceOf("waived");
+    expect(waived.required).toEqual(expect.arrayContaining(["reason", "scope", "alignmentRef"]));
+    expect(waived.required).not.toContain("references");
+    const obsolete = evidenceOf("obsolete");
+    expect(obsolete.required).toContain("references");
+    expect(obsolete.properties.references.minItems).toBe(1);
+    expect(obsolete.properties.references.contains).toEqual({ type: "string", pattern: "\\S" });
+    expect(obsolete.properties.canonicalIssueId).toEqual({ not: {} });
+    const duplicate = evidenceOf("duplicate");
+    expect(duplicate.required).toContain("canonicalIssueId");
+    expect(duplicate.required).not.toContain("references");
+    expect(duplicate.properties.canonicalIssueId.minLength).toBe(1);
+
+    const linkVariant = variants.find((variant) => variant.properties?.op?.const === "link") as Record<string, any>;
+    const forms = linkVariant.properties.link.anyOf as Array<Record<string, any>>;
+    expect(forms).toHaveLength(2);
+    expect(forms[0]).toMatchObject({ required: ["relation", "issueId"], additionalProperties: false });
+    expect(forms[1]).toMatchObject({ required: ["kind", "target"], additionalProperties: false });
+
+    expect(published.allOf).toEqual([
+      {
+        if: {
+          required: ["operations"],
+          properties: {
+            operations: {
+              type: "array",
+              contains: { type: "object", required: ["op"], properties: { op: { enum: ["move", "assign-milestone"] } } },
+            },
+          },
+        },
+        then: { required: ["expectStore"] },
+      },
+    ]);
+
+    const linkPayload = getPayloadSchema("IssueLink");
+    expect(linkPayload.fields).toEqual([]);
+    expect(linkPayload.oneOf).toHaveLength(2);
+  });
+
+  test("a malformed optional payload field refuses through the CLI from the shared schema", async () => {
+    const context = await testContext();
+    const refused = await definition("issue.add").execute(
+      { payload: { ...capture(), owner: 42 }, actor: "project-manager", operationId: "cli-v18b" },
+      context,
+    );
+    expect(refused).toMatchObject({ status: "refused", code: "issue.invalid-payload" });
+    if (refused.status === "refused") expect(refused.details?.paths).toContain("payload.owner");
+  });
+
+  test("issue batch publishes its manifest document and applies it from --file", async () => {
+    const context = await testContext();
+    const manifest = {
+      version: 1,
+      operations: [
+        { op: "add", capture: capture({ occurrenceKey: "batch-occ-1" }) },
+        { op: "link", id: "$0", link: { kind: "plan", target: "plan-batch" }, expect: 1 },
+      ],
+    };
+    const file = path.join(context.cwd, "batch.json");
+    writeFileSync(file, JSON.stringify(manifest));
+
+    const batch = definition("issue.batch");
+    expect(batch.payloads?.inputDocument?.schema.safeParse(manifest).success).toBe(true);
+    expect(batch.requirements).toContainEqual(expect.objectContaining({ name: "file", route: "cli", required: true }));
+
+    const moveWithoutPin = {
+      version: 1,
+      operations: [{ op: "move", id: "I-000001", projectId: "proj-b", reason: "r", expect: 1 }],
+    };
+    const assignWithoutPin = {
+      version: 1,
+      operations: [{ op: "assign-milestone", id: "I-000001", projectId: "proj-b", milestoneId: null, reason: "r", expect: 1 }],
+    };
+    expect(batch.payloads?.inputDocument?.schema.safeParse(moveWithoutPin).success).toBe(false);
+    expect(batch.payloads?.inputDocument?.schema.safeParse({ ...moveWithoutPin, expectStore: 3 }).success).toBe(true);
+    expect(batch.payloads?.inputDocument?.schema.safeParse(assignWithoutPin).success).toBe(false);
+    expect(batch.payloads?.inputDocument?.schema.safeParse({ ...assignWithoutPin, expectStore: 3 }).success).toBe(true);
+
+    const publishedManifest = getCommandSchemas(getCommandDefinitions()).find((entry) => entry.id === "issue.batch")
+      ?.payloadSchemas?.inputDocument as Record<string, unknown> | undefined;
+    if (publishedManifest === undefined) throw new Error("issue.batch publishes no manifest JSON Schema");
+    expect(publishedManifest.allOf).toEqual([
+      {
+        if: {
+          required: ["operations"],
+          properties: {
+            operations: {
+              type: "array",
+              contains: {
+                type: "object",
+                required: ["op"],
+                properties: { op: { enum: ["move", "assign-milestone"] } },
+              },
+            },
+          },
+        },
+        then: { required: ["expectStore"] },
+      },
+    ]);
+    expect(publishedConditionHolds(publishedManifest, moveWithoutPin)).toBe(false);
+    expect(publishedConditionHolds(publishedManifest, { ...moveWithoutPin, expectStore: 3 })).toBe(true);
+    expect(publishedConditionHolds(publishedManifest, assignWithoutPin)).toBe(false);
+    expect(publishedConditionHolds(publishedManifest, { ...assignWithoutPin, expectStore: 3 })).toBe(true);
+    expect(publishedConditionHolds(publishedManifest, { version: 1, operations: [{ op: "add" }] })).toBe(true);
+    const publishedProperties = publishedManifest.properties as
+      | Record<string, { description?: string }>
+      | undefined;
+    expect(publishedProperties?.expectStore?.description).toContain("move or assign-milestone");
+
+    const first = await executeCommand("issue.batch", { file, actor: "project-manager", operationId: "cli-batch" }, context);
+    expect(first).toMatchObject({ status: "ok", code: "issue.batch.ok" });
+    if (first.status !== "ok") return;
+    const receipt = first.data as { operationId: string; replayed: boolean; results: Array<{ index: number; op: string; issueId: string; revision: number }> };
+    expect(receipt).toMatchObject({ operationId: "cli-batch", replayed: false });
+    expect(receipt.results.map((result) => [result.index, result.op, result.revision])).toEqual([
+      [0, "add", 1],
+      [1, "link", 2],
+    ]);
+
+    const replay = await executeCommand("issue.batch", { file, actor: "project-manager", operationId: "cli-batch" }, context);
+    expect(replay).toMatchObject({ status: "ok", data: { replayed: true } });
+
+    const unreadable = await executeCommand(
+      "issue.batch",
+      { file: path.join(context.cwd, "missing.json"), actor: "project-manager" },
+      context,
+    );
+    expect(unreadable).toMatchObject({ status: "refused", code: "issue.invalid-payload", details: { paths: ["file"] } });
   });
 });

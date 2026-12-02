@@ -28,6 +28,7 @@ import {
   type CatalogExecutionPin,
 } from "./coordination.js";
 import { getCatalog, listCatalog, registerCatalogEntity, updateCatalogEntity, type CatalogOperation } from "./catalog.js";
+import { readProjectIdentity, registerProject as registerProjectIdentity } from "./project.js";
 import { assertKnowledgeCatalogCompleteness } from "./compound.js";
 import { assertCatalogCompleteness, projectLocationIdentity, readCatalogCompleteness } from "./iteration.js";
 import { discoverCatalog, importCatalog, planCatalogImport, verifyCatalogImport } from "./catalog-import.js";
@@ -37,6 +38,8 @@ import { assertCatalogExecutionCommitted } from "./catalog-registration.js";
 import { createExecutionWorkflow, readExecutionState } from "./execution-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { initializeCollaborationStore, readCollaborationAuthority, writeCollaborationBinding } from "./collaboration-store.js";
+import { bindRemoteAuthority } from "./collaboration-remote.js";
+import { createRemoteScope, FIXTURE_AT, REMOTE_IDS } from "./remote-scope.fixture.js";
 import { initializeStore, openStore, type StoreContext } from "./store-db.js";
 import { execFileSync } from "node:child_process";
 import * as nodeOs from "node:os";
@@ -142,9 +145,11 @@ function planRow(overrides: Record<string, unknown> = {}, metadata: Record<strin
 /** The pin the authorized `prepare` records for a row: the current catalog identity. */
 async function pinFor(context: StoreContext, row: unknown, planId = PLAN_ID): Promise<CatalogExecutionPin> {
   const detail = await getCatalog(context, { kind: "plan", id: planId });
-  const authority = await readCollaborationAuthority(context);
+  const execution = await openStore(context, "read");
+  const storeId = execution.storeId;
+  execution.close();
   return {
-    store_id: authority.storeId,
+    store_id: storeId,
     entity_revision: detail.entity.revision,
     document_hash: executionInputHash(row, planId),
     relation_hash: "0".repeat(64),
@@ -294,7 +299,7 @@ describe("catalog pin \u2014 a prepared execution keeps its frozen input", () =>
     const report = await readCatalogCompleteness(context);
     expect(report.ok).toBe(false);
     expect(report.gaps).toEqual([]);
-    expect(report.violations.some((violation) => violation.code === "collaboration.not-initialized")).toBe(true);
+    expect(report.violations.some((violation) => violation.code === "store.not-initialized")).toBe(true);
   });
 
   test("catalog pin: a workspace with no collaboration identity keeps the recorded pin and discloses store-absent", async () => {
@@ -340,7 +345,11 @@ describe("catalog discovery \u2014 the completeness query over store.db", () => 
     await registerCatalogEntity(context, { kind: "iteration", id: "20260101-iteration-one", title: "Iteration one", rootKind: "iterations", relativePath: stores.iteration }, op("reg-iteration"));
     await registerCatalogEntity(context, { kind: "plan", id: "plan-one", title: "Plan one", rootKind: "plans", relativePath: stores.plan }, op("reg-plan"));
     await registerCatalogEntity(context, { kind: "document", id: "doc-knowledge-one", title: "Knowledge one", rootKind: "knowledge", relativePath: stores.knowledge, documentKind: "knowledge" }, op("reg-doc"));
-    await registerCatalogEntity(context, { kind: "project", id: "_default", title: "Default Project", rootKind: "projects", relativePath: "_default" }, op("reg-project"));
+    await registerProjectIdentity(
+      context,
+      { projectId: "_default", title: "Default Project", relativePath: "_default" },
+      { operationId: "reg-project" },
+    );
 
     expect(existsSync(join(harness, "iterations", "README.md"))).toBe(false);
     const report = await readCatalogCompleteness(context);
@@ -368,6 +377,41 @@ describe("catalog discovery \u2014 the completeness query over store.db", () => 
     expect(knowledge.ok).toBe(false);
     expect(knowledge.violations.map((violation) => violation.code)).toEqual(["catalog.discovery.missing-document"]);
   });
+
+  test("catalog discovery: remote project completeness counts bound identities without a local directory", async () => {
+    const fixture = createRemoteScope(ROOT, "completeness-remote");
+    const commit = fixture.publish();
+    const context = fixture.context();
+    await bindRemoteAuthority(context, fixture.batch(commit));
+    (await initializeStore(context)).close();
+
+    const unlocated = await readCatalogCompleteness(context, ["projects"]);
+    expect(unlocated).toMatchObject({ ok: true, gaps: [], registered: 1 });
+
+    mkdirSync(join(context.harnessDir, "projects", REMOTE_IDS.projectId), { recursive: true });
+    expect((await readCatalogCompleteness(context, ["projects"])).registered).toBe(1);
+
+    rmSync(join(fixture.harness, "collaboration-binding.json"), { force: true });
+    const unbound = await readCatalogCompleteness(context, ["projects"]);
+    expect(unbound.registered).toBe(0);
+    expect(unbound.gaps.map((gap) => [gap.kind, gap.id])).toEqual([["project", REMOTE_IDS.projectId]]);
+
+    await bindRemoteAuthority(context, fixture.batch(commit));
+    fixture.publish({
+      generation: 4,
+      previous: { selectorCommit: commit, generation: 3, mode: "remote" },
+      cutover: {
+        operator: "fixture-operator",
+        reviewedAt: FIXTURE_AT,
+        sourceFenced: true,
+        pendingOperationIds: [],
+        verifiedTargetDigest: "d".repeat(64),
+      },
+    });
+    await expect(readCatalogCompleteness(context, ["projects"])).rejects.toMatchObject({
+      code: "collaboration.stale-binding",
+    });
+  });
 });
 
 describe("catalog consumers \u2014 scaffold and execution routing boundaries", () => {
@@ -375,12 +419,12 @@ describe("catalog consumers \u2014 scaffold and execution routing boundaries", (
     const { root, harness, context } = await withStore("scaffold-catalog-");
 
     expect(await scaffoldHarness(root)).toBe(harness);
-    const created = await getCatalog(context, { kind: "project", id: "_default" });
-    expect(created.entity.relativePath).toBe("_default");
+    const created = await readProjectIdentity(context, "_default");
+    expect(created?.relativePath).toBe("_default");
     expect(existsSync(join(harness, "projects", "_default", "roadmap.md"))).toBe(false);
-    expect(created.entity.revision).toBe(1);
+    expect(created?.revision).toBe(1);
     await scaffoldHarness(root);
-    expect((await getCatalog(context, { kind: "project", id: "_default" })).entity.revision).toBe(1);
+    expect((await readProjectIdentity(context, "_default"))?.revision).toBe(1);
     expect((await readCatalogCompleteness(context, ["projects"])).gaps).toEqual([]);
   });
 
@@ -389,62 +433,47 @@ describe("catalog consumers \u2014 scaffold and execution routing boundaries", (
     const roadmapPath = join(harness, "projects", "_default", "roadmap.md");
     mkdirSync(join(harness, "projects", "_default"), { recursive: true });
     writeFileSync(roadmapPath, "# Existing authority\n");
-    await registerCatalogEntity(
+    await registerProjectIdentity(
       context,
-      {
-        kind: "project",
-        id: "_default",
-        title: "Existing project",
-        rootKind: "projects",
-        relativePath: "_default/roadmap.md",
-      },
-      { operationId: "existing-project-location", actor: "test" },
+      { projectId: "_default", title: "Existing project", relativePath: "_default/roadmap.md" },
+      { operationId: "existing-project-location" },
     );
 
     await scaffoldHarness(root);
-    const existing = await getCatalog(context, { kind: "project", id: "_default" });
-    expect(existing.entity.relativePath).toBe("_default/roadmap.md");
-    expect(existing.entity.title).toBe("Existing project");
-    
+    const existing = await readProjectIdentity(context, "_default");
+    expect(existing?.relativePath).toBe("_default/roadmap.md");
+    expect(existing?.title).toBe("Existing project");
   });
 
-  test("catalog discovery: a project registered at the retired marker path is no completeness gap, and its import adds no second row", async () => {
+  test("catalog discovery: a project registered at the retired marker path is no completeness gap, and the catalog route adds no second row", async () => {
     const { harness, context } = await withStore("legacy-marker-location-");
     // see packages/engine/src/catalog-consumers.test.ts - // invariant: An older lane registered the project at `projects/<id>/roadmap.md`. The marker is
-    // history now, but the row still names this project: completeness matches on the project
+    // history now, but the project row still names this project: completeness matches on the project
     // identity, so the directory is covered without relocating the row.
     mkdirSync(join(harness, "projects", "legacy"), { recursive: true });
     writeFileSync(join(harness, "projects", "legacy", "roadmap.md"), "# Legacy authority\n");
-    const registered = await registerCatalogEntity(
+    await registerProjectIdentity(
       context,
-      { kind: "project", id: "legacy", title: "Legacy project", rootKind: "projects", relativePath: "legacy/roadmap.md" },
-      op("legacy-project"),
+      { projectId: "legacy", title: "Legacy project", relativePath: "legacy/roadmap.md" },
+      { operationId: "legacy-project" },
     );
     expect((await readCatalogCompleteness(context, ["projects"])).gaps).toEqual([]);
-    const beforeImport = (await getCatalog(context, { kind: "project", id: "legacy" })).entity;
+    const before = await readProjectIdentity(context, "legacy");
 
-    // see packages/engine/src/catalog-consumers.test.ts - // invariant: The plan resolves the existing row and carries ITS location, so the reviewed import
-    // replays that row instead of registering a second project at the directory path.
-    const plan = await planCatalogImport(context, [
-      { rootKind: "projects", relativePath: "legacy", mapping: { kind: "project", id: "legacy", title: "Legacy project" } },
-    ]);
-    expect(plan.conflicts).toEqual([]);
-    expect(plan.unknowns).toEqual([]);
-    expect(plan.entities.map((entity) => [entity.kind, entity.id, entity.relativePath, entity.sourceHash])).toEqual([
-      ["project", "legacy", "legacy/roadmap.md", null],
-    ]);
-    expect(plan.entities[0]!.evidence.map((entry) => entry.field)).toContain("existing.project-location");
-
-    // see packages/engine/src/catalog-consumers.test.ts - // invariant: Applying it never fails as a duplicate and never moves the row.
-    const receipt = await importCatalog(context, plan, { operationId: "legacy-marker-import", actor: "test" });
-    expect(receipt.entities).toEqual([{ kind: "project", id: "legacy", revision: registered.revision, storeRevision: expect.any(Number) }]);
-    const after = (await getCatalog(context, { kind: "project", id: "legacy" })).entity;
+    // see packages/engine/src/catalog-consumers.test.ts - // invariant: The document catalog no longer holds project rows: the retired route refuses and names
+    // the project verb, so it can never register a second project at the directory path.
+    await expect(
+      registerCatalogEntity(
+        context,
+        { kind: "project", id: "second", title: "Second", rootKind: "projects", relativePath: "second" },
+        op("second-project"),
+      ),
+    ).rejects.toMatchObject({ code: "catalog.invalid-entity" });
+    const after = await readProjectIdentity(context, "legacy");
     // see packages/engine/src/catalog-consumers.test.ts - // invariant: The row is the SAME registration: location, revision and registration instant are
     // untouched, and no second project row exists.
-    expect(after.relativePath).toBe("legacy/roadmap.md");
-    expect(after.revision).toBe(beforeImport.revision);
-    expect(after.registeredAt).toBe(beforeImport.registeredAt);
-    expect((await listCatalog(context, { kind: "project" })).total).toBe(1);
+    expect(after).toEqual(before);
+    expect(after?.relativePath).toBe("legacy/roadmap.md");
   });
 
   test("a retained document under the projects root does not satisfy the project completeness check", async () => {
@@ -521,14 +550,14 @@ describe("catalog consumers \u2014 scaffold and execution routing boundaries", (
     expect(existsSync(join(harness, "projects", "_default", "roadmap.md"))).toBe(false);
     const report = await readCatalogCompleteness({ harnessDir: harness }, ["projects"]);
     expect(report.ok).toBe(false);
-    expect(report.violations.some((violation) => violation.code === "collaboration.not-initialized")).toBe(true);
+    expect(report.violations.some((violation) => violation.code === "store.not-initialized")).toBe(true);
   });
 
   test("catalog discovery: a staged collaboration scope defers registration instead of failing scaffold", async () => {
     const { root, harness } = workspace("scaffold-scope-staged-");
     await initializeCollaborationStore(resolveCollaborationLocation({ harnessDir: harness }));
     await expect(scaffoldHarness(root)).resolves.toBe(harness);
-    await expect(getCatalog({ harnessDir: harness }, { kind: "project", id: "_default" })).rejects.toMatchObject({
+    await expect(readProjectIdentity({ harnessDir: harness }, "_default")).rejects.toMatchObject({
       code: "collaboration.not-active",
     });
   });
@@ -570,60 +599,12 @@ describe("catalog consumers \u2014 scaffold and execution routing boundaries", (
     const replacement = workspace("clone-replacement", "shared-plan-repo");
     expect(existsSync(join(replacement.harness, "store.db"))).toBe(false);
     expect(existsSync(join(replacement.harness, "plans", "plan-clone.md"))).toBe(false);
-    const read = await getCatalog(replacement.context, { kind: "plan", id: "plan-clone" });
-    expect(read.entity).toMatchObject({ rootKind: "plans", relativePath: "plan-clone.md", present: false });
-    expect(read.entity.absolutePath).toBe(join(replacement.harness, "plans", "plan-clone.md"));
-
+    await expect(getCatalog(replacement.context, { kind: "plan", id: "plan-clone" })).rejects.toMatchObject({
+      code: "store.not-initialized",
+    });
     const report = await readCatalogCompleteness(replacement.context, ["plans"]);
-    expect(report).toMatchObject({ ok: true, gaps: [] });
-    expect(report.registered).toBe(1);
-
-    expect(existsSync(join(replacement.harness, "collaboration-binding.json"))).toBe(false);
-    await expect(
-      registerCatalogEntity(
-        replacement.context,
-        { kind: "plan", id: "plan-clone", title: "Registered Plan", rootKind: "plans", relativePath: "plan-clone.md" },
-        op("clone-unbound-write"),
-      ),
-    ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
-    const replacementAuthority = await readCollaborationAuthority(replacement.context);
-    writeCollaborationBinding(replacement.context, {
-      repoKey: replacementAuthority.repoKey,
-      mode: replacementAuthority.mode,
-      storeId: replacementAuthority.storeId,
-      epoch: replacementAuthority.epoch,
-      binding: "active",
-    });
-
-    const replayed = await registerCatalogEntity(
-      replacement.context,
-      { kind: "plan", id: "plan-clone", title: "Registered Plan", rootKind: "plans", relativePath: "plan-clone.md" },
-      op("clone-replay"),
-    );
-    expect(replayed).toMatchObject({ kind: "plan", id: "plan-clone", revision: 1 });
-    await expect(
-      registerCatalogEntity(
-        replacement.context,
-        { kind: "plan", id: "plan-clone", title: "Moved", rootKind: "plans", relativePath: "elsewhere.md" },
-        op("clone-relocate"),
-      ),
-    ).rejects.toMatchObject({ code: "catalog.duplicate" });
-    const attached = await registerCatalogEntity(
-      replacement.context,
-      { kind: "plan", id: "plan-other", title: "Other id", rootKind: "plans", relativePath: "plan-clone.md" },
-      op("clone-attach"),
-    );
-    expect(attached).toMatchObject({ kind: "plan", id: "plan-clone", revision: 1 });
-    await expect(getCatalog(replacement.context, { kind: "plan", id: "plan-other" })).rejects.toMatchObject({
-      code: "catalog.not-found",
-    });
-    expect((await getCatalog(replacement.context, { kind: "plan", id: "plan-clone" })).entity).toMatchObject({
-      title: "Registered Plan",
-      rootKind: "plans",
-      relativePath: "plan-clone.md",
-      revision: 1,
-      present: false,
-    });
+    expect(report.ok).toBe(false);
+    expect(report.violations.some((violation) => violation.code === "store.not-initialized")).toBe(true);
 
     expect(existsSync(join(replacement.harness, "store.db"))).toBe(false);
     expect(await cloneBinding(source.context)).toEqual(pinBefore);

@@ -36,6 +36,7 @@ import {
   registerCatalogEntity,
   type CatalogOperation,
 } from "./catalog.js";
+import { registerProject } from "./project.js";
 import { captureProjectionSources, PROJECTION_FORMAT_VERSION } from "./projection.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { initializeCollaborationStore, readCollaborationAuthority, writeCollaborationBinding } from "./collaboration-store.js";
@@ -172,10 +173,10 @@ async function seedStandard(f: Fixture): Promise<void> {
     { kind: "iteration", id: "iter-a", title: "Iteration A", rootKind: "iterations", relativePath: "iter-a" },
     op("cat-iter"),
   );
-  await registerCatalogEntity(
+  await registerProject(
     f.context,
-    { kind: "project", id: "proj-a", title: "Project A", rootKind: "projects", relativePath: "proj-a" },
-    op("cat-proj"),
+    { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
+    { operationId: "cat-proj" },
   );
   await registerCatalogEntity(
     f.context,

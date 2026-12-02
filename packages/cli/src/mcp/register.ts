@@ -740,6 +740,9 @@ export function registerMcpCommands(
     const rootInputs = rootInputsOf(definition, descriptor);
     const harnessIsRoot = rootInputs.includes("harness");
     const contract = mcpInputContract(definition, descriptor, { unpinnedRootRequired, rootInputs, publishSelector: callerIdentity });
+    const publishedOverrides = Object.fromEntries(
+      Object.entries(definition.mcpInputOverrides ?? {}).map(([field, schema]) => [field, schema.toJSONSchema()]),
+    );
     prepared.set(definition.id, { definition, descriptor, contract, harnessDefault: harnessIsRoot, rootInputs });
     return {
       definition,
@@ -750,7 +753,7 @@ export function registerMcpCommands(
       // (`contract.jsonSchema` copies `descriptor.defaults`); the raw descriptor
       // input predates them, so publishing it alone loses the default.
       // see packages/commands/src/families/schema.ts `commandSchemaDescriptor`
-      input: { ...(descriptor.input as Readonly<Record<string, unknown>>), required: contract.jsonSchema.required, properties: contract.jsonSchema.properties },
+      input: { ...(descriptor.input as Readonly<Record<string, unknown>>), required: contract.jsonSchema.required, properties: { ...contract.jsonSchema.properties as Readonly<Record<string, unknown>>, ...publishedOverrides } },
       ...(selector === undefined || !callerIdentity ? {} : { selector: { key: selector.key } }),
     };
   });

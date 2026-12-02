@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, type Dirent } from "node:fs";
 import { join, resolve } from "node:path";
 import { discoverCatalog, type CatalogImportPlan } from "./catalog-import.js";
-import { catalogRootDir } from "./catalog.js";
-import { resolveCollaborationLocation, type CollaborationLocation } from "./collaboration-identity.js";
-import { initializeCollaborationStore, mintIssueRef, readCollaborationStage, writeCollaborationStage } from "./collaboration-store.js";
+import { CatalogError, catalogRootDir } from "./catalog.js";
+import { resolveCollaborationLocation } from "./collaboration-identity.js";
+import { mintIssueRef, readCollaborationStage, writeCollaborationStage } from "./collaboration-store.js";
 import { heldCollaborationSourceTables, openStore, readCollaborationFence, storeDbPath, tableNamesOn, StoreError, type StoreContext, type StoreDb } from "./store-db.js";
 import { computeIdentityKey, type Disposition, type IssueKind, type Severity } from "./issue.js";
 import { isOpenResidual, normalizeSeverity } from "./status.js";
@@ -539,6 +539,7 @@ export type MigrationReceipt = {
     storeRevision: number;
   };
   storeRevision: number;
+  catalogApplied: boolean;
   appliedAt: string;
 };
 
@@ -553,6 +554,18 @@ export type MigrationPhase = "applied" | "activated" | "retired";
 /** The lane operation id of one phase of one reviewed import. */
 export function migrationPhaseOperationId(phase: MigrationPhase, manifestHash: string): string {
   return `migration:${phase}:${manifestHash}`;
+}
+
+let migrationMarkerGapForTest: ((manifest: MigrationManifest, manifestHash: string) => void) | undefined;
+/**
+ * Test-only seam: runs after the read-only preflight and before the lane
+ * transaction, so a case can publish the applied marker another caller would
+ * have written in that window.
+ */
+export function setStoreMigrationMarkerGapForTest(
+  callback: ((manifest: MigrationManifest, manifestHash: string) => void) | undefined,
+): void {
+  migrationMarkerGapForTest = callback;
 }
 
 /** One recorded phase row; `rowid` is its commit order in the lane. */
@@ -619,6 +632,8 @@ export type StoredApply = {
   manifest: MigrationManifest;
   mapping: MigrationMappingWithId[];
   counts: MigrationReceipt["counts"];
+  catalogDelta?: FrozenCatalogDelta | null;
+  catalogApplied?: boolean;
 };
 
 /** The receipt projection of one recorded applied phase. */
@@ -652,11 +667,14 @@ export function receiptOfStoredApply(stored: StoredApply, manifestHash: string, 
       excluded: counts.excluded ?? 0,
       catalogEntities: counts.catalogEntities,
       catalogLinks: counts.catalogLinks,
-      created: 0,
-      updated: 0,
+      // A replay reports no work: the recorded counts describe the first apply.
+      // see docs/specs/architecture/collaboration-authority.md
+      created: replayed ? 0 : (counts.created ?? 0),
+      updated: replayed ? 0 : (counts.updated ?? 0),
       storeRevision: counts.storeRevision,
     },
     storeRevision: counts.storeRevision,
+    catalogApplied: stored.catalogApplied ?? true,
     appliedAt: committedAt,
   };
 }
@@ -731,30 +749,6 @@ async function assertNotCombinedSource(context: StoreContext): Promise<void> {
   } finally {
     handle.close();
   }
-}
-
-async function openStagedLane(context: StoreContext): Promise<CollaborationLocation> {
-  const location = resolveCollaborationLocation(context);
-  if (!existsSync(location.dbPath)) await initializeCollaborationStore(location);
-  const staged = await readCollaborationStage(location, ({ db, authority }) => ({
-    authority,
-    publications: countOf(db, "select count(*) as n from cutover_publications"),
-  }));
-  if (staged.authority.state !== "staged") {
-    throw new StoreMigrationError(
-      "store.migration-active-store",
-      `the collaboration authority at ${location.dbPath} is already ${staged.authority.state}; a live published authority ` +
-        `cannot be overwritten by reimporting a manifest. Nothing was written.`,
-    );
-  }
-  if (Number(staged.publications) > 0) {
-    throw new StoreError(
-      "collaboration.cutover-conflict",
-      `the collaboration authority at ${location.dbPath} is staged by the reviewed CUTOVER (${String(staged.publications)} ` +
-        `publication record(s)); its target is that manifest's, not a file-era register import's. Nothing was written.`,
-    );
-  }
-  return location;
 }
 
 function allocateIssueId(db: StoreDb): string {
@@ -974,6 +968,304 @@ function applyCatalogEntities(db: StoreDb, plan: CatalogImportPlan, at: string):
   return { entities: [...effective.values()], createdEntities, createdLinks };
 }
 
+/** The reviewed catalog proposals, resolved against the execution catalog at preflight. */
+export type FrozenCatalogDelta = Readonly<{
+  entities: ReadonlyArray<{
+    kind: string;
+    id: string;
+    title: string;
+    description: string | null;
+    rootKind: string;
+    relativePath: string;
+    documentKind: string | null;
+    lifecycle: string;
+    sourceHash: string | null;
+  }>;
+  links: ReadonlyArray<{
+    fromKind: string;
+    fromId: string;
+    relation: string;
+    toKind: string;
+    toId: string;
+    ordinal: number | null;
+  }>;
+}>;
+
+function freezeCatalogDelta(db: StoreDb, plan: CatalogImportPlan): {
+  delta: FrozenCatalogDelta;
+  createdEntities: number;
+  createdLinks: number;
+} {
+  const effective = new Map<string, string>();
+  const entities: Array<FrozenCatalogDelta["entities"][number]> = [];
+  let createdEntities = 0;
+  for (const proposal of plan.entities) {
+    // Project identity is collaboration state (the lane's `projects` table);
+    // the execution catalog is closed to iteration/plan/document.
+    // see docs/specs/architecture/collaboration-authority.md
+    if (proposal.kind === "project") continue;
+    const key = `${proposal.kind}\u0000${proposal.id}`;
+    const byId = db
+      .prepare("select id, root_kind, relative_path from catalog_entities where kind = ? and id = ?")
+      .get(proposal.kind, proposal.id) as { id: string; root_kind: string; relative_path: string } | undefined;
+    if (byId !== undefined) {
+      if (byId.root_kind !== proposal.rootKind || byId.relative_path !== proposal.relativePath) {
+        throw new StoreError(
+          "catalog.duplicate",
+          `catalog proposal ${proposal.kind}:${proposal.id} is already registered at ${byId.root_kind}/${byId.relative_path}, ` +
+            `not ${proposal.rootKind}/${proposal.relativePath}; resolve the conflict in review. Nothing was written.`,
+        );
+      }
+      effective.set(key, proposal.id);
+      continue;
+    }
+    const byLocation = db
+      .prepare("select id from catalog_entities where kind = ? and root_kind = ? and relative_path = ?")
+      .get(proposal.kind, proposal.rootKind, proposal.relativePath) as { id: string } | undefined;
+    const id = byLocation?.id ?? proposal.id;
+    if (byLocation === undefined) createdEntities += 1;
+    effective.set(key, id);
+    entities.push({
+      kind: proposal.kind,
+      id,
+      title: proposal.title,
+      description: proposal.description,
+      rootKind: proposal.rootKind,
+      relativePath: proposal.relativePath,
+      documentKind: proposal.documentKind,
+      lifecycle: proposal.lifecycle,
+      sourceHash: proposal.sourceHash,
+    });
+  }
+  const links: Array<FrozenCatalogDelta["links"][number]> = [];
+  let createdLinks = 0;
+  for (const link of plan.links) {
+    const fromId = effective.get(`${link.from.kind}\u0000${link.from.id}`) ?? link.from.id;
+    const toId = effective.get(`${link.to.kind}\u0000${link.to.id}`) ?? link.to.id;
+    const present = db
+      .prepare(
+        "select count(*) as n from catalog_links where from_kind = ? and from_id = ? and relation = ? and to_kind = ? and to_id = ?",
+      )
+      .get(link.from.kind, fromId, link.relation, link.to.kind, toId) as { n: number };
+    if (present.n === 0) createdLinks += 1;
+    links.push({
+      fromKind: link.from.kind,
+      fromId,
+      relation: link.relation,
+      toKind: link.to.kind,
+      toId,
+      ordinal: link.ordinal,
+    });
+  }
+  return { delta: { entities, links }, createdEntities, createdLinks };
+}
+
+const MIGRATION_JOURNAL_PREFIX = "migration:";
+
+function assertDeltaUnclaimed(db: StoreDb, delta: FrozenCatalogDelta): void {
+  for (const entity of delta.entities) {
+    if (entity.kind === "project") {
+      throw new CatalogError(
+        "catalog.invalid-entity",
+        `The recorded catalog work carries project ${entity.id} as a document-catalog entity; the execution catalog holds ` +
+          `iteration, plan and document rows only, and project identity is collaboration state. Re-plan the manifest with ` +
+          `this release (project rows are not carried), then re-run. Nothing was written.`,
+        {
+          kind: "project",
+          id: entity.id,
+          recovery: `mstar project register --project ${entity.id} --title <title> --operation <id> --expect-store <n>`,
+        },
+      );
+    }
+    const byId = db
+      .prepare("select id, root_kind, relative_path from catalog_entities where kind = ? and id = ?")
+      .get(entity.kind, entity.id) as { id: string; root_kind: string; relative_path: string } | undefined;
+    if (byId !== undefined) {
+      if (byId.root_kind !== entity.rootKind || byId.relative_path !== entity.relativePath) {
+        throw new StoreError(
+          "catalog.duplicate",
+          `the recorded catalog work expects ${entity.kind}:${entity.id} at ${entity.rootKind}/${entity.relativePath}, but the ` +
+            `execution catalog holds it at ${byId.root_kind}/${byId.relative_path}; resolve the competing claim, then re-run. Nothing was written.`,
+        );
+      }
+      continue;
+    }
+    const byLocation = db
+      .prepare("select id from catalog_entities where kind = ? and root_kind = ? and relative_path = ?")
+      .get(entity.kind, entity.rootKind, entity.relativePath) as { id: string } | undefined;
+    if (byLocation !== undefined && byLocation.id !== entity.id) {
+      throw new StoreError(
+        "catalog.duplicate",
+        `the recorded catalog work expects ${entity.kind}:${entity.id} at ${entity.rootKind}/${entity.relativePath}, but ` +
+          `${entity.kind}:${byLocation.id} already owns that location; resolve the intervening claim, then re-run. Nothing was written.`,
+      );
+    }
+  }
+}
+
+function applyFrozenDeltaDryRun(
+  db: StoreDb,
+  delta: FrozenCatalogDelta,
+  manifestHash: string,
+): "ok" | "replayed" | "conflict" {
+  // see docs/specs/architecture/collaboration-authority.md — committed journal precedes old-location validation.
+  if (db.prepare("select 1 as hit from catalog_operations where operation_id = ?").get(`${MIGRATION_JOURNAL_PREFIX}${manifestHash}`) !== undefined) {
+    return "replayed";
+  }
+  try {
+    assertDeltaUnclaimed(db, delta);
+  } catch (error) {
+    if (error instanceof StoreError && error.code === "catalog.duplicate") return "conflict";
+    throw error;
+  }
+  return "ok";
+}
+
+function applyFrozenDelta(db: StoreDb, delta: FrozenCatalogDelta, manifestHash: string, at: string): "applied" | "replayed" {
+  const operationId = `${MIGRATION_JOURNAL_PREFIX}${manifestHash}`;
+  // see docs/specs/architecture/collaboration-authority.md — apply uses the dry run's authority order.
+  if (db.prepare("select 1 as hit from catalog_operations where operation_id = ?").get(operationId) !== undefined) {
+    return "replayed";
+  }
+  assertDeltaUnclaimed(db, delta);
+  let created = 0;
+  for (const entity of delta.entities) {
+    const byId = db
+      .prepare("select id, root_kind, relative_path from catalog_entities where kind = ? and id = ?")
+      .get(entity.kind, entity.id) as { id: string; root_kind: string; relative_path: string } | undefined;
+    if (byId !== undefined) {
+      if (byId.root_kind !== entity.rootKind || byId.relative_path !== entity.relativePath) {
+        throw new StoreError(
+          "catalog.duplicate",
+          `the recorded catalog work expects ${entity.kind}:${entity.id} at ${entity.rootKind}/${entity.relativePath}, but the ` +
+            `execution catalog holds it at ${byId.root_kind}/${byId.relative_path}; resolve the competing claim, then re-run. Nothing was written.`,
+        );
+      }
+      continue;
+    }
+    const byLocation = db
+      .prepare("select id from catalog_entities where kind = ? and root_kind = ? and relative_path = ?")
+      .get(entity.kind, entity.rootKind, entity.relativePath) as { id: string } | undefined;
+    if (byLocation !== undefined && byLocation.id !== entity.id) {
+      throw new StoreError(
+        "catalog.duplicate",
+        `the recorded catalog work expects ${entity.kind}:${entity.id} at ${entity.rootKind}/${entity.relativePath}, but ` +
+          `${entity.kind}:${byLocation.id} already owns that location; resolve the intervening claim, then re-run. Nothing was written.`,
+      );
+    }
+    db.prepare(
+      "insert into catalog_entities(kind, id, title, description, root_kind, relative_path, document_kind, lifecycle, " +
+        "revision, registered_at, updated_at, source_hash) values (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
+    ).run(
+      entity.kind,
+      entity.id,
+      entity.title,
+      entity.description,
+      entity.rootKind,
+      entity.relativePath,
+      entity.documentKind,
+      entity.lifecycle,
+      at,
+      at,
+      entity.sourceHash,
+    );
+    created += 1;
+  }
+  for (const link of delta.links) {
+    db.prepare(
+      "insert or ignore into catalog_links(from_kind, from_id, relation, to_kind, to_id, ordinal) values (?, ?, ?, ?, ?, ?)",
+    ).run(link.fromKind, link.fromId, link.relation, link.toKind, link.toId, link.ordinal);
+  }
+  if (created > 0 || delta.links.length > 0) {
+    db.prepare("update store_meta set catalog_revision = catalog_revision + 1 where id = 1").run();
+  }
+  db.prepare(
+    "insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, " +
+      "after_versions_json, result_json, created_at, updated_at) values (?, ?, 'committed', ?, ?, ?, ?, ?, ?)",
+  ).run(
+    operationId,
+    manifestHash,
+    JSON.stringify({ mutation: "applyStoreMigration", entities: delta.entities.length, links: delta.links.length }),
+    JSON.stringify({}),
+    JSON.stringify({}),
+    JSON.stringify({ manifestHash }),
+    at,
+    at,
+  );
+  return "applied";
+}
+
+/**
+ * Apply deferred migration deltas to an ALREADY OPEN execution store inside the
+ * caller's transaction. `store activate` opens the execution handle
+ * synchronously (the lane transaction is synchronous) and calls this inside its
+ * activation transaction.
+ */
+export function applyDeferredCatalogRows(
+  executionDb: StoreDb,
+  rows: readonly MigrationPhaseRow[],
+  at: string,
+): number {
+  let applied = 0;
+  for (const row of rows) {
+    let stored: StoredApply;
+    try {
+      stored = JSON.parse(row.resultJson) as StoredApply;
+    } catch {
+      continue;
+    }
+    if (stored.catalogDelta === undefined || stored.catalogDelta === null) continue;
+    const hash = migrationManifestHash(stored.manifest);
+    if (applyFrozenDelta(executionDb, stored.catalogDelta, hash, at) === "applied") applied += 1;
+  }
+  return applied;
+}
+
+/**
+ * Apply every deferred migration delta whose journal row is absent. `store
+ * activate` calls this inside its lane transaction when the execution store was
+ * still staged during `store migrate --apply`.
+ */
+export async function applyDeferredMigrationCatalog(
+  context: StoreContext,
+  laneDb: StoreDb,
+  at: string,
+): Promise<void> {
+  const rows = readMigrationPhaseRows(laneDb, "applied");
+  if (rows.length === 0) return;
+  let handle;
+  try {
+    handle = await openStore(context, "write");
+  } catch {
+    return;
+  }
+  try {
+    handle.db.exec("begin immediate");
+    try {
+      for (const row of rows) {
+        let stored: StoredApply;
+        try {
+          stored = JSON.parse(row.resultJson) as StoredApply;
+        } catch {
+          continue;
+        }
+        if (stored.catalogDelta === undefined || stored.catalogDelta === null) continue;
+        const hash = migrationManifestHash(stored.manifest);
+        applyFrozenDelta(handle.db, stored.catalogDelta, hash, at);
+      }
+      handle.db.exec("commit");
+    } catch (error) {
+      try {
+        handle.db.exec("rollback");
+      } catch {
+      }
+      throw error;
+    }
+  } finally {
+    handle.close();
+  }
+}
+
 /**
  * `applyStoreMigration(context, manifest)` — the reviewed staged apply (§7).
  *
@@ -1009,9 +1301,6 @@ export async function applyStoreMigration(
         `${manifest.catalog.conflicts.length} catalog conflict(s). Resolve them in review first; nothing was written.`,
     );
   }
-  // §3: a history/excluded row persists on the receipt only WITH its explicit
-  // reviewed reason, and the classification itself must be the reviewed
-  // vocabulary — never an arbitrary label.
   for (const mapping of manifest.mappings) {
     if (mapping.classification !== "issue" && mapping.classification !== "history" && mapping.classification !== "excluded") {
       throw new StoreMigrationError(
@@ -1029,62 +1318,119 @@ export async function applyStoreMigration(
     }
   }
   await assertSourcesUnchanged(context, manifest);
-
   const manifestHash = migrationManifestHash(manifest);
   const at = new Date().toISOString();
   await assertNotCombinedSource(context);
-  const location = await openStagedLane(context);
-  return writeCollaborationStage(location, ({ db, authority }) => {
+  const location = resolveCollaborationLocation(context);
+  if (!existsSync(location.dbPath)) {
+    throw new StoreError(
+      "collaboration.not-initialized",
+      `No staged collaboration target exists at ${location.dbPath}; a file-era import applies to a staged authority only. Nothing was written.`,
+    );
+  }
+
+  const preflightLane = () =>
+    (db: StoreDb): {
+      priorApplications: MigrationPhaseRow[];
+      priorByTuple: Map<string, MigrationMappingWithId>;
+      marker: StoredApply | undefined;
+    } => {
+      const priorApplications = readMigrationPhaseRows(db, "applied");
+      const priorStored = priorApplications.at(-1);
+      const priorMapping: MigrationMappingWithId[] = priorStored
+        ? (JSON.parse(priorStored.resultJson) as StoredApply).mapping
+        : [];
+      const priorByTuple = new Map(priorMapping.map((entry) => [tupleKeyOf(entry.source), entry]));
+      const removed = priorMapping.filter(
+        (entry) => !manifest.mappings.some((m) => tupleKeyOf(m.source) === tupleKeyOf(entry.source)),
+      );
+      if (removed.length > 0) {
+        const first = removed[0]!;
+        throw new StoreMigrationError(
+          "store.migration-row-removed",
+          `${removed.length} previously imported row(s) are gone from the re-reviewed manifest ` +
+            `(first: ${first.source.registerPath} bucket ${JSON.stringify(first.source.bucket)} entry ${JSON.stringify(first.source.entryId)}); ` +
+            "a removed row requires an explicit reviewed disposition, never a blind deletion. Nothing was written.",
+        );
+      }
+      for (const mapping of manifest.mappings) {
+        const prior = priorByTuple.get(tupleKeyOf(mapping.source));
+        if (prior !== undefined && prior.classification === "issue" && mapping.classification !== "issue") {
+          throw new StoreMigrationError(
+            "store.migration-manifest-invalid",
+            `entry ${JSON.stringify(mapping.source.entryId)} was imported as issue ${prior.issueId} but the re-reviewed manifest ` +
+              `classifies it ${mapping.classification}; an imported issue is never demoted by a re-review. Nothing was written.`,
+          );
+        }
+      }
+      const markerRow = readMigrationPhaseRow(db, "applied", manifestHash);
+      const marker = markerRow === undefined ? undefined : (JSON.parse(markerRow.resultJson) as StoredApply);
+      return { priorApplications, priorByTuple, marker };
+    };
+
+  let persistedMarker: StoredApply | undefined;
+  await readCollaborationStage(location, ({ db, authority }) => {
     if (authority.state !== "staged") {
       throw new StoreMigrationError(
         "store.migration-active-store",
         "the collaboration authority is not staged; a live published authority cannot be overwritten by reimporting a manifest. Nothing was written.",
       );
     }
-
-    const rows: ImportRow[] = manifest.mappings.map(parseImportRow);
-    const priorApplications = readMigrationPhaseRows(db, "applied");
-    const priorStored = priorApplications.at(-1);
-    const priorMapping: MigrationMappingWithId[] = priorStored
-      ? (JSON.parse(priorStored.resultJson) as StoredApply).mapping
-      : [];
-    const priorByTuple = new Map(priorMapping.map((entry) => [tupleKeyOf(entry.source), entry]));
-
-    // Reconciliation gate: a row the previous receipt imported but the
-    // re-reviewed manifest no longer carries requires an explicit reviewed
-    // disposition — never a blind deletion.
-    const removed = priorMapping.filter((entry) => !manifest.mappings.some((m) => tupleKeyOf(m.source) === tupleKeyOf(entry.source)));
-    if (removed.length > 0) {
-      const first = removed[0]!;
-      throw new StoreMigrationError(
-        "store.migration-row-removed",
-        `${removed.length} previously imported row(s) are gone from the re-reviewed manifest ` +
-          `(first: ${first.source.registerPath} bucket ${JSON.stringify(first.source.bucket)} entry ${JSON.stringify(first.source.entryId)}); ` +
-          "a removed row requires an explicit reviewed disposition, never a blind deletion. Nothing was written.",
+    const publications = countOf(db, "select count(*) as n from cutover_publications");
+    if (Number(publications) > 0) {
+      throw new StoreError(
+        "collaboration.cutover-conflict",
+        `the collaboration authority at ${location.dbPath} is staged by the reviewed CUTOVER (${String(publications)} ` +
+          `publication record(s)); its target is that manifest's, not a file-era register import's. Nothing was written.`,
       );
     }
+    persistedMarker = preflightLane()(db).marker;
+    return null;
+  });
+  const executionHandle = await openStore(context, "read");
+  let delta: FrozenCatalogDelta | null;
+  let executionActive: boolean;
+  try {
+    const state = executionHandle.db
+      .prepare("select authority_state from store_meta where id = 1")
+      .get() as { authority_state?: unknown } | undefined;
+    executionActive = state?.authority_state === "active";
+    delta = persistedMarker?.catalogDelta ?? freezeCatalogDelta(executionHandle.db, manifest.catalog).delta;
+    if (delta !== null && applyFrozenDeltaDryRun(executionHandle.db, delta, manifestHash) === "conflict") {
+      throw new StoreError(
+        "catalog.duplicate",
+        "the recorded catalog delta conflicts with an intervening claim in the execution catalog; resolve it, then re-run. Nothing was written.",
+      );
+    }
+  } finally {
+    executionHandle.close();
+  }
 
+  migrationMarkerGapForTest?.(manifest, manifestHash);
+
+  const applied = await writeCollaborationStage(location, ({ db, authority }) => {
+    if (authority.state !== "staged") {
+      throw new StoreMigrationError(
+        "store.migration-active-store",
+        "the collaboration authority is not staged; a live published authority cannot be overwritten by reimporting a manifest. Nothing was written.",
+      );
+    }
+    const { priorApplications, priorByTuple } = preflightLane()(db);
     const existing = readMigrationPhaseRow(db, "applied", manifestHash);
     if (existing !== undefined) {
-      return receiptOfStoredApply(JSON.parse(existing.resultJson) as StoredApply, manifestHash, existing.committedAt, true);
+      return {
+        stored: JSON.parse(existing.resultJson) as StoredApply,
+        committedAt: existing.committedAt,
+        replayed: true,
+      };
     }
-
+    const rows: ImportRow[] = manifest.mappings.map(parseImportRow);
     const assignments: MigrationMappingWithId[] = [];
     let created = 0;
     let updated = 0;
-
     for (const [index, row] of rows.entries()) {
       hooks.beforeRow?.(index);
       if (row.mapping.classification !== "issue") {
-        const priorEntry = priorByTuple.get(row.tuple);
-        if (priorEntry !== undefined && priorEntry.issueId !== "") {
-          throw new StoreMigrationError(
-            "store.migration-manifest-invalid",
-            `entry ${JSON.stringify(row.mapping.source.entryId)} (${row.mapping.source.registerPath} bucket ${JSON.stringify(row.mapping.source.bucket)}) ` +
-              `was imported as issue ${priorEntry.issueId} but the re-reviewed manifest classifies it ${row.mapping.classification}; ` +
-              "an imported issue is never demoted by a re-review \u2014 restore its issue classification or remove the row from the sources with an explicit reviewed disposition. Nothing was written.",
-          );
-        }
         assignments.push({ ...row.mapping, issueId: "" });
         continue;
       }
@@ -1109,9 +1455,6 @@ export async function applyStoreMigration(
       if (result === "created") created += 1;
       assignments.push({ ...row.mapping, issueId });
     }
-
-    const catalog = applyCatalogEntities(db, manifest.catalog, at);
-
     const issueAssignments = assignments.filter((entry) => entry.classification === "issue");
     if (priorApplications.length === 0) {
       const maxAllocated = issueAssignments.reduce((max, entry) => Math.max(max, Number.parseInt(entry.issueId.slice(2), 10)), 0);
@@ -1119,69 +1462,61 @@ export async function applyStoreMigration(
         db.prepare("update issue_counter set next_value = ? where id = 1").run(maxAllocated + 1);
       }
     }
-
-    if (catalog.createdEntities > 0 || catalog.createdLinks > 0) {
-      db.prepare("update collaboration_meta set revision = revision + 1, catalog_revision = catalog_revision + 1 where id = 1").run();
-    } else {
-      db.prepare("update collaboration_meta set revision = revision + 1 where id = 1").run();
-    }
+    db.prepare("update collaboration_meta set revision = revision + 1 where id = 1").run();
     const storeRevision = readLaneRevision(db);
-
     const openCount = issueAssignments.filter((entry) => entry.disposition === "open").length;
-    const historyCount = assignments.filter((entry) => entry.classification === "history").length;
-    const excludedCount = assignments.filter((entry) => entry.classification === "excluded").length;
     const counts: MigrationReceipt["counts"] = {
       issues: issueAssignments.length,
       open: openCount,
       closed: issueAssignments.length - openCount,
-      history: historyCount,
-      excluded: excludedCount,
-      catalogEntities: catalog.entities.length,
-      catalogLinks: catalog.createdLinks,
+      history: assignments.filter((entry) => entry.classification === "history").length,
+      excluded: assignments.filter((entry) => entry.classification === "excluded").length,
+      catalogEntities: delta?.entities.length ?? 0,
+      catalogLinks: delta?.links.length ?? 0,
       created,
       updated,
       storeRevision,
     };
-
-    const stored: StoredApply = { manifest, mapping: assignments, counts };
-    insertMigrationPhaseRow(db, "applied", manifestHash, stored, at);
-
-    const catalogOpId = `migration:${manifestHash.slice(0, 24)}`;
-    db.prepare(
-      "insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, after_versions_json, result_json, created_at, updated_at) " +
-        "values (?, ?, 'committed', ?, ?, ?, ?, ?, ?)",
-    ).run(
-      catalogOpId,
-      manifestHash,
-      JSON.stringify({ mutation: "applyStoreMigration", entities: catalog.createdEntities, links: catalog.createdLinks }),
-      JSON.stringify({}),
-      JSON.stringify({}),
-      JSON.stringify({ manifestHash }),
-      at,
-      at,
-    );
-
-    return {
-      manifestHash,
-      phase: "applied",
-      replayed: false,
-      issueIds: assignments
-        .filter((entry) => entry.classification === "issue")
-        .map((entry) => ({ source: entry.source, issueId: entry.issueId })),
-      historyRows: assignments
-        .filter(
-          (entry): entry is MigrationMappingWithId & { classification: "history" | "excluded" } =>
-            entry.classification === "history" || entry.classification === "excluded",
-        )
-        .map((entry) => ({
-          source: entry.source,
-          classification: entry.classification,
-          rationale: entry.rationale ?? "",
-          legacyJson: entry.legacyJson,
-        })),
+    const stored: StoredApply = {
+      manifest,
+      mapping: assignments,
       counts,
-      storeRevision,
-      appliedAt: at,
+      catalogDelta: delta,
+      catalogApplied: false,
     };
+    insertMigrationPhaseRow(db, "applied", manifestHash, stored, at);
+    return { stored, committedAt: at, replayed: false };
   });
+
+  const appliedDelta = applied.stored.catalogDelta ?? null;
+  let catalogApplied = applied.stored.catalogApplied === true;
+  if (!catalogApplied && executionActive && appliedDelta !== null) {
+    const handle = await openStore(context, "write");
+    try {
+      handle.db.exec("begin immediate");
+      try {
+        if (applyFrozenDeltaDryRun(handle.db, appliedDelta, manifestHash) === "conflict") {
+          throw new StoreError(
+            "catalog.duplicate",
+            "the applied marker's recorded catalog delta conflicts with an intervening claim in the execution catalog; " +
+              "resolve it, then re-run. Nothing was written.",
+          );
+        }
+        applyFrozenDelta(handle.db, appliedDelta, manifestHash, at);
+        handle.db.exec("commit");
+        catalogApplied = true;
+      } catch (error) {
+        try {
+          handle.db.exec("rollback");
+        } catch {
+        }
+        throw error;
+      }
+    } finally {
+      handle.close();
+    }
+  }
+
+  const receipt = receiptOfStoredApply(applied.stored, manifestHash, applied.committedAt, applied.replayed);
+  return { ...receipt, catalogApplied };
 }

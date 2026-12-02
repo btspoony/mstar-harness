@@ -4019,255 +4019,29 @@ test("the source digest is code-unit ordered, so the same bytes keep one identit
   finally { spy.mockRestore(); }
   expect(second).toMatchObject({ verdict: "upgraded", imported: 1, importedIds: ["wf-digest-locale"] });
 });
-
-test("collaboration legacy import replay \u2014 the lane is confirmed before success, a retry resumes the FIRST admitted identity, and a committed effect replays after interruption", async () => {
-  const { context } = legacyWorkspace("legacy-import-replay");
-  const workflowId = "wf-legacy-import-replay";
-  await collaborationLane(context);
-  const lane = resolveCollaborationLocation(context);
-  const read = (sql: string, ...params: Array<string | number>) => {
-    const db = new DatabaseSync(lane.dbPath);
-    try { return db.prepare(sql).all(...params) as Array<Record<string, unknown>>; } finally { db.close(); }
-  };
-  const executionRows = async (sql: string, ...params: Array<string | number>) => {
-    const store = await openStore(context, "read");
-    try { return store.db.prepare(sql).all(...params) as Array<Record<string, unknown>>; } finally { store.close(); }
-  };
-
-  const staged = new DatabaseSync(lane.dbPath);
-  try { staged.prepare("update collaboration_meta set authority_state = 'staged' where id = 1").run(); } finally { staged.close(); }
-  const refused = await importStoreMinimal({
-    context, operator: "operator", operationId: "op-legacy-import-staged",
-  }).catch((error: Error & { code?: string }) => error);
-  expect(refused).toMatchObject({ code: "collaboration.not-active" });
-  expect(await executionRows("select count(*) as n from execution_workflows")).toEqual([{ n: 0 }]);
-  expect(await executionRows("select count(*) as n from execution_collaboration_intents")).toEqual([{ n: 0 }]);
-  expect(read("select count(*) as n from collaboration_operations where key_space = 'composite'")).toEqual([{ n: 0 }]);
-
-  const restored = new DatabaseSync(lane.dbPath);
-  try { restored.prepare("update collaboration_meta set authority_state = 'active', activated_at = ? where id = 1").run("2026-10-04T00:00:00.000Z"); } finally { restored.close(); }
-  const firstId = "op-legacy-import-first";
-  const imported = await importStoreMinimal({ context, operator: "operator", operationId: firstId });
-  expect(imported).toMatchObject({ verdict: "upgraded", imported: 1, importedIds: [workflowId] });
-  expect(await executionRows("select operation_id from store_operations where operation_id not like '%#dsh-host-state'")).toEqual([{ operation_id: firstId }]);
-  expect(read("select count(*) as n from collaboration_operations where key_space = 'composite'")).toEqual([{ n: 1 }]);
-
-  const surgery = await openStore(context, "write");
-  try {
-    surgery.db.prepare("delete from execution_sessions where workflow_id = ?").run(workflowId);
-    surgery.db.prepare("delete from execution_inputs where workflow_id = ?").run(workflowId);
-    surgery.db.prepare("delete from execution_plans where workflow_id = ?").run(workflowId);
-    surgery.db.prepare("delete from execution_registry where workflow_id = ?").run(workflowId);
-    surgery.db.prepare("delete from execution_workflows where workflow_id = ?").run(workflowId);
-    surgery.db.prepare("delete from store_operations where operation_id = ?").run(firstId);
-    surgery.db.prepare("update execution_collaboration_intents set phase = 'prepared', receipt_json = null where operation_id = ?").run(firstId);
-  } finally { surgery.close(); }
-  expect(await executionRows("select count(*) as n from execution_workflows")).toEqual([{ n: 0 }]);
-  const resumed = await importStoreMinimal({ context, operator: "operator", operationId: "op-legacy-import-after-crash" });
-  expect(resumed).toEqual(imported);
-  expect(read("select count(*) as n from collaboration_operations where key_space = 'composite'")).toEqual([{ n: 1 }]);
-  expect(await executionRows("select workflow_id from execution_workflows")).toEqual([{ workflow_id: workflowId }]);
-  expect(await executionRows("select operation_id from store_operations where operation_id not like '%#dsh-host-state'")).toEqual([{ operation_id: firstId }]);
-  expect(await importStoreMinimal({ context, operator: "operator", operationId: "op-legacy-import-later" })).toMatchObject({
-    verdict: "nothing-to-import",
-    imported: 0,
-    importedIds: [],
-  });
-});
-
-test("collaboration legacy import replay \u2014 a retry with a different workflow-skip set cannot adopt the pending import", async () => {
-  const { context } = legacyWorkspace("legacy-import-skip-identity");
-  const workflowId = "wf-legacy-import-skip-identity";
-  await collaborationLane(context);
-  const receipt = async (sql: string, ...params: Array<string | number>) => {
-    const store = await openStore(context, "read");
-    try { return store.db.prepare(sql).all(...params) as Array<Record<string, unknown>>; } finally { store.close(); }
-  };
-  const first = await importStoreMinimal({ context, operator: "operator", operationId: "op-import-skips-a" });
-  expect(first).toMatchObject({ imported: 1, importedIds: [workflowId] });
-  const admitted = await importStoreMinimal({ context, operator: "operator", operationId: "op-import-skips-b" });
-  expect(admitted).toMatchObject({ verdict: "nothing-to-import" });
-  const surgery = await openStore(context, "write");
-  try {
-    surgery.db.prepare("delete from store_operations where operation_id = ?").run("op-import-skips-b");
-    surgery.db.prepare("update execution_collaboration_intents set phase = 'prepared', receipt_json = null where operation_id = ?").run("op-import-skips-b");
-  } finally { surgery.close(); }
-
-  const acked = await importStoreMinimal({
-    context, operator: "operator", operationId: "op-import-skips-c", acknowledgedWorkflowSkips: [workflowId],
-  });
-  expect(acked).toMatchObject({ verdict: "nothing-to-import", imported: 0 });
-  expect(acked.dispositions).toContainEqual(expect.stringContaining("unnecessary for that id and disposed of no import"));
-  expect(await receipt("select phase from execution_collaboration_intents where operation_id = ?", "op-import-skips-b")).toEqual([{ phase: "prepared" }]);
-  expect(await receipt("select operation_id from store_operations where operation_id like 'op-import-skips-%' and operation_id not like '%#dsh-host-state'")).toEqual([
-    { operation_id: "op-import-skips-a" },
-    { operation_id: "op-import-skips-c" },
-  ]);
-});
-
-test("collaboration legacy import replay \u2014 a refused lane never leaves an empty active execution authority", async () => {
-  const { context } = legacyWorkspace("legacy-import-lane-refusal");
-  await collaborationLane(context);
-  const seed = await initializeStore(context);
-  seed.close();
-  const stagedStore = await openStore(context, "write");
-  try {
-    stagedStore.db.prepare("update execution_meta set authority_state = 'staged', activated_at = null where id = 1").run();
-  } finally { stagedStore.close(); }
-  const lane = resolveCollaborationLocation(context);
-  const stagedLane = new DatabaseSync(lane.dbPath);
-  try { stagedLane.prepare("update collaboration_meta set authority_state = 'staged' where id = 1").run(); } finally { stagedLane.close(); }
-
-  const refused = await importLegacyExecution({ context, operator: "operator", operationId: "op-lane-refusal" })
-    .catch((error: Error & { code?: string }) => error);
-  expect(refused).toMatchObject({ code: "collaboration.not-active" });
-  const store = await openStore(context, "read");
-  try {
-    expect(store.db.prepare("select authority_state, revision, activated_at from execution_meta where id = 1").get())
-      .toEqual({ authority_state: "staged", revision: 1, activated_at: null });
-    expect(store.db.prepare("select count(*) as n from execution_collaboration_intents").get()).toEqual({ n: 0 });
-    expect(store.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 0 });
-    expect(store.db.prepare("select count(*) as n from store_operations").get()).toEqual({ n: 0 });
-  } finally { store.close(); }
-
-  const activeLane = new DatabaseSync(lane.dbPath);
-  try { activeLane.prepare("update collaboration_meta set authority_state = 'active', activated_at = ? where id = 1").run("2026-10-04T00:00:00.000Z"); } finally { activeLane.close(); }
-  expect(await importLegacyExecution({ context, operator: "operator", operationId: "op-lane-refusal-2" }))
-    .toMatchObject({ verdict: "upgraded", imported: 1 });
-  const after = await openStore(context, "read");
-  try {
-    expect(after.db.prepare("select authority_state, revision from execution_meta where id = 1").get())
-      .toEqual({ authority_state: "active", revision: 2 });
-    expect(after.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 1 });
-  } finally { after.close(); }
-});
-
-test("collaboration legacy import replay \u2014 an interrupted import never exposes an ACTIVE store without its imported workflows", async () => {
-  const { context } = legacyWorkspace("legacy-import-no-empty-active");
-  const workflowId = "wf-legacy-import-no-empty-active";
-  await collaborationLane(context);
-  const seed = await initializeStore(context);
-  seed.close();
-  const staged = await openStore(context, "write");
-  try {
-    staged.db.prepare("update execution_meta set authority_state = 'staged', revision = 1, activated_at = null where id = 1").run();
-  } finally { staged.close(); }
-
-  const imported = await importLegacyExecution({ context, operator: "operator", operationId: "op-no-empty-active" });
-  expect(imported).toMatchObject({ imported: 1, importedIds: [workflowId] });
-  const done = await readExecutionState(context);
-  expect(done.data.workflows.map((workflow) => workflow.state.id)).toEqual([workflowId]);
-  const doneStore = await openStore(context, "read");
-  try {
-    expect(doneStore.db.prepare("select authority_state from execution_meta where id = 1").get()).toEqual({ authority_state: "active" });
-  } finally { doneStore.close(); }
-
-  const surgery = await openStore(context, "write");
-  try {
-    surgery.db.prepare("delete from execution_sessions where workflow_id = ?").run(workflowId);
-    surgery.db.prepare("delete from execution_inputs where workflow_id = ?").run(workflowId);
-    surgery.db.prepare("delete from execution_plans where workflow_id = ?").run(workflowId);
-    surgery.db.prepare("delete from execution_registry where workflow_id = ?").run(workflowId);
-    surgery.db.prepare("delete from execution_workflows where workflow_id = ?").run(workflowId);
-    surgery.db.prepare("delete from store_operations where operation_id = ?").run("op-no-empty-active");
-    surgery.db.prepare("update execution_collaboration_intents set phase = 'prepared', receipt_json = null where operation_id = ?").run("op-no-empty-active");
-    surgery.db.prepare("update execution_meta set authority_state = 'staged', revision = 1, activated_at = null where id = 1").run();
-  } finally { surgery.close(); }
-
-  await expect(readExecutionState(context)).rejects.toMatchObject({ code: "execution.not-active" });
-  const midStore = await openStore(context, "read");
-  try {
-    expect(midStore.db.prepare("select authority_state from execution_meta where id = 1").get()).toEqual({ authority_state: "staged" });
-    expect(midStore.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 0 });
-    expect(midStore.db.prepare("select phase from execution_collaboration_intents where operation_id = ?").get("op-no-empty-active")).toEqual({ phase: "prepared" });
-  } finally { midStore.close(); }
-
-  const resumed = await importLegacyExecution({ context, operator: "operator", operationId: "op-no-empty-active-retry" });
-  expect(resumed).toEqual(imported);
-  const after = await readExecutionState(context);
-  expect(after.token).toEqual(done.token);
-  expect(after.data.workflows.map((workflow) => workflow.state.id)).toEqual([workflowId]);
-  const afterStore = await openStore(context, "read");
-  try {
-    expect(afterStore.db.prepare("select authority_state from execution_meta where id = 1").get()).toEqual({ authority_state: "active" });
-  } finally { afterStore.close(); }
-});
-
-test("collaboration legacy import replay \u2014 a staged-authority interruption spends the execution revision exactly once", async () => {
-  const { context } = legacyWorkspace("legacy-import-staged-interrupt");
-  const workflowId = "wf-legacy-import-staged-interrupt";
-  await collaborationLane(context);
-  const imported = await importStoreMinimal({ context, operator: "operator", operationId: "op-staged-interrupt" });
-  expect(imported).toMatchObject({ imported: 1, importedIds: [workflowId] });
-  const uninterrupted = await readExecutionState(context);
-
-  const surgery = await openStore(context, "write");
-  try {
-    surgery.db.prepare("delete from execution_sessions where workflow_id = ?").run(workflowId);
-    surgery.db.prepare("delete from execution_inputs where workflow_id = ?").run(workflowId);
-    surgery.db.prepare("delete from execution_plans where workflow_id = ?").run(workflowId);
-    surgery.db.prepare("delete from execution_registry where workflow_id = ?").run(workflowId);
-    surgery.db.prepare("delete from execution_workflows where workflow_id = ?").run(workflowId);
-    surgery.db.prepare("delete from store_operations where operation_id = ?").run("op-staged-interrupt");
-    surgery.db.prepare("update execution_collaboration_intents set phase = 'prepared', receipt_json = null where operation_id = ?").run("op-staged-interrupt");
-    surgery.db.prepare("update execution_meta set revision = 1, authority_state = 'active' where id = 1").run();
-  } finally { surgery.close(); }
-
-  const resumed = await importStoreMinimal({ context, operator: "operator", operationId: "op-staged-interrupt-retry" });
-  expect(resumed).toEqual(imported);
-  const after = await readExecutionState(context);
-  expect(after.token).toEqual(uninterrupted.token);
-  const store = await openStore(context, "read");
-  try {
-    expect(store.db.prepare("select revision from execution_meta where id = 1").get()).toEqual({ revision: 2 });
-  } finally { store.close(); }
-});
-
-test("a lost import acknowledgement is disclosed on the result and repaired by the same-operation replay", async () => {
-  const { context } = legacyWorkspace("import-ack-disclosure");
-  const first = await upgradeStoreMinimal({ context, operator: "operator", operationId: "op-import-ack" });
-  expect(first.imported).toBeGreaterThan(0);
-  expect(first.warnings ?? []).toEqual([]);
-
+test("execution import commits with no collaboration lane and no composite reservation", async () => {
+  const { context } = legacyWorkspace("import-execution-only");
+  const workflowId = "wf-import-execution-only";
+  const checkout = dirname(context.harnessDir);
+  execFileSync("git", ["init", "-q"], { cwd: checkout, stdio: "ignore" });
+  writeFileSync(join(checkout, ".mstarc"), "[collaboration]\nmode=local\nrepo_id=import-execution-only\n");
   const lanePath = resolveCollaborationLocation(context).dbPath;
-  const readAck = (): string | null => {
-    const db = new DatabaseSync(lanePath);
-    try {
-      const row = db.prepare("select result_json from collaboration_operations where key_space = 'composite' order by rowid desc limit 1").get() as
-        | { result_json?: string }
-        | undefined;
-      if (typeof row?.result_json !== "string") return null;
-      const parsed = JSON.parse(row.result_json) as { acknowledgedAt?: unknown };
-      return typeof parsed.acknowledgedAt === "string" ? parsed.acknowledgedAt : null;
-    } finally {
-      db.close();
-    }
-  };
-  expect(readAck()).not.toBeNull();
-  const clear = new DatabaseSync(lanePath);
-  try {
-    const row = clear
-      .prepare("select operation_id, result_json from collaboration_operations where key_space = 'composite' order by rowid desc limit 1")
-      .get() as { operation_id: string; result_json: string };
-    const parsed = JSON.parse(row.result_json) as Record<string, unknown>;
-    clear
-      .prepare("update collaboration_operations set result_json = ? where operation_id = ?")
-      .run(JSON.stringify({ ...parsed, acknowledgedAt: null }), row.operation_id);
-  } finally {
-    clear.close();
-  }
+  expect(existsSync(lanePath)).toBe(false);
+  (await initializeStore(context)).close();
 
-  chmodSync(lanePath, 0o400);
-  let pending: MinimalStoreUpgradeResult;
+  const imported = await importLegacyExecution({
+    context,
+    operator: "operator",
+    operationId: "op-import-execution-only",
+  });
+  expect(imported).toMatchObject({ verdict: "upgraded", imported: 1, importedIds: [workflowId] });
+  expect(existsSync(lanePath)).toBe(false);
+  const state = await readExecutionState(context);
+  expect(state.data.workflows.map((workflow) => workflow.state.id)).toEqual([workflowId]);
+  const handle = await openStore(context, "read");
   try {
-    pending = await importStoreMinimal({ context, operator: "operator", operationId: "op-import-ack" });
+    expect(handle.db.prepare("select count(*) as n from execution_collaboration_intents").get()).toEqual({ n: 0 });
   } finally {
-    chmodSync(lanePath, 0o600);
+    handle.close();
   }
-  expect(pending.warnings?.join(" ")).toContain("collaboration acknowledgement pending");
-
-  const repaired = await importStoreMinimal({ context, operator: "operator", operationId: "op-import-ack" });
-  expect(repaired.warnings ?? []).toEqual([]);
-  expect(readAck()).not.toBeNull();
-  expect(repaired.imported).toBe(first.imported);
 });

@@ -14,7 +14,7 @@
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
@@ -33,7 +33,7 @@ import {
   writeCollaborationBinding,
   writeCollaborationStage,
 } from "./collaboration-store.js";
-import { registerCatalogEntity } from "./catalog.js";
+import { catalogRootDir, getCatalog, registerCatalogEntity, updateCatalogEntity } from "./catalog.js";
 import { bindRemoteAuthority, type ScopeCheck } from "./collaboration-remote.js";
 import { captureIssue } from "./issue.js";
 import { appendDshLedgerRow, appendDshWorkflowEvent, advanceDshScanBound, recordDshStatusEmission, writeDshSessionBinding } from "./host-state-store.js";
@@ -49,7 +49,10 @@ import {
   currentAuthorityHandle,
   ensureCollaborationAuthority,
   inspectBackupCopy,
+  planLegacyRetirement,
+  readLegacyRetirement,
   restoreCollaborationBackup,
+  retireLegacyInputs,
   retireStoreSources,
   StoreActivationError,
   type ActivationAttestation,
@@ -64,6 +67,7 @@ import { initializeStore, MIGRATION_1_SQL, MIGRATIONS, migrationChecksum, openSt
 import { readHarnessVersion } from "./core.js";
 import { validateActivationAttestation } from "./store-activation.js";
 import { applyStoreMigration, planStoreMigration, type MigrationManifest, type MigrationReceipt } from "./store-migrate.js";
+import { previewExecutionRestore } from "./execution-recovery.js";
 import { activateCollaborationCutover, applyCollaborationCutover, planCollaborationCutover } from "./collaboration-cutover.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-store-activation-"));
@@ -151,6 +155,44 @@ function entry(overrides: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+async function executionCatalogCount(context: StoreContext): Promise<number> {
+  const handle = await openStore(context, "read");
+  try {
+    const row = handle.db.prepare("select count(*) as n from catalog_entities").get();
+    return row !== null && typeof row === "object" && "n" in row && typeof row.n === "number" ? row.n : 0;
+  } finally {
+    handle.close();
+  }
+}
+
+async function deferredActivationFixture(
+  name: string,
+): Promise<Fixture & { manifest: MigrationManifest; apply: MigrationReceipt }> {
+  const fixture = freshWorkspace(name);
+  writeIndex(fixture.harness);
+  // see docs/specs/architecture/collaboration-authority.md — the frozen delta must contain a relocatable document.
+  const knowledgeRoot = catalogRootDir(fixture.context, "knowledge");
+  mkdirSync(knowledgeRoot, { recursive: true });
+  writeFileSync(join(knowledgeRoot, "doc-move.md"), "# doc move\n");
+  (await initializeStore(fixture.context)).close();
+  const stagedStore = new DatabaseSync(storeDb.storeDbPath(fixture.context));
+  try {
+    stagedStore.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
+  } finally {
+    stagedStore.close();
+  }
+  await initializeCollaborationStore(resolveCollaborationLocation(fixture.context));
+  const manifest = await planStoreMigration(fixture.context);
+  const apply = await applyStoreMigration(fixture.context, manifest);
+  return { ...fixture, manifest, apply };
+}
+
+async function stageTwoAuthority(context: StoreContext): Promise<void> {
+  (await initializeStore(context)).close();
+  const location = resolveCollaborationLocation(context);
+  if (!existsSync(location.dbPath)) await initializeCollaborationStore(location);
+}
+
 function writeIndex(harness: string): void {
   write(harness, join("iterations", "README.md"), [...INDEX_HEAD, ...INDEX_TABLE, ...INDEX_TAIL].join("\n"));
   write(harness, join("iterations", "iter-one", "delivery-compass.md"), "# iter-one compass\n");
@@ -178,6 +220,7 @@ async function stagedFixture(name: string): Promise<Fixture & { manifest: Migrat
   writeRegister(fixture.harness, "dsh-integration", { entries: { "plan-beta": [entry({ id: "R1", severity: "warning" })] } });
   writeRegister(fixture.harness, "omp-integration", { entries: { backlog: [entry({ id: "R7", lifecycle: "wont-fix" })] } });
   writeIndex(fixture.harness);
+  await stageTwoAuthority(fixture.context);
   const manifest = await planStoreMigration(fixture.context);
   const apply = await applyStoreMigration(fixture.context, manifest);
   return { ...fixture, manifest, apply };
@@ -281,6 +324,7 @@ async function documentIndexFixture(
       "",
     ].join("\n"),
   );
+  await stageTwoAuthority(fixture.context);
   const manifest = await planStoreMigration(fixture.context);
   const apply = await applyStoreMigration(fixture.context, manifest);
   const activation = await activateStore(fixture.context, apply, attestation());
@@ -311,6 +355,7 @@ async function iterationCollisionFixture(
       "",
     ].join("\n"),
   );
+  await stageTwoAuthority(fixture.context);
   const manifest = await planStoreMigration(fixture.context);
   const apply = await applyStoreMigration(fixture.context, manifest);
   const activation = await activateStore(fixture.context, apply, attestation());
@@ -327,6 +372,7 @@ async function duplicateHeaderFixture(
   writeRegister(fixture.harness, "dsh-integration", { entries: { "plan-beta": [entry({ id: "R1", severity: "warning" })] } });
   writeRegister(fixture.harness, "omp-integration", { entries: { backlog: [entry({ id: "R7", lifecycle: "wont-fix" })] } });
   writeDuplicateHeaderIndex(fixture.harness);
+  await stageTwoAuthority(fixture.context);
   const manifest = await planStoreMigration(fixture.context);
   const apply = await applyStoreMigration(fixture.context, manifest);
   const activation = await activateStore(fixture.context, apply, attestation());
@@ -486,7 +532,6 @@ describe("store activation barrier", () => {
         disposition: "reloaded",
       },
     ]);
-    expect(existsSync(join(context.harnessDir, "store.db"))).toBe(false);
     expect(receipt.attestation.stoppedSessions).toEqual([]);
   });
 
@@ -730,6 +775,172 @@ describe("store activation barrier", () => {
     expect(served.replayed).toBe(true);
     expect(served.activationHash).toBe(activation.activationHash);
     expect((await metaOf(context)).authority_epoch).toBe(2);
+  });
+
+  test("a deferred catalog delta lands only after an accepted activation and applies once on retry", async () => {
+    const fixture = await deferredActivationFixture("activation-deferred-catalog-");
+    const { manifest, apply } = fixture;
+    expect(apply.catalogApplied).toBe(false);
+    expect(manifest.catalog.entities.length).toBeGreaterThan(0);
+    const deltaSize = manifest.catalog.entities.filter((entity) => entity.kind !== "project").length;
+
+    const refused = await refusalOf("store.attestation-invalid", () =>
+      activateStore(fixture.context, apply, undefined, {}, { operator: "ops-engineer" }),
+    );
+    expect(refused.message).toContain("the running process is Bun");
+    expect(await executionCatalogCount(fixture.context)).toBe(0);
+    expect((await metaOf(fixture.context)).authority_state).toBe("staged");
+
+    const crashed = (await activateStore(
+      fixture.context,
+      apply,
+      attestation(),
+      failAt("flip", 0, "crash-after-flip"),
+    ).catch((error: unknown) => error)) as Error;
+    expect(String(crashed.message)).toContain("crash-after-flip");
+    expect(await executionCatalogCount(fixture.context)).toBe(0);
+    expect((await metaOf(fixture.context)).authority_state).toBe("staged");
+    expect((await receiptRows(fixture.context, "activated")).length).toBe(0);
+
+    const activation = await activateStore(fixture.context, apply, attestation());
+    expect(activation.replayed).toBe(false);
+    expect(await executionCatalogCount(fixture.context)).toBe(deltaSize);
+    const replay = await activateStore(fixture.context, apply, attestation());
+    expect(replay.replayed).toBe(true);
+    expect(await executionCatalogCount(fixture.context)).toBe(deltaSize);
+  });
+
+  test("activation on a pre-v24 execution store skips the marker gate and applies the delta", async () => {
+    const fixture = await deferredActivationFixture("activation-v23-");
+    const delta = fixture.manifest.catalog.entities.filter((entity) => entity.kind !== "project");
+    const rewound = new DatabaseSync(storeDb.storeDbPath(fixture.context));
+    try {
+      rewound.exec("delete from schema_version where version = 24; alter table store_meta drop column legacy_input_retirement;");
+    } finally {
+      rewound.close();
+    }
+    const activation = await activateStore(fixture.context, fixture.apply, attestation());
+    expect(activation.replayed).toBe(false);
+    expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
+  });
+
+  test("an execution failure after the lane commits stays resumable and applies once on retry", async () => {
+    const fixture = await deferredActivationFixture("activation-catalog-pending-");
+    const delta = fixture.manifest.catalog.entities.filter((entity) => entity.kind !== "project");
+    expect(delta.length).toBeGreaterThan(0);
+    const target = delta[0]!;
+    const conflict = new DatabaseSync(storeDb.storeDbPath(fixture.context));
+    try {
+      conflict
+        .prepare(
+          "insert into catalog_entities(kind, id, title, description, root_kind, relative_path, document_kind, lifecycle, " +
+            "revision, registered_at, updated_at, source_hash) values (?, ?, ?, null, ?, ?, null, 'active', 1, ?, ?, null)",
+        )
+        .run(
+          target.kind,
+          target.id,
+          target.title,
+          target.rootKind,
+          "elsewhere/conflict.md",
+          "2026-11-21T00:00:00.000Z",
+          "2026-11-21T00:00:00.000Z",
+        );
+    } finally {
+      conflict.close();
+    }
+
+    const pending = await refusalOf("store.activation-catalog-pending", () =>
+      activateStore(fixture.context, fixture.apply, attestation()),
+    );
+    expect(pending.message).toContain("ACTIVE");
+    expect(pending.message).toContain("applied exactly once");
+    expect((await metaOf(fixture.context)).authority_state).toBe("active");
+    expect((await receiptRows(fixture.context, "activated")).length).toBe(1);
+    expect(await executionCatalogCount(fixture.context)).toBe(1);
+
+    const repaired = new DatabaseSync(storeDb.storeDbPath(fixture.context));
+    try {
+      repaired.prepare("delete from catalog_entities where relative_path = 'elsewhere/conflict.md'").run();
+    } finally {
+      repaired.close();
+    }
+    const resumed = await activateStore(fixture.context, fixture.apply, attestation());
+    expect(resumed.replayed).toBe(true);
+    expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
+    const again = await activateStore(fixture.context, fixture.apply, attestation());
+    expect(again.replayed).toBe(true);
+    expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
+  });
+
+  test("a catalog document relocated after activation does not make the activation replay pending", async () => {
+    const fixture = await deferredActivationFixture("activation-relocated-catalog-");
+    const delta = fixture.manifest.catalog.entities.filter((entity) => entity.kind !== "project");
+    const document = delta.find((entity) => entity.kind === "document");
+    expect(document).toBeDefined();
+    const activation = await activateStore(fixture.context, fixture.apply, attestation());
+    expect(activation.replayed).toBe(false);
+    expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
+    // see docs/specs/architecture/collaboration-authority.md — completed migration leaves the execution store active.
+    const published = new DatabaseSync(storeDb.storeDbPath(fixture.context));
+    try {
+      published.prepare("update store_meta set authority_state = 'active' where id = 1").run();
+    } finally {
+      published.close();
+    }
+
+    const current = await getCatalog(fixture.context, { kind: "document", id: document!.id });
+    await updateCatalogEntity(
+      fixture.context,
+      { kind: "document", id: document!.id },
+      { relativePath: "moved/doc-move.md" },
+      current.entity.revision,
+      { operationId: "activation-relocation-1", actor: "project-manager" },
+    );
+
+    // see docs/specs/architecture/collaboration-authority.md — committed journal precedes old-location validation.
+    const replay = await activateStore(fixture.context, fixture.apply, attestation());
+    expect(replay.replayed).toBe(true);
+    expect(replay.activationHash).toBe(activation.activationHash);
+    expect((await getCatalog(fixture.context, { kind: "document", id: document!.id })).entity.relativePath).toBe(
+      "moved/doc-move.md",
+    );
+    expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
+  });
+
+  test("a missing execution store is recreated by store init and the pending delta finishes once", async () => {
+    const fixture = await deferredActivationFixture("activation-missing-store-");
+    const delta = fixture.manifest.catalog.entities.filter((entity) => entity.kind !== "project");
+    const first = await activateStore(fixture.context, fixture.apply, attestation());
+    expect(first.replayed).toBe(false);
+    expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
+    const storePath = storeDb.storeDbPath(fixture.context);
+    const imagePath = join(fixture.harness, "lost-execution-image.db");
+    await backupStore(fixture.context, { out: imagePath });
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${storePath}${suffix}`, { force: true });
+
+    const pending = await refusalOf("store.activation-catalog-pending", () =>
+      activateStore(fixture.context, fixture.apply, attestation()),
+    );
+    expect(pending.message).toContain("mstar store init --harness");
+    expect(pending.message).toContain("another store identity");
+    const recovery = (pending as Error & { recovery?: string }).recovery ?? "";
+    expect(recovery).toContain("mstar store init --harness");
+    expect(recovery).toContain("re-run mstar store activate");
+    expect(recovery).not.toContain("restore-preview");
+    expect(existsSync(storePath)).toBe(false);
+
+    await ensureCollaborationAuthority(fixture.context);
+    (await initializeStore(fixture.context)).close();
+    const preview = await previewExecutionRestore(fixture.context, imagePath).catch((error: unknown) => error);
+    expect((preview as { code?: string }).code).toBe("store.activation-stale");
+    expect(String((preview as Error).message)).toContain("belongs to store");
+
+    const resumed = await activateStore(fixture.context, fixture.apply, attestation());
+    expect(resumed.replayed).toBe(true);
+    expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
+    const again = await activateStore(fixture.context, fixture.apply, attestation());
+    expect(again.replayed).toBe(true);
+    expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
   });
 
   test("activation refuses a resumed handle from the pre-activation generation", async () => {
@@ -1286,6 +1497,76 @@ describe("store retirement", () => {
   });
 });
 
+describe("legacy input retirement", () => {
+  /** see docs/specs/architecture/collaboration-authority.md — fixture for an interrupted cross-filesystem retirement. */
+  async function interruptedMoveFixture(name: string): Promise<Fixture & { fromPath: string; toPath: string; bytes: Buffer<ArrayBuffer> }> {
+    const fixture = freshWorkspace(name);
+    (await initializeStore(fixture.context)).close();
+    const handle = await openStore(fixture.context, "write");
+    try {
+      handle.db.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
+      handle.db.prepare("update execution_meta set authority_state = 'staged', activated_at = NULL where id = 1").run();
+    } finally {
+      handle.close();
+    }
+    const fromPath = join(fixture.harness, "legacy-input", "status.json");
+    const toPath = join(fixture.harness, "retired-legacy", "1", "status.json");
+    const bytes = Buffer.from('{"version":2,"workflows":[]}\n');
+    mkdirSync(dirname(fromPath), { recursive: true });
+    mkdirSync(dirname(toPath), { recursive: true });
+    writeFileSync(fromPath, bytes);
+    writeFileSync(toPath, bytes);
+    await planLegacyRetirement(fixture.context, [
+      { kind: "status", fromPath, toPath, sha256: createHash("sha256").update(bytes).digest("hex") },
+    ]);
+    return { ...fixture, fromPath, toPath, bytes };
+  }
+
+  test("an interrupted cross-filesystem move removes the source before the row is recorded moved", async () => {
+    const fixture = await interruptedMoveFixture("legacy-retirement-cross-fs-resume-");
+
+    const rows = await retireLegacyInputs(fixture.context, fixture.harness, null);
+    expect(rows.map((row) => [row.state, row.cause])).toEqual([["moved", null]]);
+    expect(existsSync(fixture.fromPath)).toBe(false);
+    expect(readFileSync(fixture.toPath)).toEqual(fixture.bytes);
+    const reopened = await openStore(fixture.context, "read");
+    try {
+      expect(reopened.db.prepare("select authority_state from store_meta where id = 1").get()).toEqual({ authority_state: "active" });
+    } finally {
+      reopened.close();
+    }
+  });
+
+  test("a source that still cannot be removed keeps the store staged and returns the actionable refusal", async () => {
+    const fixture = await interruptedMoveFixture("legacy-retirement-cross-fs-blocked-");
+    if (typeof process.getuid === "function" && process.getuid() === 0) return;
+    const sourceDir = dirname(fixture.fromPath);
+    chmodSync(sourceDir, 0o500);
+    try {
+      const error = (await retireLegacyInputs(fixture.context, fixture.harness, null).catch((thrown: unknown) => thrown)) as {
+        code?: string;
+        details?: { reason?: string; remaining?: Array<{ fromPath: string }> };
+      };
+      expect(error.code).toBe("store.upgrade-state-changed");
+      expect(error.details?.reason).toBe("discard-legacy-retirement-incomplete");
+      expect(error.details?.remaining?.map((row) => row.fromPath)).toEqual([fixture.fromPath]);
+      expect(readFileSync(fixture.fromPath)).toEqual(fixture.bytes);
+      expect(readFileSync(fixture.toPath)).toEqual(fixture.bytes);
+      const reopened = await openStore(fixture.context, "read");
+      try {
+        expect(reopened.db.prepare("select authority_state from store_meta where id = 1").get()).toEqual({ authority_state: "staged" });
+      } finally {
+        reopened.close();
+      }
+      const ledger = await readLegacyRetirement(fixture.context);
+      expect(ledger.map((row) => row.state)).toEqual(["pending"]);
+      expect(ledger[0]!.cause).toContain("could not be removed");
+    } finally {
+      chmodSync(sourceDir, 0o700);
+    }
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Backup
 // ---------------------------------------------------------------------------
@@ -1388,14 +1669,14 @@ describe("store backup", () => {
       expect(receipt.authorityState).toBe("active");
       expect(receipt.counts.issues).toBe(0);
       expect(receipt.counts.occurrences).toBe(0);
-      expect(receipt.counts.catalogEntities).toBe(0);
+      expect(receipt.counts.catalogEntities).toBe(1);
       expect(receipt.walPending).toBe(true);
       expect(receipt.bytes).toBeGreaterThan(0);
 
       const copy = new DatabaseSync(target, { readOnly: true });
       try {
         expect(scalarCount(copy, "select count(*) as n from issues")).toBe(0);
-        expect(scalarCount(copy, "select count(*) as n from catalog_entities")).toBe(0);
+        expect(scalarCount(copy, "select count(*) as n from catalog_entities")).toBe(1);
         expect(scalarCount(copy, "select count(*) as n from dsh_ledger_events")).toBe(2);
         expect(scalarCount(copy, "select count(*) as n from dsh_accepted_identities")).toBe(1);
         expect(scalarCount(copy, "select count(*) as n from dsh_scan_bounds")).toBe(1);
@@ -2130,6 +2411,7 @@ describe("collaboration lifecycle", () => {
   test("a reviewed file-era import stages the lane and publishes it with a single epoch bump", async () => {
     const fixture = repoWorkspace("collab-file-era-");
     writeRegister(fixture.harness, "_default", { entries: { "plan-alpha": [entry({ id: "R1", severity: "high" })] } });
+    await stageTwoAuthority(fixture.context);
     const manifest = await planStoreMigration(fixture.context);
     const apply = await applyStoreMigration(fixture.context, manifest);
     expect((await metaOf(fixture.context)).authority_state).toBe("staged");
@@ -2137,7 +2419,6 @@ describe("collaboration lifecycle", () => {
     const activation = await activateStore(fixture.context, apply, attestation());
     const meta = await metaOf(fixture.context);
     expect([meta.authority_state, meta.authority_epoch]).toEqual(["active", activation.epoch]);
-    expect(existsSync(join(fixture.harness, "store.db"))).toBe(false);
     expect(activation.applyManifestHash).toBe(apply.manifestHash);
 
     const receipt = await retireStoreSources(fixture.context, activation);
@@ -2885,6 +3166,131 @@ describe("repository backup pair", () => {
     } finally {
       handle.close();
     }
+  });
+
+  test("a v7 image carrying catalog entities and links refuses collaboration-only restore", async () => {
+    const fixture = await pairedWorkspace("pair-legacy-catalog-populated-");
+    const out = join(fixture.harness, "archived", "recovery", "pair.json");
+    const receipt = await backupRepositoryStores(fixture.context, { out });
+    const location = resolveCollaborationLocation(fixture.context);
+    const imagePath = pairImage(receipt, "collaboration");
+    writeV7CatalogImage(imagePath, location.repoKey, receipt.collaboration.authority, (db) => {
+      db.exec(`
+insert into catalog_entities(kind, id, title, root_kind, relative_path, revision, registered_at, updated_at)
+values ('plan', 'plan-one', 'Plan One', 'plans', 'plan-one.md', 1, '2026-11-20T00:00:00.000Z', '2026-11-20T00:00:00.000Z');
+insert into catalog_entities(kind, id, title, root_kind, relative_path, revision, registered_at, updated_at)
+values ('project', 'p-one', 'Project One', 'projects', 'p-one/roadmap.md', 1, '2026-11-20T00:00:00.000Z', '2026-11-20T00:00:00.000Z');
+insert into catalog_links(from_kind, from_id, relation, to_kind, to_id, ordinal)
+values ('plan', 'plan-one', 'belongs-to', 'project', 'p-one', null);
+`);
+    });
+    const published = publishImageReceipt(receipt, imagePath, v7ImageCounts(imagePath));
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${location.dbPath}${suffix}`, { force: true });
+
+    const refusal = await restoreCollaborationBackup(fixture.context, published, {
+      operator: "ops-engineer",
+      attestation: attestation(),
+    }).then(
+      () => undefined,
+      (error: { code?: string; message?: string; details?: unknown }) => error,
+    );
+    expect(refusal).toMatchObject({
+      code: "collaboration.restore-legacy-catalog",
+      details: { catalog_entities: 2, catalog_links: 1, catalog_operations: 0, laneVersion: 7 },
+    });
+    expect(String(refusal?.message)).toContain("5.0.1");
+    expect(String(refusal?.message)).toContain("mstar store collaboration restore");
+    expect(existsSync(location.dbPath)).toBe(false);
+  });
+
+  test("a journal-only v7 image is a legacy-catalog image too", async () => {
+    const fixture = await pairedWorkspace("pair-legacy-catalog-journal-");
+    const out = join(fixture.harness, "archived", "recovery", "pair.json");
+    const receipt = await backupRepositoryStores(fixture.context, { out });
+    const location = resolveCollaborationLocation(fixture.context);
+    const imagePath = pairImage(receipt, "collaboration");
+    writeV7CatalogImage(imagePath, location.repoKey, receipt.collaboration.authority, (db) => {
+      db.exec(`
+insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, after_versions_json, created_at, updated_at)
+values ('op-committed', 'hash', 'committed', '{}', '{}', '{}', '2026-11-20T00:00:00.000Z', '2026-11-20T00:00:00.000Z');
+`);
+    });
+    const published = publishImageReceipt(receipt, imagePath, v7ImageCounts(imagePath));
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${location.dbPath}${suffix}`, { force: true });
+
+    await expect(
+      restoreCollaborationBackup(fixture.context, published, { operator: "ops-engineer", attestation: attestation() }),
+    ).rejects.toMatchObject({
+      code: "collaboration.restore-legacy-catalog",
+      details: { catalog_entities: 0, catalog_links: 0, catalog_operations: 1, laneVersion: 7 },
+    });
+  });
+
+  test("an all-zero v7 image restores and advances to the current lane", async () => {
+    const fixture = await pairedWorkspace("pair-legacy-catalog-empty-");
+    const out = join(fixture.harness, "archived", "recovery", "pair.json");
+    const receipt = await backupRepositoryStores(fixture.context, { out });
+    const location = resolveCollaborationLocation(fixture.context);
+    const imagePath = pairImage(receipt, "collaboration");
+    writeV7CatalogImage(imagePath, location.repoKey, receipt.collaboration.authority);
+    const published = publishImageReceipt(receipt, imagePath, v7ImageCounts(imagePath));
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${location.dbPath}${suffix}`, { force: true });
+
+    const restored = await restoreCollaborationBackup(fixture.context, published, {
+      operator: "ops-engineer",
+      attestation: attestation(),
+    });
+    expect(restored).toMatchObject({ state: "active" });
+    const handle = await collaborationStore.openCollaborationStore(fixture.context, "read");
+    try {
+      const tables = (handle.db.prepare("select name from sqlite_master where type='table'").all() as Array<{ name: string }>).map(
+        (row) => row.name,
+      );
+      expect(tables.filter((table) => table.startsWith("catalog_"))).toEqual([]);
+    } finally {
+      handle.close();
+    }
+  });
+
+  test("a v8+ image is not subject to the legacy-catalog guard", async () => {
+    const fixture = await pairedWorkspace("pair-current-image-");
+    const out = join(fixture.harness, "archived", "recovery", "pair.json");
+    const receipt = await backupRepositoryStores(fixture.context, { out });
+    const location = resolveCollaborationLocation(fixture.context);
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${location.dbPath}${suffix}`, { force: true });
+
+    const restored = await restoreCollaborationBackup(fixture.context, receipt, {
+      operator: "ops-engineer",
+      attestation: attestation(),
+    });
+    expect(restored).toMatchObject({ state: "active" });
+  });
+
+  test("camelCase count keys never admit a populated v7 image", async () => {
+    const fixture = await pairedWorkspace("pair-legacy-catalog-camel-");
+    const out = join(fixture.harness, "archived", "recovery", "pair.json");
+    const receipt = await backupRepositoryStores(fixture.context, { out });
+    const location = resolveCollaborationLocation(fixture.context);
+    const imagePath = pairImage(receipt, "collaboration");
+    writeV7CatalogImage(imagePath, location.repoKey, receipt.collaboration.authority, (db) => {
+      db.exec(`
+insert into catalog_entities(kind, id, title, root_kind, relative_path, revision, registered_at, updated_at)
+values ('plan', 'plan-one', 'Plan One', 'plans', 'plan-one.md', 1, '2026-11-20T00:00:00.000Z', '2026-11-20T00:00:00.000Z');
+`);
+    });
+    const tableCounts = v7ImageCounts(imagePath);
+    const camelOnly: Record<string, number> = {
+      ...Object.fromEntries(Object.entries(tableCounts).filter(([table]) => !table.startsWith("catalog_"))),
+      catalogEntities: 1,
+      catalogLinks: 0,
+    };
+    const published = publishImageReceipt(receipt, imagePath, camelOnly);
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${location.dbPath}${suffix}`, { force: true });
+
+    await expect(
+      restoreCollaborationBackup(fixture.context, published, { operator: "ops-engineer", attestation: attestation() }),
+    ).rejects.toBeDefined();
+    expect(existsSync(location.dbPath)).toBe(false);
   });
 
   test("a verified version-3 collaboration image restores by advancing the staged copy", async () => {
@@ -3855,6 +4261,57 @@ function writeV1Image(
   }
 }
 
+function writeV7CatalogImage(
+  path: string,
+  repoKey: string,
+  generation: { mode: string; storeId: string; state: string; epoch: number; revision: number; catalogRevision: number },
+  seed: (db: DatabaseSync) => void = () => undefined,
+): void {
+  rmSync(path, { force: true });
+  const db = new DatabaseSync(path);
+  try {
+    db.exec(SCHEMA_VERSION_TABLE_SQL);
+    for (const migration of collaborationStore.COLLABORATION_MIGRATIONS.slice(0, 7)) {
+      db.exec(migration.sql);
+      db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
+        migration.version, migration.name, migrationChecksum(migration), "2026-11-20T00:00:00.000Z",
+      );
+    }
+    db.prepare(
+      "insert into collaboration_meta(id, repository_key, mode, store_id, authority_state, authority_epoch, revision, " +
+        "catalog_revision, created_at, activated_at) values (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(
+      repoKey, generation.mode, generation.storeId, generation.state, generation.epoch, generation.revision,
+      generation.catalogRevision, "2026-11-20T00:00:00.000Z", "2026-11-20T00:00:00.000Z",
+    );
+    seed(db);
+  } finally {
+    db.close();
+  }
+}
+
+function v7ImageCounts(path: string): Record<string, number> {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const version = (db.prepare("select max(version) as n from schema_version").get() as { n: number }).n;
+    const inventory = collaborationStore.collaborationInventoryOf(version);
+    return Object.fromEntries(
+      Object.keys(inventory).map((table) => [
+        table,
+        (db.prepare(`select count(*) as n from ${table}`).get() as { n: number }).n,
+      ]),
+    );
+  } finally {
+    db.close();
+  }
+}
+
+function publishImageReceipt(receipt: RepositoryBackupReceipt, path: string, counts: Record<string, number>): RepositoryBackupReceipt {
+  const updated = { ...receipt, collaboration: { ...receipt.collaboration, counts } };
+  writeFileSync(receipt.manifestPath, `${JSON.stringify(updated, null, 2)}\n`);
+  return updated;
+}
+
 function v1ImageCounts(path: string): Record<string, number> {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
@@ -3953,8 +4410,8 @@ describe("shipped cutover activation binding", () => {
     let source: { storeId: string; epoch: number; schemaVersion: number };
     try {
       store.db.exec(`
-insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at)
-values ('project', 'p-one', 'Project One', 'projects', 'p-one/roadmap.md', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
+insert into catalog_project_identity_legacy(id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash)
+values ('p-one', 'Project One', null, 'p-one/roadmap.md', 'active', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', null);
 insert into project_milestones(milestone_id, project_id, name, ordinal, created_at, updated_at)
 values ('m-one', 'p-one', 'Milestone One', 0, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
 insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key, milestone_id)
@@ -4488,7 +4945,6 @@ describe("explicit adoption verb", () => {
 
   test("a restored lane is adoptable by its restore receipt lineage", async () => {
     const origin = await activatedWorkspace("adopt-restored-lane-");
-    (await initializeStore(origin.fixture.context)).close();
     const out = join(origin.fixture.harness, "archived", "recovery", "pair.json");
     const receipt = await backupRepositoryStores(origin.fixture.context, { out });
     const target = resolveCollaborationLocation(origin.fixture.context).dbPath;

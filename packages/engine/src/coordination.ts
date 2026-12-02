@@ -89,7 +89,7 @@ import {
   resolveSddDir,
   resolveWorkflowDir,
 } from "./path.js";
-import { assertCatalogExecutionCommittedWith } from "./catalog-registration.js";
+import { assertCatalogExecutionCommitted } from "./catalog-registration.js";
 import { CatalogError } from "./catalog.js";
 import { PlanPathError, planDeclaredHeaders, resolveRegisteredPlanFile, type RegisteredPlanFile } from "./plan-path.js";
 import { isDistinctCheckout, readMainWorktree, type MainWorktreeInfo } from "./worktree.js";
@@ -102,11 +102,6 @@ import {
   type StoreDb,
   type StoreHandle,
 } from "./store-db.js";
-import {
-  openCollaborationStore,
-  type CollaborationStoreHandle,
-} from "./collaboration-store.js";
-import { CollaborationIdentityError } from "./collaboration-identity.js";
 import type { ActivationAttestation } from "./store-activation.js";
 import {
   IssueError,
@@ -723,26 +718,23 @@ function recordedPinOf(row: unknown): CatalogExecutionPin | null {
 }
 
 /**
- * What the collaboration lane currently holds for one plan's catalog row
- * (read-only facts; `storeId` is the lane that owns the portable catalog).
+ * What the execution store currently holds for one plan's catalog row
+ * (read-only facts; `storeId` is the store that owns the catalog).
  */
 export type CatalogFacts = {
   store: "absent" | "active" | "inactive";
   storeId: string | null;
   revision: number | null;
   relation_hash: string | null;
-  lineage: readonly string[];
 };
 
 /**
- * The two sources of one pin read, kept apart instead of joined across files:
- * the catalog facts come from the collaboration lane, the registration binding
- * from the execution lane (contract §Data Model: portable catalog identity moved,
- * `catalog_execution_bindings` stayed). Nothing here is a cross-file snapshot.
+ * One pin read from one file: the catalog facts and the registration binding
+ * are both rows of the execution store (contract §Data Model: the portable
+ * catalog and `catalog_execution_bindings` are execution state).
  */
 export type CatalogPinFacts = CatalogFacts & {
   binding: { catalogId: string; relativePath: string | null } | null;
-  executionStoreId: string | null;
 };
 
 async function assertWorkflowRegistrationCommitted(harnessRoot: string, workflowId: string): Promise<void> {
@@ -755,7 +747,7 @@ async function assertWorkflowRegistrationCommitted(harnessRoot: string, workflow
     throw error;
   }
   try {
-    await assertCatalogExecutionCommittedWith(context, handle.db, workflowId);
+    await assertCatalogExecutionCommitted(context, workflowId);
   } catch (error) {
     // A staged store is the pre-activation exclusion (§7), not a catalog verdict.
     if (error instanceof CatalogError && error.code === "store.not-active") return;
@@ -766,80 +758,24 @@ async function assertWorkflowRegistrationCommitted(harnessRoot: string, workflow
 }
 
 /**
- * The catalog side of a pin read, from ITS source: after the cutover the
- * collaboration lane owns `catalog_entities` and `catalog_links`. A missing
- * database discloses `store: "absent"` and a staged one `"inactive"` — a reader
- * discloses that instead of pretending the catalog is empty, and does not
- * refuse: a pre-activation workspace legitimately has unpinned, byte-unchanged
- * snapshots (contract §1/§3). An unreadable lane keeps its own refusal.
+ * The catalog facts of one plan through an execution connection: the row
+ * revision and the relation hash. A missing store discloses `store: "absent"`
+ * and a staged one `"inactive"` — a reader discloses that instead of pretending
+ * the catalog is empty, and does not refuse: a pre-activation workspace
+ * legitimately has unpinned, byte-unchanged snapshots (contract §1/§3).
  *
- * The returned facts are one lane's read, never a cross-file transaction:
+ * The returned facts are one file's read, never a cross-file transaction:
  * `prepare` freezes the revision it observed, and a later catalog move is
  * disclosed as `catalog_moved`, not claimed away.
  */
-export async function readCatalogFacts(harnessRoot: string, planId: string): Promise<CatalogFacts> {
-  const context: StoreContext = { harnessDir: harnessRoot };
-  let handle: CollaborationStoreHandle;
-  try {
-    handle = await openCollaborationStore(context, "read");
-  } catch (error) {
-    if (error instanceof StoreError && error.code === "collaboration.not-initialized") {
-      return { store: "absent", storeId: null, revision: null, relation_hash: null, lineage: [] };
-    }
-    if (error instanceof StoreError && error.code === "collaboration.not-active") {
-      return { store: "inactive", storeId: null, revision: null, relation_hash: null, lineage: [] };
-    }
-    if (error instanceof CollaborationIdentityError && error.code === "collaboration.repo-identity-unresolved") {
-      return { store: "absent", storeId: null, revision: null, relation_hash: null, lineage: [] };
-    }
-    throw error;
+export function catalogFactsOn(db: StoreDb, planId: string): CatalogFacts {
+  const authority = readStoreAuthority(db);
+  if (authority.missing || typeof authority.storeId !== "string") {
+    return { store: "absent", storeId: null, revision: null, relation_hash: null };
   }
-  try {
-    return catalogFactsOn(handle.db, handle.authority.storeId, handle.authority.epoch, planId);
-  } finally {
-    handle.close();
+  if (authority.authorityState !== "active") {
+    return { store: "inactive", storeId: null, revision: null, relation_hash: null };
   }
-}
-
-/**
- * The collaboration catalog's identity and the pinned plan ids it currently
- * holds. `createExecutionWorkflow` and the registration finalizer need this
- * BEFORE they open an execution write transaction, because a catalog pin names
- * an identity the collaboration lane owns — never a row of the execution
- * database. The read is one lane's snapshot; nothing here spans two files.
- */
-export async function readCatalogPlanSelection(
-  harnessRoot: string,
-  planIds: readonly string[],
-): Promise<{ storeId: string; planIds: string[] }> {
-  const handle = await openCollaborationStore({ harnessDir: harnessRoot }, "read");
-  try {
-    const storeId = handle.authority.storeId;
-    if (planIds.length === 0) return { storeId, planIds: [] };
-    const rows = handle.db
-      .prepare(
-        `select id from catalog_entities where kind = 'plan' and id in (${planIds.map(() => "?").join(", ")})`,
-      )
-      .all(...planIds) as Array<{ id?: unknown }>;
-    return { storeId, planIds: rows.flatMap((row) => (typeof row.id === "string" ? [row.id] : [])) };
-  } finally {
-    handle.close();
-  }
-}
-
-/**
- * The catalog facts through a collaboration connection the caller already
- * admitted as ACTIVE: the row revision, the relation hash, and the VERIFIED
- * lineage of this exact store+epoch (an active cutover publication whose target
- * is this store/epoch names the source stores it migrated). No execution table
- * is read here, and a matching id is never accepted as lineage on its own.
- */
-export function catalogFactsOn(
-  db: StoreDb,
-  storeId: string,
-  epoch: number,
-  planId: string,
-): CatalogFacts {
   const entity = db
     .prepare("select revision, root_kind, relative_path from catalog_entities where kind = 'plan' and id = ?")
     .get(planId) as { revision?: unknown } | undefined;
@@ -859,21 +795,27 @@ export function catalogFactsOn(
       "utf8",
     )
     .digest("hex");
-  const lineage = db
-    .prepare(
-      "select distinct source_store_id from cutover_publications " +
-        "where phase = 'active' and target_store_id = ? and target_epoch = ?",
-    )
-    .all(storeId, epoch) as Array<{ source_store_id?: unknown }>;
   return {
     store: "active",
-    storeId,
+    storeId: authority.storeId,
     revision: typeof entity?.revision === "number" ? entity.revision : null,
     relation_hash: relationHash,
-    lineage: lineage
-      .map((row) => row.source_store_id)
-      .filter((value): value is string => typeof value === "string"),
   };
+}
+
+/**
+ * The catalog plan ids the execution catalog currently holds, for a creation's
+ * sealed pin selection. Read inside the caller's transaction.
+ */
+export function catalogPlanSelectionOn(
+  db: StoreDb,
+  planIds: readonly string[],
+): string[] {
+  if (planIds.length === 0) return [];
+  const rows = db
+    .prepare(`select id from catalog_entities where kind = 'plan' and id in (${planIds.map(() => "?").join(", ")})`)
+    .all(...planIds) as Array<{ id?: unknown }>;
+  return rows.flatMap((row) => (typeof row.id === "string" ? [row.id] : []));
 }
 
 /** The registration binding of one workflow/plan, read from ITS execution source. */
@@ -902,39 +844,27 @@ export function bindingFactsOn(
     : null;
 }
 
-async function readBindingFacts(
+async function readCatalogPinFacts(
   harnessRoot: string,
   workflowId: string,
   planId: string,
-): Promise<{ storeId: string | null; binding: CatalogPinFacts["binding"] }> {
+): Promise<CatalogPinFacts> {
   const context: StoreContext = { harnessDir: harnessRoot };
   let handle: StoreHandle;
   try {
     handle = await openStore(context, "read");
   } catch (error) {
     if (error instanceof StoreError && error.code === "store.not-initialized") {
-      return { storeId: null, binding: null };
+      return { store: "absent", storeId: null, revision: null, relation_hash: null, binding: null };
     }
     throw error;
   }
   try {
-    if (readStoreAuthority(handle.db).authorityState !== "active") {
-      return { storeId: handle.storeId, binding: null };
-    }
-    return { storeId: handle.storeId, binding: bindingFactsOn(handle.db, workflowId, planId) };
+    const facts = catalogFactsOn(handle.db, planId);
+    return { ...facts, binding: facts.store === "active" ? bindingFactsOn(handle.db, workflowId, planId) : null };
   } finally {
     handle.close();
   }
-}
-
-async function readCatalogPinFacts(
-  harnessRoot: string,
-  workflowId: string,
-  planId: string,
-): Promise<CatalogPinFacts> {
-  const catalog = await readCatalogFacts(harnessRoot, planId);
-  const execution = await readBindingFacts(harnessRoot, workflowId, planId);
-  return { ...catalog, binding: execution.binding, executionStoreId: execution.storeId };
 }
 
 /**
@@ -973,11 +903,10 @@ export async function readExecutionCatalogPin(input: {
     state.source = "row";
     state.pin = recorded;
     if (facts.store !== "active" || facts.storeId === null) return state;
-    if (!pinIdentityIsProven(recorded, facts, facts.executionStoreId)) {
+    if (!pinIdentityIsProven(recorded, facts)) {
       state.conflict =
-        `plan ${planId} is pinned to catalog store ${recorded.store_id}, which is neither the active catalog store ` +
-        `${facts.storeId} nor a verified migration source of execution store ${facts.executionStoreId ?? "unknown"} \u2014 ` +
-        "resolve the catalog registration explicitly; the pin and the frozen input are both left untouched";
+        `plan ${planId} is pinned to catalog store ${recorded.store_id}, which is not the active catalog store ` +
+        `${facts.storeId} \u2014 resolve the catalog registration explicitly; the pin and the frozen input are both left untouched`;
       return state;
     }
     if (facts.revision === null) {
@@ -1053,24 +982,16 @@ export async function assertExecutionCatalogPin(input: {
 
 /**
  * Whether one recorded pin identity is proven against the active catalog: it
- * either names the current collaboration catalog store, or it names the exact
- * execution store whose VERIFIED active cutover publication targets this
- * catalog store+epoch. Id equality alone never proves lineage. When no catalog
- * is active there is nothing to verify (the reader discloses that absence and
- * preserve semantics apply).
+ * names the store that owns the catalog. When no catalog is active there is
+ * nothing to verify (the reader discloses that absence and preserve semantics
+ * apply).
  */
 export function pinIdentityIsProven(
   pin: CatalogExecutionPin,
   catalog: CatalogFacts,
-  executionStoreId: string | null,
 ): boolean {
   if (catalog.store !== "active" || catalog.storeId === null) return true;
-  if (pin.store_id === catalog.storeId) return true;
-  return (
-    executionStoreId !== null &&
-    pin.store_id === executionStoreId &&
-    catalog.lineage.includes(executionStoreId)
-  );
+  return pin.store_id === catalog.storeId;
 }
 
 /**

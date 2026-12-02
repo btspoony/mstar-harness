@@ -21,8 +21,9 @@ import { DatabaseSync } from "node:sqlite";
 import { applyStoreMigration, planStoreMigration } from "./store-migrate.js";
 import { historicalStore } from "./store-migration-fixtures.js";
 import { upgradeStoreMinimal } from "./execution-minimal-import.js";
+import { exportExecutionState } from "./execution-recovery.js";
 import { ACTIVATION_PROTOCOL_VERSION, activateStore, backupStore, ensureCollaborationAuthority } from "./store-activation.js";
-import { readCollaborationStage } from "./collaboration-store.js";
+import { initializeCollaborationStore, readCollaborationStage, COLLABORATION_SOURCE_DROP_TABLES } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import {
   MIGRATION_15_SQL,
@@ -655,23 +656,23 @@ describe("migration 7 - project_milestones", () => {
 
   test("milestone DDL scopes seeded rows and leaves existing issue membership null", async () => {
     const dir = mkdtempSync(join(ROOT, "milestone-guards-"));
-    const handle = await initializeStore({ harnessDir: dir });
-    const insertProject = handle.db.prepare(
+    const handle = historicalStore(dir, 23);
+    const insertProject = handle.prepare(
       "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) values('project', ?, ?, 'projects', ?, 'now', 'now')",
     );
     insertProject.run("p-one", "Project One", "p-one/roadmap.md");
-    handle.db.prepare(
+    handle.prepare(
       "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key)" +
         " values ('I-000101', 'p-one', 'Issue', 'bug', 'high', 'impact', 'acceptance', 'now', 'now', 'guard-issue')",
     ).run();
-    expect(handle.db.prepare("select milestone_id from issues where id='I-000101'").get()).toEqual({ milestone_id: null });
-    const insertMilestone = handle.db.prepare("insert into project_milestones(milestone_id, project_id, name, ordinal, created_at, updated_at) values(?, ?, ?, ?, ?, ?)");
+    expect(handle.prepare("select milestone_id from issues where id='I-000101'").get()).toEqual({ milestone_id: null });
+    const insertMilestone = handle.prepare("insert into project_milestones(milestone_id, project_id, name, ordinal, created_at, updated_at) values(?, ?, ?, ?, ?, ?)");
     insertMilestone.run("m-one", "p-one", "Milestone", 0, "now", "now");
-    handle.db.prepare("update issues set milestone_id='m-one' where id='I-000101'").run();
+    handle.prepare("update issues set milestone_id='m-one' where id='I-000101'").run();
     expect(() => insertMilestone.run("m-bad", "missing-project", "Bad", 0, "now", "now")).toThrow();
-    expect(() => handle.db.prepare("update project_milestones set project_id='other' where milestone_id='m-one'").run())
+    expect(() => handle.prepare("update project_milestones set project_id='other' where milestone_id='m-one'").run())
       .toThrow(/milestone.identity-immutable/);
-    expect(() => handle.db.prepare("delete from project_milestones where milestone_id='m-one'").run()).toThrow();
+    expect(() => handle.prepare("delete from project_milestones where milestone_id='m-one'").run()).toThrow();
     handle.close();
   });
 
@@ -782,25 +783,25 @@ describe("migration 7 - project_milestones", () => {
 
   test("milestone association rejects a project mismatch on insert and update", async () => {
     const dir = mkdtempSync(join(ROOT, "milestone-project-mismatch-"));
-    const handle = await initializeStore({ harnessDir: dir });
-    const insertProject = handle.db.prepare(
+    const handle = historicalStore(dir, 23);
+    const insertProject = handle.prepare(
       "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) values('project', ?, ?, 'projects', ?, 'now', 'now')",
     );
     insertProject.run("p-a", "Project A", "p-a/roadmap.md");
     insertProject.run("p-b", "Project B", "p-b/roadmap.md");
-    handle.db.prepare(
+    handle.prepare(
       "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key)" +
         " values ('I-000103', 'p-a', 'Issue', 'bug', 'high', 'impact', 'acceptance', 'now', 'now', 'mismatch-issue')",
     ).run();
-    const insertMilestone = handle.db.prepare("insert into project_milestones(milestone_id, project_id, name, ordinal, created_at, updated_at) values(?, ?, ?, ?, ?, ?)");
+    const insertMilestone = handle.prepare("insert into project_milestones(milestone_id, project_id, name, ordinal, created_at, updated_at) values(?, ?, ?, ?, ?, ?)");
     insertMilestone.run("m-a", "p-a", "A", 0, "now", "now");
     insertMilestone.run("m-b", "p-b", "B", 0, "now", "now");
-    const insertIssue = handle.db.prepare(
+    const insertIssue = handle.prepare(
       "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key, milestone_id)" +
         " values ('I-000104', 'p-a', 'Mismatch insert', 'bug', 'high', 'impact', 'acceptance', 'now', 'now', 'mismatch-insert', 'm-b')",
     );
     expect(() => insertIssue.run()).toThrow(/milestone.project-mismatch/);
-    expect(() => handle.db.prepare("update issues set milestone_id='m-b' where id='I-000103'").run()).toThrow(/milestone.project-mismatch/);
+    expect(() => handle.prepare("update issues set milestone_id='m-b' where id='I-000103'").run()).toThrow(/milestone.project-mismatch/);
     handle.close();
   });
 });
@@ -819,7 +820,7 @@ describe("migration 22 - milestone effort sessions", () => {
 
   test("a store at the previous version upgrades: the milestone reads unestimated, the issue keeps its link, and the mismatch trigger still aborts", async () => {
     const dir = mkdtempSync(join(ROOT, "effort-upgrade-"));
-    const previous = MIGRATIONS[MIGRATIONS.length - 2]!.version;
+    const previous = MIGRATIONS.find((migration) => migration.name === "milestone-effort-sessions")!.version - 1;
     const db = historicalStore(dir, previous);
     try {
       db.exec(
@@ -859,20 +860,468 @@ describe("migration 22 - milestone effort sessions", () => {
 
   test("the table refuses 0, a negative count and a non-integral real", async () => {
     const dir = mkdtempSync(join(ROOT, "effort-checks-"));
-    const handle = await initializeStore({ harnessDir: dir });
-    handle.db
+    const handle = historicalStore(dir, 23);
+    handle
       .prepare(
         "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) values('project', 'p-one', 'Project One', 'projects', 'p-one/roadmap.md', 'now', 'now')",
       )
       .run();
-    const insert = handle.db.prepare(
+    const insert = handle.prepare(
       "insert into project_milestones(milestone_id, project_id, name, effort_sessions, ordinal, created_at, updated_at) values(?, ?, ?, ?, 0, 'now', 'now')",
     );
     for (const value of [0, -1, 1.5]) {
       expect(() => insert.run("m-bad-" + String(value), "p-one", "Bad", value)).toThrow();
     }
-    expect(handle.db.prepare("select count(*) as n from project_milestones").get()).toEqual({ n: 0 });
+    expect(handle.prepare("select count(*) as n from project_milestones").get()).toEqual({ n: 0 });
     handle.close();
+  });
+});
+
+describe("migration 24 - catalog relocation receipt and issue-writing composites", () => {
+  /** see docs/specs/architecture/collaboration-authority.md — previous-release fenced schema fixture. */
+  const PREVIOUS_RELEASE_SCHEMA = MIGRATIONS.find((migration) => migration.name === "milestone-effort-sessions")!.version;
+  const INTENT_INSERT =
+    "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, " +
+    "workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, phase, receipt_json, " +
+    "cause_code, cause_message, cause_details_json, created_at, updated_at) " +
+    "values ('store-a', 1, ?, ?, 'hash', null, ?, 'actor', 'token', 1, '{}', ?, ?, ?, null, null, null, 'now', 'now')";
+
+  test("a fresh store carries the relocation receipt and only the issue-writing composite kinds", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-fresh-"));
+    const handle = await initializeStore({ harnessDir: dir });
+    expect(handle.db.prepare("select * from catalog_relocation").all()).toEqual([]);
+    const insertRelocation = handle.db.prepare(
+      "insert into catalog_relocation(id, source_store_id, source_epoch, source_catalog_revision, source_revision, " +
+        "entity_count, link_count, staged_digest, phase, staged_at, done_at) " +
+        "values (1, 'source', 1, 0, 0, 0, 0, 'digest', ?, 'now', null)",
+    );
+    expect(() => insertRelocation.run("partial")).toThrow();
+    expect(() => insertRelocation.run("staged")).not.toThrow();
+    const insertIntent = handle.db.prepare(INTENT_INSERT);
+    const insertKind = (operationId: string, kind: string): void => {
+      insertIntent.run(operationId, kind, null, "{}", "confirmed", null);
+    };
+    expect(() => insertKind("op-residual", "residual-add")).not.toThrow();
+    expect(() => insertKind("op-move", "issue-move")).not.toThrow();
+    expect(() => insertKind("op-register", "execution-register")).toThrow();
+    expect(() => insertKind("op-import", "execution-import")).toThrow();
+    handle.close();
+  });
+
+  test("a store that completed the previous cutover upgrades: the fence-dropped tables come back empty", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-fenced-"));
+    const db = historicalStore(dir, PREVIOUS_RELEASE_SCHEMA);
+    try {
+      db.exec("pragma foreign_keys = off; begin immediate");
+      // see docs/specs/architecture/collaboration-authority.md — the fence dropped these execution tables.
+      for (const table of [
+        "catalog_entities",
+        "catalog_links",
+        "catalog_operations",
+        ...COLLABORATION_SOURCE_DROP_TABLES,
+      ]) {
+        db.exec(`drop table ${table}`);
+      }
+      db.prepare(
+        "insert into collaboration_cutover values (1, 'manifest', 'digest', 'store-a', 1, ?, 1, 0, 'lane-store', 1, " +
+          "'/backup/store.db', 'now')",
+      ).run(PREVIOUS_RELEASE_SCHEMA);
+      db.exec("commit");
+    } finally {
+      db.close();
+    }
+
+    expect(await upgradeStore({ harnessDir: dir })).toEqual({ schemaVersion: MIGRATIONS.length });
+    const upgraded = new DatabaseSync(join(dir, "store.db"));
+    try {
+      for (const table of ["catalog_entities", "catalog_links", "catalog_operations"]) {
+        expect(upgraded.prepare(`select count(*) as n from ${table}`).get()).toEqual({ n: 0 });
+      }
+      // see docs/specs/architecture/collaboration-authority.md — fenced milestone/roadmap tables stay absent.
+      expect(
+        upgraded
+          .prepare(
+            "select name from sqlite_master where type = 'table' and name in ('project_milestones','project_roadmaps')",
+          )
+          .all(),
+      ).toEqual([]);
+      expect(
+        upgraded.prepare("select name from sqlite_master where type = 'table' and name = 'catalog_relocation'").all(),
+      ).toHaveLength(1);
+    } finally {
+      upgraded.close();
+    }
+  });
+
+  test("a partially present catalog is refused instead of fabricating the missing half", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-partial-"));
+    const db = historicalStore(dir, PREVIOUS_RELEASE_SCHEMA);
+    try {
+      db.exec("pragma foreign_keys = off; begin immediate");
+      // see docs/specs/architecture/collaboration-authority.md — one catalog survivor is a partial layout.
+      for (const table of ["catalog_links", "catalog_operations", ...COLLABORATION_SOURCE_DROP_TABLES]) {
+        db.exec(`drop table ${table}`);
+      }
+      db.prepare(
+        "insert into collaboration_cutover values (1, 'manifest', 'digest', 'store-a', 1, ?, 1, 0, 'lane-store', 1, " +
+          "'/backup/store.db', 'now')",
+      ).run(PREVIOUS_RELEASE_SCHEMA);
+      db.exec("commit");
+    } finally {
+      db.close();
+    }
+
+    await expect(upgradeStore({ harnessDir: dir })).rejects.toThrow(/catalog_relocation_partial_catalog/);
+  });
+
+  test("a catalog-less store with no recorded fence is refused instead of seeded empty", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-unfenced-"));
+    const db = historicalStore(dir, PREVIOUS_RELEASE_SCHEMA);
+    try {
+      db.exec("pragma foreign_keys = off; begin immediate");
+      // see docs/specs/architecture/collaboration-authority.md — no fence means the absent catalog is damage.
+      for (const table of ["catalog_entities", "catalog_links", "catalog_operations", ...COLLABORATION_SOURCE_DROP_TABLES]) {
+        db.exec(`drop table ${table}`);
+      }
+      db.exec("commit");
+    } finally {
+      db.close();
+    }
+
+    await expect(upgradeStore({ harnessDir: dir })).rejects.toThrow(/records no collaboration cutover fence/);
+  });
+
+  test("a catalog-less store behind a current-generation fence is refused instead of seeded empty", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-current-fence-"));
+    const db = historicalStore(dir, PREVIOUS_RELEASE_SCHEMA);
+    try {
+      db.exec("pragma foreign_keys = off; begin immediate");
+      for (const table of ["catalog_entities", "catalog_links", "catalog_operations", ...COLLABORATION_SOURCE_DROP_TABLES]) {
+        db.exec(`drop table ${table}`);
+      }
+      db.prepare(
+        "insert into collaboration_cutover values (1, 'manifest', 'digest', 'store-a', 1, ?, 1, 0, 'lane-store', 1, " +
+          "'/backup/store.db', 'now')",
+      ).run(MIGRATIONS.length);
+      db.exec("commit");
+    } finally {
+      db.close();
+    }
+
+    await expect(upgradeStore({ harnessDir: dir })).rejects.toThrow(/already declares/);
+  });
+
+  test("project tables missing behind a current-generation fence are refused", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-current-fence-project-tables-"));
+    const db = historicalStore(dir, PREVIOUS_RELEASE_SCHEMA);
+    try {
+      db.exec("pragma foreign_keys = off; begin immediate");
+      db.exec("drop table project_milestones");
+      db.exec("drop table project_roadmaps");
+      db.prepare(
+        "insert into collaboration_cutover values (1, 'manifest', 'digest', 'store-a', 1, ?, 1, 0, 'lane-store', 1, " +
+          "'/backup/store.db', 'now')",
+      ).run(MIGRATIONS.length);
+      db.exec("commit");
+    } finally {
+      db.close();
+    }
+
+    await expect(upgradeStore({ harnessDir: dir })).rejects.toThrow(/already declares/);
+  });
+
+  test("a mixed milestone/roadmap layout is refused even behind a fence", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-mixed-project-tables-"));
+    const db = historicalStore(dir, PREVIOUS_RELEASE_SCHEMA);
+    try {
+      db.exec("pragma foreign_keys = off; begin immediate");
+      db.prepare(
+        "insert into collaboration_cutover values (1, 'manifest', 'digest', 'store-a', 1, ?, 1, 0, 'lane-store', 1, " +
+          "'/backup/store.db', 'now')",
+      ).run(PREVIOUS_RELEASE_SCHEMA);
+      db.exec("drop table project_milestones");
+      db.exec("commit");
+    } finally {
+      db.close();
+    }
+
+    await expect(upgradeStore({ harnessDir: dir })).rejects.toThrow(/moves both tables together/);
+  });
+
+  test("the execution catalog closes to project rows, stages identity for the cutover, and normalizes the retired kind", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-project-boundary-"));
+    const previous = MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version - 1;
+    const before = historicalStore(dir, previous);
+    try {
+      const insert = before.prepare(
+        "insert into catalog_entities(kind, id, title, root_kind, relative_path, document_kind, registered_at, updated_at) " +
+          "values (?, ?, ?, ?, ?, ?, 'now', 'now')",
+      );
+      insert.run("project", "p-one", "Project One", "projects", "p-one/roadmap.md", null);
+      insert.run("document", "doc-roadmap", "Roadmap", "projects", "p-one/roadmap.md", "roadmap");
+      insert.run("plan", "plan-one", "Plan One", "plans", "plan-one.md", null);
+    } finally {
+      before.close();
+    }
+    expect(await upgradeStore({ harnessDir: dir })).toEqual({ schemaVersion: MIGRATIONS.length });
+    const upgraded = new DatabaseSync(join(dir, "store.db"));
+    try {
+      expect(upgraded.prepare("select kind, id from catalog_entities order by kind, id").all()).toEqual([
+        { kind: "document", id: "doc-roadmap" },
+        { kind: "plan", id: "plan-one" },
+      ]);
+      expect(upgraded.prepare("select document_kind from catalog_entities where id = 'doc-roadmap'").get()).toEqual({
+        document_kind: "other",
+      });
+      expect(upgraded.prepare("select id, title from catalog_project_identity_legacy").all()).toEqual([
+        { id: "p-one", title: "Project One" },
+      ]);
+      expect(() =>
+        upgraded
+          .prepare(
+            "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) " +
+              "values ('project', 'p-two', 'P2', 'projects', 'p-two', 'now', 'now')",
+          )
+          .run(),
+      ).toThrow(/CHECK/);
+    } finally {
+      upgraded.close();
+    }
+  });
+
+  test("a store at the previous version upgrades: retained reservations survive and the pending index still gates", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-upgrade-"));
+    const previous = MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version - 1;
+    const db = historicalStore(dir, previous);
+    try {
+      const insert = db.prepare(INTENT_INSERT);
+      insert.run("op-residual", "residual-add", "plan-a", '{"frozen":true}', "prepared", null);
+      insert.run("op-move", "issue-move", null, "{}", "prepared", null);
+    } finally {
+      db.close();
+    }
+    expect(await upgradeStore({ harnessDir: dir })).toEqual({ schemaVersion: MIGRATIONS.length });
+    const upgraded = new DatabaseSync(join(dir, "store.db"));
+    try {
+      expect(
+        upgraded
+          .prepare("select operation_id, kind, phase, plan_id, frozen_payload from execution_collaboration_intents order by operation_id")
+          .all(),
+      ).toEqual([
+        { operation_id: "op-move", kind: "issue-move", phase: "prepared", plan_id: null, frozen_payload: "{}" },
+        { operation_id: "op-residual", kind: "residual-add", phase: "prepared", plan_id: "plan-a", frozen_payload: '{"frozen":true}' },
+      ]);
+      expect(
+        upgraded.prepare("select name from sqlite_master where type = 'table' and name = 'catalog_relocation'").all(),
+      ).toHaveLength(1);
+      expect(
+        upgraded
+          .prepare(
+            "select name from sqlite_master where type = 'index' and name = 'execution_collaboration_intents_pending_plan'",
+          )
+          .all(),
+      ).toHaveLength(1);
+      const insert = upgraded.prepare(INTENT_INSERT);
+      expect(() => insert.run("op-register", "execution-register", null, "{}", "confirmed", null)).toThrow();
+      expect(() => insert.run("op-new", "residual-close", null, "{}", "prepared", null)).not.toThrow();
+    } finally {
+      upgraded.close();
+    }
+  });
+
+  test("terminal legacy reservations are archived verbatim and stay exportable", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-archive-"));
+    const previous = MIGRATIONS.find((migration) => migration.name === "execution-issue-move-intent")!.version;
+    const db = historicalStore(dir, previous);
+    try {
+      const insert = db.prepare(INTENT_INSERT);
+      insert.run("op-residual", "residual-add", "plan-a", '{"frozen":"residual"}', "prepared", null);
+      insert.run(
+        "op-register",
+        "execution-register",
+        "plan-b",
+        '{"frozen":"register","expected":"cas-token","holder":"session-1"}',
+        "declined",
+        null,
+      );
+      insert.run(
+        "op-import",
+        "execution-import",
+        null,
+        '{"frozen":"import","credential":"/home/me/.ssh/id_ed25519"}',
+        "confirmed",
+        '{"receipt":"import","session_id":"session-1","token":"bearer-secret"}',
+      );
+    } finally {
+      db.close();
+    }
+
+    expect(await upgradeStore({ harnessDir: dir })).toEqual({ schemaVersion: MIGRATIONS.length });
+    const upgraded = new DatabaseSync(join(dir, "store.db"));
+    try {
+      expect(
+        upgraded.prepare("select operation_id, kind, phase from execution_collaboration_intents order by operation_id").all(),
+      ).toEqual([{ operation_id: "op-residual", kind: "residual-add", phase: "prepared" }]);
+      // see packages/engine/src/store-db.ts - // invariant: The settled legacy rows move verbatim - token, frozen payload, receipt and one
+      // migration-time stamp - because the archive is evidence, not a projection.
+      expect(
+        upgraded
+          .prepare(
+            "select operation_id, kind, phase, expected_token, frozen_payload, receipt_json, " +
+              "archived_at is not null as archived from execution_collaboration_intents_legacy order by operation_id",
+          )
+          .all(),
+      ).toEqual([
+        {
+          operation_id: "op-import",
+          kind: "execution-import",
+          phase: "confirmed",
+          expected_token: "token",
+          frozen_payload: '{"frozen":"import","credential":"/home/me/.ssh/id_ed25519"}',
+          receipt_json: '{"receipt":"import","session_id":"session-1","token":"bearer-secret"}',
+          archived: 1,
+        },
+        {
+          operation_id: "op-register",
+          kind: "execution-register",
+          phase: "declined",
+          expected_token: "token",
+          frozen_payload: '{"frozen":"register","expected":"cas-token","holder":"session-1"}',
+          receipt_json: null,
+          archived: 1,
+        },
+      ]);
+      expect(
+        upgraded
+          .prepare(
+            "select name from sqlite_master where type = 'index' and name = 'execution_collaboration_intents_legacy_kind_phase'",
+          )
+          .all(),
+      ).toHaveLength(1);
+      const milestoneColumns = (upgraded.prepare("pragma table_info(project_milestones)").all() as Array<{ name?: string }>).map(
+        (column) => column.name,
+      );
+      expect(milestoneColumns).toContain("effort_sessions");
+    } finally {
+      upgraded.close();
+    }
+
+    const exported = JSON.parse((await exportExecutionState({ harnessDir: dir })).canonicalJson) as {
+      legacyCompositeIntents?: Array<Record<string, unknown>>;
+      redactedKeys?: string[];
+    };
+    const archived = exported.legacyCompositeIntents ?? [];
+    expect(archived.map((row) => row.operationId)).toEqual(["op-import", "op-register"]);
+    const imported = archived.find((row) => row.operationId === "op-import")!;
+    // see packages/engine/src/execution-recovery.ts - // invariant: The diagnostic projection keeps the non-sensitive evidence (identity, kind, phase, request
+    // hash, actor, timestamps) and drops the CAS token entirely.
+    expect(imported).toMatchObject({
+      executionStoreId: "store-a",
+      executionEpoch: 1,
+      kind: "execution-import",
+      phase: "confirmed",
+      requestHash: "hash",
+      actor: "actor",
+      workflowId: null,
+      planId: null,
+      reservedRevision: 1,
+      archivedAt: expect.any(String),
+    });
+    expect(imported).not.toHaveProperty("expectedToken");
+    expect(imported).not.toHaveProperty("expected_token");
+    // see packages/engine/src/execution-recovery.ts - // invariant: Stored JSON bodies are parsed through the export's redaction contract: credential paths,
+    // session identity and bearer tokens never leave, the evidence keys do.
+    expect(imported.frozenPayload).toEqual({ frozen: "import" });
+    expect(imported.receipt).toEqual({ receipt: "import" });
+    expect(archived.find((row) => row.operationId === "op-register")!.frozenPayload).toEqual({ frozen: "register" });
+    expect(exported.redactedKeys).toEqual(expect.arrayContaining(["expected_token", "credential", "session_id", "token"]));
+    expect(exported.redactedKeys).toEqual(expect.arrayContaining(["expected", "holder"]));
+  });
+
+  test("a store holding a prepared retired-kind reservation refuses the upgrade before any write and keeps every row", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-legacy-"));
+    const previous = MIGRATIONS.find((migration) => migration.name === "execution-issue-move-intent")!.version;
+    const db = historicalStore(dir, previous);
+    try {
+      const insert = db.prepare(INTENT_INSERT);
+      insert.run("op-residual", "residual-add", "plan-a", '{"frozen":"residual"}', "prepared", null);
+      insert.run("op-register", "execution-register", "plan-b", '{"frozen":"register"}', "prepared", null);
+      insert.run("op-import", "execution-import", null, '{"frozen":"import"}', "confirmed", '{"receipt":"import"}');
+    } finally {
+      db.close();
+    }
+
+    const refused = await upgradeStore({ harnessDir: dir }).then(
+      () => null,
+      (error: unknown) => error as Error & { code?: string; details?: Record<string, unknown>; recovery?: string },
+    );
+    expect(refused?.code).toBe("store.upgrade-composite-open");
+    expect(refused?.details).toMatchObject({
+      open_composites: [
+        {
+          operation_id: "op-register",
+          kind: "execution-register",
+          workflow_id: null,
+          plan_id: "plan-b",
+          reserved_revision: 1,
+          created_at: "now",
+        },
+      ],
+    });
+    expect(refused?.message).toContain("op-register");
+    expect(refused?.recovery).toContain("mstar store composite-abandon --harness <abs> --operation <id> --operator <name> --reason <text>");
+    expect(refused?.recovery).toContain("mstar store upgrade --operator <name>");
+
+    const untouched = new DatabaseSync(join(dir, "store.db"));
+    try {
+      // see packages/engine/src/store-db.ts - // invariant: The whole pending batch rolled back: v23's effort column and the earlier
+      // versions' ledgers are exactly as they were, no archive table or relocation receipt appeared, and
+      // the terminal row was not archived out from under the refused migration.
+      expect(untouched.prepare("select max(version) as version from schema_version").get()).toEqual({ version: previous });
+      expect(
+        untouched.prepare("select name from sqlite_master where type = 'table' and name = 'catalog_relocation'").all(),
+      ).toEqual([]);
+      expect(
+        untouched
+          .prepare("select name from sqlite_master where type = 'table' and name = 'execution_collaboration_intents_legacy'")
+          .all(),
+      ).toEqual([]);
+      const milestoneColumns = (untouched.prepare("pragma table_info(project_milestones)").all() as Array<{ name?: string }>).map(
+        (column) => column.name,
+      );
+      expect(milestoneColumns).toContain("target");
+      expect(milestoneColumns).not.toContain("effort_sessions");
+      expect(
+        untouched
+          .prepare("select operation_id, kind, phase, frozen_payload, receipt_json from execution_collaboration_intents order by operation_id")
+          .all(),
+      ).toEqual([
+        { operation_id: "op-import", kind: "execution-import", phase: "confirmed", frozen_payload: '{"frozen":"import"}', receipt_json: '{"receipt":"import"}' },
+        { operation_id: "op-register", kind: "execution-register", phase: "prepared", frozen_payload: '{"frozen":"register"}', receipt_json: null },
+        { operation_id: "op-residual", kind: "residual-add", phase: "prepared", frozen_payload: '{"frozen":"residual"}', receipt_json: null },
+      ]);
+      untouched.prepare("delete from execution_collaboration_intents where kind = 'execution-register'").run();
+    } finally {
+      untouched.close();
+    }
+
+    expect(await upgradeStore({ harnessDir: dir })).toEqual({ schemaVersion: MIGRATIONS.length });
+    const upgraded = new DatabaseSync(join(dir, "store.db"));
+    try {
+      expect(
+        upgraded.prepare("select operation_id, kind, frozen_payload from execution_collaboration_intents order by operation_id").all(),
+      ).toEqual([{ operation_id: "op-residual", kind: "residual-add", frozen_payload: '{"frozen":"residual"}' }]);
+      expect(
+        upgraded
+          .prepare("select operation_id, kind, phase, receipt_json from execution_collaboration_intents_legacy order by operation_id")
+          .all(),
+      ).toEqual([{ operation_id: "op-import", kind: "execution-import", phase: "confirmed", receipt_json: '{"receipt":"import"}' }]);
+      expect(
+        upgraded.prepare("select name from sqlite_master where type = 'table' and name = 'catalog_relocation'").all(),
+      ).toHaveLength(1);
+    } finally {
+      upgraded.close();
+    }
   });
 });
 
@@ -1021,8 +1470,7 @@ describe("migration 15 - sync ledger", () => {
 
   test("ledger DDL holds its keys and uniqueness", async () => {
     const dir = mkdtempSync(join(ROOT, "sync-ledger-keys-"));
-    const handle = await initializeStore({ harnessDir: dir });
-    const { db } = handle;
+    const db = historicalStore(dir, 23);
     db.prepare(
       "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) values('project', 'p-one', 'P', 'projects', 'p-one/roadmap.md', 'now', 'now')",
     ).run();
@@ -1065,7 +1513,7 @@ describe("migration 15 - sync ledger", () => {
     cursor.run();
     cursor.run();
     expect(db.prepare("select count(*) as n from sync_cursor").get()).toEqual({ n: 1 });
-    handle.close();
+    db.close();
   });
 });
 
@@ -1624,6 +2072,11 @@ describe("store-db publication makes the canonical directory entry durable", () 
       }),
     );
     const context: StoreContext = { harnessDir, checkoutRoot: dir };
+    // The two-authority order needs the staged lane and an execution store before
+    // a manifest can be applied; neither is created by the apply itself.
+    // see docs/specs/architecture/collaboration-authority.md
+    (await initializeStore(context)).close();
+    await initializeCollaborationStore(resolveCollaborationLocation(context));
     const applied = await applyStoreMigration(context, await planStoreMigration(context));
     const laneState = async (): Promise<{ state: string; issues: unknown[] }> =>
       readCollaborationStage(resolveCollaborationLocation(context), ({ db, authority }) => ({
@@ -1634,7 +2087,7 @@ describe("store-db publication makes the canonical directory entry durable", () 
     const sourceBytes = readFileSync(join(projectsDir, "residuals.json"));
     const stagedIssues = (await laneState()).issues;
     expect(stagedIssues).toContainEqual(expect.objectContaining({ title: "Staged legacy residual" }));
-    expect(existsSync(join(harnessDir, "store.db"))).toBe(false);
+    expect(existsSync(join(harnessDir, "store.db"))).toBe(true);
 
     const refusal = await upgradeStoreMinimal({ context, operator: "fixture-operator", operationId: "staged-authority-upgrade" }).then(
       () => null,
@@ -2002,10 +2455,6 @@ describe("migration 19 - the obsolete disposition reaches the store CHECK", () =
       expect(
         (db.prepare("select name from sqlite_master where type='trigger' and name in ('issues_milestone_project_insert','issues_milestone_project_update')").all() as Array<{ name: string }>).length,
       ).toBe(2);
-      // The milestone trigger still refuses a cross-project link after the rebuild.
-      db.prepare(
-        "insert into catalog_entities(kind,id,title,root_kind,relative_path,registered_at,updated_at) values('project','p-two','P2','projects','p-two/roadmap.md','now','now')",
-      ).run();
       db.prepare(
         "insert into project_milestones(milestone_id,project_id,name,ordinal,created_at,updated_at) values('m-two','p-two','M2',0,'now','now')",
       ).run();

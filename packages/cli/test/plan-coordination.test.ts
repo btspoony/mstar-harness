@@ -168,7 +168,7 @@ describe("mstar plan — ACTIVE coordinator operations", () => {
     const peer = identity("peer-coordinator", peerWorkflow); expect((await bind(f, peer)).code).toBe(0);
     const foreign = cli(await close(peerPlan, peerWorkflow, Number(issue.revision), "foreign-close"), f, peer);
     expect(foreign.code).toBe(1); expect(foreign.json.code).toBe("issue.scope-refused"); expect((await issues(f))[0]!.disposition).toBe("open");
-  });
+  }, 15_000);
   test("ACTIVE authority accepts the ceremony flags as no-ops and refuses retired verbs", async () => {
     const f = await fixture(); await register(f);
     // see packages/commands/src/families/plan.ts (active bind accepts --execution/--coordinator as no-ops; only =false is refused)

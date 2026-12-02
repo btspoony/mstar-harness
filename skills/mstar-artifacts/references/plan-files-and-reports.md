@@ -8,7 +8,7 @@
 
 **命名（推荐）**：`<plan-id>-<plan-name>.md`（例：`01-data-infrastructure.md`）。执行 plan 行的 `file` 字段填相对仓库根或 `{PLAN_DIR}` 下的实际路径。
 
-**身份与路径权威**：plan 的 id / title / 文档路径 / project-iteration 归属与 spec/knowledge 关系是 **`{HARNESS_DIR}/store.db`** 的 catalog 行（contract §1；读法 `mstar catalog show plan <plan-id>`）。ACTIVE 的 `execution_plans` 行承载 **prepare 时从某个 catalog revision 复制来的冻结执行输入** `id/title/file`（`catalog_pin`），**不是**可独立编辑的第二份 catalog。catalog 变更不静默刷新在途输入，进度更新也不改写它。从 tracked 正文发现候选用 `mstar catalog discover`（只读提案，含显式 `unknowns`），review 后 `mstar catalog import` 登记。
+**身份与路径权威**：plan 的 id / title / 文档路径 / project-iteration 归属（project 归属是 catalog `belongs-to` link 指向 collaboration `projects` 行）与 spec/knowledge 关系是 **`{HARNESS_DIR}/store.db`** 的 catalog 行（contract §1；读法 `mstar catalog show plan <plan-id>`）。ACTIVE 的 `execution_plans` 行承载 **prepare 时从某个 catalog revision 复制来的冻结执行输入** `id/title/file`（`catalog_pin`），**不是**可独立编辑的第二份 catalog。catalog 变更不静默刷新在途输入，进度更新也不改写它。从 tracked 正文发现候选用 `mstar catalog discover`（只读提案，含显式 `unknowns`），review 后 `mstar catalog import` 登记。
 
 ## Edit attribution (process-local SSOT)
 

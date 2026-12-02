@@ -25,18 +25,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSyn
 import { execFileSync } from "node:child_process";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { GateResult, ValidationResult } from "./core.js";
-// Call-time-only cycle with catalog.ts (which imports this module's resolvers
-// and coordination.ts): `catalogRootDir` calls them only when a catalog verb
-// runs, and this module calls the catalog verbs only inside
-// `scaffoldHarness`, so neither side dereferences the other during module
-// evaluation (same pattern as the project.ts / status.ts cycles below).
-import { CatalogError, getCatalog, registerCatalogEntity, type CatalogOperation } from "./catalog.js";
 import { checkoutRootOrFailure, gitIgnored, gitProbeTimeoutMs, mainWorktreeRoot, realpathNearest } from "./git-probe.js";
 import { findMstarc, loadMstarc, MSTARC_FILE, type MstarcConfig, type MstarcStringKey } from "./mstarc.js";
 // `project.ts` and `store-db.ts` are used from scaffold call paths only.
-import { _DEFAULT_PROJECT } from "./project.js";
+import { _DEFAULT_PROJECT, projectExists, registerProject } from "./project.js";
 import { getArtifactStore } from "./store.js";
-import { StoreError, type StoreContext } from "./store-db.js";
+import type { StoreContext } from "./store-db.js";
 import { CollaborationIdentityError } from "./collaboration-identity.js";
 
 /**
@@ -1048,31 +1042,17 @@ Date: <yyyy-mm-dd>
  */
 async function registerScaffoldCatalog(harnessDir: string): Promise<void> {
   const context: StoreContext = { harnessDir };
-  const operation: CatalogOperation = { operationId: `scaffold:project:${_DEFAULT_PROJECT}`, actor: "scaffold" };
   try {
-    await getCatalog(context, { kind: "project", id: _DEFAULT_PROJECT });
-    return;
-  } catch (error) {
-    if (error instanceof CatalogError && error.code === "catalog.not-found") {
-      // Continue to first registration.
-    } else if (catalogRegistrationUnavailable(error)) {
-      return;
-    } else {
-      throw error;
-    }
-  }
-  try {
-    await registerCatalogEntity(
+    if (await projectExists(context, _DEFAULT_PROJECT)) return;
+    await registerProject(
       context,
       {
-        kind: "project",
-        id: _DEFAULT_PROJECT,
+        projectId: _DEFAULT_PROJECT,
         title: "Default Project",
         description: "Fallback project for project-less harness flows.",
-        rootKind: "projects",
         relativePath: _DEFAULT_PROJECT,
       },
-      operation,
+      { operationId: `scaffold:project:${_DEFAULT_PROJECT}` },
     );
   } catch (error) {
     if (catalogRegistrationUnavailable(error)) return;
@@ -1082,13 +1062,16 @@ async function registerScaffoldCatalog(harnessDir: string): Promise<void> {
 
 function catalogRegistrationUnavailable(error: unknown): boolean {
   if (error instanceof CollaborationIdentityError && error.code === "collaboration.repo-identity-unresolved") return true;
-  if (
-    error instanceof StoreError &&
-    (error.code === "collaboration.not-initialized" || error.code === "collaboration.not-active" || error.code === "store.not-initialized")
-  ) {
-    return true;
-  }
-  return error instanceof CatalogError && error.code === "store.not-active";
+  if (error === null || typeof error !== "object" || !("code" in error)) return false;
+  const code = error.code;
+  return (
+    typeof code === "string" &&
+    (code === "collaboration.not-initialized" ||
+      code === "collaboration.not-active" ||
+      code === "store.not-initialized" ||
+      code === "store.not-active" ||
+      code === "collaboration.mode-unavailable")
+  );
 }
 
 

@@ -33,8 +33,6 @@ import {
 } from "./collaboration-store.js";
 import {
   openRemoteReadView,
-  remoteCatalogLinks,
-  remoteCatalogRows,
   remoteCollaborationObservation,
   remoteIssueFlow,
   remoteIssuePage,
@@ -45,7 +43,6 @@ import {
   remoteProjectListItem,
   remoteResidualCounts,
   requireRemoteProjects,
-  type RemoteCatalogRow,
   type RemoteReadView,
 } from "./collaboration-remote-read.js";
 import { resolveCollaborationLocation, type CollaborationLocation } from "./collaboration-identity.js";
@@ -99,8 +96,10 @@ export type ExecutionObservation =
 
 /**
  * Contract §Read/Completeness: the view DTO plus the source evidence it was
- * read at. `storeRevision`/`catalogRevision` refer only to collaboration and
- * are `null` when not observed; execution never claims those counters.
+ * read at. `storeRevision` names the collaboration lane and is `null` when it
+ * was not observed; `catalogRevision` names the store's catalog counter — the
+ * execution store's catalog is authority in every mode — and is `null` when
+ * no execution store was observed.
  */
 export type ReadEnvelope<T> = {
   data: T;
@@ -319,9 +318,18 @@ export type IterationDTO = {
  */
 export type IterationListDTO = { items: IterationDTO[]; total: number; attribution: "present" | "absent" };
 
-/** One project and its current open-issue count. */
+/** One project and its current open-issue count. A registered project row carries its identity; an issue-only fallback row does not invent one. */
 export type ProjectListItem = {
-  project: Pick<CatalogIdentityDTO, "id" | "title" | "description"> & { lifecycle: CatalogLifecycle | null };
+  project: Pick<CatalogIdentityDTO, "id" | "title" | "description"> & {
+    lifecycle: CatalogLifecycle | null;
+    kind?: "project";
+    rootKind?: CatalogRootKind;
+    relativePath?: string | null;
+    documentKind?: CatalogDocumentKind | null;
+    revision?: number;
+    registeredAt?: string | null;
+    updatedAt?: string | null;
+  };
   openIssues: number;
 };
 
@@ -649,7 +657,17 @@ export async function withStoreRead<T>(context: StoreContext, query: StoreReadQu
           ? { ...collaboration, completeness: "partial", code: result.collaborationGap }
           : collaboration;
       const storeRevision = withGap !== null && withGap.completeness !== "unavailable" ? withGap.revision : null;
-      const catalogRevision = withGap !== null && withGap.completeness !== "unavailable" ? withGap.catalogRevision : null;
+      const catalogRow =
+        executionHandle === null
+          ? undefined
+          : (executionHandle.db.prepare("select catalog_revision from store_meta where id = 1").get() as
+              | { catalog_revision?: unknown }
+              | undefined);
+      const catalogRevision = executionHandle !== null
+        ? integer(catalogRow?.catalog_revision)
+        : withGap !== null && withGap.completeness !== "unavailable"
+          ? withGap.catalogRevision
+          : null;
 
       if (collaborationHandle !== null) collaborationHandle.db.exec("commit");
       if (executionHandle !== null) executionHandle.db.exec("commit");
@@ -797,7 +815,6 @@ function issuePageKey(filter: IssueFilter): string {
 function viewSources(view: DashboardView, filters: DashboardFilters): ViewSources {
   const projectId = text(filters.projectId);
   const narrowed = (id: string | null): readonly string[] | undefined => (id === null ? undefined : [id]);
-  const page = () => paging(filters.limit, filters.offset);
   switch (view) {
     case "issues": {
       const issue = filters.issue ?? {};
@@ -829,18 +846,16 @@ function viewSources(view: DashboardView, filters: DashboardFilters): ViewSource
         execution: "not-requested",
       };
     }
-    case "workflows": {
-      const { limit, offset } = page();
-      return { collaboration: { scope: { kind: "query", key: `workflows:${projectId ?? "*"}:${limit}:${offset}` }, required: projectId !== null, projectIds: narrowed(projectId) }, execution: "required" };
-    }
+    case "workflows":
+      return { collaboration: null, execution: "required" };
     case "workflow-detail":
-      return { collaboration: { scope: { kind: "query", key: `workflow:${requireId(filters, "workflow-detail")}` }, required: false }, execution: "required" };
-    case "iterations": {
-      const { limit, offset } = page();
-      return { collaboration: { scope: { kind: "query", key: `iterations:${projectId ?? "*"}:${limit}:${offset}` }, required: true, projectIds: narrowed(projectId) }, execution: "required" };
-    }
+      requireId(filters, "workflow-detail");
+      return { collaboration: null, execution: "required" };
+    case "iterations":
+      return { collaboration: null, execution: "required" };
     case "iteration-detail":
-      return { collaboration: { scope: { kind: "query", key: `iteration:${requireId(filters, "iteration-detail")}` }, required: true }, execution: "required" };
+      requireId(filters, "iteration-detail");
+      return { collaboration: null, execution: "required" };
     case "overview":
       return { collaboration: { scope: { kind: "query", key: `overview:${projectId ?? "*"}` }, required: true, projectIds: narrowed(projectId) }, execution: "required" };
   }
@@ -1511,23 +1526,47 @@ function readProjectListOn(db: StoreDb): ProjectListDTO {
   const rows = db
     .prepare(
       `with project_ids as (
-         select id from catalog_entities where kind = 'project'
-         union select project_id from issues
+         select project_id as id from projects
+         union select project_id as id from issues
        )
-       select catalog.*, project_ids.id, coalesce(catalog.title, project_ids.id) as title,
-              catalog.description, catalog.lifecycle, count(issues.id) as open_issues
+       select project_ids.id as id, projects.title, projects.description, projects.relative_path,
+              projects.lifecycle, projects.revision, projects.registered_at, projects.updated_at,
+              count(issues.id) as open_issues
        from project_ids
-       left join catalog_entities catalog on catalog.kind = 'project' and catalog.id = project_ids.id
+       left join projects on projects.project_id = project_ids.id
        left join issues on issues.project_id = project_ids.id and issues.disposition = 'open'
          and ${SWITCHED_NOT_PRESENTED_SQL}
        group by project_ids.id
-       order by coalesce(catalog.title, project_ids.id) asc, project_ids.id asc`,
+       order by coalesce(projects.title, project_ids.id) asc, project_ids.id asc`,
     )
-    .all() as (IdentityRow & { open_issues: number })[];
+    .all() as Array<{
+      id: string;
+      title: string | null;
+      description: string | null;
+      relative_path: string | null;
+      lifecycle: CatalogLifecycle | null;
+      revision: number | null;
+      registered_at: string | null;
+      updated_at: string | null;
+      open_issues: number;
+    }>;
   const items = rows.map((row) => ({
-    project: row.kind === "project" ? toIdentity(row) : {
-      id: row.id, title: row.title, description: null, lifecycle: null,
-    },
+    project:
+      row.title === null
+        ? { id: row.id, title: row.id, description: null, lifecycle: null }
+        : {
+            kind: "project" as const,
+            id: row.id,
+            title: row.title,
+            description: row.description,
+            rootKind: "projects" as const,
+            relativePath: row.relative_path,
+            documentKind: null,
+            lifecycle: row.lifecycle ?? "active",
+            revision: row.revision ?? 1,
+            registeredAt: row.registered_at,
+            updatedAt: row.updated_at,
+          },
     openIssues: row.open_issues,
   }));
   return { items, total: items.length };
@@ -1571,15 +1610,40 @@ function queryProjectRow(projectId: string): StoreReadQuery<ProjectListDTO["item
 function projectRowOn(db: StoreDb, projectId: string): ProjectListDTO["items"][number] | null {
   const row = db
     .prepare(
-      `select catalog.id as id, catalog.title as title, catalog.description, catalog.lifecycle,
-              (select count(*) from issues where issues.project_id = catalog.id and issues.disposition = 'open'
+      `select projects.project_id as id, projects.title as title, projects.description, projects.relative_path,
+              projects.lifecycle, projects.revision, projects.registered_at, projects.updated_at,
+              (select count(*) from issues where issues.project_id = projects.project_id and issues.disposition = 'open'
                  and ${SWITCHED_NOT_PRESENTED_SQL}) as open_issues
-       from catalog_entities catalog where catalog.kind = 'project' and catalog.id = ?`,
+       from projects where projects.project_id = ?`,
     )
-    .get(projectId) as { id: string; title: string; description: string | null; lifecycle: CatalogLifecycle; open_issues: number } | undefined;
+    .get(projectId) as
+    | {
+        id: string;
+        title: string;
+        description: string | null;
+        relative_path: string;
+        lifecycle: CatalogLifecycle;
+        revision: number;
+        registered_at: string;
+        updated_at: string;
+        open_issues: number;
+      }
+    | undefined;
   if (row === undefined) return null;
   return {
-    project: { id: row.id, title: row.title, description: row.description, lifecycle: row.lifecycle },
+    project: {
+      kind: "project",
+      id: row.id,
+      title: row.title,
+      description: row.description,
+      rootKind: "projects",
+      relativePath: row.relative_path,
+      documentKind: null,
+      lifecycle: row.lifecycle,
+      revision: row.revision,
+      registeredAt: row.registered_at,
+      updatedAt: row.updated_at,
+    },
     openIssues: row.open_issues,
   };
 }
@@ -1589,94 +1653,6 @@ function remoteProjectRow(view: RemoteReadView, projectId: string): ProjectListD
   return remoteProjectListItem(view, projectId);
 }
 
-function remoteIdentity(row: RemoteCatalogRow): CatalogIdentityDTO {
-  return {
-    kind: row.kind,
-    id: row.id,
-    title: row.title,
-    description: row.description,
-    rootKind: null,
-    relativePath: null,
-    documentKind: row.documentKind,
-    lifecycle: row.lifecycle,
-    revision: row.revision,
-    registeredAt: null,
-    updatedAt: null,
-    source: "remote",
-  };
-}
-
-function remoteCatalogRowsFor(
-  sources: StoreReadSources,
-  required: boolean,
-  projectIds?: readonly string[],
-): readonly RemoteCatalogRow[] | null {
-  if (sources.remote === null) return null;
-  try {
-    return remoteCatalogRows(sources.remote, projectIds ?? sources.remote.projectIds);
-  } catch (error) {
-    if (required) throw error;
-    return null;
-  }
-}
-
-function catalogIdentitiesIn(
-  sources: StoreReadSources,
-  keys: readonly CatalogKey[],
-  required: boolean,
-  projectIds?: readonly string[],
-): Map<string, CatalogIdentityDTO> {
-  if (sources.remote === null) return catalogIdentities(sources.collaboration?.db ?? null, keys);
-  const rows = remoteCatalogRowsFor(sources, required, projectIds);
-  const found = new Map<string, CatalogIdentityDTO>();
-  if (rows === null || keys.length === 0) return found;
-  const wanted = new Set(keys.map((key) => identityToken(key.kind, key.id)));
-  for (const row of rows) {
-    const token = identityToken(row.kind, row.id);
-    if (wanted.has(token)) found.set(token, remoteIdentity(row));
-  }
-  return found;
-}
-
-function projectMembershipIn(
-  sources: StoreReadSources,
-  required: boolean,
-  projectIds?: readonly string[],
-): ReadonlyMap<string, ReadonlySet<string>> {
-  if (sources.remote === null) return projectMembership(sources.collaboration?.db ?? null);
-  try {
-    return remoteCatalogLinks(sources.remote, projectIds ?? sources.remote.projectIds).membership;
-  } catch (error) {
-    if (required) throw error;
-    return new Map();
-  }
-}
-
-function iterationAttributionIn(
-  sources: StoreReadSources,
-  required: boolean,
-  projectIds?: readonly string[],
-): IterationListDTO["attribution"] {
-  if (sources.remote === null) return iterationAttribution(sources.collaboration?.db ?? null);
-  try {
-    return remoteCatalogLinks(sources.remote, projectIds ?? sources.remote.projectIds).attribution;
-  } catch (error) {
-    if (required) throw error;
-    return "absent";
-  }
-}
-
-function iterationLinksIn(
-  sources: StoreReadSources,
-  kind: "plan" | "document",
-  projectIds?: readonly string[],
-): ReadonlyMap<string, readonly string[]> {
-  if (sources.remote === null) {
-    return kind === "plan" ? iterationPlanIds(sources.collaboration?.db ?? null) : iterationDocumentIds(sources.collaboration?.db ?? null);
-  }
-  const links = remoteCatalogLinks(sources.remote, projectIds ?? sources.remote.projectIds);
-  return kind === "plan" ? links.planLinks : links.documentLinks;
-}
 
 /** Project membership per catalog entity (`belongs-to` → project). */
 function projectMembership(db: StoreDb | null): Map<string, Set<string>> {
@@ -1816,9 +1792,9 @@ function workflowCatalogKey(workflow: { id: string; type: string }): CatalogKey 
   return { kind: workflow.type === "iteration" ? "iteration" : "plan", id: workflow.id };
 }
 
-function planBadges(plan: ProjectedPlanRow, catalog: CatalogIdentityDTO | null, catalogKnown: boolean): DashboardBadge[] {
+function planBadges(plan: ProjectedPlanRow, catalog: CatalogIdentityDTO | null): DashboardBadge[] {
   const badges: DashboardBadge[] = [];
-  if (catalogKnown && catalog === null) badges.push("catalog-missing");
+  if (catalog === null) badges.push("catalog-missing");
   if (plan.catalog_pin_revision === null) badges.push("catalog-pin-missing");
   else if (catalog !== null && catalog.revision !== plan.catalog_pin_revision) badges.push("catalog-pin-conflict");
   return badges;
@@ -1829,10 +1805,9 @@ function toWorkflowDTO(
   plans: ProjectedPlanRow[],
   leases: ProjectedLeaseRow[],
   identities: Map<string, CatalogIdentityDTO>,
-  catalogKnown: boolean,
 ): WorkflowDTO {
   const catalog = identities.get(identityToken(workflowCatalogKey(row).kind, row.id)) ?? null;
-  const badges: DashboardBadge[] = catalogKnown && catalog === null ? ["catalog-missing"] : [];
+  const badges: DashboardBadge[] = catalog === null ? ["catalog-missing"] : [];
   return {
     id: row.id,
     type: row.type,
@@ -1873,7 +1848,7 @@ function toWorkflowDTO(
             worktreePath: lease.worktree_path,
             expiresAt: lease.expires_at,
           })),
-        badges: planBadges(plan, planCatalog, catalogKnown),
+        badges: planBadges(plan, planCatalog),
       };
     }),
     badges,
@@ -1912,14 +1887,10 @@ function readTerminalState(db: StoreDb): { unregistered: TerminalUnregisteredDTO
 function readWorkflowList(
   sources: StoreReadSources,
   filters: DashboardFilters,
-  catalogProjectIds?: readonly string[],
 ): WorkflowListDTO {
   const db = executionSource(sources);
   const projectId = text(filters.projectId);
-  const scopeIds = projectId === null ? undefined : [projectId];
-  const catalogScope = catalogProjectIds ?? scopeIds;
-  const membership = projectMembershipIn(sources, projectId !== null, catalogScope);
-  const catalogKnown = sources.remote !== null ? remoteCatalogRowsFor(sources, false, catalogScope) !== null : sources.collaboration !== null;
+  const membership = projectMembership(db);
   const terminal = readTerminalState(db);
   const { limit, offset } = paging(filters.limit, filters.offset);
   const generated = readGeneratedRows(db);
@@ -1950,13 +1921,13 @@ function readWorkflowList(
   });
 
   const page = scoped.slice(offset, offset + limit);
-  const identities = catalogIdentitiesIn(sources, [
+  const identities = catalogIdentities(db, [
     ...page.map(workflowCatalogKey),
     ...page.flatMap((workflow) => (plansByWorkflow.get(workflow.id) ?? []).map((plan) => ({ kind: "plan" as const, id: plan.plan_id }))),
-  ], false, catalogScope);
+  ]);
   return {
     items: page.map((workflow) =>
-      toWorkflowDTO(workflow, plansByWorkflow.get(workflow.id) ?? [], generated.leases, identities, catalogKnown),
+      toWorkflowDTO(workflow, plansByWorkflow.get(workflow.id) ?? [], generated.leases, identities),
     ),
     total: scoped.length,
     ...(terminal.unregistered.length === 0 ? {} : { terminalUnregistered: terminal.unregistered }),
@@ -1966,17 +1937,16 @@ function readWorkflowList(
 
 function readWorkflowDetail(sources: StoreReadSources, filters: DashboardFilters): WorkflowDTO | null {
   const db = executionSource(sources);
-  const catalogKnown = sources.remote !== null ? remoteCatalogRowsFor(sources, false) !== null : sources.collaboration !== null;
   const id = requireId(filters, "workflow-detail");
   const generated = readGeneratedRows(db);
   const workflow = generated.workflows.find((row) => row.id === id);
   if (workflow === undefined) return null;
   const plans = generated.plans.filter((plan) => plan.workflow_id === id);
-  const identities = catalogIdentitiesIn(sources, [
+  const identities = catalogIdentities(db, [
     workflowCatalogKey(workflow),
     ...plans.map((plan) => ({ kind: "plan" as const, id: plan.plan_id })),
-  ], false);
-  return toWorkflowDTO(workflow, plans, generated.leases, identities, catalogKnown);
+  ]);
+  return toWorkflowDTO(workflow, plans, generated.leases, identities);
 }
 
 // ---------------------------------------------------------------------------
@@ -2187,15 +2157,7 @@ function gateStepOf(
   return plans.length > 0 && plans.every((plan) => plan.execution?.status === "Done") ? 3 : 2;
 }
 
-function iterationCatalogRows(sources: StoreReadSources, projectIds?: readonly string[]): CatalogIdentityDTO[] {
-  if (sources.remote !== null) {
-    const rows = remoteCatalogRowsFor(sources, true, projectIds) ?? [];
-    return rows
-      .filter((row) => row.kind === "iteration")
-      .map(remoteIdentity)
-      .sort((left, right) => (left.title < right.title ? -1 : left.title > right.title ? 1 : left.id < right.id ? -1 : 1));
-  }
-  const db = collaborationSource(sources);
+function iterationCatalogRows(db: StoreDb): CatalogIdentityDTO[] {
   return (db
     .prepare(`select ${IDENTITY_COLUMNS} from catalog_entities where kind = 'iteration' order by title asc, id asc`)
     .all() as IdentityRow[]).map(toIdentity);
@@ -2206,22 +2168,20 @@ function readIterationList(sources: StoreReadSources, filters: DashboardFilters)
   const { limit, offset } = paging(filters.limit, filters.offset);
   const generated = readGeneratedRows(db);
   const projectId = text(filters.projectId);
-  const scopeIds = projectId === null ? undefined : [projectId];
-  const membership = projectMembershipIn(sources, true, scopeIds);
-  const catalogRows = iterationCatalogRows(sources, scopeIds).filter(
+  const membership = projectMembership(db);
+  const catalogRows = iterationCatalogRows(db).filter(
     (row) => projectId === null || belongsTo(membership, "iteration", row.id, projectId),
   );
 
-  const linkPlanIds = iterationLinksIn(sources, "plan", scopeIds);
   const compassByIteration = compassesByIteration(generated);
-  const planIds = iterationMembershipPlanIds(compassByIteration, linkPlanIds, catalogRows.map((row) => row.id));
-  const documentIds = iterationLinksIn(sources, "document", scopeIds);
+  const planIds = iterationMembershipPlanIds(compassByIteration, iterationPlanIds(db), catalogRows.map((row) => row.id));
+  const documentIds = iterationDocumentIds(db);
   const page = catalogRows.slice(offset, offset + limit);
-  const identities = catalogIdentitiesIn(sources, [
+  const identities = catalogIdentities(db, [
     ...page.map((row) => ({ kind: "iteration" as const, id: row.id })),
     ...page.flatMap((row) => (planIds.get(row.id) ?? []).map((planId) => ({ kind: "plan" as const, id: planId }))),
     ...page.flatMap((row) => (documentIds.get(row.id) ?? []).map((documentId) => ({ kind: "document" as const, id: documentId }))),
-  ], true, scopeIds);
+  ]);
   return {
     items: page.map((row) =>
       composeIteration(
@@ -2240,7 +2200,7 @@ function readIterationList(sources: StoreReadSources, filters: DashboardFilters)
     total: catalogRows.length,
     // One list-level disclosure: whether ANY iteration is attributed to a
     // project, so a project's empty Iterations feature can tell a fact from a gap.
-    attribution: iterationAttributionIn(sources, true, scopeIds),
+    attribution: iterationAttribution(db),
   };
 }
 
@@ -2249,17 +2209,17 @@ function readIterationDetail(sources: StoreReadSources, filters: DashboardFilter
   const iterationId = requireId(filters, "iteration-detail");
   const generated = readGeneratedRows(db);
   const compassByIteration = compassesByIteration(generated);
-  const planIds = iterationMembershipPlanIds(compassByIteration, iterationLinksIn(sources, "plan"), [iterationId]).get(iterationId) ?? [];
-  const documentIds = iterationLinksIn(sources, "document").get(iterationId) ?? [];
+  const planIds = iterationMembershipPlanIds(compassByIteration, iterationPlanIds(db), [iterationId]).get(iterationId) ?? [];
+  const documentIds = iterationDocumentIds(db).get(iterationId) ?? [];
   const compassRow = compassByIteration.get(iterationId);
-  const identities = catalogIdentitiesIn(sources, [
+  const identities = catalogIdentities(db, [
     { kind: "iteration", id: iterationId },
     ...planIds.map((planId) => ({ kind: "plan" as const, id: planId })),
     ...documentIds.map((documentId) => ({ kind: "document" as const, id: documentId })),
-  ], true);
+  ]);
   const catalog = identities.get(identityToken("iteration", iterationId)) ?? null;
   if (catalog === null && compassRow === undefined) return null;
-  const projects = [...(projectMembershipIn(sources, true).get(identityToken("iteration", iterationId)) ?? [])].sort();
+  const projects = [...(projectMembership(db).get(identityToken("iteration", iterationId)) ?? [])].sort();
   return composeIteration(iterationId, catalog, generated, compassRow, planIds, documentIds, identities, projects);
 }
 
@@ -2291,9 +2251,7 @@ function readOverview(sources: StoreReadSources, filters: DashboardFilters): Ove
 
   return {
     projectId,
-    workflows: projected(() =>
-      activeWorkflows(readWorkflowList(sources, { limit: 50 }, projectId === null ? undefined : [projectId])),
-    ),
+    workflows: projected(() => activeWorkflows(readWorkflowList(sources, { limit: 50 }))),
     residuals:
       remote === null
         ? member(() => readResidualCounts(collaborationDb as StoreDb))

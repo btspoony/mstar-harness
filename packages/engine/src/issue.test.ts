@@ -24,7 +24,6 @@ import { readExecutionState } from "./execution-store.js";
 import { initializeStore, openStore, type StoreContext, type StoreDb } from "./store-db.js";
 import {
   assertIssueLinkedToPlanOn,
-  assertIssueTriageVocabulary,
   assertTerminalDisposition,
   IssueError,
   ISSUE_ACTIONS,
@@ -32,7 +31,6 @@ import {
   ISSUE_DISPOSITIONS,
   ISSUE_PAYLOAD_SCHEMAS,
   TERMINAL_DISPOSITIONS,
-  assertCaptureRequest,
   appendOccurrence,
   captureIssue,
   closeIssue,
@@ -58,6 +56,7 @@ import {
   linkIssue as linkIssueFromIndex,
   triageIssue as triageIssueFromIndex,
 } from "./index.js";
+import { parseIssuePayload } from "./issue-payload-schema.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-issue-test-"));
 const HOME = join(ROOT, "home");
@@ -69,10 +68,15 @@ beforeAll(() => {
   homeSpy = spyOn(nodeOs, "homedir").mockImplementation(() => HOME);
 });
 
-test("triage vocabulary rejects array values instead of coercing them to keys", () => {
-  expect(() => assertIssueTriageVocabulary({ kind: ["bug"] } as never)).toThrow(
-    expect.objectContaining({ code: "issue.scope-refused" }),
-  );
+test("triage payload rejects array values instead of coercing them to keys", () => {
+  let failure: IssueError | undefined;
+  try {
+    parseIssuePayload("IssueTriage", { reason: "triage", kind: ["bug"] });
+  } catch (error) {
+    if (error instanceof IssueError) failure = error;
+  }
+  expect(failure).toMatchObject({ code: "issue.invalid-payload" });
+  expect(failure?.details.errors).toContainEqual(expect.objectContaining({ path: "kind" }));
 });
 afterAll(() => {
   homeSpy?.mockRestore();
@@ -463,62 +467,48 @@ process.stdout.write(JSON.stringify(receipt));
     expect(page.total).toBe(0);
   });
 
-  test("capture request validates all malformed identity and required fields together", () => {
+  test("capture payload reports every malformed required field in one pass", () => {
     let failure: unknown;
     try {
-      assertCaptureRequest({ title: "only supplied field" } as CaptureInput);
+      parseIssuePayload("CaptureInput", { title: "only supplied field" });
     } catch (error) {
       failure = error;
     }
-    expect(failure).toMatchObject({ code: "issue.ambiguous-identity" });
-    const message = failure instanceof Error ? failure.message : "";
+    expect(failure).toMatchObject({ code: "issue.invalid-payload" });
+    const paths = (failure as IssueError).details.errors as Array<{ path: string }>;
     for (const field of [
       "projectId", "impact", "acceptance", "kind", "severity", "sourceIdentity", "rootCauseKey", "acceptanceKey",
-      "occurrenceKey", "sourceKind", "location", "observedBehavior", "discoveredAt",
+      "occurrenceKey", "sourceKind", "location", "observedBehavior", "evidence", "discoveredAt",
     ]) {
-      expect(message).toContain(field);
+      expect(paths).toContainEqual(expect.objectContaining({ path: field }));
     }
   });
-  test("capture enum refusals identify the invalid field and derive their correction values from the schema vocabulary", () => {
-    let failure: unknown;
+  test("capture enum refusals name the invalid field and its vocabulary", () => {
+    let failure: IssueError | undefined;
     try {
-      assertCaptureRequest(baseInput({ kind: "tech-debt" as IssueKind }));
+      parseIssuePayload("CaptureInput", baseInput({ kind: "tech-debt" as IssueKind }));
     } catch (error) {
-      failure = error;
+      if (error instanceof IssueError) failure = error;
     }
-    expect(failure).toMatchObject({
-      code: "issue.scope-refused",
-      details: {
-        causes: [{
-          field: "kind",
-          expected: ISSUE_PAYLOAD_SCHEMAS.CaptureInput.kind.values,
-          received: "tech-debt",
-        }],
-      },
-    });
-    expect(failure).toBeInstanceOf(Error);
-    const message = (failure as Error).message;
-    expect(message).toContain('kind received "tech-debt"');
-    expect(message).toContain("bug, risk, improvement, request, decision, review-obligation");
-    expect(message).not.toContain("severity");
-    expect(message).toContain("mstar schema CaptureInput");
-    expect(message).toContain("mstar plan issue-add --help");
+    expect(failure).toMatchObject({ code: "issue.invalid-payload" });
+    const errors = failure?.details.errors as Array<{ path: string; message: string }>;
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.path).toBe("kind");
+    expect(errors[0]?.message).toContain("bug");
+    expect(ISSUE_PAYLOAD_SCHEMAS.CaptureInput.kind.values).toContain("bug");
   });
-  test("capture severity refusal names severity alone and its supported values", () => {
-    let failure: unknown;
+  test("capture severity refusal names severity alone", () => {
+    let failure: IssueError | undefined;
     try {
-      assertCaptureRequest(baseInput({ severity: "urgent" as Severity }));
+      parseIssuePayload("CaptureInput", baseInput({ severity: "urgent" as Severity }));
     } catch (error) {
-      failure = error;
+      if (error instanceof IssueError) failure = error;
     }
-    expect(failure).toMatchObject({
-      code: "issue.scope-refused",
-      details: { causes: [{ field: "severity", received: "urgent" }] },
-    });
-    expect((failure as Error).message).toContain("critical, high, medium, low, nit");
-    expect((failure as Error).message).not.toContain("kind");
+    expect(failure).toMatchObject({ code: "issue.invalid-payload" });
+    const errors = failure?.details.errors as Array<{ path: string }>;
+    expect(errors.map((entry) => entry.path)).toEqual(["severity"]);
   });
-  test("capture enum refusals redact credential-like scalar input and reduce object input to type facts", () => {
+  test("capture enum refusals never echo credential-like or object input", () => {
     const secret = `sk_live_${"a".repeat(24)}`;
     for (const [field, value] of [
       ["kind", secret],
@@ -528,19 +518,15 @@ process.stdout.write(JSON.stringify(receipt));
     ] as const) {
       let failure: IssueError | undefined;
       try {
-        assertCaptureRequest(baseInput({ [field]: value } as Partial<CaptureInput>));
+        parseIssuePayload("CaptureInput", baseInput({ [field]: value } as Partial<CaptureInput>));
       } catch (error) {
         if (error instanceof IssueError) failure = error;
       }
       const serialized = JSON.stringify({ message: failure?.message, details: failure?.details });
       expect(serialized).not.toContain(secret);
-      expect(failure).toMatchObject({
-        code: "issue.scope-refused",
-        details: { causes: [{ field, received: typeof value === "string" ? expect.any(String) : "object" }] },
-      });
-      expect(failure?.message).toContain(field);
-      expect(failure?.message).toContain("mstar schema CaptureInput");
-      expect(failure?.message).toContain("mstar plan issue-add --help");
+      expect(failure).toMatchObject({ code: "issue.invalid-payload" });
+      const errors = failure?.details.errors as Array<{ path: string }>;
+      expect(errors.map((entry) => entry.path)).toContain(field);
     }
   });
 
@@ -780,8 +766,19 @@ describe("failed capture leaves no partial finding", () => {
   });
   test("required occurrence fields reject missing evidence and blank timestamps", () => {
     const absentEvidence = { ...baseInput(), evidence: undefined } as unknown as CaptureInput;
-    expect(() => assertCaptureRequest(absentEvidence)).toThrow("evidence must be an array of strings");
-    expect(() => assertCaptureRequest(baseInput({ discoveredAt: " " }))).toThrow("discoveredAt must be nonblank");
+    for (const [payload, path] of [
+      [absentEvidence, "evidence"],
+      [baseInput({ discoveredAt: " " }), "discoveredAt"],
+    ] as const) {
+      let failure: IssueError | undefined;
+      try {
+        parseIssuePayload("CaptureInput", payload);
+      } catch (error) {
+        if (error instanceof IssueError) failure = error;
+      }
+      expect(failure).toMatchObject({ code: "issue.invalid-payload" });
+      expect(failure?.details.errors).toContainEqual(expect.objectContaining({ path }));
+    }
   });
 });
 
@@ -920,14 +917,14 @@ describe("capture actor auditing", () => {
     const context: StoreContext = { harnessDir: authority.harness };
     await expect(
       captureIssue(context, baseInput({ kind: "toString" as IssueKind }), mut("cap-proto-kind")),
-    ).rejects.toMatchObject({ code: "issue.scope-refused" });
+    ).rejects.toMatchObject({ code: "issue.invalid-payload" });
     await expect(
       captureIssue(context, baseInput({ severity: "constructor" as Severity }), mut("cap-proto-sev")),
-    ).rejects.toMatchObject({ code: "issue.scope-refused" });
+    ).rejects.toMatchObject({ code: "issue.invalid-payload" });
     const created = await captureIssue(context, baseInput(), mut("cap-vocab"));
     await expect(
       triageIssue(context, created.issueId, { kind: "hasOwnProperty" as IssueKind, reason: "reclass" }, pmMut(authority, "triage-proto-kind", { expectedRevision: created.revision })),
-    ).rejects.toMatchObject({ code: "issue.scope-refused" });
+    ).rejects.toMatchObject({ code: "issue.invalid-payload" });
     await expect(listIssues(context, { disposition: "toString" as Disposition })).rejects.toMatchObject({
       code: "issue.scope-refused",
     });
@@ -991,7 +988,7 @@ describe("issue dispositions, revisions, and relations", () => {
       { origin: "scoped" },
     ]);
     const superseded = await closeIssue(context, issue.issueId, "superseded", {
-      reason: "replaced", references: [], canonicalIssueId: target.issueId,
+      reason: "replaced", canonicalIssueId: target.issueId,
     }, { operationId: "actor-only-supersede", actor: "project-manager", expectedRevision: linked.revision });
 
     expect(superseded.revision).toBe(issue.revision + 3);
@@ -1060,7 +1057,7 @@ describe("issue dispositions, revisions, and relations", () => {
         context,
         created.issueId,
         "waived",
-        { reason: "won't", references: [], scope: "proj-a", alignmentRef: "user-ok" },
+        { reason: "won't", scope: "proj-a", alignmentRef: "user-ok" },
         pmMut(authority, "close-other", { expectedRevision: closed.revision }),
       ),
     ).rejects.toMatchObject({ code: "issue.invalid-disposition" });
@@ -1131,7 +1128,7 @@ describe("issue dispositions, revisions, and relations", () => {
         context,
         dup.issueId,
         "duplicate",
-        { reason: "same bug", references: [] },
+        { reason: "same bug" },
         pmMut(authority, "dup-missing", { expectedRevision: dup.revision }),
       ),
     ).rejects.toMatchObject({ code: "issue.invalid-disposition" });
@@ -1140,7 +1137,7 @@ describe("issue dispositions, revisions, and relations", () => {
         context,
         dup.issueId,
         "duplicate",
-        { reason: "same bug", references: [], canonicalIssueId: "I-999999" },
+        { reason: "same bug", canonicalIssueId: "I-999999" },
         pmMut(authority, "dup-missing-id", { expectedRevision: dup.revision }),
       ),
     ).rejects.toMatchObject({ code: "issue.not-found" });
@@ -1148,7 +1145,7 @@ describe("issue dispositions, revisions, and relations", () => {
       context,
       dup.issueId,
       "duplicate",
-      { reason: "same bug", references: [], canonicalIssueId: original.issueId },
+      { reason: "same bug", canonicalIssueId: original.issueId },
       pmMut(authority, "dup-ok", { expectedRevision: dup.revision }),
     );
     const detail = await getIssue(context, dup.issueId);
@@ -1171,7 +1168,7 @@ describe("issue dispositions, revisions, and relations", () => {
       context,
       later.issueId,
       "superseded",
-      { reason: "replaced", references: [], canonicalIssueId: original.issueId },
+      { reason: "replaced", canonicalIssueId: original.issueId },
       pmMut(authority, "sup-ok", { expectedRevision: later.revision }),
     );
     expect((await getIssue(context, later.issueId)).disposition).toBe("superseded");
@@ -1183,20 +1180,16 @@ describe("issue dispositions, revisions, and relations", () => {
     const created = await captureIssue(context, baseInput(), mut("cap-obsolete"));
     const evidence = { reason: "subject removed", references: ["commit abc123 removes packages/engine/src/gone.ts"] };
 
-    // No removal evidence: refused before any write, with the exact recovery.
-    const refusal = await closeIssue(context, created.issueId, "obsolete", { reason: "gone", references: [] }, {
-      operationId: "obsolete-no-refs", actor: "project-manager", expectedRevision: created.revision,
-    }).catch((error: unknown) => error);
+    let refusal: unknown;
+    try {
+      await closeIssue(context, created.issueId, "obsolete", { reason: "gone", references: [] }, {
+        operationId: "obsolete-no-refs", actor: "project-manager", expectedRevision: created.revision,
+      });
+    } catch (error) {
+      refusal = error;
+    }
     expect(refusal).toMatchObject({ code: "issue.invalid-disposition" });
-    expect(String((refusal as Error).message)).toContain("obsolete requires removal evidence in references");
-    const recovery =
-      refusal && typeof refusal === "object" && "details" in refusal
-        && typeof refusal.details === "object" && refusal.details !== null && "recovery" in refusal.details
-        ? refusal.details.recovery
-        : undefined;
-    expect(recovery).toContain(
-      "mstar issue close --id <id> --disposition obsolete --file <closure-evidence.json> --actor project-manager --expect <revision>",
-    );
+    expect((refusal as IssueError).details.errors).toContainEqual(expect.objectContaining({ path: "references" }));
     // A blank reference is no reference.
     await expect(
       closeIssue(context, created.issueId, "obsolete", { reason: "gone", references: ["   "] }, {
@@ -1419,7 +1412,7 @@ describe("issue dispositions, revisions, and relations", () => {
         { relation: "depends-on", issueId: "I-000002" } as unknown as IssueLink,
         pmMut(authority, "bad-rel", { expectedRevision: created.revision }),
       ),
-    ).rejects.toMatchObject({ code: "issue.scope-refused" });
+    ).rejects.toMatchObject({ code: "issue.invalid-payload" });
     await expect(
       linkIssue(
         context,
@@ -1427,7 +1420,7 @@ describe("issue dispositions, revisions, and relations", () => {
         { kind: "ticket", target: "T-1" } as unknown as IssueLink,
         pmMut(authority, "bad-kind", { expectedRevision: created.revision }),
       ),
-    ).rejects.toMatchObject({ code: "issue.scope-refused" });
+    ).rejects.toMatchObject({ code: "issue.invalid-payload" });
     expect((await getIssue(context, created.issueId)).relations).toEqual([]);
     expect((await getIssue(context, created.issueId)).provenance.every((row) => row.kind === "capture")).toBe(true);
   });
@@ -1443,7 +1436,7 @@ describe("issue dispositions, revisions, and relations", () => {
         { relation: "toString", issueId: "I-000002" } as unknown as IssueLink,
         pmMut(authority, "bad-rel-proto", { expectedRevision: created.revision }),
       ),
-    ).rejects.toMatchObject({ code: "issue.scope-refused" });
+    ).rejects.toMatchObject({ code: "issue.invalid-payload" });
     await expect(
       linkIssue(
         context,
@@ -1451,7 +1444,7 @@ describe("issue dispositions, revisions, and relations", () => {
         { kind: "constructor", target: "T-1" } as unknown as IssueLink,
         pmMut(authority, "bad-kind-proto", { expectedRevision: created.revision }),
       ),
-    ).rejects.toMatchObject({ code: "issue.scope-refused" });
+    ).rejects.toMatchObject({ code: "issue.invalid-payload" });
     const after = await getIssue(context, created.issueId);
     expect(after.relations).toEqual([]);
     expect(after.provenance.every((row) => row.kind === "capture")).toBe(true);
@@ -1738,8 +1731,8 @@ describe("cross-authority relations", () => {
     await writeCollaborationStage(location, ({ db }) => {
       db.prepare("update collaboration_meta set authority_state = 'active' where id = 1").run();
       db.prepare(
-        "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) " +
-          "values ('project', ?, ?, 'projects', ?, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z')",
+        "insert into projects(project_id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash) " +
+          "values (?, ?, null, ?, 'active', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', null)",
       ).run(projectId, projectId, `projects/${projectId}`);
     });
   }
@@ -1747,8 +1740,8 @@ describe("cross-authority relations", () => {
   async function registerLaneProject(context: StoreContext, projectId: string): Promise<void> {
     await withCollaborationWrite(context, ({ db }) => {
       db.prepare(
-        "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) " +
-          "values ('project', ?, ?, 'projects', ?, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z')",
+        "insert into projects(project_id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash) " +
+          "values (?, ?, null, ?, 'active', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', null)",
       ).run(projectId, projectId, `projects/${projectId}`);
     });
   }

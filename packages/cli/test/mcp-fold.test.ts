@@ -9,8 +9,8 @@ import { registerMcpCommands, type ResolveContext } from "../src/mcp/register";
 import { inputFields } from "../src/schema-branches";
 import { FAMILY_PURPOSE, actionOf, familyOf, familyToolName, foldFamilyTools } from "../src/mcp/fold";
 
-// simplify: 36075 chars, upgrade: re-measure when the folded MCP surface changes; re-taken for issue #945's worktree.check commit-boundary selector, typed payload and help (measured 36075 in this checkout; intended public-surface growth).
-const PUBLISHED_SURFACE_CEILING_CHARS = 36_075;
+// shortcut: 37000 chars, upgrade: re-measure when the folded MCP surface changes; combined issue.batch and #945 worktree.check growth measured 36744.
+const PUBLISHED_SURFACE_CEILING_CHARS = 37_000;
 
 type PublishedTool = Readonly<{
   name: string;
@@ -257,21 +257,34 @@ describe("folded MCP command families", () => {
    * that carries this is the per-action admission test above and the
    * published-shape test below.
    */
-  test("a field whose declarations conflict is withheld and named per action", () => {
+  test("a field whose declarations conflict is withheld and named per action", async () => {
     const folded = foldFamilyTools(definitions.map((definition) => ({
       definition,
       input: getCommandSchemas([definition])[0]!.input as Readonly<Record<string, unknown>>,
     })));
-    const issue = folded.find((family) => family.family === "issue")!;
-    const properties = issue.descriptorView.properties as Record<string, unknown>;
-    // `add` enumerates the lifecycle values (including `open`) while every
-    // closure action publishes a single value: neither declaration may speak
-    // for the whole tool, so the field is not published at all.
-    expect(properties.disposition).toBeUndefined();
-    // `payload` is an untyped placeholder on `add` and a typed object on
-    // `close`: publishing either shape advertises a request the other refuses.
-    expect(properties.payload).toBeUndefined();
-    expect(issue.description).toContain("Varies by action: disposition, payload");
+    const properties = folded.find((family) => family.family === "issue")!.descriptorView.properties as Record<string, unknown>;
+    await withClient(async (_client, tools) => {
+      const issue = tools.find((tool) => tool.name === "mstar_issue")!;
+      const publishedProperties = issue.inputSchema.properties as Record<string, unknown>;
+      expect(publishedProperties.disposition).toBeUndefined();
+      expect(publishedProperties.payload).toBeUndefined();
+      expect(issue.description).toContain("Varies by action:");
+      expect(issue.description).toContain("payload");
+      expect(issue.description).toContain("disposition");
+    });
+
+    const conflict = foldFamilyTools([
+      {
+        definition: { id: "fixture.first", cli: { path: ["fixture"] } } as CommandDefinition,
+        input: { properties: { shared: { type: "string" } } },
+      },
+      {
+        definition: { id: "fixture.second", cli: { path: ["fixture"] } } as CommandDefinition,
+        input: { properties: { shared: { type: "number" } } },
+      },
+    ])[0]!;
+    expect((conflict.descriptorView.properties as Record<string, unknown>).shared).toBeUndefined();
+    expect(conflict.description).toContain("Varies by action: shared");
     // A strictness-only difference stays published: the field is still in the
     // index, and the loop below proves no advertised value is refused.
     expect(properties.id).toBeDefined();

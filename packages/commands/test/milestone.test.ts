@@ -8,7 +8,7 @@ import {
   ensureCollaborationAuthority,
   initializeStore,
   openCollaborationStore,
-  registerCatalogEntity,
+  registerProject,
   withCollaborationWrite,
 } from "@mstar-harness/engine";
 import { executeCommand } from "../src/index.js";
@@ -38,7 +38,7 @@ async function laneFixture(cwd: string, harness: string): Promise<void> {
 test("milestone commands use store revision CAS with replay", async () => {
  const cwd=join(root,"fixture"), harness=join(cwd,".mstar");
  mkdirSync(cwd,{recursive:true}); await laneFixture(cwd,harness);
- await registerCatalogEntity({harnessDir:harness},{kind:"project",id:"proj",title:"Project",rootKind:"projects",relativePath:"proj"},{operationId:"project",actor:"test"});
+ await registerProject({harnessDir:harness},{projectId:"proj",title:"Project",relativePath:"proj"},{operationId:"project"});
  const call=(id:string,input:unknown)=>executeCommand(id,input,invocation(cwd));
  const base={project:"proj",name:"First",ordinal:0,expectStore:1,operation:"add-1"};
  const added=await call("milestone.add",base); expect(added.status,JSON.stringify(added)).toBe("ok");
@@ -53,10 +53,10 @@ test("name-only update leaves effortSessions optional and false clearEffortSessi
  const harness = join(cwd, ".mstar");
  mkdirSync(cwd, { recursive: true });
  await laneFixture(cwd, harness);
- await registerCatalogEntity(
+ await registerProject(
   { harnessDir: harness },
-  { kind: "project", id: "proj-update", title: "Project", rootKind: "projects", relativePath: "proj" },
-  { operationId: "project-update", actor: "test" },
+  { projectId: "proj-update", title: "Project", relativePath: "proj" },
+  { operationId: "project-update" },
  );
  const added = await executeCommand("milestone.add", {
   project: "proj-update", name: "Before", ordinal: 0, expectStore: 1, operation: "add-update",
@@ -85,10 +85,10 @@ test("name-only update leaves effortSessions optional and false clearEffortSessi
 test("shared admission distinguishes zero, false, and true selectors at real milestone consumers", async () => {
  const cwd=join(root,"shared-admission"), harness=join(cwd,".mstar"); mkdirSync(cwd,{recursive:true});
  await laneFixture(cwd,harness);
- await registerCatalogEntity(
+ await registerProject(
   {harnessDir:harness},
-  {kind:"project",id:"proj-admission",title:"Project",rootKind:"projects",relativePath:"proj"},
-  {operationId:"project-admission",actor:"test"},
+  {projectId:"proj-admission",title:"Project",relativePath:"proj"},
+  {operationId:"project-admission"},
  );
  const added=await executeCommand("milestone.add",{
   project:"proj-admission",name:"Admission",ordinal:0,expectStore:1,operation:"add-admission",harness,
@@ -143,7 +143,7 @@ test("milestone assignment authorizes by the actor seat and the revision CAS wit
  expect(definition.requirements.filter((row)=>row.name==="sessionRef")).toEqual([]);
  const cwd=join(root,"active-assignment"), harness=join(cwd,".mstar"); mkdirSync(cwd,{recursive:true});
  await laneFixture(cwd,harness);
- await registerCatalogEntity({harnessDir:harness},{kind:"project",id:"proj-active",title:"Project",rootKind:"projects",relativePath:"proj-active"},{operationId:"project-active",actor:"test"});
+ await registerProject({harnessDir:harness},{projectId:"proj-active",title:"Project",relativePath:"proj-active"},{operationId:"project-active"});
  await withCollaborationWrite({harnessDir:harness},(handle)=>{
   handle.db.prepare("insert into issues(id,project_id,title,kind,severity,impact,acceptance,created_at,updated_at,identity_key,issue_ref) values('I-000506','proj-active','Smoke issue','bug','high','impact','acceptance','now','now','I-000506','mstar:issue:00000000-0000-4000-8000-000000000506')").run();
  });
@@ -173,7 +173,7 @@ test("milestone assignment authorizes by the actor seat and the revision CAS wit
 test("collaboration command evidence: milestone list carries its project's lane observation", async () => {
  const cwd=join(root,"evidence"), harness=join(cwd,".mstar");
  mkdirSync(cwd,{recursive:true}); await laneFixture(cwd,harness);
- await registerCatalogEntity({harnessDir:harness},{kind:"project",id:"proj-evidence",title:"Project",rootKind:"projects",relativePath:"proj-evidence"},{operationId:"project-evidence",actor:"test"});
+ await registerProject({harnessDir:harness},{projectId:"proj-evidence",title:"Project",relativePath:"proj-evidence"},{operationId:"project-evidence"});
  const listed=await executeCommand("milestone.list",{project:"proj-evidence",harness},invocation(cwd));
  expect(listed.status).toBe("ok");
  if(listed.status!=="ok") return;

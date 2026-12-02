@@ -21,9 +21,7 @@ import { isPlainObject } from "./coordination-write.js";
 import { assertSafePathComponent, canonicalizeNearestExisting } from "./path.js";
 import { parseCompassFrontmatter, validateCompassFrontmatter } from "./iteration.js";
 import { canonicalRegisteredPlanPath, resolveRegisteredPlanFile } from "./plan-path.js";
-import { openStore, readStoreAuthority, StoreError, tableNamesOn, type StoreContext, type StoreDb, type StoreErrorCode } from "./store-db.js";
-import { openCollaborationStore, openRemoteCache, withCollaborationWrite, withRemoteCacheWrite } from "./collaboration-store.js";
-import { resolveCollaborationLocation } from "./collaboration-identity.js";
+import { openStore, readStoreAuthority, type StoreContext, type StoreDb } from "./store-db.js";
 import { validateWorkflowEntry, type WorkflowEntry } from "./status.js";
 import {
   assertDeliveryRegistrationCoherence,
@@ -722,165 +720,15 @@ function nowRfc3339(): string {
   return new Date().toISOString();
 }
 
-/**
- * The store that owns the catalog journal: the reviewed cutover moves
- * `catalog_operations` into the collaboration lane and drops it from the
- * execution store, so the journal's owner is decided by which file HOLDS the
- * table - never by a schema version, which a fenced store keeps advancing.
- *
- * shortcut: this probe is a plain read, not serialized against a concurrent
- * fence; a reader holding the execution handle while a fence commits would see
- * the pre-fence owner and read a journal the lane now owns. The reviewed cutover
- * requires every other handle stopped before it fences the source, so no fence
- * can commit under a live reader. Upgrade: if a fence ever runs beside live
- * readers, prove the owner under the same lock as the fence.
- */
-function executionOwnsJournal(db: StoreDb): boolean {
-  return tableNamesOn(db).has("catalog_operations");
-}
-
-type JournalOwner = "combined" | "domain" | "remote-cache";
-
-function journalOwnerOf(context: StoreContext, execution: StoreDb): JournalOwner {
-  if (executionOwnsJournal(execution)) return "combined";
-  return resolveCollaborationLocation(context).mode === "remote" ? "remote-cache" : "domain";
-}
-
-const REMOTE_CACHE_RECOVERY =
-  "This checkout's remote cache does not exist, and a remote checkout never creates one locally: " +
-  "re-establish it with the reviewed mstar store collaboration remote bind --harness <abs> --input <file|->, then retry.";
-
-function withRemoteCacheRecovery(error: unknown): unknown {
-  if (!(error instanceof StoreError) || error.code !== "collaboration.not-initialized") return error;
-  return Object.assign(error, { recovery: REMOTE_CACHE_RECOVERY });
-}
-
-async function openRemoteJournalLane(context: StoreContext): Promise<{ db: StoreDb; close(): void }> {
-  try {
-    return await openRemoteCache(context, "read");
-  } catch (error) {
-    throw withRemoteCacheRecovery(error);
-  }
-}
-
-async function openJournalLane(
-  context: StoreContext,
-  owner: "domain" | "remote-cache",
-): Promise<{ db: StoreDb; close(): void }> {
-  return owner === "remote-cache"
-    ? await openRemoteJournalLane(context)
-    : await openCollaborationStore(context, "read");
-}
-
-async function withJournalRead<T>(
-  context: StoreContext,
-  fn: (db: StoreDb, executionDb: StoreDb) => T,
-): Promise<T> {
-  const execution = await openStore(context, "read");
-  try {
-    const owner = journalOwnerOf(context, execution.db);
-    if (owner === "combined") return fn(execution.db, execution.db);
-    const lane = await openJournalLane(context, owner);
-    try {
-      return fn(lane.db, execution.db);
-    } finally {
-      lane.close();
-    }
-  } finally {
-    execution.close();
-  }
-}
-
-/**
- * The pending journal row for one workflow on whichever file owns it. Async
- * because the lane owner is opened through its own admission; a caller outside
- * an execution transaction resolves it before entering one (the journal is a
- * cross-file read, never a row of the transaction's own connection).
- */
-export async function readPendingRegistration(
-  context: StoreContext,
-  workflowId: string,
-): Promise<{ operationId: string; phase: "prepared" | "execution-written"; hasIdentityFailure: boolean } | null> {
-  return await withJournalRead(context, (db) => pendingRegistrationOf(db, workflowId));
-}
-
-/**
- * A SPLIT owner's journal connection, held open across ONE execution
- * transaction so the verdict is re-read under that transaction's lock; `null`
- * means the execution store owns the journal (a combined source), whose row the
- * transaction reads itself.
- *
- * shortcut: the lane is another database, so the window cannot be closed
- * completely without a cross-store lock this design refuses; a row committed to
- * the lane after its in-transaction read and before the execution commit is
- * still missed. Upgrade: if such a row is ever observed, serialize the two
- * stores instead of widening this read.
- */
-export type SplitJournal = {
-  read(workflowId: string): { operationId: string; phase: "prepared" | "execution-written"; hasIdentityFailure: boolean } | null;
-  close(): void;
-};
-
-/** note: The owner verdict is taken once; a split lane then stays open for the caller. */
-export async function openSplitJournal(context: StoreContext): Promise<SplitJournal | null> {
-  const execution = await openStore(context, "read");
-  let owner: JournalOwner;
-  try {
-    owner = journalOwnerOf(context, execution.db);
-  } finally {
-    execution.close();
-  }
-  if (owner === "combined") return null;
-  const lane = await openJournalLane(context, owner);
-  return { read: (workflowId) => pendingRegistrationOf(lane.db, workflowId), close: () => lane.close() };
-}
-
-/**
- * The pending verdict a transaction may act on: a combined source's row is the
- * transaction's own connection, a split source's row comes from its held lane.
- * Both are read at the caller's in-transaction position, never before it.
- */
-export function pendingRegistrationInTransaction(
-  journal: SplitJournal | null,
-  db: StoreDb,
-  workflowId: string,
-): { operationId: string; phase: "prepared" | "execution-written"; hasIdentityFailure: boolean } | null {
-  return journal === null ? pendingRegistrationOf(db, workflowId) : journal.read(workflowId);
-}
-
-/** note: Release a held split lane whether the transaction it fed committed or refused. */
-export async function withSplitJournal<T>(journal: SplitJournal | null, run: () => Promise<T>): Promise<T> {
-  try {
-    return await run();
-  } finally {
-    journal?.close();
-  }
-}
-
 async function withJournalWrite<T>(
   context: StoreContext,
-  fn: (db: StoreDb, generation: { storeId: string; epoch: number }, executionDb: StoreDb) => T,
+  fn: (db: StoreDb, generation: { storeId: string; epoch: number }) => T,
 ): Promise<T> {
-  const execution = await openStore(context, "read");
-  try {
-    assertStoreActive(execution.db);
-    const owner = journalOwnerOf(context, execution.db);
-    if (owner === "combined") {
-      const { withExecutionTransaction } = await import("./execution-store.js");
-      return await withExecutionTransaction(context, (tx) =>
-        fn(tx.db, { storeId: tx.storeId, epoch: tx.epoch }, tx.db),
-      );
-    }
-    const apply = (handle: { db: StoreDb; authority: { storeId: string; epoch: number } }) =>
-      fn(handle.db, { storeId: handle.authority.storeId, epoch: handle.authority.epoch }, execution.db);
-    return owner === "remote-cache"
-      ? await withRemoteCacheWrite(context, apply).catch((error: unknown) => {
-          throw withRemoteCacheRecovery(error);
-        })
-      : await withCollaborationWrite(context, apply);
-  } finally {
-    execution.close();
-  }
+  const { withExecutionTransaction } = await import("./execution-store.js");
+  return await withExecutionTransaction(context, (tx) => {
+    assertStoreActive(tx.db);
+    return fn(tx.db, { storeId: tx.storeId, epoch: tx.epoch });
+  });
 }
 function refuseActiveCatalogRecovery(db: StoreDb, workflowId: string, recoveryCommand: string): void {
   const active = db.prepare("select 1 from execution_registry where workflow_id = ?").get(workflowId) !== undefined;
@@ -912,19 +760,17 @@ function assertStoreActive(db: StoreDb): void {
 }
 
 function readJournalVersions(db: StoreDb): { storeRevision: number; catalogRevision: number } {
-  const metaTable = tableNamesOn(db).has("store_meta") ? "store_meta" : "collaboration_meta";
   const row = db
-    .prepare(`select revision, catalog_revision from ${metaTable} where id = 1`)
+    .prepare("select revision, catalog_revision from store_meta where id = 1")
     .get() as { revision?: unknown; catalog_revision?: unknown } | undefined;
   if (!row || typeof row.revision !== "number" || typeof row.catalog_revision !== "number") {
-    throw new CatalogError("store.not-active", `${metaTable} is missing; the store cannot accept an execution registration. Run mstar store upgrade --operator <name> (one-command minimal activation) or mstar store activate --manifest <migration.json> --attestation <file.json>, then retry.`);
+    throw new CatalogError("store.not-active", `store_meta is missing; the store cannot accept an execution registration. Run mstar store upgrade --operator <name> (one-command minimal activation) or mstar store activate --manifest <migration.json> --attestation <file.json>, then retry.`);
   }
   return { storeRevision: row.revision, catalogRevision: row.catalog_revision };
 }
 
 function bumpSharedRevision(db: StoreDb): void {
-  const metaTable = tableNamesOn(db).has("store_meta") ? "store_meta" : "collaboration_meta";
-  db.prepare(`update ${metaTable} set revision = revision + 1 where id = 1`).run();
+  db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
 }
 
 function readRow(db: StoreDb, operationId: string): JournalRow | undefined {
@@ -1114,7 +960,7 @@ export async function abortCatalogExecution(
   reason?: string,
 ): Promise<CatalogExecutionAbort> {
   const id = requireText(operationId, "operationId");
-  return await withJournalWrite(context, (db, _generation, executionDb) => {
+  return await withJournalWrite(context, (db) => {
     const row = readRow(db, id);
     if (row === undefined) {
       throw new CatalogError("catalog.not-found", `No catalog registration operation ${JSON.stringify(id)} is recorded in this store.`);
@@ -1125,7 +971,7 @@ export async function abortCatalogExecution(
       failReconcile(`operation ${JSON.stringify(id)} is committed (workflow ${JSON.stringify(journal.workflow.workflowId)} is registered); a completed registration is never aborted \u2014 remove that workflow through its own lifecycle instead`);
     }
     refuseActiveCatalogRecovery(
-      executionDb,
+      db,
       journal.workflow.workflowId,
       `mstar catalog reconcile --abort --operation-id ${id}`,
     );
@@ -1136,10 +982,13 @@ export async function abortCatalogExecution(
 
 /** The current store/catalog revisions: what a caller records as the expectation. */
 export async function readCatalogRevisions(context: StoreContext): Promise<CatalogRevisions> {
-  return await withJournalRead(context, (db, executionDb) => {
-    assertStoreActive(executionDb);
-    return readJournalVersions(db);
-  });
+  const handle = await openStore(context, "read");
+  try {
+    assertStoreActive(handle.db);
+    return readJournalVersions(handle.db);
+  } finally {
+    handle.close();
+  }
 }
 
 /**
@@ -1204,46 +1053,17 @@ function catalogVerdictApplies(db: StoreDb, workflowId: string): boolean {
   return db.prepare("select workflow_id from execution_registry where workflow_id = ?").get(workflowId) !== undefined;
 }
 
-const NO_JOURNAL_LANE: readonly StoreErrorCode[] = ["collaboration.not-initialized", "collaboration.not-active"];
-
-/**
- * why: Async gate over an already-open execution handle. Registry visibility is
- * THIS store's own row, while the journal verdict comes from whichever file owns
- * `catalog_operations` — so the registry is decided first and a workflow this
- * store does not hold never pays for the cross-file read, nor can a lane it does
- * not hold refuse it.
- *
- * The gate is ADVISORY here: these are two independent reads, never a snapshot
- * across the databases, so a row committed after either read is not seen by this
- * call. The authoritative refusal is the in-transaction one
- * (`pendingRegistrationInTransaction`), which re-reads the verdict under the
- * committing transaction's own lock.
- */
-export async function assertCatalogExecutionCommittedWith(
-  context: StoreContext,
-  db: StoreDb,
-  workflowId: string,
-): Promise<void> {
-  const id = requireText(workflowId, "workflowId");
-  if (!catalogVerdictApplies(db, id)) return;
-  let pending: { operationId: string; phase: "prepared" | "execution-written"; hasIdentityFailure: boolean } | null;
-  try {
-    pending = await readPendingRegistration(context, id);
-  } catch (error) {
-    if (error instanceof StoreError && NO_JOURNAL_LANE.includes(error.code)) return;
-    throw error;
-  }
-  assertCatalogExecutionCommittedOn(db, id, pending);
-}
-
 /**
  * why: Async handle-taking gate for callers outside an execution transaction
- * (`packages/dsh/src/gates/workflow-selection.ts`, `coordination.ts`).
+ * (`packages/dsh/src/gates/workflow-selection.ts`, `coordination.ts`). Registry
+ * visibility and the legacy journal verdict are the execution store's own rows.
  */
 export async function assertCatalogExecutionCommitted(context: StoreContext, workflowId: string): Promise<void> {
   const handle = await openStore(context, "read");
   try {
-    await assertCatalogExecutionCommittedWith(context, handle.db, workflowId);
+    const id = requireText(workflowId, "workflowId");
+    if (!catalogVerdictApplies(handle.db, id)) return;
+    assertCatalogExecutionCommittedOn(handle.db, id, pendingRegistrationOf(handle.db, id));
   } finally {
     handle.close();
   }
@@ -1251,7 +1071,7 @@ export async function assertCatalogExecutionCommitted(context: StoreContext, wor
 
 /** Every pending registration operation, oldest first (recovery discovery). */
 export async function listPendingCatalogRegistrations(context: StoreContext): Promise<PendingCatalogRegistration[]> {
-  return await withJournalWrite(context, (db, _generation, executionDb) =>
+  return await withJournalWrite(context, (db) =>
     pendingRows(db).flatMap((row) => {
       const workflowId = parseJournalWorkflowId(row);
       if (workflowId === undefined) return [];
@@ -1270,7 +1090,7 @@ export async function listPendingCatalogRegistrations(context: StoreContext): Pr
         phase: row.phase === "execution-written" ? ("execution-written" as const) : ("prepared" as const),
         createdAt: row.created_at,
         updatedAt: row.updated_at,
-        rootVisible: executionDb.prepare("select 1 from execution_registry where workflow_id = ?").get(workflowId) !== undefined,
+        rootVisible: db.prepare("select 1 from execution_registry where workflow_id = ?").get(workflowId) !== undefined,
       }];
     }),
   );
@@ -1328,7 +1148,7 @@ export async function purgeCatalogRegistration(
   });
   // Current source bytes, including later edits, remain untouched; only native
   // journal identity and generation govern settlement.
-  return await withJournalWrite(context, (db, generation, executionDb) => {
+  return await withJournalWrite(context, (db, generation) => {
     if (generation.storeId !== initial.generation.storeId || generation.epoch !== initial.generation.epoch) {
       throw new CatalogError("store.operation-conflict", "the selected store identity or authority epoch changed during purge-registration; re-read the pending registration and retry against the current authority");
     }
@@ -1354,7 +1174,7 @@ export async function purgeCatalogRegistration(
     }
     if (row.phase !== "aborted") {
       refuseActiveCatalogRecovery(
-        executionDb,
+        db,
         workflowId,
         `mstar catalog purge-registration --workflow ${workflowId} --operation ${operationId} --expect ${input.expectedCatalogRevision} --actor ${actor}`,
       );

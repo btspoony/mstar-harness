@@ -92,13 +92,17 @@ async function storeSnapshot(harnessDir: string): Promise<{ revision: number; ep
 }
 
 describe("store and execution command surface", () => {
-  test("registers six surviving store verbs, the nine collaboration operator verbs and three independent execution utilities", () => {
+  test("registers the store, collaboration and remote operator verbs plus three independent execution utilities", () => {
     expect(getStoreCommandDefinitions().map(({ id }) => id)).toEqual([
       "store.init", "store.upgrade", "store.migrate", "store.backup", "store.activate", "store.retire",
+      "store.composite-abandon",
       "store.collaboration.plan", "store.collaboration.apply", "store.collaboration.activate", "store.collaboration.restore",
       "store.collaboration.adopt",
+      "store.collaboration.migrate-export",
       "store.collaboration.remote.status", "store.collaboration.remote.bind", "store.collaboration.remote.observe",
       "store.collaboration.remote.adopt-issue",
+      "store.collaboration.remote.migrate-admit", "store.collaboration.remote.migrate-dispatch",
+      "store.collaboration.remote.migrate-receipt",
       "store.collaboration.remote.outbox-pending", "store.collaboration.remote.outbox-show",
       "store.collaboration.remote.outbox-dispatch", "store.collaboration.remote.outbox-receipt",
       "store.collaboration.remote.outbox-reconcile", "store.collaboration.remote.outbox-resolve",

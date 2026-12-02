@@ -118,12 +118,12 @@ describe("built CLI remote workflow registration", () => {
     expect(result.data).toMatchObject({
       operationId: "op-remote-workflow",
       workflowId: WORKFLOW_ID,
-      catalogRevision: 0,
+      catalogRevision: 1,
       recovered: false,
     });
     expect(rowCount(sandbox, "select count(*) as n from execution_workflows")).toBe(1);
     expect(rowCount(sandbox, "select count(*) as n from execution_collaboration_intents")).toBe(0);
-    expect(rowCount(sandbox, "select count(*) as n from catalog_execution_bindings")).toBe(0);
+    expect(rowCount(sandbox, "select count(*) as n from catalog_execution_bindings")).toBe(1);
     expect(outboxRows(fixture, sandbox)).toBe(0);
   });
 
@@ -135,7 +135,7 @@ describe("built CLI remote workflow registration", () => {
 
     const first = sandbox.runJson(registerArgs(file, sandbox, "op-remote-workflow-offline"));
     expect(first.exitCode, first.result.stderr).toBe(0);
-    expect(first.data).toMatchObject({ catalogRevision: 0 });
+    expect(first.data).toMatchObject({ catalogRevision: 1 });
     expect(rowCount(sandbox, "select count(*) as n from execution_workflows")).toBe(1);
 
     const replay = sandbox.runJson(registerArgs(file, sandbox, "op-remote-workflow-offline"));

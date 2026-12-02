@@ -15,7 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { RemoteCollaborationFixture, REMOTE_PROJECT, TRACKED_BRANCH } from "./support/remote-collaboration-fixture";
-import { applyStoreMigration, activateStore, captureIssue, closeIssue, ensureCollaborationAuthority, getCatalog, getIssue, initializeCollaborationStore, initializeStore, listCatalog, listIssues, openCollaborationStore, openStore, planStoreMigration, readExecutionAuthority, refreshProjections, registerCatalogEntity, resolveCollaborationLocation, ACTIVATION_PROTOCOL_VERSION, type ActivationAttestation, type CaptureInput, type IssueDetail, type IssueFlow, type IssuePage, type IterationListDTO, type StoreContext, type StoreDb, type WorkflowListDTO } from "@mstar-harness/engine";
+import { applyStoreMigration, activateStore, captureIssue, closeIssue, ensureCollaborationAuthority, getIssue, initializeCollaborationStore, initializeStore, listCatalog, listIssues, openCollaborationStore, openStore, planStoreMigration, readExecutionAuthority, refreshProjections, registerProject, resolveCollaborationLocation, ACTIVATION_PROTOCOL_VERSION, type ActivationAttestation, type CaptureInput, type IssueDetail, type IssueFlow, type IssuePage, type IterationListDTO, type StoreContext, type StoreDb, type WorkflowListDTO } from "@mstar-harness/engine";
 import {
   dashboardFailure,
   dashboardFilters,
@@ -232,7 +232,8 @@ describe("dashboard views over a real store", () => {
   });
 
   test("issue-flow returns the dated buckets, the unknown-date counts and the current open total", async () => {
-    const { context, harness } = await workspace("flow-", false, false);
+    const { context, harness } = await workspace("flow-", true, false);
+    await initializeCollaborationStore(resolveCollaborationLocation(context));
     const projectDir = join(harness, "projects", "proj-a");
     mkdirSync(projectDir, { recursive: true });
     const entry = (overrides: Record<string, unknown>) => ({
@@ -273,9 +274,9 @@ describe("dashboard views over a real store", () => {
 
   test("the retired roadmap view is an unknown dashboard view", async () => {
     const { context } = await workspace("roadmap-authority-");
-    await registerCatalogEntity(context, {
-      kind: "project", id: "proj-roadmap", title: "Roadmap", rootKind: "projects", relativePath: "proj-roadmap",
-    }, { operationId: "register-roadmap", actor: "store-read-test" });
+    await registerProject(context, {
+      projectId: "proj-roadmap", title: "Roadmap", relativePath: "proj-roadmap",
+    }, { operationId: "register-roadmap" });
     await expect(readDashboardView({ context, view: "roadmap" as never, params: { project: "proj-roadmap" } })).rejects.toMatchObject({
       exitCode: 2,
     });
@@ -344,9 +345,9 @@ describe("dashboard views over a real store", () => {
   test("collaboration command evidence: direct domain reads carry the lane observation", async () => {
     const { context } = await workspace("command-evidence-");
     await seedIssue(context, "evidence row", "low");
-    await registerCatalogEntity(context, {
-      kind: "project", id: "proj-a", title: "Project", rootKind: "projects", relativePath: "proj-a",
-    }, { operationId: "register-evidence", actor: "store-read-test" });
+    await registerProject(context, {
+      projectId: "proj-a", title: "Project", relativePath: "proj-a",
+    }, { operationId: "register-evidence" });
     const revision = await laneRevision(context);
 
     const page = await listIssues(context, {});
@@ -365,16 +366,11 @@ describe("dashboard views over a real store", () => {
     });
 
     const catalogPage = await listCatalog(context, {});
-    expect(catalogPage.collaboration).toMatchObject({ completeness: "complete", revision });
-    expect(catalogPage.collaboration.scope.kind).toBe("query");
-    expect(catalogPage.collaboration.scope.key.startsWith("catalog:")).toBe(true);
+    expect("collaboration" in catalogPage).toBe(false);
 
-    const catalogDetail = await getCatalog(context, { kind: "project", id: "proj-a" });
-    expect(catalogDetail.collaboration).toMatchObject({
-      completeness: "complete",
-      revision,
-      scope: { kind: "query", key: "catalog:project:proj-a" },
-    });
+    const projectPage = await readDashboardView({ context, view: "projects" });
+    expect(projectPage.collaboration).toMatchObject({ completeness: "complete", revision });
+    expect(projectPage.collaboration.scope).toEqual({ kind: "query", key: "projects" });
   });
 
   test("each source observation is stamped at its own snapshot, not at request time", async () => {

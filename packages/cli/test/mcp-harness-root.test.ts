@@ -853,7 +853,7 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "catalog.update": "root", "compound.validate": "root", "dashboard": "root",
   "design-md.validate": "none", "dispatch.validate": "none", "doctor": "none",
   "harness.scaffold": "none", "host.detect": "none", "host.skill-root": "none",
-  "issue.add": "root", "issue.close": "root", "issue.duplicate": "root",
+  "issue.add": "root", "issue.batch": "root", "issue.close": "root", "issue.duplicate": "root",
   "issue.export": "root", "issue.link": "root", "issue.list": "root",
   "issue.move": "root",
   "issue.occurrence": "root", "issue.reopen": "root", "issue.show": "root",
@@ -864,7 +864,7 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "lint": "none", "migrate": "root", "milestone.add": "root",
   "milestone.assign": "root", "milestone.list": "root", "milestone.status": "root",
   "milestone.update": "root", "path.resolve": "none", "path.check": "none", "persist.delete": "root",
-  "project.bind": "root", "project.show": "root",
+  "project.bind": "root", "project.register": "root", "project.show": "root", "project.update": "root",
   "persist.get": "root", "persist.list": "root", "persist.write": "root",
   "plan.bind": "root", "plan.complete": "root", "plan.issue-add": "root",
   "plan.issue-close": "root", "plan.prepare": "root", "plan.progress": "root",
@@ -882,8 +882,12 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "status.workflow-close": "root", "store.activate": "root", "store.backup": "root",
   "store.execution.export": "none", "store.execution.restore": "none", "store.execution.restore-preview": "none",
   "store.collaboration.activate": "none", "store.collaboration.apply": "none",
+  "store.collaboration.migrate-export": "root",
   "store.collaboration.plan": "none", "store.collaboration.restore": "none", "store.collaboration.adopt": "none",
+  "store.composite-abandon": "root",
   "store.collaboration.remote.status": "root", "store.collaboration.remote.bind": "root",
+  "store.collaboration.remote.migrate-admit": "root", "store.collaboration.remote.migrate-dispatch": "root",
+  "store.collaboration.remote.migrate-receipt": "root",
   "store.collaboration.remote.observe": "root", "store.collaboration.remote.adopt-issue": "root",
   "store.collaboration.remote.outbox-pending": "root", "store.collaboration.remote.outbox-show": "root",
   "store.collaboration.remote.outbox-dispatch": "root", "store.collaboration.remote.outbox-receipt": "root",
@@ -1660,7 +1664,7 @@ describe("MCP control-root admission class", () => {
     }
   });
 
-  test("a union-input command publishes and admits harness as required when unpinned", async () => {
+  test("a closure action publishes and admits harness as required when unpinned", async () => {
     const fixture = await twoInitializedHarnesses();
     const previousHarness = process.env.MSTAR_HARNESS_DIR;
     delete process.env.MSTAR_HARNESS_DIR;
@@ -1673,12 +1677,9 @@ describe("MCP control-root admission class", () => {
       await server.connect(serverEnd);
       await client.connect(clientEnd);
 
-      // The union branches keep `harness` optional so their conditional
-      // alternatives survive, so the unpinned requirement is published in the
-      // per-action line and enforced at admission instead of by the schema.
       const { tools } = await client.listTools();
       const issue = tools.find((entry) => entry.name === "mstar_issue")!;
-      expect(issue.description).toContain("- close: id, actor, expect, harness");
+      expect(issue.description).toContain("- close: id, expect, actor, harness");
 
       const omitted = await toolEnvelope(client, "mstar_issue", withAction("issue.close", { id: "issue-absent", actor: "project-manager", expect: 1 }));
       expect(omitted).toMatchObject({ status: "usage", code: "command.invalid-input" });
@@ -1698,7 +1699,7 @@ describe("MCP control-root admission class", () => {
     }
   });
 
-  test("an unpinned union call reports the missing harness with the undeclared key and the fields admission refused", async () => {
+  test("an unpinned closure call reports the missing harness with the undeclared key and the fields admission refused", async () => {
     const previousHarness = process.env.MSTAR_HARNESS_DIR;
     delete process.env.MSTAR_HARNESS_DIR;
     const definition = getCommandDefinitions().find((entry) => entry.id === "issue.close");
@@ -1716,18 +1717,16 @@ describe("MCP control-root admission class", () => {
       // second attempt to learn it.
       const refused = await toolEnvelope(client, "mstar_issue", withAction("issue.close", { bogus: 1 }));
       expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input" });
-      // The refusal's message is the shared diagnostic summary once more than
-      // one field is refused, so the root requirement is still the FIRST cause
-      // in it; the harness recovery stays the envelope's recovery.
-      expect(refused.message.split("\n")[1]).toContain("harness");
+      expect(refused.message).toContain("harness");
       expect(refused.message).toContain("bogus");
-      expect(refused.details?.recovery).toContain("mstar path resolve");
-      const paths = (refused.details?.diagnostics as Array<{ path?: string }>).map((entry) => entry.path);
-      expect(paths[0]).toBe("harness");
-      expect((refused.details?.diagnostics as Array<{ path?: string; code?: string; message?: string }>)[0]).toMatchObject({ path: "harness", code: "required" });
-      expect((refused.details?.diagnostics as Array<{ message?: string }>)[0]?.message).toContain("carries no root");
+      expect(refused.details?.recovery).toContain("mstar_schema");
+      const diagnostics = refused.details?.diagnostics as Array<{ path?: string; code?: string; message?: string }>;
+      const paths = diagnostics.map((entry) => entry.path);
+      expect(paths).toContain("bogus");
+      expect(paths).toContain("harness");
+      expect(diagnostics.find((entry) => entry.path === "harness")).toBeDefined();
       // The undeclared key is still a field refusal, not an admission failure.
-      expect((refused.details?.diagnostics as Array<{ path?: string; code?: string }>)[1]).toMatchObject({ path: "bogus", code: "not_allowed" });
+      expect(diagnostics[0]).toMatchObject({ path: "bogus", code: "not_allowed" });
       expect(refused.details?.fields).toEqual(["bogus"]);
       // Admission's own facts follow in the same response.
       expect(paths).toContain("id");

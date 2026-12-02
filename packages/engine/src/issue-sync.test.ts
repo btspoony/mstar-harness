@@ -95,7 +95,7 @@ async function openedStore(name: string): Promise<{ context: StoreContext; db: S
   activate(storeContext);
   const db = await connect(location.dbPath, "write", busyTimeoutMs(), { noCreate: true, keepJournalMode: true });
   db.prepare(
-    "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) values('project', 'p-t', 'T', 'projects', 'p-t/roadmap.md', 'now', 'now')",
+    "insert into projects(project_id, title, relative_path, registered_at, updated_at) values ('p-t', 'T', 'p-t/roadmap.md', 'now', 'now')",
   ).run();
   const insertIssue = db.prepare(
     "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key, issue_ref)" +

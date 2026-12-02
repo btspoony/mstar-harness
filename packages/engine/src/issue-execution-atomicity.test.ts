@@ -294,30 +294,37 @@ type IssueFacts = {
   declined: number;
 };
 
-function issueFacts(context: StoreContext): Promise<IssueFacts> {
-  return withCollaborationWrite(context, (handle) => {
-    const db = handle.db;
-    const count = (table: string): number => (db.prepare(`select count(*) as n from ${table}`).get() as { n: number }).n;
-    const meta = db.prepare("select revision, catalog_revision from collaboration_meta where id = 1").get() as {
-      revision: number;
+async function issueFacts(context: StoreContext): Promise<IssueFacts> {
+  const execution = await openStore(context, "read");
+  try {
+    // see packages/engine/src/collaboration-store.ts - schema v8 moved the catalog home to the execution store; the collaboration lane keeps only its own revision.
+    const meta = execution.db.prepare("select catalog_revision from store_meta where id = 1").get() as {
       catalog_revision: number;
     };
-    const operations = db.prepare("select key_space, result_json from collaboration_operations").all() as Array<{
-      key_space: string;
-      result_json: string;
-    }>;
-    return {
-      revision: meta.revision,
-      catalogRevision: meta.catalog_revision,
-      issues: count("issues"),
-      occurrences: count("occurrences"),
-      provenance: count("provenance"),
-      transitions: count("issue_transitions"),
-      standalone: operations.filter((row) => row.key_space === "standalone").length,
-      composite: operations.filter((row) => row.key_space === "composite").length,
-      declined: operations.filter((row) => row.result_json.includes('"declined"')).length,
-    };
-  });
+    const catalogRevision = meta.catalog_revision;
+    return await withCollaborationWrite(context, (handle) => {
+      const db = handle.db;
+      const count = (table: string): number => (db.prepare(`select count(*) as n from ${table}`).get() as { n: number }).n;
+      const collaboration = db.prepare("select revision from collaboration_meta where id = 1").get() as { revision: number };
+      const operations = db.prepare("select key_space, result_json from collaboration_operations").all() as Array<{
+        key_space: string;
+        result_json: string;
+      }>;
+      return {
+        revision: collaboration.revision,
+        catalogRevision,
+        issues: count("issues"),
+        occurrences: count("occurrences"),
+        provenance: count("provenance"),
+        transitions: count("issue_transitions"),
+        standalone: operations.filter((row) => row.key_space === "standalone").length,
+        composite: operations.filter((row) => row.key_space === "composite").length,
+        declined: operations.filter((row) => row.result_json.includes('"declined"')).length,
+      };
+    });
+  } finally {
+    execution.close();
+  }
 }
 
 async function executionFacts(context: StoreContext): Promise<{ storeRevision: number; operations: number; intents: number }> {
@@ -452,33 +459,20 @@ describe("execution-issue-atomicity: the composers of one collaboration effect",
     expect(failure).toMatchObject({
       code: "coordination.invalid-input",
       details: {
-        problems: [
-          {
-            path: "entries[0]",
-            causes: [{
-              path: "entries[0].kind",
-              field: "kind",
-              received: "tech-debt",
-              expected: ["bug", "risk", "improvement", "request", "decision", "review-obligation"],
-            }],
-          },
-          {
-            path: "entries[1]",
-            causes: [
-              { path: "entries[1].kind", field: "kind" },
-              { path: "entries[1].severity", field: "severity", received: "object" },
-            ],
-          },
-          {
-            path: "entries[2]",
-            causes: [
-              { code: "issue.scope-refused" },
-              { path: "entries[2].kind", field: "kind" },
-            ],
-          },
-        ],
+        problems: [{ path: "entries[0]" }, { path: "entries[1]" }, { path: "entries[2]" }],
       },
     });
+    type Cause = { path?: string; code?: string; message?: string };
+    const problems = (failure as { details?: { problems?: Array<{ causes?: Cause[] }> } }).details?.problems ?? [];
+    const causePaths = problems.map((problem) => problem.causes?.map((cause) => cause.path));
+    expect(causePaths[0]).toEqual(["entries[0].kind"]);
+    expect(causePaths[1]).toEqual(["entries[1].kind", "entries[1].severity"]);
+    expect(causePaths[2]).toContain("entries[2].title");
+    expect(causePaths[2]).toContain("entries[2].kind");
+    expect(problems.every((problem) => problem.causes?.every((cause) => cause.code === "issue.invalid-payload"))).toBe(true);
+    expect(problems[0]?.causes?.[0]?.message).toContain(
+      '"bug"|"risk"|"improvement"|"request"|"decision"|"review-obligation"',
+    );
     const message = (failure as Error).message;
     expect(JSON.stringify({ message, details: (failure as { details: unknown }).details })).not.toContain(secret);
     expect(message).toContain("Invalid residual-add entries; correct each reported problem, then retry through mstar plan issue-add.");
@@ -1765,14 +1759,16 @@ describe("catalog pin \u2014 prepare source lineage and replay", () => {
   test("catalog pin: a historical pin cannot rebind onto an unrelated active catalog", async () => {
     const fixture = await completionFixture("pin-lineage-unproven");
     const execution = await readExecutionState(fixture.context);
+    const authority = await readCollaborationAuthority(fixture.context);
     const sealed = await sealedPinFacts(fixture.context);
     const historical: CatalogExecutionPin = {
-      store_id: execution.storeId,
+      store_id: authority.storeId,
       entity_revision: 1,
       document_hash: sealed.inputHash,
       relation_hash: "0".repeat(64),
     };
     await seedSealedPin(fixture.context, historical);
+    await recordActiveCutover(fixture.context, historical.store_id);
 
     const refusal = await refusalOf(async () =>
       prepareExecutionPlan(fixture.planContext, {
@@ -1784,22 +1780,17 @@ describe("catalog pin \u2014 prepare source lineage and replay", () => {
       }),
     );
     expect(refusal.code).toBe("catalog.execution-pin-conflict");
-    expect(detailsOf(refusal).verified_source_stores).toEqual([]);
+    expect(detailsOf(refusal)).toMatchObject({
+      pin_store_id: historical.store_id,
+      catalog_store_id: execution.storeId,
+    });
     expect((await sealedPinFacts(fixture.context)).pinJson).toBe(JSON.stringify(historical));
   });
 
-  test("catalog pin: a verified migration publication proves the historical source", async () => {
-    const fixture = await completionFixture("pin-lineage-verified");
+  test("catalog pin: a pin on the active catalog store is re-frozen on the current revision", async () => {
+    const fixture = await completionFixture("pin-lineage-refrozen");
     const execution = await readExecutionState(fixture.context);
-    const authority = await readCollaborationAuthority(fixture.context);
     const sealed = await sealedPinFacts(fixture.context);
-    const historical: CatalogExecutionPin = {
-      store_id: execution.storeId,
-      entity_revision: 1,
-      document_hash: sealed.inputHash,
-      relation_hash: "0".repeat(64),
-    };
-    await seedSealedPin(fixture.context, historical);
     await registerCatalogEntity(
       fixture.context,
       {
@@ -1809,12 +1800,18 @@ describe("catalog pin \u2014 prepare source lineage and replay", () => {
         rootKind: "plans",
         relativePath: `plans/${fixture.planId}.md`,
       },
-      { operationId: "register-lineage-verified", actor: ACTOR },
+      { operationId: "register-lineage-refrozen", actor: ACTOR },
     );
-    await recordActiveCutover(fixture.context, execution.storeId);
+    const stale: CatalogExecutionPin = {
+      store_id: execution.storeId,
+      entity_revision: 7,
+      document_hash: sealed.inputHash,
+      relation_hash: "0".repeat(64),
+    };
+    await seedSealedPin(fixture.context, stale);
 
     const prepared = await prepareExecutionPlan(fixture.planContext, {
-      operationId: "prepare-lineage-verified",
+      operationId: "prepare-lineage-refrozen",
       session: fixture.session,
       expected: await fixture.token(),
       planId: fixture.planId,
@@ -1822,16 +1819,18 @@ describe("catalog pin \u2014 prepare source lineage and replay", () => {
     });
     expect(prepared.replayed).toBe(false);
     const stored = JSON.parse((await sealedPinFacts(fixture.context)).pinJson!) as CatalogExecutionPin;
-    expect(stored.store_id).toBe(authority.storeId);
+    expect(stored.store_id).toBe(execution.storeId);
     expect(stored.entity_revision).toBe(1);
+    expect(stored.document_hash).toBe(sealed.inputHash);
+    expect(stored.relation_hash).not.toBe(stale.relation_hash);
   });
 
   test("catalog pin: an active catalog missing the pinned plan refuses instead of clearing the pin", async () => {
     const fixture = await completionFixture("pin-missing-entity");
-    const authority = await readCollaborationAuthority(fixture.context);
+    const execution = await readExecutionState(fixture.context);
     const sealed = await sealedPinFacts(fixture.context);
     const pinned: CatalogExecutionPin = {
-      store_id: authority.storeId,
+      store_id: execution.storeId,
       entity_revision: 1,
       document_hash: sealed.inputHash,
       relation_hash: "0".repeat(64),
@@ -1848,7 +1847,7 @@ describe("catalog pin \u2014 prepare source lineage and replay", () => {
       }),
     );
     expect(refusal.code).toBe("catalog.execution-pin-conflict");
-    expect(detailsOf(refusal).catalog_store_id).toBe(authority.storeId);
+    expect(detailsOf(refusal).catalog_store_id).toBe(execution.storeId);
     expect((await sealedPinFacts(fixture.context)).pinJson).toBe(JSON.stringify(pinned));
 
     await registerCatalogEntity(
@@ -1871,64 +1870,61 @@ describe("catalog pin \u2014 prepare source lineage and replay", () => {
     });
     expect(prepared.replayed).toBe(false);
     const stored = JSON.parse((await sealedPinFacts(fixture.context)).pinJson!) as CatalogExecutionPin;
-    expect(stored.store_id).toBe(authority.storeId);
+    expect(stored.store_id).toBe(execution.storeId);
     expect(stored.entity_revision).toBe(1);
   });
 
-  test("catalog pin: an unchanged prepare under a new operation id still validates historical lineage", async () => {
+  test("catalog pin: an unchanged prepare under a new operation id revalidates the pin", async () => {
     const fixture = await completionFixture("pin-unchanged-lineage");
     const execution = await readExecutionState(fixture.context);
+    const authority = await readCollaborationAuthority(fixture.context);
     const sealed = await sealedPinFacts(fixture.context);
-    const historical: CatalogExecutionPin = {
-      store_id: execution.storeId,
+    const config = {
+      worktreePath: fixture.worktreePath,
+      workingBranch: `feature/${COMPLETION_PLAN}`,
+      findingsCleanup: "allow-residual" as const,
+    };
+    const foreign: CatalogExecutionPin = {
+      store_id: authority.storeId,
       entity_revision: 1,
       document_hash: sealed.inputHash,
       relation_hash: "0".repeat(64),
     };
-    await seedSealedPin(fixture.context, historical);
+    await seedSealedPin(fixture.context, foreign);
 
     const refusal = await refusalOf(async () =>
       prepareExecutionPlan(fixture.planContext, {
-        operationId: "prepare-unchanged-unproven",
+        operationId: "prepare-unchanged-foreign",
         session: fixture.session,
         expected: await fixture.token(),
         planId: fixture.planId,
-        operation: {
-          kind: "prepare",
-          config: {
-            worktreePath: fixture.worktreePath,
-            workingBranch: `feature/${COMPLETION_PLAN}`,
-            findingsCleanup: "allow-residual",
-          },
-        },
+        operation: { kind: "prepare", config },
       }),
     );
     expect(refusal.code).toBe("catalog.execution-pin-conflict");
-    expect(detailsOf(refusal).verified_source_stores).toEqual([]);
-    expect((await sealedPinFacts(fixture.context)).pinJson).toBe(JSON.stringify(historical));
+    expect(detailsOf(refusal)).toMatchObject({
+      pin_store_id: foreign.store_id,
+      catalog_store_id: execution.storeId,
+    });
+    expect((await sealedPinFacts(fixture.context)).pinJson).toBe(JSON.stringify(foreign));
 
-    await recordActiveCutover(fixture.context, execution.storeId);
+    const historical: CatalogExecutionPin = { ...foreign, store_id: execution.storeId };
+    await seedSealedPin(fixture.context, historical);
     const satisfied = await prepareExecutionPlan(fixture.planContext, {
-      operationId: "prepare-unchanged-verified",
+      operationId: "prepare-unchanged-pinned",
       session: fixture.session,
       expected: await fixture.token(),
       planId: fixture.planId,
-      operation: {
-        kind: "prepare",
-        config: {
-          worktreePath: fixture.worktreePath,
-          workingBranch: `feature/${COMPLETION_PLAN}`,
-          findingsCleanup: "allow-residual",
-        },
-      },
+      operation: { kind: "prepare", config },
     });
     expect(satisfied.recovery?.outcome).toBe("already-satisfied");
     expect((await sealedPinFacts(fixture.context)).pinJson).toBe(JSON.stringify(historical));
   });
 
-  test("catalog pin: the read path refuses an unproven historical pin and accepts a verified migration", async () => {
+  test("catalog pin: the read path refuses a foreign pin and accepts the active catalog store", async () => {
     const fixture = await completionFixture("pin-read-lineage");
     const execution = await readExecutionState(fixture.context);
+    const authority = await readCollaborationAuthority(fixture.context);
     const sealed = await sealedPinFacts(fixture.context);
     await registerCatalogEntity(
       fixture.context,
@@ -1941,34 +1937,33 @@ describe("catalog pin \u2014 prepare source lineage and replay", () => {
       },
       { operationId: "register-read-lineage", actor: ACTOR },
     );
-    const historical: CatalogExecutionPin = {
-      store_id: execution.storeId,
+    const foreign: CatalogExecutionPin = {
+      store_id: authority.storeId,
       entity_revision: 1,
       document_hash: sealed.inputHash,
       relation_hash: "0".repeat(64),
     };
-    const row = {
-      id: fixture.planId,
-      title: `Plan ${fixture.planId}`,
-      file: `plans/${fixture.planId}.md`,
-      status: "Todo",
-      metadata: { catalog_pin: historical },
-    };
-    const read = () =>
+    const read = (pin: CatalogExecutionPin) =>
       readExecutionCatalogPin({
         harnessRoot: fixture.context.harnessDir,
         workflowId: COMPLETION_WORKFLOW,
         planId: fixture.planId,
-        row,
+        row: {
+          id: fixture.planId,
+          title: `Plan ${fixture.planId}`,
+          file: `plans/${fixture.planId}.md`,
+          status: "Todo",
+          metadata: { catalog_pin: pin },
+        },
       });
 
-    const unproven = await read();
+    const unproven = await read(foreign);
     expect(unproven.source).toBe("row");
-    expect(unproven.conflict).not.toBeNull();
-    expect(unproven.conflict).toContain("verified migration source");
+    expect(unproven.conflict).toContain("not the active catalog store");
+    expect(unproven.conflict).toContain(execution.storeId);
 
-    await recordActiveCutover(fixture.context, execution.storeId);
-    const verified = await read();
+    const historical: CatalogExecutionPin = { ...foreign, store_id: execution.storeId };
+    const verified = await read(historical);
     expect(verified.conflict).toBeNull();
     expect(verified.pin).toEqual(historical);
     expect(verified.catalog_moved).toBe(false);

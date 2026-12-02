@@ -282,6 +282,33 @@ describe("mstar catalog import", () => {
   });
 });
 
+describe("mstar project identity verbs", () => {
+  test("project register/update/show own identity while catalog names the retired route", async () => {
+    const { workspace, harness } = await harnessFixture("project-verbs-");
+    await ensureCollaborationAuthority({ harnessDir: harness });
+    const refused = runCli(["catalog", "register", "--kind", "project", "--id", "proj-a", "--title", "Project Alpha",
+      "--root-kind", "projects", "--path", "proj-a", "--actor", "project-manager", "--operation-id", "reg-project"], workspace);
+    expect(refused.exitCode).toBe(1);
+    const refusedEnvelope = jsonOf(refused);
+    expect(refusedEnvelope).toMatchObject({ command: "catalog.register", code: "catalog.invalid-entity" });
+    expect(JSON.stringify(refusedEnvelope.details)).toContain("mstar project register");
+
+    const registered = runCli(["project", "register", "--project", "proj-a", "--title", "Project Alpha",
+      "--operation", "project-register"], workspace);
+    expect(registered.exitCode).toBe(0);
+    expect(jsonOf(registered).data).toMatchObject({ projectId: "proj-a", revision: 1, changed: true });
+
+    const shown = runCli(["project", "show", "--project", "proj-a"], workspace);
+    expect(shown.exitCode).toBe(0);
+    expect(jsonOf(shown).data).toMatchObject({ project: { projectId: "proj-a", title: "Project Alpha", revision: 1 } });
+
+    const updated = runCli(["project", "update", "--project", "proj-a", "--title", "Project Beta", "--expect", "1",
+      "--operation", "project-update"], workspace);
+    expect(updated.exitCode).toBe(0);
+    expect(jsonOf(updated).data).toMatchObject({ projectId: "proj-a", revision: 2, changed: true });
+  });
+});
+
 describe("mstar catalog domain verbs", () => {
   test("register, link, show and update follow the catalog contract", async () => {
     const { workspace, harness } = await harnessFixture("verbs-");
@@ -298,26 +325,27 @@ describe("mstar catalog domain verbs", () => {
     "--actor", "project-manager",
     "--operation-id", "reg-1", ], workspace,);
     expect(registered.exitCode).toBe(0);
-    expect(jsonOf(registered).data).toEqual({ kind: "document", id: "doc-contract", revision: 1, storeRevision: 1 });
+    expect(jsonOf(registered).data).toEqual({ kind: "document", id: "doc-contract", revision: 1, catalogRevision: 1 });
 
-    const project = runCli(["catalog",
+    const other = runCli(["catalog",
     "register",
-    "--kind", "project",
-    "--id", "proj-a",
-    "--title", "Project Alpha",
-    "--root-kind", "projects",
-    "--path", "proj-a",
+    "--kind", "document",
+    "--id", "doc-other",
+    "--title", "Other",
+    "--root-kind", "specs",
+    "--path", "other.md",
+    "--document-kind", "spec",
     "--actor", "project-manager",
     "--operation-id", "reg-2", ], workspace,);
-    expect(project.exitCode).toBe(0);
+    expect(other.exitCode).toBe(0);
 
     const linked = runCli(["catalog",
     "link",
     "--from-kind", "document",
     "--from-id", "doc-contract",
-    "--relation", "belongs-to",
-    "--to-kind", "project",
-    "--to-id", "proj-a",
+    "--relation", "spec-ref",
+    "--to-kind", "document",
+    "--to-id", "doc-other",
     "--actor", "project-manager",
     "--operation-id", "lnk-1", ], workspace,);
     expect(linked.exitCode).toBe(0);
@@ -330,7 +358,7 @@ describe("mstar catalog domain verbs", () => {
     // A one-row read keeps the resolved location and digest a page omits.
     expect(shown.entity.absolutePath.endsWith("/specs/contract.md")).toBe(true);
     expect(shown.entity).toHaveProperty("sourceHash");
-    expect(shown.links).toEqual([{ fromKind: "document", fromId: "doc-contract", relation: "belongs-to", toKind: "project", toId: "proj-a", ordinal: null }]);
+    expect(shown.links).toEqual([{ fromKind: "document", fromId: "doc-contract", relation: "spec-ref", toKind: "document", toId: "doc-other", ordinal: null }]);
 
     // A stale revision is a domain refusal, not a usage error.
     const stale = runCli(["catalog",
@@ -355,11 +383,10 @@ describe("mstar catalog domain verbs", () => {
     expect(renamed.exitCode).toBe(0);
     expect((jsonOf(renamed).data as { revision: number }).revision).toBe(3);
 
-    const filtered = jsonOf(runCli(["catalog", "list", "--kind", "project"], workspace)).data as { total: number; items: Record<string, unknown>[] };
-    expect(filtered.total).toBe(1);
-    expect(filtered.items[0]).toMatchObject({ id: "proj-a", relativePath: "proj-a" });
-    expect(filtered.items[0]).not.toHaveProperty("absolutePath");
-    expect(filtered.items[0]).not.toHaveProperty("sourceHash");
+    const filtered = jsonOf(runCli(["catalog", "list", "--kind", "project"], workspace)).data as { total: number; items: Record<string, unknown>[]; authorityState: string };
+    expect(filtered.total).toBe(0);
+    expect(filtered.items).toEqual([]);
+    expect(filtered.authorityState).toBe("active");
 
     const missing = runCli(["catalog", "show", "plan", "no-such-plan"], workspace);
     expect(missing.exitCode).toBe(1);

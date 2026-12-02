@@ -6,6 +6,7 @@
  * and the real `node:sqlite` driver in per-test temporary harness roots. No
  * mock database exists anywhere in this proof.
  */
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as nodeOs from "node:os";
@@ -31,8 +32,9 @@ import {
 } from "./store-db.js";
 import { getCatalog as getCatalogFromIndex } from "./index.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
-import { initializeCollaborationStore, openCollaborationStore, writeCollaborationBinding } from "./collaboration-store.js";
-import { DatabaseSync } from "node:sqlite";
+import { readExecutionState } from "./execution-store.js";
+import { ensureCollaborationAuthority } from "./store-activation.js";
+import { registerProject, readProjectIdentity } from "./project.js";
 
 // The v1 `issues` table this fixture rebuilds, in migration 1's column shape.
 // Its severity CHECK deliberately carries the CURRENT vocabulary
@@ -76,45 +78,28 @@ afterAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
 });
 
-/**
- * A fresh temp workspace with a real `.mstar` harness root and an initialized
- * (active) store. Its context selects the harness explicitly, so adding its
- * own plans/ child cannot move either the database or the catalog root.
- */
-async function initialized(name: string): Promise<StoreContext> {
+/** The collaboration lane is deliberately never created; see packages/engine/src/catalog.ts. */
+async function initialized(name: string, mode: "local" | "remote" = "local"): Promise<StoreContext> {
   const workspace = mkdtempSync(join(ROOT, name));
   execFileSync("git", ["init", "-q"], { cwd: workspace, stdio: ["ignore", "ignore", "ignore"] });
   writeFileSync(
     join(workspace, ".mstarc"),
-    `[collaboration]\nmode=local\nrepo_id=catalog-${workspace.toLowerCase().replace(/[^a-z0-9._-]+/g, "-")}\n`,
+    `[collaboration]\nmode=${mode}\nrepo_id=catalog-${workspace.toLowerCase().replace(/[^a-z0-9._-]+/g, "-")}\n`,
   );
   mkdirSync(join(workspace, ".mstar"), { recursive: true });
   const context: StoreContext = { harnessDir: join(workspace, ".mstar") };
   const handle = await initializeStore(context);
   handle.close();
-  const location = resolveCollaborationLocation(context);
-  await initializeCollaborationStore(location);
-  const lane = new DatabaseSync(location.dbPath);
-  let storeId = "";
-  let epoch = 0;
-  try {
-    lane.prepare("update collaboration_meta set authority_state = 'active', activated_at = ? where id = 1").run(
-      new Date().toISOString(),
-    );
-    const row = lane.prepare("select store_id, authority_epoch from collaboration_meta where id = 1").get() as
-      | { store_id?: unknown; authority_epoch?: unknown }
-      | undefined;
-    if (typeof row?.store_id === "string") storeId = row.store_id;
-    if (typeof row?.authority_epoch === "number") epoch = row.authority_epoch;
-  } finally {
-    lane.close();
-  }
-  writeCollaborationBinding(context, { repoKey: location.repoKey, mode: location.mode, storeId, epoch, binding: "active" });
   return context;
 }
 
 function op(operationId: string, extra: Partial<CatalogOperation> = {}): CatalogOperation {
   return { operationId, actor: "project-manager", ...extra };
+}
+
+async function project(context: StoreContext, id: string, title = `Project ${id}`): Promise<void> {
+  await ensureCollaborationAuthority(context);
+  await registerProject(context, { projectId: id, title }, { operationId: `test-project-${id}` });
 }
 
 function doc(id: string, overrides: Partial<CatalogEntityInput> = {}): CatalogEntityInput {
@@ -162,10 +147,10 @@ describe("catalog registration identity", () => {
   test("the composite (kind,id) stays stable across updates and identical replays are no-ops", async () => {
     const context = await initialized("identity-");
     const created = await registerCatalogEntity(context, doc("doc-1"), op("reg-1"));
-    expect(created).toEqual({ kind: "document", id: "doc-1", revision: 1, storeRevision: 1 });
+    expect(created).toEqual({ kind: "document", id: "doc-1", revision: 1, catalogRevision: 1 });
 
     const updated = await updateCatalogEntity(context, { kind: "document", id: "doc-1" }, { title: "Renamed" }, 1, op("upd-1"));
-    expect(updated).toEqual({ kind: "document", id: "doc-1", revision: 2, storeRevision: 2 });
+    expect(updated).toEqual({ kind: "document", id: "doc-1", revision: 2, catalogRevision: 2 });
 
     const detail = await getCatalogFromIndex(context, { kind: "document", id: "doc-1" });
     expect(detail.entity.id).toBe("doc-1");
@@ -181,9 +166,78 @@ describe("catalog registration identity", () => {
       kind: "document",
       id: "doc-1",
       revision: 2,
-      storeRevision: 2,
+      catalogRevision: 2,
     });
     expect((await listCatalog(context, { kind: "document" })).total).toBe(1);
+  });
+
+  test("a relocated 5.0.1 journal receipt replays from its own after versions", async () => {
+    const context = await initialized("legacy-replay-");
+    await registerCatalogEntity(context, doc("doc-1"), op("legacy-op"));
+    const handle = await openStore(context, "write");
+    handle.db
+      .prepare("update catalog_operations set result_json = ?, after_versions_json = ? where operation_id = 'legacy-op'")
+      .run(
+        JSON.stringify({ kind: "document", id: "doc-1", revision: 1, storeRevision: 41 }),
+        JSON.stringify({ storeRevision: 41, catalogRevision: 7 }),
+      );
+    handle.close();
+    const replay = await registerCatalogEntity(context, doc("doc-1"), op("legacy-op"));
+    expect(replay).toEqual({ kind: "document", id: "doc-1", revision: 1, catalogRevision: 7 });
+    expect(replay).not.toHaveProperty("storeRevision");
+  });
+
+  test("a pre-cutover link receipt replays unchanged instead of store.operation-conflict", async () => {
+    const context = await initialized("legacy-link-replay-");
+    await registerCatalogEntity(context, doc("doc-1"), op("legacy-link-a"));
+    await registerCatalogEntity(context, doc("doc-2"), op("legacy-link-b"));
+    // see packages/engine/src/catalog.ts requestHash for the pre-cutover fingerprint.
+    const from = { kind: "document" as const, id: "doc-1" };
+    const to = { kind: "document" as const, id: "doc-2" };
+    const legacyPayload = {
+      from,
+      relation: "spec-ref",
+      to,
+      ordinal: null,
+      operationId: "legacy-link",
+      actor: "project-manager",
+      expectedRevision: undefined,
+    };
+    const legacyHash = createHash("sha256")
+      .update(`linkCatalogEntities\n${JSON.stringify(legacyPayload)}`, "utf8")
+      .digest("hex");
+    const handle = await openStore(context, "write");
+    try {
+      handle.db.prepare(
+        "insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, " +
+          "after_versions_json, result_json, created_at, updated_at) values (?, ?, 'committed', '{}', ?, ?, ?, ?, ?)",
+      ).run(
+        "legacy-link",
+        legacyHash,
+        JSON.stringify({ storeRevision: 0, catalogRevision: 2 }),
+        JSON.stringify({ storeRevision: 0, catalogRevision: 3 }),
+        JSON.stringify({ kind: "document", id: "doc-1", revision: 2, catalogRevision: 3 }),
+        "2026-11-01T00:00:00.000Z",
+        "2026-11-01T00:00:00.000Z",
+      );
+    } finally {
+      handle.close();
+    }
+    const replay = await linkCatalogEntities(context, { from, relation: "spec-ref", to }, op("legacy-link"));
+    expect(replay).toEqual({ kind: "document", id: "doc-1", revision: 2, catalogRevision: 3 });
+  });
+
+  test("a journal row without an after catalog revision is store.corrupt", async () => {
+    const context = await initialized("legacy-replay-corrupt-");
+    await registerCatalogEntity(context, doc("doc-1"), op("legacy-corrupt"));
+    const handle = await openStore(context, "write");
+    handle.db
+      .prepare("update catalog_operations set after_versions_json = ? where operation_id = 'legacy-corrupt'")
+      .run(JSON.stringify({ storeRevision: 3 }));
+    handle.close();
+    await expect(registerCatalogEntity(context, doc("doc-1"), op("legacy-corrupt"))).rejects.toMatchObject({
+      code: "store.corrupt",
+    });
   });
 
   test("reusing an operationId with a different request refuses store.operation-conflict", async () => {
@@ -233,15 +287,57 @@ describe("catalog registration identity", () => {
     expect(page.items.map((item) => item.id)).toEqual(["doc-original"]);
   });
 
-  test("the execution store's state never gates the collaboration catalog", async () => {
+  test("catalog verbs need no collaboration database in local mode", async () => {
+    const context = await initialized("no-lane-local-");
+    const lanePath = resolveCollaborationLocation(context).dbPath;
+    expect(existsSync(lanePath)).toBe(false);
+    await registerCatalogEntity(context, doc("doc-1"), op("no-lane-1"));
+    await registerCatalogEntity(context, doc("doc-2"), op("no-lane-2"));
+    await linkCatalogEntities(
+      context,
+      { from: { kind: "document", id: "doc-2" }, relation: "spec-ref", to: { kind: "document", id: "doc-1" } },
+      op("no-lane-3"),
+    );
+    await updateCatalogEntity(context, { kind: "document", id: "doc-1" }, { title: "Local" }, 1, op("no-lane-4"));
+    expect((await listCatalog(context, { kind: "document" })).total).toBe(2);
+    expect((await getCatalog(context, { kind: "document", id: "doc-1" })).entity.title).toBe("Local");
+    expect(existsSync(lanePath)).toBe(false);
+  });
+
+  test("catalog verbs behave identically in remote mode without a collaboration selection", async () => {
+    const remoteContext = await initialized("no-lane-remote-", "remote");
+    const localContext = await initialized("parity-local-");
+    for (const context of [remoteContext, localContext]) {
+      await registerCatalogEntity(context, doc("doc-1"), op("parity-1"));
+      await updateCatalogEntity(context, { kind: "document", id: "doc-1" }, { title: "Parity" }, 1, op("parity-2"));
+    }
+    const remote = await getCatalog(remoteContext, { kind: "document", id: "doc-1" });
+    const local = await getCatalog(localContext, { kind: "document", id: "doc-1" });
+    expect({ ...remote.entity, absolutePath: "", registeredAt: "", updatedAt: "" }).toEqual({
+      ...local.entity,
+      absolutePath: "",
+      registeredAt: "",
+      updatedAt: "",
+    });
+    expect(remote.catalogRevision).toBe(local.catalogRevision);
+  });
+
+  test("a staged store serves catalog reads read-only and refuses writes", async () => {
     const context = await initialized("staged-");
     await registerCatalogEntity(context, doc("doc-1"), op("staged-1"));
     const handle = await openStore(context, "write");
     handle.db.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
     handle.close();
-    const second = await registerCatalogEntity(context, doc("doc-2"), op("staged-2"));
-    expect(second.id).toBe("doc-2");
-    expect((await listCatalog(context, { kind: "document" })).total).toBe(2);
+    const page = await listCatalog(context);
+    expect(page).toMatchObject({ total: 1, authorityState: "staged" });
+    const detail = await getCatalog(context, { kind: "document", id: "doc-1" });
+    expect(detail).toMatchObject({ authorityState: "staged", entity: { id: "doc-1" } });
+    await expect(registerCatalogEntity(context, doc("doc-2"), op("staged-2"))).rejects.toMatchObject({
+      code: "store.not-active",
+    });
+    await expect(
+      updateCatalogEntity(context, { kind: "document", id: "doc-1" }, { title: "Nope" }, 1, op("staged-3")),
+    ).rejects.toMatchObject({ code: "store.not-active" });
   });
 
   test("unknown vocabulary and invalid identity are refused without storing", async () => {
@@ -268,6 +364,84 @@ describe("catalog registration identity", () => {
   });
 });
 
+describe("catalog project boundary", () => {
+  test("catalog register/update refuse project identity; list/show exclude it without a lane", async () => {
+    const context = await initialized("project-boundary-");
+    await expect(
+      registerCatalogEntity(
+        context,
+        { kind: "project", id: "proj-a", title: "Alpha", rootKind: "projects", relativePath: "proj-a" },
+        op("project-boundary-1"),
+      ),
+    ).rejects.toMatchObject({
+      code: "catalog.invalid-entity",
+      details: { kind: "project", recovery: expect.stringContaining("mstar project register") },
+    });
+    await expect(
+      updateCatalogEntity(context, { kind: "project", id: "proj-a" }, { title: "Renamed" }, 1, op("project-boundary-2")),
+    ).rejects.toMatchObject({
+      code: "catalog.invalid-entity",
+      details: { recovery: expect.stringContaining("mstar project register") },
+    });
+    expect(await listCatalog(context, { kind: "project" })).toMatchObject({
+      items: [],
+      links: [],
+      total: 0,
+      catalogRevision: 0,
+      authorityState: "active",
+    });
+    await expect(getCatalog(context, { kind: "project", id: "proj-a" })).rejects.toMatchObject({
+      code: "catalog.not-found",
+      message: expect.stringContaining("mstar project show"),
+    });
+    expect(existsSync(resolveCollaborationLocation(context).dbPath)).toBe(false);
+  });
+
+  test("catalog link resolves a project endpoint through the collaboration authority and keeps other links file-free", async () => {
+    const context = await initialized("project-link-");
+    await registerCatalogEntity(context, plan("plan-a", "plan-a.md"), op("project-link-1"));
+    await expect(
+      linkCatalogEntities(
+        context,
+        { from: { kind: "plan", id: "plan-a" }, relation: "belongs-to", to: { kind: "project", id: "proj-a" } },
+        op("project-link-2"),
+      ),
+    ).rejects.toMatchObject({ code: "collaboration.not-initialized" });
+    expect((await getCatalog(context, { kind: "plan", id: "plan-a" })).links).toEqual([]);
+
+    await project(context, "proj-a", "Alpha");
+    await expect(
+      linkCatalogEntities(
+        context,
+        { from: { kind: "plan", id: "plan-a" }, relation: "belongs-to", to: { kind: "project", id: "proj-ghost" } },
+        op("project-link-3"),
+      ),
+    ).rejects.toMatchObject({ code: "catalog.link-refused", message: expect.stringContaining("proj-ghost") });
+
+    expect(
+      await linkCatalogEntities(
+        context,
+        { from: { kind: "plan", id: "plan-a" }, relation: "belongs-to", to: { kind: "project", id: "proj-a" } },
+        op("project-link-4"),
+      ),
+    ).toEqual({ kind: "plan", id: "plan-a", revision: 2, catalogRevision: 2 });
+    expect((await getCatalog(context, { kind: "plan", id: "plan-a" })).links).toEqual([
+      { fromKind: "plan", fromId: "plan-a", relation: "belongs-to", toKind: "project", toId: "proj-a", ordinal: null },
+    ]);
+    expect((await readProjectIdentity(context, "proj-a"))?.revision).toBe(1);
+
+    const noLane = await initialized("project-link-none-");
+    await registerCatalogEntity(noLane, plan("plan-b", "plan-b.md"), op("project-link-none-1"));
+    await registerCatalogEntity(noLane, doc("doc-b"), op("project-link-none-2"));
+    await linkCatalogEntities(
+      noLane,
+      { from: { kind: "plan", id: "plan-b" }, relation: "spec-ref", to: { kind: "document", id: "doc-b" } },
+      op("project-link-none-3"),
+    );
+    expect(existsSync(resolveCollaborationLocation(noLane).dbPath)).toBe(false);
+  });
+});
+
 describe("catalog revision conflicts", () => {
   test("a stale, absent or unknown-key update rolls back with nothing changed", async () => {
     const context = await initialized("revision-conflict-");
@@ -287,23 +461,28 @@ describe("catalog revision conflicts", () => {
     const after = await getCatalog(context, { kind: "document", id: "doc-1" });
     expect(after.entity).toEqual(before.entity);
     expect(after.links).toEqual(before.links);
-    expect(after.storeRevision).toBe(before.storeRevision);
+    expect(after.catalogRevision).toBe(before.catalogRevision);
 
-    const reader = await openCollaborationStore(context, "read");
+    const reader = await openStore(context, "read");
     const journaled = reader.db
       .prepare("select count(*) as n from catalog_operations where operation_id in ('rev-2','rev-3','rev-4')")
       .get() as { n: number };
-    const meta = reader.db.prepare("select revision, catalog_revision from collaboration_meta where id = 1").get() as {
+    const meta = reader.db.prepare("select revision, catalog_revision from store_meta where id = 1").get() as {
       revision: number;
       catalog_revision: number;
     };
     reader.close();
     expect(journaled.n).toBe(0);
-    expect(meta).toEqual({ revision: 1, catalog_revision: 1 });
+    expect(meta).toEqual({ revision: 0, catalog_revision: 1 });
   });
 
-  test("catalog_revision advances only for published catalog mutations", async () => {
+  test("catalog_revision advances only for published catalog mutations and never moves the execution root", async () => {
     const context = await initialized("catalog-revision-");
+    const rootToken = (await readExecutionState(context)).token;
+    const before = await openStore(context, "read");
+    const rootBefore = before.db.prepare("select revision from execution_meta where id = 1").get() as { revision: number };
+    const storeBefore = before.db.prepare("select revision from store_meta where id = 1").get() as { revision: number };
+    before.close();
     await registerCatalogEntity(context, doc("doc-1"), op("cr-1"));
     await updateCatalogEntity(context, { kind: "document", id: "doc-1" }, { title: "T2" }, 1, op("cr-2"));
     await registerCatalogEntity(context, doc("doc-1"), op("cr-3")); // counted no-op
@@ -311,26 +490,25 @@ describe("catalog revision conflicts", () => {
       updateCatalogEntity(context, { kind: "document", id: "doc-1" }, { title: "T3" }, 1, op("cr-4")),
     ).rejects.toMatchObject({ code: "catalog.revision-conflict" });
 
-    const reader = await openCollaborationStore(context, "read");
-    const meta = reader.db.prepare("select revision, catalog_revision from collaboration_meta where id = 1").get() as {
+    const reader = await openStore(context, "read");
+    const meta = reader.db.prepare("select revision, catalog_revision from store_meta where id = 1").get() as {
       revision: number;
       catalog_revision: number;
     };
+    const execution = reader.db.prepare("select revision from execution_meta where id = 1").get() as { revision: number };
     const issued = reader.db.prepare("select count(*) as n from catalog_operations").get() as { n: number };
     reader.close();
-    expect(meta).toEqual({ revision: 2, catalog_revision: 2 });
+    expect(meta).toEqual({ revision: storeBefore.revision, catalog_revision: 2 });
+    expect(execution.revision).toBe(rootBefore.revision);
     expect(issued.n).toBe(3);
+    expect((await readExecutionState(context)).token).toEqual(rootToken);
   });
 });
 
 describe("catalog relation integrity", () => {
   test("allowed pairs store and read back; ill-typed, dangling and self relations are refused", async () => {
     const context = await initialized("links-");
-    await registerCatalogEntity(
-      context,
-      { kind: "project", id: "proj-a", title: "Alpha", rootKind: "projects", relativePath: "proj-a" },
-      op("lnk-1"),
-    );
+    await project(context, "proj-a", "Alpha");
     await registerCatalogEntity(context, plan("plan-a", "plan-a.md"), op("lnk-2"));
     await registerCatalogEntity(context, doc("doc-spec"), op("lnk-3"));
 
@@ -339,7 +517,7 @@ describe("catalog relation integrity", () => {
       { from: { kind: "plan", id: "plan-a" }, relation: "belongs-to", to: { kind: "project", id: "proj-a" } },
       op("lnk-4"),
     );
-    expect(membership).toEqual({ kind: "plan", id: "plan-a", revision: 2, storeRevision: 4 });
+    expect(membership).toEqual({ kind: "plan", id: "plan-a", revision: 2, catalogRevision: 3 });
     const specRef = await linkCatalogEntities(
       context,
       { from: { kind: "plan", id: "plan-a" }, relation: "spec-ref", to: { kind: "document", id: "doc-spec" }, ordinal: 1 },
@@ -353,7 +531,7 @@ describe("catalog relation integrity", () => {
         { from: { kind: "plan", id: "plan-a" }, relation: "spec-ref", to: { kind: "document", id: "doc-spec" }, ordinal: 1 },
         op("lnk-6"),
       ),
-    ).toEqual({ kind: "plan", id: "plan-a", revision: 3, storeRevision: 5 });
+    ).toEqual({ kind: "plan", id: "plan-a", revision: 3, catalogRevision: 4 });
 
     expect((await getCatalog(context, { kind: "plan", id: "plan-a" })).links).toEqual([
       { fromKind: "plan", fromId: "plan-a", relation: "belongs-to", toKind: "project", toId: "proj-a", ordinal: null },
@@ -411,28 +589,25 @@ describe("catalog relation integrity", () => {
     expect((await getCatalog(context, { kind: "document", id: "doc-spec" })).links).toHaveLength(1);
   });
 
-  test("the schema's own FKs and pair check refuse a raw dangling or ill-typed link", async () => {
+  test("the schema's own pair check refuses an ill-typed raw link and a project entity", async () => {
     const context = await initialized("link-schema-");
     await registerCatalogEntity(context, plan("plan-a", "plan-a.md"), op("raw-1"));
-    await registerCatalogEntity(
-      context,
-      { kind: "project", id: "proj-a", title: "Alpha", rootKind: "projects", relativePath: "proj-a" },
-      op("raw-2"),
-    );
+    await project(context, "proj-a", "Alpha");
     const handle = await openStore(context, "write");
-    expect(() =>
-      handle.db
-        .prepare(
-          "insert into catalog_links(from_kind, from_id, relation, to_kind, to_id, ordinal) " +
-            "values ('plan','plan-a','spec-ref','document','doc-ghost',null)",
-        )
-        .run(),
-    ).toThrow(/FOREIGN KEY/i);
+    // see packages/engine/src/store-db.ts MIGRATION_24_SQL for the pair-table guard.
     expect(() =>
       handle.db
         .prepare(
           "insert into catalog_links(from_kind, from_id, relation, to_kind, to_id, ordinal) " +
             "values ('project','proj-a','belongs-to','plan','plan-a',null)",
+        )
+        .run(),
+    ).toThrow(/CHECK/i);
+    expect(() =>
+      handle.db
+        .prepare(
+          "insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at) " +
+            "values ('project','proj-raw','Raw','projects','proj-raw','now','now')",
         )
         .run(),
     ).toThrow(/CHECK/i);
@@ -547,11 +722,7 @@ describe("catalog queries", () => {
   test("project and iteration membership come from belongs-to links, never a directory scan", async () => {
     const context = await initialized("membership-");
     const plansRoot = catalogRootDir(context, "plans");
-    await registerCatalogEntity(
-      context,
-      { kind: "project", id: "proj-a", title: "Alpha", rootKind: "projects", relativePath: "proj-a" },
-      op("mb-1"),
-    );
+    await project(context, "proj-a", "Alpha");
     await registerCatalogEntity(
       context,
       { kind: "iteration", id: "iter-a", title: "Iter A", rootKind: "iterations", relativePath: "iter-a" },
@@ -636,6 +807,8 @@ describe("migration 2", () => {
       "catalog_execution_bindings",
       "catalog_links",
       "catalog_operations",
+      "catalog_project_identity_legacy",
+      "catalog_relocation",
     ]);
     // The applied set carries exactly the compiled version ids, in order. The
     // recorded checksum column is provenance and is not compared.
@@ -679,7 +852,20 @@ describe("migration 2", () => {
     handle.db.exec(MIGRATION_1_ISSUES_SQL);
     handle.db.exec("create unique index issues_external_identity on issues(provider, external_id) where external_id is not null");
     handle.db.exec("create index issues_disposition on issues(project_id, disposition, severity)");
-    handle.db.exec("alter table provenance drop column origin");
+    // A post-v1 migration can also ALTER a table that survives the table drop
+    // above; strip those columns so the replay starts from the v1 shape. See
+    // packages/engine/src/store-db.ts MIGRATIONS for the added columns.
+    for (const migration of MIGRATIONS.filter((entry) => entry.version > 1)) {
+      for (const match of migration.sql.matchAll(/alter table ([a-z_][a-z0-9_]*) add column ([a-z_][a-z0-9_]*)/g)) {
+        const table = match[1] as string;
+        const column = match[2] as string;
+        if (!existingTables.has(table)) continue;
+        const present = (handle.db.prepare(`pragma table_info(${table})`).all() as { name: string }[]).some(
+          (info) => info.name === column,
+        );
+        if (present) handle.db.exec(`alter table ${table} drop column ${column}`);
+      }
+    }
     handle.close();
     expect((await openStore(context, "read")).schemaVersion).toBe(1);
 

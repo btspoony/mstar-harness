@@ -144,6 +144,13 @@ export type {
   RemoteResolution,
   RemoteStatus,
   RemoteWriteOrigin,
+  RemoteBatchAdmission,
+  RemoteBatchAdmissionItem,
+  RemoteBatchDispatch,
+  RemoteBatchDispatchTarget,
+  RemoteBatchLeftBehindItem,
+  RemoteBatchReceiptItem,
+  RemoteBatchReceiptResult,
   ScopeCapabilities,
   ScopeCheck,
   ScopeOutcome,
@@ -152,7 +159,9 @@ export type {
 } from "./collaboration-remote.js";
 export {
   abandonRemoteIntent,
+  admitRemoteBatch,
   bindRemoteAuthority,
+  dispatchRemoteBatch,
   dispatchRemoteIntent,
   frozenIntent,
   ingestRemoteObservation,
@@ -165,13 +174,14 @@ export {
   readPendingIntents,
   readRemoteIntent,
   readRemoteStatus,
+  recordRemoteBatchReceipt,
   recordRemoteReceipt,
   reconcileRemoteIntent,
   remoteEventHead,
 } from "./collaboration-remote.js";
+export type { RemoteMigrationIssue, RemoteMigrationManifest } from "./collaboration-migration.js";
+export { REMOTE_MIGRATION_BATCH_LIMIT, exportRemoteMigration, manifestDigestOf } from "./collaboration-migration.js";
 export type {
-  RemoteCatalogLinks,
-  RemoteCatalogRow,
   RemoteIssueRead,
   RemoteProjectEvidence,
   RemoteReadView,
@@ -446,19 +456,31 @@ export type {
   ProjectBindingRead,
   ProjectBindingReceipt,
   ProjectBindingTarget,
+  ProjectErrorCode,
+  ProjectIdentity,
+  ProjectIdentityLifecycle,
+  ProjectMutation,
+  ProjectPatch,
+  ProjectReceipt,
   ProjectRegisterDoc,
   ProjectRegisterEntry,
+  ProjectRegisterInput,
 } from "./project.js";
 export {
   BindingError,
   PROJECT_REFERENCES_DIR,
   PROJECT_REGISTER_FILE,
+  ProjectError,
   _DEFAULT_PROJECT,
   bindProject,
   findingsCleanupGate,
   listProjectReferenceFiles,
   observePlanFindings,
+  projectExists,
   readProjectBinding,
+  readProjectIdentity,
+  registerProject,
+  updateProject,
   validateProjectRegister,
 } from "./project.js";
 export type { HarnessDocKind, ValidateStatusWriteDocOptions } from "./gates.js";
@@ -797,7 +819,21 @@ export {
   writeDshSessionBinding,
 } from "./host-state-store.js";
 export { rowValidationRoute } from "./workflow.js";
-export { advanceSchemaWithGeneratedAttestation, upgradeStoreMinimal, type MinimalStoreUpgradeResult } from "./store-upgrade-minimal.js";
+export {
+  advanceSchemaWithGeneratedAttestation,
+  assertNoOpenCompositeReservations,
+  upgradeStoreMinimal,
+  type MinimalStoreUpgradeResult,
+  type OpenCompositeReservation,
+} from "./store-upgrade-minimal.js";
+export {
+  completeCatalogRelocation,
+  preflightUpgrade,
+  readCatalogRelocationReceipt,
+  relocateCatalogHome,
+  type CatalogRelocationPlan,
+  type CatalogRelocationReceipt,
+} from "./catalog-relocation.js";
 // Coordinator-only execution authority: version tokens, registration,
 // current coordinator binding and required workflow/plan reads.
 export type {
@@ -840,11 +876,16 @@ export { mutateExecutionPlan } from "./execution-coordination.js";
 export type {
   CollaborationCompositeEffects,
   CollaborationEffectReceipt,
+  CompositeAbandonReceipt,
   CompositeIntent,
   CompositeKey,
   CompositeKind,
 } from "./collaboration-operations.js";
-export { remoteCompositeEntryOperationId, remoteCompositeOperationId } from "./collaboration-operations.js";
+export {
+  abandonCompositeReservation,
+  remoteCompositeEntryOperationId,
+  remoteCompositeOperationId,
+} from "./collaboration-operations.js";
 // §3 the WORKFLOW-level surface: the closed `WorkflowExecutionOperation` union
 // (phase, lifecycle, execution-policy, integration-worktree, delivery) plus the
 // explicit coordinator recovery bootstrap — the one transition that replaces a
@@ -883,8 +924,6 @@ export type {
 export {
   IssueError,
   appendOccurrence,
-  assertIssueLinkVocabulary,
-  assertIssueTriageVocabulary,
   assertIssueWriteSeat,
   captureIssue,
   closeIssue,
@@ -911,10 +950,34 @@ export {
   vocabularyMap,
 } from "./issue.js";
 export {
+  ISSUE_BATCH_JSON_SCHEMA,
+  ISSUE_BATCH_LIMIT,
+  ISSUE_BATCH_OPS,
+  ISSUE_BATCH_SCHEMA,
+  issuePayloadSchema,
+  parseIssueBatch,
+  parseIssuePayload,
+  payloadForms,
+  type IssueBatchManifest,
+  type IssueBatchOpName,
+  type IssueBatchOperation,
+  type IssueBatchPayloadError,
+  type IssuePayloadError,
+  type IssuePayloadSpec,
+  type PayloadForm,
+} from "./issue-payload-schema.js";
+export {
+  batchIssues,
+  type IssueBatchReceipt,
+  type IssueBatchResult,
+} from "./issue-batch.js";
+export {
   moveHandoffDocumentSchema,
   remoteAdoptionDocumentSchema,
+  remoteBatchReceiptDocumentSchema,
   remoteBindDocumentSchema,
   remoteForkObservationDocumentSchema,
+  remoteMigrationManifestSchema,
   remoteObserveDocumentSchema,
   remoteReceiptDocumentSchema,
   remoteReconcileDocumentSchema,
@@ -1273,6 +1336,8 @@ export type {
   BackupReceipt,
   CollaborationBackupImage,
   InstalledConsumerAttestation,
+  LegacyRetirementEntry,
+  LegacyRetirementRow,
   PreCutoverBackupReceipt,
   RepositoryBackupReceipt,
   RetiredRegister,
@@ -1298,6 +1363,13 @@ export {
   backupStore,
   currentAuthorityHandle,
   ensureCollaborationAuthority,
+  assertDiscardLegacyApplicable,
+  activateStagedExecutionStore,
+  markLegacyRetirementCause,
+  markLegacyRetirementMoved,
+  planLegacyRetirement,
+  readLegacyRetirement,
+  retireLegacyInputs,
   restoreCollaborationBackup,
   retireStoreSources,
   StoreActivationError,

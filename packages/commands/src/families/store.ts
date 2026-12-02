@@ -1,5 +1,5 @@
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
-import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
@@ -9,21 +9,39 @@ import {
   activateCollaborationCutover,
   activateStore,
   activationReceiptFor,
+  abandonCompositeReservation,
   appliedReceiptFor,
   applyCollaborationCutover,
   applyStoreMigration,
+  assertNoOpenCompositeReservations,
   backupPreCutoverStore,
   backupRepositoryStores,
   ensureCollaborationAuthority,
+  assertDiscardLegacyApplicable,
+  activateStagedExecutionStore,
   initializeStore,
+  markLegacyRetirementCause,
+  markLegacyRetirementMoved,
+  openStore,
+  planLegacyRetirement,
+  readLegacyRetirement,
+  retireLegacyInputs,
+  storeDbPath,
+  type LegacyRetirementRow,
   planCollaborationCutover,
   planStoreMigration,
   resolveProcessHarnessDir,
   adoptCollaborationBinding,
+  admitRemoteBatch,
+  dispatchRemoteBatch,
+  exportRemoteMigration,
+  recordRemoteBatchReceipt,
   restoreCollaborationBackup,
   retireStoreSources,
   upgradeExistingCollaborationStore,
   advanceSchemaWithGeneratedAttestation,
+  preflightUpgrade,
+  relocateCatalogHome,
   upgradeStoreMinimal,
   validateActivationAttestation,
   bindRemoteAuthority,
@@ -40,7 +58,9 @@ import { z } from "zod";
 import { getStoreRemoteOutboxCommandDefinitions } from "./store-remote-outbox.js";
 import {
   remoteAdoptionDocumentSchema,
+  remoteBatchReceiptDocumentSchema,
   remoteBindDocumentSchema,
+  remoteMigrationManifestSchema,
   remoteObserveDocumentSchema,
 } from "../store-remote-documents.js";
 import { resolveCliPath } from "../host-health.js";
@@ -71,6 +91,7 @@ const inputSchema = z.object({
   attestation: z.string().optional(),
   out: z.string().optional(),
   preCutover: z.boolean().optional(),
+  discardLegacy: z.boolean().optional(),
   backup: z.string().optional(),
   expectStore: z.string().optional(),
   operator: z.string().optional(),
@@ -82,15 +103,21 @@ const inputSchema = z.object({
   project: z.string().optional(),
   issue: z.string().optional(),
   operation: z.string().optional(),
+  reason: z.string().optional(),
+  migrationId: z.string().optional(),
+  from: z.coerce.number().int().nonnegative().optional(),
+  batch: z.string().optional(),
+  next: z.boolean().optional(),
 });
 type StoreInput = z.infer<typeof inputSchema>;
-const verbs = ["init", "upgrade", "migrate", "backup", "activate", "retire"] as const;
-const collaborationVerbs = ["plan", "apply", "activate", "restore", "adopt"] as const;
-const remoteVerbs = ["status", "bind", "observe", "adopt-issue"] as const;
+const verbs = ["init", "upgrade", "migrate", "backup", "activate", "retire", "composite-abandon"] as const;
+const collaborationVerbs = ["plan", "apply", "activate", "restore", "adopt", "migrate-export"] as const;
+const remoteVerbs = ["status", "bind", "observe", "adopt-issue", "migrate-admit", "migrate-dispatch", "migrate-receipt"] as const;
 
 const optionFlags: Record<keyof StoreInput, string> = {
   harness: "--harness <path>", apply: "--apply", manifest: "--manifest <path>", attestation: "--attestation <absolute-json>", out: "--out <path>",
   preCutover: "--pre-cutover",
+  discardLegacy: "--discard-legacy",
   backup: "--backup <path>",
   expectStore: "--expect-store <store-id>",
   operator: "--operator <name>",
@@ -102,6 +129,11 @@ const optionFlags: Record<keyof StoreInput, string> = {
   project: "--project <local-project-id>",
   issue: "--issue <provider-issue-id>",
   operation: "--operation <uuid>",
+  reason: "--reason <text>",
+  migrationId: "--migration-id <uuid>",
+  from: "--from <index>",
+  batch: "--batch <uuid>",
+  next: "--next",
 };
 
 function ok(id: string, data: unknown): CommandEnvelope {
@@ -112,6 +144,7 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
   const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string"
     ? error.code
     : `${id}.internal-error`;
+  const facts = engineErrorFacts(error);
   if (id === "store.upgrade" && (code === "store.upgrade-dsh-ack-unmatched" || code === "execution.delivery-declaration-required" || code === "execution.workflow-skip-unmatched" || code === "execution.compass-skip-unmatched")) {
     return refusalEnvelope({ command: id, status: "usage", code, exitCode: 2, message });
   }
@@ -124,7 +157,7 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
       code,
       exitCode: 1,
       message,
-      recovery: engineErrorFacts(error).recovery ?? (id === "store.init" && (code === "remote.unavailable" || code === "remote.selector-unavailable")
+      recovery: facts.recovery ?? (id === "store.init" && (code === "remote.unavailable" || code === "remote.selector-unavailable")
         ? "Store init never creates a remote cache: access to the canonical origin and the protected selector ref is the prerequisite, and the checkout is inspected with mstar path resolve. Then check mstar store collaboration remote status --harness <abs>, have the Host Agent verify the selected scope, complete the reviewed bind with mstar store collaboration remote bind --harness <abs> --input <file|->, and retry mstar store init --harness <abs>."
         : id === "store.init" && code === "collaboration.stale-binding"
         ? "Store init never creates or adopts an authority this checkout is not bound to: inspect the checkout with mstar path resolve and correct its origin or .mstarc mode. A remote checkout whose selector moved or whose binding is stale re-establishes its cache with mstar store collaboration remote bind --harness <abs> --input <file|->, then retries mstar store init --harness <abs>. A local or mirror checkout that holds no finalized binding for its own published authority adopts it with mstar store collaboration adopt --harness <abs> --expect-store <store-id>; a checkout that now resolves to another repository starts a new checkout instead."
@@ -153,6 +186,14 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
                         ? "Resolve the scope again with mstar path resolve and correct the configured origin or .mstarc mode; a checkout that must bind an already published authority uses mstar store collaboration adopt --harness <abs> --expect-store <store-id>, and store init is never the binding route; a bound checkout is never retargeted by editing its mode."
         : code === "remote.selector-unavailable" || code === "remote.unavailable" || code === "collaboration.observation-incomplete" || code === "collaboration.observation-stale"
           ? "Restore Git access to the canonical origin and the protected selector ref, then inspect mstar store collaboration remote status --harness <abs>; the Host Agent refreshes the scope and resubmits mstar store collaboration remote observe --input <file|->. A required read is never answered from local rows."
+          : code === "migration.output-exists"
+            ? "Choose a new absolute --out path: a migration manifest is create-only and never overwrites an existing file. The existing file is unchanged."
+          : code === "remote.operation-conflict"
+            ? "A recorded migration item already carries different content under this migration id. Restore the recorded content, or export the changed project under a NEW --migration-id; only a provably-unsent abandoned attempt is re-admitted, and its window re-run is that retry."
+          : code === "migration.publish-failed"
+            ? "Resolve the named filesystem condition (permissions, space or a missing directory), then rerun the same migrate-export with the same --out; no temp file remains and any existing file is unchanged."
+          : code === "remote.intent-not-found" || code === "remote.dispatch-refused"
+            ? "An intent ahead of this batch is not dispatchable. Read it with mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>; settle an uncertain send with outbox-reconcile, a recorded fork with outbox-resolve, or a pre-send item with outbox-abandon, then rerun the same migrate-admit with the same --from."
           : code === "remote.input-invalid" || code === "remote.scope-mismatch" || code === "remote.denied" || code === "remote.revoked" || code === "remote.unsafe-fidelity"
               ? "Correct the document or the host's verified tenant/team/project scope, permissions and field fidelity, then resubmit mstar store collaboration remote bind|observe --input <file|-> for the checked selector commit and generation."
               : code === "store.upgrade-attestation-missing"
@@ -188,38 +229,106 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
                           : id === "store.activate"
                             ? "Align the migration manifest and activation state to the same verified store state. Run mstar store activate --manifest <path> --operator <name>."
                             : "Resolve the retirement preconditions and recorded activation evidence named by the diagnostic. Run mstar store retire."),
+      // The guard's refusal is only actionable with the rows it names; every
+      // discard-legacy refusal carries its reason, moved and remaining inputs.
+      // see docs/specs/architecture/collaboration-authority.md
+      ...(code === "store.upgrade-composite-open" ||
+      (typeof facts.details?.reason === "string" && facts.details.reason.startsWith("discard-legacy-"))
+        ? { details: facts.details }
+        : {}),
     });
+}
+
+type LegacyWorkspaceInput = {
+  kind: "project-register" | "status" | "workflow-snapshot" | "iteration-index";
+  path: string;
+  execution: boolean;
+};
+
+function legacyWorkspaceInputs(harnessDir: string): LegacyWorkspaceInput[] {
+  const inputs: LegacyWorkspaceInput[] = [];
+  const projectsDir = path.join(harnessDir, "projects");
+  if (existsSync(projectsDir)) {
+    for (const entry of readdirSync(projectsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+      const residualsPath = path.join(projectsDir, entry.name, "residuals.json");
+      if (existsSync(residualsPath)) inputs.push({ kind: "project-register", path: residualsPath, execution: false });
+    }
+  }
+  const statusPath = path.join(harnessDir, "status.json");
+  if (existsSync(statusPath)) inputs.push({ kind: "status", path: statusPath, execution: true });
+  const workflowsDir = path.join(harnessDir, "workflows");
+  if (existsSync(workflowsDir)) {
+    for (const entry of readdirSync(workflowsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+      const snapshotPath = path.join(workflowsDir, entry.name, "snapshot.json");
+      if (existsSync(snapshotPath)) inputs.push({ kind: "workflow-snapshot", path: snapshotPath, execution: true });
+    }
+  }
+  const iterationsIndex = path.join(harnessDir, "iterations", "README.md");
+  if (existsSync(iterationsIndex)) inputs.push({ kind: "iteration-index", path: iterationsIndex, execution: false });
+  return inputs;
 }
 
 function findLegacyWorkspaceFact(harnessDir: string): string | null {
   const storePath = path.join(harnessDir, "store.db");
   if (existsSync(storePath)) return `a store already exists at ${storePath} — inspect it with mstar status validate instead of initializing`;
-  const projectsDir = path.join(harnessDir, "projects");
-  if (existsSync(projectsDir)) {
-    for (const entry of readdirSync(projectsDir, { withFileTypes: true })) {
-      if (entry.isDirectory() && !entry.isSymbolicLink()) {
-        const residualsPath = path.join(projectsDir, entry.name, "residuals.json");
-        if (existsSync(residualsPath)) return `legacy catalog data exists at ${residualsPath} and prevents store initialization`;
-      }
-    }
-  }
-  const statusPath = path.join(harnessDir, "status.json");
-  if (existsSync(statusPath)) return `legacy execution state exists at ${statusPath} and prevents store initialization. For a fresh workspace, run "mstar harness scaffold" then "mstar store init"; to preserve historical file state, run "mstar store upgrade --operator <name> --harness <control-root>"`;
-  const workflowsDir = path.join(harnessDir, "workflows");
-  if (existsSync(workflowsDir)) {
-    for (const entry of readdirSync(workflowsDir, { withFileTypes: true })) {
-      if (entry.isDirectory() && !entry.isSymbolicLink()) {
-        const snapshotPath = path.join(workflowsDir, entry.name, "snapshot.json");
-        if (existsSync(snapshotPath)) return `legacy execution state exists at ${snapshotPath} and prevents store initialization. For a fresh workspace, run "mstar harness scaffold" then "mstar store init"; to preserve historical file state, run "mstar store upgrade --operator <name> --harness <control-root>"`;
-      }
-    }
-  }
-  const iterationsIndex = path.join(harnessDir, "iterations", "README.md");
-  if (existsSync(iterationsIndex)) {
-    return `legacy catalog data exists at ${iterationsIndex} and prevents store initialization`;
-  }
-  return null;
+  const first = legacyWorkspaceInputs(harnessDir)[0];
+  if (first === undefined) return null;
+  if (!first.execution) return `legacy catalog data exists at ${first.path} and prevents store initialization`;
+  return (
+    `legacy execution state exists at ${first.path} and prevents store initialization. For a fresh workspace, run ` +
+    `"mstar harness scaffold" then "mstar store init"; to preserve historical file state, run ` +
+    `"mstar store upgrade --operator <name> --harness <control-root>"`
+  );
 }
+
+function legacyPreflightRefusal(detail: string, cause: unknown): StoreError {
+  return Object.assign(
+    new StoreError(
+      "store.upgrade-state-changed",
+      `the legacy-input preflight failed (${detail}: ${cause instanceof Error ? cause.message : String(cause)}); ` +
+        `no execution store was created or changed.`,
+      { reason: "discard-legacy-preflight-failed" },
+    ),
+    {
+      recovery:
+        "repair the legacy input layout (a readable projects/, workflows/ or iterations/ directory and readable input files), then rerun mstar store init --discard-legacy --harness <abs>",
+    },
+  );
+}
+
+/**
+ * Enumerate and readability-check every blocking legacy input BEFORE any store
+ * is created, so an unusable layout leaves no fresh staged store behind.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+function planLegacyInputs(
+  harnessDir: string,
+  epoch: number,
+): Array<{ kind: LegacyWorkspaceInput["kind"]; fromPath: string; toPath: string }> {
+  const root = path.join(harnessDir, "retired-legacy", String(epoch));
+  let inputs: LegacyWorkspaceInput[];
+  try {
+    inputs = legacyWorkspaceInputs(harnessDir);
+  } catch (error) {
+    throw legacyPreflightRefusal("the harness layout cannot be enumerated", error);
+  }
+  return inputs.map((input) => {
+    try {
+      if (!statSync(input.path).isFile()) throw new Error("not a regular file");
+      readFileSync(input.path);
+    } catch (error) {
+      throw legacyPreflightRefusal(`the legacy input ${input.path} is not a readable regular file`, error);
+    }
+    return {
+      kind: input.kind,
+      fromPath: input.path,
+      toPath: path.join(root, path.relative(harnessDir, input.path)),
+    };
+  });
+}
+
 function contextOf(input: StoreInput, invocation: InvocationContext): StoreContext {
   const resolved = resolveProcessHarnessDir(invocation.cwd, input.harness);
   const harnessDir = resolved ?? (input.harness === undefined ? invocation.cwd : path.resolve(input.harness));
@@ -304,6 +413,65 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
     const context = contextOf(input, invocation);
     switch (id) {
       case "store.init": {
+        if (input.discardLegacy === true) {
+          const { epoch: laneEpoch, resumed, needsPlan } = await assertDiscardLegacyApplicable(context);
+          // The layout preflight runs before any store exists, so a failing
+          // enumeration cannot leave a fresh zero-row staged store behind.
+          // see docs/specs/architecture/collaboration-authority.md
+          const plan = needsPlan ? planLegacyInputs(context.harnessDir, laneEpoch) : null;
+          const collaboration = await ensureCollaborationAuthority(context);
+          const freshStore = !existsSync(storeDbPath(context));
+          if (freshStore) {
+            (await initializeStore(context, { authorityState: "staged", legacyInputRetirement: "started" })).close();
+          }
+          const root = path.join(context.harnessDir, "retired-legacy", String(laneEpoch));
+          let discarded: LegacyRetirementRow[];
+          try {
+            discarded = await retireLegacyInputs(context, root, plan);
+          } catch (error) {
+            // A retirement that failed before recording any ledger row leaves no
+            // resume work; remove only the store this attempt created so a plain
+            // init or a retry is not blocked by a zero-row staged store.
+            // see docs/specs/architecture/collaboration-authority.md
+            if (freshStore) {
+              let rows: LegacyRetirementRow[] | null = null;
+              try {
+                rows = await readLegacyRetirement(context);
+              } catch {
+                rows = null;
+              }
+              if (rows !== null && rows.length === 0) {
+                const storePath = storeDbPath(context);
+                for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${storePath}${suffix}`, { force: true });
+              }
+            }
+            throw error;
+          }
+          const handle = await openStore(context, "read");
+          try {
+            return ok(id, {
+              storeId: handle.storeId,
+              epoch: handle.epoch,
+              schemaVersion: handle.schemaVersion,
+              authorityState: "active",
+              collaboration: {
+                repoKey: collaboration.repoKey,
+                mode: collaboration.mode,
+                storeId: collaboration.storeId,
+                epoch: collaboration.epoch,
+                state: collaboration.state,
+              },
+              discardedInputs: discarded.map((row) => ({
+                kind: row.kind,
+                from: row.fromPath,
+                to: row.toPath,
+                sha256: row.sha256,
+              })),
+              resumed,
+              executionRowsRestored: 0,
+            });
+          } finally { handle.close(); }
+        }
         const fact = findLegacyWorkspaceFact(context.harnessDir);
         if (fact !== null) throw new StoreError("store.already-exists", `${fact}. Nothing was created.`);
         const collaboration = await ensureCollaborationAuthority(context);
@@ -340,20 +508,24 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
             code: "store.upgrade-dsh-ack-unmatched",
           });
         }
+        await assertNoOpenCompositeReservations(context);
+        const resolvedAttestation = attestation === undefined ? undefined : validateActivationAttestation(attestation);
+        await preflightUpgrade(context);
+        let relocation = await relocateCatalogHome(context, {
+          operator,
+          attestation: resolvedAttestation,
+          advanceExecution: () =>
+            advanceSchemaWithGeneratedAttestation({ context, operator, attestation: resolvedAttestation }),
+        });
         const collaborationUpgrade = await upgradeExistingCollaborationStore(context, operator);
         try {
           await ensureCollaborationAuthority(context);
         } catch (error) {
           if (!(error instanceof StoreError) || error.code !== "collaboration.cutover-required") throw error;
-          const schemaVersion = await advanceSchemaWithGeneratedAttestation({
-            context,
-            operator,
-            attestation: attestation === undefined ? undefined : validateActivationAttestation(attestation),
-          });
           throw new StoreError(
             "collaboration.cutover-required",
             `${error.message.replace(/^\[[^\]]+\]\s*/, "")} ` +
-              `The execution schema now stands at version ${schemaVersion}, past the last released 4.9.x build's ceiling, ` +
+              `The execution schema now stands at version ${(await advanceSchemaWithGeneratedAttestation({ context, operator, attestation: resolvedAttestation }))}, past the last released 4.9.x build's ceiling, ` +
               `and it is never lowered: that build refuses this store as \`store.schema-unsupported\` even after the cutover. ` +
               `Complete the cutover ladder with this newer build.`,
           );
@@ -368,7 +540,11 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
           ...(input.ackSkipCompass === undefined ? {} : { acknowledgedCompassSkips: input.ackSkipCompass }),
           ...(input.delivery === undefined ? {} : { deliveryDeclarations: input.delivery }),
         });
-        return ok(id, collaborationUpgrade === null ? upgraded : { ...upgraded, collaboration: collaborationUpgrade });
+        return ok(id, {
+          ...upgraded,
+          ...(collaborationUpgrade === null ? {} : { collaboration: collaborationUpgrade }),
+          ...(relocation === null ? {} : { relocation }),
+        });
       }
       case "store.backup": {
         const out = outputPath(input.out, invocation.cwd) ?? defaultBackupManifestPath(context.harnessDir);
@@ -417,6 +593,17 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
         const receipt = await retireStoreSources(context, activation);
         const report = publishReport(outputPath(input.out, invocation.cwd), receipt);
         return ok(id, { ...receipt, out: report.out, reportError: report.reportError });
+      }
+      case "store.composite-abandon": {
+        requireInputs(input, ["operation", "operator", "reason"]);
+        return ok(
+          id,
+          await abandonCompositeReservation(context, {
+            operationId: required(input.operation, "--operation"),
+            operator: required(input.operator, "--operator"),
+            reason: required(input.reason, "--reason"),
+          }),
+        );
       }
       default: throw new Error(`unsupported store command ${id}`);
     }
@@ -480,6 +667,14 @@ async function executeCollaboration(id: string, input: StoreInput, invocation: I
       const report = writeReceipt(authority);
       return ok(id, { authority, manifestPath: receipt.manifestPath, receiptFile: report.out, reportError: report.reportError });
     }
+    if (verb === "migrate-export") {
+      const exported = await exportRemoteMigration(context, {
+        projectId: required(input.project, "--project"),
+        migrationId: required(input.migrationId, "--migration-id"),
+        out: absoluteFile(required(input.out, "--out"), "--out"),
+      });
+      return ok(id, exported);
+    }
     throw new SddScriptError(`unknown store collaboration verb ${verb}`, 2);
   } catch (error) {
     return refused(id, error);
@@ -494,6 +689,7 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
     activate: ["harness", "manifest", "operator", "attestation", "out"],
     restore: ["harness", "backup", "operator", "attestation", "out"],
     adopt: ["harness", "expectStore", "out"],
+    "migrate-export": ["harness", "project", "migrationId", "out"],
   };
   const optionKeys = optionsByVerb[verb];
   const shape = Object.fromEntries(optionKeys.map((key) => [key, true])) as { [Key in keyof StoreInput]?: true };
@@ -505,13 +701,20 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
     backup: "absolute path to the repository backup manifest `store backup` published (both verified images must still match it)",
     operator: "the invoking operator, recorded as the approving actor of this activation or restore",
     attestation: "absolute path to the operator's full ActivationAttestation JSON (a collaboration fence additionally requires its cutover block)",
-    out: "optional absolute path for the receipt or manifest this verb writes",
+    out: verb === "migrate-export"
+      ? "absolute path for the migration manifest this export writes; the document is create-only and never overwrites an existing file"
+      : "optional absolute path for the receipt or manifest this verb writes",
     expectStore: "optional store id this adoption must match (refuses any other live authority)",
+    project: "the local project id whose issues, history and milestones this export carries",
+    migrationId: "caller-owned lowercase UUID that keys every derived operation id; a new id is required for changed content",
   };
   const options = optionKeys.map((key) => ({
     key,
     flags: optionFlags[key],
-    required: key === "harness" || (key === "backup" && verb === "restore"),
+    required:
+      key === "harness" ||
+      (verb === "migrate-export" && (key === "project" || key === "migrationId" || key === "out")) ||
+      (key === "backup" && verb === "restore"),
     ...(optionHelp[key] === undefined ? {} : { help: optionHelp[key] }),
   }));
   const descriptions: Record<(typeof collaborationVerbs)[number], string> = {
@@ -520,6 +723,8 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
     activate: "Publish the verified target for this exact manifest after the operator's stop evidence: this resumes its own durable fence or replays its already committed activation, and never republishes another source's authority.",
     restore: "Restore the collaboration image of a verified pair into an ABSENT canonical target, create-only, with a bumped collaboration epoch and a recorded restore receipt. Never overwrites, quarantines or deletes an existing authority.",
     adopt: "Bind THIS checkout to an already published authority whose recorded lineage proves the exact live store and epoch. Mutates no collaboration data; refuses a missing, ambiguous or mismatched lineage and never overwrites a binding.",
+    "migrate-export":
+      "Read one project's issues, their five history members and its milestones from ONE deferred collaboration read transaction, then publish the portable manifest `remote migrate-admit` consumes. Exit 0 discloses {manifestDigest, issues, milestones, sourceRevision} only after a create-only publish; an existing --out refuses migration.output-exists and stays byte-identical, and any publish failure removes the temp file and exits non-zero. Identity, timestamps and revision are preserved, the document catalog is never carried, and a remote checkout is refused (export BEFORE the remote bind retires the lane).",
   };
   return {
     id,
@@ -578,6 +783,29 @@ async function executeRemote(id: string, input: StoreInput, invocation: Invocati
         adoption,
       }));
     }
+    if (verb === "migrate-admit") {
+      const manifest = await readRemoteJson(invocation, input.input, "--input");
+      return ok(id, await admitRemoteBatch(context, manifest, input.from, required(input.project, "--project")));
+    }
+    if (verb === "migrate-dispatch") {
+      if (input.operation !== undefined) {
+        if (input.batch !== undefined || input.next === true) {
+          throw new SddScriptError(
+            "migrate-dispatch takes either --operation <uuid> or --batch <uuid> --next, never both",
+            2,
+          );
+        }
+        return ok(id, await dispatchRemoteBatch(context, { operationId: input.operation }));
+      }
+      if (input.batch !== undefined && input.next === true) {
+        return ok(id, await dispatchRemoteBatch(context, { batchId: input.batch, next: true }));
+      }
+      throw new SddScriptError("migrate-dispatch needs --operation <uuid> or --batch <uuid> --next", 2);
+    }
+    if (verb === "migrate-receipt") {
+      const receipt = await readRemoteJson(invocation, input.input, "--input");
+      return ok(id, await recordRemoteBatchReceipt(context, receipt));
+    }
     throw new SddScriptError(`unknown store collaboration remote verb ${verb}`, 2);
   } catch (error) {
     return refused(id, error);
@@ -588,6 +816,8 @@ const remoteInputDocuments: Partial<Record<(typeof remoteVerbs)[number], z.ZodTy
   bind: remoteBindDocumentSchema,
   observe: remoteObserveDocumentSchema,
   "adopt-issue": remoteAdoptionDocumentSchema,
+  "migrate-admit": remoteMigrationManifestSchema,
+  "migrate-receipt": remoteBatchReceiptDocumentSchema,
 };
 
 function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition<StoreInput, unknown> {
@@ -597,15 +827,23 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
     bind: ["harness", "input"],
     observe: ["harness", "input"],
     "adopt-issue": ["harness", "project", "issue", "operation", "input"],
+    "migrate-admit": ["harness", "project", "input", "from"],
+    "migrate-dispatch": ["harness", "operation", "batch", "next"],
+    "migrate-receipt": ["harness", "input"],
   };
   const optionKeys = optionsByVerb[verb];
   const shape = Object.fromEntries(optionKeys.map((key) => [key, true])) as { [Key in keyof StoreInput]?: true };
   const optionHelp: Partial<Record<keyof StoreInput, string>> = {
     harness: "absolute path to this checkout's harness (the operation target, never discovered from the working directory)",
-    project: "the local project id this cache binds; native issue detail and adoption require it, and it is never guessed",
+    project: verb === "migrate-admit"
+      ? "the local project id this batch migrates; it must equal the manifest's projectId"
+      : "the local project id this cache binds; native issue detail and adoption require it, and it is never guessed",
     issue: "the exact immutable Linear provider issue id (a UUID, never a display id such as ENG-42)",
     operation: "caller-owned UUID for this adoption intent; unique across the repository",
     input: `path to the strict JSON document, or - for stdin; the document shape publishes as payloadSchemas.inputDocument in \`mstar schema --command ${id}\``,
+    from: "zero-based index into the manifest's issues; each admission admits at most 100 items, and the milestone set rides only with --from 0",
+    batch: "the batch id migrate-admit returned; with --next it dispatches the batch's next enqueued item",
+    next: "dispatch the batch's next enqueued item (requires --batch); the suffix stays enqueued for later dispatches",
   };
   const descriptions: Record<(typeof remoteVerbs)[number], string> = {
     status:
@@ -616,17 +854,30 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
       "Accept one verification/observation submission and replace one project's cache evidence atomically. A negative check records the invalidation and returns its named refusal; a partial snapshot is stored as partial. It never creates or adopts an issue.",
     "adopt-issue":
       "Validate a strict adoption document against the exact observed, UNMARKED native issue and freeze it as ONE durable outbox intent under --operation. The returned state is the durable fact: an enqueued intent is not an adopted issue. A marked or differently referenced issue refuses, and no title, native status or caller-supplied project adopts.",
+    "migrate-admit":
+      "Admit one bounded migration window from ONE complete observation. Every window item is identified by its migration key (migrationId + issueRef, or migrationId + milestones) and reports state outstanding|content-changed|rebound|rebased|observed-binding|replayed: a never-recorded row is frozen; a provably-unsent abandoned item is re-admitted under attempt + 1; an enqueued row whose content changed is abandoned with reason content-changed and refrozen at attempt + 1; an unchanged enqueued row from an older observation is rebound into the new batch (same operation id, attempt and frozen request); a milestone project-replace whose frozen journal head moved is rebased at attempt + 1 with the current head (an unchanged head rebinds, a source milestone id already present refuses remote.scope-mismatch, and under a multi-head journal a milestone set that needs an unsent request reports journal-fork with its row untouched while the issue items proceed); an issue reference the new observation already binds is proved only by a confirmed local row (replayed) and otherwise reported as observed-binding: every enqueued row of that key is abandoned with reason observed-binding, nothing is frozen, and the owner is derived only from confirmed evidence with ownerProven false when none exists; the same observation replays idempotently. Items already in flight (unconfirmed) or forked (conflict) are reported in leftBehind and never touched, and a prior batch left with no enqueued item is marked superseded. Only the requested window is validated, so an observation carrying earlier windows' real effects is expected. A conflict that a confirmed repair has merged is exempt from the binding's FIFO; any other unsettled intent outside this migration refuses remote.dispatch-refused. No permit is issued here: every frozen item is enqueued with no attempt id, so a lost admission response is provably unsent — dispatch items from the returned batch. Items outside the window are not examined.",
+    "migrate-dispatch":
+      "Dispatch ONE enqueued item of an admitted migration batch: `--operation <uuid>` names the exact intent, `--batch <uuid> --next` takes the batch's next enqueued item. Only that item becomes unconfirmed (its own attempt id) and ONLY this first dispatch returns the single-item permit (projectKey, frozen request, admission observation, expiresAt, remaining enqueued count); the suffix stays enqueued. Batch-and-project membership is proved (`--next`/`--operation`), and a cross-project or non-member envelope refuses. Any later dispatch of that item returns its durable state {operationId, attemptId, state, requestHash} with no permit, even inside the window, and a moved observation, a closed window or revoked access refuses the next enqueued item with observation-stale, permit-expired or access-revoked without changing a row. A batch item is never dispatched through outbox-dispatch.",
+    "migrate-receipt":
+      "Settle every per-item outcome of one admitted batch in ONE transaction and invalidate the observation base at most once. A partial receipt is legal: unsettled items stay recoverable with outbox-reconcile, outbox-resolve or outbox-abandon.",
   };
   const effects: Record<(typeof remoteVerbs)[number], readonly CommandEffect[]> = {
     status: ["read"],
     bind: ["read", "write"],
     observe: ["read", "write"],
     "adopt-issue": ["read", "write"],
+    "migrate-admit": ["read", "write"],
+    "migrate-dispatch": ["read", "write"],
+    "migrate-receipt": ["read", "write"],
   };
   const options = optionKeys.map((key) => ({
     key,
     flags: optionFlags[key],
-    required: key === "harness" || (verb === "adopt-issue" && (key === "project" || key === "issue" || key === "operation" || key === "input")),
+    required:
+      key === "harness" ||
+      (verb === "migrate-receipt" && key === "input") ||
+      (verb === "migrate-admit" && (key === "project" || key === "input")) ||
+      (verb === "adopt-issue" && (key === "project" || key === "issue" || key === "operation" || key === "input")),
     ...(optionHelp[key] === undefined ? {} : { help: optionHelp[key] }),
   }));
   return {
@@ -645,25 +896,33 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
 function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
   const verb = id.slice("store.".length) as (typeof verbs)[number];
   const optionsByVerb: Record<(typeof verbs)[number], (keyof StoreInput)[]> = {
-    init: ["harness"],
+    init: ["harness", "discardLegacy"],
     upgrade: ["harness", "operator", "operation", "attestation", "ackSkipDsh", "ackSkipWorkflow", "ackSkipCompass", "delivery"],
     backup: ["harness", "out", "preCutover"],
     migrate: ["harness", "apply", "manifest", "out"],
     activate: ["harness", "manifest", "operator", "attestation", "out"],
     retire: ["harness", "manifest", "out"],
+    "composite-abandon": ["harness", "operation", "operator", "reason"],
   };
   const optionKeys = optionsByVerb[verb]!;
   const attestationHelp = activationAttestationDocumentConstraints.map(({ path, rule }) => `${path}: ${rule}`).join(" ");
   const optionHelp: Partial<Record<keyof StoreInput, string>> = {
     harness: "project harness directory, including the canonical control root; defaults to discovery from the working directory",
+    discardLegacy:
+      "Move the legacy migration inputs that block store init to <harness>/retired-legacy/<epoch>/ (their bytes and sha256 are reported) and create the fresh execution store. Usable only while the execution store is missing, the collaboration lane is ACTIVE, and its recorded activation describes the live generation; any other state refuses store.upgrade-state-changed with reason discard-legacy-not-applicable before anything is created or moved. The same-manifest store activate then replays only the recorded catalog delta.",
     preCutover:
       "take the pre-cutover recovery point of a COMBINED store: one verified image of its own store.db, published beside --out as " +
       "<manifest>.execution.db under a manifest whose kind is `pre-cutover`. It refuses when a collaboration authority is ACTIVE, " +
       "because that store's recovery point is the verified pair (`store backup --out <abs-manifest>` without this flag), and it " +
       "refuses a destination that already holds a manifest or an image. No store collaboration restore accepts this manifest: it " +
       "is the operator's own copy of the combined store.",
-    operator: "the invoking operator, recorded on the generated attestation document (required for store activate; also the upgrade path's recorded operator)",
-    operation: "caller-owned operation id for this upgrade. The id is the idempotency key of the EXACT request: reissue a failed upgrade with the SAME value only when every option that shapes the request identity is unchanged. That identity is the operator, the source bytes and the declarations this run consumes \u2014 --ack-skip-workflow, --ack-skip-compass and --delivery \u2014 so adding or changing one of those is a different request and refuses execution.operation-conflict under the old id; omit this option (or pass a new id) for such a retry. --ack-skip-dsh alone is NOT part of that identity: a retry that adds only it under the same id replays the already-committed execution import instead of conflicting. Note that the store.upgrade-dsh-source-refused recovery also names the ids this run committed under --ack-skip-workflow, and THAT is request identity \u2014 so the full advertised retry omits this option. Either way the earlier receipt and its committed rows stay native facts.",
+    operator: verb === "composite-abandon"
+      ? "the operator recorded on the durable decline cause of this release"
+      : "the invoking operator, recorded on the generated attestation document (required for store activate; also the upgrade path's recorded operator)",
+    reason: "why this composite reservation is released; the reason is recorded on the durable decline cause of the terminal row",
+    operation: verb === "composite-abandon"
+      ? "the prepared composite reservation's operation id; the refusal of `store upgrade --operator <name>` names every open one, and `mstar store execution export` lists the ledger"
+      : "caller-owned operation id for this upgrade. The id is the idempotency key of the EXACT request: reissue a failed upgrade with the SAME value only when every option that shapes the request identity is unchanged. That identity is the operator, the source bytes and the declarations this run consumes \u2014 --ack-skip-workflow, --ack-skip-compass and --delivery \u2014 so adding or changing one of those is a different request and refuses execution.operation-conflict under the old id; omit this option (or pass a new id) for such a retry. --ack-skip-dsh alone is NOT part of that identity: a retry that adds only it under the same id replays the already-committed execution import instead of conflicting. Note that the store.upgrade-dsh-source-refused recovery also names the ids this run committed under --ack-skip-workflow, and THAT is request identity \u2014 so the full advertised retry omits this option. Either way the earlier receipt and its committed rows stay native facts.",
     attestation: verb === "upgrade"
       ? `absolute path to the operator's full ActivationAttestation JSON; optional — when a retired held claim exists and the file is omitted, the verb generates the operator document automatically. Supply it only to override that generated document. ${attestationHelp}`
       : `absolute path to the operator's full ActivationAttestation JSON; optional — when omitted the verb generates the document from live process facts (a Bun-driven run refuses: run the installed Node CLI). Supply it only to override that generated document. ${attestationHelp}`,
@@ -695,12 +954,15 @@ function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
       backup: ["read", "write"],
       activate: ["read", "write"],
       retire: ["read", "write"],
+      "composite-abandon": ["read", "write"],
     } satisfies Record<(typeof verbs)[number], readonly CommandEffect[]>)[verb],
     description: `${verb === "upgrade"
       ? "Open or create the issue store, import recognizable execution state, activate the authority, and report skipped items. The optional --ack-skip-workflow <id>... explicitly skips importing named workflows whose legacy source this run refuses: a registered source that is not a real in-root directory (a linked or non-directory path), a registered source whose nested bytes cannot be read as a workflow (a linked entry, a non-regular snapshot, a session path that is not a real directory, a plan row that is missing, duplicated or unconvertible), a converted v1 lifecycle whose converted plan rows cannot be imported, or a recognized legacy id the native authority already holds with NO retained import receipt for this run's exact source bytes. A collision this store's own retained import receipt already records as imported from these exact bytes is a proven replay: it needs no acknowledgement and reports verdict \"nothing-to-import\" with the id named in dispositions. Because source bytes cannot prove which --delivery/--ack-skip-compass input an earlier import consumed, a run that carries neither relies on those bytes alone (so an older receipt still proves the replay), while a run that carries either needs the receipt to record the same input or its colliding id stays unproven. A duplicated v1 plan id is that id's own refused, skippable source: the first row in stable order (plan id, owning lifecycle id, row ordinal) survives and --ack-skip-workflow <plan id> acknowledges losing exactly the later duplicate rows. The separate --ack-skip-compass <iteration-id>... answers a non-regular v1 iteration compass: the compass is not read, that iteration produces no lifecycle, and the plans it registered convert as standalone plan rows. Every skip is reported with its loss."
       : verb === "init"
-        ? "Initialize this checkout's execution store create-only with fresh identifiers. A remote checkout initializes execution ONLY, after the reviewed remote bind created and verified its cache under the checked selector generation; it never restores, copies or republishes a prior execution lane."
-        : `Store ${verb} operation.`} The canonical control root is a supported project harness.`,
+        ? "Initialize this checkout's execution store create-only with fresh identifiers. A remote checkout initializes execution ONLY, after the reviewed remote bind created and verified its cache under the checked selector generation; it never restores, copies or republishes a prior execution lane. With --discard-legacy, the legacy migration inputs that would otherwise refuse the initialization are moved to <harness>/retired-legacy/<epoch>/ (bytes and sha256 reported, execution rows restored: 0) — allowed only while the store is missing with an ACTIVE lane and a recorded activation."
+        : verb === "composite-abandon"
+          ? "Release ONE prepared composite reservation durably: the supported recovery for a live legacy execution-register/execution-import row, and a kind-agnostic route for a stuck issue-writing reservation. An absent or confirmed reservation refuses; on a remote checkout a durable provider intent retains the reservation; a local/mirror row records any already-committed collaboration component and never re-applies it. The terminal row is archived by `store upgrade` as evidence."
+          : `Store ${verb} operation.`} The canonical control root is a supported project harness.`,
     execute: (input, invocation) => execute(id, input, invocation),
   };
 }

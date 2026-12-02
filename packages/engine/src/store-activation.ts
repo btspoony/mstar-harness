@@ -89,12 +89,14 @@ import {
 import { ACTIVATION_PROTOCOL_VERSION, readDeclaredNodeFloor, writeJson } from "./core.js";
 import { provisionActivationDocument, type ProvisionProcessFacts } from "./activation-provisioning.js";
 import {
+  applyDeferredCatalogRows,
   insertMigrationPhaseRow,
   migrationManifestHash,
   readMigrationPhaseRow,
   readMigrationPhaseRows,
   receiptOfStoredApply,
   type MigrationManifest,
+  type MigrationPhaseRow,
   type MigrationReceipt,
   type StoredApply,
 } from "./store-migrate.js";
@@ -147,7 +149,8 @@ export type StoreActivationErrorCode =
   | "store.not-active"
   | "store.stale-epoch"
   | "store.migration-source-changed"
-  | "store.legacy-write-detected";
+  | "store.legacy-write-detected"
+  | "store.activation-catalog-pending";
 
 export class StoreActivationError extends Error {
   readonly code: StoreActivationErrorCode;
@@ -285,6 +288,9 @@ export type BackupReceipt = {
     transitions: number;
     catalogEntities?: number;
     catalogLinks?: number;
+    catalog_entities?: number;
+    catalog_links?: number;
+    catalog_operations?: number;
     migrationReceipts: number;
   };
   /** The source still held committed, not-yet-checkpointed WAL frames when copied. */
@@ -455,8 +461,15 @@ function countsOf(db: StoreDb): BackupReceipt["counts"] {
     transitions: countOf("issue_transitions"),
     migrationReceipts: countOf("migration_receipts"),
   };
-  if (tables.has("catalog_entities")) counts.catalogEntities = countOf("catalog_entities");
-  if (tables.has("catalog_links")) counts.catalogLinks = countOf("catalog_links");
+  if (tables.has("catalog_entities")) {
+    counts.catalogEntities = countOf("catalog_entities");
+    counts.catalog_entities = countOf("catalog_entities");
+  }
+  if (tables.has("catalog_links")) {
+    counts.catalogLinks = countOf("catalog_links");
+    counts.catalog_links = countOf("catalog_links");
+  }
+  if (tables.has("catalog_operations")) counts.catalog_operations = countOf("catalog_operations");
   return counts;
 }
 
@@ -751,6 +764,26 @@ export async function inspectBackupCopy(backupPath: string): Promise<BackupInspe
   } finally {
     db.close();
   }
+}
+
+const CATALOG_COUNT_KEYS = ["catalog_entities", "catalog_links", "catalog_operations"] as const;
+
+function executionCountsMatch(
+  image: Readonly<Record<string, number | undefined>>,
+  recorded: Readonly<Record<string, number | undefined>>,
+): boolean {
+  for (const key of CATALOG_COUNT_KEYS) {
+    const expected = recorded[key];
+    if (expected === undefined) {
+      if ((image[key] ?? 0) !== 0) return false;
+    } else if (image[key] !== expected) {
+      return false;
+    }
+  }
+  const keys = new Set([...Object.keys(image), ...Object.keys(recorded)]);
+  return [...keys].every((key) =>
+    (CATALOG_COUNT_KEYS as readonly string[]).includes(key) ? true : image[key] === recorded[key],
+  );
 }
 
 function sameCounts(a: BackupReceipt["counts"], b: BackupReceipt["counts"]): boolean {
@@ -1116,12 +1149,17 @@ async function inspectCollaborationImage(path: string, expected: Readonly<{ repo
         );
       }
     }
+    const metaColumns = new Set(
+      (db.prepare("pragma table_info(collaboration_meta)").all() as Array<{ name?: unknown }>).map((row) => String(row.name)),
+    );
     const meta = db
       .prepare(
-        "select repository_key, mode, store_id, authority_state, authority_epoch, revision, catalog_revision " +
-          "from collaboration_meta where id = 1",
+        "select repository_key, mode, store_id, authority_state, authority_epoch, revision" +
+          (metaColumns.has("catalog_revision") ? ", catalog_revision" : "") +
+          " from collaboration_meta where id = 1",
       )
       .get() as Record<string, unknown> | undefined;
+    const catalogRevision = metaColumns.has("catalog_revision") ? meta?.catalog_revision : 0;
     if (
       meta === undefined ||
       typeof meta.repository_key !== "string" ||
@@ -1130,7 +1168,7 @@ async function inspectCollaborationImage(path: string, expected: Readonly<{ repo
       (meta.authority_state !== "staged" && meta.authority_state !== "active") ||
       typeof meta.authority_epoch !== "number" ||
       typeof meta.revision !== "number" ||
-      typeof meta.catalog_revision !== "number"
+      typeof catalogRevision !== "number"
     ) {
       throw incompletePair(`The collaboration image ${path} records no readable collaboration_meta singleton.`);
     }
@@ -1164,7 +1202,7 @@ async function inspectCollaborationImage(path: string, expected: Readonly<{ repo
         state: meta.authority_state,
         schemaVersion: maxVersion,
         revision: meta.revision,
-        catalogRevision: meta.catalog_revision,
+        catalogRevision,
       },
       counts,
       operations,
@@ -2130,7 +2168,7 @@ export async function restoreCollaborationBackup(
     executionCopy.catalogRevision !== supplied.execution.catalogRevision ||
     executionCopy.schemaVersion !== supplied.execution.schemaVersion ||
     executionCopy.authorityState !== supplied.execution.authorityState ||
-    !sameCounts(executionCopy.counts, supplied.execution.counts)
+    !executionCountsMatch(executionCopy.counts, supplied.execution.counts)
   ) {
     throw incompletePair(
       `The execution image at ${executionImagePath} does not describe the generation the manifest records.`,
@@ -2148,6 +2186,45 @@ export async function restoreCollaborationBackup(
   ) {
     throw incompletePair(
       `The collaboration image at ${collaborationImagePath} does not describe the generation the manifest records.`,
+    );
+  }
+  if (collaborationInspection.authority.schemaVersion <= 7) {
+    const entities = collaborationInspection.counts.catalog_entities ?? 0;
+    const links = collaborationInspection.counts.catalog_links ?? 0;
+    const operations = collaborationInspection.counts.catalog_operations ?? 0;
+    if (entities > 0 || links > 0 || operations > 0) {
+      throw new StoreError(
+        "collaboration.restore-legacy-catalog",
+        `The collaboration image ${collaborationImagePath} records schema ${String(collaborationInspection.authority.schemaVersion)} ` +
+          `and still carries ${String(entities)} catalog entit(ies), ${String(links)} link(s) and ${String(operations)} journal ` +
+          `row(s). This build's lane never reads those tables, so restoring the image alone would put catalog evidence back into ` +
+          `a lane it does not read. Lay the pair back down with the release that wrote it (5.0.1: "mstar store execution ` +
+          `restore" + "mstar store collaboration restore" from this manifest), then run "mstar store upgrade --operator <name>" ` +
+          `from this build to relocate the catalog. Nothing was written.`,
+        {
+          catalog_entities: entities,
+          catalog_links: links,
+          catalog_operations: operations,
+          laneVersion: collaborationInspection.authority.schemaVersion,
+        },
+      );
+    }
+  }
+  if (collaborationInspection.authority.schemaVersion >= 8 && executionCopy.schemaVersion < 24) {
+    throw incompletePair(
+      `The collaboration image is at schema ${String(collaborationInspection.authority.schemaVersion)} while its execution image ` +
+        `predates the catalog home (schema ${String(executionCopy.schemaVersion)}); the pair is not one consistent snapshot.`,
+    );
+  }
+  if (
+    collaborationInspection.authority.schemaVersion <= 7 &&
+    ((executionCopy.counts.catalog_entities ?? 0) > 0 ||
+      (executionCopy.counts.catalog_links ?? 0) > 0 ||
+      (executionCopy.counts.catalog_operations ?? 0) > 0)
+  ) {
+    throw incompletePair(
+      `The execution image already carries catalog rows while its collaboration image is at v${String(collaborationInspection.authority.schemaVersion)}; ` +
+        `the pair would put the catalog in two authorities.`,
     );
   }
   assertNoPreparedCompositeOnImage(executionImagePath, { ledgerRequired: true });
@@ -2415,6 +2492,432 @@ function assertCausalBoundary(
  * published by a bootstrap. A combined source that still owns collaboration rows
  * is not a fresh scope: it directs to the reviewed cutover.
  */
+export type LegacyRetirementEntry = Readonly<{
+  kind: string;
+  fromPath: string;
+  toPath: string;
+  sha256: string;
+}>;
+
+export type LegacyRetirementRow = LegacyRetirementEntry &
+  Readonly<{ state: "pending" | "moved"; cause: string | null; movedAt: string | null }>;
+
+/**
+ * `store init --discard-legacy`'s precondition: the execution store is missing,
+ * OR it exists staged with this build's retirement ledger; the collaboration
+ * lane is ACTIVE and its recorded activation describes the live generation.
+ * Any other state refuses `store.upgrade-state-changed` with reason
+ * `discard-legacy-not-applicable` before anything is created or moved.
+ * Returns the lane epoch that names the retirement directory and whether an
+ * existing ledger is being resumed.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+export async function assertDiscardLegacyApplicable(
+  context: StoreContext,
+): Promise<{ epoch: number; resumed: boolean; needsPlan: boolean }> {
+  const notApplicable = (detail: string): StoreError =>
+    Object.assign(
+      new StoreError(
+        "store.upgrade-state-changed",
+        `--discard-legacy is only usable while the execution store is missing or staged with its retirement ledger, the ` +
+          `collaboration lane is ACTIVE, and its recorded activation describes the live generation (${detail}). ` +
+          `Nothing was created or moved.`,
+        { reason: "discard-legacy-not-applicable" },
+      ),
+      {
+        recovery:
+          "repair the state the diagnostic names until the execution store is missing (or staged with the retirement ledger) beside an ACTIVE collaboration lane with a recorded activation, then rerun mstar store init --discard-legacy --harness <abs>",
+      },
+    );
+  const storePath = storeDbPath(context);
+  let resumed = false;
+  let needsPlan = true;
+  if (existsSync(storePath)) {
+    let state: string | undefined;
+    let marker: string | null = null;
+    let ledgerRows = 0;
+    try {
+      const handle = await openStore(context, "read");
+      try {
+        const meta = handle.db.prepare("select authority_state, legacy_input_retirement from store_meta where id = 1").get() as
+          | { authority_state?: unknown; legacy_input_retirement?: unknown }
+          | undefined;
+        state = typeof meta?.authority_state === "string" ? meta.authority_state : undefined;
+        marker = typeof meta?.legacy_input_retirement === "string" ? meta.legacy_input_retirement : null;
+        const row = handle.db.prepare("select count(*) as n from legacy_input_retirement").get() as
+          | { n?: unknown }
+          | undefined;
+        ledgerRows = typeof row?.n === "number" ? row.n : 0;
+      } finally {
+        handle.close();
+      }
+    } catch {
+      throw notApplicable("the existing execution store cannot be read");
+    }
+    if (state !== "staged") throw notApplicable(`the execution store is ${state ?? "unreadable"}, not staged`);
+    if (marker !== "started" && ledgerRows === 0) {
+      throw notApplicable("the staged execution store records neither a retirement marker nor a retirement ledger");
+    }
+    resumed = true;
+    needsPlan = ledgerRows === 0;
+  }
+  let inspection: { storeId: string; epoch: number; state: string; activated: string | undefined };
+  try {
+    inspection = await readCollaborationStage(resolveCollaborationLocation(context), ({ db, authority }) => ({
+      storeId: authority.storeId,
+      epoch: authority.epoch,
+      state: authority.state,
+      activated: readMigrationPhaseRows(db, "activated").at(-1)?.resultJson,
+    }));
+  } catch {
+    throw notApplicable("no readable collaboration lane exists at the resolved path");
+  }
+  if (inspection.state !== "active") throw notApplicable(`the collaboration lane is ${inspection.state}, not ACTIVE`);
+  if (inspection.activated === undefined) throw notApplicable("the lane records no activation");
+  let recorded: { storeId?: unknown; epoch?: unknown };
+  try {
+    recorded = JSON.parse(inspection.activated) as { storeId?: unknown; epoch?: unknown };
+  } catch {
+    throw notApplicable("the recorded activation is unreadable");
+  }
+  if (recorded.storeId !== inspection.storeId || recorded.epoch !== inspection.epoch) {
+    throw notApplicable("the recorded activation does not describe the live lane generation");
+  }
+  return { epoch: inspection.epoch, resumed, needsPlan };
+}
+
+export async function readLegacyRetirement(context: StoreContext): Promise<LegacyRetirementRow[]> {
+  const handle = await openStore(context, "read");
+  try {
+    const rows = handle.db
+      .prepare(
+        "select from_path, kind, to_path, sha256, state, cause, moved_at from legacy_input_retirement order by rowid",
+      )
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      kind: String(row.kind),
+      fromPath: String(row.from_path),
+      toPath: String(row.to_path),
+      sha256: String(row.sha256),
+      state: row.state === "moved" ? "moved" : "pending",
+      cause: typeof row.cause === "string" ? row.cause : null,
+      movedAt: typeof row.moved_at === "string" ? row.moved_at : null,
+    }));
+  } finally {
+    handle.close();
+  }
+}
+
+/** Commit one `pending` row per blocking input; an existing row is kept (resume). */
+export async function planLegacyRetirement(
+  context: StoreContext,
+  entries: readonly LegacyRetirementEntry[],
+): Promise<void> {
+  if (entries.length === 0) return;
+  const handle = await openStore(context, "write");
+  try {
+    handle.db.exec("begin immediate");
+    try {
+      const insert = handle.db.prepare(
+        "insert or ignore into legacy_input_retirement(from_path, kind, to_path, sha256, state, cause, moved_at) " +
+          "values (?, ?, ?, ?, 'pending', NULL, NULL)",
+      );
+      for (const entry of entries) insert.run(entry.fromPath, entry.kind, entry.toPath, entry.sha256);
+      handle.db.exec("commit");
+    } catch (error) {
+      try {
+        handle.db.exec("rollback");
+      } catch {
+      }
+      throw error;
+    }
+  } finally {
+    handle.close();
+  }
+}
+
+/** Commit one moved input after its bytes are archived. */
+export async function markLegacyRetirementMoved(context: StoreContext, fromPath: string): Promise<void> {
+  const handle = await openStore(context, "write");
+  try {
+    handle.db.exec("begin immediate");
+    try {
+      const at = nowRfc3339();
+      const changed = handle.db
+        .prepare("update legacy_input_retirement set state = 'moved', cause = NULL, moved_at = ? where from_path = ? and state = 'pending'")
+        .run(at, fromPath);
+      if (affectedRows(changed) === 0) {
+        const row = handle.db.prepare("select state from legacy_input_retirement where from_path = ?").get(fromPath);
+        if (row === undefined) {
+          throw new StoreError("store.corrupt", `the retirement ledger records no input ${fromPath}`);
+        }
+      }
+      handle.db.exec("commit");
+    } catch (error) {
+      try {
+        handle.db.exec("rollback");
+      } catch {
+      }
+      throw error;
+    }
+  } finally {
+    handle.close();
+  }
+}
+
+/** Record why one pending input could not be retired, for the next attempt. */
+export async function markLegacyRetirementCause(
+  context: StoreContext,
+  fromPath: string,
+  cause: string,
+): Promise<void> {
+  const handle = await openStore(context, "write");
+  try {
+    handle.db.exec("begin immediate");
+    try {
+      handle.db
+        .prepare("update legacy_input_retirement set cause = ? where from_path = ? and state = 'pending'")
+        .run(cause, fromPath);
+      handle.db.exec("commit");
+    } catch (error) {
+      try {
+        handle.db.exec("rollback");
+      } catch {
+      }
+      throw error;
+    }
+  } finally {
+    handle.close();
+  }
+}
+
+function sha256OfFileBytes(filePath: string): string {
+  return createHash("sha256").update(readFileSync(filePath)).digest("hex");
+}
+
+function retirementPartition(rows: LegacyRetirementRow[]): {
+  moved: LegacyRetirementRow[];
+  remaining: LegacyRetirementRow[];
+} {
+  const moved = rows.filter((row) => row.state === "moved" || (!existsSync(row.fromPath) && existsSync(row.toPath)));
+  return { moved, remaining: rows.filter((row) => !moved.includes(row)) };
+}
+
+function retirementDestinationOccupied(toPath: string): StoreError {
+  return Object.assign(
+    new StoreError(
+      "store.upgrade-state-changed",
+      `the retirement destination ${toPath} already exists; nothing was created or moved`,
+      { reason: "discard-legacy-destination-occupied", path: toPath },
+    ),
+    {
+      recovery:
+        "move the occupied retirement file aside or choose a harness whose retired-legacy directory is free, then rerun mstar store init --discard-legacy --harness <abs>",
+    },
+  );
+}
+
+function retirementIncomplete(root: string, rows: LegacyRetirementRow[], cause: string): StoreError {
+  const { moved, remaining } = retirementPartition(rows);
+  return Object.assign(
+    new StoreError(
+      "store.upgrade-state-changed",
+      `the legacy-input retirement under ${root} did not complete (${cause}); ${String(moved.length)} input(s) are already ` +
+        `retired and ${String(remaining.length)} remain. The execution store is staged and no store activation was published.`,
+      { reason: "discard-legacy-retirement-incomplete", moved, remaining, cause },
+    ),
+    {
+      recovery:
+        "re-run mstar store init --discard-legacy --harness <abs> to finish the remaining moves; the execution store is activated only after every input is retired",
+    },
+  );
+}
+
+function retirementNeedsOperator(root: string, reason: string, detail: string, rows: LegacyRetirementRow[]): StoreError {
+  const { moved, remaining } = retirementPartition(rows);
+  return Object.assign(
+    new StoreError(
+      "store.upgrade-state-changed",
+      `the legacy-input retirement under ${root} needs operator intervention (${detail}); ${String(moved.length)} input(s) are ` +
+        `already retired and ${String(remaining.length)} remain. The execution store stays staged.`,
+      { reason, moved, remaining },
+    ),
+    {
+      recovery:
+        "restore the named input or its archived copy from your own copy (the bytes are the evidence), then re-run mstar store init --discard-legacy --harness <abs>",
+    },
+  );
+}
+
+function movePreservingBytes(from: string, to: string): void {
+  mkdirSync(dirname(to), { recursive: true });
+  try {
+    renameSync(from, to);
+    return;
+  } catch (error) {
+    const code = error !== null && typeof error === "object" && "code" in error ? error.code : undefined;
+    if (code !== "EXDEV") throw error;
+  }
+  const temp = `${to}.${String(process.pid)}.tmp`;
+  writeFileSync(temp, readFileSync(from));
+  const fd = openSync(temp, "r+");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(temp, to);
+  rmSync(from, { force: true });
+}
+
+/**
+ * Retire the inputs a pending activation blocks on through the v24
+ * `legacy_input_retirement` ledger: commit pending -> archive the bytes
+ * atomically -> commit moved. A partial retirement stays staged and resumable.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+export async function retireLegacyInputs(
+  context: StoreContext,
+  root: string,
+  plan: readonly { kind: string; fromPath: string; toPath: string }[] | null,
+): Promise<LegacyRetirementRow[]> {
+  let rows = await readLegacyRetirement(context);
+  if (rows.length === 0) {
+    if (plan === null) {
+      throw new StoreError(
+        "store.corrupt",
+        "the retirement ledger records no input and this attempt supplied no plan; nothing was retired.",
+      );
+    }
+    const entries: LegacyRetirementEntry[] = plan.map((input) => ({
+      kind: input.kind,
+      fromPath: input.fromPath,
+      toPath: input.toPath,
+      sha256: sha256OfFileBytes(input.fromPath),
+    }));
+    for (const entry of entries) {
+      if (existsSync(entry.toPath)) throw retirementDestinationOccupied(entry.toPath);
+    }
+    await planLegacyRetirement(context, entries);
+    rows = await readLegacyRetirement(context);
+  }
+  if (rows.length === 0) {
+    await activateStagedExecutionStore(context);
+    return rows;
+  }
+  // A moved row is durable evidence: its archive must still exist and hash to
+  // the recorded bytes, or the retry never activates the store.
+  // see docs/specs/architecture/collaboration-authority.md
+  for (const row of rows) {
+    if (row.state !== "moved") continue;
+    if (!existsSync(row.toPath)) {
+      throw retirementNeedsOperator(root, "discard-legacy-archive-missing", `the archived copy ${row.toPath} for the retired input ${row.fromPath} is missing`, rows);
+    }
+    // hash-gate: authorized — every retired row's archive must still hash to the bytes the ledger recorded.
+    if (sha256OfFileBytes(row.toPath) !== row.sha256) {
+      throw retirementNeedsOperator(root, "discard-legacy-archive-changed", `the archived copy ${row.toPath} for the retired input ${row.fromPath} no longer matches the recorded sha256`, rows);
+    }
+  }
+  // see docs/specs/architecture/collaboration-authority.md
+  for (const row of rows) {
+    if (row.state === "moved" || !existsSync(row.toPath)) continue;
+    // hash-gate: authorized — the archived copy must hash to the bytes the ledger recorded; a mismatch is an operator-visible loss, never a silent overwrite.
+    if (sha256OfFileBytes(row.toPath) !== row.sha256) {
+      throw retirementNeedsOperator(root, "discard-legacy-archive-changed", `the archived copy at ${row.toPath} does not match the recorded sha256`, rows);
+    }
+    // A published archive with its source still present is the crash/EACCES state
+    // of a cross-filesystem move. The row becomes moved only once the source is
+    // gone: retiring it from the archive alone would leave both copies behind.
+    // see docs/specs/architecture/collaboration-authority.md
+    if (existsSync(row.fromPath)) {
+      // hash-gate: authorized — the source must still hash to the recorded bytes before it is removed.
+      if (sha256OfFileBytes(row.fromPath) !== row.sha256) {
+        throw retirementNeedsOperator(root, "discard-legacy-source-changed", `the recorded input ${row.fromPath} changed since the retirement ledger was written`, rows);
+      }
+      let removalFailure: string | null = null;
+      try {
+        rmSync(row.fromPath, { force: true });
+      } catch (error) {
+        removalFailure = error instanceof Error ? error.message : String(error);
+      }
+      if (existsSync(row.fromPath)) {
+        const cause =
+          `the archived copy ${row.toPath} is published but the reported input ${row.fromPath} could not be removed` +
+          (removalFailure === null ? "" : ` (${removalFailure})`);
+        await markLegacyRetirementCause(context, row.fromPath, cause).catch(() => undefined);
+        throw retirementIncomplete(root, await readLegacyRetirement(context), cause);
+      }
+    }
+    await markLegacyRetirementMoved(context, row.fromPath);
+  }
+  rows = await readLegacyRetirement(context);
+  for (const row of rows) {
+    if (row.state === "moved") continue;
+    if (!existsSync(row.fromPath)) {
+      throw retirementNeedsOperator(root, "discard-legacy-archive-missing", `the recorded input ${row.fromPath} is absent from both its source and the archived copy at ${row.toPath}`, rows);
+    }
+    // hash-gate: authorized — the source must still hash to the bytes the ledger recorded before it is retired.
+    if (sha256OfFileBytes(row.fromPath) !== row.sha256) {
+      throw retirementNeedsOperator(root, "discard-legacy-source-changed", `the recorded input ${row.fromPath} changed since the retirement ledger was written`, rows);
+    }
+    try {
+      movePreservingBytes(row.fromPath, row.toPath);
+    } catch (error) {
+      const cause = error instanceof Error ? error.message : String(error);
+      await markLegacyRetirementCause(context, row.fromPath, cause).catch(() => undefined);
+      throw retirementIncomplete(root, await readLegacyRetirement(context), cause);
+    }
+    try {
+      await markLegacyRetirementMoved(context, row.fromPath);
+    } catch (error) {
+      const cause = error instanceof Error ? error.message : String(error);
+      await markLegacyRetirementCause(context, row.fromPath, cause).catch(() => undefined);
+      throw retirementIncomplete(root, await readLegacyRetirement(context), cause);
+    }
+  }
+  const completed = await readLegacyRetirement(context);
+  await activateStagedExecutionStore(context);
+  return completed;
+}
+
+/** Publish the staged execution store once every blocking input is retired. */
+export async function activateStagedExecutionStore(context: StoreContext): Promise<void> {
+  const handle = await openStore(context, "write");
+  try {
+    handle.db.exec("begin immediate");
+    try {
+      const at = nowRfc3339();
+      const store = handle.db
+        .prepare(
+          "update store_meta set authority_state = 'active', activated_at = ?, legacy_input_retirement = 'complete' " +
+            "where id = 1 and authority_state = 'staged'",
+        )
+        .run(at);
+      const execution = handle.db
+        .prepare(
+          "update execution_meta set authority_state = 'active', activated_at = ?, root_updated_at = ? " +
+            "where id = 1 and authority_state = 'staged'",
+        )
+        .run(at, at);
+      if (affectedRows(store) !== 1 || affectedRows(execution) !== 1) {
+        throw new StoreActivationError(
+          "store.activation-stale",
+          "the staged execution store changed while its legacy-input retirement completed; nothing was activated.",
+        );
+      }
+      handle.db.exec("commit");
+    } catch (error) {
+      try {
+        handle.db.exec("rollback");
+      } catch {
+      }
+      throw error;
+    }
+  } finally {
+    handle.close();
+  }
+}
+
 export async function ensureCollaborationAuthority(context: StoreContext): Promise<CollaborationAuthority> {
   const location = resolveCollaborationLocation(context);
   const binding = readCollaborationBinding(context);
@@ -2510,7 +3013,7 @@ export async function ensureCollaborationAuthority(context: StoreContext): Promi
     const flipped = db
       .prepare(
         "update collaboration_meta set authority_state = 'active', activated_at = ? " +
-          "where id = 1 and authority_state = 'staged' and store_id = ? and authority_epoch = ? and revision = 0 and catalog_revision = 0",
+          "where id = 1 and authority_state = 'staged' and store_id = ? and authority_epoch = ? and revision = 0",
       )
       .run(at, current.storeId, current.epoch) as { changes?: number };
     if (Number(flipped?.changes) !== 1) {
@@ -3170,6 +3673,96 @@ function requireGeneratedOperator(operator: string | undefined): string {
  * valid attestation, and a verified consistent backup. It then flips the
  * authority state and increments the epoch atomically with the receipt row.
  */
+/**
+ * Apply the migration deltas `store migrate --apply` deferred while the
+ * execution store was staged. It runs in its own execution transaction after
+ * the collaboration activation has committed, so no catalog row is visible
+ * before the lane is active; the frozen-delta apply is journal-replayed.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+function applyDeferredCatalogOnActivation(context: StoreContext, rows: readonly MigrationPhaseRow[], at: string): void {
+  const deferred = rows.some((row) => {
+    try {
+      return (JSON.parse(row.resultJson) as StoredApply).catalogDelta != null;
+    } catch {
+      return false;
+    }
+  });
+  if (!deferred) return;
+  const dbPath = storeDbPath(context);
+  if (!existsSync(dbPath)) {
+    throw Object.assign(
+      new StoreError(
+        "store.not-initialized",
+        `A deferred catalog delta is recorded on the lane, but no execution store exists at ${dbPath}, so it cannot land. ` +
+          `Create one with "mstar store init --harness <abs>"; when legacy migration inputs block that initialization, re-run ` +
+          `it with "--discard-legacy" (the blocking inputs move to "<harness>/retired-legacy/<epoch>/" and are reported), then ` +
+          `re-run "mstar store activate" with the same migration manifest: the recorded activation replays and the delta ` +
+          `applies exactly once. An execution image of the lost store is not this route: "store execution restore-preview" ` +
+          `refuses a point that belongs to another store identity.`,
+      ),
+      {
+        recovery:
+          "run mstar store init --harness <abs> (add --discard-legacy when legacy migration inputs block it), then re-run mstar store activate with the same migration manifest; the recorded activation replays and the deferred catalog delta applies exactly once",
+      },
+    );
+  }
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
+    DatabaseSync: new (path: string) => StoreDb;
+  };
+  const execution = new DatabaseSync(dbPath);
+  try {
+    execution.exec("pragma busy_timeout = 5000");
+    execution.exec("pragma foreign_keys = ON");
+    execution.exec("begin immediate");
+    try {
+      applyDeferredCatalogRows(execution, rows, at);
+      execution.exec("commit");
+    } catch (error) {
+      try {
+        execution.exec("rollback");
+      } catch {
+      }
+      throw error;
+    }
+  } finally {
+    execution.close();
+  }
+}
+
+/**
+ * One resumable outcome for an activation whose lane committed before its
+ * catalog delta landed. see docs/specs/architecture/collaboration-authority.md
+ */
+function activationCatalogPending(
+  activation: Pick<ActivationReceipt, "storeId" | "epoch" | "applyManifestHash">,
+  cause: unknown,
+): StoreActivationError {
+  const causeRecovery =
+    cause !== null && typeof cause === "object" && "recovery" in cause && typeof cause.recovery === "string"
+      ? cause.recovery
+      : undefined;
+  return Object.assign(
+    new StoreActivationError(
+      "store.activation-catalog-pending",
+      `The collaboration authority is now ACTIVE (store ${activation.storeId} epoch ${String(activation.epoch)}), but the ` +
+        `deferred catalog delta did not land in the execution store (${messageOf(cause)}). No row from that delta is visible ` +
+        `yet. Re-run "mstar store activate --manifest <path> --operator <name>" with the same manifest: the recorded ` +
+        `activation is replayed and the delta applied exactly once.`,
+    ),
+    {
+      recovery:
+        causeRecovery ??
+        "re-run mstar store activate --manifest <path> --operator <name> with the same manifest; the recorded activation is replayed and the deferred catalog delta applied exactly once",
+      details: {
+        storeId: activation.storeId,
+        epoch: activation.epoch,
+        manifestHash: activation.applyManifestHash,
+      },
+    },
+  );
+}
+
 export async function activateStore(
   context: StoreContext,
   receipt: MigrationReceipt,
@@ -3200,6 +3793,63 @@ export async function activateStore(
   const validated = attestation === undefined ? undefined : validateActivationAttestation(attestation);
 
   const location = resolveCollaborationLocation(context);
+  // A staged store created for `store init --discard-legacy` records its recovery
+  // marker in `store_meta`; until every input is retired, activation must not
+  // publish the lane or apply any catalog delta.
+  // see docs/specs/architecture/collaboration-authority.md
+  const storePath = storeDbPath(context);
+  if (existsSync(storePath)) {
+    const gate = await openStore(context, "write");
+    try {
+      gate.db.exec("begin immediate");
+      try {
+        // v24 introduced the marker; a pre-v24 execution store cannot carry it
+        // and keeps the existing activation path.
+        // see docs/specs/architecture/collaboration-authority.md
+        const hasMarkerColumn = (
+          gate.db.prepare("pragma table_info(store_meta)").all() as Array<{ name?: unknown }>
+        ).some((column) => column.name === "legacy_input_retirement");
+        const marker = hasMarkerColumn
+          ? (gate.db.prepare("select legacy_input_retirement from store_meta where id = 1").get() as
+              | { legacy_input_retirement?: unknown }
+              | undefined)
+          : undefined;
+        if (marker?.legacy_input_retirement === "started") {
+          throw Object.assign(
+            new StoreActivationError(
+              "store.activation-blocked",
+              `the execution store records a started legacy-input retirement; complete "mstar store init --discard-legacy ` +
+                `--harness <abs>" before activating this store. Nothing was activated or applied.`,
+            ),
+            {
+              details: { reason: "discard-legacy-pending" },
+              recovery:
+                "complete mstar store init --discard-legacy --harness <abs> (retire every blocking legacy input) before re-running mstar store activate with the same manifest",
+            },
+          );
+        }
+        gate.db.exec("commit");
+      } catch (error) {
+        try {
+          gate.db.exec("rollback");
+        } catch {
+        }
+        throw error;
+      }
+    } finally {
+      gate.close();
+    }
+  }
+  const applyDeferredDelta = async (
+    activation: Pick<ActivationReceipt, "storeId" | "epoch" | "applyManifestHash" | "activatedAt">,
+  ): Promise<void> => {
+    const rows = await readCollaborationStage(location, ({ db }) => readMigrationPhaseRows(db, "applied"));
+    try {
+      applyDeferredCatalogOnActivation(context, rows, activation.activatedAt);
+    } catch (error) {
+      throw activationCatalogPending(activation, error);
+    }
+  };
   const inspection = await readCollaborationStage(location, ({ db, authority }) => ({
     authority,
     applied: readMigrationPhaseRow(db, "applied", receipt.manifestHash),
@@ -3224,6 +3874,7 @@ export async function activateStore(
           `${inspection.authority.storeId} epoch ${inspection.authority.epoch}; it cannot be served as this store's activation.`,
       );
     }
+    await applyDeferredDelta(published);
     writeCollaborationBinding(context, {
       repoKey: location.repoKey,
       mode: location.mode,
@@ -3291,7 +3942,9 @@ export async function activateStore(
     epoch: meta.epoch + 1,
   });
 
-  return writeCollaborationStage(location, ({ db, authority }) => {
+  let activated: ActivationReceipt;
+  try {
+    activated = await writeCollaborationStage(location, ({ db, authority }) => {
     // ONE instant for the whole flip: the generated document attests it and
     // every activation stamp records it.
     const at = (options.now ?? (() => new Date().toISOString()))();
@@ -3363,20 +4016,23 @@ export async function activateStore(
     };
     insertMigrationPhaseRow(db, "activated", receipt.manifestHash, stored, at);
     return stored;
-  }).then((activated) => {
-    writeCollaborationBinding(context, {
-      repoKey: location.repoKey,
-      mode: location.mode,
-      storeId: activated.storeId,
-      epoch: activated.epoch,
-      binding: "active",
+    }).then((receiptRecord) => {
+      writeCollaborationBinding(context, {
+        repoKey: location.repoKey,
+        mode: location.mode,
+        storeId: receiptRecord.storeId,
+        epoch: receiptRecord.epoch,
+        binding: "active",
+      });
+      clearBindingClaim(context);
+      return receiptRecord;
     });
-    clearBindingClaim(context);
-    return activated;
-  }).catch((error: unknown) => {
+  } catch (error) {
     rollbackClaim();
     throw error;
-  });
+  }
+  await applyDeferredDelta(activated);
+  return activated;
 }
 
 // ---------------------------------------------------------------------------

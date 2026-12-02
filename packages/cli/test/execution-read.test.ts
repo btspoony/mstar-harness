@@ -438,7 +438,8 @@ describe("execution-cli-read — the CLI answers execution-source reads by route
     ]);
     const issues = await readDashboardView({ context: fixture.context, view: "issues" });
     expect(Array.isArray(issues.data.items)).toBe(true);
-    expect(issues.storeRevision).toBeGreaterThan(0);
+    expect(issues.storeRevision).toBe(0);
+    expect(issues.collaboration).toMatchObject({ completeness: "complete", revision: 0 });
   });
 });
 

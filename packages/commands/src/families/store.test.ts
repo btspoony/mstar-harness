@@ -7,14 +7,20 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { DatabaseSync } from "node:sqlite";
 import {
+  ACTIVATION_PROTOCOL_VERSION,
   COLLABORATION_MIGRATIONS,
   WORKFLOW_SNAPSHOT_FILE,
+  activateStore,
+  applyStoreMigration,
+  initializeCollaborationStore,
   initializeStore,
+  planStoreMigration,
   listIssues,
   MIGRATIONS,
   migrationChecksum,
   openStore,
   readCollaborationBinding,
+  readLegacyRetirement,
   resolveCollaborationLocation,
   SCHEMA_VERSION_TABLE_SQL,
   writeCollaborationBinding,
@@ -313,6 +319,411 @@ for (const legacySurface of ["status.json", "workflows/workflow-only/snapshot.js
   });
 }
 
+async function pendingDiscardRecovery(root: string): Promise<{
+  harness: string;
+  epoch: number;
+  manifestPath: string;
+  attestationPath: string;
+  context: { harnessDir: string };
+}> {
+  identify(root);
+  const harness = join(root, ".mstar");
+  mkdirSync(harness, { recursive: true });
+  const registerPath = join(harness, "projects", "_default", "residuals.json");
+  mkdirSync(dirname(registerPath), { recursive: true });
+  writeFileSync(
+    registerPath,
+    JSON.stringify({
+      entries: {
+        "plan-alpha": [{
+          id: "R1", title: "Legacy finding", severity: "high", impact: "it broke", acceptance: "fixed",
+          source: "qc1.md", scope: "plan", decision: "defer", owner: "pm", target: "next-iteration",
+          tracking: "issue", source_plan: "plan-1", registered_at: "2026-09-01",
+        }],
+      },
+    }),
+  );
+  mkdirSync(join(harness, "iterations", "iter-one"), { recursive: true });
+  writeFileSync(
+    join(harness, "iterations", "README.md"),
+    "# Iterations\n\n| Iteration | Path | Description | Status |\n|-----------|------|-------------|--------|\n" +
+      "| `iter-one` | `iter-one/` | First iteration | `active` |\n",
+  );
+  writeFileSync(join(harness, "iterations", "iter-one", "delivery-compass.md"), "# iter-one compass\n");
+  writeFileSync(join(harness, "status.json"), '{"version":2,"workflows":[]}\n');
+
+  const context = { harnessDir: harness };
+  await initializeCollaborationStore(resolveCollaborationLocation(context));
+  (await initializeStore(context)).close();
+  const staged = await openStore(context, "write");
+  try {
+    staged.db.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
+  } finally {
+    staged.close();
+  }
+  const manifest = await planStoreMigration(context);
+  const applied = await applyStoreMigration(context, manifest);
+  expect(applied.catalogApplied).toBe(false);
+  const attestationPath = join(root, "attestation.json");
+  const attestation = {
+    version: ACTIVATION_PROTOCOL_VERSION,
+    attestedAt: "2026-10-04T04:00:00Z",
+    operator: { actor: "fixture-operator", authorizationRef: "fixture-authorization" },
+    consumers: [{
+      entryId: "coordinator-cli", kind: "coordinator" as const,
+      entrypoint: "packages/cli/src/index.ts", runtime: "node" as const, runtimeVersion: atOrAboveRuntime,
+      version: "0.0.0-synthetic", current: true, disposition: "reloaded" as const,
+    }],
+    stoppedSessions: [],
+  };
+  writeFileSync(attestationPath, JSON.stringify(attestation));
+  const activation = await activateStore(context, applied, attestation);
+  expect(activation.replayed).toBe(false);
+  const storePath = join(harness, "store.db");
+  for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${storePath}${suffix}`, { force: true });
+  const manifestPath = join(root, "migration.json");
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  return { harness, epoch: activation.epoch, manifestPath, attestationPath, context };
+}
+
+test("store init --discard-legacy retires inputs through the ledger and the same manifest finishes the pending delta", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-"));
+  try {
+    const { harness, epoch, manifestPath, attestationPath, context } = await pendingDiscardRecovery(root);
+    const plain = await executeCommand("store.init", { harness }, invocation(root));
+    expect(plain).toMatchObject({ status: "refused", code: "store.already-exists" });
+    if (plain.status !== "ok" && plain.status !== "usage") {
+      expect(plain.message).toContain("legacy catalog data exists at");
+    }
+
+    const discarded = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(discarded.status, discarded.status !== "ok" ? JSON.stringify(discarded) : "").toBe("ok");
+    if (discarded.status !== "ok") throw new Error("expected the discard initialization to succeed");
+    const data = discarded.data as {
+      discardedInputs: Array<{ kind: string; from: string; to: string; sha256: string }>;
+      resumed: boolean;
+      executionRowsRestored: number;
+      authorityState: string;
+    };
+    expect(data.resumed).toBe(false);
+    expect(data.executionRowsRestored).toBe(0);
+    expect(data.authorityState).toBe("active");
+    expect(data.discardedInputs.map((entry) => entry.kind).sort()).toEqual([
+      "iteration-index",
+      "project-register",
+      "status",
+    ]);
+    const retiredRoot = join(harness, "retired-legacy", String(epoch));
+    for (const entry of data.discardedInputs) {
+      expect(existsSync(entry.from)).toBe(false);
+      expect(existsSync(entry.to)).toBe(true);
+      expect(entry.to.startsWith(retiredRoot)).toBe(true);
+      expect(entry.sha256).toMatch(/^[0-9a-f]{64}$/);
+    }
+    const byKind = new Map(data.discardedInputs.map((entry) => [entry.kind, entry]));
+    const archivedIndex = readFileSync(byKind.get("iteration-index")!.to, "utf8");
+    expect(archivedIndex).toContain("# Iterations");
+    expect(archivedIndex).toContain("| `iter-one` |");
+    const archivedRegister = JSON.parse(readFileSync(byKind.get("project-register")!.to, "utf8")) as {
+      entries?: Record<string, Array<{ id?: string; severity?: string }>>;
+    };
+    expect(archivedRegister.entries?.["plan-alpha"]?.[0]).toMatchObject({ id: "R1", severity: "high" });
+    const archivedStatus = JSON.parse(readFileSync(byKind.get("status")!.to, "utf8")) as { version?: number };
+    expect(archivedStatus.version).toBe(2);
+
+    const ledger = await readLegacyRetirement(context);
+    expect(ledger.map((row) => row.kind).sort()).toEqual(["iteration-index", "project-register", "status"]);
+    expect(ledger.every((row) => row.state === "moved" && row.movedAt !== null && row.cause === null)).toBe(true);
+    const store = await openStore(context, "read");
+    try {
+      expect(store.db.prepare("select authority_state from store_meta where id = 1").get()).toEqual({
+        authority_state: "active",
+      });
+    } finally {
+      store.close();
+    }
+
+    const activateInput = { harness, manifest: manifestPath, operator: "fixture-operator", attestation: attestationPath };
+    const resumedActivation = await executeCommand("store.activate", activateInput, invocation(root));
+    expect(resumedActivation.status, resumedActivation.status !== "ok" ? JSON.stringify(resumedActivation) : "").toBe("ok");
+    const deltaSize = (JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      catalog: { entities: Array<{ kind: string }> };
+    }).catalog.entities.filter((entity) => entity.kind !== "project").length;
+    const catalog = await openStore(context, "read");
+    try {
+      const row = catalog.db.prepare("select count(*) as n from catalog_entities").get();
+      expect(row !== null && typeof row === "object" && "n" in row ? row.n : -1).toBe(deltaSize);
+    } finally {
+      catalog.close();
+    }
+    const again = await executeCommand("store.activate", activateInput, invocation(root));
+    expect(again.status, again.status !== "ok" ? JSON.stringify(again) : "").toBe("ok");
+    if (again.status !== "ok") throw new Error("expected the same-manifest replay to succeed");
+    expect((again.data as { replayed: boolean }).replayed).toBe(true);
+    const reread = await openStore(context, "read");
+    try {
+      const row = reread.db.prepare("select count(*) as n from catalog_entities").get();
+      expect(row !== null && typeof row === "object" && "n" in row ? row.n : -1).toBe(deltaSize);
+    } finally {
+      reread.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("store init --discard-legacy resumes a partial retirement and reports the full list", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-resume-"));
+  try {
+    const { harness, epoch, context } = await pendingDiscardRecovery(root);
+    const blocker = join(harness, "retired-legacy", String(epoch), "iterations");
+    mkdirSync(dirname(blocker), { recursive: true });
+    writeFileSync(blocker, "blocked");
+
+    const partial = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(partial).toMatchObject({ status: "refused", code: "store.upgrade-state-changed" });
+    if (partial.status !== "ok" && partial.status !== "usage") {
+      expect(partial.details).toMatchObject({ reason: "discard-legacy-retirement-incomplete" });
+      const details = partial.details as { moved: Array<{ kind: string }>; remaining: Array<{ kind: string }> };
+      expect(details.moved.map((entry) => entry.kind).sort()).toEqual(["project-register", "status"]);
+      expect(details.remaining.map((entry) => entry.kind)).toEqual(["iteration-index"]);
+    }
+    const stagedStore = await openStore(context, "read");
+    try {
+      expect(stagedStore.db.prepare("select authority_state from store_meta where id = 1").get()).toEqual({
+        authority_state: "staged",
+      });
+    } finally {
+      stagedStore.close();
+    }
+
+    const movedStatus = (partial.details as { moved: Array<{ kind: string; toPath: string }> }).moved.find(
+      (entry) => entry.kind === "status",
+    )!;
+    const statusBytes = readFileSync(movedStatus.toPath);
+    rmSync(movedStatus.toPath, { force: true });
+    const archiveMissing = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(archiveMissing).toMatchObject({ status: "refused", code: "store.upgrade-state-changed" });
+    if (archiveMissing.status !== "ok" && archiveMissing.status !== "usage") {
+      expect(archiveMissing.details).toMatchObject({ reason: "discard-legacy-archive-missing" });
+    }
+    const stillStaged = await openStore(context, "read");
+    try {
+      expect(stillStaged.db.prepare("select authority_state from store_meta where id = 1").get()).toEqual({
+        authority_state: "staged",
+      });
+    } finally {
+      stillStaged.close();
+    }
+    mkdirSync(dirname(movedStatus.toPath), { recursive: true });
+    writeFileSync(movedStatus.toPath, statusBytes);
+
+    rmSync(blocker, { force: true });
+    const resumed = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(resumed.status, resumed.status !== "ok" ? JSON.stringify(resumed) : "").toBe("ok");
+    if (resumed.status !== "ok") throw new Error("expected the resumed retirement to succeed");
+    const data = resumed.data as {
+      discardedInputs: Array<{ kind: string }>;
+      resumed: boolean;
+      authorityState: string;
+      executionRowsRestored: number;
+    };
+    expect(data.resumed).toBe(true);
+    expect(data.authorityState).toBe("active");
+    expect(data.executionRowsRestored).toBe(0);
+    expect(data.discardedInputs.map((entry) => entry.kind).sort()).toEqual([
+      "iteration-index",
+      "project-register",
+      "status",
+    ]);
+    const ledger = await readLegacyRetirement(context);
+    expect(ledger.every((row) => row.state === "moved")).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("store init --discard-legacy removes its fresh staged store when retirement fails before any ledger row", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-preflight-"));
+  try {
+    const { harness, epoch, context } = await pendingDiscardRecovery(root);
+    const occupied = join(harness, "retired-legacy", String(epoch), "status.json");
+    mkdirSync(dirname(occupied), { recursive: true });
+    writeFileSync(occupied, "occupied");
+
+    const refused = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(refused).toMatchObject({ status: "refused", code: "store.upgrade-state-changed" });
+    if (refused.status !== "ok" && refused.status !== "usage") {
+      expect(refused.details).toMatchObject({ reason: "discard-legacy-destination-occupied" });
+    }
+    expect(existsSync(join(harness, "store.db"))).toBe(false);
+    expect(existsSync(join(harness, "iterations", "README.md"))).toBe(true);
+
+    rmSync(occupied, { force: true });
+    const retried = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(retried.status, retried.status !== "ok" ? JSON.stringify(retried) : "").toBe("ok");
+    if (retried.status !== "ok") throw new Error("expected the retry to succeed");
+    const data = retried.data as { resumed: boolean; discardedInputs: unknown[] };
+    expect(data.resumed).toBe(false);
+    expect(data.discardedInputs).toHaveLength(3);
+    const store = await openStore(context, "read");
+    try {
+      expect(store.db.prepare("select authority_state from store_meta where id = 1").get()).toEqual({
+        authority_state: "active",
+      });
+    } finally {
+      store.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("store init --discard-legacy resumes a staged store published before the first ledger row", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-crash-window-"));
+  try {
+    const { harness, context } = await pendingDiscardRecovery(root);
+    (await initializeStore(context, { authorityState: "staged", legacyInputRetirement: "started" })).close();
+    expect(await readLegacyRetirement(context)).toEqual([]);
+
+    const resumed = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(resumed.status, resumed.status !== "ok" ? JSON.stringify(resumed) : "").toBe("ok");
+    if (resumed.status !== "ok") throw new Error("expected the crash-window retry to succeed");
+    const data = resumed.data as { resumed: boolean; discardedInputs: unknown[]; authorityState: string };
+    expect(data.resumed).toBe(true);
+    expect(data.authorityState).toBe("active");
+    expect(data.discardedInputs).toHaveLength(3);
+    const ledger = await readLegacyRetirement(context);
+    expect(ledger.every((row) => row.state === "moved")).toBe(true);
+    const store = await openStore(context, "read");
+    try {
+      expect(store.db.prepare("select authority_state, legacy_input_retirement from store_meta where id = 1").get()).toEqual({
+        authority_state: "active",
+        legacy_input_retirement: "complete",
+      });
+    } finally {
+      store.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("store activate refuses a started legacy-input retirement until the discard completes", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-activate-discard-gate-"));
+  try {
+    const { harness, context, manifestPath, attestationPath } = await pendingDiscardRecovery(root);
+    (await initializeStore(context, { authorityState: "staged", legacyInputRetirement: "started" })).close();
+    expect(await readLegacyRetirement(context)).toEqual([]);
+
+    const activateInput = { harness, manifest: manifestPath, operator: "fixture-operator", attestation: attestationPath };
+    const blocked = await executeCommand("store.activate", activateInput, invocation(root));
+    expect(blocked).toMatchObject({ status: "refused", code: "store.activation-blocked" });
+    if (blocked.status !== "ok" && blocked.status !== "usage") {
+      expect(blocked.details).toMatchObject({ reason: "discard-legacy-pending" });
+      expect(blocked.message).toContain("mstar store init --discard-legacy");
+    }
+    const staged = await openStore(context, "read");
+    try {
+      expect(staged.db.prepare("select authority_state, legacy_input_retirement from store_meta where id = 1").get()).toEqual({
+        authority_state: "staged",
+        legacy_input_retirement: "started",
+      });
+      expect(staged.db.prepare("select count(*) as n from catalog_entities").get()).toEqual({ n: 0 });
+    } finally {
+      staged.close();
+    }
+
+    const discard = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(discard.status, discard.status !== "ok" ? JSON.stringify(discard) : "").toBe("ok");
+    const deltaSize = (JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      catalog: { entities: Array<{ kind: string }> };
+    }).catalog.entities.filter((entity) => entity.kind !== "project").length;
+    const activated = await executeCommand("store.activate", activateInput, invocation(root));
+    expect(activated.status, activated.status !== "ok" ? JSON.stringify(activated) : "").toBe("ok");
+    const catalog = await openStore(context, "read");
+    try {
+      const row = catalog.db.prepare("select count(*) as n from catalog_entities").get();
+      expect(row !== null && typeof row === "object" && "n" in row ? row.n : -1).toBe(deltaSize);
+    } finally {
+      catalog.close();
+    }
+    const replay = await executeCommand("store.activate", activateInput, invocation(root));
+    expect(replay.status, replay.status !== "ok" ? JSON.stringify(replay) : "").toBe("ok");
+    if (replay.status !== "ok") throw new Error("expected the replay to succeed");
+    expect((replay.data as { replayed: boolean }).replayed).toBe(true);
+    const reread = await openStore(context, "read");
+    try {
+      const row = reread.db.prepare("select count(*) as n from catalog_entities").get();
+      expect(row !== null && typeof row === "object" && "n" in row ? row.n : -1).toBe(deltaSize);
+    } finally {
+      reread.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("store init --discard-legacy creates no store when the legacy input layout is unusable", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-preflight-layout-"));
+  try {
+    const { harness } = await pendingDiscardRecovery(root);
+    const projects = join(harness, "projects");
+    const registerPath = join(projects, "_default", "residuals.json");
+    const registerBytes = readFileSync(registerPath);
+    rmSync(projects, { recursive: true, force: true });
+    writeFileSync(projects, "not a directory");
+
+    const refused = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(refused).toMatchObject({ status: "refused", code: "store.upgrade-state-changed" });
+    if (refused.status !== "ok" && refused.status !== "usage") {
+      expect(refused.details).toMatchObject({ reason: "discard-legacy-preflight-failed" });
+    }
+    expect(existsSync(join(harness, "store.db"))).toBe(false);
+
+    rmSync(projects, { force: true });
+    mkdirSync(join(projects, "_default"), { recursive: true });
+    writeFileSync(registerPath, registerBytes);
+    const retried = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(retried.status, retried.status !== "ok" ? JSON.stringify(retried) : "").toBe("ok");
+    if (retried.status !== "ok") throw new Error("expected the retry to succeed");
+    const data = retried.data as { resumed: boolean; discardedInputs: unknown[] };
+    expect(data.resumed).toBe(false);
+    expect(data.discardedInputs).toHaveLength(3);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("store init --discard-legacy refuses an inapplicable state before any write", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-refused-"));
+  try {
+    identify(root);
+    const harness = join(root, ".mstar");
+    mkdirSync(join(harness, "iterations"), { recursive: true });
+    const indexPath = join(harness, "iterations", "README.md");
+    writeFileSync(indexPath, "# Iterations\n");
+    const result = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(result).toMatchObject({ status: "refused", code: "store.upgrade-state-changed" });
+    if (result.status !== "ok" && result.status !== "usage") {
+      expect(result.message).toContain("--discard-legacy");
+      expect(result.details).toMatchObject({ reason: "discard-legacy-not-applicable" });
+    }
+    expect(existsSync(join(harness, "store.db"))).toBe(false);
+    expect(existsSync(indexPath)).toBe(true);
+    expect(readFileSync(indexPath, "utf8")).toContain("# Iterations");
+
+    (await initializeStore({ harnessDir: harness })).close();
+    const activeStore = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    expect(activeStore).toMatchObject({ status: "refused", code: "store.upgrade-state-changed" });
+    if (activeStore.status !== "ok" && activeStore.status !== "usage") {
+      expect(activeStore.details).toMatchObject({ reason: "discard-legacy-not-applicable" });
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("default registration removes only staged protocol faces and keeps independent restore/export", () => {
   const definitions = getCommandDefinitions();
   const ids = new Set(definitions.map(({ id }) => id));
@@ -604,7 +1015,7 @@ test("store.upgrade advances an admitted v1 collaboration lane and replays witho
     identify(root);
     const harness = join(root, ".mstar");
     mkdirSync(harness, { recursive: true });
-    writeV1Lane(root);
+    const lanePath = writeV1Lane(root);
     const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.upgrade");
     if (definition === undefined) throw new Error("missing store.upgrade definition");
     const upgrade = (operator: string) =>
@@ -615,13 +1026,16 @@ test("store.upgrade advances an admitted v1 collaboration lane and replays witho
     if (first.status !== "ok") throw new Error(`expected the upgrade to succeed: ${first.message}`);
     expect(first.data).toMatchObject({
       verdict: "upgraded",
-      collaboration: { version: 1, fromVersion: 1, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 1 },
+      relocation: { phase: "done", sourceStoreId: "v1-store", sourceEpoch: 1, entityCount: 0, linkCount: 0 },
+      collaboration: { version: 1, fromVersion: LANE_CURRENT_VERSION, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 },
     });
+    expect(v1LaneState(lanePath)).toEqual({ versions: LANE_LEDGER_VERSIONS, issueRef: true, issues: 1 });
 
     const replay = await upgrade("fixture-operator");
     expect(replay.status).toBe("ok");
     if (replay.status !== "ok") throw new Error(`expected the replay to succeed: ${replay.message}`);
     expect(replay.data).toMatchObject({
+      relocation: { phase: "done" },
       collaboration: { fromVersion: LANE_CURRENT_VERSION, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 },
     });
 
@@ -686,7 +1100,8 @@ test("store.upgrade refuses a v1 lane this checkout is not bound to and leaves i
     expect(owned.status).toBe("ok");
     if (owned.status !== "ok") throw new Error(`expected the owned upgrade to succeed: ${owned.message}`);
     expect(owned.data).toMatchObject({
-      collaboration: { version: 1, fromVersion: 1, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 1 },
+      relocation: { phase: "done" },
+      collaboration: { version: 1, fromVersion: LANE_CURRENT_VERSION, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 },
     });
     expect(v1LaneState(dbPath)).toEqual({ versions: LANE_LEDGER_VERSIONS, issueRef: true, issues: 1 });
   } finally {
@@ -755,20 +1170,7 @@ test("store.upgrade advances a combined source's execution schema before directi
       .run("2026-11-21T00:00:00.000Z", "2026-11-21T00:00:00.000Z");
     initialized.close();
 
-    const fenceVersion = MIGRATIONS.find((migration) => migration.name === "collaboration-cutover-fence")!.version;
-    const effortVersion = MIGRATIONS.find((migration) => migration.name === "milestone-effort-sessions")!.version;
-    const rewind = new DatabaseSync(join(harness, "store.db"));
-    try {
-      rewind.prepare("delete from schema_version where version >= ?").run(fenceVersion);
-      rewind.exec("drop table collaboration_cutover; drop table execution_collaboration_intents;");
-      if (effortVersion >= fenceVersion) {
-        rewind.exec(
-          "alter table project_milestones add column target text; alter table project_milestones drop column effort_sessions;",
-        );
-      }
-    } finally {
-      rewind.close();
-    }
+    rewindToReleasedSchema(harness);
 
     const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.upgrade");
     if (definition === undefined) throw new Error("missing store.upgrade definition");
@@ -807,6 +1209,16 @@ function rewindToReleasedSchema(harness: string): void {
   try {
     rewind.prepare("delete from schema_version where version >= ?").run(fenceVersion);
     rewind.exec("drop table collaboration_cutover; drop table execution_collaboration_intents;");
+    // v24 tables are recreated by its own migration; a rewind must remove them
+    // or the re-apply fails on an existing table.
+    // see docs/specs/architecture/store-authority.md
+    rewind.exec(
+      "drop table if exists catalog_relocation;" +
+        "drop table if exists legacy_input_retirement;" +
+        "drop table if exists execution_collaboration_intents_legacy;" +
+        "drop table if exists catalog_project_identity_legacy;" +
+        "alter table store_meta drop column legacy_input_retirement;",
+    );
     if (effortVersion >= fenceVersion) {
       rewind.exec(
         "alter table project_milestones add column target text; alter table project_milestones drop column effort_sessions;",
@@ -941,6 +1353,127 @@ test("store.upgrade's combined branch reaches the same generated-attestation pat
     expect(refused.message).toContain("the running process is Bun");
     expect(recoveryOf(refused)).toContain("mstar store upgrade --operator <name>");
     expect(await protectedStoreState(harness)).toEqual(before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("store.upgrade refuses a prepared legacy composite before either file moves, and the release makes the retry proceed", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-composite-open-"));
+  try {
+    identify(root);
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    const previous = MIGRATIONS.find((migration) => migration.name === "execution-issue-move-intent")!.version;
+    const db = new DatabaseSync(join(harness, "store.db"));
+    try {
+      db.exec("pragma foreign_keys=on; begin immediate");
+      db.exec(SCHEMA_VERSION_TABLE_SQL);
+      for (const migration of MIGRATIONS.filter((entry) => entry.version <= previous)) {
+        db.exec(migration.sql);
+        db.prepare("insert into schema_version values(?, ?, ?, ?)").run(
+          migration.version,
+          migration.name,
+          migrationChecksum(migration),
+          "2026-09-01T00:00:00Z",
+        );
+      }
+      db.exec("update store_meta set authority_state='active' where id=1");
+      const identity = db.prepare("select store_id, authority_epoch from store_meta where id = 1").get() as {
+        store_id: string;
+        authority_epoch: number;
+      };
+      db.prepare(
+        "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, " +
+          "workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, phase, receipt_json, " +
+          "cause_code, cause_message, cause_details_json, created_at, updated_at) " +
+          "values (?, ?, 'legacy-register', 'execution-register', 'legacy-hash', 'wf-legacy', 'plan-legacy', 'ops-engineer', " +
+          "'cas-token', 1, ?, '{}', 'prepared', null, null, null, null, '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z')",
+      ).run(
+        identity.store_id,
+        identity.authority_epoch,
+        JSON.stringify({
+          repoKey: "local:fixture",
+          mode: "local",
+          storeId: identity.store_id,
+          epoch: identity.authority_epoch,
+        }),
+      );
+      db.exec("commit");
+    } finally {
+      db.close();
+    }
+
+    const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.upgrade");
+    if (definition === undefined) throw new Error("missing store.upgrade definition");
+    const upgrade = () =>
+      definition.execute(definition.input.parse({ harness, operator: "fixture-operator" }), invocation(root));
+
+    const refused = await upgrade();
+    expect(refused).toMatchObject({ status: "refused", code: "store.upgrade-composite-open", exitCode: 1 });
+    if (refused.status === "ok" || refused.status === "usage") throw new Error("expected the composite-open refusal");
+    expect((refused.details as { open_composites?: unknown }).open_composites).toEqual([
+      {
+        operation_id: "legacy-register",
+        kind: "execution-register",
+        workflow_id: "wf-legacy",
+        plan_id: "plan-legacy",
+        reserved_revision: 1,
+        created_at: "2026-11-01T00:00:00.000Z",
+      },
+    ]);
+    expect(recoveryOf(refused)).toContain(
+      "mstar store composite-abandon --harness <abs> --operation <id> --operator <name> --reason <text>",
+    );
+    expect(recoveryOf(refused)).toContain("legacy-register");
+
+    const location = resolveCollaborationLocation({ harnessDir: harness, checkoutRoot: root });
+    expect(existsSync(location.dbPath)).toBe(false);
+    const after = new DatabaseSync(join(harness, "store.db"));
+    try {
+      expect(after.prepare("select max(version) as version from schema_version").get()).toEqual({ version: previous });
+      expect(
+        after.prepare("select operation_id, phase from execution_collaboration_intents").all(),
+      ).toEqual([{ operation_id: "legacy-register", phase: "prepared" }]);
+    } finally {
+      after.close();
+    }
+
+    const abandon = getStoreCommandDefinitions().find(({ id }) => id === "store.composite-abandon");
+    if (abandon === undefined) throw new Error("missing store.composite-abandon definition");
+    const released = await abandon.execute(
+      abandon.input.parse({
+        harness,
+        operation: "legacy-register",
+        operator: "fixture-operator",
+        reason: "the owning registration verb no longer exists",
+      }),
+      invocation(root),
+    );
+    expect(released).toMatchObject({ status: "ok", code: "store.composite-abandon.ok" });
+    if (released.status !== "ok") throw new Error("expected the release receipt");
+    expect(released.data).toMatchObject({
+      operationId: "legacy-register",
+      phase: "declined",
+      replayed: false,
+      cause: { code: "execution.composite-abandoned", details: { confirmed_components: [], abandoned_components: [] } },
+    });
+
+    const retried = await upgrade();
+    expect(retried.code).not.toBe("store.upgrade-composite-open");
+    const upgraded = new DatabaseSync(join(harness, "store.db"));
+    try {
+      expect(upgraded.prepare("select max(version) as version from schema_version").get()).toEqual({
+        version: MIGRATIONS[MIGRATIONS.length - 1]!.version,
+      });
+      expect(
+        upgraded
+          .prepare("select operation_id, phase, cause_code from execution_collaboration_intents_legacy order by operation_id")
+          .all(),
+      ).toEqual([{ operation_id: "legacy-register", phase: "declined", cause_code: "execution.composite-abandoned" }]);
+    } finally {
+      upgraded.close();
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
