@@ -1622,6 +1622,7 @@ values ('incomplete-op', 'incomplete-hash', '{"verdict":"upgraded","importedIds"
           "'target-store', 1, '/tmp/pre-fence.db', '2026-11-21T00:00:00.000Z')",
       );
       fenced.exec("drop table project_milestones");
+      fenced.exec("drop table project_roadmaps");
     } finally {
       fenced.close();
     }
@@ -1641,6 +1642,7 @@ values ('incomplete-op', 'incomplete-hash', '{"verdict":"upgraded","importedIds"
     const unfenced = historicalStore(damaged.harnessDir, MIGRATIONS.length - 1);
     try {
       unfenced.exec("drop table project_milestones");
+      unfenced.exec("drop table project_roadmaps");
     } finally {
       unfenced.close();
     }

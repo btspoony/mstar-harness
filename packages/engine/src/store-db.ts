@@ -2402,13 +2402,14 @@ function prepareCatalogRelocation(db: StoreDb): void {
  *
  * A store whose previous-release collaboration cutover moved the catalog into
  * the lane holds NONE of `catalog_entities`, `catalog_links` and
- * `catalog_operations`: the fence dropped them here, and this migration is
- * their new home. Each is seeded with this migration's own shape first, so the
- * staging copy reads an empty table instead of one the fence removed; a store
- * that never cut over still holds all three and the guarded create is a no-op.
- * Holding only some of them, or none of them with no fence recorded, is no
- * released layout: the pre-step refuses the latter and the layout guard below
- * refuses the former rather than fabricating the missing half.
+ * `catalog_operations`: that fence recorded a schema BELOW this migration and
+ * dropped them here, and this migration is their new home. Each is seeded with
+ * this migration's own shape first, so the staging copy reads an empty table
+ * instead of one the fence removed; a store that never cut over still holds all
+ * three and the guarded create is a no-op. Holding only some of them, none of
+ * them with no fence, or none of them behind a fence already recorded at this
+ * generation is no released layout: the pre-step refuses those, and the layout
+ * guard below refuses the partial set rather than fabricating the missing half.
  */
 export const MIGRATION_24_SQL = `
 pragma defer_foreign_keys = ON;

@@ -18,10 +18,14 @@ import {
   readCollaborationFence,
   storeDbPath,
   upgradeStore,
+  MIGRATIONS,
   type MigrationContext,
   type StoreContext,
   type StoreDb,
 } from "./store-db.js";
+
+/** see docs/specs/architecture/collaboration-authority.md — schema version that declares the execution catalog. */
+const CATALOG_RELOCATION_VERSION = MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version;
 
 export type CatalogRelocationReceipt = Readonly<{
   version: 1;
@@ -91,16 +95,21 @@ function tableNames(db: StoreDb): Set<string> {
   );
 }
 
-/** see docs/specs/architecture/collaboration-authority.md — fenced absence is the only empty pre-upgrade catalog layout. */
+/** see docs/specs/architecture/collaboration-authority.md — only a pre-v24 fence explains an absent catalog. */
 function catalogTables(db: StoreDb): Set<string> {
   const names = tableNames(db);
   const present = CATALOG_TABLES.filter((table) => names.has(table));
   if (present.length === CATALOG_TABLES.length) return new Set(present);
-  if (present.length === 0 && readCollaborationFence(db) !== null) return new Set();
+  const fence = readCollaborationFence(db);
+  const movedByPreviousCutover = fence !== null && fence.sourceSchemaVersion < CATALOG_RELOCATION_VERSION;
+  if (present.length === 0 && movedByPreviousCutover) return new Set();
   const missing = CATALOG_TABLES.filter((table) => !names.has(table));
   const detail =
     present.length === 0
-      ? `none of ${CATALOG_TABLES.join(", ")} is present and no collaboration cutover fence accounts for their absence`
+      ? fence === null
+        ? `none of ${CATALOG_TABLES.join(", ")} is present and no collaboration cutover fence accounts for their absence`
+        : `none of ${CATALOG_TABLES.join(", ")} is present, but the recorded collaboration cutover fence moved the ` +
+          `catalog at schema ${String(fence.sourceSchemaVersion)}, which already declares it`
       : `${present.join(", ")} present, ${missing.join(", ")} missing`;
   throw new StoreError(
     "store.corrupt",

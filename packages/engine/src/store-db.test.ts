@@ -991,6 +991,44 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
     await expect(upgradeStore({ harnessDir: dir })).rejects.toThrow(/records no collaboration cutover fence/);
   });
 
+  test("a catalog-less store behind a current-generation fence is refused instead of seeded empty", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-current-fence-"));
+    const db = historicalStore(dir, PREVIOUS_RELEASE_SCHEMA);
+    try {
+      db.exec("pragma foreign_keys = off; begin immediate");
+      for (const table of ["catalog_entities", "catalog_links", "catalog_operations", ...COLLABORATION_SOURCE_DROP_TABLES]) {
+        db.exec(`drop table ${table}`);
+      }
+      db.prepare(
+        "insert into collaboration_cutover values (1, 'manifest', 'digest', 'store-a', 1, ?, 1, 0, 'lane-store', 1, " +
+          "'/backup/store.db', 'now')",
+      ).run(MIGRATIONS.length);
+      db.exec("commit");
+    } finally {
+      db.close();
+    }
+
+    await expect(upgradeStore({ harnessDir: dir })).rejects.toThrow(/already declares/);
+  });
+
+  test("a mixed milestone/roadmap layout is refused even behind a fence", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-mixed-project-tables-"));
+    const db = historicalStore(dir, PREVIOUS_RELEASE_SCHEMA);
+    try {
+      db.exec("pragma foreign_keys = off; begin immediate");
+      db.prepare(
+        "insert into collaboration_cutover values (1, 'manifest', 'digest', 'store-a', 1, ?, 1, 0, 'lane-store', 1, " +
+          "'/backup/store.db', 'now')",
+      ).run(PREVIOUS_RELEASE_SCHEMA);
+      db.exec("drop table project_milestones");
+      db.exec("commit");
+    } finally {
+      db.close();
+    }
+
+    await expect(upgradeStore({ harnessDir: dir })).rejects.toThrow(/moves both tables together/);
+  });
+
   test("the execution catalog closes to project rows, stages identity for the cutover, and normalizes the retired kind", async () => {
     const dir = mkdtempSync(join(ROOT, "catalog-project-boundary-"));
     const previous = MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version - 1;

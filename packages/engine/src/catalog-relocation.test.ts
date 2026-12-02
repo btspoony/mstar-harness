@@ -312,6 +312,21 @@ test("a store with no catalog tables and no recorded fence refuses before the up
   await expect(preflightUpgrade(context)).rejects.toMatchObject({ code: "store.corrupt" });
 });
 
+test("a cutover fence recorded at this generation does not legitimize a missing catalog", async () => {
+  const { context } = await laneAndContext("current-fence-catalog", seedCatalog);
+  const { storeId } = await initExecution(context);
+  fencePreviousCutover(context, storeId);
+  const db = new DatabaseSync(storeDbPath(context));
+  try {
+    db.prepare("update collaboration_cutover set source_schema_version = ? where id = 1").run(
+      MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version,
+    );
+  } finally {
+    db.close();
+  }
+  await expect(preflightUpgrade(context)).rejects.toMatchObject({ code: "store.corrupt" });
+});
+
 test("a pending journal, a populated destination, a foreign receipt, a done receipt beside v7 and a diverged stage all refuse before writing", async () => {
   const cases: Array<{
     name: string;
