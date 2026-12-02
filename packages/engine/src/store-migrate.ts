@@ -1032,6 +1032,9 @@ function freezeCatalogDelta(db: StoreDb, plan: CatalogImportPlan): {
   const entities: Array<FrozenCatalogDelta["entities"][number]> = [];
   let createdEntities = 0;
   for (const proposal of plan.entities) {
+    // Project identity is collaboration state (the lane's `projects` table); the execution catalog
+    // holds iteration, plan and document rows only.
+    if (proposal.kind === "project") continue;
     const key = `${proposal.kind}\u0000${proposal.id}`;
     const byId = db
       .prepare("select id, root_kind, relative_path from catalog_entities where kind = ? and id = ?")
