@@ -1,8 +1,8 @@
 import {
   CatalogError,
-  linkCatalogEntitiesOn,
+  linkCatalogEntitiesWithoutJournal,
   readCatalogStoreVersionsOn,
-  registerCatalogEntityOn,
+  registerCatalogEntityWithoutJournal,
   type CatalogKey,
 } from "./catalog.js";
 import {
@@ -405,26 +405,19 @@ export async function commitExecutionRegistration(
       );
     }
 
+    // The delta is applied as transaction-local catalog mutations: no journal
+    // row and no derived child operation id, because the execution receipt is
+    // this registration's only replay address.
     const published: PublishedRegistrationEntity[] = [];
-    for (const [index, entity] of plan.request.delta.entities.entries()) {
-      const receipt = registerCatalogEntityOn(
-        tx.db,
-        context,
-        entity,
-        { operationId: `${operationId}:entity:${index}`, actor: plan.request.actor },
-      );
+    for (const entity of plan.request.delta.entities) {
+      const receipt = registerCatalogEntityWithoutJournal(tx.db, context, entity);
       published.push({
         reviewed: { kind: entity.kind, id: entity.id },
         published: { kind: receipt.kind, id: receipt.id, revision: receipt.revision },
       });
     }
-    for (const [index, link] of (plan.request.delta.links ?? []).entries()) {
-      linkCatalogEntitiesOn(
-        tx.db,
-        context,
-        link,
-        { operationId: `${operationId}:link:${index}`, actor: plan.request.actor },
-      );
+    for (const link of plan.request.delta.links ?? []) {
+      linkCatalogEntitiesWithoutJournal(tx.db, context, link);
     }
     const catalogRevision = readCatalogStoreVersionsOn(tx.db).catalogRevision;
 

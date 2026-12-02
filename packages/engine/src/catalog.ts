@@ -920,29 +920,24 @@ export async function registerCatalogEntity(
 }
 
 /**
- * §2 the same create/attach rule on a handle the caller ALREADY owns. The
- * registration publishes its reviewed delta inside the ONE execution
- * transaction, so it composes this instead of opening a second connection: one
- * implementation of the identity/location/uniqueness rules, and no nested
- * `begin` for a caller that already owns one. The authority gate the frame used
- * to run before `begin` runs here instead — inside the caller's transaction,
- * under its write lock.
+ * One register mutation's facts: the receipt the caller returns, the versions
+ * it started and ended at, and the journal delta an explicit verb records.
  */
-export function registerCatalogEntityOn(
-  db: StoreDb,
-  context: StoreContext,
-  input: CatalogEntityInput,
-  operation: CatalogOperation,
-): CatalogReceipt {
-  assertCatalogActive(db);
-  const op = requireOperation(operation);
-  const record = normalizeEntityInput(context, input);
-  const hash = requestHash("registerCatalogEntity", { record, ...op });
+type CatalogMutation = Readonly<{
+  receipt: CatalogReceipt;
+  before: CatalogStoreVersions;
+  after: CatalogStoreVersions;
+  delta: CatalogDelta;
+}>;
 
+/**
+ * The create/attach rule itself: the identity/location/uniqueness checks and
+ * the row write, without the journal. The explicit verb records a journal row
+ * around it; the registration transaction applies it as a transaction-local
+ * mutation and records nothing but its own execution receipt.
+ */
+function registerEntityMutation(db: StoreDb, record: ReturnType<typeof normalizeEntityInput>): CatalogMutation {
   const before = readCatalogStoreVersionsOn(db);
-  const existingOp = lookupOperation(db, op.operationId);
-  if (existingOp) return replayOperation(existingOp, hash);
-
   const existing = readEntity(db, record.kind, record.id);
   if (existing) {
     if (existing.root_kind !== record.rootKind || existing.relative_path !== record.relativePath) {
@@ -952,28 +947,22 @@ export function registerCatalogEntityOn(
           `existing IDs are preserved -- updateCatalogEntity is the only verb that relocates one. Discover the current revision with mstar catalog show <kind> <id>, then relocate it with mstar catalog update <kind> <id> --path <new> [--root-kind <k>] --expect <revision> --operation-id <id> --actor <role>.`,
       );
     }
-    return commitOperation(
-      db,
-      op,
-      hash,
-      receiptOf(existing, before.catalogRevision),
+    return {
+      receipt: receiptOf(existing, before.catalogRevision),
       before,
-      before,
-      { mutation: "registerCatalogEntity", action: "noop-identical", key: { kind: record.kind, id: record.id } },
-    );
+      after: before,
+      delta: { mutation: "registerCatalogEntity", action: "noop-identical", key: { kind: record.kind, id: record.id } },
+    };
   }
 
   const located = findEntityByLocation(db, record.kind, record.rootKind, record.relativePath);
   if (located) {
-    return commitOperation(
-      db,
-      op,
-      hash,
-      receiptOf(located, before.catalogRevision),
+    return {
+      receipt: receiptOf(located, before.catalogRevision),
       before,
-      before,
-      { mutation: "registerCatalogEntity", action: "attach-existing-location", key: { kind: located.kind, id: located.id } },
-    );
+      after: before,
+      delta: { mutation: "registerCatalogEntity", action: "attach-existing-location", key: { kind: located.kind, id: located.id } },
+    };
   }
 
   const at = nowRfc3339();
@@ -994,15 +983,47 @@ export function registerCatalogEntityOn(
     record.sourceHash,
   );
   const after = bumpCatalogRevisions(db);
-  return commitOperation(
-    db,
-    op,
-    hash,
-    { kind: record.kind, id: record.id, revision: 1, catalogRevision: after.catalogRevision },
+  return {
+    receipt: { kind: record.kind, id: record.id, revision: 1, catalogRevision: after.catalogRevision },
     before,
     after,
-    { mutation: "registerCatalogEntity", action: "created", key: { kind: record.kind, id: record.id } },
-  );
+    delta: { mutation: "registerCatalogEntity", action: "created", key: { kind: record.kind, id: record.id } },
+  };
+}
+
+/**
+ * §2 the same create/attach rule on a handle the caller ALREADY owns, recorded
+ * as one committed journal row (the explicit `catalog register` verb). A
+ * replay returns the original receipt.
+ */
+export function registerCatalogEntityOn(
+  db: StoreDb,
+  context: StoreContext,
+  input: CatalogEntityInput,
+  operation: CatalogOperation,
+): CatalogReceipt {
+  assertCatalogActive(db);
+  const op = requireOperation(operation);
+  const record = normalizeEntityInput(context, input);
+  const hash = requestHash("registerCatalogEntity", { record, ...op });
+  const existingOp = lookupOperation(db, op.operationId);
+  if (existingOp) return replayOperation(existingOp, hash);
+  const mutation = registerEntityMutation(db, record);
+  return commitOperation(db, op, hash, mutation.receipt, mutation.before, mutation.after, mutation.delta);
+}
+
+/**
+ * The registration's transaction-local register: same checks and write, no
+ * journal row and no operation id of its own — the execution receipt is the
+ * only replay address.
+ */
+export function registerCatalogEntityWithoutJournal(
+  db: StoreDb,
+  context: StoreContext,
+  input: CatalogEntityInput,
+): CatalogReceipt {
+  assertCatalogActive(db);
+  return registerEntityMutation(db, normalizeEntityInput(context, input)).receipt;
 }
 
 /**
@@ -1122,40 +1143,27 @@ export async function linkCatalogEntities(
   return withCatalogWrite(context, (db) => linkCatalogEntitiesOn(db, context, link, operation));
 }
 
-/**
- * §2 the same relation rule on a handle the caller ALREADY owns — the link half
- * of the registration's publish (see `registerCatalogEntityOn`): the pair table,
- * the endpoint existence checks, the optional `from`-revision expectation and
- * the deterministic replay all run against the caller's own transaction instead
- * of a second connection.
- */
-export function linkCatalogEntitiesOn(
-  db: StoreDb,
-  context: StoreContext,
-  link: CatalogLinkInput,
-  operation: CatalogOperation,
-): CatalogReceipt {
-  assertCatalogActive(db);
-  const op = requireOperation(operation);
+/** The validated operands of one link, before any row is read. */
+function normalizeLinkInput(link: CatalogLinkInput): { from: CatalogKey; to: CatalogKey; ordinal: number | null } {
   if (!link || typeof link !== "object") throw invalid("a catalog link is required");
   const from = requireKey("link.from", link.from);
   const to = requireKey("link.to", link.to);
   assertAllowedLink(from, link.relation, to);
-  const ordinal = normalizeOrdinal(link.ordinal);
-  const hash = requestHash("linkCatalogEntities", {
-    from,
-    relation: link.relation,
-    to,
-    ordinal,
-    operationId: op.operationId,
-    actor: op.actor,
-    expectedRevision: operation.expectedRevision,
-  });
+  return { from, to, ordinal: normalizeOrdinal(link.ordinal) };
+}
 
+/**
+ * The relation mutation itself: endpoint existence, the optional `from`
+ * revision expectation and the link/ordinal write, without the journal.
+ */
+function linkEntitiesMutation(
+  db: StoreDb,
+  link: CatalogLinkInput,
+  normalized: ReturnType<typeof normalizeLinkInput>,
+  expectedRevision: number | undefined,
+): CatalogMutation {
+  const { from, to, ordinal } = normalized;
   const before = readCatalogStoreVersionsOn(db);
-  const existingOp = lookupOperation(db, op.operationId);
-  if (existingOp) return replayOperation(existingOp, hash);
-
   const fromRow = from.kind === "project" ? undefined : readEntity(db, from.kind, from.id);
   if (from.kind !== "project" && !fromRow) throw new CatalogError("catalog.link-refused", `${from.kind} ${from.id} is not registered`);
   if (to.kind !== "project" && !readEntity(db, to.kind, to.id)) {
@@ -1166,8 +1174,8 @@ export function linkCatalogEntitiesOn(
   }
   // note: A project endpoint was proven by `projectExists` before this transaction; its revision is collaboration
   // authority, so it has no execution revision to compare here.
-  if (operation.expectedRevision !== undefined && fromRow !== undefined) {
-    const expected = requireExpectedRevision(operation.expectedRevision);
+  if (expectedRevision !== undefined && fromRow !== undefined) {
+    const expected = requireExpectedRevision(expectedRevision);
     if (fromRow.revision !== expected) {
       throw new CatalogError(
         "catalog.revision-conflict",
@@ -1186,20 +1194,15 @@ export function linkCatalogEntitiesOn(
   };
 
   if (existingLink && existingLink.ordinal === ordinal) {
-    return commitOperation(
-      db,
-      op,
-      hash,
-      fromRow === undefined
-        ? { kind: "project", id: from.id, revision: 0, catalogRevision: before.catalogRevision }
-        : receiptOf(fromRow, before.catalogRevision),
+    return {
+      receipt:
+        fromRow === undefined
+          ? { kind: "project", id: from.id, revision: 0, catalogRevision: before.catalogRevision }
+          : receiptOf(fromRow, before.catalogRevision),
       before,
-      before,
-      {
-        ...delta,
-        action: "noop-identical",
-      },
-    );
+      after: before,
+      delta: { ...delta, action: "noop-identical" },
+    };
   }
 
   const at = nowRfc3339();
@@ -1222,15 +1225,52 @@ export function linkCatalogEntitiesOn(
     );
   }
   const after = bumpCatalogRevisions(db);
-  return commitOperation(
-    db,
-    op,
-    hash,
-    { kind: from.kind, id: from.id, revision, catalogRevision: after.catalogRevision },
+  return {
+    receipt: { kind: from.kind, id: from.id, revision, catalogRevision: after.catalogRevision },
     before,
     after,
-    existingLink ? { ...delta, action: "ordinal-updated" } : delta,
-  );
+    delta: existingLink ? { ...delta, action: "ordinal-updated" } : delta,
+  };
+}
+
+/**
+ * §2 the same relation rule on a handle the caller ALREADY owns, recorded as one
+ * committed journal row (the explicit `catalog link` verb).
+ */
+export function linkCatalogEntitiesOn(
+  db: StoreDb,
+  context: StoreContext,
+  link: CatalogLinkInput,
+  operation: CatalogOperation,
+): CatalogReceipt {
+  assertCatalogActive(db);
+  const op = requireOperation(operation);
+  const normalized = normalizeLinkInput(link);
+  const hash = requestHash("linkCatalogEntities", {
+    ...normalized,
+    relation: link.relation,
+    operationId: op.operationId,
+    actor: op.actor,
+    expectedRevision: operation.expectedRevision,
+  });
+  const existingOp = lookupOperation(db, op.operationId);
+  if (existingOp) return replayOperation(existingOp, hash);
+  const mutation = linkEntitiesMutation(db, link, normalized, operation.expectedRevision);
+  return commitOperation(db, op, hash, mutation.receipt, mutation.before, mutation.after, mutation.delta);
+}
+
+/**
+ * The registration's transaction-local link: same checks and write, no journal
+ * row and no operation id of its own — the execution receipt is the only replay
+ * address.
+ */
+export function linkCatalogEntitiesWithoutJournal(
+  db: StoreDb,
+  context: StoreContext,
+  link: CatalogLinkInput,
+): CatalogReceipt {
+  assertCatalogActive(db);
+  return linkEntitiesMutation(db, link, normalizeLinkInput(link), undefined).receipt;
 }
 
 // ---------------------------------------------------------------------------

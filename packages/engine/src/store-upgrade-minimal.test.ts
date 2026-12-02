@@ -4019,14 +4019,25 @@ test("the source digest is code-unit ordered, so the same bytes keep one identit
   finally { spy.mockRestore(); }
   expect(second).toMatchObject({ verdict: "upgraded", imported: 1, importedIds: ["wf-digest-locale"] });
 });
-test("store upgrade imports execution rows without a composite reservation", async () => {
+test("execution import commits with no collaboration lane and no composite reservation", async () => {
   const { context } = legacyWorkspace("import-execution-only");
   const workflowId = "wf-import-execution-only";
-  await collaborationLane(context);
-  const imported = await importStoreMinimal({ context, operator: "operator", operationId: "op-import-execution-only" });
+  // A resolvable repository identity with NO lane file: the import must succeed
+  // from the execution store alone and must not create the collaboration file.
+  const checkout = dirname(context.harnessDir);
+  execFileSync("git", ["init", "-q"], { cwd: checkout, stdio: "ignore" });
+  writeFileSync(join(checkout, ".mstarc"), "[collaboration]\nmode=local\nrepo_id=import-execution-only\n");
+  const lanePath = resolveCollaborationLocation(context).dbPath;
+  expect(existsSync(lanePath)).toBe(false);
+  (await initializeStore(context)).close();
+
+  const imported = await importLegacyExecution({
+    context,
+    operator: "operator",
+    operationId: "op-import-execution-only",
+  });
   expect(imported).toMatchObject({ verdict: "upgraded", imported: 1, importedIds: [workflowId] });
-  // Import is execution-only: it records no composite reservation and its rows
-  // commit from the execution store alone.
+  expect(existsSync(lanePath)).toBe(false);
   const state = await readExecutionState(context);
   expect(state.data.workflows.map((workflow) => workflow.state.id)).toEqual([workflowId]);
   const handle = await openStore(context, "read");

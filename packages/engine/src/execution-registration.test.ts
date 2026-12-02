@@ -37,12 +37,15 @@
  *   the commit boundary converges on exactly one registration.
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { initializeCollaborationStore } from "./collaboration-store.js";
+import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { getCatalog, listCatalog, registerCatalogEntity, updateCatalogEntity, type CatalogLinkInput } from "./catalog.js";
 import {
   canonicalRegistrationIdentity,
@@ -88,6 +91,20 @@ afterAll(() => {
   homeSpy.mockRestore();
   rmSync(ROOT, { recursive: true, force: true });
 });
+
+
+/**
+ * Give a workspace a repository identity WITHOUT creating a collaboration
+ * lane: the checkout can resolve its lane path, and the tests prove the lane
+ * file is never created or opened by registration.
+ */
+function repoIdentity(workspace: string): { context: StoreContext; lanePath: string } {
+  execFileSync("git", ["init", "-q"], { cwd: workspace, stdio: "ignore" });
+  const repoId = workspace.split("/").pop()!.toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/^[^a-z0-9]/, "x");
+  writeFileSync(join(workspace, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=${repoId}\n`);
+  const context: StoreContext = { harnessDir: join(workspace, ".mstar") };
+  return { context, lanePath: resolveCollaborationLocation(context).dbPath };
+}
 
 const TS = "2026-09-21T00:00:00.000Z";
 const WORKFLOW_ID = "wf-registration-1";
@@ -467,16 +484,81 @@ describe("execution-registration", () => {
 
   test("execution-registration-commits-with-no-collaboration-file-and-writes-no-composite-intent", async () => {
     const fixture = await activeFixture("no-collaboration-file");
-    // This fixture never creates a repo identity or a collaboration lane: the
-    // registration succeeds from the execution store alone.
-    expect(existsSync(join(fixture.workspace, ".mstarc"))).toBe(false);
+    // A resolvable repository identity whose collaboration lane was never
+    // created: registration must succeed from the execution store alone and must
+    // not create the lane file.
+    const { lanePath } = repoIdentity(fixture.workspace);
+    expect(existsSync(lanePath)).toBe(false);
     const receipt = await registerPlanWorkflow(fixture, "op-no-lane");
     expect(receipt).toEqual({ operationId: "op-no-lane", workflowId: WORKFLOW_ID, catalogRevision: 1, recovered: false });
     expect(
       await one<{ n: number }>(fixture.context, "select count(*) as n from execution_collaboration_intents"),
     ).toEqual({ n: 0 });
-    expect(existsSync(join(fixture.workspace, ".mstarc"))).toBe(false);
+    expect(existsSync(lanePath)).toBe(false);
     expect(noJsonRegistrationFiles(fixture.workspace)).toBe(true);
+  });
+
+  test("execution-registration-commits-while-the-collaboration-lane-is-unreadable", async () => {
+    const fixture = await activeFixture("unreadable-collaboration-lane");
+    const { lanePath } = repoIdentity(fixture.workspace);
+    await initializeCollaborationStore(resolveCollaborationLocation(fixture.context));
+    chmodSync(lanePath, 0o000);
+    try {
+      const receipt = await registerPlanWorkflow(fixture, "op-unreadable-lane");
+      expect(receipt).toEqual({
+        operationId: "op-unreadable-lane",
+        workflowId: WORKFLOW_ID,
+        catalogRevision: 1,
+        recovered: false,
+      });
+      // The lane is untouched: still present, still unreadable.
+      expect(existsSync(lanePath)).toBe(true);
+      expect(() => readFileSync(lanePath)).toThrow();
+    } finally {
+      chmodSync(lanePath, 0o600);
+    }
+  });
+
+  test("registration creates no catalog journal row and ignores a would-be derived child id", async () => {
+    const fixture = await activeFixture("no-catalog-journal");
+    // An explicit catalog operation deliberately occupies the id the old
+    // composite registration derived for its first entity.
+    await registerCatalogEntity(
+      fixture.context,
+      { kind: "plan", id: SIDE_PLAN_ID, title: "Side plan", rootKind: "plans", relativePath: `${SIDE_PLAN_ID}.md` },
+      { operationId: "op-unjournaled:entity:0", actor: "project-manager" },
+    );
+    const journalBefore = await one<{ n: number }>(fixture.context, "select count(*) as n from catalog_operations");
+    expect(journalBefore).toEqual({ n: 1 });
+
+    const receipt = await commitExecutionRegistration(
+      { ...fixture.context, caller: fixture.caller },
+      {
+        ...planRequest({
+          context: fixture.context,
+          operationId: "op-unjournaled",
+          expectedCatalogRevision: catalogRevisionOf(fixture.context),
+        }),
+        expected: (await readExecutionState(fixture.context)).token,
+      },
+    );
+    expect(receipt).toEqual({
+      operationId: "op-unjournaled",
+      workflowId: WORKFLOW_ID,
+      catalogRevision: catalogRevisionOf(fixture.context),
+      recovered: false,
+    });
+    // No journal row: the explicit operation is the only one, and no row was
+    // created under the registration's operation id or a derived child id.
+    expect(await one<{ n: number }>(fixture.context, "select count(*) as n from catalog_operations")).toEqual(journalBefore);
+    expect(
+      await one<{ n: number }>(
+        fixture.context,
+        "select count(*) as n from catalog_operations where operation_id like ?",
+        "op-unjournaled%",
+      ),
+    ).toEqual({ n: 1 });
+    expect((await getCatalog(fixture.context, { kind: "plan", id: PLAN_ID })).entity.revision).toBe(1);
   });
 
   test("execution-registration-registers-with-an-unset-session-identity-as-a-null-creator", async () => {
