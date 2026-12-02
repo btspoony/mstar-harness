@@ -6,7 +6,7 @@
 
 给新仓或迁移仓提供一套可复制的启动方式，确保：
 
-- store.db 执行/issue 权威与 authored plan、review bundle 有唯一落点；`status.json` / snapshot 只是迁移源；
+- store.db 执行/catalog 权威与 authored plan、review bundle 有唯一落点；issues/milestones/project identity 按 collaboration（`local`/`mirror`）或 bound provider（`remote`）边界归位；`status.json` / snapshot 只是迁移源；
 - 根规则与 harness 规则不互相覆盖；
 - 目录级 `AGENTS.md` 只承载增量边界，不变成重复手册。
 
@@ -21,7 +21,7 @@
 7. 校准根 `AGENTS.md`：只保留仓库级长期约束，显式引用 `.agents/AGENTS.md` 作为 harness SSOT。
 8. 仅在确有稳定边界时新增目录级 `AGENTS.md`（如 `contracts/`、`gateway/`、`sdk/`）。
 
-**程序化路径**：`mstar harness scaffold [path]`（CLI，默认 cwd）完成步骤 1（含 `_default` 项目登记与 `.mstarc`）、4 与 6 —— 调用 engine `scaffoldHarness`（写 `.mstarc`、建进程目录与 tracked 语料、种子 ADR 树）、追加 canonical gitignore snippet（已存在或作者已声明根规则则跳过）、写 `<workspace-root>/.agents/AGENTS.md`（已存在则跳过）；随后 `mstar store init` 完成步骤 2 的执行权威激活。幂等，重跑只补缺失件，不从既有 `roadmap.md` 自动创建内容权威。步骤 3 的 per-plan 子目录、5、7、8 仍按需手工。scaffold 固定 `<repo-root>/.mstar`，只遵循 `.mstarc` 的 corpus / `project_dir` 键；`harness_dir` 声明即拒绝。`.mstarc` 只在仓库内无可解析声明时写入，已有文件永不改写。
+**程序化路径**：`mstar harness scaffold [path]`（CLI，默认 cwd）完成步骤 1（含 `_default` 的 collaboration `projects` 登记与 `.mstarc`）、4 与 6 —— 调用 engine `scaffoldHarness`（写 `.mstarc`、建进程目录与 tracked 语料、种子 ADR 树）、追加 canonical gitignore snippet（已存在或作者已声明根规则则跳过）、写 `<workspace-root>/.agents/AGENTS.md`（已存在则跳过）；随后 `mstar store init` 完成步骤 2 的执行权威激活。幂等，重跑只补缺失件，不从既有 `roadmap.md` 自动创建内容权威。步骤 3 的 per-plan 子目录、5、7、8 仍按需手工。scaffold 固定 `<repo-root>/.mstar`，只遵循 `.mstarc` 的 corpus / `project_dir` 键；`harness_dir` 声明即拒绝。`.mstarc` 只在仓库内无可解析声明时写入，已有文件永不改写。
 
 **gitignore 归一化契约**：scaffold 对默认布局的根 `.gitignore` 仅做四类收敛——分区（用户针对性 `.mstar/…` 规则整体移到 fence 之后、相对顺序不变）、去重冗余宽规则、错位主宽规则前移至首个 canonical negation 之前（仅当跨越行全部为 scaffold 自有语义）、补齐 canonical negation 使其出现在最后一条宽规则之后。保证：① tracked 结果（AGENTS/knowledge/specs）不因错序 fence 被忽略；② 用户针对性规则的字面意图最后生效（`!x` 即 track `x`）。自我否定的规则序列（先 `!x` 后被宽规则压制）按字面意图解析；每次变更均在 scaffold 输出中报告。
 

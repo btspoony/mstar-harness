@@ -5,7 +5,6 @@
 > All `mstar-*` skills that produce or operate on files **must** follow this table; do not redefine paths locally.
 
 ## Harness 子树内（`{HARNESS_DIR}/` 下）
-
 这些是 agent handoff 用的结构化产物。**Git 跟踪**遵循 `mstar-conventions` SKILL.md「Git 跟踪策略」：**进程本地、结果共享** — `{HARNESS_DIR}` 整体（`plans/`、`iterations/`、`sdd/`、`reviews/`、`status.json`、`workflows/`、`projects/`、`store.db`）默认 gitignored；tracked 结果默认在 `.agents/AGENTS.md`、`.agents/knowledge/**`、`.agents/specs/**`、`.agents/adr/**`（`.mstarc` 声明时以声明为准；这三层不在 `{HARNESS_DIR}` 下，迁移前的 `{HARNESS_DIR}/<kind>/` 仅作 legacy 只读，`mstar path check` 按 Git 实况核对）。 Historical execution/register file shapes (`status.json`, workflow `snapshot.json`, project `residuals.json`) are archive-only — no execution route, no live writer → **`mstar-project-governance`** `mstar-project-governance/references/migration-source-shapes.md`.
 
 | 产物 | 解析后路径（默认 `.mstar/`） | 读写的技能 |
@@ -26,7 +25,8 @@
 | **Iteration prototype** | `{ITERATION_DIR}/<iteration-id>/prototypes/` (gitignored; retained design preview/revisions, feedback and confirmation or autonomous disposition; HTML interactive, HTML/Markdown/JSON autonomous) | `mstar-iteration` Phase 1 §1.2.5; design context linked with existing `iteration_refs`, not specs or runnable acceptance evidence |
 | **迭代 README（散文）** | `.mstar/iterations/README.md`（gitignored；可选导览散文，**不是**登记索引 — 见下） | `mstar-iteration`（散文指向；**不再**维护「一行 = 一次迭代」） |
 | **planboard（本地指针板）** | `{HARNESS_DIR}/planboard.md`（gitignored，随 `{HARNESS_DIR}` 整体忽略；本地于 control checkout，不镜像、不发 provider；只存指针与一条 `review_after`） | `mstar-iteration`（Phase 1 §1.1 读与清理、Phase 3 §3.3 收口清理）；漂移报告 `mstar planboard check` |
-| **issue/catalog/milestone/execution store** | `.mstar/store.db`（进程/control harness 根；gitignored；issues、catalog、project_milestones 与 execution_* 路由/plan/lease/session/冻结输入权威） | `mstar issue …` / `mstar catalog …` / `mstar milestone …` / 公共 workflow/plan 动词；读取 `mstar status validate` / `mstar plan show` |
+| **execution/catalog store** | `.mstar/store.db`（进程/control harness 根；gitignored；catalog 与 execution_* 路由/plan/lease/session/冻结输入权威） | `mstar catalog …` / 公共 workflow/plan 动词；读取 `mstar status validate` / `mstar plan show` |
+| **issue/milestone/project identity** | local/mirror：collaboration 存储（`mstar path resolve` 的 `dbPath`；user-level、gitignored；issues / `project_milestones` / `projects` 权威）。remote：bound provider project（本地 lane 仅 cache/observation） | `mstar issue …` / `mstar milestone …` / `mstar project …` |
 | **规格** | `{SPECS_DIR}/`（默认 `.agents/specs/`；解析 `.mstarc` `specs_dir` 权威 → `.agents/specs` → `docs/specs` → 根 `specs`，见 `mstar-conventions`） | `mstar-artifacts` |
 | **ADR** | `{ADR_DIR}/{bucket}/{class}/yyyy-mm-dd-topic.md`（默认 `.agents/adr/`；解析 `.mstarc` `adr_dir` 权威 → `.agents/adr` → `docs/adr`；命名与生命周期 → `mstar-doc-corpus/references/adr.md`） | `mstar-doc-corpus`（记录形状 / 生命周期） |
 | **harness AGENTS** | `.agents/AGENTS.md`（tracked；`.mstar/` 整体被忽略，其中的规则文件无法共享） | `mstar harness scaffold` 写；PM 维护 |

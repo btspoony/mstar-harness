@@ -108,7 +108,7 @@ enforcement=hard
 
 `{ITERATION_DIR}` 保留 `prototypes/` 设计上下文，再到正式 compass + guides/specs（原型路径/处置 → `mstar-iteration` Phase 1 §1.2.5）；`{PLAN_DIR}/` 放主 plan、durable gate summaries、可选 residual prose；`{REVIEW_DIR}/` 是 review 运行目录：codebase audit 的 `README.md` 报告 + 证据、PR/branch/diff review 的 `report.md` + `stage<N>-<slug>.md` 证据（进程产物，gitignored；不是 plan 产物，不经 plan 状态机）。
 
-单 plan 的 QC/PM Acceptance **原始过程报告**默认进入 **`{SDD_DIR}/review/`**（gitignored review bundle），非 `docs/`，也不默认进入 `{PLAN_DIR}`。主 plan 仅保留 durable gate summary；open finding 以 `{HARNESS_DIR}/store.db` 的 linked issues 为 SSOT（`mstar plan issue-add` / `mstar issue add`）；project residual register 无条件退役为迁移历史。细则 → **`mstar-artifacts`**。
+单 plan 的 QC/PM Acceptance **原始过程报告**默认进入 **`{SDD_DIR}/review/`**（gitignored review bundle），非 `docs/`，也不默认进入 `{PLAN_DIR}`。主 plan 仅保留 durable gate summary；open finding 以 collaboration 的 linked issues 为 SSOT（`local`/`mirror` 写 `collaboration.db`，`remote` 写 bound provider，本地 lane 仅 cache/observation；`mstar plan issue-add` / `mstar issue add` 捕获），`{HARNESS_DIR}/store.db` 只承载 execution 与 catalog authority；project residual register 无条件退役为迁移历史。细则 → **`mstar-artifacts`**。
 
 ## Issue/catalog store 路径与权威分界
 
