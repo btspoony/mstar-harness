@@ -557,6 +557,18 @@ export function migrationPhaseOperationId(phase: MigrationPhase, manifestHash: s
   return `migration:${phase}:${manifestHash}`;
 }
 
+let migrationMarkerGapForTest: ((manifest: MigrationManifest, manifestHash: string) => void) | undefined;
+/**
+ * Test-only seam: runs after the read-only preflight and before the lane
+ * transaction, so a case can publish the applied marker another caller would
+ * have written in that window.
+ */
+export function setStoreMigrationMarkerGapForTest(
+  callback: ((manifest: MigrationManifest, manifestHash: string) => void) | undefined,
+): void {
+  migrationMarkerGapForTest = callback;
+}
+
 /** One recorded phase row; `rowid` is its commit order in the lane. */
 export type MigrationPhaseRow = { resultJson: string; committedAt: string; rowid: number };
 
@@ -1409,6 +1421,8 @@ export async function applyStoreMigration(
     executionHandle.close();
   }
 
+  migrationMarkerGapForTest?.(manifest, manifestHash);
+
   // 2. Lane apply: issues + the applied marker carrying the frozen delta. The
   // gate is re-run under the write lock; the catalog is never touched here.
   const applied = await writeCollaborationStage(location, ({ db, authority }) => {
@@ -1491,15 +1505,26 @@ export async function applyStoreMigration(
     return { stored, committedAt: at, replayed: false };
   });
 
-  // 3. Execution apply (only into an ACTIVE execution authority). A staged
-  // execution store defers the delta to `store activate`.
+  // 3. Execution apply (only into an ACTIVE execution authority). The delta is
+  // ALWAYS the one on the marker the lane transaction returned — another caller
+  // may have published it after our preflight, and the caller's preflight delta
+  // is never applied past the lane boundary. A staged execution store defers the
+  // delta to `store activate`.
+  const appliedDelta = applied.stored.catalogDelta ?? null;
   let catalogApplied = applied.stored.catalogApplied === true;
-  if (!catalogApplied && executionActive && delta !== null) {
+  if (!catalogApplied && executionActive && appliedDelta !== null) {
     const handle = await openStore(context, "write");
     try {
       handle.db.exec("begin immediate");
       try {
-        applyFrozenDelta(handle.db, delta, manifestHash, at);
+        if (applyFrozenDeltaDryRun(handle.db, appliedDelta, manifestHash) === "conflict") {
+          throw new StoreError(
+            "catalog.duplicate",
+            "the applied marker's recorded catalog delta conflicts with an intervening claim in the execution catalog; " +
+              "resolve it, then re-run. Nothing was written.",
+          );
+        }
+        applyFrozenDelta(handle.db, appliedDelta, manifestHash, at);
         handle.db.exec("commit");
         catalogApplied = true;
       } catch (error) {

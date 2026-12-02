@@ -326,7 +326,7 @@ describe("legacy vocabulary mapping", () => {
 // ---------------------------------------------------------------------------
 
 import { readFileSync } from "node:fs";
-import { applyStoreMigration, StoreMigrationError as MigrationError, type MigrationManifest } from "./store-migrate.js";
+import { applyStoreMigration, setStoreMigrationMarkerGapForTest, StoreMigrationError as MigrationError, type MigrationManifest } from "./store-migrate.js";
 import { initializeStore, openStore, storeDbPath } from "./store-db.js";
 import { DatabaseSync } from "node:sqlite";
 import { captureIssue } from "./issue.js";
@@ -994,6 +994,74 @@ describe("store-migrate apply two-authority ordering", () => {
       code: "store.migration-manifest-invalid",
     });
     expect(await executionCatalog(context)).toEqual(before);
+  });
+
+  test("the execution apply uses the marker published after preflight, never the caller's delta", async () => {
+    const { context, manifest } = await stagedApplyWithExecution("two-authority-concurrent-");
+    const markerDelta = {
+      entities: [
+        {
+          kind: "plan",
+          id: "marker-only",
+          title: "Marker",
+          description: null,
+          rootKind: "plans",
+          relativePath: "marker-only.md",
+          documentKind: null,
+          lifecycle: "active",
+          sourceHash: null,
+        },
+      ],
+      links: [],
+    };
+    const stored = {
+      manifest,
+      mapping: [],
+      counts: {
+        issues: 0,
+        open: 0,
+        closed: 0,
+        history: 0,
+        excluded: 0,
+        catalogEntities: 1,
+        catalogLinks: 0,
+        created: 0,
+        updated: 0,
+        storeRevision: 1,
+      },
+      catalogDelta: markerDelta,
+      catalogApplied: false,
+    };
+    setStoreMigrationMarkerGapForTest((_manifest, hash) => {
+      const lane = new DatabaseSync(laneLocation(context).dbPath);
+      try {
+        lane
+          .prepare(
+            "insert or replace into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
+              "values ('standalone', ?, ?, ?, ?)",
+          )
+          .run(`migration:applied:${hash}`, hash, JSON.stringify(stored), "2026-11-21T00:00:00.000Z");
+      } finally {
+        lane.close();
+      }
+    });
+    try {
+      const receipt = await applyStoreMigration(context, manifest);
+      expect(receipt.counts.catalogEntities).toBe(1);
+      const handle = await openStore(context, "read");
+      try {
+        expect(handle.db.prepare("select count(*) as n from catalog_entities where id = 'marker-only'").get()).toEqual({ n: 1 });
+        expect(handle.db.prepare("select count(*) as n from catalog_entities where id <> 'marker-only'").get()).toEqual({ n: 0 });
+        const journal = handle.db
+          .prepare("select catalog_delta_json as d from catalog_operations where operation_id = ?")
+          .get(`migration:${receipt.manifestHash}`) as { d: string };
+        expect((JSON.parse(journal.d) as { entities: number }).entities).toBe(1);
+      } finally {
+        handle.close();
+      }
+    } finally {
+      setStoreMigrationMarkerGapForTest(undefined);
+    }
   });
 
   test("a retry replays the recorded delta and refuses an intervening same-ID claim", async () => {
