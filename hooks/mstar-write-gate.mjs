@@ -24964,6 +24964,19 @@ var CATALOG_ARCHIVE_SCHEMA = object({
   digest: string5().length(64),
   rows: CATALOG_ARCHIVE_ROWS_SCHEMA
 }).strict();
+var CATALOG_RESTORE_HISTORY_SCHEMA = object({
+  version: literal(2),
+  imageSha256: string5().length(64),
+  authority: object({
+    storeId: string5(),
+    epoch: number3().int().positive()
+  }),
+  restoredFrom: object({
+    storeId: string5(),
+    epoch: number3().int().positive(),
+    revision: number3().int().nonnegative()
+  })
+});
 init_store_activation();
 init_coordination();
 init_coordination_write();
