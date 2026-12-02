@@ -868,83 +868,56 @@ export function l2PreDispatchCheck(input: L2PreDispatchInput, opts: BranchProbeO
  * `head` (predecessor semantics); the range is the commits AFTER `base`
  * through `head`, and a non-ancestor pair is refused rather than treated as a
  * boundary range.
+ *
+ * `repo` is used for Git plumbing: the check creates transient
+ * `.git/worktrees/<name>` registrations for its own temporary checkouts and
+ * attempts their removal afterwards; it never checks out over, edits, or
+ * removes an existing worktree. `testCommand` is required and shell-interpreted
+ * in each fresh worktree, never defaulted.
  */
 export type CommitBoundaryInput = {
-  /**
-   * Absolute path of the repository checkout used for Git plumbing. The check
-   * creates transient `.git/worktrees/<name>` registrations for its own
-   * temporary checkouts and attempts their removal afterwards; it never checks
-   * out over, edits, or removes an existing worktree.
-   */
   repo: string;
-  /** Range base; MUST be an ancestor of `head`. */
   base: string;
-  /** Range head commit or ref. */
   head: string;
-  /** Required scoped command, run in each fresh worktree and never defaulted. */
   testCommand: string;
 };
 
-/** Options for {@link commitBoundaryCheck}. */
+/**
+ * Options for {@link commitBoundaryCheck}.
+ *
+ * `maxCommits` defaults to 50 and supports 1..1500, applied after the single
+ * reverse-topological walk; a longer range is refused as
+ * `worktree.commit.range-too-large`. `timeoutMs` defaults to the scoped
+ * command's own 10000 ms (independent of `MSTAR_GIT_PROBE_TIMEOUT_MS`) and
+ * supports 1..2147483647. `signal` cancellation stops new boundaries,
+ * terminates the active command tree, and still runs the bounded cleanup
+ * before the check returns `worktree.commit.cancelled`.
+ */
 export type CommitBoundaryOptions = {
-  /** git executable to invoke (default `git`). */
   gitPath?: string;
-  /**
-   * Hard cap on checked commits (default 50, supported 1..1500), applied after
-   * the single reverse-topological walk; a longer range is refused as
-   * `worktree.commit.range-too-large`.
-   */
   maxCommits?: number;
-  /**
-   * Per-command timeout in ms (default 10000, supported 1..2147483647).
-   * Independent of `MSTAR_GIT_PROBE_TIMEOUT_MS`: that variable only tunes the
-   * Git plumbing bound.
-   */
   timeoutMs?: number;
-  /**
-   * Cancellation: aborting stops scheduling new boundaries, terminates the
-   * active command's process tree, and still runs bounded cleanup before the
-   * check returns `worktree.commit.cancelled`.
-   */
   signal?: AbortSignal;
 };
 
-/** Default commit-range bound: a larger range must raise `maxCommits` explicitly. */
 const COMMIT_BOUNDARY_MAX_COMMITS = 50;
-/**
- * Admitted commit-matrix ceiling. The single reverse-topological walk is
- * bounded by `COMMIT_BOUNDARY_GIT_BUFFER`, which is sized for this ceiling and
- * SHA-256 object names; a longer walk refuses as `range-too-large`.
- */
 const COMMIT_BOUNDARY_MAX_MATRIX = 1500;
-/** Independent default for the scoped command; the Git probe override never applies here. */
 const DEFAULT_COMMAND_TIMEOUT_MS = 10_000;
-/** Node's timer ceiling (2^31 - 1 ms); a larger delay collapses to 1 ms. */
 const MAX_TIMER_MS = 2_147_483_647;
-/** Bounded child output per boundary run (shared by stdout and stderr). */
 const COMMIT_BOUNDARY_MAX_BUFFER = 64 * 1024;
-/**
- * Output budget for Git plumbing, separate from the command buffer: the commit
- * id list is sized for the matrix ceiling and SHA-256 object names
- * (`COMMIT_BOUNDARY_MAX_MATRIX` ids x 65 bytes plus headroom). A longer walk
- * overflows into a range-too-large refusal, never a false range-invalid.
- */
-const COMMIT_BOUNDARY_GIT_BUFFER = (COMMIT_BOUNDARY_MAX_MATRIX + 1) * 65 + 1024;
-/** Bounded output tail carried into a violation message (the failure is at the end). */
+const COMMIT_ID_LINE_BYTES = 65;
+const COMMIT_BOUNDARY_GIT_BUFFER = (COMMIT_BOUNDARY_MAX_MATRIX + 1) * COMMIT_ID_LINE_BYTES + 1024;
 const COMMIT_BOUNDARY_OUTPUT_TAIL = 2000;
 
 type ProcessTermination = "process-group" | "direct-child" | "none";
 
 type BoundedProcessSpec = {
-  /** Executable (git plumbing) or, with `shell`, the shell command line. */
   file: string;
   args?: readonly string[];
   cwd: string;
   timeoutMs: number;
   shell?: boolean;
-  /** Aborting terminates the owned process tree and settles the run as cancelled. */
   signal?: AbortSignal;
-  /** Output budget shared by stdout and stderr (default the command buffer). */
   maxOutputBytes?: number;
 };
 
@@ -956,13 +929,10 @@ type BoundedProcessRun = {
   timedOut: boolean;
   overflowed: boolean;
   cancelled: boolean;
-  /** What the last termination attempt could reach; `null` when never attempted. */
   termination: ProcessTermination | null;
-  /** Set when the process could not be started at all. */
   error?: string;
 };
 
-/** Operator-facing wording for a termination attempt - an attempt, never a guarantee. */
 function terminationNote(termination: ProcessTermination | null): string {
   if (termination === "process-group") return "process group SIGKILL attempted";
   if (termination === "direct-child") return "direct child SIGKILL attempted";
@@ -970,19 +940,8 @@ function terminationNote(termination: ProcessTermination | null): string {
   return "process termination not attempted";
 }
 
-/**
- * Run a child in its own process group with a bounded timeout and output
- * buffer. At the bound the owned group is signalled with SIGKILL (an attempt:
- * POSIX process group, direct child on win32), and a short grace timer settles
- * the promise even when a descendant that escaped the group still holds the
- * pipes. The same attempt runs when the command exits on its own, so a helper
- * that closed its pipes and kept running cannot leak into the next boundary.
- * Git plumbing and the caller's `testCommand` share this runner.
- */
 function boundedProcess(spec: BoundedProcessSpec): Promise<BoundedProcessRun> {
   const { promise, resolve } = Promise.withResolvers<BoundedProcessRun>();
-  // A predicate, not a read: `aborted` changes after the listeners are attached,
-  // and TypeScript would otherwise keep the first check's narrowing.
   const aborted = (): boolean => spec.signal?.aborted === true;
   if (aborted()) {
     resolve({ status: null, signal: null, stdout: "", stderr: "", timedOut: false, overflowed: false, cancelled: true, termination: null });
@@ -991,8 +950,6 @@ function boundedProcess(spec: BoundedProcessSpec): Promise<BoundedProcessRun> {
   const child = spawn(spec.file, spec.args === undefined ? [] : [...spec.args], {
     cwd: spec.cwd,
     shell: spec.shell === true,
-    // POSIX: a detached child becomes its own process-group leader, so the
-    // group termination below reaches every descendant the child started.
     detached: process.platform !== "win32",
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -1021,8 +978,6 @@ function boundedProcess(spec: BoundedProcessSpec): Promise<BoundedProcessRun> {
       process.kill(-child.pid, "SIGKILL");
       termination = "process-group";
     } catch {
-      // The group is empty or the leader is gone; the direct child is then a
-      // no-op, and "none" reports that nothing was signalled.
       termination = child.kill("SIGKILL") ? "direct-child" : "none";
     }
   };
@@ -1067,8 +1022,6 @@ function boundedProcess(spec: BoundedProcessSpec): Promise<BoundedProcessRun> {
   child.stderr?.on("data", (chunk: Buffer) => collect(chunk, true));
   child.on("error", (error) => finish(null, null, error.message));
   child.on("close", (status, signal) => {
-    // A command can exit while a helper it started keeps the checkout alive
-    // (ports, files, cwd); terminate whatever remains of the owned group.
     killTree();
     finish(status, signal);
   });
@@ -1087,11 +1040,6 @@ type BoundaryGitRun =
   | { ok: true; stdout: string }
   | { ok: false; status: number | undefined; detail: string; timedOut: boolean; cancelled: boolean; overflowed: boolean };
 
-/**
- * One bounded `git -C <repo> ...` run; a timeout, output overflow, failure, or
- * cancellation is data, never a throw. The Git process tree is signalled at
- * the shared probe bound, and Git output uses its own SHA-256-sized budget.
- */
 async function boundaryGit(gitPath: string, repo: string, args: readonly string[], signal?: AbortSignal): Promise<BoundaryGitRun> {
   const timeout = gitProbeTimeoutMs();
   const run = await boundedProcess({
@@ -1137,11 +1085,9 @@ type BoundaryCommandRun = {
   overflowed: boolean;
   cancelled: boolean;
   termination: ProcessTermination | null;
-  /** Set when the command could not be started at all. */
   error?: string;
 };
 
-/** Run the caller's shell-interpreted command through the bounded tree runner. */
 async function boundaryCommand(command: string, cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<BoundaryCommandRun> {
   const run = await boundedProcess({ file: command, cwd, timeoutMs, shell: true, signal });
   return {
@@ -1389,9 +1335,6 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
     return gate(violations);
   }
 
-  // One bounded reverse-topological walk: the Git probe timeout is the
-  // traversal bound, the SHA-256-sized id budget is the output bound, and
-  // maxCommits is the checked-boundary cap applied afterwards.
   const listed = await boundaryGit(gitPath, repo, ["rev-list", "--topo-order", "--reverse", `${baseSha}..${headSha}`], signal);
   if (!listed.ok) {
     if (listed.cancelled) {
@@ -1448,7 +1391,9 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
         "high",
         "worktree.commit.range-too-large",
         `range "${base}..${head}" has ${commits.length} commits, above the admitted maxCommits=${maxCommits} - refusing instead of running an unbounded boundary matrix`,
-        `Raise maxCommits up to ${COMMIT_BOUNDARY_MAX_MATRIX}, or split base..head into smaller slices and validate each slice; rerun per slice.`,
+        maxCommits < COMMIT_BOUNDARY_MAX_MATRIX
+          ? `Raise maxCommits up to ${COMMIT_BOUNDARY_MAX_MATRIX}, or split base..head into smaller slices and validate each slice; rerun per slice.`
+          : `Split base..head into smaller slices and validate each slice; maxCommits is already at the ${COMMIT_BOUNDARY_MAX_MATRIX}-commit ceiling.`,
       ),
     );
     return gate(violations);
@@ -1539,10 +1484,6 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
         }
       }
     } finally {
-      // Bounded cleanup only: Git removal under the probe bound, then a single
-      // non-recursive rmdir of our own temporary parent. A populated tree is
-      // reported, never recursively deleted in-process. This path deliberately
-      // ignores the abort signal so a cancelled run still releases its checkout.
       let leftoverWorktreeDir = false;
       let leftoverParentDir = false;
       let leftoverRegistration = false;
@@ -1551,14 +1492,10 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
       const removed = await boundaryGit(gitPath, repo, ["worktree", "remove", "--force", worktree]);
       try {
         rmdirSync(dir);
-      } catch {
-        // The parent is only removed when empty; anything left is reported below.
-      }
+      } catch {}
       leftoverParentDir = existsSync(dir);
       leftoverWorktreeDir = existsSync(worktree);
       if (!removed.ok) {
-        // `worktree add` can register the checkout and still fail or time out;
-        // prove whether that registration remains before reporting a leftover.
         const listed = await boundaryGit(gitPath, repo, ["worktree", "list", "--porcelain"]);
         const marker = basename(dir);
         if (!listed.ok) registrationChecked = false;
@@ -1585,8 +1522,6 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
         );
       }
     }
-    // Cancellation wins over every boundary outcome, including one that arrived
-    // while the final cleanup was running (the cleanup itself is never skipped).
     if (isCancelled()) {
       if (red !== null && red.code === "worktree.commit.cancelled") violations.push(red);
       else {
@@ -1599,7 +1534,6 @@ export async function commitBoundaryCheck(input: CommitBoundaryInput, opts: Comm
       if (cleanup !== null) violations.push(cleanup);
       break;
     }
-    // The primary finding comes first; a cleanup failure is reported after it.
     if (red !== null) violations.push(red);
     if (cleanup !== null) violations.push(cleanup);
     if (red !== null || cleanup !== null) break;
