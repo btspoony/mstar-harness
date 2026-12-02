@@ -7,7 +7,9 @@ import { derivedOperationUuid } from "./composite-identity.js";
 import {
   IssueError,
   appendOccurrenceOn,
+  assertCaptureRequest,
   assertClosureAuthority,
+  assertIssueLinkVocabulary,
   assertIssueStoreActive,
   assertIssueWriteSeat,
   assertTerminalDisposition,
@@ -250,8 +252,17 @@ function manifestOf(value: unknown): { expectStore?: number; operations: BatchOp
   };
 }
 
-function issueBatchRequestHash(actor: string, operations: readonly BatchOperation[]): string {
-  return createHash("sha256").update(`issueBatch\n${JSON.stringify({ actor, operations })}`, "utf8").digest("hex");
+function issueBatchRequestHash(
+  actor: string,
+  batch: { expectStore?: number; operations: readonly BatchOperation[] },
+): string {
+  // The pin is part of the request: adding, changing or dropping `expectStore`
+  // under one operation id is a different request, never a replay. `null` keeps
+  // "absent" distinct from every revision number.
+  const pin = batch.expectStore === undefined ? null : batch.expectStore;
+  return createHash("sha256")
+    .update(`issueBatch\n${JSON.stringify({ actor, expectStore: pin, operations: batch.operations })}`, "utf8")
+    .digest("hex");
 }
 
 function referenceRefusal(reference: string, index: number, detail: string): IssueError {
@@ -284,6 +295,15 @@ function resolveBatchId(
         `names \`${id}\`, which is not an earlier operation of this manifest; an add must precede the reference`,
       );
     }
+    if (produced.op !== "add") {
+      const error = new IssueError(
+        "issue.scope-refused",
+        `operations[${index}].id \`${id}\` names operations[${position}], which is a ${produced.op}; ` +
+          `only an add produces a new issue to reference; nothing was changed.`,
+      );
+      error.details = { reference: id, index, targetIndex: position, targetOp: produced.op };
+      throw error;
+    }
     return produced.issueId;
   }
   if (ISSUE_REF_PATTERN.test(id)) {
@@ -292,6 +312,23 @@ function resolveBatchId(
     return row.id;
   }
   return id;
+}
+
+/**
+ * `occurrence` has never required a revision, but a batch that supplies one
+ * means it: a stale expectation refuses before the observation is appended,
+ * exactly like the CAS the other composing bodies enforce. A missing issue is
+ * left to the body's own `issue.not-found`.
+ */
+function requireOptionalRevision(db: StoreDb, issueId: string, expected: number | undefined): void {
+  if (expected === undefined) return;
+  const row = db.prepare("select revision from issues where id = ?").get(issueId) as { revision: number } | undefined;
+  if (row !== undefined && row.revision !== expected) {
+    throw new IssueError(
+      "issue.revision-conflict",
+      `expectedRevision ${expected} does not match issue revision ${row.revision}; nothing was changed.`,
+    );
+  }
 }
 
 function runBatchOperation(
@@ -309,6 +346,10 @@ function runBatchOperation(
       actor: batch.actor,
     };
     if (operation.op === "add") {
+      // The public capture route validates the request before it owns a
+      // transaction; the batch is that transaction, so it runs the same rules
+      // per item and refuses with the item's index.
+      assertCaptureRequest(operation.capture);
       return { index, op: operation.op, ...captureIssueOn(db, operation.capture, child, composed) };
     }
     const id = resolveBatchId(db, operation.id, results, index);
@@ -316,6 +357,7 @@ function runBatchOperation(
     const mutation = { ...child, expectedRevision: operation.expect };
     switch (operation.op) {
       case "occurrence":
+        requireOptionalRevision(db, id, operation.expect);
         return { index, op: operation.op, ...appendOccurrenceOn(db, id, operation.occurrence, child, composed) };
       case "triage":
         return { index, op: operation.op, ...triageIssueOn(db, id, operation.triage, mutation, composed) };
@@ -342,6 +384,7 @@ function runBatchOperation(
           ),
         };
       case "link":
+        assertIssueLinkVocabulary(operation.link);
         return { index, op: operation.op, ...linkIssueOn(db, id, operation.link, mutation, composed) };
       case "assign-milestone":
         return {
@@ -388,7 +431,7 @@ export async function batchIssues(
         "transaction to hold them, so nothing was changed. Use the single-item remote verbs.",
     );
   }
-  const hash = issueBatchRequestHash(mutation.actor, batch.operations);
+  const hash = issueBatchRequestHash(mutation.actor, batch);
   return withCollaborationWrite(context, (handle: CollaborationStoreHandle) => {
     const db = handle.db;
     assertIssueStoreActive(db);

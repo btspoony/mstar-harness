@@ -1035,6 +1035,19 @@ describe("issue command family", () => {
     expect(batch.payloads?.inputDocument?.schema.safeParse(manifest).success).toBe(true);
     expect(batch.requirements).toContainEqual(expect.objectContaining({ name: "file", route: "cli", required: true }));
 
+    const moveWithoutPin = {
+      version: 1,
+      operations: [{ op: "move", id: "I-000001", projectId: "proj-b", reason: "r", expect: 1 }],
+    };
+    expect(batch.payloads?.inputDocument?.schema.safeParse(moveWithoutPin).success).toBe(false);
+    expect(batch.payloads?.inputDocument?.schema.safeParse({ ...moveWithoutPin, expectStore: 3 }).success).toBe(true);
+    // why: a cross-field refinement cannot be expressed in JSON Schema, so the
+    // published property description is where a schema-reading client learns it.
+    const publishedManifest = batch.payloads?.inputDocument?.schema.toJSONSchema() as
+      | { properties?: { expectStore?: { description?: string } } }
+      | undefined;
+    expect(publishedManifest?.properties?.expectStore?.description).toContain("move or assign-milestone");
+
     const first = await executeCommand("issue.batch", { file, actor: "project-manager", operationId: "cli-batch" }, context);
     expect(first).toMatchObject({ status: "ok", code: "issue.batch.ok" });
     if (first.status !== "ok") return;

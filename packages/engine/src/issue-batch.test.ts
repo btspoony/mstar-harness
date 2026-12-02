@@ -73,6 +73,10 @@ function nextIssueNumber(): number {
   return (db.prepare("select next_value from issue_counter where id = 1").get() as { next_value: number }).next_value;
 }
 
+function occurrenceCount(issueId: string): number {
+  return (db.prepare("select count(*) as n from occurrences where issue_id = ?").get(issueId) as { n: number }).n;
+}
+
 function storedOperation(operationId: string): { request_hash: string; result_json: string } | undefined {
   return db
     .prepare("select request_hash, result_json from collaboration_operations where key_space = 'standalone' and operation_id = ?")
@@ -396,5 +400,133 @@ describe("local issue batch", () => {
         { operationId: "batch-too-large", actor: "project-manager" },
       ),
     ).rejects.toMatchObject({ code: "issue.scope-refused", details: { field: "operations", limit: ISSUE_BATCH_LIMIT } });
+  });
+
+  test("an occurrence expect is a real revision guard inside the batch", async () => {
+    const issue = await seedIssue("occ-guarded", identity("guarded"));
+    const before = revision();
+    const issuesBefore = issueCount();
+    await expect(
+      batchIssues(
+        context,
+        {
+          version: 1,
+          operations: [
+            { op: "add", capture: capture(projectA, "occ-guarded-new", identity("guarded-new")) },
+            {
+              op: "occurrence",
+              id: issue.issueId,
+              occurrence: occurrence("occ-guarded-recurrence", identity("guarded")),
+              expect: 2,
+            },
+          ],
+        },
+        { operationId: "batch-stale-occurrence", actor: "project-manager" },
+      ),
+    ).rejects.toMatchObject({
+      code: "issue.revision-conflict",
+      details: { index: 1, op: "occurrence", issueId: issue.issueId },
+    });
+    expect(revision()).toBe(before);
+    expect(issueCount()).toBe(issuesBefore);
+    expect(occurrenceCount(issue.issueId)).toBe(1);
+
+    const receipt = await batchIssues(
+      context,
+      {
+        version: 1,
+        operations: [
+          { op: "occurrence", id: issue.issueId, occurrence: occurrence("occ-guarded-recurrence", identity("guarded")), expect: 1 },
+        ],
+      },
+      { operationId: "batch-fresh-occurrence", actor: "project-manager" },
+    );
+    expect(receipt.results[0]).toMatchObject({ index: 0, op: "occurrence", issueId: issue.issueId, revision: 2 });
+    expect(occurrenceCount(issue.issueId)).toBe(2);
+  });
+
+  test("the engine validates nested payloads like the single-item routes", async () => {
+    const issue = await seedIssue("occ-payload", identity("payload"));
+    const other = await seedIssue("occ-payload-other", identity("payload-other"));
+    const before = revision();
+    const cases = [
+      {
+        op: "add",
+        operation: { op: "add", capture: { ...capture(projectA, "occ-bad-kind", identity("bad-kind")), kind: "bogus" } },
+      },
+      {
+        op: "link",
+        operation: { op: "link", id: issue.issueId, link: { relation: "frobnicates", issueId: other.issueId }, expect: 1 },
+      },
+      {
+        op: "triage",
+        operation: { op: "triage", id: issue.issueId, triage: { reason: "bad severity", severity: "blocker" }, expect: 1 },
+      },
+    ] as const;
+    for (const [index, entry] of cases.entries()) {
+      await expect(
+        batchIssues(
+          context,
+          { version: 1, operations: [entry.operation] },
+          { operationId: `batch-payload-${index}`, actor: "project-manager" },
+        ),
+      ).rejects.toMatchObject({ code: "issue.scope-refused", details: { index: 0, op: entry.op } });
+    }
+    expect(revision()).toBe(before);
+    expect((await getIssue(context, issue.issueId)).revision).toBe(1);
+  });
+
+  test("the store pin is part of the replay identity", async () => {
+    const manifest = (occurrenceKey: string) => ({
+      version: 1,
+      operations: [{ op: "add", capture: capture(projectA, occurrenceKey, identity(`pin-${occurrenceKey}`)) }],
+    });
+    const unpinned = manifest("occ-pin-added");
+    await batchIssues(context, unpinned, { operationId: "batch-pin-added", actor: "project-manager" });
+    const settled = revision();
+    // Added pin, and changed pin, under the same operation id: both are new requests.
+    await expect(
+      batchIssues(context, { ...unpinned, expectStore: settled }, { operationId: "batch-pin-added", actor: "project-manager" }),
+    ).rejects.toMatchObject({ code: "store.operation-conflict" });
+    await expect(
+      batchIssues(context, { ...unpinned, expectStore: settled - 1 }, { operationId: "batch-pin-added", actor: "project-manager" }),
+    ).rejects.toMatchObject({ code: "store.operation-conflict" });
+    expect(revision()).toBe(settled);
+
+    const pinned = { ...manifest("occ-pin-removed"), expectStore: revision() };
+    await batchIssues(context, pinned, { operationId: "batch-pin-removed", actor: "project-manager" });
+    const settledPinned = revision();
+    // Removed pin under the same operation id: also a new request.
+    await expect(
+      batchIssues(
+        context,
+        { version: 1, operations: pinned.operations },
+        { operationId: "batch-pin-removed", actor: "project-manager" },
+      ),
+    ).rejects.toMatchObject({ code: "store.operation-conflict" });
+    expect(revision()).toBe(settledPinned);
+  });
+
+  test("$<index> may only reference an earlier add", async () => {
+    const first = await seedIssue("occ-ref-a", identity("ref-a"));
+    const second = await seedIssue("occ-ref-b", identity("ref-b"));
+    const before = revision();
+    await expect(
+      batchIssues(
+        context,
+        {
+          version: 1,
+          operations: [
+            { op: "link", id: first.issueId, link: { relation: "related", issueId: second.issueId }, expect: 1 },
+            { op: "link", id: "$0", link: { relation: "related", issueId: second.issueId }, expect: 2 },
+          ],
+        },
+        { operationId: "batch-non-add-reference", actor: "project-manager" },
+      ),
+    ).rejects.toMatchObject({
+      code: "issue.scope-refused",
+      details: { index: 1, reference: "$0", targetIndex: 0, targetOp: "link" },
+    });
+    expect(revision()).toBe(before);
   });
 });

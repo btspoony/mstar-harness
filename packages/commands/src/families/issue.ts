@@ -502,49 +502,69 @@ function validatePayload(
  * disposition evidence rule is deliberately not conditioned here: the engine
  * owns it and names the repair (`obsolete` needs removal references).
  */
-const issueBatchManifestSchema = z.object({
-  version: z.literal(1),
-  expectStore: z.number().int().nonnegative().optional(),
-  operations: z
-    .array(
-      z.discriminatedUnion("op", [
-        z.object({ op: z.literal("add"), capture: payloadSchema("CaptureInput") }),
-        z.object({
-          op: z.literal("occurrence"),
-          id: z.string().min(1),
-          occurrence: payloadSchema("OccurrenceInput"),
-          expect: z.number().int().nonnegative().optional(),
-        }),
-        z.object({ op: z.literal("triage"), id: z.string().min(1), triage: payloadSchema("IssueTriage"), expect: z.number().int().nonnegative() }),
-        z.object({
-          op: z.literal("close"),
-          id: z.string().min(1),
-          disposition: z.enum(TERMINAL_DISPOSITIONS),
-          evidence: payloadSchema("ClosureEvidence"),
-          expect: z.number().int().nonnegative(),
-        }),
-        z.object({ op: z.literal("reopen"), id: z.string().min(1), reason: z.string().min(1), expect: z.number().int().nonnegative() }),
-        z.object({
-          op: z.literal("move"),
-          id: z.string().min(1),
-          projectId: z.string().min(1),
-          reason: z.string().min(1),
-          expect: z.number().int().nonnegative(),
-        }),
-        z.object({ op: z.literal("link"), id: z.string().min(1), link: payloadSchema("IssueLink"), expect: z.number().int().nonnegative() }),
-        z.object({
-          op: z.literal("assign-milestone"),
-          id: z.string().min(1),
-          projectId: z.string().min(1),
-          milestoneId: z.string().min(1).nullable(),
-          reason: z.string().min(1),
-          expect: z.number().int().nonnegative(),
-        }),
-      ]),
-    )
-    .min(1)
-    .max(ISSUE_BATCH_LIMIT),
-});
+const issueBatchManifestSchema = z
+  .object({
+    version: z.literal(1),
+    expectStore: z
+      .number()
+      .int()
+      .nonnegative()
+      .optional()
+      .describe(
+        "The collaboration store revision the batch was planned against. Required when the manifest contains a move or assign-milestone operation, and CAS-checked whenever supplied. Adding, changing or dropping it under one operation id is a different request, never a replay.",
+      ),
+    operations: z
+      .array(
+        z.discriminatedUnion("op", [
+          z.object({ op: z.literal("add"), capture: payloadSchema("CaptureInput") }),
+          z.object({
+            op: z.literal("occurrence"),
+            id: z.string().min(1),
+            occurrence: payloadSchema("OccurrenceInput"),
+            expect: z.number().int().nonnegative().optional(),
+          }),
+          z.object({ op: z.literal("triage"), id: z.string().min(1), triage: payloadSchema("IssueTriage"), expect: z.number().int().nonnegative() }),
+          z.object({
+            op: z.literal("close"),
+            id: z.string().min(1),
+            disposition: z.enum(TERMINAL_DISPOSITIONS),
+            evidence: payloadSchema("ClosureEvidence"),
+            expect: z.number().int().nonnegative(),
+          }),
+          z.object({ op: z.literal("reopen"), id: z.string().min(1), reason: z.string().min(1), expect: z.number().int().nonnegative() }),
+          z.object({
+            op: z.literal("move"),
+            id: z.string().min(1),
+            projectId: z.string().min(1),
+            reason: z.string().min(1),
+            expect: z.number().int().nonnegative(),
+          }),
+          z.object({ op: z.literal("link"), id: z.string().min(1), link: payloadSchema("IssueLink"), expect: z.number().int().nonnegative() }),
+          z.object({
+            op: z.literal("assign-milestone"),
+            id: z.string().min(1),
+            projectId: z.string().min(1),
+            milestoneId: z.string().min(1).nullable(),
+            reason: z.string().min(1),
+            expect: z.number().int().nonnegative(),
+          }),
+        ]),
+      )
+      .min(1)
+      .max(ISSUE_BATCH_LIMIT),
+  })
+  .superRefine((manifest, ctx) => {
+    const pinsStore = manifest.operations.some(
+      (operation) => operation.op === "move" || operation.op === "assign-milestone",
+    );
+    if (pinsStore && manifest.expectStore === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["expectStore"],
+        message: "expectStore is required when the manifest moves an issue or assigns a milestone",
+      });
+    }
+  });
 
 function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
   const verb = id.slice("issue.".length);
