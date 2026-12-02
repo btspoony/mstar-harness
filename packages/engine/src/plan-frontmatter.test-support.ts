@@ -1,10 +1,8 @@
 /**
- * The one shared plan-fixture renderer for engine tests: every migrated
- * test writes plan documents through this renderer so the front-matter
- * contract shape is maintained in exactly one place. Lives in `src/` because
- * the in-src test files are inside the declaration build's `rootDir` —
- * a helper under `test/` is unimportable for them (TS6059), and this module
- * is never exported from the package entrypoints.
+ * Plan-fixture renderer shared by engine tests and commands tests.
+ * Commands tests import this module; package entrypoints do not export it.
+ * Lives in `src/` because the in-src test files are inside the declaration
+ * build's `rootDir` — a helper under `test/` is unimportable for them (TS6059).
  * see docs/knowledge/conventions/plan-frontmatter-declarations.md
  */
 

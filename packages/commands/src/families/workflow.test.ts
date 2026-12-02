@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { executeCommand } from "../definitions.js";
 import { refusalMessageBody } from "../envelope.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
-import { planFrontMatter } from "../plan-frontmatter.test-support.js";
+import { planFrontMatter } from "../../../engine/src/plan-frontmatter.test-support.js";
 
 const WORKFLOW = "wf-anchor";
 const PLAN = "plan-anchor";

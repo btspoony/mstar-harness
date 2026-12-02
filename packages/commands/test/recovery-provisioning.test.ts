@@ -19,7 +19,7 @@ import {
   readExecutionState,
   registerShippedCatalogExecution,
 } from "@mstar-harness/engine";
-import { planFrontMatter } from "../src/plan-frontmatter.test-support.js";
+import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
 
 const roots: string[] = [];
 afterEach(() => {
