@@ -4552,8 +4552,9 @@ function prepareCatalogRelocation(db) {
     db.exec(MIGRATION_24_MILESTONES_SQL);
     return;
   }
-  if (fence === null) {
-    throw new StoreError("store.corrupt", `The execution store holds neither project_milestones nor project_roadmaps and records no collaboration cutover fence that would account for it. Restore the store from its verified backup; nothing was modified.`);
+  if (!movedByPreviousCutover) {
+    const evidence = fence === null ? "records no collaboration cutover fence" : `records a collaboration cutover fence that moved them at schema ${String(fence.sourceSchemaVersion)}, which already declares them`;
+    throw new StoreError("store.corrupt", `The execution store holds neither project_milestones nor project_roadmaps and ${evidence}. Restore the store from its verified backup; nothing was modified.`);
   }
 }
 function readAppliedMigrations(db, tolerateMissingTable) {
