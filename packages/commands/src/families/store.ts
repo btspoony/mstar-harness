@@ -26,6 +26,8 @@ import {
   retireStoreSources,
   upgradeExistingCollaborationStore,
   advanceSchemaWithGeneratedAttestation,
+  prepareCatalogRelocation,
+  completeCatalogRelocation,
   upgradeStoreMinimal,
   validateActivationAttestation,
   bindRemoteAuthority,
@@ -350,16 +352,21 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
         // A prepared legacy composite is a live reservation: refuse before the
         // collaboration lane is touched, so both files stay at their versions.
         await assertNoOpenCompositeReservations(context);
+        // The execution schema is the catalog's new home, so it advances first:
+        // the relocation stage needs `catalog_relocation` (v24) and an empty
+        // execution catalog before the lane can drop its v8 tables.
+        const resolvedAttestation = attestation === undefined ? undefined : validateActivationAttestation(attestation);
+        const schemaVersion = await advanceSchemaWithGeneratedAttestation({
+          context,
+          operator,
+          attestation: resolvedAttestation,
+        });
+        let relocation = await prepareCatalogRelocation(context);
         const collaborationUpgrade = await upgradeExistingCollaborationStore(context, operator);
         try {
           await ensureCollaborationAuthority(context);
         } catch (error) {
           if (!(error instanceof StoreError) || error.code !== "collaboration.cutover-required") throw error;
-          const schemaVersion = await advanceSchemaWithGeneratedAttestation({
-            context,
-            operator,
-            attestation: attestation === undefined ? undefined : validateActivationAttestation(attestation),
-          });
           throw new StoreError(
             "collaboration.cutover-required",
             `${error.message.replace(/^\[[^\]]+\]\s*/, "")} ` +
@@ -368,6 +375,10 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
               `Complete the cutover ladder with this newer build.`,
           );
         }
+        // The legacy execution import opens the collaboration lane, so it runs
+        // after the lane is current (or freshly created) and before the receipt
+        // is finalized: a crash between the switch and this point resumes with
+        // the same receipt and finishes here.
         const upgraded = await upgradeStoreMinimal({
           context,
           operator,
@@ -378,7 +389,12 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
           ...(input.ackSkipCompass === undefined ? {} : { acknowledgedCompassSkips: input.ackSkipCompass }),
           ...(input.delivery === undefined ? {} : { deliveryDeclarations: input.delivery }),
         });
-        return ok(id, collaborationUpgrade === null ? upgraded : { ...upgraded, collaboration: collaborationUpgrade });
+        relocation = (await completeCatalogRelocation(context)) ?? relocation;
+        return ok(id, {
+          ...upgraded,
+          ...(collaborationUpgrade === null ? {} : { collaboration: collaborationUpgrade }),
+          ...(relocation === null ? {} : { relocation }),
+        });
       }
       case "store.backup": {
         const out = outputPath(input.out, invocation.cwd) ?? defaultBackupManifestPath(context.harnessDir);

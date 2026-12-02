@@ -59,6 +59,7 @@ import {
   type StoreContext,
   type StoreDb,
 } from "./store-db.js";
+import { readCatalogRelocationReceipt } from "./catalog-relocation.js";
 
 const COLLABORATION_SCHEMA_SQL = `
 create table collaboration_meta(
@@ -1082,6 +1083,10 @@ export const COLLABORATION_COLUMNS: Readonly<Record<string, readonly string[]>> 
     "milestone_id", "project_id", "project_kind", "name", "effort_sessions", "status", "ordinal", "revision",
     "created_at", "updated_at",
   ],
+  projects: [
+    "project_id", "title", "description", "relative_path", "lifecycle", "revision", "registered_at", "updated_at",
+    "source_hash",
+  ],
 };
 
 const COLLABORATION_V2_COLUMNS: Readonly<Record<string, readonly string[]>> = {
@@ -1418,13 +1423,14 @@ const COLLABORATION_V1_TABLES: readonly string[] = COLLABORATION_V6_TABLES.filte
  * The collaboration tables a combined source still holds, in dependency order
  * (parents before children). The cutover copies exactly these rows into the
  * staged target and the source fence drops exactly these tables in reverse
- * order. The lane-only names (`collaboration_meta`,
- * `collaboration_operations`, `cutover_publications`, `schema_version`) have no
- * combined-store counterpart and are created by the staged initializer.
+ * order. The document catalog is NOT here: its tables are execution authority
+ * in the same file and stay where they are. The lane-only names
+ * (`collaboration_meta`, `collaboration_operations`, `cutover_publications`,
+ * `schema_version`) have no combined-store counterpart and are created by the
+ * staged initializer.
  */
 export const COLLABORATION_CUTOVER_TABLES: readonly string[] = [
-  "catalog_entities",
-  "catalog_links",
+  "projects",
   "project_milestones",
   "issues",
   "occurrences",
@@ -1436,7 +1442,6 @@ export const COLLABORATION_CUTOVER_TABLES: readonly string[] = [
   "sync_cursor",
   "sync_runs",
   "project_bindings",
-  "catalog_operations",
   "issue_counter",
 ];
 
@@ -1444,12 +1449,12 @@ export const COLLABORATION_CUTOVER_TABLES: readonly string[] = [
  * invariant: The tables the source fence DROPS, parents-first. It is the copied set plus the
  * retired roadmap table, which still exists in a combined source (immutable execution-store
  * migration 6 creates it) but has no counterpart in the lane any more: its content is not carried
- * forward, so the fence removes it. It lists `project_roadmaps` after `catalog_entities` because the
- * fence drops the list in reverse order - the child must go before the parent it references, or a
- * populated roadmap table rolls the whole fence back.
+ * forward, so the fence removes it. `projects` is a lane-only table derived from the combined
+ * source's catalog project rows, so it is never dropped. The catalog tables themselves are
+ * deliberately absent: they are execution authority, never collaboration rows.
  */
 export const COLLABORATION_SOURCE_DROP_TABLES: readonly string[] = [
-  ...COLLABORATION_CUTOVER_TABLES.slice(0, 2),
+  ...COLLABORATION_CUTOVER_TABLES.slice(1, 2),
   COLLABORATION_ROADMAP_TABLE,
   ...COLLABORATION_CUTOVER_TABLES.slice(2),
 ];
@@ -1950,6 +1955,12 @@ function assertKeyLayout(
       if (!definition.includes(check)) refusal(layout.table, `lacks the CHECK ${check}`);
     }
   }
+}
+
+/** Row count of one lane table; the caller proves the table exists. */
+function scalarCount(db: StoreDb, table: string): number {
+  const row = db.prepare(`select count(*) as n from ${table}`).get() as { n?: unknown } | undefined;
+  return typeof row?.n === "number" ? row.n : 0;
 }
 
 /**
@@ -3219,6 +3230,23 @@ export async function upgradeCollaborationStore(
         epoch: meta.epoch,
         issuesBackfilled,
       });
+      // v8 drops the three catalog tables. A lane that still owns rows may only
+      // leave v7 behind a staged relocation, whose receipt proves the rows have
+      // an execution home; without one the switch would destroy the catalog.
+      if (tableNamesOn(db).has("catalog_entities")) {
+        const held =
+          scalarCount(db, "catalog_entities") + scalarCount(db, "catalog_links") + scalarCount(db, "catalog_operations");
+        if (held > 0 && (await readCatalogRelocationReceipt(context)) === null) {
+          throw new StoreError(
+            "store.upgrade-state-changed",
+            `The collaboration lane at ${dbPath} still holds ${String(held)} document-catalog row(s) and this checkout ` +
+              `records no staged catalog relocation, so its schema cannot leave v7 here: that step drops the catalog tables. ` +
+              `Run "mstar store upgrade --operator <name>" for this control root (it advances the execution schema, stages ` +
+              `the catalog, then runs this upgrade); nothing was modified.`,
+            { catalogRows: held },
+          );
+        }
+      }
       const ladder = applyCollaborationLadder(db, dbPath);
       if (ladder.fromVersion === current) {
         db.exec("commit");

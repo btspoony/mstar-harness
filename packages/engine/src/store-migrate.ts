@@ -975,6 +975,56 @@ function applyCatalogEntities(db: StoreDb, plan: CatalogImportPlan, at: string):
 }
 
 /**
+ * Apply the reviewed catalog proposals inside one EXECUTION transaction: since
+ * the catalog home moved, `catalog_entities`, `catalog_links`, the counter and
+ * the operation journal are execution authority. Idempotent by identity, so a
+ * retry after a lane-side refusal re-applies nothing.
+ */
+async function applyCatalogToExecution(
+  context: StoreContext,
+  plan: CatalogImportPlan,
+  manifestHash: string,
+  at: string,
+): Promise<{ entities: EntityResolution[]; createdEntities: number; createdLinks: number }> {
+  const handle = await openStore(context, "write");
+  try {
+    handle.db.exec("begin immediate");
+    try {
+      const catalog = applyCatalogEntities(handle.db, plan, at);
+      if (catalog.createdEntities > 0 || catalog.createdLinks > 0) {
+        handle.db.prepare("update store_meta set catalog_revision = catalog_revision + 1 where id = 1").run();
+      }
+      handle.db
+        .prepare(
+          "insert or ignore into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, " +
+            "before_versions_json, after_versions_json, result_json, created_at, updated_at) " +
+            "values (?, ?, 'committed', ?, ?, ?, ?, ?, ?)",
+        )
+        .run(
+          `migration:${manifestHash.slice(0, 24)}`,
+          manifestHash,
+          JSON.stringify({ mutation: "applyStoreMigration", entities: catalog.createdEntities, links: catalog.createdLinks }),
+          JSON.stringify({}),
+          JSON.stringify({}),
+          JSON.stringify({ manifestHash }),
+          at,
+          at,
+        );
+      handle.db.exec("commit");
+      return catalog;
+    } catch (error) {
+      try {
+        handle.db.exec("rollback");
+      } catch {
+      }
+      throw error;
+    }
+  } finally {
+    handle.close();
+  }
+}
+
+/**
  * `applyStoreMigration(context, manifest)` — the reviewed staged apply (§7).
  *
  * Requires a fully resolved manifest (no unresolved mapping, no catalog
@@ -1033,6 +1083,11 @@ export async function applyStoreMigration(
   const manifestHash = migrationManifestHash(manifest);
   const at = new Date().toISOString();
   await assertNotCombinedSource(context);
+  // The catalog is execution authority now, so its reviewed proposals commit
+  // there BEFORE the lane records the applied phase: a crash in between leaves
+  // an idempotent catalog write and no receipt, and the retry finishes; the
+  // reverse order would make the receipt hide a catalog that never landed.
+  const catalog = await applyCatalogToExecution(context, manifest.catalog, manifestHash, at);
   const location = await openStagedLane(context);
   return writeCollaborationStage(location, ({ db, authority }) => {
     if (authority.state !== "staged") {
@@ -1110,8 +1165,6 @@ export async function applyStoreMigration(
       assignments.push({ ...row.mapping, issueId });
     }
 
-    const catalog = applyCatalogEntities(db, manifest.catalog, at);
-
     const issueAssignments = assignments.filter((entry) => entry.classification === "issue");
     if (priorApplications.length === 0) {
       const maxAllocated = issueAssignments.reduce((max, entry) => Math.max(max, Number.parseInt(entry.issueId.slice(2), 10)), 0);
@@ -1120,11 +1173,7 @@ export async function applyStoreMigration(
       }
     }
 
-    if (catalog.createdEntities > 0 || catalog.createdLinks > 0) {
-      db.prepare("update collaboration_meta set revision = revision + 1, catalog_revision = catalog_revision + 1 where id = 1").run();
-    } else {
-      db.prepare("update collaboration_meta set revision = revision + 1 where id = 1").run();
-    }
+    db.prepare("update collaboration_meta set revision = revision + 1 where id = 1").run();
     const storeRevision = readLaneRevision(db);
 
     const openCount = issueAssignments.filter((entry) => entry.disposition === "open").length;
@@ -1145,21 +1194,6 @@ export async function applyStoreMigration(
 
     const stored: StoredApply = { manifest, mapping: assignments, counts };
     insertMigrationPhaseRow(db, "applied", manifestHash, stored, at);
-
-    const catalogOpId = `migration:${manifestHash.slice(0, 24)}`;
-    db.prepare(
-      "insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, after_versions_json, result_json, created_at, updated_at) " +
-        "values (?, ?, 'committed', ?, ?, ?, ?, ?, ?)",
-    ).run(
-      catalogOpId,
-      manifestHash,
-      JSON.stringify({ mutation: "applyStoreMigration", entities: catalog.createdEntities, links: catalog.createdLinks }),
-      JSON.stringify({}),
-      JSON.stringify({}),
-      JSON.stringify({ manifestHash }),
-      at,
-      at,
-    );
 
     return {
       manifestHash,

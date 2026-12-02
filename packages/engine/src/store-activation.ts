@@ -1116,12 +1116,17 @@ async function inspectCollaborationImage(path: string, expected: Readonly<{ repo
         );
       }
     }
+    const metaColumns = new Set(
+      (db.prepare("pragma table_info(collaboration_meta)").all() as Array<{ name?: unknown }>).map((row) => String(row.name)),
+    );
     const meta = db
       .prepare(
-        "select repository_key, mode, store_id, authority_state, authority_epoch, revision, catalog_revision " +
-          "from collaboration_meta where id = 1",
+        "select repository_key, mode, store_id, authority_state, authority_epoch, revision" +
+          (metaColumns.has("catalog_revision") ? ", catalog_revision" : "") +
+          " from collaboration_meta where id = 1",
       )
       .get() as Record<string, unknown> | undefined;
+    const catalogRevision = metaColumns.has("catalog_revision") ? meta?.catalog_revision : 0;
     if (
       meta === undefined ||
       typeof meta.repository_key !== "string" ||
@@ -1130,7 +1135,7 @@ async function inspectCollaborationImage(path: string, expected: Readonly<{ repo
       (meta.authority_state !== "staged" && meta.authority_state !== "active") ||
       typeof meta.authority_epoch !== "number" ||
       typeof meta.revision !== "number" ||
-      typeof meta.catalog_revision !== "number"
+      typeof catalogRevision !== "number"
     ) {
       throw incompletePair(`The collaboration image ${path} records no readable collaboration_meta singleton.`);
     }
@@ -1164,7 +1169,7 @@ async function inspectCollaborationImage(path: string, expected: Readonly<{ repo
         state: meta.authority_state,
         schemaVersion: maxVersion,
         revision: meta.revision,
-        catalogRevision: meta.catalog_revision,
+        catalogRevision,
       },
       counts,
       operations,
@@ -2202,6 +2207,24 @@ export async function restoreCollaborationBackup(
       throw incompletePair(`The staged copy of ${collaborationImagePath} does not hold the verified rows.`);
     }
     if (collaborationInspection.authority.schemaVersion < COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version) {
+      // A pre-v8 image still carries the document catalog in the lane. Advancing
+      // it here would drop those rows without an execution home: the pair must be
+      // restored by the build that wrote it, then this build's `store upgrade`
+      // relocates the catalog before the lane switch, and a new pair is taken.
+      if (
+        collaborationInspection.authority.schemaVersion < 8 &&
+        ((collaborationInspection.counts.catalogEntities ?? 0) > 0 ||
+          (collaborationInspection.counts.catalogLinks ?? 0) > 0)
+      ) {
+        throw incompletePair(
+          `The collaboration image ${collaborationImagePath} records schema ${String(collaborationInspection.authority.schemaVersion)} ` +
+            `and still carries ${String(collaborationInspection.counts.catalogEntities ?? 0)} catalog entit(ies) / ` +
+            `${String(collaborationInspection.counts.catalogLinks ?? 0)} link(s); this build's v8 migration drops those tables and ` +
+            `this restore cannot first move them into the execution store. Restore the pair with the build that wrote it, run ` +
+            `this build's "mstar store upgrade --operator <name>" in that workspace (it relocates the catalog before the lane ` +
+            `switch), then take a new verified pair.`,
+        );
+      }
       const db = await connect(stagingPath, "write", busyTimeoutMs(), { keepJournalMode: true });
       try {
         db.exec("begin immediate");

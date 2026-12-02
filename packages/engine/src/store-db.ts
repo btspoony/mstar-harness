@@ -2361,6 +2361,34 @@ drop table execution_collaboration_intents_v24_stage;
 create unique index execution_collaboration_intents_pending_plan
   on execution_collaboration_intents(execution_epoch, workflow_id, plan_id)
   where phase = 'prepared' and plan_id is not null;
+-- The relocated catalog keeps project identity in the collaboration lane's
+-- projects table, so a link endpoint of kind project is a logical id here:
+-- the two catalog_entities foreign keys would refuse a row whose project half
+-- never comes home. Rebuild the table without them; every other endpoint still
+-- resolves through the entity table at the application boundary.
+create table catalog_links_v24_stage as select * from catalog_links;
+drop table catalog_links;
+create table catalog_links(
+  from_kind text not null check (from_kind in ('project','iteration','plan','document')),
+  from_id text not null,
+  relation text not null check (relation in ('belongs-to','documents','spec-ref','knowledge-ref','derived-from','supersedes')),
+  to_kind text not null check (to_kind in ('project','iteration','plan','document')),
+  to_id text not null,
+  ordinal integer,
+  primary key (from_kind, from_id, relation, to_kind, to_id),
+  check (from_kind != to_kind or from_id != to_id),
+  check (ordinal is null or ordinal >= 0),
+  check (
+    (relation = 'belongs-to' and from_kind in ('plan','iteration','document') and to_kind = 'project')
+    or (relation = 'belongs-to' and from_kind = 'plan' and to_kind = 'iteration')
+    or (relation = 'documents' and from_kind in ('iteration','project','plan') and to_kind = 'document')
+    or (relation in ('spec-ref','knowledge-ref','derived-from') and from_kind in ('plan','iteration','document') and to_kind = 'document')
+    or (relation = 'supersedes' and from_kind = to_kind)
+  )
+);
+create index catalog_links_target on catalog_links(to_kind, to_id);
+insert into catalog_links select * from catalog_links_v24_stage;
+drop table catalog_links_v24_stage;
 `;
 
 /** Ordered immutable migrations. Never mutate an applied entry - append only. */
@@ -2671,9 +2699,6 @@ const COLLABORATION_HELD_TABLES: readonly string[] = [
   "sync_runs",
   "project_bindings",
   "project_milestones",
-  "catalog_entities",
-  "catalog_links",
-  "catalog_operations",
 ];
 
 const COLLABORATION_AUTHORITY_TABLES: readonly string[] = COLLABORATION_HELD_TABLES.filter(

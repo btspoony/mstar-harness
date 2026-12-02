@@ -387,19 +387,6 @@ function readRows(db: StoreDb, table: string, columns: readonly string[]): unkno
   return rows.map((row) => columns.map((column) => (typeof row[column] === "bigint" ? String(row[column]) : row[column])));
 }
 
-/** see packages/engine/src/collaboration-cutover.ts - The one value the retired catalog kind becomes on the combined-to-lane path. The lane's CHECK no longer admits `roadmap`, so a combined source holding such a row is copied as `other`: identity, revision and registration are untouched and no catalog row is dropped. The same normalization runs on BOTH sides of the copy - the source snapshot that feeds the reviewed digest and the staged copy the verification re-reads - so the evidence stays exact. */
-const RETIRED_DOCUMENT_KIND = "roadmap";
-const RETIRED_DOCUMENT_KIND_REPLACEMENT = "other";
-
-function normalizeCutoverRow(table: string, columns: readonly string[], row: unknown[]): unknown[] {
-  if (table !== "catalog_entities") return row;
-  const index = columns.indexOf("document_kind");
-  if (index < 0 || row[index] !== RETIRED_DOCUMENT_KIND) return row;
-  const normalized = [...row];
-  normalized[index] = RETIRED_DOCUMENT_KIND_REPLACEMENT;
-  return normalized;
-}
-
 function readCutoverRows(db: StoreDb): Record<string, unknown[][]> {
   const rows: Record<string, unknown[][]> = {};
   for (const table of COLLABORATION_CUTOVER_TABLES) {
@@ -422,7 +409,7 @@ function readCutoverRows(db: StoreDb): Record<string, unknown[][]> {
           `Run "mstar store upgrade --operator <name>" to reach the current combined schema, then re-plan. Nothing was written.`,
       );
     }
-    rows[table] = readRows(db, table, columns).map((row) => normalizeCutoverRow(table, columns, row));
+    rows[table] = readRows(db, table, columns);
   }
   return rows;
 }
@@ -680,18 +667,6 @@ function readCutoverBlockers(db: StoreDb): Blockers {
       subject: `mirror run ${String(run.direction)} for binding ${String(run.binding_id)} (${String(run.run_id)}) is still open`,
     });
   }
-  const journal = db
-    .prepare(
-      "select operation_id, phase from catalog_operations " +
-        "where phase in ('prepared','execution-written') order by operation_id",
-    )
-    .all() as Array<{ operation_id?: unknown; phase?: unknown }>;
-  for (const entry of journal) {
-    blockers.push({
-      code: "collaboration.cutover-not-quiescent",
-      subject: `catalog operation ${String(entry.operation_id)} is ${String(entry.phase)}, not committed`,
-    });
-  }
   return blockers;
 }
 
@@ -817,6 +792,18 @@ function assertManifest(manifest: CutoverManifest): string {
   }
   if (manifest.counts === null || typeof manifest.counts !== "object") {
     throw conflict("The supplied manifest carries no row counts. Re-run `store collaboration plan` and review its output.");
+  }
+  // A manifest planned by 5.0.1 still carries the document catalog: the catalog
+  // never leaves the execution store now, so applying it would stage entities
+  // the lane no longer owns. Refuse it by evidence and require a re-plan.
+  for (const retired of ["catalog_entities", "catalog_links", "catalog_operations"]) {
+    if (manifest.counts[retired] !== undefined) {
+      throw conflict(
+        `The supplied manifest was planned before the catalog home moved: it carries \`${retired}\` rows, which are ` +
+          `execution authority in this build and are never staged into the collaboration lane. Re-run ` +
+          "`store collaboration plan` with this build and review the new manifest; nothing was staged, fenced or activated.",
+      );
+    }
   }
   for (const table of [...COLLABORATION_CUTOVER_TABLES, "store_operations"]) {
     if (!integer(manifest.counts[table])) {
@@ -1023,12 +1010,12 @@ async function readTargetStateFor(
 
 function verifyStagedEvidence(db: StoreDb, manifest: CutoverManifest): void {
   const meta = db
-    .prepare("select revision, catalog_revision from collaboration_meta where id = 1")
-    .get() as { revision?: unknown; catalog_revision?: unknown } | undefined;
-  if (meta?.revision !== manifest.source.revision || meta?.catalog_revision !== manifest.source.catalogRevision) {
+    .prepare("select revision from collaboration_meta where id = 1")
+    .get() as { revision?: unknown } | undefined;
+  if (meta?.revision !== manifest.source.revision) {
     throw conflict(
-      `The staged target carries revision ${String(meta?.revision)}/${String(meta?.catalog_revision)}, not the reviewed ` +
-        `${manifest.source.revision}/${manifest.source.catalogRevision}. Restage from the reviewed manifest; nothing was fenced.`,
+      `The staged target carries revision ${String(meta?.revision)}, not the reviewed ` +
+        `${manifest.source.revision}. Restage from the reviewed manifest; nothing was fenced.`,
     );
   }
   const rows = readCutoverRows(db);
@@ -1347,10 +1334,7 @@ async function applyUnderCutoverLock(
         }
 
         replaceStagedRows(db, snapshot.rows, snapshot.ledger);
-        db.prepare("update collaboration_meta set revision = ?, catalog_revision = ? where id = 1").run(
-          manifest.source.revision,
-          manifest.source.catalogRevision,
-        );
+        db.prepare("update collaboration_meta set revision = ? where id = 1").run(manifest.source.revision);
         verifyStagedEvidence(db, manifest);
         const replayed = publication !== null && publication.manifestDigest === digest;
         const verifiedAt = replayed ? publication!.verifiedAt : nowRfc3339();

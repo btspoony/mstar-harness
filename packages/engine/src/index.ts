@@ -801,6 +801,12 @@ export {
   type MinimalStoreUpgradeResult,
   type OpenCompositeReservation,
 } from "./store-upgrade-minimal.js";
+export {
+  completeCatalogRelocation,
+  prepareCatalogRelocation,
+  readCatalogRelocationReceipt,
+  type CatalogRelocationReceipt,
+} from "./catalog-relocation.js";
 // Coordinator-only execution authority: version tokens, registration,
 // current coordinator binding and required workflow/plan reads.
 export type {

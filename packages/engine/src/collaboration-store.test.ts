@@ -92,6 +92,7 @@ import {
 import { openRemoteReadView, remoteMilestones } from "./collaboration-remote-read.js";
 import { remoteReceiptDocumentSchema } from "./remote-documents.js";
 import { MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, initializeStore, migrationChecksum, openStore, storeDbPath, upgradeStore, type StoreContext } from "./store-db.js";
+import { prepareCatalogRelocation } from "./catalog-relocation.js";
 import { historicalStore } from "./store-migration-fixtures.js";
 import {
   abandonCompositeReservation,
@@ -1439,6 +1440,19 @@ function writeV7Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) 
     db.close();
   }
   chmodSync(location.dbPath, 0o600);
+}
+
+/**
+ * The lane may only leave v7 behind a staged relocation (v8 drops the catalog
+ * tables). These ladder cases exercise the ladder itself, so they create the
+ * execution store and run the same public stage the upgrade does.
+ */
+async function stageCatalogForLadder(context: StoreContext): Promise<void> {
+  if (!existsSync(storeDbPath(context))) {
+    const handle = await initializeStore(context);
+    handle.close();
+  }
+  await prepareCatalogRelocation(context);
 }
 
 function writeV3RemoteLane(location: CollaborationLocation): void {

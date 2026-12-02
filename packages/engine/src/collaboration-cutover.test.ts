@@ -386,6 +386,15 @@ function ids(rows: Array<Record<string, unknown>>, column: string): string[] {
   return rows.map((row) => String(row[column])).sort();
 }
 
+/** The engine's canonical JSON form, so a test can re-seal an edited manifest. */
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).filter((key) => record[key] !== undefined).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`;
+}
+
 describe("collaboration cutover", () => {
   test("a combined source below the cutover source floor is refused with the store-upgrade recovery", async () => {
     const repo = makeRepo("https://github.com/acme/cutover-below-floor.git");
