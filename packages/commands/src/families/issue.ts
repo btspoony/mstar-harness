@@ -473,7 +473,7 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
   const action = (ISSUE_ACTIONS as Record<string, IssueActionSpec | undefined>)[verb];
   const mcpDisposition = action?.disposition == null
     ? inputSchema.shape.disposition
-    : z.literal(action.disposition).optional();
+    : z.enum(TERMINAL_DISPOSITIONS).optional();
   const optionFlags: Record<string, string> = {
     id: "--id <id>", project: "--project <id>", disposition: "--disposition <disposition>", kind: "--kind <kind>",
     severity: "--severity <severity>", query: "--query <text>", limit: "--limit <n>", offset: "--offset <n>",

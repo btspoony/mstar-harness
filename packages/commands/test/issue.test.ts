@@ -136,6 +136,7 @@ describe("issue command family", () => {
   test("MCP disposition publication follows each action's terminal disposition", () => {
     const close = definition("issue.close").mcpInputOverrides?.disposition;
     expect(close?.safeParse("resolved").success).toBe(true);
+    expect(close?.safeParse("obsolete").success).toBe(true);
     expect(close?.safeParse("open").success).toBe(false);
     const add = definition("issue.add").mcpInputOverrides?.disposition;
     expect(add?.safeParse("open").success).toBe(true);
