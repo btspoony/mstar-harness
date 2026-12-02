@@ -198,8 +198,11 @@ function runBatchOperation(
     }
   } catch (error) {
     // The batch is atomic, so a refusal names the item that stopped it while the
-    // transaction's rollback leaves every earlier item unwritten.
-    if (error instanceof IssueError) error.details = { ...error.details, index, op: operation.op, issueId };
+    // transaction's rollback leaves every earlier item unwritten. Both refusal
+    // classes keep their own code and details; only the item position is added.
+    if (error instanceof IssueError || error instanceof StoreError) {
+      error.details = { ...error.details, index, op: operation.op, issueId };
+    }
     throw error;
   }
 }

@@ -7,11 +7,12 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { derivedOperationUuid } from "./composite-identity.js";
-import { initializeStore, MIGRATIONS, type StoreContext, type StoreDb } from "./store-db.js";
+import { initializeStore, MIGRATIONS, StoreError, type StoreContext, type StoreDb } from "./store-db.js";
 import { ensureCollaborationAuthority } from "./store-activation.js";
 import { batchIssues, type IssueBatchReceipt } from "./issue-batch.js";
 import { ISSUE_BATCH_LIMIT, ISSUE_BATCH_SCHEMA, issuePayloadSchema, parseIssuePayload } from "./issue-payload-schema.js";
 import { IssueError, appendOccurrence, captureIssue, closeIssue, getIssue, linkIssue, triageIssue, type CaptureInput, type OccurrenceInput } from "./issue.js";
+import * as issueBodies from "./issue.js";
 import { addMilestone } from "./milestone-store.js";
 import { registerProject } from "./project.js";
 
@@ -219,6 +220,44 @@ describe("local issue batch", () => {
     expect(nextIssueNumber()).toBe(notesBefore);
     expect(storedOperation("batch-rollback")).toBeUndefined();
     expect(storedOperation(derivedOperationUuid("issue-batch:batch-rollback:0"))).toBeUndefined();
+  });
+
+  test("a StoreError from an item body keeps its code and details and gains the failing index", async () => {
+    const issue = await seedIssue("occ-store-error", identity("store-error"));
+    const before = revision();
+    const issuesBefore = issueCount();
+    // A body that refuses with the other refusal class proves the decoration is
+    // not tied to `IssueError`; no validated manifest reaches it today.
+    const bodySpy = spyOn(issueBodies, "triageIssueOn").mockImplementation(() => {
+      throw new StoreError(
+        "collaboration.operation-partial",
+        "the record is frozen by an in-flight move; nothing was changed.",
+        { phase: "switched" },
+      );
+    });
+    try {
+      const failure = await batchIssues(
+        context,
+        {
+          version: 1,
+          operations: [
+            { op: "add", capture: capture(projectA, "occ-store-error-member", identity("store-error-member")) },
+            { op: "triage", id: issue.issueId, triage: { reason: "frozen record" }, expect: 1 },
+          ],
+        },
+        { operationId: "batch-store-error", actor: "project-manager" },
+      ).catch((error: unknown) => error as StoreError);
+      expect(failure).toBeInstanceOf(StoreError);
+      expect(failure).toMatchObject({
+        code: "collaboration.operation-partial",
+        details: { phase: "switched", index: 1, op: "triage", issueId: issue.issueId },
+      });
+    } finally {
+      bodySpy.mockRestore();
+    }
+    expect(revision()).toBe(before);
+    expect(issueCount()).toBe(issuesBefore);
+    expect(storedOperation("batch-store-error")).toBeUndefined();
   });
 
   test("a replay answers the recorded receipt and a changed manifest conflicts", async () => {

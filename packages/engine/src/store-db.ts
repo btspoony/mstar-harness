@@ -130,8 +130,11 @@ export class StoreError extends Error {
    * losslessly - e.g. the three distinct version facts of a schema refusal. It
    * is optional so the ~50 existing two-argument constructions keep their exact
    * shape; a caller that supplies none gets no `details` key at all.
+   *
+   * Writable because a composing caller adds its own context to a refusal it
+   * caught, as `IssueError.details` already allows.
    */
-  readonly details?: Record<string, unknown>;
+  details?: Record<string, unknown>;
 
   constructor(code: StoreErrorCode, message: string, details?: Record<string, unknown>) {
     super(`[${code}] ${message}`);
