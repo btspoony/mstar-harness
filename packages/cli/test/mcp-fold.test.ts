@@ -257,18 +257,19 @@ describe("folded MCP command families", () => {
    * that carries this is the per-action admission test above and the
    * published-shape test below.
    */
-  test("a field whose declarations conflict is withheld and named per action", () => {
+  test("a field whose declarations conflict is withheld and named per action", async () => {
     const folded = foldFamilyTools(definitions.map((definition) => ({
       definition,
       input: getCommandSchemas([definition])[0]!.input as Readonly<Record<string, unknown>>,
     })));
-    const issue = folded.find((family) => family.family === "issue")!;
-    const properties = issue.descriptorView.properties as Record<string, unknown>;
-    expect(properties.disposition).toMatchObject({
-      type: "string",
-      enum: ["open", "resolved", "waived", "duplicate", "superseded", "obsolete"],
+    const properties = folded.find((family) => family.family === "issue")!.descriptorView.properties as Record<string, unknown>;
+    await withClient(async (_client, tools) => {
+      const issue = tools.find((tool) => tool.name === "mstar_issue")!;
+      const publishedProperties = issue.inputSchema.properties as Record<string, unknown>;
+      expect(publishedProperties.disposition).toBeUndefined();
+      expect(publishedProperties.payload).toBeUndefined();
+      expect(issue.description).toContain("Varies by action: payload, disposition");
     });
-    expect(properties.payload).toEqual({});
 
     const conflict = foldFamilyTools([
       {

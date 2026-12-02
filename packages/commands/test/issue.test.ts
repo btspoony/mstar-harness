@@ -133,6 +133,13 @@ describe("issue command family", () => {
       expect(admitCommandInput(command, actorOnly, contract).success).toBe(false);
     }
   });
+  test("MCP disposition publication follows each action's terminal disposition", () => {
+    const close = definition("issue.close").mcpInputOverrides?.disposition;
+    expect(close?.safeParse("resolved").success).toBe(true);
+    expect(close?.safeParse("open").success).toBe(false);
+    const add = definition("issue.add").mcpInputOverrides?.disposition;
+    expect(add?.safeParse("open").success).toBe(true);
+  });
   test("issue payload schemas publish types; disposition rules belong to the engine", () => {
     const contracts = getCommandSchemas(getCommandDefinitions());
     for (const verb of ["close", "waive", "duplicate", "supersede"] as const) {

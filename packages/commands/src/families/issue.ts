@@ -470,6 +470,10 @@ function validatePayload(
 function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
   const verb = id.slice("issue.".length);
   const isBatch = verb === "batch";
+  const action = (ISSUE_ACTIONS as Record<string, IssueActionSpec | undefined>)[verb];
+  const mcpDisposition = action?.disposition == null
+    ? inputSchema.shape.disposition
+    : z.literal(action.disposition).optional();
   const optionFlags: Record<string, string> = {
     id: "--id <id>", project: "--project <id>", disposition: "--disposition <disposition>", kind: "--kind <kind>",
     severity: "--severity <severity>", query: "--query <text>", limit: "--limit <n>", offset: "--offset <n>",
@@ -564,6 +568,7 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
     id,
     cli: { path: ["issue", verb], aliases: [], arguments: [], options },
     input: commandInput,
+    mcpInputOverrides: { disposition: mcpDisposition },
     description: isBatch
       ? `apply one manifest of add/occurrence/triage/close/reopen/move/link/assign-milestone operations in one transaction; ` +
         `the manifest shape publishes as payloadSchemas.inputDocument and carries at most ${ISSUE_BATCH_LIMIT} operations, ` +
