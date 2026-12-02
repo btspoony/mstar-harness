@@ -1,10 +1,3 @@
-/**
- * CLI `mstar issue batch` — a refusal's JSON envelope carries the failing
- * item's index/op/issueId, the diagnostic contract the engine decorates.
- *
- * Runs the real CLI entry as a subprocess (`runCli`); the assertion is on the
- * serialized envelope, not on a family-internal return value.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -81,8 +74,7 @@ describe("mstar issue batch CLI", () => {
     });
   });
 
-  // A structurally invalid manifest is refused by the engine, so it is a domain
-  // refusal (exit 1) that reports every failure; exit 2 is adapter usage only.
+  // Exit codes: see docs/specs/architecture/collaboration-authority.md
   test("an invalid manifest exits 1 with one details.errors entry per failure", { timeout: 30_000 }, async () => {
     const { root, harness } = await makeHarness();
     const manifest = join(root, "batch.json");

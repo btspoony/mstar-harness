@@ -78,13 +78,7 @@ afterAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
 });
 
-/**
- * A fresh temp workspace with a real `.mstar` harness root and an initialized
- * (active) store. Its context selects the harness explicitly, so adding its
- * own plans/ child cannot move either the database or the catalog root. The
- * collaboration lane is deliberately never created: catalog authority is
- * execution state in every mode.
- */
+/** The collaboration lane is deliberately never created; see packages/engine/src/catalog.ts. */
 async function initialized(name: string, mode: "local" | "remote" = "local"): Promise<StoreContext> {
   const workspace = mkdtempSync(join(ROOT, name));
   execFileSync("git", ["init", "-q"], { cwd: workspace, stdio: ["ignore", "ignore", "ignore"] });
@@ -103,7 +97,6 @@ function op(operationId: string, extra: Partial<CatalogOperation> = {}): Catalog
   return { operationId, actor: "project-manager", ...extra };
 }
 
-/** A collaboration project identity, registered through its own authority (never the catalog). */
 async function project(context: StoreContext, id: string, title = `Project ${id}`): Promise<void> {
   await ensureCollaborationAuthority(context);
   await registerProject(context, { projectId: id, title }, { operationId: `test-project-${id}` });
@@ -198,8 +191,7 @@ describe("catalog registration identity", () => {
     const context = await initialized("legacy-link-replay-");
     await registerCatalogEntity(context, doc("doc-1"), op("legacy-link-a"));
     await registerCatalogEntity(context, doc("doc-2"), op("legacy-link-b"));
-    // The fingerprint of the pre-cutover writer: the normalized link operands in
-    // their original key order, hashed exactly as `requestHash` does.
+    // see packages/engine/src/catalog.ts requestHash for the pre-cutover fingerprint.
     const from = { kind: "document" as const, id: "doc-1" };
     const to = { kind: "document" as const, id: "doc-2" };
     const legacyPayload = {
@@ -313,8 +305,6 @@ describe("catalog registration identity", () => {
   });
 
   test("catalog verbs behave identically in remote mode without a collaboration selection", async () => {
-    // note: This checkout has no origin remote, so resolving a remote collaboration location refuses. A catalog
-    // verb that succeeds here proves it never consulted one — the remote branch is gone, not bypassed.
     const remoteContext = await initialized("no-lane-remote-", "remote");
     const localContext = await initialized("parity-local-");
     for (const context of [remoteContext, localContext]) {
@@ -323,7 +313,6 @@ describe("catalog registration identity", () => {
     }
     const remote = await getCatalog(remoteContext, { kind: "document", id: "doc-1" });
     const local = await getCatalog(localContext, { kind: "document", id: "doc-1" });
-    // The checkout-relative location and the registration clocks belong to each workspace, not to the mode.
     expect({ ...remote.entity, absolutePath: "", registeredAt: "", updatedAt: "" }).toEqual({
       ...local.entity,
       absolutePath: "",
@@ -405,7 +394,6 @@ describe("catalog project boundary", () => {
       code: "catalog.not-found",
       message: expect.stringContaining("mstar project show"),
     });
-    // None of the above opens or creates the collaboration lane.
     expect(existsSync(resolveCollaborationLocation(context).dbPath)).toBe(false);
   });
 
@@ -440,7 +428,6 @@ describe("catalog project boundary", () => {
     expect((await getCatalog(context, { kind: "plan", id: "plan-a" })).links).toEqual([
       { fromKind: "plan", fromId: "plan-a", relation: "belongs-to", toKind: "project", toId: "proj-a", ordinal: null },
     ]);
-    // The link stored a logical project id; the identity row itself is untouched.
     expect((await readProjectIdentity(context, "proj-a"))?.revision).toBe(1);
 
     const noLane = await initialized("project-link-none-");
@@ -607,8 +594,7 @@ describe("catalog relation integrity", () => {
     await registerCatalogEntity(context, plan("plan-a", "plan-a.md"), op("raw-1"));
     await project(context, "proj-a", "Alpha");
     const handle = await openStore(context, "write");
-    // note: v24 rebuilt catalog_links without the catalog_entities foreign keys: a project endpoint is a logical
-    // id in the collaboration store, so the pair table is the schema-level guard that remains.
+    // see packages/engine/src/store-db.ts MIGRATION_24_SQL for the pair-table guard.
     expect(() =>
       handle.db
         .prepare(
@@ -866,7 +852,20 @@ describe("migration 2", () => {
     handle.db.exec(MIGRATION_1_ISSUES_SQL);
     handle.db.exec("create unique index issues_external_identity on issues(provider, external_id) where external_id is not null");
     handle.db.exec("create index issues_disposition on issues(project_id, disposition, severity)");
-    handle.db.exec("alter table provenance drop column origin");
+    // A post-v1 migration can also ALTER a table that survives the table drop
+    // above; strip those columns so the replay starts from the v1 shape. See
+    // packages/engine/src/store-db.ts MIGRATIONS for the added columns.
+    for (const migration of MIGRATIONS.filter((entry) => entry.version > 1)) {
+      for (const match of migration.sql.matchAll(/alter table ([a-z_][a-z0-9_]*) add column ([a-z_][a-z0-9_]*)/g)) {
+        const table = match[1] as string;
+        const column = match[2] as string;
+        if (!existingTables.has(table)) continue;
+        const present = (handle.db.prepare(`pragma table_info(${table})`).all() as { name: string }[]).some(
+          (info) => info.name === column,
+        );
+        if (present) handle.db.exec(`alter table ${table} drop column ${column}`);
+      }
+    }
     handle.close();
     expect((await openStore(context, "read")).schemaVersion).toBe(1);
 
