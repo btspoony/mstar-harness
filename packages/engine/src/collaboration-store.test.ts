@@ -143,9 +143,6 @@ afterAll(() => {
 });
 
 const COLLABORATION_TABLES = [
-  "catalog_entities",
-  "catalog_links",
-  "catalog_operations",
   "collaboration_meta",
   "collaboration_operations",
   "cutover_publications",
@@ -158,12 +155,14 @@ const COLLABORATION_TABLES = [
   "occurrences",
   "project_bindings",
   "project_milestones",
+  "projects",
   "provenance",
   "relations",
   "remote_bindings",
   "remote_issue_identities",
   "remote_observations",
   "remote_outbox",
+  "remote_outbox_batches",
   "remote_outbox_receipts",
   "schema_version",
   "sync_cursor",
@@ -1418,6 +1417,26 @@ function writeV6Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) 
   chmodSync(location.dbPath, 0o600);
 }
 
+/** A real v7 lane: the v6 fixture plus the roadmap-removal migration. */
+function writeV7Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
+  writeV6Lane(location);
+  const db = new DatabaseSync(location.dbPath);
+  try {
+    const v7 = COLLABORATION_MIGRATIONS[6]!;
+    db.exec(v7.sql);
+    db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
+      v7.version,
+      v7.name,
+      migrationChecksum(v7),
+      "2026-11-21T00:00:00.000Z",
+    );
+    seed?.(db);
+  } finally {
+    db.close();
+  }
+  chmodSync(location.dbPath, 0o600);
+}
+
 function writeV3RemoteLane(location: CollaborationLocation): void {
   writeV3Lane(location);
   const db = new DatabaseSync(location.dbPath);
@@ -1876,7 +1895,7 @@ describe("collaboration remote schema ladder", () => {
     expect(hasColumn(location.dbPath, "project_milestones", "target")).toBe(false);
   });
 
-  test("a v6 lane's roadmap row is reclassified to other and stays registered", async () => {
+  test("a v6 lane's project rows become projects and the catalog leaves the lane", async () => {
     const repo = makeRepo("https://github.com/v4-upgrade/roadmap-reclassify.git");
     const context = contextAt(repo);
     const location = locationAt(repo);
@@ -1892,7 +1911,9 @@ describe("collaboration remote schema ladder", () => {
           "values ('p-one', '# Roadmap', 'hash', 2, '2026-11-22T00:00:00.000Z');" +
           "insert into catalog_links(from_kind, from_id, relation, to_kind, to_id) " +
           "values ('project', 'p-one', 'documents', 'document', 'doc-r');" +
-          // see packages/engine/src/collaboration-store.test.ts - // note: A populated milestone, and an issue that references it, so the v7 rebuild's FK staging
+          "insert into project_bindings(project_id, provider, workspace, team, remote_project, revision, updated_at) " +
+          "values ('p-one', 'linear', 'workspace-one', 'team-one', 'remote-one', 2, '2026-11-21T00:00:00.000Z');" +
+          // see packages/engine/src/collaboration-store.test.ts - // note: A populated milestone, and an issue that references it, so the v8 rebuild's FK staging
           // and its deferred grandchild edge (issues.milestone_id -> project_milestones) are exercised,
           // not merely the empty-table path.
           "insert into project_milestones(milestone_id, project_id, project_kind, name, effort_sessions, status, " +
@@ -1911,15 +1932,27 @@ describe("collaboration remote schema ladder", () => {
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
     expect(receipt).toMatchObject({ fromVersion: 6, toVersion: LANE_CURRENT_VERSION });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
-    // see packages/engine/src/collaboration-store.test.ts - // invariant: No table remains and no row was deleted: the roadmap row keeps its id, revision and
-    // registration and reads back as `other`, with its link intact.
     expect(tableNames(location.dbPath)).not.toContain("project_roadmaps");
     const db = new DatabaseSync(location.dbPath);
     try {
+      // see packages/engine/src/collaboration-store.test.ts - // invariant: Project identity keeps its id, revision and registration; document rows leave the lane
+      // (the execution-side relocation stages them before this migration runs in production).
       expect(
-        db.prepare("select document_kind, revision, registered_at from catalog_entities where id = 'doc-r'").get(),
-      ).toEqual({ document_kind: "other", revision: 7, registered_at: "2026-09-02T00:00:00.000Z" });
-      expect(db.prepare("select count(*) as n from catalog_links").get()).toEqual({ n: 1 });
+        db.prepare("select title, revision, registered_at from projects where project_id = 'p-one'").get(),
+      ).toEqual({ title: "Project One", revision: 3, registered_at: "2026-09-01T00:00:00.000Z" });
+      expect(tableNames(location.dbPath)).not.toContain("catalog_entities");
+      // see packages/engine/src/collaboration-store.test.ts - // invariant: The binding is preserved and now proves the project exists.
+      expect(
+        db.prepare("select provider, remote_project, revision from project_bindings where project_id = 'p-one'").get(),
+      ).toEqual({ provider: "linear", remote_project: "remote-one", revision: 2 });
+      expect(() =>
+        db
+          .prepare(
+            "insert into project_bindings(project_id, provider, workspace, team, remote_project, revision, updated_at) " +
+              "values ('missing-project', 'linear', 'w', 't', 'r', 1, 'now')",
+          )
+          .run(),
+      ).toThrow();
       // see packages/engine/src/collaboration-store.test.ts - // invariant: The populated milestone and the issue referencing it cross the rebuild unchanged.
       expect(
         db.prepare("select name, effort_sessions, status, revision from project_milestones where milestone_id = 'm-one'").get(),
@@ -1929,14 +1962,48 @@ describe("collaboration remote schema ladder", () => {
         issue_ref: "mstar:issue:00000000-0000-4000-8000-000000000r01",
       });
       expect(db.prepare("pragma foreign_key_check").all()).toEqual([]);
-      // see packages/engine/src/collaboration-store.test.ts - // invariant: The CHECK that admitted the value is gone, so the retired value is refused.
-      expect(() =>
-        db.prepare(
-          "insert into catalog_entities(kind, id, title, root_kind, relative_path, document_kind, registered_at, updated_at) " +
-            "values ('document', 'doc-x', 'X', 'specs', 'x.md', 'roadmap', '2026-11-23T00:00:00.000Z', " +
-            "'2026-11-23T00:00:00.000Z')",
-        ).run(),
-      ).toThrow();
+      // see packages/engine/src/collaboration-store.test.ts - // invariant: v8 removed the lane's catalog counter and v9 added the batch table and outbox membership.
+      expect(hasColumn(location.dbPath, "collaboration_meta", "catalog_revision")).toBe(false);
+      expect(hasColumn(location.dbPath, "remote_outbox", "batch_id")).toBe(true);
+      expect(tableNames(location.dbPath)).toContain("remote_outbox_batches");
+    } finally {
+      db.close();
+    }
+    expect((await readCollaborationAuthority(context)).schemaVersion).toBe(LANE_CURRENT_VERSION);
+  });
+
+  test("a v7 lane upgrades straight into projects and the remote batch tables", async () => {
+    const repo = makeRepo("https://github.com/v4-upgrade/catalog-home-v7.git");
+    const context = contextAt(repo);
+    const location = locationAt(repo);
+    writeV7Lane(location, (db) => {
+      db.exec(
+        "insert into catalog_entities(kind, id, title, root_kind, relative_path, revision, registered_at, updated_at) " +
+          "values ('project', 'p-v7', 'V7 Project', 'projects', 'projects/p-v7', 4, " +
+          "'2026-09-01T00:00:00.000Z', '2026-11-21T00:00:00.000Z');" +
+          "insert into project_bindings(project_id, provider, workspace, team, remote_project, revision, updated_at) " +
+          "values ('p-v7', 'linear', 'workspace-v7', 'team-v7', 'remote-v7', 1, '2026-11-21T00:00:00.000Z');",
+      );
+    });
+    activate(location.dbPath);
+    expect(ledgerVersions(location.dbPath)).toEqual(COLLABORATION_MIGRATIONS.slice(0, 7).map(({ version }) => version));
+
+    const receipt = await upgradeCollaborationStore(context, "ops-engineer");
+    expect(receipt).toMatchObject({ fromVersion: 7, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 });
+    expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
+    const db = new DatabaseSync(location.dbPath);
+    try {
+      expect(db.prepare("select title, revision from projects where project_id = 'p-v7'").get()).toEqual({
+        title: "V7 Project",
+        revision: 4,
+      });
+      expect(db.prepare("select remote_project from project_bindings where project_id = 'p-v7'").get()).toEqual({
+        remote_project: "remote-v7",
+      });
+      expect(db.prepare("pragma foreign_key_check").all()).toEqual([]);
+      const tables = tableNames(location.dbPath);
+      expect(tables).toEqual(COLLABORATION_TABLES);
+      expect(tables.filter((table) => table.startsWith("catalog_"))).toEqual([]);
     } finally {
       db.close();
     }
@@ -2077,12 +2144,10 @@ describe("collaboration remote schema ladder", () => {
     expect(ledgerVersions(replayLocation.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     const db = new DatabaseSync(replayLocation.dbPath);
     try {
-      // see packages/engine/src/collaboration-store.ts - the reclassified row keeps its revision and registration instant.
-      expect(db.prepare("select document_kind, revision, registered_at from catalog_entities where id = 'doc-r'").get()).toEqual({
-        document_kind: "other",
-        revision: 7,
-        registered_at: "2026-09-02T00:00:00.000Z",
-      });
+      // see packages/engine/src/collaboration-store.test.ts - // note: The replay runs the v7 rebuild and then v8: the document row leaves with the catalog
+      // tables, and a fixture with no project rows promotes none.
+      expect(tableNames(replayLocation.dbPath)).not.toContain("catalog_entities");
+      expect(db.prepare("select count(*) as n from projects").get()).toEqual({ n: 0 });
     } finally {
       db.close();
     }

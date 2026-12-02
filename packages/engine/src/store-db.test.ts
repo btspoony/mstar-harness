@@ -819,7 +819,7 @@ describe("migration 22 - milestone effort sessions", () => {
 
   test("a store at the previous version upgrades: the milestone reads unestimated, the issue keeps its link, and the mismatch trigger still aborts", async () => {
     const dir = mkdtempSync(join(ROOT, "effort-upgrade-"));
-    const previous = MIGRATIONS[MIGRATIONS.length - 2]!.version;
+    const previous = MIGRATIONS.find((migration) => migration.name === "milestone-effort-sessions")!.version - 1;
     const db = historicalStore(dir, previous);
     try {
       db.exec(
@@ -873,6 +873,75 @@ describe("migration 22 - milestone effort sessions", () => {
     }
     expect(handle.db.prepare("select count(*) as n from project_milestones").get()).toEqual({ n: 0 });
     handle.close();
+  });
+});
+
+describe("migration 24 - catalog relocation receipt and issue-writing composites", () => {
+  const INTENT_INSERT =
+    "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, " +
+    "workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, phase, receipt_json, " +
+    "cause_code, cause_message, cause_details_json, created_at, updated_at) " +
+    "values ('store-a', 1, ?, ?, 'hash', null, ?, 'actor', 'token', 1, '{}', '{}', ?, null, null, null, null, 'now', 'now')";
+
+  test("a fresh store carries the relocation receipt and only the issue-writing composite kinds", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-fresh-"));
+    const handle = await initializeStore({ harnessDir: dir });
+    expect(handle.db.prepare("select * from catalog_relocation").all()).toEqual([]);
+    const insertRelocation = handle.db.prepare(
+      "insert into catalog_relocation(id, source_store_id, source_epoch, source_catalog_revision, entity_count, " +
+        "link_count, phase, staged_at, done_at) values (1, 'source', 1, 0, 0, 0, ?, 'now', null)",
+    );
+    expect(() => insertRelocation.run("partial")).toThrow();
+    expect(() => insertRelocation.run("staged")).not.toThrow();
+    const insertIntent = handle.db.prepare(INTENT_INSERT);
+    const insertKind = (operationId: string, kind: string): void => {
+      insertIntent.run(operationId, kind, null, "confirmed");
+    };
+    expect(() => insertKind("op-residual", "residual-add")).not.toThrow();
+    expect(() => insertKind("op-move", "issue-move")).not.toThrow();
+    expect(() => insertKind("op-register", "execution-register")).toThrow();
+    expect(() => insertKind("op-import", "execution-import")).toThrow();
+    handle.close();
+  });
+
+  test("a store at the previous version upgrades: retained reservations survive, retired kinds leave, the pending index still gates", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-upgrade-"));
+    const previous = MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version - 1;
+    const db = historicalStore(dir, previous);
+    try {
+      const insert = db.prepare(INTENT_INSERT);
+      insert.run("op-residual", "residual-add", "plan-a", "prepared");
+      insert.run("op-move", "issue-move", null, "prepared");
+      insert.run("op-register", "execution-register", "plan-b", "confirmed");
+      insert.run("op-import", "execution-import", null, "declined");
+    } finally {
+      db.close();
+    }
+    expect(await upgradeStore({ harnessDir: dir })).toEqual({ schemaVersion: MIGRATIONS.length });
+    const upgraded = new DatabaseSync(join(dir, "store.db"));
+    try {
+      expect(
+        upgraded.prepare("select operation_id, kind, phase, plan_id from execution_collaboration_intents order by operation_id").all(),
+      ).toEqual([
+        { operation_id: "op-move", kind: "issue-move", phase: "prepared", plan_id: null },
+        { operation_id: "op-residual", kind: "residual-add", phase: "prepared", plan_id: "plan-a" },
+      ]);
+      expect(
+        upgraded.prepare("select name from sqlite_master where type = 'table' and name = 'catalog_relocation'").all(),
+      ).toHaveLength(1);
+      expect(
+        upgraded
+          .prepare(
+            "select name from sqlite_master where type = 'index' and name = 'execution_collaboration_intents_pending_plan'",
+          )
+          .all(),
+      ).toHaveLength(1);
+      const insert = upgraded.prepare(INTENT_INSERT);
+      expect(() => insert.run("op-register", "execution-register", null, "confirmed")).toThrow();
+      expect(() => insert.run("op-new", "residual-close", null, "prepared")).not.toThrow();
+    } finally {
+      upgraded.close();
+    }
   });
 });
 

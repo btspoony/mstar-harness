@@ -2510,7 +2510,7 @@ export async function ensureCollaborationAuthority(context: StoreContext): Promi
     const flipped = db
       .prepare(
         "update collaboration_meta set authority_state = 'active', activated_at = ? " +
-          "where id = 1 and authority_state = 'staged' and store_id = ? and authority_epoch = ? and revision = 0 and catalog_revision = 0",
+          "where id = 1 and authority_state = 'staged' and store_id = ? and authority_epoch = ? and revision = 0",
       )
       .run(at, current.storeId, current.epoch) as { changes?: number };
     if (Number(flipped?.changes) !== 1) {
