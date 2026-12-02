@@ -1108,24 +1108,26 @@ function applyFrozenDeltaDryRun(
   delta: FrozenCatalogDelta,
   manifestHash: string,
 ): "ok" | "replayed" | "conflict" {
+  // see docs/specs/architecture/collaboration-authority.md — committed journal precedes old-location validation.
+  if (db.prepare("select 1 as hit from catalog_operations where operation_id = ?").get(`${MIGRATION_JOURNAL_PREFIX}${manifestHash}`) !== undefined) {
+    return "replayed";
+  }
   try {
     assertDeltaUnclaimed(db, delta);
   } catch (error) {
     if (error instanceof StoreError && error.code === "catalog.duplicate") return "conflict";
     throw error;
   }
-  if (db.prepare("select 1 as hit from catalog_operations where operation_id = ?").get(`${MIGRATION_JOURNAL_PREFIX}${manifestHash}`) !== undefined) {
-    return "replayed";
-  }
   return "ok";
 }
 
 function applyFrozenDelta(db: StoreDb, delta: FrozenCatalogDelta, manifestHash: string, at: string): "applied" | "replayed" {
   const operationId = `${MIGRATION_JOURNAL_PREFIX}${manifestHash}`;
-  assertDeltaUnclaimed(db, delta);
+  // see docs/specs/architecture/collaboration-authority.md — apply uses the dry run's authority order.
   if (db.prepare("select 1 as hit from catalog_operations where operation_id = ?").get(operationId) !== undefined) {
     return "replayed";
   }
+  assertDeltaUnclaimed(db, delta);
   let created = 0;
   for (const entity of delta.entities) {
     const byId = db

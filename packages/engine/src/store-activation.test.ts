@@ -33,7 +33,7 @@ import {
   writeCollaborationBinding,
   writeCollaborationStage,
 } from "./collaboration-store.js";
-import { registerCatalogEntity } from "./catalog.js";
+import { catalogRootDir, getCatalog, registerCatalogEntity, updateCatalogEntity } from "./catalog.js";
 import { bindRemoteAuthority, type ScopeCheck } from "./collaboration-remote.js";
 import { captureIssue } from "./issue.js";
 import { appendDshLedgerRow, appendDshWorkflowEvent, advanceDshScanBound, recordDshStatusEmission, writeDshSessionBinding } from "./host-state-store.js";
@@ -167,6 +167,10 @@ async function deferredActivationFixture(
 ): Promise<Fixture & { manifest: MigrationManifest; apply: MigrationReceipt }> {
   const fixture = freshWorkspace(name);
   writeIndex(fixture.harness);
+  // see docs/specs/architecture/collaboration-authority.md — the frozen delta must contain a relocatable document.
+  const knowledgeRoot = catalogRootDir(fixture.context, "knowledge");
+  mkdirSync(knowledgeRoot, { recursive: true });
+  writeFileSync(join(knowledgeRoot, "doc-move.md"), "# doc move\n");
   (await initializeStore(fixture.context)).close();
   const stagedStore = new DatabaseSync(storeDb.storeDbPath(fixture.context));
   try {
@@ -862,6 +866,41 @@ describe("store activation barrier", () => {
     expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
     const again = await activateStore(fixture.context, fixture.apply, attestation());
     expect(again.replayed).toBe(true);
+    expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
+  });
+
+  test("a catalog document relocated after activation does not make the activation replay pending", async () => {
+    const fixture = await deferredActivationFixture("activation-relocated-catalog-");
+    const delta = fixture.manifest.catalog.entities.filter((entity) => entity.kind !== "project");
+    const document = delta.find((entity) => entity.kind === "document");
+    expect(document).toBeDefined();
+    const activation = await activateStore(fixture.context, fixture.apply, attestation());
+    expect(activation.replayed).toBe(false);
+    expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
+    // see docs/specs/architecture/collaboration-authority.md — completed migration leaves the execution store active.
+    const published = new DatabaseSync(storeDb.storeDbPath(fixture.context));
+    try {
+      published.prepare("update store_meta set authority_state = 'active' where id = 1").run();
+    } finally {
+      published.close();
+    }
+
+    const current = await getCatalog(fixture.context, { kind: "document", id: document!.id });
+    await updateCatalogEntity(
+      fixture.context,
+      { kind: "document", id: document!.id },
+      { relativePath: "moved/doc-move.md" },
+      current.entity.revision,
+      { operationId: "activation-relocation-1", actor: "project-manager" },
+    );
+
+    // see docs/specs/architecture/collaboration-authority.md — committed journal precedes old-location validation.
+    const replay = await activateStore(fixture.context, fixture.apply, attestation());
+    expect(replay.replayed).toBe(true);
+    expect(replay.activationHash).toBe(activation.activationHash);
+    expect((await getCatalog(fixture.context, { kind: "document", id: document!.id })).entity.relativePath).toBe(
+      "moved/doc-move.md",
+    );
     expect(await executionCatalogCount(fixture.context)).toBe(delta.length);
   });
 

@@ -9,6 +9,7 @@ import { afterAll, expect, test } from "bun:test";
 import { resolveCollaborationLocation, type CollaborationLocation } from "./collaboration-identity.js";
 import {
   COLLABORATION_MIGRATIONS,
+  COLLABORATION_SOURCE_DROP_TABLES,
   upgradeCollaborationStore,
   writeCollaborationBinding,
 } from "./collaboration-store.js";
@@ -116,6 +117,32 @@ values ('wf-one', 'plan-one', 1, '{}', 'hash', '{"store_id":"${pinStoreId}","ent
   }
 }
 
+const PREVIOUS_SCHEMA = MIGRATIONS.find((migration) => migration.name === "milestone-effort-sessions")!.version;
+
+function fencePreviousCutover(context: StoreContext, storeId: string): void {
+  const db = new DatabaseSync(storeDbPath(context));
+  try {
+    db.exec("pragma foreign_keys = off; begin immediate");
+    db.prepare("delete from schema_version where version > ?").run(PREVIOUS_SCHEMA);
+    db.exec("drop table catalog_relocation");
+    db.exec("drop table catalog_project_identity_legacy");
+    db.exec("drop table execution_collaboration_intents_legacy");
+    db.exec("drop table legacy_input_retirement");
+    db.exec("alter table store_meta drop column legacy_input_retirement");
+    for (const table of ["catalog_entities", "catalog_links", "catalog_operations", ...COLLABORATION_SOURCE_DROP_TABLES]) {
+      db.exec(`drop table if exists ${table}`);
+    }
+    db.prepare(
+      "insert into collaboration_cutover(id, manifest_id, manifest_digest, source_store_id, source_epoch, " +
+        "source_schema_version, source_revision, source_catalog_revision, target_store_id, target_epoch, backup_path, " +
+        "fenced_at) values (1, 'manifest', 'digest', ?, 1, ?, 2, 5, ?, 1, '/backup/store.db', ?)",
+    ).run(storeId, PREVIOUS_SCHEMA, LANE_STORE_ID, AT);
+    db.exec("commit");
+  } finally {
+    db.close();
+  }
+}
+
 function seedReceipt(
   context: StoreContext,
   overrides: Partial<{
@@ -215,6 +242,74 @@ test("a fresh relocation copies the catalog, rewrites pins, keeps project identi
   } finally {
     lane.close();
   }
+});
+
+test("a store that completed the previous release's cutover upgrades and relocates its catalog", async () => {
+  const { context, location } = await laneAndContext("previous-cutover", seedCatalog);
+  const { storeId } = await initExecution(context);
+  seedExecutionPin(context, LANE_STORE_ID);
+  fencePreviousCutover(context, storeId);
+
+  const planned = await preflightUpgrade(context);
+  expect(planned.action).toBe("fresh");
+  expect(planned.execution.occupied).toBe(0);
+
+  const receipt = await relocateCatalogHome(context, { operator: "ops-engineer" });
+  expect(receipt).toMatchObject({ phase: "done", entityCount: 2, linkCount: 2 });
+  expect((await preflightUpgrade(context)).action).toBe("none");
+
+  const execution = await openStore(context, "read");
+  try {
+    const entities = execution.db
+      .prepare("select kind, id from catalog_entities order by kind, id")
+      .all() as Array<{ kind: string; id: string }>;
+    expect(entities.map((row) => `${row.kind}:${row.id}`)).toEqual(["document:doc-one", "plan:plan-one"]);
+    expect(execution.db.prepare("select count(*) as n from catalog_links").get()).toEqual({ n: 2 });
+    expect(execution.db.prepare("select operation_id from catalog_operations").all()).toEqual([{ operation_id: "op-committed" }]);
+    expect(execution.db.prepare("select catalog_revision as r from store_meta where id = 1").get()).toEqual({
+      r: LANE_CATALOG_REVISION,
+    });
+    expect(execution.db.prepare("select max(version) as n from schema_version").get()).toEqual({ n: MIGRATIONS.length });
+    const pin = execution.db
+      .prepare("select catalog_pin_json as p from execution_inputs where workflow_id = 'wf-one' and plan_id = 'plan-one'")
+      .get() as { p: string };
+    expect(JSON.parse(pin.p)).toMatchObject({ store_id: storeId, entity_revision: 4 });
+  } finally {
+    execution.close();
+  }
+
+  const lane = new DatabaseSync(location.dbPath);
+  try {
+    expect(lane.prepare("select project_id, title from projects").all()).toEqual([{ project_id: "p-one", title: "Project One" }]);
+  } finally {
+    lane.close();
+  }
+});
+
+test("a partially present execution catalog refuses before the upgrade writes", async () => {
+  const { context } = await laneAndContext("partial-catalog", seedCatalog);
+  const { storeId } = await initExecution(context);
+  fencePreviousCutover(context, storeId);
+  const db = new DatabaseSync(storeDbPath(context));
+  try {
+    db.exec("create table catalog_entities(kind text not null, id text not null)");
+  } finally {
+    db.close();
+  }
+  await expect(preflightUpgrade(context)).rejects.toMatchObject({ code: "store.corrupt" });
+});
+
+test("a store with no catalog tables and no recorded fence refuses before the upgrade writes", async () => {
+  const { context } = await laneAndContext("unfenced-catalog", seedCatalog);
+  const { storeId } = await initExecution(context);
+  fencePreviousCutover(context, storeId);
+  const db = new DatabaseSync(storeDbPath(context));
+  try {
+    db.exec("delete from collaboration_cutover");
+  } finally {
+    db.close();
+  }
+  await expect(preflightUpgrade(context)).rejects.toMatchObject({ code: "store.corrupt" });
 });
 
 test("a pending journal, a populated destination, a foreign receipt, a done receipt beside v7 and a diverged stage all refuse before writing", async () => {

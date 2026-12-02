@@ -1145,9 +1145,9 @@ describe("store-migrate apply two-authority ordering", () => {
     }
   });
 
-  test("a retry replays the recorded delta and refuses an intervening same-ID claim", async () => {
+  test("a retry replays the recorded delta and leaves a later relocation untouched", async () => {
     const { context, manifest } = await stagedApplyWithExecution("two-authority-claim-");
-    await applyStoreMigration(context, manifest);
+    const first = await applyStoreMigration(context, manifest);
     const recorded = manifest.catalog.entities[0]!;
     const claim = new DatabaseSync(storeDbPath(context));
     try {
@@ -1158,7 +1158,10 @@ describe("store-migrate apply two-authority ordering", () => {
       claim.close();
     }
     const before = await executionCatalog(context);
-    await expect(applyStoreMigration(context, manifest)).rejects.toMatchObject({ code: "catalog.duplicate" });
+    // see docs/specs/architecture/collaboration-authority.md — committed journal precedes old-location validation.
+    const replay = await applyStoreMigration(context, manifest);
+    expect(replay).toMatchObject({ replayed: true, catalogApplied: true });
+    expect(replay.issueIds).toEqual(first.issueIds);
     expect(await executionCatalog(context)).toEqual(before);
   });
 

@@ -1112,6 +1112,8 @@ export type Migration = {
   version: number;
   name: string;
   sql: string;
+  /** see docs/specs/architecture/collaboration-authority.md — same-transaction pre-step for layout-dependent DDL. */
+  prepare?: (db: StoreDb) => void;
   normalize?: (db: StoreDb, context: MigrationContext) => void;
   requiresTable?: string;
 };
@@ -2236,6 +2238,138 @@ alter table project_milestones add column effort_sessions integer check (
 alter table project_milestones drop column target;
 `;
 
+const MIGRATION_24_CATALOG_LINKS_DDL = `create table catalog_links(
+  from_kind text not null check (from_kind in ('project','iteration','plan','document')),
+  from_id text not null,
+  relation text not null check (relation in ('belongs-to','documents','spec-ref','knowledge-ref','derived-from','supersedes')),
+  to_kind text not null check (to_kind in ('project','iteration','plan','document')),
+  to_id text not null,
+  ordinal integer,
+  primary key (from_kind, from_id, relation, to_kind, to_id),
+  check (from_kind != to_kind or from_id != to_id),
+  check (ordinal is null or ordinal >= 0),
+  check (
+    (relation = 'belongs-to' and from_kind in ('plan','iteration','document') and to_kind = 'project')
+    or (relation = 'belongs-to' and from_kind = 'plan' and to_kind = 'iteration')
+    or (relation = 'documents' and from_kind in ('iteration','project','plan') and to_kind = 'document')
+    or (relation in ('spec-ref','knowledge-ref','derived-from') and from_kind in ('plan','iteration','document') and to_kind = 'document')
+    or (relation = 'supersedes' and from_kind = to_kind)
+  )
+)`;
+const MIGRATION_24_CATALOG_OPERATIONS_DDL = `create table catalog_operations(
+  operation_id text primary key,
+  request_hash text not null,
+  phase text not null check (phase in ('prepared','execution-written','committed','aborted')),
+  catalog_delta_json text not null,
+  before_versions_json text not null,
+  after_versions_json text not null,
+  result_json text,
+  created_at text not null,
+  updated_at text not null
+)`;
+const MIGRATION_24_PROJECT_ROADMAPS_DDL = `create table project_roadmaps(
+  project_id text primary key,
+  project_kind text not null default 'project' check (project_kind = 'project'),
+  content_markdown text not null,
+  content_hash text not null,
+  revision integer not null check (revision > 0),
+  updated_at text not null
+)`;
+const MIGRATION_24_PROJECT_MILESTONES_DDL = `create table project_milestones(
+  milestone_id text primary key not null,
+  project_id text not null,
+  project_kind text not null default 'project' check (project_kind = 'project'),
+  name text not null check (length(trim(name)) > 0),
+  status text not null default 'planned'
+    check (status in ('planned','active','delivered','dropped')),
+  ordinal integer not null check (typeof(ordinal) = 'integer' and ordinal >= 0),
+  revision integer not null default 1 check (revision > 0),
+  created_at text not null,
+  updated_at text not null,
+  effort_sessions integer check (
+    effort_sessions is null or
+    (typeof(effort_sessions) = 'integer' and effort_sessions >= 1)
+  )
+)`;
+const MIGRATION_24_CATALOG_ENTITIES_DDL = `create table catalog_entities(
+  kind text not null check (kind in ('iteration','plan','document')),
+  id text not null,
+  title text not null,
+  description text,
+  root_kind text not null check (root_kind in ('repository','harness','plans','iterations','specs','knowledge','projects')),
+  relative_path text not null,
+  document_kind text check (document_kind in ('spec','knowledge','guide','compass','plan','review','other')),
+  lifecycle text not null default 'active' check (lifecycle in ('active','archived','superseded')),
+  revision integer not null default 1 check (revision > 0),
+  registered_at text not null,
+  updated_at text not null,
+  source_hash text,
+  primary key (kind, id),
+  check (document_kind is null or kind = 'document')
+)`;
+
+/** see docs/specs/architecture/collaboration-authority.md — catalog tables a fence may have moved. */
+const CATALOG_RELOCATION_TABLES = ["catalog_entities", "catalog_links", "catalog_operations"] as const;
+
+function seedIfAbsent(ddl: string): string {
+  return ddl.replace("create table ", "create table if not exists ");
+}
+
+const MIGRATION_24_ROADMAPS_SQL = `
+pragma defer_foreign_keys = ON;
+create table project_roadmaps_v24_stage as select * from project_roadmaps;
+drop table project_roadmaps;
+${MIGRATION_24_PROJECT_ROADMAPS_DDL};
+insert into project_roadmaps select * from project_roadmaps_v24_stage;
+drop table project_roadmaps_v24_stage;
+`;
+const MIGRATION_24_MILESTONES_SQL = `
+pragma defer_foreign_keys = ON;
+create table project_milestones_v24_stage as select * from project_milestones;
+drop table project_milestones;
+${MIGRATION_24_PROJECT_MILESTONES_DDL};
+create index project_milestones_order
+  on project_milestones(project_id, ordinal, milestone_id);
+create trigger project_milestones_identity_immutable
+before update of milestone_id, project_id on project_milestones
+when new.milestone_id != old.milestone_id or new.project_id != old.project_id
+begin
+  select raise(abort, 'milestone.identity-immutable');
+end;
+insert into project_milestones select * from project_milestones_v24_stage;
+drop table project_milestones_v24_stage;
+`;
+
+/** see docs/specs/architecture/collaboration-authority.md — classify fenced catalog/milestone/roadmap layout before SQL. */
+function prepareCatalogRelocation(db: StoreDb): void {
+  const tables = tableNamesOn(db);
+  const fence = readCollaborationFence(db);
+  const missingCatalog = CATALOG_RELOCATION_TABLES.filter((table) => !tables.has(table));
+  if (missingCatalog.length === CATALOG_RELOCATION_TABLES.length && fence === null) {
+    throw new StoreError(
+      "store.corrupt",
+      `The execution store holds none of ${CATALOG_RELOCATION_TABLES.join(", ")} and records no collaboration cutover ` +
+        `fence that would account for it. Restore the store from its verified backup; nothing was modified.`,
+    );
+  }
+  for (const [table, sql] of [
+    ["project_roadmaps", MIGRATION_24_ROADMAPS_SQL],
+    ["project_milestones", MIGRATION_24_MILESTONES_SQL],
+  ] as const) {
+    if (tables.has(table)) {
+      db.exec(sql);
+      continue;
+    }
+    if (fence === null) {
+      throw new StoreError(
+        "store.corrupt",
+        `The execution store is missing ${table} and records no collaboration cutover fence that would account for ` +
+          `it. Restore the store from its verified backup; nothing was modified.`,
+      );
+    }
+  }
+}
+
 /**
  * Migration 24 - the document catalog's execution home and the remaining
  * issue-writing composite kinds.
@@ -2265,9 +2399,26 @@ alter table project_milestones drop column target;
  * On the clean path the surviving rows are copied verbatim and the pending-plan
  * index is restored - a live reservation is exactly what a rebuild must not
  * lose.
+ *
+ * A store whose previous-release collaboration cutover moved the catalog into
+ * the lane holds NONE of `catalog_entities`, `catalog_links` and
+ * `catalog_operations`: the fence dropped them here, and this migration is
+ * their new home. Each is seeded with this migration's own shape first, so the
+ * staging copy reads an empty table instead of one the fence removed; a store
+ * that never cut over still holds all three and the guarded create is a no-op.
+ * Holding only some of them, or none of them with no fence recorded, is no
+ * released layout: the pre-step refuses the latter and the layout guard below
+ * refuses the former rather than fabricating the missing half.
  */
 export const MIGRATION_24_SQL = `
 pragma defer_foreign_keys = ON;
+create table catalog_relocation_layout_guard(
+  present integer not null constraint catalog_relocation_partial_catalog check (present in (0, 3))
+);
+insert into catalog_relocation_layout_guard(present)
+  select count(*) from sqlite_master
+  where type = 'table' and name in ('catalog_entities','catalog_links','catalog_operations');
+drop table catalog_relocation_layout_guard;
 alter table store_meta add column legacy_input_retirement text check (legacy_input_retirement in ('started','complete'));
 create table catalog_relocation(
   id integer primary key check (id = 1),
@@ -2372,72 +2523,14 @@ create unique index execution_collaboration_intents_pending_plan
 -- the two catalog_entities foreign keys would refuse a row whose project half
 -- never comes home. Rebuild the table without them; every other endpoint still
 -- resolves through the entity table at the application boundary.
+${seedIfAbsent(MIGRATION_24_CATALOG_LINKS_DDL)};
 create table catalog_links_v24_stage as select * from catalog_links;
 drop table catalog_links;
-create table catalog_links(
-  from_kind text not null check (from_kind in ('project','iteration','plan','document')),
-  from_id text not null,
-  relation text not null check (relation in ('belongs-to','documents','spec-ref','knowledge-ref','derived-from','supersedes')),
-  to_kind text not null check (to_kind in ('project','iteration','plan','document')),
-  to_id text not null,
-  ordinal integer,
-  primary key (from_kind, from_id, relation, to_kind, to_id),
-  check (from_kind != to_kind or from_id != to_id),
-  check (ordinal is null or ordinal >= 0),
-  check (
-    (relation = 'belongs-to' and from_kind in ('plan','iteration','document') and to_kind = 'project')
-    or (relation = 'belongs-to' and from_kind = 'plan' and to_kind = 'iteration')
-    or (relation = 'documents' and from_kind in ('iteration','project','plan') and to_kind = 'document')
-    or (relation in ('spec-ref','knowledge-ref','derived-from') and from_kind in ('plan','iteration','document') and to_kind = 'document')
-    or (relation = 'supersedes' and from_kind = to_kind)
-  )
-);
+${MIGRATION_24_CATALOG_LINKS_DDL};
 create index catalog_links_target on catalog_links(to_kind, to_id);
 insert into catalog_links select * from catalog_links_v24_stage;
 drop table catalog_links_v24_stage;
--- Project identity belongs to the collaboration projects table, so an execution row that names a project keeps
--- that id as a logical reference: the two legacy FKs into catalog_entities can no longer hold. Rebuild both
--- tables without the FK, preserving every row (roadmap bodies are not dropped here).
-create table project_roadmaps_v24_stage as select * from project_roadmaps;
-drop table project_roadmaps;
-create table project_roadmaps(
-  project_id text primary key,
-  project_kind text not null default 'project' check (project_kind = 'project'),
-  content_markdown text not null,
-  content_hash text not null,
-  revision integer not null check (revision > 0),
-  updated_at text not null
-);
-insert into project_roadmaps select * from project_roadmaps_v24_stage;
-drop table project_roadmaps_v24_stage;
-create table project_milestones_v24_stage as select * from project_milestones;
-drop table project_milestones;
-create table project_milestones(
-  milestone_id text primary key not null,
-  project_id text not null,
-  project_kind text not null default 'project' check (project_kind = 'project'),
-  name text not null check (length(trim(name)) > 0),
-  status text not null default 'planned'
-    check (status in ('planned','active','delivered','dropped')),
-  ordinal integer not null check (typeof(ordinal) = 'integer' and ordinal >= 0),
-  revision integer not null default 1 check (revision > 0),
-  created_at text not null,
-  updated_at text not null,
-  effort_sessions integer check (
-    effort_sessions is null or
-    (typeof(effort_sessions) = 'integer' and effort_sessions >= 1)
-  )
-);
-create index project_milestones_order
-  on project_milestones(project_id, ordinal, milestone_id);
-create trigger project_milestones_identity_immutable
-before update of milestone_id, project_id on project_milestones
-when new.milestone_id != old.milestone_id or new.project_id != old.project_id
-begin
-  select raise(abort, 'milestone.identity-immutable');
-end;
-insert into project_milestones select * from project_milestones_v24_stage;
-drop table project_milestones_v24_stage;
+${seedIfAbsent(MIGRATION_24_CATALOG_OPERATIONS_DDL)};
 -- Project identity is collaboration authority (the lane's projects table), so the
 -- execution catalog holds iteration|plan|document rows only. Catalog rows lived in
 -- collaboration before this plan, so this store's catalog is empty on a real
@@ -2445,6 +2538,7 @@ drop table project_milestones_v24_stage;
 -- Project identity is collaboration authority, but a legacy combined source derives its
 -- lane projects rows from this table. Preserve those rows here for the cutover, then
 -- close the execution catalog to project rows.
+${seedIfAbsent(MIGRATION_24_CATALOG_ENTITIES_DDL)};
 create table catalog_project_identity_legacy(
   id text primary key,
   title text not null,
@@ -2465,22 +2559,7 @@ create table catalog_entities_v24_stage as
          lifecycle, revision, registered_at, updated_at, source_hash
   from catalog_entities where kind in ('iteration','plan','document');
 drop table catalog_entities;
-create table catalog_entities(
-  kind text not null check (kind in ('iteration','plan','document')),
-  id text not null,
-  title text not null,
-  description text,
-  root_kind text not null check (root_kind in ('repository','harness','plans','iterations','specs','knowledge','projects')),
-  relative_path text not null,
-  document_kind text check (document_kind in ('spec','knowledge','guide','compass','plan','review','other')),
-  lifecycle text not null default 'active' check (lifecycle in ('active','archived','superseded')),
-  revision integer not null default 1 check (revision > 0),
-  registered_at text not null,
-  updated_at text not null,
-  source_hash text,
-  primary key (kind, id),
-  check (document_kind is null or kind = 'document')
-);
+${MIGRATION_24_CATALOG_ENTITIES_DDL};
 create unique index catalog_entities_location on catalog_entities(kind, root_kind, relative_path);
 create index catalog_entities_document_kind on catalog_entities(document_kind) where document_kind is not null;
 insert into catalog_entities select * from catalog_entities_v24_stage;
@@ -2512,7 +2591,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 21, name: "execution-collaboration-intents", sql: MIGRATION_21_SQL },
   { version: 22, name: "execution-issue-move-intent", sql: MIGRATION_22_SQL },
   { version: 23, name: "milestone-effort-sessions", sql: MIGRATION_23_SQL, requiresTable: "project_milestones" },
-  { version: 24, name: "catalog-relocation", sql: MIGRATION_24_SQL },
+  { version: 24, name: "catalog-relocation", sql: MIGRATION_24_SQL, prepare: prepareCatalogRelocation },
 ];
 const DSH_HOST_STATE_MIGRATION = MIGRATIONS.find((migration) => migration.name === "dsh-host-ledgers");
 
@@ -2668,7 +2747,10 @@ function applyPendingMigrations(
         migration.requiresTable !== undefined &&
         !tableNamesOn(db).has(migration.requiresTable) &&
         readCollaborationFence(db) !== null;
-      if (!movedByFence) db.exec(migration.sql);
+      if (!movedByFence) {
+        migration.prepare?.(db);
+        db.exec(migration.sql);
+      }
       if (!movedByFence && migration.normalize !== undefined) {
         migration.normalize(db, {
           attestation: options.attestation, operator: options.operator, processFacts: options.processFacts, now: options.now,

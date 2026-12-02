@@ -15,6 +15,7 @@ import {
   initializeStore,
   nowRfc3339,
   openStore,
+  readCollaborationFence,
   storeDbPath,
   upgradeStore,
   type MigrationContext,
@@ -80,6 +81,8 @@ type CopyRows = Readonly<{
   operations: readonly unknown[][];
 }>;
 
+const CATALOG_TABLES = ["catalog_entities", "catalog_links", "catalog_operations"] as const;
+
 function tableNames(db: StoreDb): Set<string> {
   return new Set(
     (db.prepare("select name from sqlite_master where type = 'table'").all() as Array<{ name?: unknown }>).map((row) =>
@@ -88,16 +91,34 @@ function tableNames(db: StoreDb): Set<string> {
   );
 }
 
+/** see docs/specs/architecture/collaboration-authority.md — fenced absence is the only empty pre-upgrade catalog layout. */
+function catalogTables(db: StoreDb): Set<string> {
+  const names = tableNames(db);
+  const present = CATALOG_TABLES.filter((table) => names.has(table));
+  if (present.length === CATALOG_TABLES.length) return new Set(present);
+  if (present.length === 0 && readCollaborationFence(db) !== null) return new Set();
+  const missing = CATALOG_TABLES.filter((table) => !names.has(table));
+  const detail =
+    present.length === 0
+      ? `none of ${CATALOG_TABLES.join(", ")} is present and no collaboration cutover fence accounts for their absence`
+      : `${present.join(", ")} present, ${missing.join(", ")} missing`;
+  throw new StoreError(
+    "store.corrupt",
+    `The execution store's document catalog is incomplete: ${detail}. A store that completed the previous release's ` +
+      `collaboration cutover holds none of them behind a recorded fence and a migrated store holds all three; restore ` +
+      `the store from its verified backup rather than relocating into it. Nothing was written.`,
+  );
+}
+
 function scalarOf(db: StoreDb, sql: string): number {
   const row = db.prepare(sql).get() as { n?: unknown } | undefined;
   return typeof row?.n === "number" ? row.n : 0;
 }
 
-function occupancyOf(db: StoreDb): number {
-  return (
-    scalarOf(db, "select count(*) as n from catalog_entities") +
-    scalarOf(db, "select count(*) as n from catalog_links") +
-    scalarOf(db, "select count(*) as n from catalog_operations")
+function occupancyOf(db: StoreDb, tables: ReadonlySet<string>): number {
+  return CATALOG_TABLES.reduce(
+    (total, table) => total + (tables.has(table) ? scalarOf(db, `select count(*) as n from ${table}`) : 0),
+    0,
   );
 }
 
@@ -153,7 +174,8 @@ function readLaneRows(db: StoreDb): CopyRows {
   return { entities, links, operations };
 }
 
-function readExecutionRows(db: StoreDb): CopyRows {
+function readExecutionRows(db: StoreDb, tables: ReadonlySet<string>): CopyRows {
+  if (tables.size === 0) return { entities: [], links: [], operations: [] };
   const entities = (db
     .prepare(`select ${ENTITY_COLUMNS.join(", ")} from catalog_entities where kind <> 'project' order by kind, id`)
     .all() as Array<Record<string, unknown>>).map((row) => ENTITY_COLUMNS.map((column) => row[column]));
@@ -267,13 +289,13 @@ async function readExecutionSnapshot(context: StoreContext): Promise<ExecutionSn
     const authority = handle.db
       .prepare("select store_id, authority_state, catalog_revision from store_meta where id = 1")
       .get() as { store_id?: unknown; authority_state?: unknown; catalog_revision?: unknown } | undefined;
-    const occupied = occupancyOf(handle.db);
+    const tables = catalogTables(handle.db);
     return {
       present: true,
       active: authority?.authority_state === "active",
       storeId: typeof authority?.store_id === "string" ? authority.store_id : null,
-      occupied,
-      digest: digestOfRows(readExecutionRows(handle.db)),
+      occupied: occupancyOf(handle.db, tables),
+      digest: digestOfRows(readExecutionRows(handle.db, tables)),
     };
   } finally {
     handle.close();
@@ -466,10 +488,19 @@ async function stageOn(
   try {
     handle.db.exec("begin immediate");
     try {
+      // see docs/specs/architecture/collaboration-authority.md — classify under BEGIN IMMEDIATE.
+      const tables = catalogTables(handle.db);
+      if (tables.size !== CATALOG_TABLES.length) {
+        throw new StoreError(
+          "store.corrupt",
+          "The execution store carries no document catalog after its schema advance, so the relocated rows have nowhere " +
+            "to go. Restore the store from its verified backup; nothing was written.",
+        );
+      }
       const receiptRow = readReceiptRow(handle.db);
       let stage = true;
       if (receiptRow === undefined) {
-        const occupied = occupancyOf(handle.db);
+        const occupied = occupancyOf(handle.db, tables);
         if (occupied > 0) {
           throw new StoreError(
             "store.upgrade-state-changed",
@@ -494,7 +525,7 @@ async function stageOn(
         }
         if (
           // hash-gate: authorized — staged_digest is the frozen copy this relocation receipt recorded; a different destination proves an execution-only writer landed after the stage, which the protocol never merges.
-          digestOfRows(readExecutionRows(handle.db)) !== receipt.stagedDigest
+          digestOfRows(readExecutionRows(handle.db, tables)) !== receipt.stagedDigest
         ) {
           throw new StoreError(
             "store.upgrade-state-changed",

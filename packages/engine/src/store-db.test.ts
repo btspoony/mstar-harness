@@ -23,7 +23,7 @@ import { historicalStore } from "./store-migration-fixtures.js";
 import { upgradeStoreMinimal } from "./execution-minimal-import.js";
 import { exportExecutionState } from "./execution-recovery.js";
 import { ACTIVATION_PROTOCOL_VERSION, activateStore, backupStore, ensureCollaborationAuthority } from "./store-activation.js";
-import { initializeCollaborationStore, readCollaborationStage } from "./collaboration-store.js";
+import { initializeCollaborationStore, readCollaborationStage, COLLABORATION_SOURCE_DROP_TABLES } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import {
   MIGRATION_15_SQL,
@@ -878,6 +878,8 @@ describe("migration 22 - milestone effort sessions", () => {
 });
 
 describe("migration 24 - catalog relocation receipt and issue-writing composites", () => {
+  /** see docs/specs/architecture/collaboration-authority.md — previous-release fenced schema fixture. */
+  const PREVIOUS_RELEASE_SCHEMA = MIGRATIONS.find((migration) => migration.name === "milestone-effort-sessions")!.version;
   const INTENT_INSERT =
     "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, " +
     "workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, phase, receipt_json, " +
@@ -904,6 +906,89 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
     expect(() => insertKind("op-register", "execution-register")).toThrow();
     expect(() => insertKind("op-import", "execution-import")).toThrow();
     handle.close();
+  });
+
+  test("a store that completed the previous cutover upgrades: the fence-dropped tables come back empty", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-fenced-"));
+    const db = historicalStore(dir, PREVIOUS_RELEASE_SCHEMA);
+    try {
+      db.exec("pragma foreign_keys = off; begin immediate");
+      // see docs/specs/architecture/collaboration-authority.md — the fence dropped these execution tables.
+      for (const table of [
+        "catalog_entities",
+        "catalog_links",
+        "catalog_operations",
+        ...COLLABORATION_SOURCE_DROP_TABLES,
+      ]) {
+        db.exec(`drop table ${table}`);
+      }
+      db.prepare(
+        "insert into collaboration_cutover values (1, 'manifest', 'digest', 'store-a', 1, ?, 1, 0, 'lane-store', 1, " +
+          "'/backup/store.db', 'now')",
+      ).run(PREVIOUS_RELEASE_SCHEMA);
+      db.exec("commit");
+    } finally {
+      db.close();
+    }
+
+    expect(await upgradeStore({ harnessDir: dir })).toEqual({ schemaVersion: MIGRATIONS.length });
+    const upgraded = new DatabaseSync(join(dir, "store.db"));
+    try {
+      for (const table of ["catalog_entities", "catalog_links", "catalog_operations"]) {
+        expect(upgraded.prepare(`select count(*) as n from ${table}`).get()).toEqual({ n: 0 });
+      }
+      // see docs/specs/architecture/collaboration-authority.md — fenced milestone/roadmap tables stay absent.
+      expect(
+        upgraded
+          .prepare(
+            "select name from sqlite_master where type = 'table' and name in ('project_milestones','project_roadmaps')",
+          )
+          .all(),
+      ).toEqual([]);
+      expect(
+        upgraded.prepare("select name from sqlite_master where type = 'table' and name = 'catalog_relocation'").all(),
+      ).toHaveLength(1);
+    } finally {
+      upgraded.close();
+    }
+  });
+
+  test("a partially present catalog is refused instead of fabricating the missing half", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-partial-"));
+    const db = historicalStore(dir, PREVIOUS_RELEASE_SCHEMA);
+    try {
+      db.exec("pragma foreign_keys = off; begin immediate");
+      // see docs/specs/architecture/collaboration-authority.md — one catalog survivor is a partial layout.
+      for (const table of ["catalog_links", "catalog_operations", ...COLLABORATION_SOURCE_DROP_TABLES]) {
+        db.exec(`drop table ${table}`);
+      }
+      db.prepare(
+        "insert into collaboration_cutover values (1, 'manifest', 'digest', 'store-a', 1, ?, 1, 0, 'lane-store', 1, " +
+          "'/backup/store.db', 'now')",
+      ).run(PREVIOUS_RELEASE_SCHEMA);
+      db.exec("commit");
+    } finally {
+      db.close();
+    }
+
+    await expect(upgradeStore({ harnessDir: dir })).rejects.toThrow(/catalog_relocation_partial_catalog/);
+  });
+
+  test("a catalog-less store with no recorded fence is refused instead of seeded empty", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-unfenced-"));
+    const db = historicalStore(dir, PREVIOUS_RELEASE_SCHEMA);
+    try {
+      db.exec("pragma foreign_keys = off; begin immediate");
+      // see docs/specs/architecture/collaboration-authority.md — no fence means the absent catalog is damage.
+      for (const table of ["catalog_entities", "catalog_links", "catalog_operations", ...COLLABORATION_SOURCE_DROP_TABLES]) {
+        db.exec(`drop table ${table}`);
+      }
+      db.exec("commit");
+    } finally {
+      db.close();
+    }
+
+    await expect(upgradeStore({ harnessDir: dir })).rejects.toThrow(/records no collaboration cutover fence/);
   });
 
   test("the execution catalog closes to project rows, stages identity for the cutover, and normalizes the retired kind", async () => {

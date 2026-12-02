@@ -397,7 +397,8 @@ describe("collaboration cutover", () => {
   test("a combined source below the cutover source floor is refused with the store-upgrade recovery", async () => {
     const repo = makeRepo("https://github.com/acme/cutover-below-floor.git");
     const context = contextAt(repo);
-    const db = historicalStore(context.harnessDir, MIGRATIONS.length - 1);
+    const floor = MIGRATIONS.find((migration) => migration.name === "milestone-effort-sessions")!.version;
+    const db = historicalStore(context.harnessDir, floor - 1);
     db.close();
     const refusal = await refusalOf(() => planCollaborationCutover(context));
     expect(refusal.code).toBe("collaboration.cutover-required");
