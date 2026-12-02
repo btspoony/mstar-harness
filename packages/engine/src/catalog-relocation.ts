@@ -377,7 +377,10 @@ export async function preflightUpgrade(context: StoreContext): Promise<CatalogRe
       return { action: "none", lane, receipt, execution };
     }
     if (lane.carriesCatalog) {
-      if (execution.digest !== receipt.stagedDigest) {
+      if (
+        // hash-gate: authorized — staged_digest is the frozen copy this relocation receipt recorded; a different destination proves an execution-only writer landed after the stage, which the protocol never merges.
+        execution.digest !== receipt.stagedDigest
+      ) {
         throw new StoreError(
           "store.upgrade-state-changed",
           `The execution catalog no longer matches the staged digest recorded for lane ${receipt.sourceStoreId} epoch ` +
@@ -507,7 +510,10 @@ async function stageOn(
               "Nothing was written.",
           );
         }
-        if (digestOfRows(readExecutionRows(handle.db)) !== receipt.stagedDigest) {
+        if (
+          // hash-gate: authorized — staged_digest is the frozen copy this relocation receipt recorded; a different destination proves an execution-only writer landed after the stage, which the protocol never merges.
+          digestOfRows(readExecutionRows(handle.db)) !== receipt.stagedDigest
+        ) {
           throw new StoreError(
             "store.upgrade-state-changed",
             "The execution catalog no longer matches the staged digest recorded for the lane: something other than the " +
