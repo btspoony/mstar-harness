@@ -732,6 +732,58 @@ describe("store activation barrier", () => {
     expect((await metaOf(context)).authority_epoch).toBe(2);
   });
 
+  test("a deferred catalog delta lands only after an accepted activation and applies once on retry", async () => {
+    const fixture = freshWorkspace("activation-deferred-catalog-");
+    writeIndex(fixture.harness);
+    (await initializeStore(fixture.context)).close();
+    const stagedStore = new DatabaseSync(storeDb.storeDbPath(fixture.context));
+    try {
+      stagedStore.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
+    } finally {
+      stagedStore.close();
+    }
+    await initializeCollaborationStore(resolveCollaborationLocation(fixture.context));
+    const manifest = await planStoreMigration(fixture.context);
+    const apply = await applyStoreMigration(fixture.context, manifest);
+    expect(apply.catalogApplied).toBe(false);
+    expect(manifest.catalog.entities.length).toBeGreaterThan(0);
+    const deltaSize = manifest.catalog.entities.length;
+
+    const catalogCount = async (): Promise<number> => {
+      const handle = await openStore(fixture.context, "read");
+      try {
+        const row = handle.db.prepare("select count(*) as n from catalog_entities").get();
+        return row !== null && typeof row === "object" && "n" in row && typeof row.n === "number" ? row.n : 0;
+      } finally {
+        handle.close();
+      }
+    };
+
+    const refused = await refusalOf("store.attestation-invalid", () =>
+      activateStore(fixture.context, apply, undefined, {}, { operator: "ops-engineer" }),
+    );
+    expect(refused.message).toContain("the running process is Bun");
+    expect(await catalogCount()).toBe(0);
+    expect((await metaOf(fixture.context)).authority_state).toBe("staged");
+
+    const crashed = (await activateStore(
+      fixture.context,
+      apply,
+      attestation(),
+      failAt("flip", 0, "crash-after-flip"),
+    ).catch((error: unknown) => error)) as Error;
+    expect(String(crashed.message)).toContain("crash-after-flip");
+    expect(await catalogCount()).toBe(0);
+    expect((await metaOf(fixture.context)).authority_state).toBe("staged");
+
+    const activation = await activateStore(fixture.context, apply, attestation());
+    expect(activation.replayed).toBe(false);
+    expect(await catalogCount()).toBe(deltaSize);
+    const replay = await activateStore(fixture.context, apply, attestation());
+    expect(replay.replayed).toBe(true);
+    expect(await catalogCount()).toBe(deltaSize);
+  });
+
   test("activation refuses a resumed handle from the pre-activation generation", async () => {
     const { context, apply } = await stagedFixture("activation-stale-handle-");
     const beforeActivation = await readCollaborationStage(resolveCollaborationLocation(context), ({ authority }) => authority);
@@ -2906,12 +2958,19 @@ values ('plan', 'plan-one', 'belongs-to', 'project', 'p-one', null);
     const published = publishImageReceipt(receipt, imagePath, v7ImageCounts(imagePath));
     for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(`${location.dbPath}${suffix}`, { force: true });
 
-    await expect(
-      restoreCollaborationBackup(fixture.context, published, { operator: "ops-engineer", attestation: attestation() }),
-    ).rejects.toMatchObject({
+    const refusal = await restoreCollaborationBackup(fixture.context, published, {
+      operator: "ops-engineer",
+      attestation: attestation(),
+    }).then(
+      () => undefined,
+      (error: { code?: string; message?: string; details?: unknown }) => error,
+    );
+    expect(refusal).toMatchObject({
       code: "collaboration.restore-legacy-catalog",
       details: { catalog_entities: 2, catalog_links: 1, catalog_operations: 0, laneVersion: 7 },
     });
+    expect(String(refusal?.message)).toContain("5.0.1");
+    expect(String(refusal?.message)).toContain("mstar store collaboration restore");
     expect(existsSync(location.dbPath)).toBe(false);
   });
 

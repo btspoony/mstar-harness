@@ -2201,9 +2201,10 @@ export async function restoreCollaborationBackup(
         "collaboration.restore-legacy-catalog",
         `The collaboration image ${collaborationImagePath} records schema ${String(collaborationInspection.authority.schemaVersion)} ` +
           `and still carries ${String(entities)} catalog entit(ies), ${String(links)} link(s) and ${String(operations)} journal ` +
-          `row(s). Restoring it alone would put catalog evidence back into a lane this build never reads. Restore the verified ` +
-          `pair (mstar store execution restore + mstar store collaboration restore from one manifest) so the execution image's ` +
-          `empty catalog and the lane's v7 catalog are consistent, then run "mstar store upgrade --operator <name>" to relocate.`,
+          `row(s). This build's lane never reads those tables, so restoring the image alone would put catalog evidence back into ` +
+          `a lane it does not read. Lay the pair back down with the release that wrote it (5.0.1: "mstar store execution ` +
+          `restore" + "mstar store collaboration restore" from this manifest), then run "mstar store upgrade --operator <name>" ` +
+          `from this build to relocate the catalog. Nothing was written.`,
         {
           catalog_entities: entities,
           catalog_links: links,
@@ -3425,7 +3426,6 @@ export async function activateStore(
       );
     }
     revalidateSources(context, manifest, "activation");
-    applyDeferredCatalogOnActivation(context, db, at);
     let activationValidated = validated;
     if (activationValidated === undefined) {
       const provisioned = provisionActivationDocument(
@@ -3469,6 +3469,11 @@ export async function activateStore(
       );
     }
     hooks.afterStage?.("flip", 0);
+    // The deferred delta lands only after the attestation and the flip were
+    // accepted, and the apply is journal-replayed, so a crash before the lane
+    // commit re-applies nothing.
+    // see docs/specs/architecture/collaboration-authority.md
+    applyDeferredCatalogOnActivation(context, db, at);
     const stored: ActivationReceipt = {
       receiptVersion: ACTIVATION_PROTOCOL_VERSION,
       phase: "activated",
