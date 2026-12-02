@@ -1078,18 +1078,87 @@ function freezeCatalogDelta(db: StoreDb, plan: CatalogImportPlan): {
 
 const MIGRATION_JOURNAL_PREFIX = "migration:";
 
+/** Refuse a delta whose identity/location no longer matches the execution catalog. */
+function assertDeltaUnclaimed(db: StoreDb, delta: FrozenCatalogDelta): void {
+  for (const entity of delta.entities) {
+    const byId = db
+      .prepare("select id, root_kind, relative_path from catalog_entities where kind = ? and id = ?")
+      .get(entity.kind, entity.id) as { id: string; root_kind: string; relative_path: string } | undefined;
+    if (byId !== undefined) {
+      if (byId.root_kind !== entity.rootKind || byId.relative_path !== entity.relativePath) {
+        throw new StoreError(
+          "catalog.duplicate",
+          `the recorded catalog work expects ${entity.kind}:${entity.id} at ${entity.rootKind}/${entity.relativePath}, but the ` +
+            `execution catalog holds it at ${byId.root_kind}/${byId.relative_path}; resolve the competing claim, then re-run. Nothing was written.`,
+        );
+      }
+      continue;
+    }
+    const byLocation = db
+      .prepare("select id from catalog_entities where kind = ? and root_kind = ? and relative_path = ?")
+      .get(entity.kind, entity.rootKind, entity.relativePath) as { id: string } | undefined;
+    if (byLocation !== undefined && byLocation.id !== entity.id) {
+      throw new StoreError(
+        "catalog.duplicate",
+        `the recorded catalog work expects ${entity.kind}:${entity.id} at ${entity.rootKind}/${entity.relativePath}, but ` +
+          `${entity.kind}:${byLocation.id} already owns that location; resolve the intervening claim, then re-run. Nothing was written.`,
+      );
+    }
+  }
+}
+
+/** Read-only conflict probe for a recorded or newly frozen delta. */
+function applyFrozenDeltaDryRun(
+  db: StoreDb,
+  delta: FrozenCatalogDelta,
+  manifestHash: string,
+): "ok" | "replayed" | "conflict" {
+  try {
+    assertDeltaUnclaimed(db, delta);
+  } catch (error) {
+    if (error instanceof StoreError && error.code === "catalog.duplicate") return "conflict";
+    throw error;
+  }
+  if (db.prepare("select 1 as hit from catalog_operations where operation_id = ?").get(`${MIGRATION_JOURNAL_PREFIX}${manifestHash}`) !== undefined) {
+    return "replayed";
+  }
+  return "ok";
+}
+
 /** Apply one frozen delta to the execution store; the journal row is the replay proof. */
 function applyFrozenDelta(db: StoreDb, delta: FrozenCatalogDelta, manifestHash: string, at: string): "applied" | "replayed" {
   const operationId = `${MIGRATION_JOURNAL_PREFIX}${manifestHash}`;
+  // The recorded work is validated even on a replay: an intervening claim that
+  // moved or took its identity/location refuses before the journal is trusted.
+  assertDeltaUnclaimed(db, delta);
   if (db.prepare("select 1 as hit from catalog_operations where operation_id = ?").get(operationId) !== undefined) {
     return "replayed";
   }
   let created = 0;
   for (const entity of delta.entities) {
-    const present = db
-      .prepare("select 1 as hit from catalog_entities where kind = ? and id = ?")
-      .get(entity.kind, entity.id);
-    if (present !== undefined) continue;
+    const byId = db
+      .prepare("select id, root_kind, relative_path from catalog_entities where kind = ? and id = ?")
+      .get(entity.kind, entity.id) as { id: string; root_kind: string; relative_path: string } | undefined;
+    if (byId !== undefined) {
+      if (byId.root_kind !== entity.rootKind || byId.relative_path !== entity.relativePath) {
+        throw new StoreError(
+          "catalog.duplicate",
+          `the recorded catalog work expects ${entity.kind}:${entity.id} at ${entity.rootKind}/${entity.relativePath}, but the ` +
+            `execution catalog holds it at ${byId.root_kind}/${byId.relative_path}; resolve the competing claim, then re-run. Nothing was written.`,
+        );
+      }
+      continue;
+    }
+    const byLocation = db
+      .prepare("select id from catalog_entities where kind = ? and root_kind = ? and relative_path = ?")
+      .get(entity.kind, entity.rootKind, entity.relativePath) as { id: string } | undefined;
+    if (byLocation !== undefined && byLocation.id !== entity.id) {
+      throw new StoreError(
+        "catalog.duplicate",
+        `the recorded catalog work expects ${entity.kind}:${entity.id} at ${entity.rootKind}/${entity.relativePath}, but ` +
+          `${entity.kind}:${byLocation.id} already owns that location; resolve the intervening claim, then re-run. Nothing was written.`,
+      );
+    }
     db.prepare(
       "insert into catalog_entities(kind, id, title, description, root_kind, relative_path, document_kind, lifecycle, " +
         "revision, registered_at, updated_at, source_hash) values (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
@@ -1270,7 +1339,11 @@ export async function applyStoreMigration(
   // catalog delta resolved against the execution catalog. No write happens
   // until every check has passed.
   const preflightLane = () =>
-    (db: StoreDb): { priorApplications: MigrationPhaseRow[]; priorByTuple: Map<string, MigrationMappingWithId> } => {
+    (db: StoreDb): {
+      priorApplications: MigrationPhaseRow[];
+      priorByTuple: Map<string, MigrationMappingWithId>;
+      marker: StoredApply | undefined;
+    } => {
       const priorApplications = readMigrationPhaseRows(db, "applied");
       const priorStored = priorApplications.at(-1);
       const priorMapping: MigrationMappingWithId[] = priorStored
@@ -1299,9 +1372,12 @@ export async function applyStoreMigration(
           );
         }
       }
-      return { priorApplications, priorByTuple };
+      const markerRow = readMigrationPhaseRow(db, "applied", manifestHash);
+      const marker = markerRow === undefined ? undefined : (JSON.parse(markerRow.resultJson) as StoredApply);
+      return { priorApplications, priorByTuple, marker };
     };
 
+  let persistedMarker: StoredApply | undefined;
   await readCollaborationStage(location, ({ db, authority }) => {
     if (authority.state !== "staged") {
       throw new StoreMigrationError(
@@ -1309,18 +1385,26 @@ export async function applyStoreMigration(
         "the collaboration authority is not staged; a live published authority cannot be overwritten by reimporting a manifest. Nothing was written.",
       );
     }
-    preflightLane()(db);
+    persistedMarker = preflightLane()(db).marker;
     return null;
   });
   const executionHandle = await openStore(context, "read");
-  let frozen: ReturnType<typeof freezeCatalogDelta>;
+  let delta: FrozenCatalogDelta | null;
   let executionActive: boolean;
   try {
     const state = executionHandle.db
       .prepare("select authority_state from store_meta where id = 1")
       .get() as { authority_state?: unknown } | undefined;
     executionActive = state?.authority_state === "active";
-    frozen = freezeCatalogDelta(executionHandle.db, manifest.catalog);
+    // A persisted applied marker is the recorded work: replay its exact frozen
+    // delta instead of re-resolving today's catalog into a different shape.
+    delta = persistedMarker?.catalogDelta ?? freezeCatalogDelta(executionHandle.db, manifest.catalog).delta;
+    if (delta !== null && applyFrozenDeltaDryRun(executionHandle.db, delta, manifestHash) === "conflict") {
+      throw new StoreError(
+        "catalog.duplicate",
+        "the recorded catalog delta conflicts with an intervening claim in the execution catalog; resolve it, then re-run. Nothing was written.",
+      );
+    }
   } finally {
     executionHandle.close();
   }
@@ -1390,8 +1474,8 @@ export async function applyStoreMigration(
       closed: issueAssignments.length - openCount,
       history: assignments.filter((entry) => entry.classification === "history").length,
       excluded: assignments.filter((entry) => entry.classification === "excluded").length,
-      catalogEntities: frozen.delta.entities.length,
-      catalogLinks: frozen.delta.links.length,
+      catalogEntities: delta?.entities.length ?? 0,
+      catalogLinks: delta?.links.length ?? 0,
       created,
       updated,
       storeRevision,
@@ -1400,7 +1484,7 @@ export async function applyStoreMigration(
       manifest,
       mapping: assignments,
       counts,
-      catalogDelta: frozen.delta,
+      catalogDelta: delta,
       catalogApplied: false,
     };
     insertMigrationPhaseRow(db, "applied", manifestHash, stored, at);
@@ -1410,12 +1494,12 @@ export async function applyStoreMigration(
   // 3. Execution apply (only into an ACTIVE execution authority). A staged
   // execution store defers the delta to `store activate`.
   let catalogApplied = applied.stored.catalogApplied === true;
-  if (!catalogApplied && executionActive) {
+  if (!catalogApplied && executionActive && delta !== null) {
     const handle = await openStore(context, "write");
     try {
       handle.db.exec("begin immediate");
       try {
-        applyFrozenDelta(handle.db, frozen.delta, manifestHash, at);
+        applyFrozenDelta(handle.db, delta, manifestHash, at);
         handle.db.exec("commit");
         catalogApplied = true;
       } catch (error) {

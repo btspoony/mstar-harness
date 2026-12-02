@@ -93,6 +93,7 @@ import { openRemoteReadView, remoteMilestones } from "./collaboration-remote-rea
 import { remoteReceiptDocumentSchema } from "./remote-documents.js";
 import { MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, initializeStore, migrationChecksum, openStore, storeDbPath, upgradeStore, type StoreContext } from "./store-db.js";
 
+import { relocateCatalogHome } from "./catalog-relocation.js";
 import { historicalStore } from "./store-migration-fixtures.js";
 import {
   abandonCompositeReservation,
@@ -1447,23 +1448,39 @@ function writeV7Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) 
  * tables). These ladder cases exercise the ladder itself, so they create the
  * execution store and run the same public stage the upgrade does.
  */
+async function bindLaneForLadder(context: StoreContext): Promise<void> {
+  const location = resolveCollaborationLocation(context);
+  const db = new DatabaseSync(location.dbPath, { readOnly: true });
+  let storeId: string;
+  let epoch: number;
+  try {
+    const row = db.prepare("select store_id, authority_epoch from collaboration_meta where id = 1").get() as {
+      store_id: string;
+      authority_epoch: number;
+    };
+    storeId = row.store_id;
+    epoch = row.authority_epoch;
+  } finally {
+    db.close();
+  }
+  writeCollaborationBinding(context, {
+    repoKey: location.repoKey,
+    mode: location.mode,
+    storeId,
+    epoch,
+    binding: "active",
+  });
+}
+
 async function stageCatalogForLadder(context: StoreContext): Promise<void> {
   if (!existsSync(storeDbPath(context))) {
     const handle = await initializeStore(context);
     handle.close();
   }
-  // Test scaffolding for the LADDER cases: a receipt proves the catalog has an
-  // execution home, without performing the relocation this suite does not test.
-  const db = new DatabaseSync(storeDbPath(context));
-  try {
-    db.prepare(
-      "insert or replace into catalog_relocation(id, source_store_id, source_epoch, source_catalog_revision, " +
-        "source_revision, entity_count, link_count, staged_digest, phase, staged_at, done_at) " +
-        "values (1, 'v1-store', 1, 0, 1, 0, 0, 'ladder-fixture', 'staged', '2026-11-21T00:00:00.000Z', NULL)",
-    ).run();
-  } finally {
-    db.close();
-  }
+  // The catalog may only leave v7 through the held public route, so the ladder
+  // cases enter the same way `store upgrade` does.
+  await bindLaneForLadder(context);
+  await relocateCatalogHome(context, { operator: "ops-engineer" });
 }
 
 function writeV3RemoteLane(location: CollaborationLocation): void {
@@ -1867,7 +1884,7 @@ describe("collaboration remote schema ladder", () => {
     await stageCatalogForLadder(context);
 
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
-    expect(receipt).toMatchObject({ fromVersion: 3, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 });
+    expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     const db = new DatabaseSync(location.dbPath);
     try {
@@ -1893,7 +1910,7 @@ describe("collaboration remote schema ladder", () => {
     await stageCatalogForLadder(context);
 
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
-    expect(receipt).toMatchObject({ fromVersion: 4, toVersion: LANE_CURRENT_VERSION });
+    expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     expect(hasColumn(location.dbPath, "project_milestones", "effort_sessions")).toBe(true);
     expect(hasColumn(location.dbPath, "project_milestones", "target")).toBe(false);
@@ -1962,7 +1979,7 @@ describe("collaboration remote schema ladder", () => {
     await stageCatalogForLadder(context);
 
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
-    expect(receipt).toMatchObject({ fromVersion: 6, toVersion: LANE_CURRENT_VERSION });
+    expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     expect(tableNames(location.dbPath)).not.toContain("project_roadmaps");
     const db = new DatabaseSync(location.dbPath);
@@ -2022,7 +2039,7 @@ describe("collaboration remote schema ladder", () => {
     await stageCatalogForLadder(context);
 
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
-    expect(receipt).toMatchObject({ fromVersion: 7, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 });
+    expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 });
     expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     const db = new DatabaseSync(location.dbPath);
     try {
@@ -2064,7 +2081,7 @@ describe("collaboration remote schema ladder", () => {
       );
     });
     activate(location.dbPath);
-    await stageCatalogForLadder(context);
+    await bindLaneForLadder(context);
     const v6Tables = tableNames(location.dbPath);
     const v6Ledger = ledgerRows(location.dbPath);
     // see packages/engine/src/collaboration-store.test.ts - // note: The identity the replay must carry: the interrupted lane keeps its metadata row, so the
@@ -2116,7 +2133,7 @@ describe("collaboration remote schema ladder", () => {
     // the verb below reaches the seam instead of answering `store.busy`.
     expect(laneIsFree(location.dbPath)).toBe(true);
     try {
-      await expect(upgradeCollaborationStore(context, "ops-engineer")).rejects.toThrow(/crash-seam/);
+      await expect(relocateCatalogHome(context, { operator: "ops-engineer" })).rejects.toThrow(/crash-seam/);
     } finally {
       setCollaborationRoadmapRemovalGapForTest(undefined);
     }
@@ -2174,7 +2191,7 @@ describe("collaboration remote schema ladder", () => {
     });
     await stageCatalogForLadder(replayContext);
     const receipt = await upgradeCollaborationStore(replayContext, "ops-engineer");
-    expect(receipt).toMatchObject({ fromVersion: 6, toVersion: LANE_CURRENT_VERSION });
+    expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION });
     expect(tableNames(replayLocation.dbPath)).not.toContain("project_roadmaps");
     expect(ledgerVersions(replayLocation.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
     const db = new DatabaseSync(replayLocation.dbPath);

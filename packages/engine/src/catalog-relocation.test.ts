@@ -33,6 +33,7 @@ import {
   preflightUpgrade,
   readCatalogRelocationReceipt,
   relocateCatalogHome,
+  setCatalogRelocationStageGapForTest,
 } from "./catalog-relocation.js";
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "mstar-catalog-relocation-")));
@@ -56,13 +57,13 @@ const LANE_STORE_ID = "lane-store";
 const LANE_CATALOG_REVISION = 5;
 const AT = "2026-11-21T00:00:00.000Z";
 
-function writeV7Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
+function writeLane(location: CollaborationLocation, migrations: number, seed?: (db: DatabaseSync) => void): void {
   for (const suffix of ["", "-journal", "-wal", "-shm"]) rmSync(`${location.dbPath}${suffix}`, { force: true });
   mkdirSync(dirname(location.dbPath), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(location.dbPath);
   try {
     db.exec(SCHEMA_VERSION_TABLE_SQL);
-    for (const migration of COLLABORATION_MIGRATIONS.slice(0, 7)) {
+    for (const migration of COLLABORATION_MIGRATIONS.slice(0, migrations)) {
       db.exec(migration.sql);
       db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
         migration.version, migration.name, migrationChecksum(migration), AT,
@@ -153,13 +154,13 @@ function seedReceipt(
   }
 }
 
-async function laneAndContext(name: string, seed?: (db: DatabaseSync) => void): Promise<{
+async function laneAndContext(name: string, seed?: (db: DatabaseSync) => void, migrations = 7): Promise<{
   context: StoreContext;
   location: CollaborationLocation;
 }> {
   const context = contextAt(name);
   const location = resolveCollaborationLocation(context);
-  writeV7Lane(location, seed);
+  writeLane(location, migrations, seed);
   writeCollaborationBinding(context, {
     repoKey: location.repoKey,
     mode: location.mode,
@@ -347,12 +348,52 @@ test("a lane write after the stage makes the destination re-stage instead of swi
   expect(await laneVersion(moved.location)).toBe(COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version);
 });
 
-test("a direct lane upgrade cannot drop catalog rows without a staged relocation", async () => {
+test("a roadmap document survives the stage crash and resumes as the normalized row", async () => {
+  const { context, location } = await laneAndContext("roadmap-crash", (db) => {
+    seedCatalog(db);
+    db.exec(`
+insert into catalog_entities(kind, id, title, description, root_kind, relative_path, document_kind, lifecycle, revision, registered_at, updated_at, source_hash)
+values ('document', 'doc-roadmap', 'Roadmap', null, 'projects', 'p-one/roadmap.md', 'roadmap', 'active', 5, '${AT}', '${AT}', null);
+`);
+  }, 6);
+  await initExecution(context);
+  setCatalogRelocationStageGapForTest(() => {
+    throw new Error("stage-crash");
+  });
+  try {
+    await expect(relocateCatalogHome(context, { operator: "ops-engineer" })).rejects.toThrow(/stage-crash/);
+  } finally {
+    setCatalogRelocationStageGapForTest(undefined);
+  }
+  // The stage committed; the lane did not switch.
+  expect((await readCatalogRelocationReceipt(context))?.phase).toBe("staged");
+  expect(await laneVersion(location)).toBe(6);
+
+  const resumed = await relocateCatalogHome(context, { operator: "ops-engineer" });
+  expect(resumed?.phase).toBe("done");
+  expect(await laneVersion(location)).toBe(COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version);
+  const execution = await openStore(context, "read");
+  try {
+    expect(
+      execution.db.prepare("select document_kind from catalog_entities where kind = 'document' and id = 'doc-roadmap'").get(),
+    ).toEqual({ document_kind: "other" });
+  } finally {
+    execution.close();
+  }
+});
+
+test("a direct lane upgrade refuses any catalog-bearing lane, even with a staged receipt", async () => {
   const { context } = await laneAndContext("guard", seedCatalog);
   await initExecution(context);
-  await expect(upgradeCollaborationStore(context, "ops-engineer")).rejects.toMatchObject({
-    code: "store.upgrade-state-changed",
-  });
+  // A receipt is evidence, not authorization: the direct switch still refuses.
+  seedReceipt(context);
+  const refusal = await upgradeCollaborationStore(context, "ops-engineer").then(
+    () => undefined,
+    (error: { code?: string; message?: string }) => error,
+  );
+  expect(refusal?.code).toBe("store.upgrade-state-changed");
+  expect(String(refusal?.message)).toContain("mstar store upgrade");
+  expect(String(refusal?.message)).toContain("relocateCatalogHome");
   const execution = await openStore(context, "read");
   try {
     expect(execution.schemaVersion).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version);

@@ -122,6 +122,24 @@ function digestOfRows(rows: CopyRows): string {
   return createHash("sha256").update(canonicalJson(rows), "utf8").digest("hex");
 }
 
+/** The rows exactly as the execution store will hold them (project excluded, roadmap reclassified). */
+function normalizeRows(rows: CopyRows): CopyRows {
+  const entities: unknown[][] = [];
+  for (const row of rows.entities) {
+    if (row[0] === "project") continue;
+    const values = [...row];
+    if (values[6] === "roadmap") values[6] = "other";
+    entities.push(values);
+  }
+  return { entities, links: rows.links, operations: rows.operations };
+}
+
+let relocationStageGapForTest: (() => void) | undefined;
+/** Test-only seam: runs after the stage commit and before the switch. */
+export function setCatalogRelocationStageGapForTest(callback: (() => void) | undefined): void {
+  relocationStageGapForTest = callback;
+}
+
 function readLaneRows(db: StoreDb): CopyRows {
   const entities = (db
     .prepare(
@@ -452,12 +470,7 @@ async function stageOn(
       const insertEntity = handle.db.prepare(
         `insert into catalog_entities(${ENTITY_COLUMNS.join(", ")}) values (${ENTITY_COLUMNS.map(() => "?").join(", ")})`,
       );
-      for (const row of rows.entities) {
-        const values = [...row];
-        if (values[0] === "project") continue;
-        if (values[6] === "roadmap") values[6] = "other";
-        insertEntity.run(...values);
-      }
+      for (const row of rows.entities) insertEntity.run(...row);
       const insertLink = handle.db.prepare(
         `insert into catalog_links(${LINK_COLUMNS.join(", ")}) values (${LINK_COLUMNS.map(() => "?").join(", ")})`,
       );
@@ -612,8 +625,9 @@ export async function relocateCatalogHome(
       if (!tables.has("catalog_entities")) {
         throw new StoreError("store.corrupt", "The lane lost its catalog tables under the relocation lock; nothing was written.");
       }
-      const rows = readLaneRows(laneDb);
+      const rows = normalizeRows(readLaneRows(laneDb));
       await stageOn(context, locked, rows, digestOfRows(rows), clear || receipt === null);
+      relocationStageGapForTest?.();
     }
 
     // Step 3 — switch in the same held transaction; the lane snapshot cannot

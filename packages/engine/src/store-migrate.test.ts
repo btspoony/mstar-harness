@@ -996,6 +996,24 @@ describe("store-migrate apply two-authority ordering", () => {
     expect(await executionCatalog(context)).toEqual(before);
   });
 
+  test("a retry replays the recorded delta and refuses an intervening same-ID claim", async () => {
+    const { context, manifest } = await stagedApplyWithExecution("two-authority-claim-");
+    await applyStoreMigration(context, manifest);
+    const recorded = manifest.catalog.entities[0]!;
+    const claim = new DatabaseSync(storeDbPath(context));
+    try {
+      // An intervening writer moves the recorded identity to another location.
+      claim
+        .prepare("update catalog_entities set relative_path = ? where kind = ? and id = ?")
+        .run("intervening/claim.md", recorded.kind, recorded.id);
+    } finally {
+      claim.close();
+    }
+    const before = await executionCatalog(context);
+    await expect(applyStoreMigration(context, manifest)).rejects.toMatchObject({ code: "catalog.duplicate" });
+    expect(await executionCatalog(context)).toEqual(before);
+  });
+
   test("a staged execution store defers the delta, and the retry after activation applies it once", async () => {
     const { context, manifest } = await stagedApplyWithExecution("two-authority-deferred-");
     const db = new DatabaseSync(storeDbPath(context));

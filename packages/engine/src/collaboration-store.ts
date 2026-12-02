@@ -1956,35 +1956,6 @@ function assertKeyLayout(
   }
 }
 
-/**
- * The relocation receipt as a synchronous read: the lane guard runs inside a
- * held write transaction, so it may not await a second open. Returns `null`
- * when no execution store or no receipt table exists.
- */
-function readRelocationReceiptSync(context: StoreContext): { phase: string; source_store_id: string; source_epoch: number } | null {
-  const dbPath = storeDbPath(context);
-  if (!existsSync(dbPath)) return null;
-  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
-    DatabaseSync: new (path: string, options?: { readOnly?: boolean }) => StoreDb;
-  };
-  let probe: StoreDb;
-  try {
-    probe = new DatabaseSync(dbPath, { readOnly: true });
-  } catch {
-    return null;
-  }
-  try {
-    if (!tableNamesOn(probe).has("catalog_relocation")) return null;
-    return (probe
-      .prepare("select phase, source_store_id, source_epoch from catalog_relocation where id = 1")
-      .get() as { phase: string; source_store_id: string; source_epoch: number } | undefined) ?? null;
-  } catch {
-    return null;
-  } finally {
-    probe.close();
-  }
-}
-
 /** Row count of one lane table; the caller proves the table exists. */
 function scalarCount(db: StoreDb, table: string): number {
   const row = db.prepare(`select count(*) as n from ${table}`).get() as { n?: unknown } | undefined;
@@ -3258,19 +3229,21 @@ export async function upgradeCollaborationStore(
         epoch: meta.epoch,
         issuesBackfilled,
       });
-      // v8 drops the three catalog tables. A lane that still owns rows may only
-      // leave v7 behind a staged relocation, whose receipt proves the rows have
-      // an execution home; without one the switch would destroy the catalog.
+      // v8 drops the three catalog tables. A direct collaboration upgrade never
+      // performs the relocation — not even with a staged/done receipt, because
+      // that receipt is evidence, not a held lane lock. Only the public route,
+      // which holds this lane across the execution stage and the switch
+      // (`relocateCatalogHome`, `store upgrade`), may leave v7.
       if (tableNamesOn(db).has("catalog_entities")) {
         const held =
           scalarCount(db, "catalog_entities") + scalarCount(db, "catalog_links") + scalarCount(db, "catalog_operations");
-        if (held > 0 && readRelocationReceiptSync(context) === null) {
+        if (held > 0) {
           throw new StoreError(
             "store.upgrade-state-changed",
-            `The collaboration lane at ${dbPath} still holds ${String(held)} document-catalog row(s) and this checkout ` +
-              `records no staged catalog relocation, so its schema cannot leave v7 here: that step drops the catalog tables. ` +
-              `Run "mstar store upgrade --operator <name>" for this control root (it advances the execution schema, stages ` +
-              `the catalog, then runs this upgrade); nothing was modified.`,
+            `The collaboration lane at ${dbPath} still holds ${String(held)} document-catalog row(s). A direct ` +
+              `collaboration upgrade never moves the catalog: v8 would drop those tables. Run the public route, ` +
+              `"mstar store upgrade --operator <name>", which holds this lane across the execution stage and the switch ` +
+              `(engine: relocateCatalogHome); a receipt alone is evidence, never authorization for this switch. Nothing was modified.`,
             { catalogRows: held },
           );
         }
