@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${QODER_PLUGIN_ROOT}/hooks/session-context.mjs\" --host qoder",
+            "command": "node \"${QODER_PLUGIN_ROOT}/.qoder-plugin/hooks/session-context.mjs\" --host qoder",
             "timeout": 10
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${QODER_PLUGIN_ROOT}/hooks/git-guard.mjs\"",
+            "command": "node \"${QODER_PLUGIN_ROOT}/.qoder-plugin/hooks/git-guard.mjs\"",
             "timeout": 10
           }
         ]
@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${QODER_PLUGIN_ROOT}/hooks/mstar-write-gate.mjs\"",
+            "command": "node \"${QODER_PLUGIN_ROOT}/.qoder-plugin/hooks/mstar-write-gate.mjs\"",
             "timeout": 10
           }
         ]

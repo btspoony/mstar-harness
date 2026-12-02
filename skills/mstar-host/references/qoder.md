@@ -6,7 +6,7 @@ Load when the session explicitly identifies its host as Qoder. Qoder shares `Age
 
 Select `/morning-star-harness:pm` for lead work or `/morning-star-harness:drt` for one bounded direct task. Plugin skills and commands use `morning-star-harness:<name>`; follow the Boot chain in `mstar-harness-core/references/entry-contract.md`. Use the plugin-qualified name when invoking a Skill, and resolve reference files relative to the loaded plugin skill root, not the consumer workspace.
 
-The plugin discovers `skills/`, `commands/`, and `agents/`. Qoder ignores the shared role shells' host-specific `permission` maps, so read-only role instructions do not enforce tool permissions; use the session's actual permission controls. Its manifest selects Qoder-specific hooks and the existing CLI MCP launch. The CLI and hooks need Node >=24.18.0 on PATH; the MCP configuration launches `npx @mstar-harness/cli mcp`. Installation and reload: `INSTALL.md` § Qoder. Plugin discovery is not proof that a session loaded or executed a component.
+The plugin discovers `skills/`, `commands/`, and `agents/`. Qoder ignores the shared role shells' host-specific `permission` maps, so read-only role instructions do not enforce tool permissions; use the session's actual permission controls. Its manifest selects Qoder-specific hooks and the existing CLI MCP launch. The CLI and hooks need Node >=24.18.0 on PATH; install the CLI matching the plugin version for coordinated workflows. The release ZIP's MCP launch pins the same CLI version. Installation and reload: the Qoder plugin README or `INSTALL.md` § Qoder. Plugin discovery is not proof that a session loaded or executed a component.
 
 ## Dispatch
 

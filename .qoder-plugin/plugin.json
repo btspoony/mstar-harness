@@ -12,5 +12,5 @@
   "license": "MIT",
   "keywords": ["qoder-plugin", "morning-star", "harness", "workflow"],
   "hooks": "./.qoder-plugin/hooks.json",
-  "mcpServers": "./.zcode-plugin/mcp.json"
+  "mcpServers": "./.qoder-plugin/mcp.json"
 }

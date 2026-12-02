@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "morning-star": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["@mstar-harness/cli", "mcp"]
+    }
+  }
+}

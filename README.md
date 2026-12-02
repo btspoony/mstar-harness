@@ -60,9 +60,9 @@ Install through the host's native plugin manager, or this CLI's `init` flow wher
 - **Codex** — needs the `codex` CLI
   - CLI: `npx @mstar-harness/cli init --target codex`
   - Native: `codex plugin marketplace add btspoony/mstar-harness --ref main`, then `codex plugin add morning-star-harness@mstar-repo`
-- **Qoder** — native plugin installation; see [Qoder setup](INSTALL.md#qoder)
-  - CLI: `qoder plugins install /path/to/mstar-harness`, then `/plugins reload`
-  - Desktop: import a plugin ZIP in **Extensions → Plugins → Add Plugins**
+- **Qoder** — download the Qoder ZIP from [Releases](https://github.com/btspoony/mstar-harness/releases) and install the matching CLI; see [Qoder setup](INSTALL.md#qoder)
+  - Desktop: import the ZIP in **Extensions → Plugins → Add Plugins**
+  - CLI: extract the ZIP, run `qoder plugins install /path/to/extracted-plugin`, then `/plugins reload`
 - **Antigravity CLI (`agy`)** — needs the `agy` CLI
   - CLI: `npx @mstar-harness/cli init --target agy --scope project`
   - Native: `agy plugin install https://github.com/btspoony/mstar-harness`

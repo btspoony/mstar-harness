@@ -29,6 +29,7 @@
     "omp:pack": "npm pack --workspace @mstar-harness/omp",
     "hooks:build": "bun run scripts/build-zcode-hooks.ts",
     "release:prepare": "bun run scripts/prepare-release.ts",
+    "release:package-qoder": "bun run scripts/package-qoder-plugin.ts",
     "release:validate": "bun run scripts/validate-release-version.ts",
     "ci:dep-guard": "bun scripts/ci-dep-guard.ts",
     "ci:packed-manifest-guard": "bun scripts/ci-packed-manifest-guard.ts",
