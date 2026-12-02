@@ -103,7 +103,7 @@ git commit -m "chore(iteration): close <iteration-id> — specs/ADR promotion"  
 
 Staging 说明：`{SPECS_DIR}` 与 `{ADR_DIR}` 为解析后的实际语料目录（候选链见 `mstar-conventions`）；本轮更新过才加入。per-plan knowledge compound 的 tracked 写入已在各 plan `Done` 后提交到 integration 分支，本 commit 不重复提交。Milestone 与 issue 变更是 store 权威，不以 `git add` Markdown 文件代替。
 
-**Promoted corpus 过大时按 owner group 构建**：按 owner group 分组 stage 推广语料，每组各 commit 一次（上文 commit 步骤按组重复），使每组成为其 commit 上的独立 layer ref；其尺寸由下文同步之后的单一 per-range sizing 步骤处理。close commit 之后**无论 close delta 是否发布**，都由 coordinator 按 `phase-2-worktree-lease.md` § Rescheduling checkpoint「Integration ref sync」把 `branch.integration` fast-forward 同步到 upstream（**无 force**；non-fast-forward 即 **STOP**，先与 remote 对账）；该同步独立于 layer 发布，不受 size check 门控。
+**Promoted corpus 过大时按 owner group 构建**：按 owner group 分组 stage 推广语料，每组各 commit 一次（上文 commit 步骤按组重复），使每组成为其 commit 上的独立 layer ref；其尺寸由下文同步之后的单一 per-range sizing 步骤处理。close commit 之后**无论 close delta 是否发布**，都由 coordinator 按 `phase-2-worktree-lease.md` § Rescheduling checkpoint「Integration ref sync」把 `branch.integration` fast-forward 同步到 upstream（**无 force**；non-fast-forward 即 **STOP**，先与 remote 对账）；该同步独立于 layer 发布，不受 layer size gate 门控。
 
 **逐 range sizing（同步之后）**：在任何 close layer push 与封存预期清单之前，按 `mstar-iteration/references/pr-stack.md`「Sizing」对全部 close range 做一次量测（size 档处置、评估记录与 owner 书面例外以该节为准）。
 
