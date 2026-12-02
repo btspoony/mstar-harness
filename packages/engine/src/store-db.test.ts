@@ -952,8 +952,22 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
     try {
       const insert = db.prepare(INTENT_INSERT);
       insert.run("op-residual", "residual-add", "plan-a", '{"frozen":"residual"}', "prepared", null);
-      insert.run("op-register", "execution-register", "plan-b", '{"frozen":"register"}', "declined", null);
-      insert.run("op-import", "execution-import", null, '{"frozen":"import"}', "confirmed", '{"receipt":"import"}');
+      insert.run(
+        "op-register",
+        "execution-register",
+        "plan-b",
+        '{"frozen":"register","expected":"cas-token","holder":"session-1"}',
+        "declined",
+        null,
+      );
+      insert.run(
+        "op-import",
+        "execution-import",
+        null,
+        '{"frozen":"import","credential":"/home/me/.ssh/id_ed25519"}',
+        "confirmed",
+        '{"receipt":"import","session_id":"session-1","token":"bearer-secret"}',
+      );
     } finally {
       db.close();
     }
@@ -964,13 +978,13 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
       expect(
         upgraded.prepare("select operation_id, kind, phase from execution_collaboration_intents order by operation_id").all(),
       ).toEqual([{ operation_id: "op-residual", kind: "residual-add", phase: "prepared" }]);
-      // see packages/engine/src/store-db.ts - // invariant: The settled legacy rows move verbatim, with their receipt and frozen payload, and
-      // carry one migration-time stamp.
+      // see packages/engine/src/store-db.ts - // invariant: The settled legacy rows move verbatim - token, frozen payload, receipt and one
+      // migration-time stamp - because the archive is evidence, not a projection.
       expect(
         upgraded
           .prepare(
-            "select operation_id, kind, phase, frozen_payload, receipt_json, archived_at is not null as archived " +
-              "from execution_collaboration_intents_legacy order by operation_id",
+            "select operation_id, kind, phase, expected_token, frozen_payload, receipt_json, " +
+              "archived_at is not null as archived from execution_collaboration_intents_legacy order by operation_id",
           )
           .all(),
       ).toEqual([
@@ -978,15 +992,17 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
           operation_id: "op-import",
           kind: "execution-import",
           phase: "confirmed",
-          frozen_payload: '{"frozen":"import"}',
-          receipt_json: '{"receipt":"import"}',
+          expected_token: "token",
+          frozen_payload: '{"frozen":"import","credential":"/home/me/.ssh/id_ed25519"}',
+          receipt_json: '{"receipt":"import","session_id":"session-1","token":"bearer-secret"}',
           archived: 1,
         },
         {
           operation_id: "op-register",
           kind: "execution-register",
           phase: "declined",
-          frozen_payload: '{"frozen":"register"}',
+          expected_token: "token",
+          frozen_payload: '{"frozen":"register","expected":"cas-token","holder":"session-1"}',
           receipt_json: null,
           archived: 1,
         },
@@ -1008,15 +1024,34 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
 
     const exported = JSON.parse((await exportExecutionState({ harnessDir: dir })).canonicalJson) as {
       legacyCompositeIntents?: Array<Record<string, unknown>>;
+      redactedKeys?: string[];
     };
-    expect(exported.legacyCompositeIntents?.map((row) => row.operation_id)).toEqual(["op-import", "op-register"]);
-    expect(exported.legacyCompositeIntents?.find((row) => row.operation_id === "op-import")).toMatchObject({
+    const archived = exported.legacyCompositeIntents ?? [];
+    expect(archived.map((row) => row.operationId)).toEqual(["op-import", "op-register"]);
+    const imported = archived.find((row) => row.operationId === "op-import")!;
+    // see packages/engine/src/execution-recovery.ts - // invariant: The diagnostic projection keeps the non-sensitive evidence (identity, kind, phase, request
+    // hash, actor, timestamps) and drops the CAS token entirely.
+    expect(imported).toMatchObject({
+      executionStoreId: "store-a",
+      executionEpoch: 1,
       kind: "execution-import",
       phase: "confirmed",
-      frozen_payload: '{"frozen":"import"}',
-      receipt_json: '{"receipt":"import"}',
-      archived_at: expect.any(String),
+      requestHash: "hash",
+      actor: "actor",
+      workflowId: null,
+      planId: null,
+      reservedRevision: 1,
+      archivedAt: expect.any(String),
     });
+    expect(imported).not.toHaveProperty("expectedToken");
+    expect(imported).not.toHaveProperty("expected_token");
+    // see packages/engine/src/execution-recovery.ts - // invariant: Stored JSON bodies are parsed through the export's redaction contract: credential paths,
+    // session identity and bearer tokens never leave, the evidence keys do.
+    expect(imported.frozenPayload).toEqual({ frozen: "import" });
+    expect(imported.receipt).toEqual({ receipt: "import" });
+    expect(archived.find((row) => row.operationId === "op-register")!.frozenPayload).toEqual({ frozen: "register" });
+    expect(exported.redactedKeys).toEqual(expect.arrayContaining(["expected_token", "credential", "session_id", "token"]));
+    expect(exported.redactedKeys).toEqual(expect.arrayContaining(["expected", "holder"]));
   });
 
   test("a store holding a prepared retired-kind reservation refuses the upgrade and keeps every row and its payload", async () => {

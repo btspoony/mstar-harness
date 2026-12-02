@@ -2197,14 +2197,48 @@ export async function exportExecutionState(context: StoreContext): Promise<Execu
               .prepare("select workflow_id, revision, state_json, created_at, updated_at from execution_workflows order by workflow_id")
               .all() as Array<Record<string, unknown>>)
           : [];
-      // see packages/engine/src/store-db.ts - // invariant: The terminal legacy composite rows v24 archived are evidence, not a loss: they
-      // ride the diagnostic export verbatim (every stored column plus `archived_at`).
+      // see packages/engine/src/store-db.ts - // invariant: The terminal legacy composite rows v24 archived are evidence, not a loss. The archive
+      // stays verbatim on disk and in the authority inventory; the DIAGNOSTIC projection drops
+      // the CAS token and runs every stored JSON body through the export's redaction contract.
       const legacyCompositeIntents =
         handle.schemaVersion >= EXECUTION_LEGACY_INTENTS_MIGRATION_VERSION &&
         tableNamesOn(handle.db).has("execution_collaboration_intents_legacy")
-          ? (handle.db
-              .prepare("select * from execution_collaboration_intents_legacy order by execution_epoch, operation_id")
-              .all() as Array<Record<string, unknown>>)
+          ? (
+              handle.db
+                .prepare("select * from execution_collaboration_intents_legacy order by execution_epoch, operation_id")
+                .all() as Array<Record<string, unknown>>
+            ).map((row) => {
+              const operationId = text(row, "operation_id");
+              const label = `execution_collaboration_intents_legacy(${operationId})`;
+              if (!redacted.includes("expected_token")) redacted.push("expected_token");
+              return {
+                executionStoreId: text(row, "execution_store_id"),
+                executionEpoch: number(row, "execution_epoch"),
+                operationId,
+                kind: text(row, "kind"),
+                requestHash: text(row, "request_hash"),
+                workflowId: typeof row.workflow_id === "string" ? row.workflow_id : null,
+                planId: typeof row.plan_id === "string" ? row.plan_id : null,
+                actor: text(row, "actor"),
+                reservedRevision: number(row, "reserved_revision"),
+                target: parseStoredJson(row.target_json, `${label}.target_json`, redacted),
+                frozenPayload: parseStoredJson(row.frozen_payload, `${label}.frozen_payload`, redacted),
+                phase: text(row, "phase"),
+                receipt:
+                  typeof row.receipt_json === "string"
+                    ? parseStoredJson(row.receipt_json, `${label}.receipt_json`, redacted)
+                    : null,
+                causeCode: typeof row.cause_code === "string" ? row.cause_code : null,
+                causeMessage: typeof row.cause_message === "string" ? row.cause_message : null,
+                causeDetails:
+                  typeof row.cause_details_json === "string"
+                    ? parseStoredJson(row.cause_details_json, `${label}.cause_details_json`, redacted)
+                    : null,
+                createdAt: text(row, "created_at"),
+                updatedAt: text(row, "updated_at"),
+                archivedAt: text(row, "archived_at"),
+              };
+            })
           : [];
 
       const payload = {
