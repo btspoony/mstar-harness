@@ -1,7 +1,7 @@
 {
   "name": "@mstar-harness/opencode-v2",
   "version": "5.0.1",
-  "description": "Morning Star harness OpenCode V2 native plugin (@opencode/plugin 2.2.5) — skills bootstrap + engine-backed runtime gates.",
+  "description": "Morning Star harness OpenCode V2 native plugin (@opencode/plugin 2.4.2) — skills bootstrap + engine-backed runtime gates.",
   "license": "MIT",
   "repository": {
     "type": "git",

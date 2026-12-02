@@ -22,7 +22,7 @@ status: active
 
 ## Context
 
-`mstar init --target opencode` now serves two host generations from one CLI: the V1 package (`@mstar-harness/opencode`, `@opencode-ai/plugin`) and the V2 package (`@mstar-harness/opencode-v2`, `@opencode/plugin` 2.2.5). Six of the seven install targets have a host CLI; zcode has none.
+`mstar init --target opencode` now serves two host generations from one CLI: the V1 package (`@mstar-harness/opencode`, `@opencode-ai/plugin`) and the V2 package (`@mstar-harness/opencode-v2`, `@opencode/plugin` 2.4.2). Six of the seven install targets have a host CLI; zcode has none.
 
 ## Guidance
 

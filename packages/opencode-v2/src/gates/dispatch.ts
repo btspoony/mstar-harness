@@ -8,9 +8,9 @@ import * as Engine from "@mstar-harness/engine";
 import { defaultStatusLogger, type StatusLogger } from "../log";
 
 /**
- * SDK pin receipt: `@opencode/plugin@2.2.5/dist/effect/tool.d.ts:1` imports
+ * SDK pin receipt: `@opencode/plugin@2.4.2/dist/effect/tool.d.ts:1` imports
  * `Tool` from `@opencode/schema/tool`; the pinned schema's
- * `dist/tool.d.ts:40` declares `Tool.Error`. `execute.before` receives
+ * `dist/tool.d.ts:76` declares `Tool.Error`. `execute.before` receives
  * `event.agent` as the caller and leaves tool arguments in `input: unknown`.
  */
 export type DispatchBeforeEvent = ToolHooks["execute.before"];
@@ -58,7 +58,7 @@ function refusalForViolations(violations: readonly GateViolation[]): Tool.Error 
 function malformedPrompt(): Tool.Error {
  return toolError(
  "dispatch.input-prompt-invalid",
- "input.prompt must be a string containing the Assignment text. Align the OpenCode 2.2.5 subagent schema and retry; no subagent was spawned.",
+ "input.prompt must be a string containing the Assignment text. Align the OpenCode 2.4.2 subagent schema and retry; no subagent was spawned.",
  );
 }
 function dispatchEffect(event: DispatchBeforeEvent, api: DispatchGateApi, logger: StatusLogger): Effect.Effect<void, Tool.Error> {

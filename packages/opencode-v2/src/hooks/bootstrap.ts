@@ -25,10 +25,12 @@ export function loadBootstrapContent(filePath = BOOTSTRAP_FILE): string | null {
 export function addBootstrapToContext(event: ContextEvent, bootstrap: string | null): void {
   if (!bootstrap || event.messages.length === 0) return;
 
-  // `@opencode/plugin` 2.2.5 declares the request messages as `Array<Message>`
-  // on `SessionRequest` (`dist/effect/session.d.ts:22-32`), which
-  // `SessionContext` extends (`:33`); Message carries top-level `role` and
-  // `content` (`@opencode/ai` `Message`).
+  // `@opencode/plugin` 2.4.2 declares the request messages as
+  // `Array<SessionRequestMessage>` on `SessionRequest`
+  // (`dist/effect/session.d.ts:34`), which `SessionContext` extends (`:37`).
+  // `SessionRequestMessage` is `@opencode/ai` `Message` plus optional metadata
+  // (`:23-25`); Message carries top-level `role` and `content`.
+  // https://github.com/anomalyco/opencode/blob/v2.4.2/packages/plugin/src/effect/session.ts
   const firstUser = event.messages.find((message) => message.role === "user");
   if (!firstUser || firstUser.content.length === 0) return;
 
