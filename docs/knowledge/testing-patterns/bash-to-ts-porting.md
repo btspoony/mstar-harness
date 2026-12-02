@@ -42,7 +42,7 @@ While the bash script still exists, run both implementations on the same fixture
 
 ### 3. Golden fixtures AFTER deletion
 
-Once the bash oracle is gone, freeze its output as golden fixtures checked into the test tree (e.g. `task-1-brief.golden.md`, `rollup.*.golden.txt`), with a comment attesting provenance ("captured from the former bash oracle, byte-proven in slice 2"). Cover edge cases as separate goldens: multi-plan, conflict, drift, zero-results, false-lifecycle. A reviewer should be able to re-derive the golden from the deleted script's state machine — keep the fixture small and the provenance chain explicit (slice/commit reference), or the goldens become unverifiable artifacts.
+Once the bash oracle is gone, keep a golden only when a test still loads it, and put a comment on that test attesting provenance ("captured from the former bash oracle, byte-proven in slice 2"). Cover the edge cases the oracle actually distinguished: multi-plan, conflict, drift, zero-results, false-lifecycle. A reviewer should be able to re-derive a kept golden from the deleted script's state machine — keep the fixture small and the provenance chain explicit (slice/commit reference), or the goldens become unverifiable artifacts. The former `task-1-brief.golden.md` and `rollup.{conflict,drift,false-lifecycle,multiplans,zero}.golden.txt` files were removed: no test or script read them. SDD brief extraction is asserted directly (fence toggling and task-number boundaries); the register-walking tech-debt rollup those rollup goldens described is itself deleted.
 
 ### 4. Intentional divergences must be pinned, not silent
 
@@ -108,4 +108,4 @@ if (line.startsWith("```")) inFence = !inFence;
 if (!inFence && /^#{2,6} Task (\d+)/.test(line) && Number(m[1]) === target) { ... }
 ```
 
-Plus: byte-parity test against bash while it lived; `task-1-brief.golden.md` + `rollup.*.golden.txt` after deletion; dedicated pinned tests for the intentional divergences (fail-closed on linked worktree, exit-2 usage contract); path-scoped zero-reference grep before the scripts were deleted.
+Plus: byte-parity test against bash while it lived; after the scripts were deleted, behavior asserted directly rather than against the removed `task-1-brief.golden.md` and `rollup.*.golden.txt` files; dedicated pinned tests for the intentional divergences (fail-closed on linked worktree, exit-2 usage contract); path-scoped zero-reference grep before the scripts were deleted.
