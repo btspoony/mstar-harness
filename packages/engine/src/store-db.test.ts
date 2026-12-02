@@ -1011,6 +1011,25 @@ describe("migration 24 - catalog relocation receipt and issue-writing composites
     await expect(upgradeStore({ harnessDir: dir })).rejects.toThrow(/already declares/);
   });
 
+  test("project tables missing behind a current-generation fence are refused", async () => {
+    const dir = mkdtempSync(join(ROOT, "catalog-relocation-current-fence-project-tables-"));
+    const db = historicalStore(dir, PREVIOUS_RELEASE_SCHEMA);
+    try {
+      db.exec("pragma foreign_keys = off; begin immediate");
+      db.exec("drop table project_milestones");
+      db.exec("drop table project_roadmaps");
+      db.prepare(
+        "insert into collaboration_cutover values (1, 'manifest', 'digest', 'store-a', 1, ?, 1, 0, 'lane-store', 1, " +
+          "'/backup/store.db', 'now')",
+      ).run(MIGRATIONS.length);
+      db.exec("commit");
+    } finally {
+      db.close();
+    }
+
+    await expect(upgradeStore({ harnessDir: dir })).rejects.toThrow(/already declares/);
+  });
+
   test("a mixed milestone/roadmap layout is refused even behind a fence", async () => {
     const dir = mkdtempSync(join(ROOT, "catalog-relocation-mixed-project-tables-"));
     const db = historicalStore(dir, PREVIOUS_RELEASE_SCHEMA);
