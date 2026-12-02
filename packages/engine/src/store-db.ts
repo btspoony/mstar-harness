@@ -2293,6 +2293,16 @@ create table catalog_relocation(
   staged_at text not null,
   done_at text
 );
+create table legacy_input_retirement(
+  from_path text primary key,
+  kind text not null check (kind in ('project-register','status','workflow-snapshot','iteration-index')),
+  to_path text not null,
+  sha256 text not null check (length(sha256) = 64),
+  state text not null check (state in ('pending','moved')),
+  cause text,
+  moved_at text
+);
+create index legacy_input_retirement_state on legacy_input_retirement(state);
 create table execution_collaboration_intents_legacy(
   execution_store_id text not null,
   execution_epoch integer not null check (execution_epoch > 0),
@@ -3662,6 +3672,7 @@ export async function initializeStore(
      * retry. Every other caller gets the named refusal instead of the marker.
      */
     raiseSettlementSignal?: boolean;
+    authorityState?: "active" | "staged";
   } = {},
 ): Promise<StoreHandle> {
   assertStoreRuntimeSupported();
@@ -3715,8 +3726,17 @@ export async function initializeStore(
         alreadyInTransaction: true, attestation, operator: options.operator, processFacts: options.processFacts,
         now: () => at, busyTimeoutMs: timeout,
       });
-      db.prepare("update store_meta set authority_state = 'active', activated_at = ?, created_at = ? where id = 1").run(at, at);
-      db.prepare("update execution_meta set authority_state = 'active', activated_at = ?, root_updated_at = ? where id = 1").run(at, at);
+      const authorityState = options.authorityState === "staged" ? "staged" : "active";
+      db.prepare("update store_meta set authority_state = ?, activated_at = ?, created_at = ? where id = 1").run(
+        authorityState,
+        authorityState === "active" ? at : null,
+        at,
+      );
+      db.prepare("update execution_meta set authority_state = ?, activated_at = ?, root_updated_at = ? where id = 1").run(
+        authorityState,
+        authorityState === "active" ? at : null,
+        at,
+      );
       db.prepare("update projection_meta set checked_at = ? where id = 1").run(at);
       db.exec("commit");
     } catch (error) {

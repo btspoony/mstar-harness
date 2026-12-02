@@ -2500,30 +2500,69 @@ function assertCausalBoundary(
  * published by a bootstrap. A combined source that still owns collaboration rows
  * is not a fresh scope: it directs to the reviewed cutover.
  */
+export type LegacyRetirementEntry = Readonly<{
+  kind: string;
+  fromPath: string;
+  toPath: string;
+  sha256: string;
+}>;
+
+export type LegacyRetirementRow = LegacyRetirementEntry &
+  Readonly<{ state: "pending" | "moved"; cause: string | null; movedAt: string | null }>;
+
 /**
  * `store init --discard-legacy`'s precondition: the execution store is missing,
- * the collaboration lane is ACTIVE, and its recorded activation describes the
- * live generation. Any other state refuses `store.upgrade-state-changed` with
- * reason `discard-legacy-not-applicable` before anything is created or moved.
- * Returns the lane epoch that names the retirement directory.
+ * OR it exists staged with this build's retirement ledger; the collaboration
+ * lane is ACTIVE and its recorded activation describes the live generation.
+ * Any other state refuses `store.upgrade-state-changed` with reason
+ * `discard-legacy-not-applicable` before anything is created or moved.
+ * Returns the lane epoch that names the retirement directory and whether an
+ * existing ledger is being resumed.
  * see docs/specs/architecture/collaboration-authority.md
  */
-export async function assertDiscardLegacyApplicable(context: StoreContext): Promise<number> {
+export async function assertDiscardLegacyApplicable(
+  context: StoreContext,
+): Promise<{ epoch: number; resumed: boolean }> {
   const notApplicable = (detail: string): StoreError =>
     Object.assign(
       new StoreError(
         "store.upgrade-state-changed",
-        `--discard-legacy is only usable while the execution store is missing, the collaboration lane is ACTIVE, and its ` +
-          `recorded activation describes the live generation (${detail}). Nothing was created or moved.`,
+        `--discard-legacy is only usable while the execution store is missing or staged with its retirement ledger, the ` +
+          `collaboration lane is ACTIVE, and its recorded activation describes the live generation (${detail}). ` +
+          `Nothing was created or moved.`,
         { reason: "discard-legacy-not-applicable" },
       ),
       {
         recovery:
-          "repair the state the diagnostic names until the execution store is missing beside an ACTIVE collaboration lane with a recorded activation, then rerun mstar store init --discard-legacy --harness <abs>",
+          "repair the state the diagnostic names until the execution store is missing (or staged with the retirement ledger) beside an ACTIVE collaboration lane with a recorded activation, then rerun mstar store init --discard-legacy --harness <abs>",
       },
     );
   const storePath = storeDbPath(context);
-  if (existsSync(storePath)) throw notApplicable(`an execution store already exists at ${storePath}`);
+  let resumed = false;
+  if (existsSync(storePath)) {
+    let state: string | undefined;
+    let ledgerRows = 0;
+    try {
+      const handle = await openStore(context, "read");
+      try {
+        const meta = handle.db.prepare("select authority_state from store_meta where id = 1").get() as
+          | { authority_state?: unknown }
+          | undefined;
+        state = typeof meta?.authority_state === "string" ? meta.authority_state : undefined;
+        const row = handle.db.prepare("select count(*) as n from legacy_input_retirement").get() as
+          | { n?: unknown }
+          | undefined;
+        ledgerRows = typeof row?.n === "number" ? row.n : 0;
+      } finally {
+        handle.close();
+      }
+    } catch {
+      throw notApplicable("the existing execution store cannot be read");
+    }
+    if (state !== "staged") throw notApplicable(`the execution store is ${state ?? "unreadable"}, not staged`);
+    if (ledgerRows === 0) throw notApplicable("the staged execution store records no legacy-input retirement");
+    resumed = true;
+  }
   let inspection: { storeId: string; epoch: number; state: string; activated: string | undefined };
   try {
     inspection = await readCollaborationStage(resolveCollaborationLocation(context), ({ db, authority }) => ({
@@ -2546,7 +2585,294 @@ export async function assertDiscardLegacyApplicable(context: StoreContext): Prom
   if (recorded.storeId !== inspection.storeId || recorded.epoch !== inspection.epoch) {
     throw notApplicable("the recorded activation does not describe the live lane generation");
   }
-  return inspection.epoch;
+  return { epoch: inspection.epoch, resumed };
+}
+
+export async function readLegacyRetirement(context: StoreContext): Promise<LegacyRetirementRow[]> {
+  const handle = await openStore(context, "read");
+  try {
+    const rows = handle.db
+      .prepare(
+        "select from_path, kind, to_path, sha256, state, cause, moved_at from legacy_input_retirement order by rowid",
+      )
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      kind: String(row.kind),
+      fromPath: String(row.from_path),
+      toPath: String(row.to_path),
+      sha256: String(row.sha256),
+      state: row.state === "moved" ? "moved" : "pending",
+      cause: typeof row.cause === "string" ? row.cause : null,
+      movedAt: typeof row.moved_at === "string" ? row.moved_at : null,
+    }));
+  } finally {
+    handle.close();
+  }
+}
+
+/** Commit one `pending` row per blocking input; an existing row is kept (resume). */
+export async function planLegacyRetirement(
+  context: StoreContext,
+  entries: readonly LegacyRetirementEntry[],
+): Promise<void> {
+  if (entries.length === 0) return;
+  const handle = await openStore(context, "write");
+  try {
+    handle.db.exec("begin immediate");
+    try {
+      const insert = handle.db.prepare(
+        "insert or ignore into legacy_input_retirement(from_path, kind, to_path, sha256, state, cause, moved_at) " +
+          "values (?, ?, ?, ?, 'pending', NULL, NULL)",
+      );
+      for (const entry of entries) insert.run(entry.fromPath, entry.kind, entry.toPath, entry.sha256);
+      handle.db.exec("commit");
+    } catch (error) {
+      try {
+        handle.db.exec("rollback");
+      } catch {
+      }
+      throw error;
+    }
+  } finally {
+    handle.close();
+  }
+}
+
+/** Commit one moved input after its bytes are archived. */
+export async function markLegacyRetirementMoved(context: StoreContext, fromPath: string): Promise<void> {
+  const handle = await openStore(context, "write");
+  try {
+    handle.db.exec("begin immediate");
+    try {
+      const at = nowRfc3339();
+      const changed = handle.db
+        .prepare("update legacy_input_retirement set state = 'moved', cause = NULL, moved_at = ? where from_path = ? and state = 'pending'")
+        .run(at, fromPath);
+      if (affectedRows(changed) === 0) {
+        const row = handle.db.prepare("select state from legacy_input_retirement where from_path = ?").get(fromPath);
+        if (row === undefined) {
+          throw new StoreError("store.corrupt", `the retirement ledger records no input ${fromPath}`);
+        }
+      }
+      handle.db.exec("commit");
+    } catch (error) {
+      try {
+        handle.db.exec("rollback");
+      } catch {
+      }
+      throw error;
+    }
+  } finally {
+    handle.close();
+  }
+}
+
+/** Record why one pending input could not be retired, for the next attempt. */
+export async function markLegacyRetirementCause(
+  context: StoreContext,
+  fromPath: string,
+  cause: string,
+): Promise<void> {
+  const handle = await openStore(context, "write");
+  try {
+    handle.db.exec("begin immediate");
+    try {
+      handle.db
+        .prepare("update legacy_input_retirement set cause = ? where from_path = ? and state = 'pending'")
+        .run(cause, fromPath);
+      handle.db.exec("commit");
+    } catch (error) {
+      try {
+        handle.db.exec("rollback");
+      } catch {
+      }
+      throw error;
+    }
+  } finally {
+    handle.close();
+  }
+}
+
+function sha256OfFileBytes(filePath: string): string {
+  return createHash("sha256").update(readFileSync(filePath)).digest("hex");
+}
+
+function retirementPartition(rows: LegacyRetirementRow[]): {
+  moved: LegacyRetirementRow[];
+  remaining: LegacyRetirementRow[];
+} {
+  const moved = rows.filter((row) => row.state === "moved" || (!existsSync(row.fromPath) && existsSync(row.toPath)));
+  return { moved, remaining: rows.filter((row) => !moved.includes(row)) };
+}
+
+function retirementDestinationOccupied(toPath: string): StoreError {
+  return Object.assign(
+    new StoreError(
+      "store.upgrade-state-changed",
+      `the retirement destination ${toPath} already exists; nothing was created or moved`,
+      { reason: "discard-legacy-destination-occupied", path: toPath },
+    ),
+    {
+      recovery:
+        "move the occupied retirement file aside or choose a harness whose retired-legacy directory is free, then rerun mstar store init --discard-legacy --harness <abs>",
+    },
+  );
+}
+
+function retirementIncomplete(root: string, rows: LegacyRetirementRow[], cause: string): StoreError {
+  const { moved, remaining } = retirementPartition(rows);
+  return Object.assign(
+    new StoreError(
+      "store.upgrade-state-changed",
+      `the legacy-input retirement under ${root} did not complete (${cause}); ${String(moved.length)} input(s) are already ` +
+        `retired and ${String(remaining.length)} remain. The execution store is staged and no store activation was published.`,
+      { reason: "discard-legacy-retirement-incomplete", moved, remaining, cause },
+    ),
+    {
+      recovery:
+        "re-run mstar store init --discard-legacy --harness <abs> to finish the remaining moves; the execution store is activated only after every input is retired",
+    },
+  );
+}
+
+function retirementNeedsOperator(root: string, reason: string, detail: string, rows: LegacyRetirementRow[]): StoreError {
+  const { moved, remaining } = retirementPartition(rows);
+  return Object.assign(
+    new StoreError(
+      "store.upgrade-state-changed",
+      `the legacy-input retirement under ${root} needs operator intervention (${detail}); ${String(moved.length)} input(s) are ` +
+        `already retired and ${String(remaining.length)} remain. The execution store stays staged.`,
+      { reason, moved, remaining },
+    ),
+    {
+      recovery:
+        "restore the named input or its archived copy from your own copy (the bytes are the evidence), then re-run mstar store init --discard-legacy --harness <abs>",
+    },
+  );
+}
+
+function movePreservingBytes(from: string, to: string): void {
+  mkdirSync(dirname(to), { recursive: true });
+  try {
+    renameSync(from, to);
+    return;
+  } catch (error) {
+    const code = error !== null && typeof error === "object" && "code" in error ? error.code : undefined;
+    if (code !== "EXDEV") throw error;
+  }
+  const temp = `${to}.${String(process.pid)}.tmp`;
+  writeFileSync(temp, readFileSync(from));
+  const fd = openSync(temp, "r+");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(temp, to);
+  rmSync(from, { force: true });
+}
+
+/**
+ * Retire the inputs a pending activation blocks on through the v24
+ * `legacy_input_retirement` ledger: commit pending -> archive the bytes
+ * atomically -> commit moved. A partial retirement stays staged and resumable.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+export async function retireLegacyInputs(
+  context: StoreContext,
+  root: string,
+  plan: readonly { kind: string; fromPath: string; toPath: string }[] | null,
+  resumed: boolean,
+): Promise<LegacyRetirementRow[]> {
+  if (!resumed) {
+    const entries: LegacyRetirementEntry[] = (plan ?? []).map((input) => ({
+      kind: input.kind,
+      fromPath: input.fromPath,
+      toPath: input.toPath,
+      sha256: sha256OfFileBytes(input.fromPath),
+    }));
+    for (const entry of entries) {
+      if (existsSync(entry.toPath)) throw retirementDestinationOccupied(entry.toPath);
+    }
+    await planLegacyRetirement(context, entries);
+  }
+  let rows = await readLegacyRetirement(context);
+  if (rows.length === 0) {
+    await activateStagedExecutionStore(context);
+    return rows;
+  }
+  // see docs/specs/architecture/collaboration-authority.md
+  for (const row of rows) {
+    if (row.state === "moved" || !existsSync(row.toPath)) continue;
+    // hash-gate: authorized — the archived copy must hash to the bytes the ledger recorded; a mismatch is an operator-visible loss, never a silent overwrite.
+    if (sha256OfFileBytes(row.toPath) !== row.sha256) {
+      throw retirementNeedsOperator(root, "discard-legacy-archive-changed", `the archived copy at ${row.toPath} does not match the recorded sha256`, rows);
+    }
+    await markLegacyRetirementMoved(context, row.fromPath);
+  }
+  rows = await readLegacyRetirement(context);
+  for (const row of rows) {
+    if (row.state === "moved") continue;
+    if (!existsSync(row.fromPath)) {
+      throw retirementNeedsOperator(root, "discard-legacy-archive-missing", `the recorded input ${row.fromPath} is absent from both its source and the archived copy at ${row.toPath}`, rows);
+    }
+    // hash-gate: authorized — the source must still hash to the bytes the ledger recorded before it is retired.
+    if (sha256OfFileBytes(row.fromPath) !== row.sha256) {
+      throw retirementNeedsOperator(root, "discard-legacy-source-changed", `the recorded input ${row.fromPath} changed since the retirement ledger was written`, rows);
+    }
+    try {
+      movePreservingBytes(row.fromPath, row.toPath);
+    } catch (error) {
+      const cause = error instanceof Error ? error.message : String(error);
+      await markLegacyRetirementCause(context, row.fromPath, cause).catch(() => undefined);
+      throw retirementIncomplete(root, await readLegacyRetirement(context), cause);
+    }
+    try {
+      await markLegacyRetirementMoved(context, row.fromPath);
+    } catch (error) {
+      const cause = error instanceof Error ? error.message : String(error);
+      await markLegacyRetirementCause(context, row.fromPath, cause).catch(() => undefined);
+      throw retirementIncomplete(root, await readLegacyRetirement(context), cause);
+    }
+  }
+  const completed = await readLegacyRetirement(context);
+  await activateStagedExecutionStore(context);
+  return completed;
+}
+
+/** Publish the staged execution store once every blocking input is retired. */
+export async function activateStagedExecutionStore(context: StoreContext): Promise<void> {
+  const handle = await openStore(context, "write");
+  try {
+    handle.db.exec("begin immediate");
+    try {
+      const at = nowRfc3339();
+      const store = handle.db
+        .prepare("update store_meta set authority_state = 'active', activated_at = ? where id = 1 and authority_state = 'staged'")
+        .run(at);
+      const execution = handle.db
+        .prepare(
+          "update execution_meta set authority_state = 'active', activated_at = ?, root_updated_at = ? " +
+            "where id = 1 and authority_state = 'staged'",
+        )
+        .run(at, at);
+      if (affectedRows(store) !== 1 || affectedRows(execution) !== 1) {
+        throw new StoreActivationError(
+          "store.activation-stale",
+          "the staged execution store changed while its legacy-input retirement completed; nothing was activated.",
+        );
+      }
+      handle.db.exec("commit");
+    } catch (error) {
+      try {
+        handle.db.exec("rollback");
+      } catch {
+      }
+      throw error;
+    }
+  } finally {
+    handle.close();
+  }
 }
 
 export async function ensureCollaborationAuthority(context: StoreContext): Promise<CollaborationAuthority> {

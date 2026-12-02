@@ -1,6 +1,6 @@
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
-import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
   SddScriptError,
@@ -18,7 +18,16 @@ import {
   backupRepositoryStores,
   ensureCollaborationAuthority,
   assertDiscardLegacyApplicable,
+  activateStagedExecutionStore,
   initializeStore,
+  markLegacyRetirementCause,
+  markLegacyRetirementMoved,
+  openStore,
+  planLegacyRetirement,
+  readLegacyRetirement,
+  retireLegacyInputs,
+  storeDbPath,
+  type LegacyRetirementRow,
   planCollaborationCutover,
   planStoreMigration,
   resolveProcessHarnessDir,
@@ -215,11 +224,13 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
                           : id === "store.activate"
                             ? "Align the migration manifest and activation state to the same verified store state. Run mstar store activate --manifest <path> --operator <name>."
                             : "Resolve the retirement preconditions and recorded activation evidence named by the diagnostic. Run mstar store retire."),
-      // The guard's refusal is only actionable with the rows it names; the
-      // discard-legacy restriction names its reason the same way.
+      // The guard's refusal is only actionable with the rows it names; every
+      // discard-legacy refusal carries its reason, moved and remaining inputs.
       // see docs/specs/architecture/collaboration-authority.md
       ...(code === "store.upgrade-composite-open" ||
-      (code === "store.upgrade-state-changed" && facts.details?.reason === "discard-legacy-not-applicable")
+      (code === "store.upgrade-state-changed" &&
+        typeof facts.details?.reason === "string" &&
+        facts.details.reason.startsWith("discard-legacy-"))
         ? { details: facts.details }
         : {}),
     });
@@ -269,39 +280,6 @@ function findLegacyWorkspaceFact(harnessDir: string): string | null {
   );
 }
 
-type RetiredLegacyInput = { kind: LegacyWorkspaceInput["kind"]; from: string; to: string; sha256: string };
-
-function retireLegacyInputs(harnessDir: string, epoch: number): RetiredLegacyInput[] {
-  const root = path.join(harnessDir, "retired-legacy", String(epoch));
-  const planned = legacyWorkspaceInputs(harnessDir).map((input) => ({
-    input,
-    relative: path.relative(harnessDir, input.path),
-    to: path.join(root, path.relative(harnessDir, input.path)),
-  }));
-  for (const entry of planned) {
-    if (existsSync(entry.to)) {
-      throw Object.assign(
-        new StoreError(
-          "store.upgrade-state-changed",
-          `the retirement destination ${entry.to} already exists; nothing was created or moved`,
-          { reason: "discard-legacy-destination-occupied" },
-        ),
-        {
-          recovery:
-            "move the occupied retirement file aside or choose a harness whose retired-legacy directory is free, then rerun mstar store init --discard-legacy --harness <abs>",
-        },
-      );
-    }
-  }
-  const retired: RetiredLegacyInput[] = [];
-  for (const entry of planned) {
-    const sha256 = createHash("sha256").update(readFileSync(entry.input.path)).digest("hex");
-    mkdirSync(path.dirname(entry.to), { recursive: true });
-    renameSync(entry.input.path, entry.to);
-    retired.push({ kind: entry.input.kind, from: entry.input.path, to: entry.to, sha256 });
-  }
-  return retired;
-}
 function contextOf(input: StoreInput, invocation: InvocationContext): StoreContext {
   const resolved = resolveProcessHarnessDir(invocation.cwd, input.harness);
   const harnessDir = resolved ?? (input.harness === undefined ? invocation.cwd : path.resolve(input.harness));
@@ -387,10 +365,21 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
     switch (id) {
       case "store.init": {
         if (input.discardLegacy === true) {
-          const epoch = await assertDiscardLegacyApplicable(context);
+          const { epoch: laneEpoch, resumed } = await assertDiscardLegacyApplicable(context);
           const collaboration = await ensureCollaborationAuthority(context);
-          const legacyInputsDiscarded = retireLegacyInputs(context.harnessDir, epoch);
-          const handle = await initializeStore(context);
+          if (!existsSync(storeDbPath(context))) {
+            (await initializeStore(context, { authorityState: "staged" })).close();
+          }
+          const root = path.join(context.harnessDir, "retired-legacy", String(laneEpoch));
+          const plan = resumed
+            ? null
+            : legacyWorkspaceInputs(context.harnessDir).map((input) => ({
+                kind: input.kind,
+                fromPath: input.path,
+                toPath: path.join(root, path.relative(context.harnessDir, input.path)),
+              }));
+          const discarded = await retireLegacyInputs(context, root, plan, resumed);
+          const handle = await openStore(context, "read");
           try {
             return ok(id, {
               storeId: handle.storeId,
@@ -404,7 +393,13 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
                 epoch: collaboration.epoch,
                 state: collaboration.state,
               },
-              legacyInputsDiscarded,
+              discardedInputs: discarded.map((row) => ({
+                kind: row.kind,
+                from: row.fromPath,
+                to: row.toPath,
+                sha256: row.sha256,
+              })),
+              resumed,
               executionRowsRestored: 0,
             });
           } finally { handle.close(); }
