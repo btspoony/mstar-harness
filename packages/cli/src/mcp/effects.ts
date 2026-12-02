@@ -3,6 +3,8 @@ import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { constants } from "node:os";
 import { spawnFailure, startDashboard, type CommandEffects } from "@mstar-harness/commands";
 import { openBrowserBounded } from "../browser-opener.js";
+import { detectInstalledPluginVersion } from "../plugin-version-alignment.js";
+import type { Scope, Target } from "../types.js";
 
 type ProcessRequest = {
   argv: readonly string[];
@@ -62,6 +64,7 @@ export function createMcpEffects(services: Array<{ close(): Promise<void> }>): M
     async openBrowser(url) {
       await openBrowserBounded(url, inputs.getStore()?.signal);
     },
+    detectPluginVersion: ({ target, scope }) => detectInstalledPluginVersion(target as Target, scope as Scope),
   };
 }
 function spawnBounded(request: ProcessRequest): Promise<ProcessResult> {

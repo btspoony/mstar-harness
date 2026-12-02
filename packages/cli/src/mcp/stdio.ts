@@ -3,6 +3,7 @@ import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { readMainWorktree } from "@mstar-harness/engine";
 import { serveStdio, StdioServerTransport, type StdioServerHandle } from "@modelcontextprotocol/server/stdio";
 import type { Transport } from "@modelcontextprotocol/server";
+import { reportSurfaceVersions } from "../utils.js";
 import { withToolCorrection } from "./correction.js";
 import type { McpEffects } from "./effects.js";
 import { createMcpServer } from "./server.js";
@@ -258,7 +259,7 @@ export function createContextResolver(options: McpStdioOptions = {}): ResolveCon
       // HOST's checkout and says nothing about the caller's workspace, so a
       // command may neither default a path input from it nor answer about it.
       ...(options.workspace === undefined && controlRoot === null ? { launchDirectory: true as const } : {}),
-      versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+      versions: reportSurfaceVersions,
       signal,
       effects,
     };

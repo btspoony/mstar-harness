@@ -1,7 +1,5 @@
 #!/usr/bin/env node
 import fs from "node:fs";
-import cliManifest from "../package.json" with { type: "json" };
-import engineManifest from "../../engine/package.json" with { type: "json" };
 import { getCommandDefinitions } from "@mstar-harness/commands";
 import { resolveProcessHarnessDir } from "@mstar-harness/engine";
 import { Command, CommanderError, Option } from "commander";
@@ -18,17 +16,10 @@ import {
   type EnsureGlobalCliResult,
 } from "./global-cli";
 import { SUPPORTED_TARGETS, type InitOptions } from "./types";
-import { parseCsv, readHarnessVersion, readJson, writeJson } from "./utils";
+import { parseCsv, readHarnessVersion, readJson, reportSurfaceVersions, writeJson } from "./utils";
 import { registerMcpCommand } from "./mcp/command";
 
 const packageVersion = readHarnessVersion();
-const reportSurfaceVersions = {
-  engine: engineManifest.version,
-  cli: cliManifest.version,
-  plugin: null,
-  host: null,
-  platform: `${process.platform}/${process.arch}`,
-};
 const program = new Command();
 
 function logStep(message: string) {
