@@ -25,7 +25,7 @@ tags:
 
 The pre-change probe resolved evidence the expensive way: for every remote ref it ran `git merge-base --is-ancestor <tip> <base>` once per base ref, with one stderr note per pair. Two multipliers turned that into a stall:
 
-1. **Evidence bases are a cross-lifecycle union.** The probe collects `delivery.head_ref` + `branch.target` from *every* snapshot under the harness root, including terminal ones (`packages/commands/src/families/process.ts`, the `bases` set built before the `input.remote` gate); it collected `branch.base` + `branch.integration` + `branch.target` before the iteration integration anchor retired. In this repo that was 30 distinct bases, of which **28 no longer resolve** (their `iteration/*` branches were deleted after merge).
+1. **Evidence bases are a cross-lifecycle union.** The probe collects `branch.base` + `delivery.head_ref` + `branch.target` from *every* snapshot under the harness root, including terminal ones (`packages/commands/src/families/process.ts`, the `bases` set built before the `input.remote` gate); it collected `branch.base` + `branch.integration` + `branch.target` before the iteration integration anchor retired. In this repo that was 30 distinct bases, of which **28 no longer resolve** (their `iteration/*` branches were deleted after merge).
 2. **Unresolvable bases were re-probed per candidate.** A dangling base makes every `merge-base` invocation exit non-0/1, so each pair logged an "indeterminate" note. On a consumer repo with 887 remote refs × 29 bases that is ~25.7k subprocess spawns and 19,183 note lines over 660 distinct branches — a dry run past 300 s.
 
 # Guidance
