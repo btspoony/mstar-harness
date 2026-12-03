@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { Client, InMemoryTransport, type CallToolResult } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
 import { commandEnvelopeSchema, getCommandDefinitions, type CommandDefinition, type CommandEnvelope, type InvocationContext } from "@mstar-harness/commands";
-import { ensureCollaborationAuthority, initializeStore, registerCatalogEntity } from "@mstar-harness/engine";
 import { z } from "zod";
 import { registerMcpCommands } from "../src/mcp/register.js";
 import { KNOWLEDGE_GOOD } from "./support/cli-content-fixtures";
@@ -71,7 +70,7 @@ function diagnostics(result: CommandEnvelope): Array<Record<string, unknown>> {
 }
 
 /** The violation codes a gate refusal carries (catalogue checks report here). */
-function catalogCodes(result: CommandEnvelope): string[] {
+function violationCodes(result: CommandEnvelope): string[] {
   const violations = (result.details?.violations ?? []) as Array<{ code?: string }>;
   return violations.map((violation) => violation.code ?? "");
 }
@@ -417,10 +416,10 @@ generated_at: 2026-01-02
     });
   });
 
-  test("compound validate --knowledge-dir asserts catalog completeness through the surviving action", async () => {
-    const root = mkdtempSync(join(tmpdir(), "mstar-mcp-catalog-"));
+  test("compound validate --knowledge-dir asserts corpus completeness through the surviving action", async () => {
+    const root = mkdtempSync(join(tmpdir(), "mstar-mcp-corpus-"));
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
-    writeFileSync(join(root, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=fixture-mcp-catalog-${root.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
+    writeFileSync(join(root, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=fixture-mcp-corpus-${root.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
     const harness = join(root, ".mstar");
     mkdirSync(harness, { recursive: true });
     const knowledgeDir = join(root, ".agents", "knowledge");
@@ -431,36 +430,20 @@ generated_at: 2026-01-02
       arguments: { action: "validate", docPath: join(knowledgeDir, "good.md"), knowledgeDir },
     }));
     try {
+      // Discovery reads the Git corpus directly: a valid corpus is complete
+      // without a store, and no unavailable catalog state stands in between.
       await withClient([definition("compound.validate")], async (client) => {
-        const missing = await validate(client);
-        expect(missing).toMatchObject({ command: "compound.validate", status: "refused", exitCode: 1 });
-        expect(catalogCodes(missing)).toContain("store.not-initialized");
-        expect(catalogCodes(missing)).not.toContain("compound.catalog.knowledge-dir-mismatch");
-        expect(catalogCodes(missing)).not.toContain("catalog.discovery.missing-document");
-        expect(catalogCodes(missing)).not.toContain("collaboration.not-initialized");
-        expect(catalogCodes(missing)).not.toContain("compound.catalog.unavailable");
-        expect(catalogCodes(missing)).not.toContain("compound.index.retired");
-        expect(catalogCodes(missing)).not.toContain("compound.scope.outside");
-      }, { controlRoot: harness, cwd: root });
-
-      const context = { harnessDir: harness };
-      (await initializeStore(context)).close();
-      await ensureCollaborationAuthority(context);
-      await registerCatalogEntity(context, {
-        kind: "document", id: "doc-good", title: "Good doc", rootKind: "knowledge", relativePath: "good.md", documentKind: "knowledge",
-      }, { operationId: "fixture-catalog-register", actor: "compound" });
-
-      await withClient([definition("compound.validate")], async (client) => {
-        // Every knowledge body registered → complete, and the doc is in scope.
         const complete = await validate(client);
         expect(complete).toMatchObject({ status: "ok", data: { ok: true, violations: [] } });
+      }, { controlRoot: harness, cwd: root });
 
-        // A body with no catalog row is a gap the query reports by path.
-        writeFileSync(join(knowledgeDir, "unregistered.md"), KNOWLEDGE_GOOD);
+      // A body that fails the schema contract is a corpus gap the reader reports by path.
+      writeFileSync(join(knowledgeDir, "invalid.md"), "---\ndate: 2026-08-08\n---\n");
+      await withClient([definition("compound.validate")], async (client) => {
         const gap = await validate(client);
-        expect(catalogCodes(gap)).toContain("catalog.discovery.missing-document");
-        if (gap.status === "ok") throw new Error("expected a catalog gap refusal");
-        expect(JSON.stringify(gap.details?.violations ?? [])).toContain("knowledge/unregistered.md");
+        expect(violationCodes(gap)).toContain("compound.schema.missing-field");
+        if (gap.status === "ok") throw new Error("expected a corpus gap refusal");
+        expect(JSON.stringify(gap.details?.violations ?? [])).toContain("knowledge/invalid.md");
       }, { controlRoot: harness, cwd: root });
     } finally {
       rmSync(root, { recursive: true, force: true });

@@ -116,36 +116,7 @@ const PROJECT_DOCUMENT = {
       updatedAt: AT,
     },
   ],
-  catalogEntities: [
-    {
-      kind: "project",
-      id: REMOTE_PROJECT.localProjectId,
-      title: "Fixture project",
-      description: null,
-      documentKind: null,
-      lifecycle: "active",
-      revision: 1,
-    },
-    {
-      kind: "plan",
-      id: "20261123-remote-host-lane",
-      title: "Host-mediated remote lane",
-      description: null,
-      documentKind: null,
-      lifecycle: "active",
-      revision: 1,
-    },
-  ],
-  catalogLinks: [
-    {
-      fromKind: "plan",
-      fromId: "20261123-remote-host-lane",
-      relation: "belongs-to",
-      toKind: "project",
-      toId: REMOTE_PROJECT.localProjectId,
-      ordinal: 0,
-    },
-  ],
+  identity: { title: "Fixture project", description: null, lifecycle: "active" },
 } as const;
 
 function adoptionDocument(operation: string): Record<string, unknown> {

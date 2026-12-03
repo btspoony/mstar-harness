@@ -8,12 +8,12 @@ import {
   ensureCollaborationAuthority,
   initializeStore,
   readExecutionState,
-  registerCatalogEntity,
   resolveSddExecutionContext,
   SddScriptError,
 } from "@mstar-harness/engine";
 import { executeCommand, getCommandSchemas, getSddCommandDefinitions } from "../src/index.js";
 import { failed } from "../src/families/sdd.js";
+import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
 import type { InvocationContext } from "../src/types.js";
 
 function tempDir(prefix: string): string {
@@ -102,11 +102,8 @@ async function seedResolvedAuthority(harness: string): Promise<void> {
   const context = { harnessDir: harness };
   (await initializeStore(context)).close();
   await ensureCollaborationAuthority(context);
-  await registerCatalogEntity(
-    context,
-    { kind: "plan", id: "plan", title: "plan", rootKind: "plans", relativePath: "plans/plan.md" },
-    { operationId: "catalog-plan", actor: "commands-sdd.test" },
-  );
+  mkdirSync(join(harness, "plans"), { recursive: true });
+  writeFileSync(join(harness, "plans", "plan.md"), planFrontMatter("plan", "# plan\n"));
   await createExecutionWorkflow(
     { harnessDir: harness, caller: { sessionId: "creator-plan", role: "coordinator", workflowId: "wf-plan" } },
     {

@@ -51,9 +51,9 @@ import {
   initializeStore,
   openStore,
   readExecutionState,
-  registerCatalogEntity,
   type StoreContext,
 } from "@mstar-harness/engine";
+import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
 import { readDashboardView } from "../../commands/src/dashboard/store-read";
 import { cliEnv, runCli as harnessRunCli, writeFixtureRepoId, type RunResult } from "./harness";
 
@@ -134,11 +134,8 @@ async function activeFixture(label: string): Promise<Fixture> {
   handle.close();
   await ensureCollaborationAuthority(fixture.context);
   const initialized = await readExecutionState(fixture.context);
-  await registerCatalogEntity(
-    fixture.context,
-    { kind: "plan", id: PLAN_ID, title: "Execution read plan", rootKind: "plans", relativePath: `plans/${PLAN_ID}.md` },
-    { operationId: `register-${PLAN_ID}`, actor: "cli-execution-read.test" },
-  );
+  mkdirSync(join(fixture.harnessDir, "plans"), { recursive: true });
+  writeFileSync(join(fixture.harnessDir, "plans", `${PLAN_ID}.md`), planFrontMatter(PLAN_ID, "# Execution read plan\n"));
   const created = await createExecutionWorkflow(
     {
       harnessDir: fixture.harnessDir,

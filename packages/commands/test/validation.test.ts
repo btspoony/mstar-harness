@@ -3,7 +3,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { bindExecutionSession, createExecutionWorkflow, ensureCollaborationAuthority, executionContextFor, initializeStore, mutateExecutionPlan, readExecutionAuthority, registerCatalogEntity } from "@mstar-harness/engine";
+import { bindExecutionSession, createExecutionWorkflow, ensureCollaborationAuthority, executionContextFor, initializeStore, mutateExecutionPlan, readExecutionAuthority } from "@mstar-harness/engine";
+import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
 import { getCommandDefinitions } from "../src/index.js";
 import type { CommandEffects, CommandEnvelope, InvocationContext } from "../src/types.js";
 
@@ -120,7 +121,11 @@ describe("validation command family", () => {
     (await initializeStore(storeContext)).close();
     await ensureCollaborationAuthority(storeContext);
     const initialized = await readExecutionAuthority(storeContext);
-    await registerCatalogEntity(storeContext, { kind: "plan", id: "plan-synthetic-secondary", title: "Synthetic secondary plan", rootKind: "plans", relativePath: "plans/plan-synthetic-secondary.md" }, { operationId: "catalog-synthetic-secondary", actor: "test" });
+    mkdirSync(path.join(harness, "plans"), { recursive: true });
+    writeFileSync(
+      path.join(harness, "plans", "plan-synthetic-secondary.md"),
+      planFrontMatter("plan-synthetic-secondary", "# Synthetic secondary plan\n"),
+    );
     const identity = { source: "local" as const, sessionId: "coordinator-synthetic", role: "coordinator" as const, workflowId: "workflow-synthetic" };
     const execution = executionContextFor(storeContext, identity);
     const created = await createExecutionWorkflow(execution, {

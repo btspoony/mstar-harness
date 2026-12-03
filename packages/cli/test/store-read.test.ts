@@ -15,7 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { RemoteCollaborationFixture, REMOTE_PROJECT, TRACKED_BRANCH } from "./support/remote-collaboration-fixture";
-import { applyStoreMigration, activateStore, captureIssue, closeIssue, ensureCollaborationAuthority, getIssue, initializeCollaborationStore, initializeStore, listCatalog, listIssues, openCollaborationStore, openStore, planStoreMigration, readExecutionAuthority, refreshProjections, registerProject, resolveCollaborationLocation, ACTIVATION_PROTOCOL_VERSION, type ActivationAttestation, type CaptureInput, type IssueDetail, type IssueFlow, type IssuePage, type IterationListDTO, type StoreContext, type StoreDb, type WorkflowListDTO } from "@mstar-harness/engine";
+import { applyStoreMigration, activateStore, captureIssue, closeIssue, ensureCollaborationAuthority, getIssue, initializeCollaborationStore, initializeStore, listIssues, openCollaborationStore, openStore, planStoreMigration, readExecutionAuthority, refreshProjections, registerProject, resolveCollaborationLocation, ACTIVATION_PROTOCOL_VERSION, type ActivationAttestation, type CaptureInput, type IssueDetail, type IssueFlow, type IssuePage, type IterationListDTO, type StoreContext, type StoreDb, type WorkflowListDTO } from "@mstar-harness/engine";
 import {
   dashboardFailure,
   dashboardFilters,
@@ -155,7 +155,8 @@ describe("query-parameter refusals", () => {
     expect(dashboardFilters("issues", { project: "proj-a", disposition: "open", kind: "bug", severity: "high", q: "race", limit: "10", offset: "5" })).toEqual({
       issue: { projectId: "proj-a", disposition: "open", kind: "bug", severity: "high", query: "race", limit: 10, offset: 5 },
     });
-    expect(dashboardFilters("workflows", { project: "proj-a", limit: "2", offset: "0" })).toEqual({ projectId: "proj-a", limit: 2, offset: 0 });
+    expect(dashboardFilters("workflows", { limit: "2", offset: "0" })).toEqual({ limit: 2, offset: 0 });
+    expect(() => dashboardFilters("workflows", { project: "proj-a" })).toThrow(/not a supported workflows query parameter/);
     expect(dashboardFilters("iteration-detail", {}, "iter-read")).toEqual({ id: "iter-read" });
     expect(dashboardFilters("projects", {})).toEqual({});
     for (const params of [{ limit: "2" }, { offset: "0" }, { project: "p" }]) {
@@ -202,7 +203,7 @@ describe("dashboard views over a real store", () => {
     expect(pageEvidence).toMatchObject({ completeness: "complete", revision: direct.storeRevision });
     expect(page.items.map((item) => item.id)).toEqual(["I-000001", "I-000002"]);
     expect(envelope.storeRevision).toBe(await laneRevision(context));
-    expect(envelope.catalogRevision).toBe(0);
+
     expect(envelope.projection.freshness).toBe("unavailable");
 
     const filtered = await readDashboardView({
@@ -307,7 +308,7 @@ describe("dashboard views over a real store", () => {
     expect(workflows.data as WorkflowListDTO).toEqual({ items: [], total: 0 });
 
     const iterations = await readDashboardView({ context, view: "iterations" });
-    expect(iterations.data as IterationListDTO).toEqual({ items: [], total: 0, attribution: "absent" });
+    expect(iterations.data as IterationListDTO).toEqual({ items: [], total: 0 });
 
     // see packages/cli/test/store-read.test.ts - // note: The retired roadmap view is not a view any more: it refuses as an unknown view.
     await expect(readDashboardView({ context, view: "roadmap" as never })).rejects.toMatchObject({ exitCode: 2 });
@@ -365,8 +366,6 @@ describe("dashboard views over a real store", () => {
       scope: { kind: "query", key: `issue:${issueId}` },
     });
 
-    const catalogPage = await listCatalog(context, {});
-    expect("collaboration" in catalogPage).toBe(false);
 
     const projectPage = await readDashboardView({ context, view: "projects" });
     expect(projectPage.collaboration).toMatchObject({ completeness: "complete", revision });

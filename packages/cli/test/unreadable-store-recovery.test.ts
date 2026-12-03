@@ -7,8 +7,8 @@
  * against a temp tree that never touches a real store:
  *
  * - the original refusal keeps its code and names the supported bootstrap verbs;
- * - the documented public sequence (scaffold in a fresh clone → `store init` →
- *   `catalog discover`) yields a usable harness at the fixed root;
+ * - the documented public sequence (scaffold in a fresh clone → `store init`)
+ *   yields a usable harness at the fixed root whose documents are read from Git;
  * - the corrupt bytes are byte-identical afterwards.
  */
 import { describe, expect, test } from "bun:test";
@@ -54,7 +54,7 @@ describe("unreadable store — refusal boundary and the documented fresh-clone b
       const recovery = String(refusal.details?.selfCheck?.recovery ?? "");
       expect(recovery).toContain("mstar harness scaffold");
       expect(recovery).toContain("mstar store init");
-      expect(recovery).toContain("mstar catalog discover");
+      expect(recovery).toContain("documents are read from Git directly");
       // why: It never advertises an online restore of a store no reader can inventory,
       // and it never points at the retired root selector.
       expect(recovery).not.toContain("mstar store restore");
@@ -78,18 +78,15 @@ describe("unreadable store — refusal boundary and the documented fresh-clone b
       expect(initialized.status).toBe("ok");
       expect(initialized.data?.authorityState).toBe("active");
 
-      const discovered = envelopeOf(runCli(["catalog", "discover"], { cwd: fresh }));
-      expect(discovered.status).toBe("ok");
-
       // The fresh root still resolves the repository's declared corpus layout.
       const resolved = envelopeOf(runCli(["path", "resolve"], { cwd: fresh }));
       expect(resolved.status).toBe("ok");
       expect(resolved.data?.specsDir).toBe(join(realpathSync(fresh), "custom", "specs"));
 
-      // Usable: the fresh root answers a store read on its own authority.
-      const listed = envelopeOf(runCli(["catalog", "list"], { cwd: fresh }));
-      expect(listed.status).toBe("ok");
-      expect(listed.data?.total).toBe(0);
+      // Usable: the fresh root answers its own authority, and documents need no
+      // import because discovery reads the Git corpus directly.
+      const validated = envelopeOf(runCli(["status", "validate"], { cwd: fresh }));
+      expect(validated.status).toBe("ok");
 
       // (c) The preserved evidence is untouched, byte for byte.
       expect(existsSync(storePath)).toBe(true);

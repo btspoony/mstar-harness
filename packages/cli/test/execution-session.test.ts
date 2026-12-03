@@ -36,9 +36,9 @@ import { executeCommand } from "@mstar-harness/commands";
 import { receiptStable, runCli as runCliProcess, SRC_ENTRY, writeFixtureRepoId, type RunResult } from "./harness";
 import {
   captureIssue,
+  createExecutionWorkflow,
   encodeExecutionSessionRef,
   ensureCollaborationAuthority,
-  getCatalog,
   initializeStore,
   openStore,
   readCollaborationAuthority,
@@ -1353,18 +1353,18 @@ describe("mstar status validate — disclosed authority state", () => {
     expect(recovery).toContain("clone the repository into a fresh directory");
     expect(recovery).toContain("mstar harness scaffold");
     expect(recovery).toContain("mstar store init");
-    expect(recovery).toContain("mstar catalog discover");
+    expect(recovery).toContain("documents are read from Git directly");
     expect(recovery).toContain("the harness root is fixed at <main worktree>/.mstar");
     // why: The retired `--harness <root>` pinning is NOT the recovery any more.
     expect(recovery).not.toContain("--harness");
   });
 });
 
-describe("workflow.register — catalog plan paths", () => {
+describe("workflow.register — plan document paths", () => {
   test.each([
     ["harness-relative", false],
     ["canonical-absolute", true],
-  ])("%s registration stores the plans-root-relative document and prepares successfully", async (label, canonicalAbsolute) => {
+  ])("%s registration proves the selected Git plan document and prepares successfully", async (label, canonicalAbsolute) => {
     const fixture = await activeFixture(`mstar-register-plan-path-${label}`);
     const planFile = canonicalAbsolute ? fixture.planMarkdown : `plans/${PLAN_ID}.md`;
     const identity = coordinatorIdentity();
@@ -1372,11 +1372,12 @@ describe("workflow.register — catalog plan paths", () => {
 
     registerThroughAuthority(fixture, identity, initial.token, planFile);
 
-    const entity = (await getCatalog(fixture.context, { kind: "plan", id: PLAN_ID })).entity;
-    expect(entity.relativePath).toBe(`${PLAN_ID}.md`);
-    const storedPlanFile = join(fixture.harnessDir, "plans", entity.relativePath);
-    expect(storedPlanFile).toBe(fixture.planMarkdown);
-    expect(readFileSync(storedPlanFile, "utf8")).toContain(`plan_id: ${PLAN_ID}`);
+    // The document is not copied or registered: the plan row keeps the canonical
+    // path of the Git document the resolver proved for either pointer spelling.
+    const planView = await readExecutionAuthority(fixture.context, { workflowId: WORKFLOW_ID, planId: PLAN_ID });
+    if (!("plan" in planView.data)) throw new Error("the plan read did not return a plan view");
+    expect(planView.data.plan.file).toBe(fixture.planMarkdown);
+    expect(readFileSync(planView.data.plan.file, "utf8")).toContain(`plan_id: ${PLAN_ID}`);
 
     const tokens = await tokensOf(fixture);
     const coordinator = activeBind(fixture, identity, ["--coordinator"], tokens.workflow, "bind-coordinator");
@@ -1403,11 +1404,10 @@ describe("workflow.register — catalog plan paths", () => {
     const initial = await readExecutionAuthority(fixture.context);
     registerThroughAuthority(fixture, identity, initial.token, fixture.planMarkdown);
 
-    const entity = (await getCatalog(fixture.context, { kind: "plan", id: PLAN_ID })).entity;
-    expect(entity.relativePath).toBe(`${PLAN_ID}.md`);
-    const storedPlanFile = join(fixture.harnessDir, "custom-plans", entity.relativePath);
-    expect(storedPlanFile).toBe(fixture.planMarkdown);
-    expect(readFileSync(storedPlanFile, "utf8")).toContain(`plan_id: ${PLAN_ID}`);
+    const planView = await readExecutionAuthority(fixture.context, { workflowId: WORKFLOW_ID, planId: PLAN_ID });
+    if (!("plan" in planView.data)) throw new Error("the plan read did not return a plan view");
+    expect(planView.data.plan.file).toBe(fixture.planMarkdown);
+    expect(readFileSync(planView.data.plan.file, "utf8")).toContain(`plan_id: ${PLAN_ID}`);
 
     const tokens = await tokensOf(fixture);
     const coordinator = activeBind(fixture, identity, ["--coordinator"], tokens.workflow, "bind-coordinator");
@@ -2148,6 +2148,36 @@ async function continuationFixture(label: string): Promise<ContinuationFixture> 
     });
   }
 
+  // The two-plan iteration lifecycle exists before any CLI step: one workflow
+  // whose rows are the plans this session will drive. The fixture states the
+  // execution rows directly, so the session-chain proof below is about the
+  // plan verbs and their one binding, never about a registration producer.
+  await createExecutionWorkflow(
+    { harnessDir, caller: { sessionId: COORDINATOR_ID, role: "coordinator", workflowId: CONTINUATION_WORKFLOW, planId: null } },
+    {
+      entry: { id: CONTINUATION_WORKFLOW, type: "iteration", started_at: "2026-09-24T00:00:00Z", dir: `workflows/${CONTINUATION_WORKFLOW}` },
+      snapshot: {
+        schema_version: 1,
+        id: CONTINUATION_WORKFLOW,
+        type: "iteration",
+        status: "running",
+        phase: "phase-1-prepare",
+        started_at: "2026-09-24T00:00:00Z",
+        updated_at: "2026-09-24",
+        compass_ref: CONTINUATION_COMPASS_REF,
+        branch: { base: "main", integration: CONTINUATION_INTEGRATION_BRANCH, target: "main" },
+        plans: plans.map((plan, index) => ({
+          id: plan.id,
+          title: `Continuation plan ${index + 1}`,
+          file: join(harnessDir, "plans", `${plan.id}.md`),
+          status: "Todo",
+        })),
+      },
+      expected: (await readExecutionAuthority(context)).token,
+      operationId: "create-continuation",
+    },
+  );
+
   return {
     root,
     harnessDir,
@@ -2201,24 +2231,8 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
       return result;
     };
 
-    // (1) Register BOTH rows of ONE iteration through the CLI producer.
-    const registered = step(
-      [
-        "iteration", "register",
-        "--workflow", CONTINUATION_WORKFLOW,
-        "--compass-ref", CONTINUATION_COMPASS_REF,
-        "--branch-base", "main",
-        "--branch-integration", CONTINUATION_INTEGRATION_BRANCH,
-        "--branch-target-iteration", "main",
-        "--row", JSON.stringify({ id: CONTINUATION_PLAN_A, title: "Continuation plan 1", file: `plans/${CONTINUATION_PLAN_A}.md` }),
-        "--row", JSON.stringify({ id: CONTINUATION_PLAN_B, title: "Continuation plan 2", file: `plans/${CONTINUATION_PLAN_B}.md` }),
-        "--expect", (await readExecutionAuthority(fixture.context)).token,
-        "--operation", "register-continuation",
-        ...harnessArg,
-      ],
-      "iteration register",
-    );
-    expect(jsonOf(registered).command).toBe("iteration.register");
+    // (1) BOTH rows of ONE iteration are already registered by the fixture; the
+    // chain below drives them through the shared session.
 
     // (2) ONE coordinator bind for the whole workflow: every later plan verb is
     // an ordinary operation of this very session, never a second seat.

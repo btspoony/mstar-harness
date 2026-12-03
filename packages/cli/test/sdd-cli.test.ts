@@ -21,7 +21,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { createExecutionWorkflow, ensureCollaborationAuthority, initializeStore, readExecutionState, registerCatalogEntity } from "@mstar-harness/engine";
+import { createExecutionWorkflow, ensureCollaborationAuthority, initializeStore, readExecutionState } from "@mstar-harness/engine";
 import { cliEnv, runCli, SRC_ENTRY, writeFixtureRepoId, type RunResult } from "./harness";
 import { expectUsageDiagnostic } from "./support/cli-assertions";
 
@@ -446,11 +446,6 @@ async function executionFixture(root: string, opts: { nested?: boolean } = {}): 
   const storeContext = { harnessDir };
   (await initializeStore(storeContext)).close();
   await ensureCollaborationAuthority(storeContext);
-  await registerCatalogEntity(
-    storeContext,
-    { kind: "plan", id: PLAN_ID, title: PLAN_ID, rootKind: "plans", relativePath: `plans/${PLAN_ID}.md` },
-    { operationId: "catalog-plan", actor: "sdd-cli.test" },
-  );
   await createExecutionWorkflow(
     { harnessDir, caller: { sessionId: "creator-plan", role: "coordinator", workflowId: "wf-plan" } },
     {

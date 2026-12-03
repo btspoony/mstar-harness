@@ -23,9 +23,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { captureIssue, createExecutionWorkflow, ensureCollaborationAuthority, initializeStore, openCollaborationStore, openStore, readExecutionAuthority, registerCatalogEntity, registerProject, withCollaborationWrite } from "@mstar-harness/engine";
+import { captureIssue, createExecutionWorkflow, ensureCollaborationAuthority, initializeStore, openCollaborationStore, openStore, readExecutionAuthority, registerProject, withCollaborationWrite } from "@mstar-harness/engine";
 import { startDashboard, type RunningDashboard } from "../../commands/src/dashboard/index.ts";
 
 const RECORDED_AT = "2026-10-24T09:06:22.870Z";
@@ -444,19 +444,14 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
       { operationId: "render-gate-project" },
     );
 
-    // One catalog iteration, so the Iterations screen has a table to squeeze: the
+    // One iteration compass, so the Iterations screen has a table to squeeze: the
     // narrow-band anchors are vacuous on an absence arm, and an absence arm is not
     // what the owner's screenshots showed.
-    await registerCatalogEntity(
-      context,
-      {
-        kind: "iteration",
-        id: "iter-render-gate",
-        title: "The narrow pane is a designed state",
-        rootKind: "iterations",
-        relativePath: "iter-render-gate",
-      },
-      { operationId: "render-gate-iteration", actor: "project-manager" },
+    const compassPath = join(context.harnessDir, "iterations", "iter-render-gate", "delivery-compass.md");
+    mkdirSync(dirname(compassPath), { recursive: true });
+    writeFileSync(
+      compassPath,
+      "---\niteration_id: iter-render-gate\nstart_date: 2026-10-24\nstatus: active\niteration_base_branch: main\ntarget_branch: main\n---\n\n# The narrow pane is a designed state\n",
     );
 
     const authority = await readExecutionAuthority(context);
