@@ -231,10 +231,12 @@ function scanCompasses(harnessDir: string, acknowledgedCompassSkips: ReadonlySet
     try { info = lstatSync(compassPath); } catch { continue; } // missing: not an iteration
     // One refusal text for every non-regular shape (static or raced), naming all
     // supported continuations plus the route that skips legacy imports entirely.
+    // The STATIC shape is a stable source fact (a plain Error); the RACED shape
+    // is typed `CompassContentRaceError` at the losing comparison, so only an
+    // actual probe→read change can ever be caught as one.
     const refusalPath = JSON.stringify(compassPath);
-    const notRegular = (): Error => new Error(
-      `refusing to convert: compass ${refusalPath} is not a regular in-root file (a linked or special path is never read); replace it with a regular file to keep this iteration's grouping, rerun store upgrade with \`--ack-skip-compass ${entry.name}\` to leave the compass unread and convert the plans it registered as standalone rows (the loss is reported in the receipt), or remove it to convert those plans as standalone rows; to explicitly start WITHOUT any legacy imports, use \`store init --harness <new-empty-control-root>\`; existing stores and all legacy bytes remain untouched.`,
-    );
+    const notRegularMessage =
+      `refusing to convert: compass ${refusalPath} is not a regular in-root file (a linked or special path is never read); replace it with a regular file to keep this iteration's grouping, rerun store upgrade with \`--ack-skip-compass ${entry.name}\` to leave the compass unread and convert the plans it registered as standalone rows (the loss is reported in the receipt), or remove it to convert those plans as standalone rows; to explicitly start WITHOUT any legacy imports, use \`store init --harness <new-empty-control-root>\`; existing stores and all legacy bytes remain untouched.`;
     if (info.isSymbolicLink() || !info.isFile()) {
       if (acknowledgedCompassSkips.has(entry.name)) {
         consumed.add(entry.name);
@@ -244,27 +246,30 @@ function scanCompasses(harnessDir: string, acknowledgedCompassSkips: ReadonlySet
       // Collected, not thrown: an acknowledgement that names nothing this
       // conversion refuses is caller input and must win over this source
       // refusal, exactly like the importer's other acknowledgement guards.
-      refusals.push(notRegular());
+      refusals.push(new Error(notRegularMessage));
       continue;
     }
     let fd: number | undefined;
     try {
       fd = openSync(compassPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
       const opened = fstatSync(fd);
-      if (!opened.isFile()) throw notRegular();
-      // Same-descriptor identity: the descriptor must be the file the probe saw,
-      // so a leaf swapped for another regular file cannot contribute its bytes.
-      if (opened.dev !== info.dev || opened.ino !== info.ino) throw notRegular();
+      // The probe classified a regular leaf; a non-regular descriptor or a
+      // dev/ino mismatch is the leaf swapping under this read — a race, typed
+      // as such at this losing comparison.
+      if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino) {
+        throw new CompassContentRaceError(notRegularMessage);
+      }
       bytes = readFileSync(fd);
     } catch (error) {
-      if (error instanceof Error && error.message.startsWith("refusing to convert")) throw error;
+      if (error instanceof CompassContentRaceError) throw error;
       const code = (error as NodeJS.ErrnoException).code;
-      // A link raced into the open window refuses exactly like a static one; a
-      // leaf that vanished after the probe is a changed source, not an absent
-      // one. Other read errors keep the established "not an iteration" treatment.
-      if (code === "ELOOP") throw notRegular();
+      // A link raced into the open window refuses exactly like a static one
+      // (typed: the probe saw a regular leaf); a leaf that vanished after the
+      // probe is a changed source, not an absent one. Other read errors keep
+      // the established "not an iteration" treatment.
+      if (code === "ELOOP") throw new CompassContentRaceError(notRegularMessage);
       if (code === "ENOENT") {
-        throw new Error(
+        throw new CompassContentRaceError(
           `refusing to convert: compass ${refusalPath} changed between the probe and its read (ENOENT); rerun store upgrade once the legacy tree is stable`,
         );
       }
@@ -397,6 +402,21 @@ function applyDeliveryLiftDeclaration(snapshot: WorkflowSnapshot, declaration: D
     };
   }
   if (declaration.completionPolicy !== undefined) snapshot.completion_policy = declaration.completionPolicy;
+}
+
+/**
+ * A canonical compass whose bytes CHANGED between the probe and its read: the
+ * losing open/fstat/descriptor-identity comparison in `scanCompasses` saw a
+ * leaf that vanished or swapped after the probe classified it regular. Carried
+ * as a distinct type so the upgrade entry can catch exactly this changed-source
+ * race pre-schema; a STATIC non-regular compass shares the refusal prose but is
+ * a stable source fact and keeps the ordinary post-schema envelope.
+ */
+export class CompassContentRaceError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CompassContentRaceError";
+  }
 }
 
 /**

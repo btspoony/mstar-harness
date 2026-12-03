@@ -2607,8 +2607,8 @@ function normalizeDeliveryHeadAnchors(db: StoreDb): void {
       {
         recovery:
           `finish each workflow on the previous release, or record ` +
-          `\`mstar workflow lifecycle --workflow <id> --status stopped --reason <why>\` and re-register it under the ` +
-          `new registration shape (branch base + target), then rerun the upgrade. An open aggregate PR whose head is ` +
+          `\`mstar workflow lifecycle --workflow <id> --status stopped --reason <why>\`, then rerun the upgrade and ` +
+          `register a replacement under the new registration shape (branch base + target). An open aggregate PR whose head is ` +
           `the old integration branch merges or closes on the previous release first - it never completes under the new schema.`,
       },
     );

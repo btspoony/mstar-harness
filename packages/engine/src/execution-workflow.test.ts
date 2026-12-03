@@ -4846,6 +4846,23 @@ describe("execution-workflow-reopen: \u00A74.2 a closed lifecycle returns to run
     expect(refusal.message).toContain("retired integration model");
     expect(String(refusal.details.recovery)).toContain("register a replacement workflow under the new shape");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
+
+    // ANY own `integration` property is the retired anchor: an empty-string
+    // value (imported history the pre-delivery validator would have refused)
+    // refuses the reopen too, and still writes nothing.
+    withRaw(fixture.context, (db) => {
+      db.prepare(
+        "update execution_workflows set state_json = json_set(state_json, '$.branch.integration', '') where workflow_id = ?",
+      ).run(WORKFLOW_ID);
+    });
+    const beforeEmpty = await workflowFootprint(fixture.context);
+    const emptyRefusal = await refusalOf(() => reopenWorkflow(fixture, {
+      operationId: "op-reopen-retired-anchor-empty",
+      reason: "resume the stopped aggregate workflow",
+      attestation: attestation([]),
+    }));
+    expect(emptyRefusal.code).toBe("workflow.reopen-retired-anchor");
+    expect(await workflowFootprint(fixture.context)).toEqual(beforeEmpty);
   });
 
   test("a stale terminal CAS refuses without a footprint, while an omitted authorization document is generated", async () => {

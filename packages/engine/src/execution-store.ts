@@ -1984,6 +1984,11 @@ export function resolveCreateWorkflow(
         `that already holds the plan with mstar status validate and continue its existing rows.`,
       );
     }
+    // Creation admission applies the same retired-metadata guard as the plan
+    // UPDATE boundary: the raw INSERT below can never persist the keys the
+    // schema-25 migration stripped, and a later transition is never stranded
+    // on an unguarded row.
+    assertCanonicalPlanMetadata({ workflowId, planId, state: row });
     plans.push({ planId, row, pin: suppliedCatalogPin(row, workflowId, planId) });
   }
   return { workflowId, entry: workflow, snapshot: doc, plans };
@@ -2954,6 +2959,26 @@ function writeExecutionSession(
 }
 
 /**
+ * The retired integration-model metadata keys are not writable plan facts: a
+ * write that re-adds them is refused instead of looking canonical (the
+ * schema-25 migration stripped them in place). The ONE guard both the raw
+ * creation admission (`resolveCreateWorkflow`) and the physical plan UPDATE
+ * (`writePlanCoordinationRow`) apply, so no INSERT or UPDATE boundary can
+ * persist a row the migration just retired.
+ */
+function assertCanonicalPlanMetadata(input: { workflowId: string; planId: string; state: Record<string, unknown> }): void {
+  const metadata = isPlainObject(input.state.metadata) ? input.state.metadata : {};
+  if ("spec_integration_branch" in metadata || "merge_target" in metadata) {
+    throw new ExecutionError(
+      "execution.canonical-value",
+      `plan ${input.planId} of workflow ${input.workflowId} writes the retired integration metadata ` +
+        `(spec_integration_branch / merge_target) \u2014 the delivery head ref advances through completion, never through row metadata`,
+      { workflow_id: input.workflowId, plan_id: input.planId },
+    );
+  }
+}
+
+/**
  * §2.2 write one plan's state and coordination blocks in ONE statement: the row
  * revision is the column, `state_json` is the row minus the blocks that live in
  * their own columns, and `coordination_json` is the coordination block minus
@@ -2970,18 +2995,7 @@ export function writePlanCoordinationRow(
     revision: number;
   },
 ): void {
-  // The retired integration-model metadata keys are not writable plan facts: a
-  // post-upgrade write that re-adds them is refused instead of looking
-  // canonical (the schema-25 migration stripped them in place).
-  const metadata = isPlainObject(input.state.metadata) ? input.state.metadata : {};
-  if ("spec_integration_branch" in metadata || "merge_target" in metadata) {
-    throw new ExecutionError(
-      "execution.canonical-value",
-      `plan ${input.planId} of workflow ${input.workflowId} writes the retired integration metadata ` +
-        `(spec_integration_branch / merge_target) \u2014 the delivery head ref advances through completion, never through row metadata`,
-      { workflow_id: input.workflowId, plan_id: input.planId },
-    );
-  }
+  assertCanonicalPlanMetadata(input);
   tx.db
     .prepare(
       "update execution_plans set state_json = ?, coordination_json = ?, revision = ? where workflow_id = ? and plan_id = ?",

@@ -2377,9 +2377,12 @@ export async function reopenExecutionWorkflow(
     // its anchor as inert terminal history; reopening it would resurrect
     // `branch.integration` as a live anchor — exactly the row the schema-25
     // upgrade gate exists to retire — so the reopen refuses and the recovery
-    // registers a replacement under the new shape instead.
+    // registers a replacement under the new shape instead. ANY own
+    // `integration` property counts (the same rule the active-write validator
+    // applies): an imported row can carry an empty or malformed value that the
+    // pre-delivery validator would have refused.
     const retiredBranch = isPlainObject(header.state.branch) ? header.state.branch : {};
-    if (typeof retiredBranch.integration === "string" && retiredBranch.integration.trim() !== "") {
+    if (retiredBranch.integration !== undefined) {
       throw Object.assign(
         new ExecutionError(
           "workflow.reopen-retired-anchor",

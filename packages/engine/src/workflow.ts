@@ -761,11 +761,13 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
   // the per-kind requirements at registration time.
   const terminalHeader = typeof doc.status === "string" && (WORKFLOW_TERMINAL_STATUSES as readonly string[]).includes(doc.status);
   if (!terminalHeader) {
-    // Retired integration-model keys refuse on an ACTIVE header only: no write
-    // path may resurrect the anchor the delivery-head-ref model retired, while
-    // a terminal row keeps its stored value as history that nothing reads.
+    // Retired integration-model keys refuse on an ACTIVE header only, ANY own
+    // `integration` property included (empty string or a non-string value is
+    // the same retired anchor): no write path may resurrect the anchor the
+    // delivery-head-ref model retired, while a terminal row keeps its stored
+    // value as history that nothing reads.
     const activeBranch = isPlainObject(doc.branch) ? doc.branch : {};
-    if (typeof activeBranch.integration === "string" && activeBranch.integration.trim() !== "") {
+    if (activeBranch.integration !== undefined) {
       violations.push(
         violation(
           "high",
