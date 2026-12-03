@@ -88,7 +88,6 @@ export type CollaborationEffectReceipt = Readonly<{
   key: CompositeKey;
   requestHash: string;
   collaborationRevision: number;
-  catalogRevision: number;
   committedAt: string;
   facts: string;
 }>;
@@ -597,19 +596,18 @@ async function applyCollaborationEffect(
         return existing.outcome;
       }
       const facts = apply(handle);
-      const meta = laneRevisions(handle.db);
+      const revision = laneRevision(handle.db);
       const receipt: CollaborationEffectReceipt = {
         key: intent.key,
         requestHash: intent.requestHash,
-        collaborationRevision: meta.revision,
-        catalogRevision: meta.catalogRevision,
+        collaborationRevision: revision,
         committedAt: nowRfc3339(),
         facts,
       };
       handle.db
         .prepare(
           "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, request_hash, " +
-            "result_json, collaboration_revision, catalog_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, ?, ?, ?)",
+            "result_json, collaboration_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, ?, ?)",
         )
         .run(
           intent.key.operationId,
@@ -618,7 +616,6 @@ async function applyCollaborationEffect(
           intent.requestHash,
           JSON.stringify({ receipt, acknowledgedAt: null }),
           receipt.collaborationRevision,
-          receipt.catalogRevision,
           receipt.committedAt,
         );
       return { kind: "committed", receipt };
@@ -644,11 +641,11 @@ async function declineEffect(context: StoreContext, intent: CompositeIntent, err
         if (existing.requestHash !== intent.requestHash) throw intentConflict(intent, existing.requestHash);
         return existing.outcome;
       }
-      const meta = laneRevisions(handle.db);
+      const revision = laneRevision(handle.db);
       handle.db
         .prepare(
           "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, request_hash, " +
-            "result_json, collaboration_revision, catalog_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, ?, ?, ?)",
+            "result_json, collaboration_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, ?, ?)",
         )
         .run(
           intent.key.operationId,
@@ -656,8 +653,7 @@ async function declineEffect(context: StoreContext, intent: CompositeIntent, err
           intent.key.executionEpoch,
           intent.requestHash,
           JSON.stringify({ declined: { ...cause, at: nowRfc3339() } }),
-          meta.revision,
-          meta.catalogRevision,
+          revision,
           nowRfc3339(),
         );
       return { kind: "declined", cause };
@@ -879,7 +875,6 @@ function partialRefusal(input: {
         ? {}
         : {
             collaboration_revision: input.receipt.collaborationRevision,
-            catalog_revision: input.receipt.catalogRevision,
           }),
       recovery: input.recovery,
     },
@@ -1223,7 +1218,6 @@ async function runRemoteComposite<T>(
       key: intent.key,
       requestHash: intent.requestHash,
       collaborationRevision: 0,
-      catalogRevision: 0,
       committedAt: nowRfc3339(),
       facts: JSON.stringify({ remote: null }),
     };
@@ -1354,7 +1348,6 @@ async function runRemoteComposite<T>(
     key: intent.key,
     requestHash: intent.requestHash,
     collaborationRevision: 0,
-    catalogRevision: 0,
     committedAt: confirmedEntries.reduce((latest, entry) => (entry.updatedAt > latest ? entry.updatedAt : latest), ""),
     facts: JSON.stringify({
       remote: confirmedEntries.map((entry) => ({
@@ -1705,34 +1698,27 @@ function unreadLaneRefusal(operationId: string, error: unknown): ExecutionError 
   );
 }
 
-function laneRevisions(db: StoreDb): Readonly<{ revision: number; catalogRevision: number }> {
-  const withCatalog = (db.prepare("pragma table_info(collaboration_meta)").all() as Array<{ name?: unknown }>).some(
-    (column) => column.name === "catalog_revision",
-  );
-  const row = db
-    .prepare(`select revision${withCatalog ? ", catalog_revision" : ""} from collaboration_meta where id = 1`)
-    .get() as { revision?: unknown; catalog_revision?: unknown } | undefined;
+function laneRevision(db: StoreDb): number {
+  const row = db.prepare("select revision from collaboration_meta where id = 1").get() as
+    | { revision?: unknown }
+    | undefined;
   if (typeof row?.revision !== "number") throw corrupt("collaboration_meta.revision is unreadable");
-  return {
-    revision: row.revision,
-    catalogRevision: typeof row.catalog_revision === "number" ? row.catalog_revision : 0,
-  };
+  return row.revision;
 }
 
 function insertDeclineEffect(db: StoreDb, intent: StoredCompositeIntent, cause: DeclineCause): void {
-  const meta = laneRevisions(db);
+  const revision = laneRevision(db);
   const at = nowRfc3339();
   db.prepare(
     "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, request_hash, " +
-      "result_json, collaboration_revision, catalog_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, ?, ?, ?)",
+      "result_json, collaboration_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     intent.key.operationId,
     intent.key.executionStoreId,
     intent.key.executionEpoch,
     intent.requestHash,
     JSON.stringify({ declined: { ...cause, at } }),
-    meta.revision,
-    meta.catalogRevision,
+    revision,
     at,
   );
 }
