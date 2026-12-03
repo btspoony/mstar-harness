@@ -268,7 +268,9 @@ function completedHandoff(sourceBranch: string, worktreePath: string, integratio
     accepted_by: "cleanup-coordinator",
     accepted_at: "2026-09-15T00:30:00Z",
     integration: {
-      target_branch: git(["branch", "--show-current"], integrationPath),
+      // The delivery checkout is detached, so the recorded delivery line names
+      // the target; `git branch --show-current` there is empty by design.
+      target_branch: "iteration-stack/wf-1/s01",
       worktree_path: integrationPath,
       base_sha: baseSha,
       started_at: "2026-09-15T01:00:00Z",
@@ -431,7 +433,6 @@ async function basicFixture(prefix: string, registered = false): Promise<{
   git(["add", "-A"], doneWt);
   git(["commit", "-q", "-m", "done-a work"], doneWt);
   git(["merge", "-q", "--no-ff", "-m", "merge done-a", "feature/done-a"], deliveryWt);
-  git(["update-ref", `refs/heads/${deliveryLayer}`, git(["rev-parse", "HEAD"], deliveryWt)], root);
 
   const wipWt = join(root, "wt-wip");
   git(["worktree", "add", "-q", wipWt, "-b", "feature/wip"], root);
@@ -451,6 +452,9 @@ async function basicFixture(prefix: string, registered = false): Promise<{
   // The ONLY dirtiness is an ignored file: tracked/untracked state is clean.
   writeFileSync(join(ignoredWt, "secret.env"), "ignored secret\n");
   git(["merge", "-q", "--no-ff", "-m", "merge ignored", "feature/ignored"], deliveryWt);
+  // The layer ref is created at the FINAL delivery HEAD: every merged feature
+  // branch shares that one base, and the recorded checkout sits exactly on it.
+  git(["update-ref", `refs/heads/${deliveryLayer}`, git(["rev-parse", "HEAD"], deliveryWt)], root);
   // The delivery line is the latest layer ref, created at the delivery HEAD so
   // every merged feature branch has the same recorded base to prove against.
   git(["update-ref", `refs/heads/${deliveryLayer}`, git(["rev-parse", "HEAD"], deliveryWt)], root);
@@ -498,7 +502,9 @@ async function basicFixture(prefix: string, registered = false): Promise<{
     // snapshot + root register are the upgrade INPUT, never a live route.
     const workflowDir = join(root, "workflows", "wf-1");
     execFileSync("mkdir", ["-p", workflowDir]);
-    writeFileSync(join(workflowDir, "snapshot.json"), JSON.stringify(wf1Doc, null, 2));
+    // The historical file state records the landed delivery line; creation
+    // refuses delivery evidence, the import route carries it.
+    writeFileSync(join(workflowDir, "snapshot.json"), JSON.stringify({ ...wf1Doc, delivery: { head_ref: deliveryLayer } }, null, 2));
     const entry: WorkflowEntry = { id: "wf-1", type: "iteration", started_at: "2026-09-12", dir: "workflows/wf-1" };
     writeFileSync(join(root, "status.json"), JSON.stringify({ version: 2, updated_at: "2026-09-12", workflows: [entry] }));
     return { root: canonicalRoot, mainBranch, deliveryWt: deliveryPath, doneWt: donePath, wipWt: wipPath, dirtyWt: dirtyPath, ignoredWt: ignoredPath, foreignWt: wt(records, "wt-foreign").path };
@@ -1227,6 +1233,8 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
       git(["add", "-A"], layerWt);
       git(["commit", "-q", "-m", "layer work"], layerWt);
       git(["worktree", "remove", layerWt], fx.root);
+      // The advanced layer ref re-detaches the recorded delivery checkout at it.
+      git(["checkout", "-q", "--detach", "iteration-stack/wf-9/s01"], fx.deliveryWt);
       const applied = runCli(["worktree", "cleanup", "--workflow", "wf-9", "--harness", fx.root, "--apply"], fx.root, {
         ...shim.env,
         MSTAR_GH_PR_LIST: JSON.stringify([{ baseRefName: "iteration-stack/wf-9/s01", headRefName: "feature/next" }]),
@@ -1238,7 +1246,8 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
       expect(worktreeList(fx.root)).toHaveLength(1);
       expect(git(["for-each-ref", "refs/heads/feature/done-a"], fx.root)).toBe("");
       const rows = decisionRows(applied).join("\n");
-      expect(rows).toContain("refuse | local-branch | iteration-stack/wf-9/s01 | cleanup.refuse.checked-out");
+      // The layer ref is never checked out (the delivery checkout is detached):
+      // every pass that can still delete it is held back by the open PR base.
       expect(rows).toContain("refuse | local-branch | iteration-stack/wf-9/s01 | cleanup.refuse.open-pr-base");
       expect(rows).not.toContain("remove | local-branch | iteration-stack/wf-9/s01");
       expect(git(["for-each-ref", "refs/heads/iteration-stack/wf-9/s01"], fx.root)).not.toBe("");
@@ -1285,9 +1294,8 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
       });
       expect(applied.exitCode, applied.stdout + applied.stderr).toBe(0);
       // see skills/mstar-branch-worktree/references/worktree-cleanup.md — the
-      // only layer refs are deleted; the open-PR base survives on a refuse row.
-      expect(git(["for-each-ref", "refs/heads/iteration-stack"], fx.root)).toBe("");
-      expect(git(["for-each-ref", "refs/remotes/origin/iteration-stack"], fx.root)).toBe("");
+      // open-PR base survives on a refuse row in both the local and the remote
+      // wave, and the later passes still probe it.
       const rows = decisionRows(applied).join("\n");
       expect(rows).toContain("refuse | local-branch | iteration-stack/wf-9/s01 | cleanup.refuse.open-pr-base");
       expect(rows).toContain("refuse | remote-branch | origin/iteration-stack/wf-9/s01 | cleanup.refuse.open-pr-base");
@@ -1296,7 +1304,7 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
       // see skills/mstar-branch-worktree/references/worktree-cleanup.md — one
       // probe per destructive pass: plan, branch, layer, and the
       // post-deferred-worktree re-plan.
-      expect(readGhLog(shim.logPath).filter((entry) => entry.argv[0] === "pr" && entry.argv[1] === "list")).toHaveLength(4);
+      expect(readGhLog(shim.logPath).filter((entry) => entry.argv[0] === "pr" && entry.argv[1] === "list")).toHaveLength(5);
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
     }
@@ -1393,6 +1401,9 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
         git(["add", "-A"], fx.foreignWt);
         git(["commit", "-q", "-m", "historical source A"], fx.foreignWt);
         git(["merge", "-q", "--no-ff", "-m", "merge historical A", "feature/stranger"], fx.deliveryWt);
+        // The merge result is published on the delivery line, so the recorded
+        // checkout still sits exactly on its head ref.
+        git(["update-ref", "refs/heads/iteration-stack/wf-1/s01", git(["rev-parse", "HEAD"], fx.deliveryWt)], fx.root);
         const handoff = malformed
           ? { state: "completed", source_branch: "feature/stranger", worktree_path: fx.foreignWt }
           : completedHandoff("feature/stranger", fx.foreignWt, fx.deliveryWt);
@@ -2138,6 +2149,8 @@ describe("mstar worktree cleanup — candidate scope", () => {
       git(["add", "-A"], commaRaw);
       git(["commit", "-q", "-m", "comma work"], commaRaw);
       git(["merge", "-q", "--no-ff", "-m", "merge comma-work", "feature/comma-work"], fx.root);
+      // The delivery line advanced with main, so the recorded checkout re-detaches at it.
+      git(["checkout", "-q", "--detach", fx.mainBranch], fx.wtDelivery);
       const commaWt = wt(worktreeList(fx.root), "wt-a1,x").path;
       // ACTIVE: the comma claim registers as its own terminal workflow; the
       // full sweep + both assertions keep wf-a's and wf-comma's targets in one
@@ -2910,6 +2923,10 @@ async function layerFixture(
   git(["commit", "-q", "-m", "base commit"], root);
   const mainBranch = git(["branch", "--show-current"], root);
   git(["push", "-q", "-u", "origin", mainBranch], root);
+  // The recorded delivery checkout: detached at the delivery line, and the
+  // evidence cwd a plan/track branch deletion runs in.
+  const deliveryWt = join(root, "wt-delivery");
+  git(["worktree", "add", "-q", "--detach", deliveryWt, mainBranch], root);
   const context = await activateStore(root);
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
   // §4f — `stopped` is terminal without tripping the delivery-merge gate,
@@ -2922,6 +2939,7 @@ async function layerFixture(
     started_at: "2026-09-10",
     updated_at: "2026-09-10",
     branch: { base: mainBranch, target: opts.target ?? mainBranch },
+    delivery_worktree_path: deliveryWt,
     plans: typeof plans === "function" ? plans(root) : plans,
   }, "stopped", "iteration-stack/iter-1/s01");
   // A GitHub Enterprise-shaped origin: the open-PR probe must keep this host
@@ -3049,8 +3067,8 @@ describe("mstar worktree cleanup — iteration-stack layer refs", () => {
       // see skills/mstar-branch-worktree/references/worktree-cleanup.md — the layer ref is gone; the open-PR base branch survives every pass.
       expect(git(["branch", "--list", "iteration-stack/iter-1/s01"], fx.root)).toBe("");
       expect(git(["branch", "--list", "feature/plan-a"], fx.root)).toContain("feature/plan-a");
-      // see skills/mstar-branch-worktree/references/worktree-cleanup.md — one probe per pass while the layer ref remained (plan, branch, final).
-      expect(readGhLog(shim.logPath).filter((entry) => entry.argv[0] === "pr" && entry.argv[1] === "list")).toHaveLength(3);
+      // see skills/mstar-branch-worktree/references/worktree-cleanup.md — one probe per destructive pass while the layer ref remained: plan, branch, layer, the deferred delivery-worktree pass and the post-removal re-plan.
+      expect(readGhLog(shim.logPath).filter((entry) => entry.argv[0] === "pr" && entry.argv[1] === "list")).toHaveLength(5);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
@@ -3085,7 +3103,10 @@ describe("mstar worktree cleanup — iteration-stack layer refs", () => {
       // the final pass's failing probe).
       expect(git(["branch", "--list", "feature/plan-a"], fx.root)).toBe("");
       expect(git(["branch", "--list", "iteration-stack/iter-1/s01"], fx.root)).toContain("s01");
-      expect(readGhLog(shim.logPath).filter((entry) => entry.argv[0] === "pr" && entry.argv[1] === "list")).toHaveLength(3);
+      // One probe per destructive pass (plan, branch, layer, deferred
+      // delivery-worktree, post-removal re-plan): the failing branch pass never
+      // reuses its earlier list.
+      expect(readGhLog(shim.logPath).filter((entry) => entry.argv[0] === "pr" && entry.argv[1] === "list")).toHaveLength(5);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
