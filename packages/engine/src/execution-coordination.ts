@@ -215,20 +215,22 @@ function planCheckoutRoot(context: ExecutionContext, plan: PlanRow): string {
 
 function declaredInputRefs(context: ExecutionContext, plan: PlanRow): DocumentRef[] {
   const refs: DocumentRef[] = [];
-  if (isNonEmptyString(plan.file)) {
-    refs.push({ rootKind: "plans", path: isAbsolute(plan.file) ? plan.file : join(controlHarnessRoot(context), plan.file) });
-  }
-  const metadata = isPlainObject(plan.metadata) ? plan.metadata : {};
+  const harnessRoot = controlHarnessRoot(context);
+  const addHarness = (rootKind: DocumentRootKind, value: unknown): void => {
+    if (isNonEmptyString(value)) refs.push({ rootKind, path: isAbsolute(value) ? value : join(harnessRoot, value) });
+  };
   const add = (rootKind: DocumentRootKind, value: unknown): void => {
     if (isNonEmptyString(value)) refs.push({ rootKind, path: value });
   };
   const addAll = (rootKind: DocumentRootKind, value: unknown): void => {
     if (Array.isArray(value)) for (const entry of value) add(rootKind, entry);
   };
+  const metadata = isPlainObject(plan.metadata) ? plan.metadata : {};
+  addHarness("plans", plan.file);
   add("specs", metadata.primary_spec);
   addAll("specs", metadata.spec_refs);
-  add("iterations", metadata.iteration_compass);
-  addAll("iterations", metadata.iteration_refs);
+  addHarness("iterations", metadata.iteration_compass);
+  if (Array.isArray(metadata.iteration_refs)) for (const entry of metadata.iteration_refs) addHarness("iterations", entry);
   return refs;
 }
 

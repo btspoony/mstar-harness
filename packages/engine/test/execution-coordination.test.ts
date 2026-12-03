@@ -804,9 +804,24 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
 
   test("prepares with no pin when only process-local plan and compass inputs are declared", async () => {
     const fixture = await seededWorkflow("pin-process-local");
-    setPlanMetadata(fixture, OWN_PLAN, { iteration_compass: ".mstar/iterations/it-1/delivery-compass.md" });
+    setPlanMetadata(fixture, OWN_PLAN, { iteration_compass: "iterations/it-1/delivery-compass.md" });
 
     const receipt = await preparePlan(fixture, OWN_PLAN, "pin-process-local-1", undefined);
+    expect(receipt.data.coordination?.prepared).toBeDefined();
+    expect(receipt.data.frozenInput).toBeNull();
+  });
+
+  test("resolves a harness-relative compass under the control root", async () => {
+    const fixture = await seededWorkflow("pin-harness-compass");
+    const compass = join(fixture.context.harnessDir, "iterations", "it-1", "delivery-compass.md");
+    mkdirSync(dirname(compass), { recursive: true });
+    writeFileSync(compass, "# delivery compass\n");
+    setPlanMetadata(fixture, OWN_PLAN, {
+      iteration_compass: "iterations/it-1/delivery-compass.md",
+      iteration_refs: ["iterations/it-1/delivery-compass.md"],
+    });
+
+    const receipt = await preparePlan(fixture, OWN_PLAN, "pin-harness-compass-1", undefined);
     expect(receipt.data.coordination?.prepared).toBeDefined();
     expect(receipt.data.frozenInput).toBeNull();
   });
