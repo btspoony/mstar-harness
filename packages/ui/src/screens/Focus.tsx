@@ -25,7 +25,6 @@ import type { GateStepId, Tone } from "../view-model/status.ts";
 /** Every visible string this screen needs. Task 5 supplies them. */
 export type FocusCopy = {
   pageTitle: string;
-  /** The branch anchor labels, shared with the workflow screens. */
   branchBase: string;
   branchSource: string;
   branchTarget: string;

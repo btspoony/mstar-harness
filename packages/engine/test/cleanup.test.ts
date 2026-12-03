@@ -1,29 +1,3 @@
-/**
- * Engine cleanup planner tests — pure facts→decisions planner
- * (`planWorktreeCleanup`, one function, no `planBranchCleanup`).
- *
- * Contract sources (each test cites the contract it enforces):
- * - Locked interface + decision precedence + timing lanes: the planner's
- *   stable behavior contract — exact `cleanup.*` machine codes, values in /
- *   decisions out (see the src/cleanup.ts header).
- * - Non-terminal integration refuse is scoped to the integration owner, not
- *   to all children: a Done plan row under a running parent iteration is
- *   eligible without terminal close (first timing lane); a standalone plan
- *   needs the lifecycle terminal first.
- * - Checked-out guard applies to branch deletion, not to removal of the
- *   eligible owned worktree: dry-run prints worktree `remove` plus its
- *   branch `refuse` (`cleanup.refuse.checked-out`).
- * - Merged evidence: local membership from `mergedLocalBranches[base]`
- *   (plan/track → `delivery.head_ref`, standalone/integration →
- *   `branch.target`); remote evidence binds {branch, tip, base} —
- *   `prMerged: false` refuses even with ancestry, `null` permits the
- *   ancestor-only historical-residue route, a tip mismatch refuses (the
- *   evidence does not name the observed branch incarnation).
- * - Protected refs: default branch and every explicit `branch.base` across
- *   all supplied snapshots; a main worktree is never removed.
- * - Purity: values in / decisions out, one decision per target in input
- *   order, facts never mutated.
- */
 import { describe, expect, test } from "bun:test";
 import { planWorktreeCleanup, type CleanupFacts, type CleanupTarget } from "../src/cleanup.js";
 import type { WorkflowSnapshot } from "../src/workflow.js";

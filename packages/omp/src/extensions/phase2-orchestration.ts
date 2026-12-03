@@ -717,7 +717,6 @@ export default function phase2Orchestration(pi: ExtensionAPI): void {
 
   /* ---------------------------------------------------------- operations --- */
 
-  /** The engine's own coordinator-residency rule: main worktree, or the recorded delivery worktree. */
   const residencyRefusal = (ctx: ExtensionContext, deliveryWorktreePath: string | undefined): ToolOutcome | null => {
     const main = readMainWorktree(ctx.cwd);
     const allowed: string[] = [];

@@ -333,7 +333,6 @@ describe("evaluatePhaseGate — phase transitions on workflow snapshot input (ms
     expect(unprobed.exit.violations).toEqual(expect.arrayContaining([
       expect.objectContaining({ code: "EXIT_DELIVERY_HEAD_UNVERIFIABLE" }),
     ]));
-    // A standalone plan proves its branch tip, not a delivery line ref.
     const standalone = evaluatePhaseGate(
       { ...snapshotDoc({ "plan-a": "Done" }), type: "plan" },
       closed,

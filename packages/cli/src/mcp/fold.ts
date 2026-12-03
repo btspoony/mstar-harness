@@ -236,8 +236,6 @@ function familyDescription(
     const requirement = alternatives.length > 0
       ? `exactly one of ${alternatives.join(", ")}`
       : required.length === 0 ? "no required fields" : required.join(", ");
-    // A cross-field group the flat union cannot express (its members are not
-    // unconditionally required) still rides the one line that owns that action.
     const group = member.definition.inputDependencies;
     const groupNote = group === undefined ? "" : `; ${group.when}`;
     lines.push(`- ${actions[index]}: ${requirement}${payload}${groupNote}`);

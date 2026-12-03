@@ -1,19 +1,3 @@
-/**
- * Workflows list + detail transforms.
- *
- * IA §8.2: the list carries id, type, status, phase, plan `done/total`, started
- * and the branch anchors the row has; the detail carries the three anchors, the
- * dates, the plan table **and the catalog-pin badges**. The badges are returned because
- * the prototype's workflow list has a `Join badges` column and the prototype is this
- * interface's acceptance criterion; IA §8.1 had excluded them as join bookkeeping,
- * which described a different goal. Leases and adoption rows stay out — no screen has
- * a place for them. (Originally:) — a plan's
- * status already says whether it is being worked.
- *
- * The one badge that survives is `execution-unavailable`, because it is the
- * *reason* a state reads `unavailable`, not a log line. It travels as a reason
- * string, never as a decorative chip.
- */
 import type { WorkflowDTO, WorkflowListDTO, WorkflowPlanDTO } from "@mstar-harness/engine";
 
 import type { Resolved } from "./state.ts";

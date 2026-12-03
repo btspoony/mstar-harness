@@ -102,17 +102,9 @@ export type WorkflowCompoundOutcome = (typeof WORKFLOW_COMPOUND_OUTCOMES)[number
  * deliverable is, not a runtime artifact to fulfil with a sentence (§1).
  */
 export type WorkflowDeliveryEvidence = {
-  /** The lifecycle's current delivery head ref: for an iteration, the latest layer ref `iteration-stack/<workflow-id>/sNN` - the serial integration point. Absent until the first layer ref exists; it advances only through completion (`plan complete`) or a verified close-delta advance, never through anchor repair. */
   head_ref?: string;
-  /** The initial delivery base commit, pinned when the delivery worktree is selected: the first layer's base must equal it. */
   base_sha?: string;
-  /** The minimum accepted delivery result: every later base and the close must contain it, so a rewound head ref cannot drop accepted work. */
   head_sha?: string;
-  /**
-   * The close-delta proof a coordinator submits through `mstar workflow evidence`
-   * after every plan is Done: the verified serial merge (or close commit) that
-   * publishes the final layer ref. Consumed, never persisted.
-   */
   delivery_close?: WorkflowDeliveryCloseInput;
   compound?: { outcome: WorkflowCompoundOutcome; reason?: string };
   merge?: { commit?: string };
@@ -171,25 +163,6 @@ export function deliveryBranchOf(branch: unknown): string | undefined {
   return nonEmptyString(branch.source) ? branch.source : undefined;
 }
 
-/**
- * v3 workflow snapshot (`workflows/<id>/snapshot.json`). Plan rows carry
- * ordinary coordinator-managed metadata; `integration_merge_lease` is the
- * workflow-wide serial merge mutex.
- *
- * Delivery worktree path: the canonical member is `delivery_worktree_path` -
- * the dedicated delivery checkout, a detached-HEAD worktree whose HEAD the
- * delivery head ref names, distinct from the main worktree. The v1
- * `control_worktree_path` key has NO canonical member: legacy-only
- * documents stay readable through `readWorkflowSnapshot` (in-memory
- * normalization + medium migration diagnostic); writers emit only the
- * canonical shape - no dual writer.
- *
- * Notes dual-home SSOT: a plan row's `notes` array is the
- * LEGACY VERBATIM copy preserved at migrate time - the RUNTIME ledger is
- * `notes.jsonl` in the workflow dir (`migrate.ts` NOTES_LEDGER_FILE). New
- * notes append to the ledger only; row `notes` is read-only legacy and is
- * never a dual-write target, so the two never diverge by construction.
- */
 /**
  * The Prepare phase an iteration factually sits in before any plan executes.
  * Single source of truth for the free-form phase label: the registration
@@ -464,11 +437,6 @@ function validateNonEmptyString(
   }
 }
 
-/**
- * Delivery worktree path value check - shared by the canonical member
- * and the v1 read alias: empty, non-string, or relative (non-absolute)
- * values are rejected under one stable machine code.
- */
 function validateWorktreePathValue(violations: ValidationResult[], value: unknown, field: string): void {
   if (typeof value !== "string" || value.trim() === "" || !isAbsolute(value)) {
     violations.push(
@@ -725,11 +693,6 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
     if (!isPlainObject(doc.branch)) {
       violations.push(violation("medium", "workflow.snapshot.invalid-branch", "branch must be an object"));
     } else {
-      // `work` is the delivery branch a plan workflow records; `source` is the
-      // pre-rename spelling old rows still carry. The retired `integration`
-      // anchor is NOT a validated member: stored terminal values stay untouched
-      // and shape-unchecked, and the retired key is detected only at the
-      // active-write/reopen/import gates.
       for (const key of ["base", "work", "source", "target"] as const) {
         if (doc.branch[key] !== undefined && (typeof doc.branch[key] !== "string" || doc.branch[key].trim() === "")) {
           violations.push(violation("medium", "workflow.snapshot.invalid-branch", `branch.${key} must be a non-empty string`));
@@ -792,11 +755,6 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
   // the per-kind requirements at registration time.
   const terminalHeader = typeof doc.status === "string" && (WORKFLOW_TERMINAL_STATUSES as readonly string[]).includes(doc.status);
   if (!terminalHeader) {
-    // Retired integration-model keys refuse on an ACTIVE header only, ANY own
-    // `integration` property included (empty string or a non-string value is
-    // the same retired anchor): no write path may resurrect the anchor the
-    // delivery-head-ref model retired, while a terminal row keeps its stored
-    // value as history that nothing reads.
     const activeBranch = isPlainObject(doc.branch) ? doc.branch : {};
     if (activeBranch.integration !== undefined) {
       violations.push(
@@ -1314,7 +1272,6 @@ export type RegisterIterationWorkflowOptions = {
   harnessDir: string;
   /** Harness-relative compass ref recorded on the snapshot, e.g. `iterations/<id>/delivery-compass.md`. Required. */
   compassRef: string;
-  /** The iteration branch anchors. Both required; there is no integration anchor - the delivery head ref advances through completion. */
   branch: { base: string; target: string };
   /** Initial plan rows. At least one. Every row is written `status: "Todo"`. */
   rows: Array<{ id: string; title: string; file: string }>;

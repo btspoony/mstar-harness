@@ -786,7 +786,6 @@ const deliveryCloseSchema = z.object({
 const deliveryEvidenceSchema: z.ZodType<WorkflowDeliveryEvidence> = z.union([
   z.object({ ...deliveryEvidenceFields, compound: compoundEvidenceSchema }).strict(),
   z.object({ ...deliveryEvidenceFields, merge: mergeEvidenceSchema }).strict(),
-  // An iteration's verified close-delta advance (accepted only after every plan is Done).
   z.object({ delivery_close: deliveryCloseSchema }).strict(),
 ]);
 

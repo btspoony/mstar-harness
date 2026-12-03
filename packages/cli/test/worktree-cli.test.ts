@@ -1,26 +1,3 @@
-/**
- * CLI `mstar worktree check` — thin engine-backed wrapper over
- * `l1PreDispatchCheck` (main-worktree residency + delivery topology +
- * feature/lease isolation) and `l2PreDispatchCheck` (parallel writable
- * tracks) — mstar-branch-worktree L1/L2 tables.
- * A sibling `worktree qc-alignment` group verifies assignment alignment
- * fields independently of worktree isolation and topology.
- *
- * L1 input comes from the workflow snapshot through the canonical reader
- * (`readWorkflowSnapshot` — the v1 `control_worktree_path` key is accepted as
- * an in-memory alias with a medium migration advisory): prepared plan metadata
- * (`worktree_path`, `working_branch`), the recorded `delivery_worktree_path`
- * (a detached checkout) + `delivery.head_ref`, and the Git-derived main
- * worktree. The delivery checkout is derived from the workflow state; there
- * is no caller-supplied path selector.
- * `--main-branch` transports the RECORDED main-worktree branch (plan
- * header); the expectation falls back to the explicit `branch.base`, never
- * to the branch observed at check time. Process-harness resolution starts
- * at the verified main worktree, so a tracked-results `.mstar/` in a linked
- * feature checkout cannot win discovery. L2 is unchanged.
- *
- * Exit codes: 0 = OK, 1 = violations / status errors, 2 = usage.
- */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -88,13 +65,6 @@ function worktreeFixture(root: string): string {
   return linked;
 }
 
-/**
- * Three-domain topology fixture: main repo at `root` on its default branch
- * (the recorded residency), a feature worktree at `root/linked` on
- * `feature/plan-a` (optionally nested under an arbitrary folder — the
- * documented `.worktrees` layout), and the dedicated DETACHED delivery
- * worktree at `root/delivery`.
- */
 function topologyFixture(
   root: string,
   opts: { nested?: boolean } = {},
@@ -181,7 +151,6 @@ function snapshotDoc(plans: unknown[], extra: Record<string, unknown> = {}): Rec
   };
 }
 
-/** Full-iteration snapshot over a topology: branch anchors + delivery path. */
 function iterationSnapshotDoc(
   topo: ReturnType<typeof topologyFixture>,
   plans: unknown[],
@@ -194,7 +163,6 @@ function iterationSnapshotDoc(
   });
 }
 
-/** Standalone-plan snapshot: main vs feature only (no delivery topology). */
 function standaloneSnapshotDoc(mainBranch: string, plans: unknown[], extra: Record<string, unknown> = {}): Record<string, unknown> {
   return snapshotDoc(plans, { type: "plan", branch: { base: mainBranch }, ...extra });
 }
@@ -436,13 +404,9 @@ describe("mstar worktree check — lifecycle-owned branches from ALL active work
   test("a sibling active workflow's plan branch is attributed when main differs from the recorded expectation", () => {
     const root = tmpRoot("mstar-wt-l1-sibling-int-");
     try {
-      // Standalone governing plan (no delivery topology of its own).
       const linked = worktreeFixture(root);
       const mainBranch = git(["branch", "--show-current"], root);
       writeSnapshot(root, standaloneSnapshotDoc(mainBranch, [PLAN_A(linked)]));
-      // A second ACTIVE workflow whose plan row works on the branch main
-      // currently sits on — the ownership evidence must come from the
-      // sibling snapshot, not only the governing one.
       writeSnapshot(root, snapshotDoc(
         [{ id: "plan-sibling", title: "Sibling plan", file: "plans/plan-sibling.md", status: "InProgress", metadata: { working_branch: mainBranch } }],
         { id: "wf-2", type: "plan", branch: { base: mainBranch, target: mainBranch } },

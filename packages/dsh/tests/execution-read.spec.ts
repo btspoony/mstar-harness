@@ -302,7 +302,6 @@ describe('execution-dsh-read — the DSh source reads the authority, never the r
       { id: 'wf-beta', planId: 'plan-beta' },
     ])
 
-    // Rung 1 (cwd): the lifecycle owning the delivery worktree, from DB state.
     const byCwd = await readExecutionWorkflowSource({ harnessDir }, { cwd: join(worktree, 'src') })
     expect(byCwd.kind === 'active' ? byCwd.workflowId : null).toBe('wf-alpha')
 

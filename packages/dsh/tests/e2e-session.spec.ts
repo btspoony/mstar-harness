@@ -182,14 +182,6 @@ Do the thing, evidence-first.
 `
 }
 
-/**
- * Build the real topology the row-scope gate re-verifies and seed the plan row
- * through the public producers: the app root is a git repo on `main`, plus a
- * dedicated delivery checkout and the plan's feature worktree. The row's
- * recorded scope names the feature checkout, so a scope-bearing row has real
- * checkouts rather than absolute-looking placeholders. Returns the feature
- * path the Assignment must name to match.
- */
 async function seedScopedRow(app: BootResult): Promise<string> {
   const root = app.root
   execFileSync('git', ['init', '-q', '-b', 'main', root])

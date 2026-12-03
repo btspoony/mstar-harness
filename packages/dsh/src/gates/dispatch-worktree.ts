@@ -117,14 +117,6 @@ export function worktreeL2Violations(entries: Map<string, FrontmatterEntry> | nu
   return violations
 }
 
-/**
- * The selected ACTIVE workflow graph for synchronous dispatch consumers.
- * `readExecutionWorkflowSource` materializes its plan rows and delivery
- * topology from the execution store; coordination files are never read here.
- * `unreadable` distinguishes an unavailable/ambiguous authority from an
- * ordinary workspace with no active workflow so each gate preserves its
- * established refusal or no-op behavior.
- */
 interface ActiveSnapshotRead {
   /** The snapshot's plan rows ([] when the doc has no plans array); null when the read did not reach the rows. */
   rows: Record<string, unknown>[] | null

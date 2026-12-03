@@ -1861,9 +1861,6 @@ describe("execution-domain: \u00A73 workflow creation, sealed input and authorit
   });
 
   test("refuses a creation whose plan row carries the retired integration metadata, writing nothing", async () => {
-    // Raw creation admission applies the same retired-metadata guard as the
-    // plan UPDATE boundary: without it the raw INSERT could store the keys the
-    // schema-25 migration stripped, stranding the row for its next transition.
     const { context } = await freshStore("domain-retired-metadata");
     const initialized = await readExecutionState(context);
     await registerPlan(context, "p-1");
@@ -1877,8 +1874,6 @@ describe("execution-domain: \u00A73 workflow creation, sealed input and authorit
       code: "execution.canonical-value",
       message: expect.stringContaining("retired integration metadata"),
     });
-    // No registry membership and no plan row was written — the refusal rolled
-    // the whole creation transaction back.
     const after = executionFootprint(context);
     expect(after).toEqual(before);
     expect(after.registry).toBe(0);

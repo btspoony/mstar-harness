@@ -2564,10 +2564,9 @@ export const MIGRATION_25_SQL = `
 
 /**
  * Migration 25's same-transaction layout pre-step: drop the retired
- * `projection_workflows.branch_integration` member only when the table
- * actually carries it. A missing table (pragma returns no rows) or a table
- * created without the member already IS this version's end state, so there is
- * nothing to drop - and no unconditional `drop column` may fail the batch.
+ * `projection_workflows.branch_integration` member only when the table actually
+ * carries it, so no unconditional `drop column` fails the batch.
+ * see docs/specs/architecture/store-authority.md
  */
 function prepareDeliveryHeadRef(db: StoreDb): void {
   const columns = db.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: unknown }>;
@@ -2577,21 +2576,12 @@ function prepareDeliveryHeadRef(db: StoreDb): void {
 }
 
 /**
- * The JSON half of migration 25, running in the SAME exclusive transaction as
- * the version row.
- *
- * Gate first: a `type: iteration` row in a non-terminal status whose header
- * still carries `branch.integration` is an ACTIVE workflow registered under the
- * retired integration model. No automatic conversion exists - converting
- * mid-flight would change what its recorded completion evidence means - so the
- * upgrade refuses naming each such workflow and its two recoveries, and the
- * whole schema + JSON cutover rolls back untouched.
- *
- * Rows that pass keep terminal history byte-identical (a terminal row's
- * `branch.integration` value is inert provenance nothing reads, and no
- * migration rewrites it). A non-terminal row renames its recorded checkout
- * `integration_worktree_path` -> `delivery_worktree_path`: same fact, the
- * delivery model's canonical member, now a detached-HEAD worktree.
+ * The JSON half of migration 25, in the SAME exclusive transaction as the
+ * version row: an ACTIVE iteration still carrying `branch.integration` refuses
+ * the upgrade (no automatic conversion; the whole cutover rolls back), and a
+ * passing non-terminal row renames `integration_worktree_path` to
+ * `delivery_worktree_path`.
+ * see docs/specs/architecture/store-authority.md
  */
 function normalizeDeliveryHeadAnchors(db: StoreDb): void {
   const tables = tableNamesOn(db);
@@ -2640,11 +2630,9 @@ function normalizeDeliveryHeadAnchors(db: StoreDb): void {
   }
   const update = db.prepare("update execution_workflows set state_json = ? where workflow_id = ?");
   for (const { workflowId, state } of renames) update.run(JSON.stringify(state), workflowId);
-  // The retired anchor also lived in every iteration plan row's metadata
-  // (`spec_integration_branch` / `merge_target`). Strip exactly those two keys
-  // from stored plan state in the same transaction — every other plan fact,
-  // id and revision is preserved, and a terminal workflow's header stays
-  // byte-inert as before.
+  // Strip exactly `spec_integration_branch` / `merge_target` from stored plan
+  // state in the same transaction; every other plan fact stays as stored.
+  // see docs/specs/architecture/store-authority.md
   const plans = db
     .prepare("select workflow_id, plan_id, state_json from execution_plans")
     .all() as Array<{ workflow_id?: unknown; plan_id?: unknown; state_json?: unknown }>;

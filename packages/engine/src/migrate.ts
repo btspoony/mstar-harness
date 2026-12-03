@@ -146,14 +146,6 @@ type CompassInfo = {
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-/**
- * Root-metadata keys lifted to FIRST-CLASS fields on the active iteration
- * snapshot. `harness_root` is deliberately NOT here: it is note-only
- * (`legacy_metadata.harness_root_note`, value dropped as redundant) — see
- * `applyRootMetadataLift`. `spec_integration_branch` is deliberately NOT here
- * either: the integration anchor is retired, so the legacy value survives only
- * as `legacy_metadata.spec_integration_branch` history.
- */
 const ROOT_METADATA_LIFT_KEYS: Record<string, true> = {
   plan_parallelism: true,
   worktree_mode: true,
@@ -229,11 +221,6 @@ function scanCompasses(harnessDir: string, acknowledgedCompassSkips: ReadonlySet
     // treatment.
     let info;
     try { info = lstatSync(compassPath); } catch { continue; } // missing: not an iteration
-    // One refusal text for every non-regular shape (static or raced), naming all
-    // supported continuations plus the route that skips legacy imports entirely.
-    // The STATIC shape is a stable source fact (a plain Error); the RACED shape
-    // is typed `CompassContentRaceError` at the losing comparison, so only an
-    // actual probe→read change can ever be caught as one.
     const refusalPath = JSON.stringify(compassPath);
     const notRegularMessage =
       `refusing to convert: compass ${refusalPath} is not a regular in-root file (a linked or special path is never read); replace it with a regular file to keep this iteration's grouping, rerun store upgrade with \`--ack-skip-compass ${entry.name}\` to leave the compass unread and convert the plans it registered as standalone rows (the loss is reported in the receipt), or remove it to convert those plans as standalone rows; to explicitly start WITHOUT any legacy imports, use \`store init --harness <new-empty-control-root>\`; existing stores and all legacy bytes remain untouched.`;
@@ -253,9 +240,6 @@ function scanCompasses(harnessDir: string, acknowledgedCompassSkips: ReadonlySet
     try {
       fd = openSync(compassPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
       const opened = fstatSync(fd);
-      // The probe classified a regular leaf; a non-regular descriptor or a
-      // dev/ino mismatch is the leaf swapping under this read — a race, typed
-      // as such at this losing comparison.
       if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino) {
         throw new CompassContentRaceError(notRegularMessage);
       }
@@ -263,10 +247,6 @@ function scanCompasses(harnessDir: string, acknowledgedCompassSkips: ReadonlySet
     } catch (error) {
       if (error instanceof CompassContentRaceError) throw error;
       const code = (error as NodeJS.ErrnoException).code;
-      // A link raced into the open window refuses exactly like a static one
-      // (typed: the probe saw a regular leaf); a leaf that vanished after the
-      // probe is a changed source, not an absent one. Other read errors keep
-      // the established "not an iteration" treatment.
       if (code === "ELOOP") throw new CompassContentRaceError(notRegularMessage);
       if (code === "ENOENT") {
         throw new CompassContentRaceError(

@@ -249,15 +249,12 @@ describe("validateWorkflowSnapshot — schema basics", () => {
       const { ended_at: _ended, ...rest } = validSnapshot({ status: "running", branch });
       return rest;
     };
-    // Any own `integration` property is the retired anchor — the retired value,
-    // an empty string and a non-string alike refuse the active write.
     for (const integration of ["iteration/legacy", "", 42, null]) {
       expectViolations(
         validateWorkflowSnapshot(active({ base: "main", integration, target: "main" })),
         "workflow.snapshot.retired-integration-anchor",
       );
     }
-    // A terminal header keeps its stored anchor as inert history nothing reads.
     expect(validateWorkflowSnapshot(validSnapshot({ branch: { base: "main", integration: "", target: "main" } })).ok).toBe(true);
     expect(validateWorkflowSnapshot(validSnapshot({ branch: { base: "main", integration: 42, target: "main" } })).ok).toBe(true);
   });

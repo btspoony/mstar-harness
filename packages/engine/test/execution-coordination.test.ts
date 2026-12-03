@@ -940,16 +940,10 @@ function mergeInto(integration: string, sourceSha: string, message: string): str
   return execFileSync("git", ["-C", integration, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 }
 
-/** Advance one layer ref to a commit, as a completing coordinator publishes it. */
 function publishLayerRef(repo: string, ref: string, sha: string): void {
   execFileSync("git", ["-C", repo, "update-ref", `refs/heads/${ref}`, sha], { stdio: ["ignore", "ignore", "ignore"] });
 }
 
-/**
- * A real iteration fixture: one workflow with two rows, a real source checkout
- * per row on its own branch, and a real DETACHED delivery worktree with its
- * layer ref. The store's snapshot names the delivery worktree.
- */
 async function realIterationFixture(label: string): Promise<Fixture & { integrationPath: string; sourceSha: string; baseSha: string; deliveryRef: string }> {
   const fixture = await seededWorkflow(label, { plans: [OWN_PLAN, PEER_PLAN] });
   const { context } = fixture;
@@ -1233,8 +1227,6 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
       workingBranch: `feature/${OWN_PLAN}`,
     });
     await progressPlan(fixture, OWN_PLAN, "progress-int-start", "InProgress");
-    // The operator performs the real serial merge in the detached worktree and
-    // publishes it under the layer ref before completing.
     const resultSha = mergeInto(fixture.integrationPath, sourceSha, "Merge plan-a");
     publishLayerRef(dirname(context.harnessDir), deliveryRef, resultSha);
     // Insert THIS attempt's own merge claim directly (the DB route has no
@@ -1279,8 +1271,6 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
       operations: (before.operations as number) + 1,
     });
 
-    // A changed delivery triple under the same operation id is a DIFFERENT
-    // semantic request: it must conflict, never replay the accepted receipt.
     const conflictingToken = await planTokenOf(fixture, OWN_PLAN);
     const conflicting = await refusalOf(() => planCall(fixture, OWN_PLAN, "complete-int", conflictingToken, {
       kind: "complete",
@@ -1333,27 +1323,22 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     const before = footprint(context);
     const beforeDelivery = deliveredState();
 
-    // A genuinely missing layer ref publishes nothing, even if its name is owned.
     execFileSync("git", ["-C", repo, "update-ref", "-d", `refs/heads/${deliveryRef}`], { stdio: ["ignore", "ignore", "ignore"] });
     const missing = await attempt("complete-delivery-missing", { base_sha: baseSha, result_sha: resultSha, layer_ref: deliveryRef });
     expect(missing.code).toBe("coordination.delivery-diverged");
     expect(missing.message).toContain("does not exist as a local ref");
 
-    // Another namespace holding the name (a tag at the expected OID) is not the
-    // local head the layer ref is: the exact ref lookup sees no branch.
     execFileSync("git", ["-C", repo, "update-ref", `refs/tags/${deliveryRef}`, resultSha], { stdio: ["ignore", "ignore", "ignore"] });
     const tagOnly = await attempt("complete-delivery-tag-only", { base_sha: baseSha, result_sha: resultSha, layer_ref: deliveryRef });
     expect(tagOnly.code).toBe("coordination.delivery-diverged");
     expect(tagOnly.message).toContain("does not exist as a local ref");
     execFileSync("git", ["-C", repo, "update-ref", "-d", `refs/tags/${deliveryRef}`], { stdio: ["ignore", "ignore", "ignore"] });
 
-    // An owned ref that resolves, but not to the recorded result.
     publishLayerRef(repo, deliveryRef, baseSha);
     const beside = await attempt("complete-delivery-beside", { base_sha: baseSha, result_sha: resultSha, layer_ref: deliveryRef });
     expect(beside.code).toBe("coordination.delivery-diverged");
     expect(beside.message).toContain("resolves to");
 
-    // An otherwise-valid result whose two parents are reversed.
     const reversed = execFileSync("git", ["-C", fixture.integrationPath, "-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", `${resultSha}^{tree}`, "-p", sourceSha, "-p", baseSha, "-m", "reversed parents"], { encoding: "utf8" }).trim();
     publishLayerRef(repo, deliveryRef, reversed);
     execFileSync("git", ["-C", fixture.integrationPath, "checkout", "-q", "--detach", reversed], { stdio: ["ignore", "ignore", "ignore"] });
@@ -1361,7 +1346,6 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     expect(reversedRefusal.code).toBe("coordination.delivery-diverged");
     expect(reversedRefusal.message).toContain("exact two-parent merge");
 
-    // A branch-attached delivery worktree is not the delivery workspace.
     publishLayerRef(repo, deliveryRef, resultSha);
     execFileSync("git", ["-C", fixture.integrationPath, "checkout", "-q", "--detach", resultSha], { stdio: ["ignore", "ignore", "ignore"] });
     execFileSync("git", ["-C", fixture.integrationPath, "checkout", "-q", "-b", "feature/attached"], { stdio: ["ignore", "ignore", "ignore"] });
@@ -1370,13 +1354,9 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     expect(attached.message).toContain("never branch-attached");
     execFileSync("git", ["-C", fixture.integrationPath, "checkout", "-q", "--detach", resultSha], { stdio: ["ignore", "ignore", "ignore"] });
 
-    // Every refusal wrote nothing: plan rows, workflow header and lease alike.
     expect(footprint(context)).toEqual(before);
     expect(deliveredState()).toEqual(beforeDelivery);
 
-    // The exact published merge records the delivery block and advances the
-    // workflow's delivery line to the layer ref and its accepted result. The
-    // permitted `refs/heads/` spelling persists as the canonical short name.
     const completed = await planCall(fixture, OWN_PLAN, "complete-delivery-exact", await planTokenOf(fixture, OWN_PLAN), {
       kind: "complete", evidence,
       delivery: { base_sha: baseSha, result_sha: resultSha, layer_ref: `refs/heads/${deliveryRef}` },
@@ -1397,7 +1377,6 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
       workingBranch: `feature/${OWN_PLAN}`,
     });
     await progressPlan(fixture, OWN_PLAN, "progress-delivery-line", "InProgress");
-    // The workflow records a delivery line AHEAD of the worktree's base.
     execFileSync("git", ["-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "line moved"], { stdio: ["ignore", "ignore", "ignore"] });
     const accepted = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     const previousRef = `iteration-stack/${WORKFLOW_ID}/previous`;
@@ -1414,9 +1393,6 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
       delivery: { base_sha: baseSha, result_sha: resultSha, layer_ref: deliveryRef },
     });
     const before = footprint(context);
-    // A side merge whose base is another descendant of the accepted floor (but
-    // not the observed tip) cannot skip the forward compound work: the merge
-    // itself is exact, so only the tip comparison can refuse it.
     const sideTree = execFileSync("git", ["-C", repo, "rev-parse", `${accepted}^{tree}`], { encoding: "utf8" }).trim();
     const sideBase = execFileSync("git", ["-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", sideTree, "-p", accepted, "-m", "side work"], { encoding: "utf8" }).trim();
     execFileSync("git", ["-C", fixture.integrationPath, "checkout", "-q", "--detach", sideBase], { stdio: ["ignore", "ignore", "ignore"] });
@@ -1431,13 +1407,10 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     expect(beside.message).toContain("is not the current delivery tip");
     expect(footprint(context)).toEqual(before);
 
-    // A base that DOES contain the accepted result passes preflight; rewinding the
-    // recorded head ref in the witness gap is caught by the transaction re-read.
     withRaw(context, (db) => {
       db.prepare("update execution_workflows set state_json = json_set(state_json, '$.delivery.base_sha', ?) where workflow_id = ?")
         .run(accepted, WORKFLOW_ID);
     });
-    // Build this attempt's merge on the accepted result.
     execFileSync("git", ["-C", fixture.integrationPath, "checkout", "-q", "--detach", accepted], { stdio: ["ignore", "ignore", "ignore"] });
     const basedResult = mergeInto(fixture.integrationPath, sourceSha, "Merge plan-a onto the line");
     publishLayerRef(repo, deliveryRef, basedResult);
@@ -1469,8 +1442,6 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
       workingBranch: `feature/${OWN_PLAN}`,
     });
     await progressPlan(fixture, OWN_PLAN, "progress-delivery-forward", "InProgress");
-    // The accepted floor is the worktree's start; a compound commit then advances
-    // the observed line beyond it.
     const previousRef = `iteration-stack/${WORKFLOW_ID}/previous`;
     publishLayerRef(repo, previousRef, baseSha);
     withRaw(context, (db) => {

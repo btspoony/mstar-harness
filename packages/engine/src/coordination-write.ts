@@ -428,12 +428,6 @@ function storedAcceptanceOf(record: Record<string, unknown>): Record<string, unk
   return isPlainObject(member) ? member : undefined;
 }
 
-/**
- * The delivery member of one stored completion record, whichever spelling the
- * row carries: new rows write `delivery`, rows imported from the retired
- * integration model carry `integration`. Like `storedAcceptanceOf`, this is the
- * ONE read-side acknowledgement of the legacy key — writes never emit it.
- */
 function storedDeliveryOf(record: Record<string, unknown>): Record<string, unknown> | undefined {
   if (record.delivery !== undefined && record.integration !== undefined) return undefined;
   const member = record.delivery ?? record.integration;
@@ -492,9 +486,6 @@ function validateCompletionRecord(value: unknown, what: string, route: RowValida
     violations.push(invalid("coordination.row.completion-field", `${what}.delivery is required for verified integration delivery`));
   }
   if (delivery !== undefined) {
-    // The retired integration model recorded the merge target and its checkout
-    // beside the pair; the delivery block records only the merge and the layer
-    // ref that publishes it, because both addresses live on the workflow header.
     const key = value.delivery !== undefined ? "delivery" : "integration";
     const fields = key === "delivery"
       ? ["base_sha", "result_sha", "layer_ref"]

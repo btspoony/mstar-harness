@@ -527,13 +527,6 @@ function deliveryArgs(input: PlanInput): string[] {
     ? []
     : ["--delivery-base-sha", input.deliveryBaseSha, "--delivery-result-sha", input.deliveryResultSha, "--delivery-layer-ref", input.deliveryLayerRef];
 }
-/**
- * The direct completion the coordinator records after QC and PM acceptance, and the real Git
- * integration: the evidence payload (JSON file or inline), plus the optional
- * already-performed serial merge and its layer ref that an iteration row names.
- * Both are the engine's own `CompletionEvidence` / `DeliveryResultInput`; any
- * partial triple is a caller-input refusal rather than a silently half-stated merge.
- */
 function completeOperation(input: PlanInput): PlanCoordinationOperation {
   const evidence = jsonObject(input.evidence ?? payloadFromFile(input.file, "file"), "evidence");
   const supplied = [input.deliveryBaseSha, input.deliveryResultSha, input.deliveryLayerRef].filter((value) => value !== undefined);
@@ -801,10 +794,6 @@ function optionHelpFor(verb: (typeof commandNames)[number]): Partial<Record<stri
     // one a file payload and an inline --evidence value meet.
     evidence: `Completion evidence JSON object (--file <absolute-json> or inline). New completions require acceptance.gate pm-acceptance; mandatory is accepted only for an exact historical receipt replay. ${EVIDENCE_PATH_DESCRIPTION}`,
     file: `Completion evidence JSON file (absolute path); its qc.reports[], qc.consolidated, acceptance.report and evidence_paths[] values are evidence paths. ${EVIDENCE_PATH_DESCRIPTION}`,
-    // One delivery group: the iteration route states all three or none, and the
-    // engine refuses any partial triple before it reads Git. Omitting the group
-    // is valid only on a non-iteration route, whose completion proves the merge
-    // from the delivery anchors instead.
     deliveryBaseSha: "Delivery group member: the serial merge's base commit. Supply all three of --delivery-base-sha, --delivery-result-sha and --delivery-layer-ref; omitting all three is valid only on a non-iteration route (a standalone plan workflow), because an iteration completion requires the group.",
     deliveryResultSha: "Delivery group member: the exact two-parent merge commit. Supply all three of --delivery-base-sha, --delivery-result-sha and --delivery-layer-ref; omitting all three is valid only on a non-iteration route (a standalone plan workflow), because an iteration completion requires the group.",
     deliveryLayerRef: "Delivery group member: the workflow-owned layer ref iteration-stack/<workflow-id>/sNN publishing that merge. Supply all three of --delivery-base-sha, --delivery-result-sha and --delivery-layer-ref; omitting all three is valid only on a non-iteration route (a standalone plan workflow), because an iteration completion requires the group.",
@@ -847,9 +836,6 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
         : verb === "complete"
           ? inputSchema.extend({ evidence: completionEvidenceSchema.optional() })
           : inputSchema,
-      // The delivery group is all-or-none. Published as JSON Schema
-      // `dependentRequired` so the machine contract states it; the command's own
-      // triple check stays the runtime enforcement.
       ...(verb === "complete" ? {
         inputDependencies: {
           members: ["deliveryBaseSha", "deliveryResultSha", "deliveryLayerRef"],

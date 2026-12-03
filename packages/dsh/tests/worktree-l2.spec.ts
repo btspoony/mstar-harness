@@ -279,8 +279,6 @@ describe('pre-step iteration gate — catalog composition (REAL-composition boot
       violations: [],
     })
     expect(payload.iteration!.gate.entry.violations.map((v) => v.code)).toContain('PLAN_NOT_DONE')
-    // Boot-time evaluation passes NO git probes (documented in
-    // iterationGateSource): the exit delivery-head/PR-base items are unverifiable.
     const exitCodes = payload.iteration!.gate.exit.violations.map((v) => v.code)
     expect(exitCodes).toContain('EXIT_DELIVERY_HEAD_UNVERIFIABLE')
     expect(exitCodes).toContain('EXIT_PR_BASE_UNVERIFIABLE')
@@ -629,15 +627,6 @@ describe('dispatch gate — worktree L1 delivery topology (canonical reader + fu
     metadata: { ...metadata, worktree_path: worktree, working_branch: branch },
   })
 
-  /**
-   * Real git topology for the full L1 input (the worktree-write model):
-   * the temp repo IS the main worktree on the recorded base branch `main`,
-   * plus a dedicated detached delivery checkout and a feature worktree for
-   * the row. The engine's residency / pairwise
-   * Git-checkout-identity / branch probes run REAL git against these paths
-   * (plain directories would fail the probes — the old fixtures could not
-   * observe topology at all).
-   */
   function seedL1Topology(root: string): { delivery: string; feature: string } {
     git(['init', '-q', '-b', 'main'], root)
     git(['config', 'user.email', 'l1-fixture@example.com'], root)
@@ -712,10 +701,6 @@ Do the thing, evidence-first.
     const { feature } = seedL1Topology(root)
     const app = booted = await bootApp({ root, dispatchBinding: 'qc-specialist' })
     const advisories = captureAdvisories(app.ctx)
-    // `type: 'plan'` with no delivery fields: the engine checks main
-    // residency vs feature only; base anchor `main` matches the main
-    // worktree, the row scope matches the assignment — no worktree codes
-    // and no row-scope violations.
     await seedL1Snapshot(app.harnessDir, { branch: { base: 'main' } }, planWithScope(feature, 'feature/a'))
 
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(l1Assignment(feature)), defaultAllow)

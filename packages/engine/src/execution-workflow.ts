@@ -1,76 +1,27 @@
 /**
  * execution-workflow.ts — the DB transport of WORKFLOW-LEVEL lifecycle
- * transitions and coordinator recovery (primary spec §2.3/§3/§4.1/§4.2).
+ * transitions and coordinator recovery. One accepted operation is one
+ * transaction; plan-scoped operations live in the plan transport, which owns
+ * every plan-scoped identity.
  *
- * W1–W4 built the plan-operation half of the execution authority: one accepted
- * plan operation is one transaction. This module adds the workflow's own half —
- * the phase, lifecycle, execution-policy, delivery-worktree and delivery
- * transitions of one lifecycle — plus the named recovery route for the
- * workflow's coordinator identity. Plan-scoped operations live in the plan
- * transport; this module owns no plan-scoped identity of its own.
+ * Everything load-bearing is REUSED: the phase transition runs
+ * `evaluatePhaseGate` over the lifecycle's own registered compass and committed
+ * plan rows (never a caller verdict), the lifecycle transition runs the existing
+ * terminal rules, and the delivery-worktree transition runs the existing
+ * worktree validators: an existing checkout of THIS repository, distinct from
+ * the main/control checkout, DETACHED (the delivery worktree has no branch
+ * identity). Every external read happens BEFORE SQLite ownership; the
+ * transaction re-checks only the facts it still stands on.
  *
- * Everything load-bearing is REUSED, never re-expressed:
- *
- * - the phase transition runs the existing `evaluatePhaseGate` over the
- *   lifecycle's own registered compass and its committed plan rows, so a phase
- *   the gate does not currently produce is refused (a skipped phase is not a
- *   transition this route can perform) and no caller-supplied gate verdict is
- *   ever read;
- * - the lifecycle transition runs the existing terminal rules: every owned row
- *   `Done`, the existing delivery-evidence consultation for a `completed` close
- *   (`verifyDeliveryEvidence` — pure evidence rules plus the local Git merge
- *   proof, run HERE and only here; the read-only Phase-6 gate reads the stored
- *   terminal facts), and the existing terminal invariant that a terminal
- *   lifecycle owns no execution or integration lease;
- * - the delivery transition runs the existing structural validator only: the
- *   delivery evidence records the compound disposition and the optional provider
- *   merge commit, never a copy of the branch anchors (contract §4c/§4f);
- * - the delivery-worktree transition runs the existing worktree validators
- *   (`readMainWorktree` / `probeCheckoutRoot` / `isDistinctCheckout`) with the
- *   same rule the Prepare amendment applies: an existing checkout of THIS
- *   repository, distinct from the main/control checkout, DETACHED (never on a
- *   branch - the delivery worktree has no branch identity);
- * - identity is never rekeyed: `id`, `type`, `started_at`, `project`,
- *   `delivery_kind` and `completion_policy` are not writable through this route
- *   at all; the branch anchors (`branch.base` / `branch.work` / `branch.target`)
- *   are writable ONLY through the guarded `delivery-anchors` member, which names
- *   exactly those fields, requires a reason and stays under the workflow CAS
- *   token. The candidate header is validated by the existing snapshot validator
- *   before it is stored.
- *
- * §4.1 discipline: every external read (the canonical compass bytes, the Git
- * probes) happens BEFORE SQLite ownership, so a transition never decides
- * against evidence it did not read; the transaction re-checks the facts it
- * still stands on (the registered checkout is a path fact) rather than
- * re-reading document bytes.
- *
- * Coordinator recovery is deliberately NOT a silent lease steal and NOT a
- * second `bind`:
- *
- * - the trusted caller must be a coordinator of the addressed workflow, and a
- *   different active coordinator is never replaced; the only live identity it
- *   may replace is the exact named holder covered by stop evidence;
- * - the workflow token is the CAS, the prior holder must be NAMED, and the
- *   operator attestation must name that session as stopped/reloaded
- *   (`validateRecoveryAttestation` supplies the operator authorization
- *   reference; the store is already active, so no installed-consumer
- *   attestation is required);
- * - revocation and rebinding commit together with an immutable operation
- *   receipt recording the prior holder, the reason and the attestation digest;
- * - the coordinator holds no per-plan claim to adopt: the removed plan-PM
- *   seat's leases are gone, and the workflow's own integration merge claim is
- *   settled by the close/completion transitions that own it;
- * - a TERMINAL workflow is never reopened, but the ONE ownership a crash can
- *   leave on it — a held integration merge lease — is releasable through that
- *   same call: the header, registry and session rows stay frozen, and only the
- *   lease tombstone and its operation receipt are written.
- *
- * Plan-PM recovery is GONE with the seat it recovered. A plan row is ordinary
- * coordinator data addressed by `planId`; there is no second plan-scoped
- * identity to revoke and no per-plan claim to transfer.
+ * Coordinator recovery is not a silent lease steal and not a second `bind`: the
+ * workflow token is the CAS, the prior holder must be NAMED with operator stop
+ * evidence, and revocation plus rebinding commit with an immutable receipt. A
+ * terminal workflow is never reopened; only a crash-left integration merge lease
+ * is releasable through that same call.
  *
  * Nothing here is a public arbitrary writer: the package index publishes exactly
  * `mutateExecutionWorkflow` and `recoverExecutionCoordinator`.
+ * see docs/specs/architecture/store-authority.md
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -585,21 +536,13 @@ type WorkflowEvidence = {
   /** `phase`: the canonical compass, and the §3.5 probes the DB authority holds. */
   compass?: CompassEvidence;
   probes?: PhaseGateOptions;
-  /**
-   * `delivery-worktree`: the canonical candidate path, its null branch for
-   * the detached delivery checkout, its HEAD commit, and — only when the
-   * delivery base is initially pinned — the registered base anchor it resolved
-   * to, so the write boundary can recheck that anchor.
-   */
   worktree?: {
     path: string;
     branch: string | null;
     head?: string;
-    /** The one commit argument a replacement checkout must be created at, from the recorded state's precedence. */
     checkoutCommit?: CheckoutCommit;
     baseAnchor?: string;
     baseRef?: string;
-    /** The registered `branch.base` string the anchor was resolved from, compared with the transaction witness before pinning. */
     baseName?: string;
   };
   /**
@@ -609,11 +552,9 @@ type WorkflowEvidence = {
    * normalizer; the path fact is re-read at the commit boundary.
    */
   compassRef?: { path: string; relative: string };
-  /** `delivery` (iteration): the verified close-delta advance consumed by the header write. */
   deliveryClose?: DeliveryCloseFacts;
 };
 
-/** The verified facts of one close-delta delivery advance. */
 type DeliveryCloseFacts = {
   worktreePath: string;
   baseSha: string;
@@ -642,16 +583,6 @@ async function readWorkflowHeaderBefore(context: ExecutionContext, workflowId: s
   return workflow.state as unknown as WorkflowSnapshot;
 }
 
-/**
- * §4.1/§3.5 the external evidence of one `phase` transition: the lifecycle's OWN
- * registered compass (never an arbitrary file), validated by the existing
- * compass-frontmatter rule, plus the one Git probe its gate consumes — the
- * registered PR base.
- *
- * `prBaseBranch` is the recorded PR identity's target (§4d) — the DB authority
- * holds no operator PR probe, and the engine never inspects the provider; the
- * recorded identity is also exactly what the close will consult.
- */
 async function readPhaseEvidence(
   context: ExecutionContext,
   workflowId: string,
@@ -699,15 +630,6 @@ async function readPhaseEvidence(
   return { compass: { path: canonical, doc }, probes };
 }
 
-/**
- * The ONE commit argument a (re)created delivery checkout must carry, chosen
- * from the recorded state's own precedence: the recorded layer tip
- * (`delivery.head_ref`), then an existing `delivery.base_sha` pin, then the
- * registered base a first selection starts from. The argument is a single shell
- * token — a quoted ref/SHA or one explicit placeholder — so the advertised
- * `git worktree add --detach <fresh-path> <argument>` is executable as written;
- * an unresolvable ref yields `resolveFirst`, never prose inside the argv.
- */
 type CheckoutCommit = Readonly<{ argument: string; source: string; resolveFirst?: string }>;
 
 function deliveryCheckoutCommit(header: Record<string, unknown>, resolveFrom: string): CheckoutCommit {
@@ -729,7 +651,6 @@ function deliveryCheckoutCommit(header: Record<string, unknown>, resolveFrom: st
     : { argument: `"${registered.commit}"`, source: "the registered base" };
 }
 
-/** The commit the workflow's registered `branch.base` anchor names, local first, then the fetched remote ref. */
 function resolveRegisteredBase(worktreePath: string, base: unknown): { ref: string; commit: string } | undefined {
   if (!isNonEmptyString(base)) return undefined;
   const short = base.replace(/^refs\/heads\//, "").replace(/^refs\/remotes\/origin\//, "");
@@ -740,13 +661,6 @@ function resolveRegisteredBase(worktreePath: string, base: unknown): { ref: stri
   return undefined;
 }
 
-/**
- * §4.1 the external evidence of one `delivery-worktree` transition: an
- * existing checkout, distinct from the main/control checkout, belonging to the
- * repository that owns the control harness root, DETACHED (never on a branch:
- * the delivery worktree has no branch identity, and the delivery head ref it
- * serves advances through completion, not anchor repair).
- */
 async function readDeliveryWorktreeEvidence(
   context: ExecutionContext,
   workflowId: string,
@@ -842,9 +756,6 @@ async function readDeliveryWorktreeEvidence(
       { workflow_id: workflowId, path },
     );
   }
-  // An existing pin is preserved on a path-only reselection; only the FIRST
-  // selection pins, and it pins the REGISTERED base anchor — never the
-  // caller-selected checkout's arbitrary HEAD.
   const storedDelivery = isPlainObject(header.delivery) ? header.delivery : {};
   if (isNonEmptyString(storedDelivery.base_sha)) {
     return { worktree: { path, branch: null, head, checkoutCommit: deliveryCheckoutCommit(header, mainRoot) } };
@@ -956,13 +867,6 @@ async function readCompassRefEvidence(
   return { compassRef: { path, relative } };
 }
 
-/**
- * The one close-delta proof: a detached delivery worktree whose HEAD is the
- * result, the exact workflow-owned local layer ref naming that result, an
- * advance that still contains the previously accepted result, and a base the
- * result contains. Called before SQLite ownership and again at the commit
- * boundary.
- */
 function assertDeliveryCloseProof(facts: DeliveryCloseFacts): void {
   const { worktreePath, baseSha, resultSha, layerRef, previousHeadRef, previousHeadSha } = facts;
   assertDetachedDeliveryCheckout({ worktreePath }, "the close delta", resultSha);
@@ -982,11 +886,6 @@ function assertDeliveryCloseProof(facts: DeliveryCloseFacts): void {
     );
   }
   if (predecessorNamed) {
-    // The accepted head ref is the delta's PREDECESSOR: its CURRENT tip is the
-    // base a close delta continues, and the result goes to a distinct successor.
-    // A submitted base_sha never moves that ref — a stale floor (the accepted
-    // `delivery.head_sha`) differs from a valid compound tip, and moving the ref
-    // to it would discard accepted work.
     const movedOntoResult = layerCommit === resultSha;
     // reachability: manual — the message interpolates the runtime layer ref and its observed tip; the operator preserves or restores the predecessor and publishes a successor, then resubmits mstar workflow evidence
     throw new CoordinationError(
@@ -1028,8 +927,6 @@ function assertDeliveryCloseProof(facts: DeliveryCloseFacts): void {
       { head_ref: previousHeadRef, head_sha: previousHeadSha, tip: tip ?? null, path: worktreePath },
     );
   }
-  // A close delta CONTINUES the line: its base is the line's current tip, never
-  // a side descendant or an equal-base ref switch.
   if (baseSha !== tip) {
     // reachability: manual — the message interpolates the submitted base and the current delivery tip; the operator rebuilds the delta on that tip, then resubmits mstar workflow evidence
     throw new CoordinationError(
@@ -1079,11 +976,6 @@ function revalidateDeliveryClose(facts: DeliveryCloseFacts): void {
   assertDeliveryCloseProof(facts);
 }
 
-/**
- * §4.1 the close-delta evidence of one iteration `delivery` operation: accepted
- * only after every plan is Done, and the facts it proves are consumed by the
- * header write, never persisted as a block.
- */
 async function readDeliveryCloseEvidence(
   context: ExecutionContext,
   workflowId: string,
@@ -1100,8 +992,6 @@ async function readDeliveryCloseEvidence(
     );
   }
   const header = workflow.state as unknown as Record<string, unknown>;
-  // A plan lifecycle keeps its own delivery semantics; only an iteration
-  // publishes close-delta layers.
   if (header.type !== "iteration") return {};
   assertExactKeys(delivery as unknown as Record<string, unknown>, ["delivery_close"], "an iteration delivery operation");
   const shape = deliveryEvidenceViolations(delivery, "the delivery patch");
@@ -1193,17 +1083,6 @@ async function readWorkflowEvidence(
   }
 }
 
-/**
- * §4.1 the commit-window half of the pinned evidence: the delivery-worktree facts
- * this transition adopted, re-read immediately before the commit. The byte
- * witnesses (a compass digest, a pinned ref digest) are gone — an edit to a
- * document or a ref file is a record that has moved on, not a refusal. What is
- * NOT a byte witness and must still hold is the delivery checkout the selection
- * proved: it must still exist, sit at the commit its base/HEAD was pinned from,
- * and the registered base anchor it resolved must not have moved. A `phase`
- * transition takes no checkout fact at all: its gate reads the compass and the
- * committed rows, so a checkout reselection beside it is not a phase fact.
- */
 function revalidateWorkflowEvidence(evidence: WorkflowEvidence): void {
   // A `compass-ref` repair records a DOCUMENT: the file it names must still be
   // there at the commit boundary. Its bytes are not a witness (an edit moved the
@@ -1331,13 +1210,6 @@ function prerequisiteCause(
   if (declared !== undefined) {
     return withRecoveryDetails(error, { workflow_id: input.workflowId, stage: input.stage, commit_state: "none" });
   }
-  // The evidence a transition reads depends on the transition: a phase /
-  // delivery-worktree transition reads the registered compass and its Git
-  // probes, a compass-ref repair reads only the compass DOCUMENT it names (no
-  // Git evidence), and a terminal close reads its owned rows' recorded
-  // completion evidence (and the Git proof a development/integration row's
-  // completion needs). The report names what THIS transition actually reads
-  // instead of a generic inventory.
   const prerequisiteRead =
     input.operation.kind === "phase" || input.operation.kind === "delivery-worktree"
       ? "the lifecycle's registered compass and the Git probes its checkouts answer"
@@ -1447,19 +1319,6 @@ export function setWorkflowWitnessGapForTest(callback: (() => void) | undefined)
   workflowWitnessGapForTest = callback;
 }
 
-/**
- * §4.1/E08 the SHARED amendment-component identity of one transition: the
- * `execution-policy` and `delivery-worktree` transitions are the two
- * components of the compound Prepare amendment this route performs, so their
- * `recovery.applied` entry is the SAME identity the file route's
- * `amendPrepareWorkflow` emits for the same component value (`execution-policy
- * parallel`, `delivery-worktree <checkout>`). A transport therefore consumes
- * one component vocabulary without caring which authority committed the effect.
- *
- * `undefined` for the transitions the file route does not carry (phase,
- * lifecycle, delivery): those keep the lifecycle-scoped entry below, because
- * they are not amendment components and have no counterpart to be identical to.
- */
 function amendmentComponentOf(operation: WorkflowExecutionOperation): string | undefined {
   if (operation.kind === "delivery-worktree") {
     return prepareAmendmentComponent("delivery-worktree", canonicalTarget(operation.path));
@@ -1580,16 +1439,6 @@ export async function mutateExecutionWorkflow(
   const operation = resolved.call.operation;
   const workflowId = resolved.read.workflowId;
   const requestHash = workflowOperationRequestHash(context.caller, workflowId, operation);
-  // §4.1/§4.2 (R6/A09) RECEIPT-FIRST for an operation whose prerequisite is
-  // MUTABLE external state. A `compass-ref` repair names a document an operator
-  // may later remove, empty or edit into invalid frontmatter; a close-delta
-  // delivery advances the very head ref its own proof starts from. Both are
-  // admission for a NEW write, never a condition on the replay of an ACCEPTED
-  // one. The committed receipt — or the operation conflict of a changed intent
-  // under the same id — is therefore decided here, before the evidence read.
-  // Every other operation keeps reading its evidence first: its prerequisite is
-  // the state the transition itself stands on, and moving that read ahead of the
-  // store would change admission for operations this repair does not address.
   const closeDelta = operation.kind === "delivery" && isPlainObject(operation.delivery) && operation.delivery.delivery_close !== undefined;
   const replayed = operation.kind === "compass-ref" || closeDelta
     ? await readWorkflowOperationReplayBeforeProof<ExecutionState>(context, resolved.read, {
@@ -1822,16 +1671,11 @@ function applyWorkflowOperation(input: {
     case "delivery-worktree": {
       const { worktree } = requireWorktreeEvidence(evidence);
       header.delivery_worktree_path = worktree.path;
-      // The first selection pins the REGISTERED base anchor; a path-only
-      // reselection keeps the existing pin untouched.
       const storedDelivery = isPlainObject(header.delivery) ? header.delivery : {};
       if (!isNonEmptyString(storedDelivery.base_sha)) {
         if (worktree.baseAnchor === undefined || worktree.baseName === undefined) {
           throw invalidWorkflowInput("The delivery worktree selection carried no registered base to pin; retry through mstar workflow delivery-worktree.");
         }
-        // The pin belongs to the base anchor the anchored COMMIT came from: a
-        // concurrent authorized base repair (A→B) with unchanged Git refs must
-        // not silently pin A into header B.
         const witnessBranch = isPlainObject(header.branch) ? header.branch : {};
         if (witnessBranch.base !== worktree.baseName) {
           throw new CoordinationError(
@@ -1861,8 +1705,6 @@ function applyWorkflowOperation(input: {
         if (close === undefined) {
           throw invalidWorkflowInput("An iteration advances its delivery line with a delivery_close block; retry mstar workflow evidence with the verified close delta.");
         }
-        // Re-check the plan window inside the transaction: the close delta is
-        // accepted only once every row is Done.
         const unfinished = rows.filter((row) => rowStatusOf(row) !== "Done").map((row) => String(row.id ?? row.plan_id));
         if (unfinished.length > 0) {
           // reachability: manual — the message interpolates the runtime workflow id; the unfinished plan ids are in details.not_done_plan_ids; the operator finishes those plans, then resubmits mstar workflow evidence
@@ -1872,9 +1714,6 @@ function applyWorkflowOperation(input: {
           );
         }
         const stored = isPlainObject(header.delivery) ? header.delivery : {};
-        // The proof was taken against the preflight header: the transaction
-        // witness must still hold that same line and checkout, otherwise another
-        // accepted write moved the prerequisite under the proof.
         if (stored.head_ref !== close.previousHeadRef || stored.head_sha !== close.previousHeadSha) {
           throw new CoordinationError(
             "coordination.delivery-diverged",
@@ -1904,14 +1743,6 @@ function applyWorkflowOperation(input: {
     }
       break;
     case "delivery-anchors": {
-      // §1 the members a repair may name are the ADDRESSED header's own type's:
-      // `branch.work` is a delivery anchor of `type: plan` only (an iteration
-      // delivers through its `delivery.head_ref` layer ref, never a branch
-      // anchor), so storing it there would leave a key no consumer of that
-      // type reads while the projection reports it as a delivery branch. Only
-      // an iteration narrows the set - `base` and `target` stay revisable for
-      // both types - so no member that is legal for the addressed type is
-      // refused here.
       const allowed = header.type === "iteration" ? ["base", "target"] : ["base", "work", "target"];
       const refused = (["base", "work", "target"] as const).filter(
         (member) => isNonEmptyString(operation.branch[member]) && !allowed.includes(member),
@@ -1927,14 +1758,6 @@ function applyWorkflowOperation(input: {
           { workflow_id: workflowId, type: header.type, refused_members: refused, allowed_members: allowed },
         );
       }
-      // The repair MERGES into the registered anchors: an anchor this operation
-      // names replaces that member, and every other member the header carries is
-      // preserved verbatim — an iteration workflow's `base` / `target` anchors
-      // are not this operation's to delete — while an anchor it does not
-      // name keeps the value the workflow already registers. A member the stored
-      // header does not carry stays absent rather than being invented. The
-      // candidate header is validated and stored by the shared tail below, so a
-      // malformed pair is a refusal, never a half-written header.
       const registered: Record<string, unknown> = isPlainObject(header.branch) ? { ...header.branch } : {};
       // `source` is the pre-rename spelling of `work`: a `work` this operation
       // records REPLACES it, so one row never carries both spellings of the
@@ -2002,13 +1825,6 @@ function assertHeaderValid(workflowId: string, header: Record<string, unknown>):
   }
 }
 
-/**
- * §3 the `phase` transition: the requested phase must be the transition the
- * lifecycle's own compass and its committed plan rows produce RIGHT NOW. The
- * gate is evaluated inside the transaction over the rows the commit will see —
- * so a phase that was skipped (the gate still says `phase-2-execute`) is
- * refused, and no caller-supplied verdict can enter the decision.
- */
 function applyPhaseTransition(input: {
   header: Record<string, unknown>;
   rows: readonly PlanRow[];
@@ -2791,14 +2607,6 @@ export async function reopenExecutionWorkflow(
         { workflow_id: workflowId, status },
       );
     }
-    // A stopped/failed row registered under the RETIRED integration model keeps
-    // its anchor as inert terminal history; reopening it would resurrect
-    // `branch.integration` as a live anchor — exactly the row the schema-25
-    // upgrade gate exists to retire — so the reopen refuses and the recovery
-    // registers a replacement under the new shape instead. ANY own
-    // `integration` property counts (the same rule the active-write validator
-    // applies): an imported row can carry an empty or malformed value that the
-    // pre-delivery validator would have refused.
     const retiredBranch = isPlainObject(header.state.branch) ? header.state.branch : {};
     if (retiredBranch.integration !== undefined) {
       throw Object.assign(

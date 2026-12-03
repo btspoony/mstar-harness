@@ -82,7 +82,6 @@ export type OverviewCopy = {
   typeLabel: string;
   /** The link into the workflow's own screen. */
   openWorkflow: string;
-  /** The branch anchors, as the header line labels them. */
   branchBase: string;
   branchSource: string;
   branchTarget: string;

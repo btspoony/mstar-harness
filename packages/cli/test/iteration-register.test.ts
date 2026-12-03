@@ -404,8 +404,6 @@ describe("mstar iteration register", () => {
         const result = runCli(args);
         if (result.exitCode !== 2) throw new Error(`expected usage for ${args.join(" ")}, got: ${result.stdout}`);
       }
-      // The retired integration anchor has no alias: the flag the previous model
-      // required is an unknown option, and the diagnostic names it.
       const retired = runCli([...base, "--branch-integration", "feature/integrate"]);
       expect(retired.exitCode).toBe(2);
       expect(message(retired)).toContain("unknown option '--branch-integration'");

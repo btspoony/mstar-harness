@@ -573,7 +573,6 @@ plans:
   test("a complete PR stack passes the phase-3 window", async () => {
     const cwd = tempRoot();
     const { harness, storeContext, planId } = await activeWorkflow(cwd, "wf-layers-complete", true, undefined, "iteration");
-    // The close runs at the workflow's recorded delivery head ref.
     const store = await openStore(storeContext, "write");
     try {
       store.db.prepare("update execution_workflows set state_json = json_set(state_json, '$.delivery.head_ref', ?) where workflow_id = ?")

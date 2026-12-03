@@ -138,8 +138,6 @@ async function withFixtures(
         operationId: `create-${WORKFLOW_ID}`,
       },
     );
-    // Creation refuses a lifecycle that already carries delivery evidence, so
-    // the recorded delivery head ref is written afterwards, as a completion does.
     const store = await openStore(context, "write");
     try {
       store.db.prepare("update execution_workflows set state_json = json_set(state_json, '$.delivery', json_object('head_ref', ?)) where workflow_id = ?")

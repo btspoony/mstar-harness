@@ -827,9 +827,6 @@ export async function inspectPhase1Readiness(
     });
   }
 
-  // Branch anchor: the lifecycle and the compass must describe the same
-  // iteration. The compass carries no other anchor mirror: the delivery
-  // worktree and head ref are the workflow row's own facts.
   if (baseBranch === null || compass.iteration_base_branch !== baseBranch) {
     fail("binding-invalid");
     diagnose({
@@ -1019,7 +1016,6 @@ export async function inspectPhase1Readiness(
   }
   if (codes.size > 0) return verdict();
 
-  // --- item 3: delivery worktree, its head ref and main residency ----------
   const mainBranch = record(() => readMainWorktree(controlRoot!)?.branch ?? null);
   if (mainBranch === null || mainBranch !== input.mainWorktreeBranch) fail("branch-mismatch");
 
@@ -1052,8 +1048,6 @@ export async function inspectPhase1Readiness(
     ) {
       fail("worktree-invalid");
     }
-    // A delivery worktree is detached: `symbolic-ref` answers only when the
-    // checkout sits on a branch, so any answer is a branch-attached checkout.
     const liveBranch = record(() => gitLine(["symbolic-ref", "--short", "-q", "HEAD"], deliveryPath!));
     if (liveBranch !== null) fail("branch-mismatch");
 
@@ -1075,9 +1069,6 @@ export async function inspectPhase1Readiness(
     if (head === null) {
       fail("worktree-invalid");
     } else {
-      // Detached is only half the fact: the checkout must sit on the delivery
-      // line — the recorded layer ref, else the pinned base commit, else the
-      // commit the registered base branch resolves to before any pin exists.
       const anchor = deliveryHeadRef ?? deliveryBaseSha ?? baseBranch;
       const recordedHead = anchor === null ? null : record(() => {
         const value = gitLine(["rev-parse", "--verify", `${anchor}^{commit}`], deliveryPath!);
@@ -1087,10 +1078,6 @@ export async function inspectPhase1Readiness(
     }
   }
 
-  // --- item 4: re-sample the sampled identity and the Git facts ------------
-  // Every pinned artifact must still have the same logical identity (kind and
-  // raw link target), the same canonical target inside the same allowed roots
-  // and the same content hash; any difference refuses.
   for (const pin of samples.values()) {
     const drift = driftOf(pin);
     if (drift !== null) fail(drift);

@@ -1635,7 +1635,6 @@ describe("resolveSddExecutionContext — A3 declared-context resolution", () => 
         branch: { base: "main", target: "main" },
         delivery_worktree_path: delivery,
       });
-      // The layer ref advances past the detached delivery checkout.
       writeFileSync(join(f.primary, "layer.txt"), "layer\n");
       git(["add", "-A"], f.primary);
       git(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer"], f.primary);
@@ -1652,7 +1651,6 @@ describe("resolveSddExecutionContext — A3 declared-context resolution", () => 
       const err = await errOfAsync(() => resolveSddExecutionContext(contextOf(f)));
       expect(err.exitCode).toBe(1);
       expect(err.message).toContain("worktree.l1.delivery-head-mismatch");
-      // Positive control: the same context resolves once the checkout is at the head.
       git(["-C", delivery, "checkout", "-q", "--detach", "iteration-stack/wf-iter/s01"], f.primary);
       expect((await resolveSddExecutionContext(contextOf(f))).planId).toBe(PLAN_ID);
     } finally {
@@ -1953,7 +1951,6 @@ describe("resolveSddExecutionContext — A3 declared-context resolution", () => 
   });
 
   test("an iteration workflow's delivery worktree drives the full L1 checks", async () => {
-    // Detached, distinct delivery checkout — full checks pass.
     const rootOk = tmpRoot("sdd-ctx-iteration-ok-");
     try {
       const f = executionFixture(rootOk);
@@ -1968,7 +1965,6 @@ describe("resolveSddExecutionContext — A3 declared-context resolution", () => 
       rmSync(rootOk, { recursive: true, force: true });
     }
 
-    // Delivery checkout IS the main worktree → delivery-equals-main.
     const rootMain = tmpRoot("sdd-ctx-iteration-main-");
     try {
       const f = executionFixture(rootMain);
@@ -1984,7 +1980,6 @@ describe("resolveSddExecutionContext — A3 declared-context resolution", () => 
       rmSync(rootMain, { recursive: true, force: true });
     }
 
-    // Feature worktree equals the delivery checkout → feature-equals-delivery.
     const rootLease = tmpRoot("sdd-ctx-iteration-lease-");
     try {
       const f = executionFixture(rootLease);

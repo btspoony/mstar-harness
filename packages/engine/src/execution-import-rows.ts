@@ -180,13 +180,6 @@ export function projectLegacySnapshot(raw: unknown): WorkflowSnapshot {
     delete coordination.self_amendments;
     snapshot.coordination = coordination;
   }
-  // The delivery-head-ref projection: a non-terminal snapshot's recorded
-  // checkout carries the canonical delivery member (the same rename the
-  // schema-25 migration applies to native rows; no live read alias exists —
-  // this IS the import's one normalization window, exactly like the v1 lift's
-  // `control_worktree_path` consumption), and the retired plan-row metadata
-  // keys never reach an imported row. Terminal history keeps its stored fields
-  // byte-identical.
   const terminalStatus = snapshot.status === "completed" || snapshot.status === "failed" || snapshot.status === "stopped";
   if (!terminalStatus && typeof snapshot.integration_worktree_path === "string" && snapshot.integration_worktree_path !== "") {
     snapshot.delivery_worktree_path = snapshot.integration_worktree_path;

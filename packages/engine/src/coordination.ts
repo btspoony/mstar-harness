@@ -1716,9 +1716,6 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   );
   if ("violations" in base) return base.violations;
   const { checkout, target } = base;
-  // The stored head ref is the canonical workflow-owned local ref, and the
-  // accepted result it last published is the minimum content the close must see:
-  // a rewound ref cannot drop an accepted layer while still proving the chain.
   const accepted = isNonEmptyString(delivery.head_sha) ? delivery.head_sha : undefined;
   if (accepted === undefined) {
     return mergeUnproven(
@@ -1780,7 +1777,6 @@ export function assertDetachedDeliveryCheckout(anchors: DeliveryAnchors, subject
       { subject, worktree_path: anchors.worktreePath },
     );
   }
-  // A detached HEAD has no symbolic ref; anything else names a branch.
   const attached = gitRead(anchors.worktreePath, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
   if (attached !== undefined) {
     throw deliveryDiverged(

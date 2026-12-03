@@ -1965,8 +1965,6 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     // The refusal wrote nothing: the row is still the InReview row the coordinator recorded.
     expect(await storedRowStatus(fixture)).toBe("InReview");
 
-    // A partial delivery triple is a caller-input refusal, never a silently
-    // half-recorded merge.
     const partial = runCli(
       ["plan", "complete", "--plan", PLAN_ID, "--file", evidencePath, "--delivery-base-sha", fixture.baseSha, "--harness", fixture.harnessDir],
       fixture,
@@ -2044,9 +2042,7 @@ interface ContinuationPlan {
   qcReport: string;
   qcConsolidated: string;
   sourceSha: string;
-  /** The layer ref this plan publishes its merge under. */
   deliveryRef: string;
-  /** The delivery line HEAD this plan's serial merge started from. */
   mergeBase: string;
   /** The exact two-parent merge commit the completion names. */
   mergeResult: string;
@@ -2116,8 +2112,6 @@ async function continuationFixture(label: string): Promise<ContinuationFixture> 
   );
 
   const integrationPath = join(root, "wt-integration");
-  // The delivery worktree is detached: the layer ref, never the checkout, is
-  // the ref a serial merge advances.
   execFileSync("git", ["worktree", "add", "-q", "--detach", integrationPath, "main"], { cwd: root });
 
   const plans: ContinuationPlan[] = [];
@@ -2241,7 +2235,6 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
     expect(reference.sessionId).toBe(COORDINATOR_ID);
     expect(reference.role).toBe("coordinator");
 
-    // (3) The registered detached delivery checkout the serial merge will happen in.
     step(
       [
         "workflow", "delivery-worktree",
@@ -2291,8 +2284,6 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
         expect(jsonOf(progressed).command).toBe("plan.progress");
       }
 
-      // The serial merge the coordinator actually performs for this row, then
-      // the layer ref that publishes it.
       plan.mergeBase = mergeBase;
       plan.mergeResult = mergeInto(fixture.integrationPath, plan.sourceSha, `Merge ${plan.id}`);
       execFileSync("git", ["-C", fixture.root, "update-ref", `refs/heads/${plan.deliveryRef}`, plan.mergeResult]);

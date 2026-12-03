@@ -191,14 +191,6 @@ type ControlRepo = Readonly<{
   siblingId: string;
 }>;
 
-/**
- * Disposable control repository: a main checkout (branch `main`, pushed to a
- * local bare remote), a linked detached delivery worktree, and a harness root. `legacySources` (default `true`) also plants the
- * pre-activation file state — one registered sibling active iteration with its
- * own snapshot — which the FILE route derives from; the ACTIVE-route fixtures
- * pass `false`, because an execution authority is initialized only over an
- * empty execution workspace.
- */
 function buildControlRepo(
   siblingId = "fixture-sibling-iteration",
   options: { legacySources?: boolean } = {},
@@ -1824,15 +1816,6 @@ function plainRef(ref: ExecutionSessionRef): ExecutionSessionRef {
   };
 }
 
-/**
- * A REAL active execution authority on the fixture repo: the store upgraded to
- * an execution authority, the plan registered in the catalog, one running
- * workflow with its branch anchors, compass reference, delivery worktree and
- * plan row, the coordinator bound under `coordinatorSessionId`, the plan
- * configured through ordinary prepare, and the real artifact/Git witnesses the
- * readiness checkpoint samples. No root register and no workflow snapshot exist
- * anywhere on this route.
- */
 async function seedActiveHandoffAuthority(
   repo: ControlRepo,
   coordinatorSessionId: string,

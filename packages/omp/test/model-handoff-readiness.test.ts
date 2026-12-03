@@ -1,19 +1,3 @@
-/**
- * E1/E2 contract tests — explicit workflow binding and read-only Phase 1
- * readiness.
- *
- * Every Git fact runs in a disposable repository with a local bare remote and a
- * linked detached delivery worktree; the harness root, compass, plan files and
- * review/Prepare payload copies are fixtures inside that disposable main
- * checkout. Nothing here reads or
- * writes the operator's repository, harness, sessions, model settings or
- * configuration, and no test reaches the network: the only remote is a local
- * bare repository created inside the fixture root.
- *
- * The binding E2 consumes is the *actual* return value of
- * `reserveHandoffBinding`, captured before the fixture creates the workflow
- * artifacts — the same order of operations the coordinator performs.
- */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -122,14 +106,6 @@ function plainRef(ref: ExecutionSessionRef): ExecutionSessionRef {
 }
 
 
-/**
- * The real ACTIVE-authority fixture: a store upgraded to an execution authority,
- * the plan registered in the catalog, one created workflow (running, with its
- * branch anchors, compass reference, delivery worktree and plan row), the
- * coordinator bound under the host session id the binding adopts, the plan
- * configured through ordinary prepare, and the real artifact/Git witnesses the
- * checkpoint samples.
- */
 async function buildActiveFixture(options: ActiveFixtureOptions = {}): Promise<ActiveFixture> {
   const workflowId = "fixture-active-iteration";
   const planId = "fixture-active-plan";
@@ -458,8 +434,6 @@ describe("E2 phase 1 readiness on the ACTIVE route", () => {
     const baseline = await inspectPhase1Readiness(f.binding, f.input);
     expect(baseline.ready).toBe(true);
 
-    // An uncommitted change in the delivery worktree: it is the sole merge cwd,
-    // so a dirty checkout is never ready.
     writeFileSync(join(f.delivery, "dirty.txt"), "uncommitted\n");
     const dirty = await inspectPhase1Readiness(f.binding, f.input);
     expect(dirty.ready).toBe(false);

@@ -2645,7 +2645,6 @@ describe("migration 25 - delivery-head-ref", () => {
     expect(refusal.message).toContain("no automatic conversion exists");
     expect(String(refusal.recovery)).toContain("finish each workflow on the previous release");
     expect(String(refusal.recovery)).toContain("mstar workflow lifecycle --workflow <id> --status stopped");
-    // Nothing was modified: the store re-reads at the previous schema.
     const untouched = await openStore({ harnessDir: dir }, "read");
     try {
       expect(untouched.db.prepare("select count(*) as n from schema_version where version > ?").get(PREVIOUS)).toEqual({ n: 0 });
@@ -2656,9 +2655,6 @@ describe("migration 25 - delivery-head-ref", () => {
   });
 
   test("a store whose active rows are delivery-shaped upgrades: the checkout renames, terminal history stays byte-inert", async () => {
-    // The full upgrade entry runs the collaboration preflight, which names the
-    // owning checkout through Git plus `.mstarc`: a real checkout with the
-    // harness INSIDE it (`<checkout>/.mstar`), exactly like the import suite.
     const checkout = mkdtempSync(join(ROOT, "delivery-head-upgrade-"));
     execFileSync("git", ["init", "-q"], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"] });
     const dir = join(checkout, ".mstar");
@@ -2675,47 +2671,30 @@ describe("migration 25 - delivery-head-ref", () => {
       db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values ('wf-done', 1, null, ?, 'now', 'now')").run(terminalJson);
       db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values ('wf-active', 1, null, ?, 'now', 'now')").run(activeJson);
       db.prepare("insert into execution_plans(workflow_id, plan_id, revision, ordinal, state_json, coordination_json) values ('wf-active', 'plan-1', 1, 0, ?, '{}')").run(planJson);
-      // Registry membership is ACTIVE-lifecycle membership: the running row is
-      // listed, the terminal row imports unregistered.
       db.prepare("insert into execution_registry(workflow_id, entry_json) values ('wf-active', ?)")
         .run(JSON.stringify({ id: "wf-active", type: "iteration", started_at: "2026-12-01", dir: "workflows/wf-active" }));
     } finally {
       db.close();
     }
-    // The public execution read requires an ACTIVE authority, so this arm goes
-    // through the full upgrade entry (schema 25 + activation; an empty control
-    // root imports nothing).
     const result = await upgradeStoreMinimal({ context: { harnessDir: dir }, operator: "operator", operationId: "op-delivery-head-upgrade" });
     expect(result.authorityState).toBe("active");
-    // The public execution read is the contract surface: both upgraded rows are
-    // readable under their own ids with fresh workflow tokens, the rename is
-    // visible through that view, and the retired plan-row metadata keys are
-    // gone while every other metadata fact is preserved.
     const graph = (await readExecutionState({ harnessDir: dir })).data;
-    // Registry membership is ACTIVE-lifecycle membership, so the public view
-    // lists the running row only; the terminal row surfaces through
-    // `terminalUnregistered` (the same public read) instead of raw bytes.
     expect(graph.workflows.map((workflow) => workflow.state.id)).toEqual(["wf-active"]);
     const readActive = graph.workflows.find((workflow) => workflow.state.id === "wf-active")!;
-    // The CAS token is the EXISTING revision-1 token, not a fresh string.
     expect(parseExecutionToken(readActive.workflowToken).revision).toBe(1);
     expect(readActive.state).toMatchObject({ type: "iteration", status: "running", delivery_worktree_path: "/repo/wt-delivery" });
     expect((readActive.state as unknown as Record<string, unknown>).integration_worktree_path).toBeUndefined();
     const planRow = readActive.plans.find((plan) => plan.plan.id === "plan-1")!;
     const planMetadata = (planRow.plan as unknown as { metadata?: Record<string, unknown> }).metadata ?? {};
     expect(planMetadata).toEqual({ working_branch: "feature/plan-1", iteration_refs: ["iterations/wf-active/delivery-compass.md"] });
-    // The terminal row is public terminal history: id, status, revision and its
-    // own CAS token, with no registry membership.
     const terminal = (graph.terminalUnregistered ?? []).find((entry) => entry.id === "wf-done");
     expect(terminal).toBeDefined();
     expect(terminal!.status).toBe("completed");
     expect(parseExecutionToken(terminal!.token).revision).toBe(1);
-    // Terminal history is inert: byte-identical header state_json, retired anchor included.
     const upgraded = await openStore({ harnessDir: dir }, "read");
     try {
       const terminal = upgraded.db.prepare("select state_json from execution_workflows where workflow_id = 'wf-done'").get() as { state_json: string };
       expect(terminal.state_json).toBe(terminalJson);
-      // The projection lost its integration column in the same transaction.
       const columns = (upgraded.db.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: string }>).map((column) => column.name);
       expect(columns).not.toContain("branch_integration");
     } finally {

@@ -138,8 +138,8 @@ export type ExecutionErrorCode =
   | "store.not-active"
   | "store.stale-epoch"
   // The store-upgrade importer's gate for the retired integration model: an
-  // ACTIVE iteration registered under `branch.integration` refuses the import
-  // (same code the store's own schema migration refuses with).
+  // ACTIVE iteration registered under `branch.integration` refuses the import.
+  // see docs/specs/architecture/store-authority.md
   | "store.upgrade-active-integration-workflow";
 
 /**
@@ -1984,10 +1984,6 @@ export function resolveCreateWorkflow(
         `that already holds the plan with mstar status validate and continue its existing rows.`,
       );
     }
-    // Creation admission applies the same retired-metadata guard as the plan
-    // UPDATE boundary: the raw INSERT below can never persist the keys the
-    // schema-25 migration stripped, and a later transition is never stranded
-    // on an unguarded row.
     assertCanonicalPlanMetadata({ workflowId, planId, state: row });
     plans.push({ planId, row, pin: suppliedCatalogPin(row, workflowId, planId) });
   }
@@ -2959,12 +2955,10 @@ function writeExecutionSession(
 }
 
 /**
- * The retired integration-model metadata keys are not writable plan facts: a
- * write that re-adds them is refused instead of looking canonical (the
- * schema-25 migration stripped them in place). The ONE guard both the raw
- * creation admission (`resolveCreateWorkflow`) and the physical plan UPDATE
- * (`writePlanCoordinationRow`) apply, so no INSERT or UPDATE boundary can
- * persist a row the migration just retired.
+ * The retired integration-model metadata keys are not writable plan facts: an
+ * INSERT or UPDATE that re-adds them is refused, the ONE guard both raw
+ * creation admission and the physical plan UPDATE apply.
+ * see docs/specs/architecture/store-authority.md
  */
 function assertCanonicalPlanMetadata(input: { workflowId: string; planId: string; state: Record<string, unknown> }): void {
   const metadata = isPlainObject(input.state.metadata) ? input.state.metadata : {};

@@ -72,12 +72,6 @@ export type CleanupFacts = {
     isMain: boolean;
     clean: boolean;
     locked: boolean;
-    /**
-     * Detached delivery checkouts only: `false` = the checkout's live HEAD
-     * commit is held by no ref, so removing it would orphan that commit.
-     * Command-computed (the planner has no Git); `undefined` = not a detached
-     * delivery checkout / not probed.
-     */
     deliveryTipProven?: boolean;
   }[];
   snapshots: readonly WorkflowSnapshot[];
@@ -163,17 +157,10 @@ function protectedRefReason(snapshots: readonly WorkflowSnapshot[], facts: Clean
 }
 
 /**
- * Rule 5 — non-terminal protection, across ALL supplied lifecycles.
- * A non-terminal lifecycle's delivery worktree and each non-Done
- * row's `metadata.working_branch`, `metadata.worktree_path`, and
- * `metadata.track_branches` refuse independently of attribution. Attribution
- * then decides the positive lane:
- * lifecycle-owned targets need valid terminal close; iteration plan/track
- * rows need only row `Done` while the parent still runs (first timing
- * lane); a standalone plan is the whole lifecycle, so terminal close is
- * required first. An unresolvable owner lifecycle or a missing
- * owner row refuses — probe failure/malformed state never substitutes an
- * empty-safe verdict.
+ * Rule 5 — non-terminal protection across ALL supplied lifecycles: a
+ * non-terminal lifecycle's delivery worktree and each non-Done row's working
+ * branch, worktree and track branches refuse independently of attribution.
+ * see docs/knowledge/tooling-decisions/worktree-cleanup-evidence-bounds-and-scope.md
  */
 function nonTerminalRefuses(
   snapshots: readonly WorkflowSnapshot[],
@@ -210,12 +197,6 @@ function nonTerminalRefuses(
   return !isTerminalSnapshot(ownerDoc);
 }
 
-/**
- * Correct merged-evidence base for the candidate's owner
- * ( — plan/track → `delivery.head_ref`; standalone plan/integration →
- * `branch.target`). `null` = no base anchor recorded; evidence cannot be
- * evaluated and the candidate refuses.
- */
 function mergedEvidenceBase(ownerDoc: WorkflowSnapshot, owner: NonNullable<CleanupTarget["owner"]>): string | null {
   if (owner.planId !== undefined && ownerDoc.type === "iteration") return ownerDoc.delivery?.head_ref ?? null;
   return ownerDoc.branch?.target ?? null;
@@ -311,9 +292,6 @@ export function planWorktreeCleanup(snapshot: WorkflowSnapshot, facts: CleanupFa
       const record = facts.worktrees.find((wt) => wt.path === target.ref);
       if (!record || !record.clean) return decide("refuse", REASON.refuseDirtyWorktree);
       if (record.locked) return decide("refuse", REASON.refuseLockedWorktree);
-      // A detached delivery checkout may hold a commit nobody referenced
-      // (interrupted after committing, before publishing the layer ref):
-      // removing it would make that commit garbage. Retain it.
       if (record.deliveryTipProven === false) return decide("refuse", REASON.refuseUnreferencedCommit);
     }
     // 10. owned, eligible, protected-state checks passed — see skills/mstar-branch-worktree/references/worktree-cleanup.md.

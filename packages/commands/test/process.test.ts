@@ -62,9 +62,6 @@ async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: bo
   // skills/mstar-branch-worktree/references/worktree-cleanup.md).
   if (opts.origin) git(["remote", "add", "origin", "https://github.com/acme/tools.git"], ctx.cwd);
   if (opts.layer) git(["branch", "iteration-stack/wf-smoke/s01"], ctx.cwd);
-  // The delivery checkout is a DETACHED worktree at the delivery head ref —
-  // it is the merge-evidence checkout for plan branches, so cleanup defers
-  // its removal until the branch waves are done.
   const delivery = opts.delivery && opts.layer ? path.join(ctx.cwd, "worktrees", "delivery") : undefined;
   if (delivery !== undefined) git(["worktree", "add", "-q", "--detach", delivery, "iteration-stack/wf-smoke/s01"], ctx.cwd);
   const harness = path.join(ctx.cwd, ".mstar");
@@ -106,12 +103,6 @@ async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: bo
   return { ctx, worktree, branch };
 }
 
-/**
- * Iteration cleanup fixture: a Done plan row whose feature branch is merged
- * into the workflow layer ref but NOT main, a recorded DETACHED delivery
- * checkout at that layer ref, and a terminal workflow. `unreferenced` adds a
- * commit held only by the delivery checkout's detached HEAD.
- */
 async function iterationCleanupFixture(opts: { unreferenced?: boolean; onlyDelivery?: boolean } = {}) {
   const ctx = context();
   git(["init", "-q", "-b", "main"], ctx.cwd);
@@ -124,8 +115,6 @@ async function iterationCleanupFixture(opts: { unreferenced?: boolean; onlyDeliv
   const branch = "feature/done";
   const layer = "iteration-stack/wf-smoke/s01";
   if (opts.onlyDelivery) {
-    // The layer ref is ahead of main (unmerged), so it is the only holding
-    // ref and survives cleanup; nothing else is removable.
     git(["checkout", "-q", "-b", layer], ctx.cwd);
     writeFileSync(path.join(ctx.cwd, "layer.txt"), "layer\n");
     git(["add", "-A"], ctx.cwd);
@@ -139,8 +128,6 @@ async function iterationCleanupFixture(opts: { unreferenced?: boolean; onlyDeliv
       writeFileSync(path.join(worktree, "done.txt"), "done\n");
       git(["add", "-A"], worktree);
       git(["commit", "-q", "-m", "done"], worktree);
-      // Merge the feature into the layer in a temporary checkout: main must NOT
-      // contain it, so only the delivery checkout can prove the merge.
       const layerCheckout = path.join(ctx.cwd, "worktrees", "layer");
       git(["worktree", "add", "-q", layerCheckout, layer], ctx.cwd);
       git(["-c", "user.email=process@example.invalid", "-c", "user.name=Process Test", "merge", "-q", "--no-ff", branch, "-m", "merge feature"], layerCheckout);
@@ -174,8 +161,6 @@ async function iterationCleanupFixture(opts: { unreferenced?: boolean; onlyDeliv
     throw new Error("createExecutionWorkflow returned no workflows array");
   }
   const workflowToken = (createdData.workflows[0] as { workflowToken: ExecutionToken }).workflowToken;
-  // The iteration completion route owns `delivery.head_ref` in production;
-  // the fixture only needs the recorded anchor the cleanup planner reads.
   const handle = await openStore(storeContext, "write");
   try {
     const row = handle.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(workflowId);
@@ -225,13 +210,6 @@ async function seedTerminalWorkflow(storeContext: StoreContext, workflowId: stri
   });
 }
 
-/**
- * Ordering fixture: a stopped managed plan workflow owns a Done `feature/a`
- * checked out in an ATTACHED worktree (deferred because it is an evidence
- * base), while a stopped iteration owns a detached delivery checkout whose tip
- * is held ONLY by that branch and its tracking ref. Removing the attached
- * checkout unlocks the branch waves that would orphan the tip.
- */
 async function orderingFixture(opts: { lateRemote?: boolean } = {}) {
   const ctx = context();
   const origin = path.join(ctx.cwd, "origin-repo");
@@ -278,11 +256,6 @@ async function orderingFixture(opts: { lateRemote?: boolean } = {}) {
   return { ctx, repo, origin, attached, delivery, harness };
 }
 
-/**
- * Stopped iteration whose recorded delivery checkout is ATTACHED to its own
- * local layer branch; that layer is merged into the target and no open PR
- * bases on it.
- */
 async function attachedDeliveryFixture() {
   const ctx = context();
   git(["init", "-q", "-b", "main"], ctx.cwd);
@@ -300,7 +273,6 @@ async function attachedDeliveryFixture() {
   git(["merge", "-q", "--ff-only", layer], ctx.cwd);
   const delivery = path.join(ctx.cwd, "worktrees", "delivery");
   mkdirSync(path.dirname(delivery), { recursive: true });
-  // ATTACHED to the layer branch at the recorded delivery path.
   git(["worktree", "add", "-q", delivery, layer], ctx.cwd);
   git(["remote", "add", "origin", "https://github.com/acme/tools.git"], ctx.cwd);
   const harness = path.join(ctx.cwd, ".mstar");
@@ -540,7 +512,6 @@ describe("process command family", () => {
     const notes = (probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
     expect(notes.some((note) => note.includes("refused"))).toBe(false);
     expect(notes.join(" || ")).toContain("`gh` was not found on PATH");
-    // The deferred delivery checkout is gone only after the branch waves ran.
     expect(existsSync(path.join(ctx.cwd, "worktrees", "delivery"))).toBe(false);
   });
 
@@ -549,12 +520,9 @@ describe("process command family", () => {
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
     expect(result.status, JSON.stringify(result)).toBe("ok");
     expect(existsSync(worktree)).toBe(false);
-    // The branch exists only on the layer ref: deletion succeeds from the
-    // delivery checkout, not from main (where `git branch -d` would refuse).
     expect(() => git(["cat-file", "-e", "main:done.txt"], ctx.cwd)).toThrow();
     expect(() => git(["show-ref", "--verify", "refs/heads/feature/done"], ctx.cwd)).toThrow();
     expect(git(["show-ref", "--verify", `refs/heads/${layer}`], ctx.cwd)).toBeTruthy();
-    // The delivery checkout is removed after the branch waves.
     expect(existsSync(delivery)).toBe(false);
   });
 
@@ -582,8 +550,6 @@ describe("process command family", () => {
   test("cleanup proves a detached delivery tip only after the branch waves its attached deferred checkout unlocks", async () => {
     const { ctx, repo, origin, attached, delivery, harness } = await orderingFixture();
     const invocation = { ...ctx, cwd: repo };
-    // Dry run: the sole holding local ref is still checked out, so the first
-    // proof sees the tip as surviving and the delivery checkout as removable.
     const dry = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true }, invocation);
     expect(dry.status, JSON.stringify(dry)).toBe("ok");
     const dryRows = (dry.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
@@ -591,8 +557,6 @@ describe("process command family", () => {
     expect(existsSync(delivery)).toBe(true);
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true, apply: true }, invocation);
     expect(result.status, JSON.stringify(result)).toBe("ok");
-    // The attached checkout and the refs it unlocked are gone BEFORE the
-    // detached proof, which then refuses: its tip is held by nothing.
     expect(existsSync(attached)).toBe(false);
     expect(existsSync(delivery)).toBe(true);
     const rows = (result.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
@@ -606,7 +570,6 @@ describe("process command family", () => {
     const { ctx, delivery, layer, branch } = await iterationCleanupFixture();
     const repo = ctx.cwd;
     git(["worktree", "remove", delivery], repo);
-    // Replace the linked checkout with a detached clone at the same layer OID.
     git(["clone", "-q", repo, delivery], ctx.cwd);
     git(["fetch", "-q", "origin", `refs/heads/${layer}`], delivery);
     const layerOid = git(["rev-parse", "FETCH_HEAD"], delivery);
@@ -615,7 +578,6 @@ describe("process command family", () => {
     const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(repo, ".mstar"), apply: true }, ctx);
     expect(result.status, JSON.stringify(result)).toBe("refused");
     expect(result.message).toContain("linked worktree");
-    // Neither repository's refs were touched.
     expect(git(["show-ref", "--verify", `refs/heads/${branch}`], repo)).toBeTruthy();
     expect(git(["show-ref", "--verify", `refs/heads/${layer}`], repo)).toBeTruthy();
     expect(git(["show-ref", "--verify", `refs/heads/${branch}`], delivery)).toBeTruthy();
@@ -623,8 +585,6 @@ describe("process command family", () => {
 
   test("cleanup refuses when the live worktree inventory fails at partition time", async () => {
     const { ctx, repo, attached, delivery, harness } = await orderingFixture();
-    // Fail ONLY the auxiliary partition read, after removalRefresh approved
-    // both worktrees while the local and tracking refs protect the tip.
     let lists = 0;
     let failed = false;
     ctx.effects.spawn = async (request) => {
@@ -641,7 +601,6 @@ describe("process command family", () => {
     expect(failed).toBe(true);
     expect(result.status, JSON.stringify(result)).toBe("refused");
     expect(result.message).toContain("live worktree inventory");
-    // Nothing was removed, and both holding refs survive.
     expect(existsSync(attached)).toBe(true);
     expect(existsSync(delivery)).toBe(true);
     expect(git(["show-ref", "--verify", "refs/heads/feature/a"], repo)).toBeTruthy();
@@ -650,8 +609,6 @@ describe("process command family", () => {
 
   test("cleanup refuses a detached delivery checkout that advanced after its proof", async () => {
     const { ctx, delivery, layer } = await iterationCleanupFixture({ onlyDelivery: true });
-    // The planner proves C; a clean detached commit D lands in the checkout
-    // before the final inventory/removal read.
     let lists = 0;
     let advanced = false;
     ctx.effects.spawn = async (request) => {
@@ -668,7 +625,6 @@ describe("process command family", () => {
     expect(advanced).toBe(true);
     expect(result.status, JSON.stringify(result)).toBe("refused");
     expect(result.message).toContain("no longer reachable");
-    // D is preserved, and no ref was deleted.
     expect(existsSync(delivery)).toBe(true);
     expect(git(["log", "-1", "--format=%s"], delivery)).toBe("advance");
     expect(git(["show-ref", "--verify", `refs/heads/${layer}`], ctx.cwd)).toBeTruthy();
@@ -678,9 +634,6 @@ describe("process command family", () => {
     const { ctx, repo, attached, harness } = await orderingFixture({ lateRemote: true });
     const attachedRef = realpathSync(attached);
     let injected = false;
-    // A concurrent fetch makes a merged remote plan branch visible only after
-    // the attached checkout is removed — the re-plan then discovers a ref
-    // whose proof the invocation never captured.
     ctx.effects.spawn = async (request) => {
       const reply = await spawnProcess(request);
       if (!injected && request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "remove" && request.argv.includes(attachedRef)) {
@@ -694,14 +647,11 @@ describe("process command family", () => {
     expect(result.status, JSON.stringify(result)).toBe("refused");
     expect(result.message).toContain("origin/feature/late");
     expect(result.message).toContain("fresh facts");
-    // The late ref remains: the executor refused instead of guessing.
     expect(git(["rev-parse", "--verify", "refs/remotes/origin/feature/late"], repo)).toBeTruthy();
   });
 
   test("cleanup removes an attached recorded delivery checkout, then its unlocked layer ref", async () => {
     const { ctx, delivery, layer, harness } = await attachedDeliveryFixture();
-    // The open-PR probe must be VERIFIED with no bases for the layer to be
-    // deletable; gh is stubbed because no network is involved.
     ctx.effects.spawn = async (request) => request.argv[0] === "gh"
       ? { exitCode: 0, signal: null, stdout: "[]", stderr: "" }
       : spawnProcess(request);

@@ -1171,11 +1171,6 @@ test("store.upgrade advances a combined source's execution schema before directi
     initialized.close();
 
     rewindToReleasedSchema(harness);
-    // A store rewound from THIS build carries a projection table created
-    // without the retired `branch_integration` member (the rewind only deletes
-    // version rows; it cannot restore a dropped column). The upgrade must
-    // succeed against that shape — the conditional migration-25 pre-step drops
-    // nothing it does not find.
     const before = new DatabaseSync(join(harness, "store.db"));
     try {
       expect((before.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: string }>)
@@ -1199,7 +1194,6 @@ test("store.upgrade advances a combined source's execution schema before directi
     const store = await openStore({ harnessDir: harness }, "read");
     try {
       expect(store.schemaVersion).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version);
-      // The missing-column shape is already the cut's end state.
       expect((store.db.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: string }>)
         .map((column) => column.name)).not.toContain("branch_integration");
     } finally {
@@ -1272,10 +1266,6 @@ test("store.upgrade refuses an open mirror run before the schema leaves the rele
       .run();
     initialized.close();
     rewindToReleasedSchema(harness);
-    // Faithful v24 shape: the released build's projection table still carried
-    // the retired `branch_integration` member (a rewind only deletes version
-    // rows), so restore it. This arm proves the PRESENT-column path — the
-    // settled upgrade must drop it and finish at schema 25.
     const restored = new DatabaseSync(join(harness, "store.db"));
     try {
       restored.exec("alter table projection_workflows add column branch_integration text");
@@ -1314,7 +1304,6 @@ test("store.upgrade refuses an open mirror run before the schema leaves the rele
     const upgraded = await openStore({ harnessDir: harness }, "read");
     try {
       expect(upgraded.schemaVersion).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version);
-      // The present member was dropped by migration 25's conditional pre-step.
       expect((upgraded.db.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: string }>)
         .map((column) => column.name)).not.toContain("branch_integration");
     } finally {

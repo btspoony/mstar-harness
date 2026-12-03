@@ -1,43 +1,8 @@
 /**
- * Engine worktree module — main-worktree discovery + residency, L1/L2
- * pre-dispatch checklists, main/delivery/feature checkout identity,
- * git branch alignment probe, QC/QA field alignment.
- *
- * Spec sources (semantic SSOT — the skills stay authoritative; this module
- * implements their deterministic rules without forking semantics):
- * - L1/L2 layer split + stacking — main control root + dedicated
- *   delivery checkout + per-plan feature worktrees recorded in row
- *   metadata; within-plan parallel writable tracks need their own distinct
- *   worktrees and L1 does not replace L2:
- *   `mstar-branch-worktree` SKILL.md § "Worktree isolation layers (L1 vs L2)"
- *   § "Stacking rules".
- * - Main control root — the process-SSOT holder is the Git-derived MAIN
- *   worktree (first `git worktree list --porcelain -z` record); the
- *   dedicated delivery checkout (`delivery_worktree_path`, a detached
- *   checkout at `delivery.head_ref`) is the sole merge cwd and MUST be distinct from
- *   main; the row metadata worktree MUST be a distinct checkout from main
- *   and never holds product edits in main:
- *   SKILL.md § "Control worktree vs feature worktree (iteration / L1)" +
- *   iteration spec worktree-write-model § "Three domains" / § "Field
- *   semantics" / § "Primary residency".
- * - Primary residency — the expected main branch is the value RECORDED at
- *   lifecycle start (or the explicit `branch.base` fallback), never the
- *   branch observed at check time as its own expected value; main on any
- *   active lifecycle-owned branch is refused; detached/unresolved main
- *   fails closed.
- * - L2 pre-dispatch checklist — per-track worktree dirs exist, `worktreePath`
- *   values are absolute and distinct (one Worktree per track; N parallel
- *   invokes ≠ isolation) and `git -C <path> branch --show-current` matches
- *   the Assignment Working branch before the first concurrent writable
- *   dispatch; emit zero until ready:
- *   `mstar-branch-worktree` `references/parallel-writable-pre-dispatch.md`
- *   § "Pre-dispatch checklist (HARD)".
- * - QC/QA alignment — `plan_id` + `Review range`/`Diff basis` byte-identical
- *   (逐字相同) across the QC tri + QA assignments; single review snapshot
- *   precondition (all reviewable commits on ONE Working branch HEAD before
- *   QC tri + QA):
- *   SKILL.md § "QC / QA 检出对齐与多 worktree 门禁衔接" § 对齐字段契约 +
- *   § "单一待审 Git 快照（派 QC 前置条件）".
+ * Engine worktree module — main-worktree discovery and residency, L1/L2
+ * pre-dispatch checklists, main/delivery/feature checkout identity, branch
+ * alignment and QC/QA field alignment.
+ * see skills/mstar-branch-worktree/SKILL.md
  */
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmdirSync, statSync } from "node:fs";
@@ -211,13 +176,7 @@ export function assertControlClean(
 export type L1PreDispatchInput = {
   /** Governing snapshot lifecycle type — `plan` standalone or `iteration`. */
   workflowType: WorkflowLifecycleType;
-  /**
-   * `delivery_worktree_path` — the dedicated delivery checkout (a detached
-   * worktree; no branch identity). A standalone plan without one passes `""`;
-   * an iteration must record it.
-   */
   deliveryWorktreePath: string;
-  /** Recorded `delivery.head_ref`; absent means no layer ref exists yet. */
   deliveryHeadRef?: string;
   /** Git-derived main worktree (`readMainWorktree`); `null` = unresolved — a failure, never a skipped row. */
   mainWorktree: MainWorktreeInfo | null;
@@ -253,10 +212,6 @@ export type BranchProbeOptions = {
   branchOf?: (worktreePath: string) => string | undefined;
   /** Precomputed output of `git status --porcelain`; undefined uses git. */
   statusOf?: (worktreePath: string) => string | undefined;
-  /**
-   * Precomputed commit lookup keyed by checkout path and ref (HEAD included);
-   * undefined runs `git -C <path> rev-parse --verify <ref>^{commit}`.
-   */
   commitOf?: (worktreePath: string, ref: string) => string | undefined;
   /**
    * Git probe timeout in ms (default 10s; `MSTAR_GIT_PROBE_TIMEOUT_MS` env
@@ -271,7 +226,6 @@ export type WorkflowEntryPreDispatchInput = {
   workflowType: WorkflowLifecycleType;
   branch: WorkflowBranchAnchors;
   deliveryWorktreePath?: string;
-  /** Recorded `delivery.head_ref`; absent until the first layer ref exists. */
   deliveryHeadRef?: string;
   mainWorktree: MainWorktreeInfo | null;
   lifecycleBranches: readonly ActiveLifecycleBranch[];
@@ -303,10 +257,8 @@ function probeStatus(worktreePath: string, opts: BranchProbeOptions, explicitUnt
 
 type CommitProbe = { commit: string } | { error: string };
 
-/** The subset of a failed `execFileSync` call this module reads. */
 type GitProbeFailure = { message?: string; stderr?: string | Buffer; killed?: boolean; signal?: string };
 
-/** Resolve one ref (HEAD included) to its commit id, bounded like the other probes. */
 function probeCommit(worktreePath: string, ref: string, opts: BranchProbeOptions): CommitProbe {
   const precomputed = opts.commitOf?.(worktreePath, ref);
   if (precomputed !== undefined) return { commit: precomputed };
@@ -320,7 +272,6 @@ function probeCommit(worktreePath: string, ref: string, opts: BranchProbeOptions
     const commit = stdout.trim();
     return commit === "" ? { error: `ref "${ref}" resolved to nothing` } : { commit };
   } catch (error) {
-    // why: execFileSync surfaces stderr/kill metadata that no Error subtype exposes.
     const e = error as GitProbeFailure;
     if (e.killed === true || e.signal !== undefined) return { error: `git probe timed out after ${timeout}ms (killed by ${e.signal ?? "SIGTERM"})` };
     return { error: (e.stderr !== undefined ? e.stderr.toString().trim() : "") || e.message || "git probe failed" };
@@ -329,10 +280,6 @@ function probeCommit(worktreePath: string, ref: string, opts: BranchProbeOptions
 
 type DeliveryHeadProbe = { ok: true } | { ok: false; kind: "unverified" | "mismatch"; detail: string };
 
-/**
- * A detached delivery checkout sits exactly on the recorded delivery head ref.
- * An unset ref means no layer has landed yet, so there is nothing to compare.
- */
 function probeDeliveryHead(worktreePath: string, headRef: string, opts: BranchProbeOptions): DeliveryHeadProbe {
   const recorded = probeCommit(worktreePath, headRef, opts);
   if ("error" in recorded) return { ok: false, kind: "unverified", detail: `cannot resolve the recorded delivery head ref "${headRef}": ${recorded.error}` };
@@ -344,7 +291,6 @@ function probeDeliveryHead(worktreePath: string, headRef: string, opts: BranchPr
   return { ok: true };
 }
 
-/** `true` = the same checkout, `false` = distinct, `null` = unprovable (fail closed). */
 function sameCheckout(aPath: string, bPath: string, opts: BranchProbeOptions): boolean | null {
   const a = probeCheckout(aPath, opts);
   const b = probeCheckout(bPath, opts);
@@ -352,13 +298,6 @@ function sameCheckout(aPath: string, bPath: string, opts: BranchProbeOptions): b
   return a.gitDir === b.gitDir;
 }
 
-/**
- * The recordable branch anchors of `mstar workflow delivery-anchors`, keyed by
- * the anchor name: `base`, `work` and `target` are that operation's admissible
- * keys, so a missing one of those is repaired in place. An iteration carries
- * only `base` / `target` anchors - its delivery line is `delivery.head_ref`,
- * which advances through completion, never through anchor repair.
- */
 const deliveryAnchorFlags: Readonly<Record<string, string | null>> = {
   base: "--branch-base",
   work: "--branch-work",
@@ -405,9 +344,6 @@ export function workflowEntryPreDispatchCheck(input: WorkflowEntryPreDispatchInp
   }
   const deliveryPath = input.deliveryWorktreePath?.trim() ?? "";
   if (iteration) {
-    // The recorded state names the commit a (re)created checkout must carry: the
-    // recorded delivery line if a layer has landed, else the registered base a
-    // first selection starts from. The advertised argv carries ONE commit token.
     const recordedHeadRef = input.deliveryHeadRef?.trim() ?? "";
     const headArgument = recordedHeadRef === "" ? "<delivery-start-commit>" : `"${recordedHeadRef}"`;
     const headStateNote = recordedHeadRef === ""
@@ -422,7 +358,6 @@ export function workflowEntryPreDispatchCheck(input: WorkflowEntryPreDispatchInp
       if ("error" in probe) violations.push(violation("high", "worktree.entry.delivery-branch-probe-failed", `cannot probe the delivery worktree: ${probe.error}`, `Inspect \`git -C ${shellQuote(deliveryPath)} rev-parse --show-toplevel\` and \`git -C ${shellQuote(deliveryPath)} branch --show-current\`; restore the accessible recorded checkout before rerunning mstar worktree check --workflow ${shellQuote(input.workflowId)} --entry.`));
       else if (probe.branch !== "") violations.push(violation("high", "worktree.entry.delivery-branch-attached", `delivery worktree is on "${probe.branch}" \u2014 a delivery worktree is never branch-attached`, `Detach that clean checkout at the recorded commit (\`git -C ${shellQuote(deliveryPath)} checkout --detach ${headArgument}\`) or replace it with a fresh checkout at a new path; never add a worktree over the existing path. ${headStateNote} The delivery head ref advances through completion, not anchor repair.`));
       else {
-        // Detached: when a layer has landed, the checkout must sit exactly on it.
         const headRef = input.deliveryHeadRef?.trim() ?? "";
         if (headRef !== "") {
           const head = probeDeliveryHead(deliveryPath, headRef, opts);
@@ -433,13 +368,9 @@ export function workflowEntryPreDispatchCheck(input: WorkflowEntryPreDispatchInp
           }
         }
       }
-      // Explicit untracked reporting: a checkout configured with
-      // `status.showUntrackedFiles=no` must not hide a committable new file.
       const status = probeStatus(deliveryPath, opts, true);
       if ("error" in status) violations.push(violation("high", "worktree.entry.delivery-status-probe-failed", `cannot inspect delivery worktree status: ${status.error}`, `Inspect \`git -C ${shellQuote(deliveryPath)} rev-parse --show-toplevel\`, then run \`git -C ${shellQuote(deliveryPath)} status --short\` once the checkout is accessible.`));
       else if (status.status.trim() !== "") violations.push(violation("high", "worktree.entry.delivery-dirty", "delivery worktree has uncommitted changes", `Inspect \`git -C ${shellQuote(deliveryPath)} status --short\`; commit intended changes or explicitly restore only changes you own, then rerun mstar worktree check --workflow ${shellQuote(input.workflowId)} --entry. Do not use git clean or reset as automatic cleanup.`));
-      // The delivery checkout is the sole merge cwd: it is never the main
-      // (control) checkout, nor a subdirectory or alias of it.
       if (input.mainWorktree !== null) {
         const same = sameCheckout(input.mainWorktree.root, deliveryPath, opts);
         if (same === true) violations.push(violation("critical", "worktree.entry.delivery-equals-main", `delivery worktree "${deliveryPath}" is the main worktree "${input.mainWorktree.root}" \u2014 the delivery checkout is the sole merge cwd and must be dedicated`, `Create a dedicated detached checkout (\`git worktree add --detach ${shellQuote(deliveryPath)}\`) and record it as delivery_worktree_path.`));
@@ -499,10 +430,6 @@ function probeBranch(worktreePath: string, opts: BranchProbeOptions): BranchProb
       timeout,
     });
     const branch = stdout.trim();
-    // A detached HEAD has no branch: reported as the empty branch, so the
-    // delivery-worktree checks can distinguish "detached (expected)" from a
-    // failed probe, and a detached feature/track worktree honestly fails its
-    // own branch comparison.
     return { branch };
   } catch (err) {
     const e = err as { message?: string; stderr?: string | Buffer; status?: number; killed?: boolean; signal?: string };
@@ -657,8 +584,6 @@ export function l1PreDispatchCheck(input: L1PreDispatchInput, opts: BranchProbeO
     }
   }
 
-  // Delivery worktree inputs: an iteration requires the recorded checkout; a
-  // standalone plan without one passes an empty string (main vs feature only).
   const deliveryRequired = workflowType === "iteration" || deliveryWorktreePath.trim() !== "";
   if (deliveryRequired && deliveryWorktreePath.trim() === "") {
     violations.push(
@@ -692,8 +617,6 @@ export function l1PreDispatchCheck(input: L1PreDispatchInput, opts: BranchProbeO
     );
   }
 
-  // Delivery worktree existence + detached-HEAD fact (only when supplied;
-  // the generic probe codes cover their unchanged conditions).
   if (deliveryRequired && deliveryWorktreePath.trim() !== "") {
     if (!existsSync(deliveryWorktreePath)) {
       violations.push(
@@ -725,7 +648,6 @@ export function l1PreDispatchCheck(input: L1PreDispatchInput, opts: BranchProbeO
           ),
         );
       } else if ((deliveryHeadRef ?? "").trim() !== "") {
-        // Detached is only half the fact: the checkout must sit on the head ref.
         const headRef = (deliveryHeadRef ?? "").trim();
         const head = probeDeliveryHead(deliveryWorktreePath, headRef, opts);
         if (!head.ok) {
@@ -799,7 +721,6 @@ export function l1PreDispatchCheck(input: L1PreDispatchInput, opts: BranchProbeO
     );
     if (v !== null) violations.push(v);
   }
-  // delivery worktree vs MAIN worktree.
   if (mainWorktree !== null && deliveryRequired && deliveryWorktreePath.trim() !== "") {
     const v = identityViolation(
       mainWorktree.root,
@@ -810,7 +731,6 @@ export function l1PreDispatchCheck(input: L1PreDispatchInput, opts: BranchProbeO
     );
     if (v !== null) violations.push(v);
   }
-  // Feature worktree vs delivery checkout.
   if (deliveryRequired && deliveryWorktreePath.trim() !== "" && rowWorktreePath.trim() !== "") {
     const v = identityViolation(
       deliveryWorktreePath,

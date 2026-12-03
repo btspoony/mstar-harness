@@ -577,7 +577,6 @@ describe("mstar workflow \u2014 documented invocation", () => {
 
     const bound = bindCoordinator(fixture, ITERATION_ID, await workflowTokenOf(fixture, ITERATION_ID), "bind-iteration-coordinator");
 
-    // The main/control checkout is never the delivery worktree.
     const mainCheckout = runCli(
       workflowVerbArgs("delivery-worktree", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "iw-1", [
         "--path",
@@ -589,8 +588,6 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect(mainCheckout.exitCode).toBe(1);
     expect((await storedHeader(fixture, ITERATION_ID)).delivery_worktree_path).toBeUndefined();
 
-    // A dedicated DETACHED checkout of this repository at the registered base
-    // records, and the selection pins `delivery.base_sha` from its HEAD.
     const deliveryPath = join(fixture.root, "wt-delivery");
     execFileSync("git", ["worktree", "add", "-q", "--detach", deliveryPath, "main"], { cwd: fixture.root });
     const baseSha = execFileSync("git", ["rev-parse", "main"], { cwd: fixture.root, encoding: "utf8" }).trim();

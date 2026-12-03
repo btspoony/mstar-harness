@@ -94,7 +94,6 @@ export type PhaseTransition = "phase-2-execute" | "phase-3-close";
  * to git; callers (CLI / host hooks) probe and pass values in.
  */
 export type PhaseGateOptions = {
-  /** The delivery head ref the close runs at (§3.5 exit item 5): the layer ref the workflow records as `delivery.head_ref`. */
   deliveryHeadRef?: string;
   /** Resolved PR base branch for Phase 4 (§3.5 exit item 6). */
   prBaseBranch?: string;
@@ -396,10 +395,7 @@ function exitFrontmatterClosed(compassDoc: CompassDoc): ValidationResult[] {
   return violations;
 }
 
-/** §3.5 exit item 5 — the close runs at the workflow's recorded delivery head ref, not beside it. */
 function exitDeliveryHeadCheck(snapshotDoc: SnapshotDoc, opts: PhaseGateOptions): ValidationResult[] {
-  // Only an iteration carries a delivery line: its chain top is the layer ref
-  // `delivery.head_ref` records, while a standalone plan proves its branch tip.
   if (snapshotDoc.type !== "iteration") return [];
   const violations: ValidationResult[] = [];
   const delivery = snapshotDoc.delivery;

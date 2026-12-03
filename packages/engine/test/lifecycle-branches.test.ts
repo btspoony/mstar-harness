@@ -2,8 +2,6 @@ import { expect, test } from "bun:test";
 import { collectActiveLifecycleBranches } from "../src/lifecycle-branches.js";
 
 test("ownership includes retained tracks and excludes base/target anchors", () => {
-  // The retired integration anchor is no longer a workflow-level ownership
-  // claim: an iteration's delivery line is its layer ref, never a branch.
   expect(collectActiveLifecycleBranches([
     {
       id: "wf-a",

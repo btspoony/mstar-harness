@@ -330,14 +330,6 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     try { return fs.realpathSync(value); } catch { return path.resolve(value); }
   };
   const deliveryPathKeys = new Set(snapshots.flatMap((snapshot) => typeof snapshot.delivery_worktree_path === "string" && snapshot.delivery_worktree_path !== "" ? [pathKey(snapshot.delivery_worktree_path)] : []));
-  /**
-   * Fresh worktree inventory of THIS repository: canonical path → checked-out
-   * short branch (`null` = detached) and live HEAD. Phase partitioning and the
-   * removal decision must read the live checkout state, never the recorded
-   * delivery path alone. A failed read is not evidence of "attached": it
-   * refuses, because the phase (and the removal it approves) cannot be proven
-   * without positive evidence.
-   */
   const probeWorktreeBranches = async (): Promise<Map<string, { branch: string | null; head: string }>> => {
     let raw: string;
     try {
@@ -359,11 +351,6 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     }
     return inventory;
   };
-  /**
-   * One checkout's phase from a SUCCESSFUL inventory: a recorded delivery path
-   * is "detached" only on positive evidence (`null` branch line); a missing
-   * entry is "absent" (unknown), never attached.
-   */
   const classifyPhase = (ref: string, inventory: ReadonlyMap<string, { branch: string | null }>): "detached" | "attached" | "absent" => {
     const key = pathKey(ref);
     const entry = inventory.get(key);
@@ -572,29 +559,17 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   // branch the recorded base proves merged, so the main checkout decides.
   const deleteBranchRow = async (row: { ref: string }): Promise<true> => {
     const target = targets.find((candidate) => candidate.kind === "local-branch" && candidate.ref === row.ref);
-    // The proof lives on the invocation's bounded candidate inventory: a ref
-    // a later re-plan discovers has no captured proof, and executing against
-    // it would be a guess.
     if (target === undefined) {
       throw new Error(`cleanup discovered branch "${row.ref}" after the candidate inventory was captured, so it carries no current merge proof; rerun mstar worktree cleanup with fresh facts to re-prove and clean it.`);
     }
     const owner = target?.owner;
     const ownerSnapshot = snapshots.find((snapshot) => snapshot.id === owner?.workflowId);
-    // An iteration plan/track branch is merged into the workflow's delivery
-    // head ref, not the target branch: `git branch -d` must judge it from the
-    // OWNING workflow's recorded DETACHED delivery checkout at that exact
-    // commit. No attached namesake, unrelated checkout, or main fallback may
-    // stand in for that evidence (a stale checkout would refuse after the
-    // feature worktree is already gone).
     if (owner?.planId !== undefined && ownerSnapshot?.type === "iteration") {
       const headRef = typeof ownerSnapshot.delivery?.head_ref === "string" ? ownerSnapshot.delivery.head_ref : "";
       const checkout = typeof ownerSnapshot.delivery_worktree_path === "string" ? ownerSnapshot.delivery_worktree_path : "";
       if (headRef === "" || checkout === "" || !fs.existsSync(checkout)) {
         throw new Error(`cannot delete branch ${row.ref}: workflow ${owner.workflowId} has no readable recorded delivery checkout for its delivery head ref; restore the detached delivery worktree and its layer ref, then rerun mstar worktree cleanup.`);
       }
-      // The evidence cwd must be a NON-MAIN LINKED WORKTREE of THIS control
-      // repository: an arbitrary detached clone at the recorded path has its
-      // own refs and must never receive this repository's branch deletion.
       const record = records.find((wt) => pathKey(wt.path) === pathKey(checkout));
       if (record === undefined || record.isMain) {
         throw new Error(`cannot delete branch ${row.ref}: the recorded delivery checkout ${checkout} is not a non-main linked worktree of this repository; recreate it with git worktree add --detach, then rerun mstar worktree cleanup.`);
@@ -609,7 +584,6 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
         throw new Error(`cannot delete branch ${row.ref}: the recorded delivery checkout ${checkout} belongs to a different repository (common Git dir ${checkoutCommon || "unreadable"}); restore the linked delivery worktree of this repository, then rerun mstar worktree cleanup.`);
       }
       const detachedProbe = await processReply(invocation, ["git", "symbolic-ref", "--quiet", "HEAD"], checkout);
-      // exit 1 = detached HEAD; any other status is a probe error, never "detached".
       if (detachedProbe.exitCode !== 1) {
         throw new Error(`cannot prove the merge evidence for branch ${row.ref}: the recorded delivery checkout ${checkout} must be detached at the delivery head ref ${headRef}; inspect it with git -C ${checkout} symbolic-ref HEAD, then rerun mstar worktree cleanup.`);
       }
@@ -622,7 +596,6 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       if (reply.exitCode !== 0) throw new Error(reply.stderr.trim() || `git branch -d ${row.ref} exited ${reply.exitCode}`);
       return true;
     }
-    // Layer refs and standalone plans keep the target-branch route.
     const base = ownerSnapshot?.branch?.target;
     const sameNamed = base === undefined ? undefined : records.find((wt) => wt.branch === shortBranchName(base) && fs.existsSync(wt.path))?.path;
     const deletionCwd = sameNamed !== undefined && base !== undefined && base.startsWith("refs/remotes/")
@@ -661,26 +634,13 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   if (isPlainObject(finalData) && Array.isArray(finalData.probeNotes)) probeNotes.push(...finalData.probeNotes.filter((note): note is string => typeof note === "string"));
   for (const row of finalPlan) if (row.kind === "local-branch" && row.verdict === "remove") await deleteBranchRow(row);
   for (const row of finalPlan) if (row.kind === "remote-branch" && row.verdict === "remove") await deleteRemoteRow(row);
-  // Recheck after the branch waves: an earlier plan's delivery checkout may
-  // have lost its only holding ref, so the deferred removal decides on the
-  // post-wave state instead of the stale plan.
   const removalRefresh = await cleanupWorktrees({ ...input, apply: false }, { ...invocation, cwd: main.root }, assertedOwnerKeys, layerBranches.length > 0);
   if (removalRefresh.status !== "ok") return removalRefresh;
   const removalData = removalRefresh.data;
   const removalPlan = isPlainObject(removalData) && Array.isArray(removalData.decisions) ? removalData.decisions as CleanupDecision[] : [];
   if (isPlainObject(removalData) && Array.isArray(removalData.probeNotes)) probeNotes.push(...removalData.probeNotes.filter((note): note is string => typeof note === "string"));
   const deferredRows = removalPlan.filter((row) => row.kind === "worktree" && deferred.has(row.ref));
-  // Partition on the FRESH Git inventory, never the recorded path alone: a
-  // recorded delivery path is a detached delivery checkout only on POSITIVE
-  // detached evidence; a branch-attached one (and any ordinary checkout) is an
-  // attached deferred checkout of phase 1, and a path the inventory no longer
-  // lists refuses instead of being routed by a negative observation.
   const phaseInventory = await probeWorktreeBranches();
-  // Phase 1 — attached deferred checkouts first, then the branch waves their
-  // removal unlocks, to a bounded fixed point. A holding ref that is only
-  // protected because it is checked out must be deleted (or kept) BEFORE the
-  // detached delivery tip is proven: otherwise the proof counts a ref this
-  // run later deletes.
   const attachedRows: CleanupDecision[] = [];
   for (const row of deferredRows) {
     if (row.verdict !== "remove") continue;
@@ -717,7 +677,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
         if (phase === "absent") {
           throw new Error(`cannot prove the worktree phase for "${row.ref}": it is not in the live worktree inventory; inspect the checkout and rerun mstar worktree cleanup.`);
         }
-        if (phase !== "attached") continue; // a detached delivery checkout belongs to the final phase
+        if (phase !== "attached") continue;
         await git(invocation, ["worktree", "remove", row.ref], main.root);
         progressed = true;
       }
@@ -726,9 +686,6 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       if (!progressed) break;
     }
   }
-  // Phase 2 — detached delivery checkouts LAST: prove their tip against the
-  // finished state. Nothing after this point may delete a ref the proof
-  // counted as surviving (a later probe may only report).
   const detachedRefresh = await cleanupWorktrees({ ...input, apply: false }, { ...invocation, cwd: main.root }, assertedOwnerKeys, layerBranches.length > 0);
   if (detachedRefresh.status !== "ok") return detachedRefresh;
   const detachedData = detachedRefresh.data;
@@ -741,18 +698,12 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     detachedRows.push(row);
     if (row.verdict !== "remove") continue;
     const entry = detachedInventory.get(pathKey(row.ref));
-    // Bind the removal to the exact checkout whose tip the proof read: a
-    // missing/attached record or a moved HEAD means the planned removal no
-    // longer describes the live checkout — refuse, never remove.
     if (entry === undefined) {
       throw new Error(`cannot remove the delivery checkout "${row.ref}": it is no longer in the live worktree inventory; inspect the checkout and rerun mstar worktree cleanup.`);
     }
     if (entry.branch !== null) {
       throw new Error(`cannot remove the delivery checkout "${row.ref}": it is now attached to "${entry.branch}" after a detached removal was proven; rerun mstar worktree cleanup.`);
     }
-    // One evidence observation binds the removal to this tip: no ref is
-    // deleted after this point, so reachability now is reachability of the
-    // removed checkout.
     const containing = (await gitProbe(invocation, ["for-each-ref", "--contains", entry.head, "--format=%(refname)"], main.root)).split(/\r?\n/).filter(Boolean);
     if (entry.head === "" || containing.length === 0) {
       throw new Error(`cannot remove the delivery checkout "${row.ref}": its HEAD ${entry.head || "(unreadable)"} is no longer reachable from any ref; retained — restore the delivery line and rerun mstar worktree cleanup.`);

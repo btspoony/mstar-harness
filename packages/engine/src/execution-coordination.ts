@@ -1860,17 +1860,16 @@ function completionEvidenceRefs(evidence: ValidatedCompletionEvidence): Completi
 
 /**
  * §4.3 the workflow half of one accepted iteration completion: the delivery
- * line advances to the layer ref the completion published. The header is
- * written in the SAME transaction as the plan row, so no window exists in which
- * a completed layer is not the recorded head ref.
+ * line advances to the layer ref the completion published, in the SAME
+ * transaction as the plan row, so no window exists in which a completed layer is
+ * not the recorded head ref.
+ * see docs/specs/architecture/store-authority.md
  */
 function recordDeliveryHeadRef(
   tx: ExecutionTransaction,
   witness: ExecutionPlanWitness,
   advance: { layerRef: string; resultSha: string },
 ): void {
-  // `view.workflow` is the stored HEADER only: plans, the lease and the
-  // coordinator binding live in their own tables and are refused in state_json.
   const header = witness.view.workflow as unknown as Record<string, unknown>;
   const stored = isPlainObject(header.delivery) ? header.delivery : {};
   const next = {
@@ -1999,14 +1998,12 @@ function assertSourceReviewProof(
 }
 
 /**
- * §E the EXACT delivery proof of one iteration completion: the named result
- * commit exists in the recorded delivery repository, its two parents are
- * exactly `[base_sha, source_sha]` in that order, the supplied layer ref is the
- * workflow-owned local ref `iteration-stack/<workflow-id>/sNN` and resolves to
- * that same commit. The first layer's base must be the pinned
- * `delivery.base_sha`; every later base must contain the previous accepted
- * `delivery.head_sha`, and the observed head-ref tip must still contain it, so
- * a rewound ref cannot drop accepted work.
+ * §E the EXACT delivery proof of one iteration completion: the result commit
+ * exists in the recorded delivery repository, its two parents are exactly
+ * `[base_sha, source_sha]` in that order, and the supplied layer ref is the
+ * workflow-owned local `iteration-stack/<workflow-id>/sNN` resolving to that
+ * same commit.
+ * see docs/specs/architecture/store-authority.md
  */
 function assertDeliveryMergeResult(
   path: string,
@@ -2062,8 +2059,6 @@ function assertDeliveryMergeResult(
   const previousHeadRef = isNonEmptyString(delivery.head_ref) ? delivery.head_ref : undefined;
   const previousHeadSha = isNonEmptyString(delivery.head_sha) ? delivery.head_sha : undefined;
   if (previousHeadRef === undefined) {
-    // The first layer starts from the base commit pinned when the delivery
-    // worktree was selected, never from a caller-chosen first parent.
     if (!isNonEmptyString(delivery.base_sha)) {
       throw deliveryUnresolved(
         `workflow ${workflowId} records no delivery base commit, so plan ${planId}'s first layer has no authoritative starting point; select the delivery worktree again to pin delivery.base_sha`,
@@ -2383,8 +2378,6 @@ function completeInTransaction(
     record.review_base = proven.review_base;
     record.review_head = proven.review_head;
     record.delivery = { base_sha: requested.base_sha, result_sha: advance.resultSha, layer_ref: advance.layerRef };
-    // The workflow's delivery line advances to the layer ref this completion
-    // publishes, so the next layer merges onto it and the close proves its tip.
     recordDeliveryHeadRef(tx, witness, { layerRef: advance.layerRef, resultSha: advance.resultSha });
     // This completion releases only its current coordinator's matching attempt.
     // A stopped predecessor's claim is settled by ordinary coordinator recovery,

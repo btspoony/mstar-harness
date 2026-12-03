@@ -238,8 +238,6 @@ describe("command discovery", () => {
       input: Record<string, unknown>;
       cli: { options: readonly { key: string; help?: string }[] };
     } });
-    // All-or-none: a member requires the other two, so a partial triple is a
-    // schema violation as well as the command's own usage refusal.
     expect(descriptor.input.dependentRequired).toEqual({
       deliveryBaseSha: ["deliveryResultSha", "deliveryLayerRef"],
       deliveryResultSha: ["deliveryBaseSha", "deliveryLayerRef"],

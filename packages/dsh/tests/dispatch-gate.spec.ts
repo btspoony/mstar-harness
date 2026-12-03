@@ -1079,14 +1079,6 @@ const sessionAgent = (sessionId: string, cwd: string): unknown =>
   ({ id: sessionId, session: { header: { id: sessionId, cwd } } })
 
 describe('dispatch gate — D4 session-bound row-scope attribution (explicit selection never bypasses the re-verify)', () => {
-  /**
-   * Seed two actives through the public producers: `wf-a` records the plan row
-   * and its source scope, `wf-b` records none. The scope-bearing row needs a
-   * real checkout, not an absolute-looking placeholder, so the fixture builds
-   * the L1 topology the same dispatch proves: the app root is a git repo on
-   * `main`, plus a dedicated delivery checkout and the plan's feature
-   * worktree. Returns the feature path the row records.
-   */
   async function seedTwoActives(app: BootResult): Promise<string> {
     const root = app.root
     execFileSync('git', ['init', '-q', '-b', 'main', root])

@@ -779,11 +779,6 @@ function harnessStateSource(
       }
     }
     const { residuals, residualFindings } = facts
-    // v3 branch/policy anchors: the snapshot's first-class fields (migrate
-    // lifts the v1 root metadata into `branch` / `execution_policy` /
-    // `delivery_worktree_path`); the SELECTED lifecycle's compass frontmatter
-    // stays the fallback for base/target, and `delivery.head_ref` is the
-    // lifecycle's latest layer ref.
     const branch = asRecord(snapshot.branch)
     const executionPolicy = asRecord(snapshot.execution_policy)
     const delivery = asRecord(snapshot.delivery)

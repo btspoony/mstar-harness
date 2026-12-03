@@ -272,7 +272,6 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / delivery / feat
       const repo = join(root, "repo");
       const delivery = wts.get("iteration/int")!;
       git(["-C", delivery, "checkout", "-q", "--detach"], repo);
-      // The layer ref advances past the detached checkout.
       writeFileSync(join(repo, "layer.txt"), "layer\n");
       git(["add", "-A"], repo);
       git(["commit", "-q", "-m", "layer"], repo);
@@ -2628,8 +2627,6 @@ describe("workflowEntryPreDispatchCheck", () => {
       expect(branchRecovery).not.toContain("replacement");
       expect(branchRecovery).not.toContain("new-id");
       const attached = result.violations.find((entry) => entry.code === "worktree.entry.delivery-branch-attached");
-      // A branch-attached checkout is detached in place: never an add over the
-      // path that already holds a checkout, and the commit is ONE token.
       expect(attached?.fix).toContain(`git -C '${delivery}' checkout --detach <delivery-start-commit>`);
       expect(attached?.fix).not.toContain(`git worktree add --detach '${delivery}'`);
       expect(attached?.fix).toContain("never add a worktree over the existing path");
@@ -2653,10 +2650,8 @@ describe("workflowEntryPreDispatchCheck", () => {
     expect(result.violations.map((entry) => entry.code)).toContain("worktree.main.unresolved");
     const missingFix = result.violations.find((entry) => entry.code === "worktree.entry.delivery-missing")?.fix ?? "";
     expect(missingFix).toContain("git worktree add --detach '/missing/delivery' <delivery-start-commit>");
-    // The placeholder is defined once: the pin first, then the registered base.
     expect(missingFix).toContain("<delivery-start-commit> is the pinned delivery.base_sha");
     expect(result.violations.find((entry) => entry.code === "worktree.main.unresolved")?.fix).toContain("git worktree list --porcelain");
-    // A recorded layer ref is the check's own commit token, quoted as ONE argument.
     const withHead = workflowEntryPreDispatchCheck({
       workflowId: "wf",
       workflowType: "iteration",
@@ -2677,7 +2672,6 @@ describe("workflowEntryPreDispatchCheck", () => {
       const repo = join(root, "repo");
       const delivery = checkouts.get("integration")!;
       git(["-C", delivery, "checkout", "-q", "--detach"], repo);
-      // The layer ref moves ahead of the checkout.
       writeFileSync(join(repo, "layer.txt"), "layer\n");
       git(["add", "-A"], repo);
       git(["commit", "-q", "-m", "layer"], repo);
@@ -2810,9 +2804,6 @@ describe("workflowEntryPreDispatchCheck", () => {
     expect(missing?.fix).not.toContain("replacement");
   });
 
-  // Issue #499 review F1: a standalone plan's `work` and `target` are writable
-  // through the guarded anchor member, so a plan missing either is repaired in
-  // place. The retired `integration` anchor has no writer on either type.
 
   // Issue #499 review F1, iteration side: the `base` anchor is repairable, so
   // neither the anchor refusal nor the derived main-branch expectation sends the

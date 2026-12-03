@@ -46,7 +46,6 @@ export type MinimalStoreUpgradeResult = MinimalImportResult & { schemaVersion: n
 type Binding = ImportedSessionBinding;
 type Plan = ImportedPlan;
 type Source = { entry: WorkflowEntry | null; id: string; dir: string; snapshot: WorkflowSnapshot; coordinator: Binding | null; plans: Plan[];
-  /** The root-relative retained source a receipt names: the v2 directory, or the v1 status/compass source (never the synthetic `workflows/<id>` identity). */
   retainedPath: string };
 /** One workflow the root register names, paired with the absolute directory it addresses. */
 type RegisteredExecution = { id: string; dir: string };
@@ -78,36 +77,16 @@ function rootOf(context: StoreContext): string {
   return canonicalPath(dirname(storeDbPath(context)));
 }
 
-/**
- * Whether ONE discovered snapshot is a row the retired-iteration gate
- * classifies: a non-terminal `type: iteration` whose header still carries ANY
- * `branch.integration` property. The ONE predicate the discovery exemption and
- * the admission-time gate share — the exemption admits ONLY rows this
- * predicate names, so a standalone or otherwise ungateable retired-anchor
- * source is skipped at discovery instead of reaching the strict writer and
- * rolling back healthy sibling imports.
- */
 function retiredIterationSnapshot(snapshot: WorkflowSnapshot): boolean {
   if (snapshot.type !== "iteration" || isTerminalSnapshot(snapshot)) return false;
   const branch = isPlainObject(snapshot.branch) ? (snapshot.branch as Record<string, unknown>) : {};
   return branch.integration !== undefined;
 }
 
-/**
- * The ids of `rows` that are ACTIVE `type: iteration` workflows registered
- * under the retired integration model: a v1 running iteration is
- * integration-model by construction (v1 registers no other model); a v2
- * snapshot qualifies through `retiredIterationSnapshot`.
- * The ONE predicate the pre-schema file gate and the admission-time gate share.
- */
 function retiredModelRowIds(rows: readonly Source[], v1Model: boolean): string[] {
   return rows
     .filter(({ snapshot }) => {
       if (v1Model) return snapshot.type === "iteration" && !isTerminalSnapshot(snapshot) && snapshot.status === "running";
-      // ANY own `integration` property is the retired anchor — the same rule
-      // the active-write validator applies, so a row the validator would refuse
-      // at the writer is gate-classified (refusable/acknowledgeable) here
-      // instead of aborting the whole import.
       return retiredIterationSnapshot(snapshot);
     })
     .map(({ id }) => id)
@@ -494,10 +473,6 @@ function discoverV1(
     legacy.dispositions.push(`iteration ${compass.id}: skipped by --ack-skip-compass \u2014 its compass at ${compass.path} was not read, so this conversion produced no iteration lifecycle for it and every plan row it registered converts as a standalone plan row instead. An unread compass cannot enumerate its registered plan set, so the receipt lists this invocation's imported and skipped plan lifecycles for the operator to compare against that iteration's plans; an active standalone lift still needs its own --delivery declaration.`);
   }
   for (const converted of legacy.snapshots) {
-    // The receipt names the bytes that STAY on disk: an iteration lifecycle's
-    // retained source is its compass, a standalone lift's is the v1 status
-    // register — never the synthetic `workflows/<id>` identity, which has no
-    // on-disk directory an operator could finish or stop the workflow through.
     const retainedPath = (converted.type === "iteration" ? converted.source : MIGRATE_STATUS_FILE)
       .split(/[\\/]+/).join("/");
     try {
@@ -562,7 +537,6 @@ function discoverV1(
 
 type DiscoveredSource = Readonly<{
   root: string;
-  /** Which legacy lift produced `rows`: v1 conversions register only the integration model; v2 snapshots carry their own shape. */
   liftRoute: "v1" | "v2";
   rootDoc: StatusV2Doc;
   rows: Source[];
@@ -702,15 +676,6 @@ function discover(context: StoreContext, operator: string, acknowledgedSkips: re
       const snapshotGate = projected === null
         ? { ok: false, violations: [{ code: "workflow.snapshot.invalid-json" }] }
         : validateWorkflowSnapshot(projected);
-      // The retired-anchor keys are the GATE's domain, not the snapshot
-      // validator's: a snapshot the retired-iteration gate actually classifies
-      // (`retiredIterationSnapshot`) stays recognizable here so admission can
-      // classify it and the gate can refuse with its named recoveries.
-      // EVERYTHING else is NOT exempt — same rule as the registered route: a
-      // terminal snapshot still carrying the legacy control_worktree_path key,
-      // and a standalone/malformed snapshot carrying the retired anchor, is
-      // unconvertible history and is skipped, never admitted to fail at the
-      // strict writer.
       const recognizable = snapshotGate.ok ||
         (projected !== null && retiredIterationSnapshot(projected) && snapshotGate.violations.every((violation) =>
           String(violation.code).startsWith("workflow.snapshot.retired-")));
@@ -811,19 +776,8 @@ function discover(context: StoreContext, operator: string, acknowledgedSkips: re
         skipped.push({ path: relative(root, snapshotPath).split(/[\\/]+/).join("/"), reason: "unparseable snapshot; left in place" });
         continue;
       }
-      // The projection is computed once: it is pure, and both the validator and
-      // the exemption predicate below read the PROJECTED shape the gates see.
       const snapshot = projectLegacySnapshot(snapshotValue);
       const snapshotGate = validateWorkflowSnapshot(snapshot);
-      // The retired-anchor keys are the GATE's domain, not the snapshot
-      // validator's: a snapshot the retired-iteration gate actually classifies
-      // (`retiredIterationSnapshot`) stays recognizable here so admission
-      // (replay/collision/skip) can classify it and the gate can refuse with
-      // its named recoveries. EVERYTHING else is NOT exempt: a terminal
-      // snapshot still carrying the legacy control_worktree_path key, and a
-      // standalone/malformed snapshot carrying the retired anchor, is
-      // unconvertible history like any other — skipped here instead of
-      // reaching the strict writer and rolling back the whole import.
       const recognizable = snapshotGate.ok ||
         (retiredIterationSnapshot(snapshot) && snapshotGate.violations.every((violation) =>
           String(violation.code).startsWith("workflow.snapshot.retired-")));
@@ -928,10 +882,6 @@ function admitExecutionImport(
   const provenIds = new Set([...replayProof.proven].filter((id) => collidingIds.has(id)));
   const inputUnprovenIds = new Set([...replayProof.inputUnproven].filter((id) => collidingIds.has(id)));
   const importable = source.rows.filter((row) => !collidingIds.has(row.id));
-  // The retired-integration-model classification joins the ack contract here:
-  // a gate-refused id IS a refusable source, so an explicit
-  // `--ack-skip-workflow <id>` is matched (never "unmatched") and skips only
-  // that legacy import.
   const gateRefusedIds = new Set(retiredModelRowIds(source.rows, source.liftRoute === "v1"));
   const acknowledgedCollisions = source.rows
     .filter((row) => collidingIds.has(row.id) && !provenIds.has(row.id) && workflowSkips.has(row.id))
@@ -956,16 +906,6 @@ function admitExecutionImport(
         `No execution import was committed; schema initialization or normalization may already have committed. Legacy source bytes remain unchanged.`,
     );
   }
-  // The retired-integration-model gate runs HERE, after replay/collision
-  // admission has classified the rows: a proven replay or an acknowledged
-  // native collision keeps its native rows and its retained source history
-  // without being gated. An admitted row registered under the retired model is
-  // refusable exactly like any other refused source: an explicit
-  // `--ack-skip-workflow <id>` skips ONLY its legacy import (the receipt
-  // reports the loss); without it, the upgrade refuses naming the workflow and
-  // its recoveries.
-  // An acknowledged gate-refused row is SKIPPED (its disposition is pushed
-  // below); an unacknowledged one already refused above.
   const admitted = importable.filter((row) => !gateRefusedIds.has(row.id));
   const refusedGate = importable.filter((row) => gateRefusedIds.has(row.id) && !workflowSkips.has(row.id));
   if (refusedGate.length > 0) refuseActiveIntegrationWorkflows(refusedGate, source.liftRoute === "v1");
@@ -1095,7 +1035,6 @@ export async function importExecutionMinimal(input: { context: StoreContext; ope
   });
 }
 
-/** Module-private: the upgrade's own pre-schema discovery feeds exactly this shape. */
 async function importDiscoveredExecutionMinimal(input: { context: StoreContext; operator: string; operationId: string; acknowledgedSkips?: readonly string[]; acknowledgedWorkflowSkips?: readonly string[]; acknowledgedCompassSkips?: readonly string[]; deliveryDeclarations?: DeliveryLiftDeclarations; discovered: DiscoveredSource }): Promise<MinimalImportResult> {
   const { context, operator, operationId } = input;
   if (!isNonEmptyString(operator) || operator.trim() === "") throw new ExecutionError("execution.migration-conflict", "operator is required; rerun `store upgrade --operator <name>`.");
@@ -1205,52 +1144,37 @@ export async function upgradeStoreMinimal(input: {
     input.attestation === undefined ? undefined : validateActivationAttestation(input.attestation);
   const dbPath = storeDbPath(context);
   mkdirSync(dirname(dbPath), { recursive: true });
-  // The retired-integration-model FILE gate runs BEFORE any schema commit, on
-  // an EXISTING store and — with an empty native-id set — on a NO-STORE
-  // workspace alike: a refusing run leaves an existing store at its own
-  // (previous) schema and never publishes a schema-25 store.db into a
-  // file-only workspace, so the previous-release route the refusal names —
-  // finish or stop the iteration on the old build — stays usable either way. Native-held ids are not gated:
-  // their retained history is replay/collision business, never an import this
-  // run would stage, and an acknowledged id is headed for the ack-skip
-  // disposition in admission. A discovery that fails for OTHER reasons (tree
-  // safety, declarations) defers its refusal to the import below, which
-  // re-fires it identically with the pinned committed-schema wording — the
-  // gate only re-orders the retired-anchor refusal. The ONE successful
-  // discovery result feeds both the gate and the import below.
+  // The retired-integration-model FILE gate runs BEFORE any schema commit, on an
+  // EXISTING store and — with an empty native-id set — on a NO-STORE workspace
+  // alike, so a refusal leaves an existing store at its own schema and never
+  // publishes a schema-25 store.db into a file-only workspace. Native-held ids
+  // are not gated (their retained history is replay/collision business); a
+  // discovery that fails for other reasons defers to the import below.
+  // see docs/specs/architecture/store-authority.md
   const workflowSkips = new Set(input.acknowledgedWorkflowSkips ?? []);
   let discovered: DiscoveredSource | undefined;
   try {
     discovered = discover(context, input.operator, input.acknowledgedSkips ?? [], workflowSkips, input.deliveryDeclarations ?? [], new Set(input.acknowledgedCompassSkips ?? []));
   } catch (error) {
-    // NARROW pre-schema rule: ONLY a compass CONTENT race — the probe
-    // classified a regular leaf and the losing open/fstat/descriptor
-    // comparison then saw it vanish or swap, typed `CompassContentRaceError`
-    // at that comparison in `scanCompasses` — is a changed-source refusal. It
-    // must never be re-classified into a legal absent source by a second
-    // discovery, so it propagates HERE, before any schema commit, leaving an
-    // existing store at its previous schema. Every OTHER discovery refusal —
-    // the STATIC non-regular compass among them, whose refusal shares the
-    // race's prose but carries no race cause — defers and re-fires identically
-    // at the import below with the pinned committed-schema wording.
+    // NARROW pre-schema rule: ONLY a compass CONTENT race
+    // (`CompassContentRaceError` at the losing comparison in `scanCompasses`) is
+    // a changed-source refusal, so it propagates HERE before any schema commit
+    // instead of being re-classified as an absent source by a second discovery.
+    // Every other discovery refusal defers and re-fires at the import below.
+    // see docs/specs/architecture/store-authority.md
     if (error instanceof CompassContentRaceError) {
       throw new ExecutionError(
         "execution.migration-conflict",
         `${error.message} The store schema was not advanced and the legacy source bytes are unchanged.`,
       );
     }
-    // Re-fires identically at the import below; nothing was gated or committed.
   }
   if (discovered !== undefined) {
     // The retired-integration-model FILE gate runs on BOTH paths: against the
     // native ids of an existing store, and — with an EMPTY native-id set —
-    // against a workspace that holds no store yet, so the refusal fires BEFORE
-    // `initializeStore` can publish any schema-25 store.db. A previous release
-    // keeps both advertised routes: it finishes or stops the iteration in the
-    // untouched legacy workspace, and no unimportable store.db is stranded
-    // behind a refusal. Native-held ids are not gated: their retained history
-    // is replay/collision business, never an import this run would stage, and
-    // an acknowledged id is headed for the ack-skip disposition in admission.
+    // against a workspace holding no store yet, so the refusal fires BEFORE
+    // `initializeStore` publishes any schema-25 store.db.
+    // see docs/specs/architecture/store-authority.md
     const nativeIds = new Set<string>();
     if (existsSync(dbPath)) {
       const read = await openStore(context, "read");
@@ -1265,8 +1189,6 @@ export async function upgradeStoreMinimal(input: {
         read.close();
       }
     }
-    // An acknowledged id is headed for the ack-skip disposition in admission,
-    // never an import this run would stage — the pre-gate leaves it alone.
     const candidates = discovered.rows.filter((row) => !nativeIds.has(row.id) && !workflowSkips.has(row.id));
     const refused = retiredModelRowIds(candidates, discovered.liftRoute === "v1");
     if (refused.length > 0) {
@@ -1301,11 +1223,6 @@ export async function upgradeStoreMinimal(input: {
     deliveryDeclarations: input.deliveryDeclarations,
   };
   try {
-    // A discovery that failed for a NON-race reason stayed undefined (its
-    // refusal defers), so the direct entry re-derives discovery itself and the
-    // refusal re-fires identically post-schema; the ONE discovery this entry
-    // acquired pre-schema otherwise feeds the import through the
-    // module-private helper.
     result = discovered === undefined
       ? await importExecutionMinimal(importInput)
       : await importDiscoveredExecutionMinimal({ ...importInput, discovered });
@@ -1344,10 +1261,6 @@ export async function upgradeStoreMinimal(input: {
     }
     const detail = `Schema version ${schemaVersion} was committed before legacy execution import failed; ${authority}. The failed import transaction committed no rows, and existing execution rows remain unchanged. Resolve the reported cause through its source owner, then retry \`mstar store upgrade --operator <name>\`. Original refusal: ${cause}`;
     if (error instanceof ExecutionError) {
-      // The structured cause travels: `details` carries the named workflow ids
-      // and the recoveries, so the public refusal can present them. The
-      // `recovery` sidecar is attached by Object.assign at the throw site, so
-      // it is read behind the same named shape that attaches it.
       const withRecovery = error as ExecutionError & { recovery?: string };
       const recovery = typeof withRecovery.recovery === "string" ? { recovery: withRecovery.recovery } : {};
       throw Object.assign(new ExecutionError(error.code, detail, error.details), recovery);
