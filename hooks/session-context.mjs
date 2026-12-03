@@ -3949,13 +3949,35 @@ function deliveryEvidenceViolations(value, what) {
     invalid("must be an object");
     return violations;
   }
-  const members = ["compound", "merge", "head_ref"];
+  const members = ["compound", "merge", "head_ref", "base_sha", "head_sha", "delivery_close"];
   const unknownMembers = Object.keys(value).filter((key) => !members.includes(key));
   if (unknownMembers.length > 0)
     invalid(`unknown member(s) ${unknownMembers.join(", ")} — expected ${members.join(" | ")}`);
   const headRef = value.head_ref;
   if (headRef !== undefined && (typeof headRef !== "string" || headRef.trim() === "")) {
     invalid("head_ref must be a non-empty string naming the delivery head ref (an iteration's latest layer ref)");
+  }
+  for (const member of ["base_sha", "head_sha"]) {
+    const commit = value[member];
+    if (commit !== undefined && (typeof commit !== "string" || !DELIVERY_COMMIT_RE.test(commit))) {
+      invalid(`${member} must be a full lowercase 40- or 64-hex Git object id`);
+    }
+  }
+  const close = value.delivery_close;
+  if (close !== undefined) {
+    if (!isPlainObject(close))
+      invalid("delivery_close must be an object");
+    else {
+      const unknown = Object.keys(close).filter((key) => !["base_sha", "result_sha", "layer_ref"].includes(key));
+      if (unknown.length > 0)
+        invalid(`delivery_close has unknown key(s) ${unknown.join(", ")} — expected base_sha | result_sha | layer_ref`);
+      for (const member of ["base_sha", "result_sha"]) {
+        if (typeof close[member] !== "string" || !DELIVERY_COMMIT_RE.test(close[member]))
+          invalid(`delivery_close.${member} must be a full lowercase 40- or 64-hex Git object id`);
+      }
+      if (typeof close.layer_ref !== "string" || close.layer_ref.trim() === "")
+        invalid("delivery_close.layer_ref must be a non-empty string naming the workflow layer ref");
+    }
   }
   const compound = value.compound;
   if (compound !== undefined) {
@@ -12139,7 +12161,7 @@ var init_engine = __esm(() => {
         "operation.evidence",
         "operation.expectedIssueRevision"
       ],
-      complete: ["planId", "operation.kind", "operation.evidence", "operation.integration"]
+      complete: ["planId", "operation.kind", "operation.evidence", "operation.delivery"]
     };
     WORKFLOW_OPERATION_SEMANTICS = {
       phase: ["workflowId", "operation.kind", "operation.phase", "operation.compassPath"],
