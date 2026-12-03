@@ -199,6 +199,11 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
           ? "Rerun the same upgrade with an explicit document whose attestedAt is at or after the claim instant: mstar store upgrade --operator <name> --attestation <absolute-json>."
           : code === "store.runtime-unsupported"
           ? "This command needs a runtime that provides native node:sqlite: install or select Node.js >=24.18.0 on PATH, then rerun the store verb you invoked with the same options — mstar store init, mstar store upgrade --operator <name> --harness <control-root>, mstar store backup --out <path>, mstar store migrate --manifest <path> --apply, mstar store activate --manifest <path> --operator <name>, or mstar store retire --manifest <path>. An existing store is untouched by this refusal, so nothing needs repair first."
+          : code === "store.schema-unsupported"
+          // see packages/engine/src/store-db.ts — the engine names the generation and whether the store still holds
+          // collaboration rows; this fallback runs only without a recovery sidecar, so it prescribes the
+          // disposable-execution route rather than an impossible upgrade.
+          ? "Preserve the store file. When the refusal says it still holds collaboration rows, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration; use a newer mstar release only when the refusal names this build as older than the store."
           : id === "store.init" && (message.includes("legacy execution state exists at ") || message.includes("legacy issue data exists at "))
           ? "For a fresh workspace, run mstar harness scaffold then mstar store init; to preserve historical files, run mstar store upgrade --operator <name> --harness <control-root>."
           : code === "store.already-exists"

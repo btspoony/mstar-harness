@@ -119,7 +119,7 @@ const RECOVERY: Record<string, string> = {
   "store.runtime-unsupported":
     "The store on disk was written by a runtime this build does not support. Retrying cannot change that: use the `mstar` release that wrote the store, or read the named condition in the message before touching the file.",
   "store.schema-unsupported":
-    "This store's schema is not supported by this build. Retrying cannot resolve it: run the store's own upgrade path with a build that supports that schema (`mstar store upgrade --operator <name>`), or use the release that created the store.",
+    "The store's schema belongs to an execution generation this build cannot upgrade. Preserve the store file, and when the refusal says it still holds collaboration rows, publish them with the release that wrote the store and verify that handoff; then initialize a fresh execution store and recover work items from Git and collaboration. Use a newer mstar release only when the refusal names this build as older than the store.",
   "store.schema-drift":
     "The store schema does not match what this build expects. Retrying cannot resolve it: follow the named condition in the message (upgrade the store with `mstar store upgrade --operator <name>`, or use the release that matches the schema).",
   "store.corrupt":

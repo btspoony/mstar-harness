@@ -1343,6 +1343,31 @@ export function readAppliedMigrations(db: StoreDb, tolerateMissingTable: boolean
 }
 
 /**
+ * see docs/specs/architecture/store-authority.md — what removing a refused store file would destroy, or `null`
+ * when a refusal has nothing to add. Held collaboration rows are the only copy of that state, so the file may go
+ * only after the release that wrote the store publishes them; a failed inspection is disclosed instead of read
+ * as "no rows".
+ */
+function retentionPrecondition(db: StoreDb | undefined): string | null {
+  if (db === undefined) return null;
+  let held: string[];
+  try {
+    held = heldCollaborationTables(db);
+  } catch {
+    return (
+      "This store's collaboration rows could not be inspected: preserve the file and publish its collaboration lane " +
+      "with the release that wrote the store before removing it."
+    );
+  }
+  if (held.length === 0) return null;
+  return (
+    `This store still holds the collaboration rows ${held.join(", ")}, and the issues, milestones and projects they ` +
+    `record exist only in this file: publish the collaboration lane with the release that wrote the store and verify ` +
+    `that handoff before removing the file.`
+  );
+}
+
+/**
  * Verify the applied set against the compiled migrations: contiguous version
  * ids from 1, nothing unknown or newer, and the recorded name of every applied
  * row equal to this build's migration of that version. Execution is disposable
@@ -1352,8 +1377,17 @@ export function readAppliedMigrations(db: StoreDb, tolerateMissingTable: boolean
  * `store.schema-unsupported` instead of reading it as current. Refuses before
  * any mutation (contract §2: unknown/newer/other generation →
  * schema-unsupported, version gap → schema-drift, malformed → corrupt).
+ *
+ * `db` is the connection the applied set was read from. A refusal uses it to
+ * state what removing the refused file would destroy: collaboration rows this
+ * store still holds exist only there until the release that wrote it publishes
+ * them. Without a connection the refusal makes no claim either way.
  */
-export function validateAppliedMigrations(applied: AppliedMigration[], migrations: readonly Migration[] = MIGRATIONS): number {
+export function validateAppliedMigrations(
+  applied: AppliedMigration[],
+  migrations: readonly Migration[] = MIGRATIONS,
+  db?: StoreDb,
+): number {
   if (applied.length === 0) {
     throw new StoreError("store.corrupt", "The store database exists but no migrations are recorded");
   }
@@ -1366,11 +1400,15 @@ export function validateAppliedMigrations(applied: AppliedMigration[], migration
       for (const candidate of applied) if (candidate.version > highestApplied) highestApplied = candidate.version;
       let supportedMax = 0;
       for (const migration of migrations) if (migration.version > supportedMax) supportedMax = migration.version;
+      const recovery =
+        `Execution schema is disposable and the catalog was removed, so this earlier generation is not upgraded. ` +
+        `Recover work items from Git and collaboration, then initialize a fresh execution store.`;
+      const retention = retentionPrecondition(db);
+      const recoveryText = retention === null ? recovery : `${recovery} ${retention}`;
       throw new StoreError(
         "store.schema-unsupported",
         `The store records schema version ${row.version} as "${row.name}", but this build's version ${row.version} is ` +
-          `"${compiled.name}". Execution schema is disposable and the catalog was removed; this store's generation is not ` +
-          `upgraded. Initialize a fresh execution store and recover work items from Git and collaboration. ` +
+          `"${compiled.name}". ${recoveryText} ` +
           `(highest applied ${highestApplied}, supported 1..${supportedMax}; nothing was modified.)`,
         {
           storeSchemaVersion: highestApplied,
@@ -1378,6 +1416,7 @@ export function validateAppliedMigrations(applied: AppliedMigration[], migration
           firstUnsupportedMigration: row.version,
           recordedName: row.name,
           compiledName: compiled.name,
+          recovery: recoveryText,
         },
       );
     }
@@ -1393,12 +1432,25 @@ export function validateAppliedMigrations(applied: AppliedMigration[], migration
       for (const candidate of applied) if (candidate.version > highestApplied) highestApplied = candidate.version;
       let supportedMax = 0;
       for (const migration of migrations) if (migration.version > supportedMax) supportedMax = migration.version;
+      // see docs/specs/architecture/store-authority.md — a version past this build's supported maximum belongs to a
+      // newer build; a missing migration inside the range is not something an upgrade fixes.
+      const recovery =
+        row.version > supportedMax
+          ? "Upgrade the harness to read this store."
+          : "Execution schema is disposable and this build compiles no migration for that generation, so it is not " +
+            "upgraded. Recover work items from Git and collaboration, then initialize a fresh execution store.";
+      const retention = retentionPrecondition(db);
+      const recoveryText = retention === null ? recovery : `${recovery} ${retention}`;
       throw new StoreError(
         "store.schema-unsupported",
         `The store's highest applied schema version is ${highestApplied}, this build supports versions 1..${supportedMax}, ` +
-          `and the first unsupported migration is ${row.version}. ` +
-          `Upgrade the harness to read this store; nothing was modified.`,
-        { storeSchemaVersion: highestApplied, supportedSchemaMax: supportedMax, firstUnsupportedMigration: row.version },
+          `and the first unsupported migration is ${row.version}. ${recoveryText} Nothing was modified.`,
+        {
+          storeSchemaVersion: highestApplied,
+          supportedSchemaMax: supportedMax,
+          firstUnsupportedMigration: row.version,
+          recovery: recoveryText,
+        },
       );
     }
     if (row.version !== i + 1) {
@@ -1425,7 +1477,7 @@ function applyPendingMigrations(
   if (own) db.exec("begin immediate");
   try {
     const prior = readAppliedMigrations(db, true);
-    const priorMax = prior.length === 0 ? 0 : validateAppliedMigrations(prior);
+    const priorMax = prior.length === 0 ? 0 : validateAppliedMigrations(prior, MIGRATIONS, db);
     const pending = MIGRATIONS.filter((m) => m.version > priorMax);
     if (prior.length === 0) db.exec(SCHEMA_VERSION_TABLE_SQL);
     for (const migration of pending) {
@@ -1437,7 +1489,7 @@ function applyPendingMigrations(
         options.now?.() ?? nowRfc3339(),
       );
     }
-    const finalMax = validateAppliedMigrations(readAppliedMigrations(db, false));
+    const finalMax = validateAppliedMigrations(readAppliedMigrations(db, false), MIGRATIONS, db);
     if (own) db.exec("commit");
     return finalMax;
   } catch (error) {
@@ -1943,7 +1995,7 @@ function probeExecutionAuthority(dbPath: string): ExecutionAuthorityProbe {
   }
   if (db === null) return { kind: "absent", dbPath };
   try {
-    validateAppliedMigrations(readAppliedMigrations(db, false));
+    validateAppliedMigrations(readAppliedMigrations(db, false), MIGRATIONS, db);
     readStoreMeta(db);
     const state = readExecutionMeta(db).authorityState;
     return state === "active" ? { kind: "active", dbPath } : { kind: "not-active", dbPath, state };
@@ -2024,7 +2076,7 @@ export function withDshWriteTransaction<T>(
   let db: StoreDb | undefined;
   try {
     db = openConnection(dbPath, "write", loadSqliteDriverSync().DatabaseSync);
-    validateAppliedMigrations(readAppliedMigrations(db, false));
+    validateAppliedMigrations(readAppliedMigrations(db, false), MIGRATIONS, db);
     const initial = readStoreMeta(db);
     const execution = readExecutionMeta(db);
     if (!execution || execution.authorityState !== "active") {
@@ -2035,7 +2087,7 @@ export function withDshWriteTransaction<T>(
     }
     db.exec("begin immediate");
     try {
-      validateAppliedMigrations(readAppliedMigrations(db, false));
+      validateAppliedMigrations(readAppliedMigrations(db, false), MIGRATIONS, db);
       const current = readStoreMeta(db);
       const currentExecution = readExecutionMeta(db);
       if (!currentExecution || currentExecution.authorityState !== "active") {
@@ -2161,7 +2213,7 @@ async function openStoreOnce(dbPath: string, mode: "read" | "write", timeout: nu
     refuseOpenFailure(error, dbPath, timeout);
   }
   try {
-    const schemaVersion = validateAppliedMigrations(readAppliedMigrations(db, false));
+    const schemaVersion = validateAppliedMigrations(readAppliedMigrations(db, false), MIGRATIONS, db);
     const meta = readStoreMeta(db);
     return {
       db,
