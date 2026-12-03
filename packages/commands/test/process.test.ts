@@ -187,6 +187,82 @@ async function iterationCleanupFixture(opts: { unreferenced?: boolean } = {}) {
   return { ctx, worktree, delivery, layer, branch };
 }
 
+async function seedTerminalWorkflow(storeContext: StoreContext, workflowId: string, type: "plan" | "iteration", snapshotExtra: Record<string, unknown>) {
+  const execution = executionContextFor(storeContext, { source: "local", sessionId: `coordinator-${workflowId}`, role: "coordinator", workflowId });
+  const created = await createExecutionWorkflow(execution, {
+    entry: { id: workflowId, type, started_at: "2026-09-27T00:00:00.000Z", dir: `workflows/${workflowId}` } as never,
+    snapshot: {
+      schema_version: 1, id: workflowId, type, status: "running",
+      started_at: "2026-09-27T00:00:00.000Z", updated_at: "2026-09-27T00:00:00.000Z",
+      ...snapshotExtra,
+    } as never,
+    expected: (await readExecutionState(storeContext)).token,
+    operationId: `create-${workflowId}`,
+  });
+  const data: unknown = created.data;
+  if (data === null || typeof data !== "object" || !("workflows" in data) || !Array.isArray(data.workflows)) {
+    throw new Error("createExecutionWorkflow returned no workflows array");
+  }
+  const entry = (data.workflows as Array<{ state?: { id?: string }; workflowToken?: ExecutionToken }>).find((candidate) => candidate.state?.id === workflowId);
+  if (entry?.workflowToken === undefined) throw new Error(`createExecutionWorkflow returned no token for ${workflowId}`);
+  const bound = await bindExecutionSession(execution, { workflowId, planId: null, role: "coordinator", expected: entry.workflowToken, operationId: `bind-${workflowId}` });
+  await mutateExecutionWorkflow(execution, {
+    operationId: `stop-${workflowId}`,
+    session: bound.data,
+    expected: entry.workflowToken,
+    workflowId,
+    operation: { kind: "lifecycle", status: "stopped", reason: "fixture terminal close" },
+  });
+}
+
+/**
+ * Ordering fixture: a stopped managed plan workflow owns a Done `feature/a`
+ * checked out in an ATTACHED worktree (deferred because it is an evidence
+ * base), while a stopped iteration owns a detached delivery checkout whose tip
+ * is held ONLY by that branch and its tracking ref. Removing the attached
+ * checkout unlocks the branch waves that would orphan the tip.
+ */
+async function orderingFixture() {
+  const ctx = context();
+  const origin = path.join(ctx.cwd, "origin-repo");
+  git(["init", "-q", "-b", "main", origin], ctx.cwd);
+  git(["config", "user.name", "Process Test"], origin);
+  git(["config", "user.email", "process@example.invalid"], origin);
+  writeFileSync(path.join(origin, "base.txt"), "base\n");
+  git(["add", "-A"], origin);
+  git(["commit", "-q", "-m", "base"], origin);
+  const repo = path.join(ctx.cwd, "repo");
+  git(["clone", "-q", origin, repo], ctx.cwd);
+  git(["config", "user.name", "Process Test"], repo);
+  git(["config", "user.email", "process@example.invalid"], repo);
+  git(["checkout", "-q", "-b", "feature/a"], repo);
+  writeFileSync(path.join(repo, "a.txt"), "a\n");
+  git(["add", "-A"], repo);
+  git(["commit", "-q", "-m", "feature a"], repo);
+  git(["push", "-q", "-u", "origin", "feature/a"], repo);
+  git(["checkout", "-q", "main"], repo);
+  const attached = path.join(ctx.cwd, "worktrees", "attached");
+  mkdirSync(path.dirname(attached), { recursive: true });
+  git(["worktree", "add", "-q", attached, "feature/a"], repo);
+  const delivery = path.join(ctx.cwd, "worktrees", "delivery");
+  git(["worktree", "add", "-q", "--detach", delivery, "feature/a"], repo);
+  const harness = path.join(repo, ".mstar");
+  mkdirSync(harness, { recursive: true });
+  const storeContext: StoreContext = { harnessDir: harness };
+  (await initializeStore(storeContext)).close();
+  await seedTerminalWorkflow(storeContext, "wf-a", "plan", {
+    branch: { base: "main", target: "refs/remotes/origin/feature/a" },
+    plans: [{ id: "plan-a", title: "Plan A", file: "plans/plan-a.md", status: "Done", metadata: { working_branch: "feature/a", worktree_path: attached } }],
+  });
+  await seedTerminalWorkflow(storeContext, "wf-b", "iteration", {
+    delivery_kind: "development",
+    branch: { base: "main", target: "main" },
+    delivery_worktree_path: delivery,
+    plans: [],
+  });
+  return { ctx, repo, origin, attached, delivery, harness };
+}
+
 function setupRepo() {
   const ctx = context();
   const remote = path.join(ctx.cwd, "remote.git");
@@ -448,6 +524,48 @@ describe("process command family", () => {
     expect(appliedRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: deliveryRef, verdict: "refuse", reason: "cleanup.refuse.unreferenced-commit" }));
     const appliedNotes = ((applied.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
     expect(appliedNotes.some((note) => note.includes("no surviving ref contains"))).toBe(true);
+  });
+
+  test("cleanup proves a detached delivery tip only after the branch waves its attached deferred checkout unlocks", async () => {
+    const { ctx, repo, origin, attached, delivery, harness } = await orderingFixture();
+    const invocation = { ...ctx, cwd: repo };
+    // Dry run: the sole holding local ref is still checked out, so the first
+    // proof sees the tip as surviving and the delivery checkout as removable.
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true }, invocation);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    const dryRows = (dry.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
+    expect(dryRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: realpathSync(delivery), verdict: "remove", reason: "cleanup.remove.merged" }));
+    expect(existsSync(delivery)).toBe(true);
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true, apply: true }, invocation);
+    expect(result.status, JSON.stringify(result)).toBe("ok");
+    // The attached checkout and the refs it unlocked are gone BEFORE the
+    // detached proof, which then refuses: its tip is held by nothing.
+    expect(existsSync(attached)).toBe(false);
+    expect(existsSync(delivery)).toBe(true);
+    const rows = (result.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
+    expect(rows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: realpathSync(delivery), verdict: "refuse", reason: "cleanup.refuse.unreferenced-commit" }));
+    expect(() => git(["show-ref", "--verify", "refs/heads/feature/a"], repo)).toThrow();
+    expect(() => git(["rev-parse", "--verify", "refs/remotes/origin/feature/a"], repo)).toThrow();
+    expect(() => git(["-C", origin, "show-ref", "--verify", "refs/heads/feature/a"], repo)).toThrow();
+  });
+
+  test("cleanup refuses branch deletion from a clone replacing the recorded delivery checkout", async () => {
+    const { ctx, delivery, layer, branch } = await iterationCleanupFixture();
+    const repo = ctx.cwd;
+    git(["worktree", "remove", delivery], repo);
+    // Replace the linked checkout with a detached clone at the same layer OID.
+    git(["clone", "-q", repo, delivery], ctx.cwd);
+    git(["fetch", "-q", "origin", `refs/heads/${layer}`], delivery);
+    const layerOid = git(["rev-parse", "FETCH_HEAD"], delivery);
+    git(["checkout", "-q", "--detach", layerOid], delivery);
+    git(["branch", branch], delivery);
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(repo, ".mstar"), apply: true }, ctx);
+    expect(result.status, JSON.stringify(result)).toBe("refused");
+    expect(result.message).toContain("linked worktree");
+    // Neither repository's refs were touched.
+    expect(git(["show-ref", "--verify", `refs/heads/${branch}`], repo)).toBeTruthy();
+    expect(git(["show-ref", "--verify", `refs/heads/${layer}`], repo)).toBeTruthy();
+    expect(git(["show-ref", "--verify", `refs/heads/${branch}`], delivery)).toBeTruthy();
   });
 
   test("a cancelled probe aborts the cleanup instead of deciding", async () => {

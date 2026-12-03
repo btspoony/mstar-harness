@@ -547,11 +547,31 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       if (headRef === "" || checkout === "" || !fs.existsSync(checkout)) {
         throw new Error(`cannot delete branch ${row.ref}: workflow ${owner.workflowId} has no readable recorded delivery checkout for its delivery head ref; restore the detached delivery worktree and its layer ref, then rerun mstar worktree cleanup.`);
       }
-      const detached = (await processReply(invocation, ["git", "symbolic-ref", "--quiet", "HEAD"], checkout)).exitCode !== 0;
+      // The evidence cwd must be a NON-MAIN LINKED WORKTREE of THIS control
+      // repository: an arbitrary detached clone at the recorded path has its
+      // own refs and must never receive this repository's branch deletion.
+      const record = records.find((wt) => pathKey(wt.path) === pathKey(checkout));
+      if (record === undefined || record.isMain) {
+        throw new Error(`cannot delete branch ${row.ref}: the recorded delivery checkout ${checkout} is not a non-main linked worktree of this repository; recreate it with git worktree add --detach, then rerun mstar worktree cleanup.`);
+      }
+      const resolveCommonDir = async (cwd: string): Promise<string> => {
+        const raw = await gitProbe(invocation, ["rev-parse", "--git-common-dir"], cwd);
+        return raw === "" ? "" : pathKey(path.resolve(cwd, raw));
+      };
+      const controlCommon = await resolveCommonDir(main.root);
+      const checkoutCommon = await resolveCommonDir(checkout);
+      if (controlCommon === "" || checkoutCommon !== controlCommon) {
+        throw new Error(`cannot delete branch ${row.ref}: the recorded delivery checkout ${checkout} belongs to a different repository (common Git dir ${checkoutCommon || "unreadable"}); restore the linked delivery worktree of this repository, then rerun mstar worktree cleanup.`);
+      }
+      const detachedProbe = await processReply(invocation, ["git", "symbolic-ref", "--quiet", "HEAD"], checkout);
+      // exit 1 = detached HEAD; any other status is a probe error, never "detached".
+      if (detachedProbe.exitCode !== 1) {
+        throw new Error(`cannot prove the merge evidence for branch ${row.ref}: the recorded delivery checkout ${checkout} must be detached at the delivery head ref ${headRef}; inspect it with git -C ${checkout} symbolic-ref HEAD, then rerun mstar worktree cleanup.`);
+      }
       const baseOid = await gitProbe(invocation, ["rev-parse", "--verify", `${headRef}^{commit}`], main.root);
-      const checkoutOid = detached ? await gitProbe(invocation, ["rev-parse", "--verify", "HEAD^{commit}"], checkout) : "";
-      if (!detached || baseOid === "" || checkoutOid !== baseOid) {
-        throw new Error(`cannot prove the merge evidence for branch ${row.ref}: the recorded delivery checkout ${checkout} must be detached at the delivery head ref ${headRef || "(unrecorded)"} (resolved ${baseOid || "unreadable"}), but its HEAD is ${checkoutOid || "not detached or unreadable"}; restore it, then rerun mstar worktree cleanup.`);
+      const checkoutOid = await gitProbe(invocation, ["rev-parse", "--verify", "HEAD^{commit}"], checkout);
+      if (baseOid === "" || checkoutOid !== baseOid) {
+        throw new Error(`cannot prove the merge evidence for branch ${row.ref}: the recorded delivery checkout ${checkout} must be detached at the delivery head ref ${headRef || "(unrecorded)"} (resolved ${baseOid || "unreadable"}), but its HEAD is ${checkoutOid || "unreadable"}; restore it, then rerun mstar worktree cleanup.`);
       }
       const reply = await processReply(invocation, ["git", "branch", "-d", row.ref], checkout);
       if (reply.exitCode !== 0) throw new Error(reply.stderr.trim() || `git branch -d ${row.ref} exited ${reply.exitCode}`);
@@ -599,27 +619,50 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const removalData = removalRefresh.data;
   const removalPlan = isPlainObject(removalData) && Array.isArray(removalData.decisions) ? removalData.decisions as CleanupDecision[] : [];
   if (isPlainObject(removalData) && Array.isArray(removalData.probeNotes)) probeNotes.push(...removalData.probeNotes.filter((note): note is string => typeof note === "string"));
+  const deliveryCheckoutKeys = new Set(snapshots.flatMap((snapshot) => typeof snapshot.delivery_worktree_path === "string" && snapshot.delivery_worktree_path !== "" ? [pathKey(snapshot.delivery_worktree_path)] : []));
   const deferredRows = removalPlan.filter((row) => row.kind === "worktree" && deferred.has(row.ref));
-  let removedDeferred = false;
-  for (const row of deferredRows) if (row.verdict === "remove") {
+  // Phase 1 — attached deferred checkouts first, then the branch waves their
+  // removal unlocks, to a fixed point. A holding ref that is only protected
+  // because it is checked out must be deleted (or kept) BEFORE the detached
+  // delivery tip is proven: otherwise the proof counts a ref this run later
+  // deletes.
+  for (const row of deferredRows) if (row.verdict === "remove" && !deliveryCheckoutKeys.has(pathKey(row.ref))) {
     await git(invocation, ["worktree", "remove", row.ref], main.root);
-    removedDeferred = true;
   }
-  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a
-  // deferred worktree's own branch was refused checked-out while the checkout
-  // stood; apply executes only `remove` rows, so the post-removal re-plan —
-  // never `git branch -d` against a stale plan — decides: a fresh `remove`
-  // deletes, every other verdict retains the branch and reports that row.
   let postPlan: CleanupDecision[] = [];
-  if (removedDeferred) {
-    const postRefresh = await cleanupWorktrees({ ...input, apply: false }, { ...invocation, cwd: main.root }, assertedOwnerKeys, layerBranches.length > 0);
-    if (postRefresh.status !== "ok") return postRefresh;
-    const postData = postRefresh.data;
-    postPlan = isPlainObject(postData) && Array.isArray(postData.decisions) ? postData.decisions as CleanupDecision[] : [];
-    if (isPlainObject(postData) && Array.isArray(postData.probeNotes)) probeNotes.push(...postData.probeNotes.filter((note): note is string => typeof note === "string"));
-    for (const row of postPlan) if (row.kind === "worktree" && row.verdict === "remove") await git(invocation, ["worktree", "remove", row.ref], main.root);
-    for (const row of postPlan) if (row.kind === "local-branch" && row.verdict === "remove") await deleteBranchRow(row);
-    for (const row of postPlan) if (row.kind === "remote-branch" && row.verdict === "remove") await deleteRemoteRow(row);
+  const attachedRemoved = deferredRows.some((row) => row.verdict === "remove" && !deliveryCheckoutKeys.has(pathKey(row.ref)));
+  if (attachedRemoved) {
+    // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a
+    // deferred worktree's own branch was refused checked-out while the
+    // checkout stood; apply executes only `remove` rows, so the post-removal
+    // re-plan (never `git branch -d` against a stale plan) decides. Re-plan
+    // until no deletion is left, so the branch waves finish before the
+    // detached proof.
+    for (;;) {
+      const postRefresh = await cleanupWorktrees({ ...input, apply: false }, { ...invocation, cwd: main.root }, assertedOwnerKeys, layerBranches.length > 0);
+      if (postRefresh.status !== "ok") return postRefresh;
+      const postData = postRefresh.data;
+      postPlan = isPlainObject(postData) && Array.isArray(postData.decisions) ? postData.decisions as CleanupDecision[] : [];
+      if (isPlainObject(postData) && Array.isArray(postData.probeNotes)) probeNotes.push(...postData.probeNotes.filter((note): note is string => typeof note === "string"));
+      let progressed = false;
+      for (const row of postPlan) if (row.kind === "worktree" && row.verdict === "remove" && !deliveryCheckoutKeys.has(pathKey(row.ref))) {
+        await git(invocation, ["worktree", "remove", row.ref], main.root);
+        progressed = true;
+      }
+      for (const row of postPlan) if (row.kind === "local-branch" && row.verdict === "remove") { await deleteBranchRow(row); progressed = true; }
+      for (const row of postPlan) if (row.kind === "remote-branch" && row.verdict === "remove") { await deleteRemoteRow(row); progressed = true; }
+      if (!progressed) break;
+    }
   }
-  return ok("worktree.cleanup", { workflow: input.workflow, dryRun: false, decisions: [...plan, ...secondPlan, ...finalPlan, ...deferredRows, ...postPlan], probeNotes: [...new Set(probeNotes)] });
+  // Phase 2 — detached delivery checkouts LAST: prove their tip against the
+  // finished state. Nothing after this point may delete a ref the proof
+  // counted as surviving (a later probe may only report).
+  const detachedRefresh = await cleanupWorktrees({ ...input, apply: false }, { ...invocation, cwd: main.root }, assertedOwnerKeys, layerBranches.length > 0);
+  if (detachedRefresh.status !== "ok") return detachedRefresh;
+  const detachedData = detachedRefresh.data;
+  const detachedPlan = isPlainObject(detachedData) && Array.isArray(detachedData.decisions) ? detachedData.decisions as CleanupDecision[] : [];
+  if (isPlainObject(detachedData) && Array.isArray(detachedData.probeNotes)) probeNotes.push(...detachedData.probeNotes.filter((note): note is string => typeof note === "string"));
+  const detachedRows = detachedPlan.filter((row) => row.kind === "worktree" && deferred.has(row.ref) && deliveryCheckoutKeys.has(pathKey(row.ref)));
+  for (const row of detachedRows) if (row.verdict === "remove") await git(invocation, ["worktree", "remove", row.ref], main.root);
+  return ok("worktree.cleanup", { workflow: input.workflow, dryRun: false, decisions: [...plan, ...secondPlan, ...finalPlan, ...deferredRows, ...postPlan, ...detachedRows], probeNotes: [...new Set(probeNotes)] });
 }
