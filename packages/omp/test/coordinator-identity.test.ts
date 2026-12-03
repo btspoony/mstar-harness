@@ -83,7 +83,7 @@ function readOf(workflowId: string, coordinatorSessionId: string | null) {
             id: workflowId,
             status: "running",
             phase: "phase-2-execute",
-            integration_worktree_path: "/repo/wt-integration",
+            delivery_worktree_path: "/repo/wt-delivery",
           },
           plans: [],
           coordinator: coordinatorSessionId === null ? null : sessionRef(coordinatorSessionId, workflowId),

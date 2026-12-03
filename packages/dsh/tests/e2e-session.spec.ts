@@ -185,7 +185,7 @@ Do the thing, evidence-first.
 /**
  * Build the real topology the row-scope gate re-verifies and seed the plan row
  * through the public producers: the app root is a git repo on `main`, plus a
- * dedicated integration checkout and the plan's feature worktree. The row's
+ * dedicated delivery checkout and the plan's feature worktree. The row's
  * recorded scope names the feature checkout, so a scope-bearing row has real
  * checkouts rather than absolute-looking placeholders. Returns the feature
  * path the Assignment must name to match.
@@ -194,9 +194,9 @@ async function seedScopedRow(app: BootResult): Promise<string> {
   const root = app.root
   execFileSync('git', ['init', '-q', '-b', 'main', root])
   execFileSync('git', ['-C', root, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'init'])
-  const integrationPath = join(root, 'integration-checkout')
+  const deliveryPath = join(root, 'delivery-checkout')
   const featurePath = join(root, 'feature-checkout')
-  execFileSync('git', ['-C', root, 'worktree', 'add', '-q', '-b', 'integration/fixture', integrationPath])
+  execFileSync('git', ['-C', root, 'worktree', 'add', '-q', '--detach', deliveryPath, 'main'])
   execFileSync('git', ['-C', root, 'worktree', 'add', '-q', '-b', LEASE_BRANCH, featurePath])
   await seedActiveWorkflow(app.harnessDir, 'wf-1', [{
     id: LEASE_PLAN_ID,
@@ -206,8 +206,8 @@ async function seedScopedRow(app: BootResult): Promise<string> {
     metadata: { worktree_path: featurePath, working_branch: LEASE_BRANCH },
   }], {
     type: 'iteration',
-    branch: { base: 'main', integration: 'integration/fixture' },
-    integration_worktree_path: integrationPath,
+    branch: { base: 'main', target: 'main' },
+    delivery_worktree_path: deliveryPath,
   }, 'seed-wf-1', root, 'wf-1')
   return featurePath
 }

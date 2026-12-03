@@ -119,7 +119,7 @@ export function worktreeL2Violations(entries: Map<string, FrontmatterEntry> | nu
 
 /**
  * The selected ACTIVE workflow graph for synchronous dispatch consumers.
- * `readExecutionWorkflowSource` materializes its plan rows and integration
+ * `readExecutionWorkflowSource` materializes its plan rows and delivery
  * topology from the execution store; coordination files are never read here.
  * `unreadable` distinguishes an unavailable/ambiguous authority from an
  * ordinary workspace with no active workflow so each gate preserves its
@@ -160,8 +160,8 @@ async function activeSnapshotRows(harnessDir: string, hint?: SessionHint, active
  * skip), the recorded residency expectation (the Assignment header's
  * `Main worktree branch` — the recorded value only, never the observed
  * branch — with the explicit `branch.base` fallback), the snapshot's
- * canonical integration topology (`integration_worktree_path` +
- * `branch.integration`), and the lifecycle-owned branches collected from
+ * canonical delivery topology (`delivery_worktree_path` + `delivery.head_ref`),
+ * and the lifecycle-owned branches collected from
  * all active workflow snapshots (the governing one plus every sibling in
  * the v2 register — a scan refusal is a high violation, CLI parity, never
  * a silent skip).
@@ -172,7 +172,7 @@ async function activeSnapshotRows(harnessDir: string, hint?: SessionHint, active
  * lease without the two path/branch fields all degrade to silence — the
  * exec-bound lease gate owns lease SHAPE errors (sdd
  * unverifiable/unreadable/plan-not-found) on the same verdict. Standalone
- * plans without integration fields run the main-vs-feature rows only (the
+ * plans without delivery fields run the main-vs-feature rows only (the
  * engine owns that distinction). The engine probes are subprocess-based
  * and fail closed.
  * @param harnessDir - the plugin's resolved `{HARNESS_DIR}` (null when none).
@@ -204,10 +204,11 @@ export async function worktreeL1Violations(
     const lifecycleBranches = collectActiveLifecycleBranches(await readActiveLifecycleBranchDocs({ harnessDir }))
     const expectedMainBranch = assignmentEntriesValue(entries, 'Main worktree branch')
       ?? (typeof snapshot.branch?.base === 'string' ? snapshot.branch.base : '')
+    const delivery = asRecord(snapshot.delivery)
     return l1PreDispatchCheck({
       workflowType: snapshot.type,
-      integrationWorktreePath: typeof snapshot.integration_worktree_path === 'string' ? snapshot.integration_worktree_path : '',
-      integrationBranch: typeof snapshot.branch?.integration === 'string' ? snapshot.branch.integration : '',
+      deliveryWorktreePath: typeof snapshot.delivery_worktree_path === 'string' ? snapshot.delivery_worktree_path : '',
+      deliveryHeadRef: typeof delivery?.head_ref === 'string' ? delivery.head_ref : '',
       mainWorktree: readMainWorktree(harnessDir),
       expectedMainBranch,
       lifecycleBranches,

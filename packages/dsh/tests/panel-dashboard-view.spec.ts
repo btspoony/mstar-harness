@@ -320,7 +320,7 @@ describe('dashboardView — the delivery line is derived from the iterations vie
       type: 'plan',
       status: 'running',
       phase: 'phase-2-execute',
-      branch: { base: 'main', source: 'feature/main', integration: null, target: 'main' },
+      branch: { base: 'main', source: 'feature/main', target: 'main' },
       plans: [{ planId: 'p-run', status: 'InProgress', progress: null }],
     }
     const snapshot = {

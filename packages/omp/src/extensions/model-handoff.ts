@@ -1188,7 +1188,7 @@ export default function modelHandoff(pi: ExtensionAPI): void {
         state: "handed_off",
         workflowId: record.binding.workflowId,
         actualModel: actual,
-        integrationHead: readiness.integrationHead,
+        deliveryHead: readiness.deliveryHead,
       },
     );
   };

@@ -1,8 +1,8 @@
 /**
  * `WorkflowDetail` — one workflow, execution plus its plan table (IA §8.2).
  *
- * Renders: type, status · phase, started / ended / updated, the four branch
- * anchors (`base → source → integration → target`), the catalog identity, the
+ * Renders: type, status · phase, started / ended / updated, the three branch
+ * anchors (`base → source → target`), the catalog identity, the
  * `execution-unavailable` reason where it applies, and the plan table (plan id,
  * title, status · phase, **recorded progress**, done date).
  *
@@ -58,7 +58,6 @@ export type WorkflowDetailCopy = {
     updatedAt: string;
     branchBase: string;
     branchSource: string;
-    branchIntegration: string;
     branchTarget: string;
     root: string;
     title: string;

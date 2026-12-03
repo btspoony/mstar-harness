@@ -7,7 +7,7 @@
  * lifecycle registry; the pre-activation file route reads the root
  * `status.json` `workflows[]`) by the locked order: row scope (a plan row
  * whose `metadata.worktree_path` contains the hint's cwd) → cwd (a
- * `control_worktree_path` containing it) → the session's durable
+ * `delivery_worktree_path` containing it) → the session's durable
  * `selectedWorkflowId` → the plan row the operation names (`hint.planId`) →
  * the only active entry. Each automatic rung needs EXACTLY ONE distinct
  * match; zero or several fall through, and nothing falls back to the
@@ -251,10 +251,10 @@ function readSnapshot(harnessDir: string, entry: ActiveEntry): Record<string, un
   try {
     const snapshot = asRecord(readJson(snapshotPath))
     if (snapshot === undefined) return undefined
-    if ('control_worktree_path' in snapshot && 'integration_worktree_path' in snapshot) return undefined
+    if ('control_worktree_path' in snapshot && 'delivery_worktree_path' in snapshot) return undefined
     if ('control_worktree_path' in snapshot) {
       const { control_worktree_path, ...rest } = snapshot
-      return { ...rest, integration_worktree_path: control_worktree_path }
+      return { ...rest, delivery_worktree_path: control_worktree_path }
     }
     return snapshot
   } catch {
@@ -275,7 +275,7 @@ function soleEntry(matches: Map<string, ActiveEntry>): ActiveEntry | undefined {
  * independently in ONE pass: an entry that matched the row-scope rung is still
  * evaluated for the cwd rung, so an ambiguous row-scope rung (two recorded
  * scopes containing the cwd) can still be decided by a unique
- * `integration_worktree_path`. Each entry's snapshot is read at most once per
+ * `delivery_worktree_path`. Each entry's snapshot is read at most once per
  * call, and only when a hint field could actually use it.
  */
 function automaticBinding(source: ActiveSetSource, hint: SessionHint): ActiveWorkflowSelection | undefined {
@@ -292,8 +292,8 @@ function automaticBinding(source: ActiveSetSource, hint: SessionHint): ActiveWor
     }
     // Rung 2 is collected independently: a row-scope match never removes the
     // entry from the cwd candidate set.
-    const integrationWorktree = snapshot.integration_worktree_path
-    if (cwd !== undefined && typeof integrationWorktree === 'string' && within(integrationWorktree, cwd)) {
+    const deliveryWorktree = snapshot.delivery_worktree_path
+    if (cwd !== undefined && typeof deliveryWorktree === 'string' && within(deliveryWorktree, cwd)) {
       cwdMatches.set(entry.id, entry)
     }
   }
@@ -331,7 +331,7 @@ function planBinding(source: ActiveSetSource, hint: SessionHint): ActiveWorkflow
 /**
  * The normalized ACTIVE-SET source the binding order below runs on: the
  * validated registry rows plus each entry's materialized state (the plan rows
- * with their own recorded scope and the lifecycle's integration topology). The
+ * with their own recorded scope and the lifecycle's delivery topology). The
  * FILE route assembles it from `status.json` + the workflow snapshots; the
  * execution DB route normalizes `readExecutionAuthority`'s state into the SAME
  * shape (primary spec §5: source consumers normalize into the existing pure
@@ -395,7 +395,7 @@ function activeEntriesOf(registry: readonly unknown[]): { entries: ActiveEntry[]
 
 /**
  * The selection tail over an already-normalized active set (D4 binding order):
- * the physical automatic rungs (a plan row's worktree, the integration
+ * the physical automatic rungs (a plan row's worktree, the delivery
  * worktree) → the session's durable `selectedWorkflowId` → the plan row the
  * CURRENT operation names → the only active entry. An explicit pick outranks
  * the inferred plan row so a contradictory pick reaches its own not-found path
@@ -539,7 +539,7 @@ export function resolveActiveWorkflow(harnessDir: string, hint?: SessionHint): A
  * - `active` — the execution authority is ACTIVE. The state comes from
  *   `readExecutionAuthority` in ONE read transaction and is normalized into
  *   the SAME active-set input the file route builds (registry rows, plan rows
- *   with their own recorded scope, integration topology), so the binding order
+ *   with their own recorded scope, delivery topology), so the binding order
  *   is shared and can never disagree between the routes. The retired
  *   `status.json` / snapshots are NOT read: the DB registry is the whole
  *   active set, its ids are addressed exactly (no newest/unique guess), and a

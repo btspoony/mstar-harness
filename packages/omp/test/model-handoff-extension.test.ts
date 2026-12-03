@@ -187,15 +187,13 @@ type ControlRepo = Readonly<{
   root: string;
   main: string;
   harness: string;
-  integration: string;
-  integrationBranch: string;
+  delivery: string;
   siblingId: string;
 }>;
 
 /**
  * Disposable control repository: a main checkout (branch `main`, pushed to a
- * local bare remote), a linked integration worktree on its own pushed branch,
- * and a harness root. `legacySources` (default `true`) also plants the
+ * local bare remote), a linked detached delivery worktree, and a harness root. `legacySources` (default `true`) also plants the
  * pre-activation file state — one registered sibling active iteration with its
  * own snapshot — which the FILE route derives from; the ACTIVE-route fixtures
  * pass `false`, because an execution authority is initialized only over an
@@ -219,14 +217,12 @@ function buildControlRepo(
   git(["remote", "add", "local-remote", bare], main);
   git(["push", "-q", "-u", "local-remote", "main"], main);
 
-  const integrationBranch = "iteration/fixture";
-  const integration = join(root, "integration");
-  git(["worktree", "add", "-q", "-b", integrationBranch, integration], main);
-  git(["push", "-q", "-u", "local-remote", integrationBranch], integration);
+  const delivery = join(root, "delivery");
+  git(["worktree", "add", "-q", "--detach", delivery, "main"], main);
 
   const harness = join(main, ".mstar");
   mkdirSync(join(harness, "plans"), { recursive: true });
-  if (options.legacySources === false) return { root, main, harness, integration, integrationBranch, siblingId };
+  if (options.legacySources === false) return { root, main, harness, delivery, siblingId };
   for (const dir of ["workflows", "iterations"]) mkdirSync(join(harness, dir), { recursive: true });
   mkdirSync(join(harness, "workflows", siblingId), { recursive: true });
   writeJson(join(harness, "workflows", siblingId, "snapshot.json"), {
@@ -240,7 +236,7 @@ function buildControlRepo(
   });
   writeRegister(harness, [siblingId]);
 
-  return { root, main, harness, integration, integrationBranch, siblingId };
+  return { root, main, harness, delivery, siblingId };
 }
 
 type Artifacts = Readonly<{
@@ -299,9 +295,9 @@ Plan body.
     started_at: "2026-09-16",
     updated_at: "2026-09-16T00:00:00.000Z",
     compass_ref: `iterations/${workflowId}/delivery-compass.md`,
-    branch: { base: "main", integration: repo.integrationBranch, target: "main" },
+    branch: { base: "main", target: "main" },
     execution_policy: { plan_parallelism: "parallel", worktree_mode: "required", push_policy: "after-review-wave" },
-    integration_worktree_path: repo.integration,
+    delivery_worktree_path: repo.delivery,
     plans: planIds.map((id, index) => ({ id, title: id, file: planPaths[index]!, status: "InProgress" })),
     coordination: {
       coordinator: { session_id: sessionId, session_file: envelopePath, bound_at: "2026-09-16T00:00:00.000Z" },
@@ -315,9 +311,7 @@ Plan body.
       "start_date: 2026-09-16",
       "status: locked",
       "iteration_base_branch: main",
-      `spec_integration_branch: ${repo.integrationBranch}`,
       "target_branch: main",
-      `integration_worktree_path: ${repo.integration}`,
       "plans:",
       ...planIds.map((id) => `  - ${id}`),
       "---",
@@ -1833,7 +1827,7 @@ function plainRef(ref: ExecutionSessionRef): ExecutionSessionRef {
 /**
  * A REAL active execution authority on the fixture repo: the store upgraded to
  * an execution authority, the plan registered in the catalog, one running
- * workflow with its branch anchors, compass reference, integration checkout and
+ * workflow with its branch anchors, compass reference, delivery worktree and
  * plan row, the coordinator bound under `coordinatorSessionId`, the plan
  * configured through ordinary prepare, and the real artifact/Git witnesses the
  * readiness checkpoint samples. No root register and no workflow snapshot exist
@@ -1870,9 +1864,7 @@ Plan body.
       "start_date: 2026-09-16",
       "status: locked",
       "iteration_base_branch: main",
-      `spec_integration_branch: ${repo.integrationBranch}`,
       "target_branch: main",
-      `integration_worktree_path: ${repo.integration}`,
       "plans:",
       `  - ${planId}`,
       "---",
@@ -1907,8 +1899,8 @@ Plan body.
       started_at: "2026-09-16T00:00:00Z",
       updated_at: "2026-09-16T00:00:00Z",
       compass_ref: `iterations/${workflowId}/delivery-compass.md`,
-      branch: { base: "main", integration: repo.integrationBranch, target: "main" },
-      integration_worktree_path: repo.integration,
+      branch: { base: "main", target: "main" },
+      delivery_worktree_path: repo.delivery,
       plans: [{ id: planId, title: planId, file: `plans/${planId}.md`, status: "Todo" }],
     } as never,
     expected: initialized.token,
@@ -1995,7 +1987,7 @@ describe("model handoff on the ACTIVE route", () => {
     expect(codeOf(fired)).toBe("handed_off");
     expect(statesOf(harness)).toEqual(["attempting", "pending", "attempting", "handed_off"]);
     expect(harness.liveSpec()).toBe("probe/default-model");
-    expect(fired.details.mstarModelHandoff?.integrationHead).toBe(git(["rev-parse", "HEAD"], repo.integration));
+    expect(fired.details.mstarModelHandoff?.deliveryHead).toBe(git(["rev-parse", "HEAD"], repo.delivery));
     const switchesAfterHandoff = harness.switched.length;
     const duplicateFire = await harness.runTool(activeCompletionParams(state));
     expect(codeOf(duplicateFire)).toBe("not-pending");
