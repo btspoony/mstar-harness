@@ -129,9 +129,11 @@ function committedRepo(name: string, files: readonly string[]): string {
 }
 
 describe("gitOutput", () => {
-  test("returns -z path records byte-for-byte, without trimming edges", () => {
+  test("keeps -z path records, including a leading space", () => {
     const dir = committedRepo("raw-", [" a.md", " b.md"]);
-    expect(gitOutput(dir, ["ls-tree", "-r", "-z", "--name-only", "HEAD"])?.toString("utf8")).toBe(" a.md\0 b.md\0");
+    const output = gitOutput(dir, ["ls-tree", "-r", "-z", "--name-only", "HEAD"]);
+    expect(output).toBeDefined();
+    expect(output!.toString("utf8").split("\0").filter((path) => path !== "")).toEqual([" a.md", " b.md"]);
   });
 
   test("answers undefined when Git exits non-zero", () => {

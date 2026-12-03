@@ -17,8 +17,8 @@
  * `mutateExecutionPlan`.
  */
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import { DocumentError, getDocument, type DocumentRef, type DocumentRootKind } from "./documents.js";
+import { dirname, isAbsolute, join } from "node:path";
+import { DocumentError, getDocument, type DocumentDetail, type DocumentRef, type DocumentRootKind } from "./documents.js";
 import {
   CoordinationError,
   assertExactKeys,
@@ -232,32 +232,64 @@ function declaredInputRefs(context: ExecutionContext, plan: PlanRow): DocumentRe
   return refs;
 }
 
+// Process-local roots (docs/specs/architecture/document-corpus.md "Process-local artifacts"); the three corpora are Git inputs.
+const PROCESS_INPUT_ROOTS: Record<DocumentRootKind, boolean> = {
+  knowledge: false,
+  specs: false,
+  adr: false,
+  plans: true,
+  iterations: true,
+};
+
+function unpinnableInput(planId: string, ref: DocumentRef, reason: string): CoordinationError {
+  return new CoordinationError(
+    "coordination.invalid-input",
+    `Prepare cannot pin the declared ${ref.rootKind} input ${ref.path}: ${reason}. A pin freezes one commit of the prepared checkout, ` +
+      "so commit the document there or remove it from the plan's inputs.",
+    { plan_id: planId, path: ref.path, root_kind: ref.rootKind },
+  );
+}
+
 function freezePlanInputs(
   context: ExecutionContext,
+  planId: string,
   plan: PlanRow,
   worktreePath: string | undefined,
 ): GitInputPin | null {
   const root = worktreePath ?? context.checkoutRoot ?? controlHarnessRoot(context);
+  const refs = declaredInputRefs(context, plan);
   const repoRoot = checkoutRoot(root);
-  if (repoRoot === null) return null;
-  const head = gitRead(repoRoot, ["rev-parse", "--verify", "HEAD^{commit}"]);
-  if (head === undefined) return null;
+  const head = repoRoot === null ? undefined : gitRead(repoRoot, ["rev-parse", "--verify", "HEAD^{commit}"]);
+  if (repoRoot === null || head === undefined) {
+    const unpinnable = refs.find((ref) => !PROCESS_INPUT_ROOTS[ref.rootKind]);
+    if (unpinnable === undefined) return null;
+    throw unpinnableInput(planId, unpinnable, `${root} is not a Git worktree with a commit to pin against`);
+  }
   const discovery = { harnessDir: context.harnessDir, checkoutRoot: root };
   const paths: string[] = [];
-  for (const ref of declaredInputRefs(context, plan)) {
-    let document;
+  for (const ref of refs) {
+    const processLocal = PROCESS_INPUT_ROOTS[ref.rootKind];
+    let document: DocumentDetail;
     try {
       document = getDocument(discovery, ref);
     } catch (error) {
-      if (error instanceof DocumentError && error.code === "document.missing") continue;
+      if (processLocal && error instanceof DocumentError && error.code === "document.missing") continue;
       throw error;
     }
-    if (isAbsolute(document.path)) continue;
-    const checkoutPath = relative(repoRoot, join(repoRoot, document.path));
-    if (checkoutPath === "" || checkoutPath.startsWith("..") || isAbsolute(checkoutPath)) continue;
-    const gitPath = checkoutPath.split(sep).join("/");
-    if (gitRead(repoRoot, ["cat-file", "-e", `${head}:${gitPath}`]) === undefined) continue;
-    paths.push(join(repoRoot, document.path));
+    // docs/specs/architecture/document-corpus.md "Plan and workflow input pins": a pin has ONE commit root, so the
+    // resolved document proves its own bytes only while it is tracked, clean and at that commit in the pin checkout.
+    if (!isAbsolute(document.path) && document.commit === head) {
+      paths.push(join(repoRoot, document.path));
+      continue;
+    }
+    if (processLocal) continue;
+    throw unpinnableInput(
+      planId,
+      ref,
+      document.commit === null
+        ? "it is not a tracked, clean file of the prepared checkout"
+        : `it belongs to the Git checkout at commit ${document.commit}`,
+    );
   }
   return paths.length === 0 ? null : freezeGitInputs(repoRoot, paths);
 }
@@ -965,7 +997,7 @@ function writePreparedConfig(
     : canonicalTarget(inputs.config.worktreePath);
   const nextBranch = inputs.config.workingBranch ??
     (isNonEmptyString(storedMetadata.working_branch) ? storedMetadata.working_branch : undefined);
-  const pin = freezePlanInputs(context, plan, nextWorktree);
+  const pin = freezePlanInputs(context, planId, plan, nextWorktree);
   const metadata: Record<string, unknown> = { ...storedMetadata };
   if (nextWorktree !== undefined) metadata.worktree_path = nextWorktree;
   if (nextBranch !== undefined) metadata.working_branch = nextBranch;
