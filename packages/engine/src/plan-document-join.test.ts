@@ -14,7 +14,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, test } from "bun:test";
-import { documentForPlan, registeredPlanDocument, type DocumentIdentityDTO } from "./store-read.js";
+import { documentForPlan, planDocumentFor, registeredPlanDocument, type DocumentIdentityDTO } from "./store-read.js";
 import type { StoreContext } from "./store-db.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-plan-join-"));
@@ -100,5 +100,17 @@ describe("execution plan document join", () => {
 
     expect(registeredPlanDocument(context, "docs/readme.md")).toBeNull();
     expect(registeredPlanDocument(context, "plans/missing.md")).toBeNull();
+  });
+
+  test("a deleted registered plan file stays absent instead of adopting another same-named plan", () => {
+    const { context } = workspace("deleted-registered");
+    writePlan(context, "plans/shipped/delivery.md", "Shipped delivery");
+    const shipped = registeredPlanDocument(context, "plans/shipped/delivery.md");
+    expect(shipped).not.toBeNull();
+
+    // The plan registered `plans/drafts/delivery.md`, which no longer exists; shipped.md shares its basename.
+    expect(planDocumentFor(context, [shipped as DocumentIdentityDTO], "plans/drafts/delivery.md")).toBeNull();
+    // Without a registered path the single candidate may still answer (id-only fallback).
+    expect(planDocumentFor(context, [shipped as DocumentIdentityDTO], undefined)).toEqual(shipped as DocumentIdentityDTO);
   });
 });

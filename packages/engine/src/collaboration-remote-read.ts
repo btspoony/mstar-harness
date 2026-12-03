@@ -995,7 +995,13 @@ export function projectIdentitiesFromEvidence(
   for (const entry of evidence.values()) {
     if (!currentEvidence(entry)) continue;
     const identity = entry.snapshot?.project.identity;
-    if (identity === undefined) continue;
+    if (identity === undefined) {
+      // A current observation admitted before the identity field existed proves the project is in
+      // scope and current, but says nothing about what it is: the retained row is then NOT provider
+      // identity. Answer absence and let the caller require a new observation.
+      identities.delete(entry.projectId);
+      continue;
+    }
     identities.set(entry.projectId, {
       id: entry.projectId,
       title: identity.title,
@@ -1017,8 +1023,15 @@ export function projectIdentitiesFromEvidence(
 export function currentProjectIdentity(view: RemoteReadView, projectId: string): RemoteProjectIdentity | null {
   const evidence = requireRemoteProjects(view, [projectId])[0];
   if (evidence === undefined) return null;
-  const identity = projectIdentitiesFromEvidence(view.projects).get(projectId);
-  return identity ?? null;
+  if (evidence.snapshot?.project.identity === undefined) {
+    throw new StoreError(
+      "remote.unavailable",
+      `The stored observation for project ${projectId} carries no provider project identity; a retained local row is not ` +
+        "provider authority in a remote checkout. Re-observe the scope so the identity is provider-backed; nothing was read as one.",
+      { projectId },
+    );
+  }
+  return projectIdentitiesFromEvidence(view.projects).get(projectId) ?? null;
 }
 
 /**

@@ -1752,14 +1752,19 @@ export function registeredPlanDocument(context: StoreContext, file: string): Doc
   }
 }
 
-/** A plan row's document: its registered file, else the single candidate with that id. */
-function planDocumentFor(
+/**
+ * A plan row's document: its registered file when the plan names one, else the
+ * single candidate with that id. A registered file that is missing, unreadable or
+ * outside the plans root keeps that absence — another plan that happens to share
+ * the file name is never substituted for it.
+ */
+export function planDocumentFor(
   context: StoreContext,
   candidates: readonly DocumentIdentityDTO[] | undefined,
   registeredFile: string | undefined,
 ): DocumentIdentityDTO | null {
-  const registered = registeredFile === undefined ? null : registeredPlanDocument(context, registeredFile);
-  return registered ?? documentForPlan(candidates, null);
+  if (registeredFile !== undefined) return registeredPlanDocument(context, registeredFile);
+  return documentForPlan(candidates, null);
 }
 
 /**

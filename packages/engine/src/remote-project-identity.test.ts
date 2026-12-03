@@ -72,7 +72,7 @@ function evidence(
     milestones?: Array<typeof MILESTONE>;
     completeness?: "complete" | "partial";
     freshness?: "fresh" | "expired";
-    identity?: typeof IDENTITY;
+    identity?: typeof IDENTITY | null;
     issues?: Record<string, unknown>[];
   } = {},
 ): RemoteProjectEvidence {
@@ -80,7 +80,13 @@ function evidence(
   const snapshot = {
     asOf: "2026-12-03T10:00:00Z",
     coverage: completeness === "complete" ? { kind: "complete" as const } : { kind: "partial" as const, stream: "issues", nextCursor: null, code: "remote.observation.partial" },
-    project: { projectId, identity: options.identity ?? IDENTITY, head: null, binding: SCOPE, milestones: options.milestones ?? [] },
+    project: {
+      projectId,
+      ...(options.identity === null ? {} : { identity: options.identity ?? IDENTITY }),
+      head: null,
+      binding: SCOPE,
+      milestones: options.milestones ?? [],
+    },
     issues: options.issues ?? [],
   } as unknown as RemoteSnapshot;
   return {
@@ -266,5 +272,22 @@ describe("remote project identity", () => {
 
     expect(() => currentProjectIdentity(read, PROJECT)).toThrow(/\[collaboration\.observation-incomplete\]/);
     expect(projectIdentitiesFromEvidence(read.projects)).toEqual(new Map());
+  });
+
+  test("a complete observation admitted before identity existed discloses absence, not the retained row", () => {
+    const retained: RemoteProjectIdentity = { id: PROJECT, title: "Alpha delivery", description: null, lifecycle: "active", revision: 4 };
+    const loaded = view(new Map([[PROJECT, retained]]), [evidence(PROJECT, { identity: null, issues: [openIssue(PROJECT, "55555555-5555-4555-8555-555555555555")] })]);
+    // The view the read path hands to its consumers: retained rows merged over by current evidence.
+    const read: RemoteReadView = { ...loaded, projectRows: projectIdentitiesFromEvidence(loaded.projects, loaded.projectRows) };
+
+    // The merge drops the retained row: a pre-fix snapshot proves scope, never identity.
+    expect(projectIdentitiesFromEvidence(read.projects, read.projectRows).has(PROJECT)).toBe(false);
+    // List read discloses absence while keeping the counted id.
+    expect(remoteProjectList(read).items).toEqual([{ projectId: PROJECT, project: null, openIssues: 1 }]);
+    // Single-project read answers absence too.
+    expect(remoteProjectListItem(read, PROJECT)).toBeNull();
+    // The identity read refuses with its own recovery instead of reporting a retained row.
+    expect(() => currentProjectIdentity(read, PROJECT)).toThrow(/\[remote\.unavailable\]/);
+    expect(() => currentProjectIdentity(read, PROJECT)).toThrow(/Re-observe the scope/);
   });
 });
