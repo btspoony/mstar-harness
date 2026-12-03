@@ -872,10 +872,20 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
 
   test("skips an absent in-root document when its corpus root is absent", async () => {
     const fixture = await seededWorkflow("pin-missing-root");
-    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "spec.md" });
+    // The fallback specs root is `<repo>/.agents/specs`; the reference is
+    // repository-relative and genuinely inside it.
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: ".agents/specs/absent.md" });
 
     const receipt = await preparePlan(fixture, OWN_PLAN, "pin-missing-root-1", undefined);
     expect(receipt.data.frozenInput).toBeNull();
+  });
+
+  test("refuses repository-relative traversal out of an absent corpus root", async () => {
+    const fixture = await seededWorkflow("pin-missing-root-traversal");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: ".agents/specs/../../outside.md" });
+
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-missing-root-traversal-1", undefined));
+    expect(refusal.code).toBe("document.path-refused");
   });
 
   test("refuses a declared input reached through a symlink", async () => {
@@ -1140,6 +1150,58 @@ describe("execution-residual: §3/§4.1 DB residual-add and residual-close", () 
     expect(replay.replayed).toBe(true);
     expect(await linkedPlanIssues(context, OWN_PLAN)).toHaveLength(issuesBefore.length);
   });
+
+  test("a resumed reservation proves the pin before applying its uncommitted effect", async () => {
+    const fixture = await seededWorkflow("residual-pin-resume");
+    const { context } = fixture;
+    commitSpec(fixture, "resume-spec.md", "# Resume spec\n");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/resume-spec.md" });
+    const prepared = await preparePlan(fixture, OWN_PLAN, "prepare-residual-resume", undefined);
+    const pin = prepared.data.frozenInput!;
+    const operation = { kind: "residual-add", entries: [finding()] };
+    const call = async () =>
+      residualAddExecutionPlan(domainContext(context, fixture.coordinatorCaller), {
+        operationId: "residual-pin-resume",
+        session: fixture.coordinator,
+        expected: await planTokenOf(fixture, OWN_PLAN),
+        planId: OWN_PLAN,
+        operation,
+      });
+
+    // Interrupt the effect AFTER the reservation: the collaboration write lane
+    // is held, so the composite retains a `prepared` intent with no effect.
+    const location = resolveCollaborationLocation(context);
+    const lane = new DatabaseSync(location.dbPath);
+    lane.exec("begin immediate");
+    let interrupted: { code?: string };
+    try {
+      interrupted = await refusalOf(() => call());
+    } finally {
+      lane.exec("rollback");
+      lane.close();
+    }
+    expect(interrupted.code).toBe("collaboration.operation-partial");
+    expect(await linkedPlanIssues(context, OWN_PLAN)).toHaveLength(0);
+
+    // The pin becomes unprovable before the retry: the retained reservation
+    // must not apply the effect it never committed.
+    const setStoredPin = (stored: unknown): void => {
+      withRaw(context, (db) => {
+        db.prepare("update execution_inputs set input_pin_json = ? where workflow_id = ? and plan_id = ?")
+          .run(JSON.stringify(stored), WORKFLOW_ID, OWN_PLAN);
+      });
+    };
+    setStoredPin({ commit: pin.commit, inputs: [{ path: pin.inputs[0]!.path, sha256: "0".repeat(64) }] });
+    const refused = await refusalOf(() => call());
+    expect(refused.code).toBe("execution.input-pin-conflict");
+    expect(await linkedPlanIssues(context, OWN_PLAN)).toHaveLength(0);
+
+    // Once the pin is provable again the retained reservation applies exactly once.
+    setStoredPin(pin);
+    const applied = await call();
+    expect(applied.replayed).toBe(false);
+    expect(await linkedPlanIssues(context, OWN_PLAN)).toHaveLength(1);
+  }, 20_000);
 });
 
 /* ------------------------------------------------------------------------ *

@@ -18,7 +18,7 @@
  * document structure). A failed Git probe withholds the commit label instead of
  * assuming a clean tree.
  */
-import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { gitRead } from "./coordination.js";
 import { sha256Bytes } from "./coordination-write.js";
@@ -146,8 +146,17 @@ export function getDocument(context: StoreContext, ref: DocumentRef): DocumentDe
   const root = corpusRoot(configured);
   // Containment is a property of the reference, not of the root's existence:
   // an ABSENT root must not turn an escaping reference into an absent document.
+  // It is decided from the same repository base an existing Git-backed root
+  // uses, so `../` traversal cannot hide behind a different resolution base.
   // A symlinked root keeps its own refusal first (discovery never follows it).
-  if (root.state === "missing") documentTarget(resolve(configured), null, ref);
+  if (root.state === "missing") {
+    const repoRoot = nearestRepoRoot(resolve(configured));
+    documentTarget(
+      resolve(configured),
+      repoRoot === null ? null : { repoRoot, commit: null, tracked: NO_PATHS, changed: NO_PATHS },
+      ref,
+    );
+  }
   if (root.state === "symlink") {
     throw new DocumentError("document.symlink-refused", `the ${ref.rootKind} root is a symlink; discovery never follows symlinks, so declare a real directory`);
   }
@@ -271,6 +280,24 @@ function documentTarget(root: string, git: RootGit | null, ref: DocumentRef): st
 /** Root containment: the same path, or a path below it. */
 function within(root: string, target: string): boolean {
   return target === root || target.startsWith(root + sep);
+}
+
+/**
+ * The repository that owns a path, probed from its nearest existing ancestor:
+ * a corpus root that does not exist yet still has the repository identity an
+ * existing root would report, so references resolve from the same base.
+ */
+function nearestRepoRoot(preferred: string): string | null {
+  let current = resolve(preferred);
+  while (true) {
+    if (existsSync(current)) {
+      const top = gitRead(current, ["rev-parse", "--show-toplevel"]);
+      if (top !== undefined && top !== "") return top;
+    }
+    const parent = dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
 }
 
 /** The configured root: a canonical directory, a symlink, or absent. */

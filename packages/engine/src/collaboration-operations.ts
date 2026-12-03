@@ -3,6 +3,7 @@ import {
   remoteCompositeOperationId,
 } from "./composite-identity.js";
 import {
+  openCollaborationStore,
   withCatalogRelocationLaneHeld,
   withCollaborationWrite,
   withCollaborationWriteHeld,
@@ -580,6 +581,16 @@ function readEffect(db: StoreDb, key: CompositeKey): { requestHash: string; outc
   return { requestHash, outcome: { kind: "committed", receipt: parsed.receipt as unknown as CollaborationEffectReceipt } };
 }
 
+/** Whether this operation's collaboration effect is already committed (a resume that only finalizes). */
+async function compositeEffectCommitted(context: StoreContext, key: CompositeKey): Promise<boolean> {
+  const handle = await openCollaborationStore(context, "read");
+  try {
+    return readEffect(handle.db, key) !== null;
+  } finally {
+    handle.close();
+  }
+}
+
 async function applyCollaborationEffect(
   context: StoreContext,
   intent: CompositeIntent,
@@ -919,6 +930,12 @@ export function remoteCompositePreparationPartial(
 export type CollaborationCompositeEffects<T> = Readonly<{
   apply(handle: CollaborationStoreHandle): string;
   finalize(tx: ExecutionTransaction, receipt: CollaborationEffectReceipt): T;
+  /**
+   * Proof of an admitted execution fact before a NOT-yet-committed effect is
+   * applied. It is never consulted for a committed effect (that is only
+   * finalization) or for a served receipt replay.
+   */
+  verify?(): void;
   remote?(context: StoreContext, intent: CompositeIntent): Promise<RemoteIntent | readonly RemoteIntent[] | null>;
   remoteIds?(intent: CompositeIntent): readonly string[];
   /**
@@ -1452,6 +1469,10 @@ export async function runCollaborationComposite<T>(
   effects: CollaborationCompositeEffects<T>,
 ): Promise<T> {
   if (resolveCollaborationLocation(context).mode === "remote") return runRemoteComposite(context, intent, effects);
+  // A reservation alone does not prove the effect committed: an interrupted
+  // retry must still prove what the caller promised before it applies. A
+  // committed effect (or declined record) is only finalized and never re-applied.
+  if (effects.verify !== undefined && !(await compositeEffectCommitted(context, intent.key))) effects.verify();
   let effect: EffectOutcome;
   try {
     effect = await applyCollaborationEffect(context, intent, effects.apply);

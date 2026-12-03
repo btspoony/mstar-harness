@@ -1330,12 +1330,16 @@ async function runResidualComposite(
     if (!resuming) assertRunningWorkflow(witness);
     if (!freshness.current) throw stalePlanRowRefusal(witness, freshness, composite.kind);
     // A FRESH composite proves the frozen Git inputs before it reserves an
-    // intent or applies a collaboration effect. A resumed composite already
-    // applied its effect and must still be able to finalize it (partial-effect
-    // recovery), and a committed receipt replayed above never reaches here.
-    if (!resuming) {
-      const pin = readExecutionSealedInput(tx, witness.workflowId, witness.planId).pin;
-      if (pin !== null) assertExecutionInputPin(planCheckoutRoot(context, witness.view.plan as PlanRow), pin);
+    // intent or applies a collaboration effect. A RESERVED one proves them right
+    // before its not-yet-committed effect is applied: a reservation alone does
+    // not establish that the effect committed, and a committed effect only
+    // needs finalization. A committed receipt replayed above never reaches here.
+    const pin = readExecutionSealedInput(tx, witness.workflowId, witness.planId).pin;
+    let pinProof: { root: string; pin: GitInputPin } | null = null;
+    if (pin !== null) {
+      const root = planCheckoutRoot(context, witness.view.plan as PlanRow);
+      if (resuming) pinProof = { root, pin };
+      else assertExecutionInputPin(root, pin);
     }
     const intent: CompositeIntent = {
       key,
@@ -1352,11 +1356,14 @@ async function runResidualComposite(
       kind: "reserved" as const,
       intent: { ...intent, requestHash: reservation.requestHash },
       reservedRevision: reservation.reservedRevision,
+      pinProof,
     };
   });
   if (prepared.kind === "replay") return replayWithRepair(prepared.receipt);
+  const pinProof = prepared.pinProof;
   return runCollaborationComposite<ExecutionReceipt<ExecutionPlanView>>(context, prepared.intent, {
     apply: composite.apply,
+    ...(pinProof === null ? {} : { verify: () => assertExecutionInputPin(pinProof.root, pinProof.pin) }),
     ...(composite.remote === undefined ? {} : { remote: composite.remote }),
     ...(composite.remoteIds === undefined ? {} : { remoteIds: composite.remoteIds }),
     finalize: (tx, receipt) =>
