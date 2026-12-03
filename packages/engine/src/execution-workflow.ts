@@ -593,7 +593,15 @@ type WorkflowEvidence = {
    * delivery base is initially pinned — the registered base anchor it resolved
    * to, so the write boundary can recheck that anchor.
    */
-  worktree?: { path: string; branch: string | null; head?: string; baseAnchor?: string; baseRef?: string };
+  worktree?: {
+    path: string;
+    branch: string | null;
+    head?: string;
+    baseAnchor?: string;
+    baseRef?: string;
+    /** The registered `branch.base` string the anchor was resolved from, compared with the transaction witness before pinning. */
+    baseName?: string;
+  };
   /**
    * `compass-ref`: the reviewed compass the repair names, as its canonical
    * absolute path plus the harness-relative pointer it is stored as. The pointer
@@ -828,7 +836,16 @@ async function readIntegrationWorktreeEvidence(
       { workflow_id: workflowId, path, head, expected: registered.commit, base_ref: registered.ref },
     );
   }
-  return { worktree: { path, branch: null, head, baseAnchor: registered.commit, baseRef: registered.ref } };
+  return {
+    worktree: {
+      path,
+      branch: null,
+      head,
+      baseAnchor: registered.commit,
+      baseRef: registered.ref,
+      baseName: branchAnchors.base,
+    },
+  };
 }
 
 /**
@@ -1722,8 +1739,24 @@ function applyWorkflowOperation(input: {
       // reselection keeps the existing pin untouched.
       const storedDelivery = isPlainObject(header.delivery) ? header.delivery : {};
       if (!isNonEmptyString(storedDelivery.base_sha)) {
-        if (worktree.baseAnchor === undefined) {
+        if (worktree.baseAnchor === undefined || worktree.baseName === undefined) {
           throw invalidWorkflowInput("The delivery worktree selection carried no registered base to pin; retry through mstar workflow integration-worktree.");
+        }
+        // The pin belongs to the base anchor the anchored COMMIT came from: a
+        // concurrent authorized base repair (A→B) with unchanged Git refs must
+        // not silently pin A into header B.
+        const witnessBranch = isPlainObject(header.branch) ? header.branch : {};
+        if (witnessBranch.base !== worktree.baseName) {
+          throw new CoordinationError(
+            "coordination.delivery-diverged",
+            "The workflow's registered branch.base changed between the delivery-worktree selection and its commit; retry the selection against the current base anchor so the first layer pins the registered base.",
+            {
+              workflow_id: workflowId,
+              proven_base: worktree.baseName,
+              current_base: witnessBranch.base ?? null,
+              base_ref: worktree.baseRef ?? null,
+            },
+          );
         }
         header.delivery = { ...storedDelivery, base_sha: worktree.baseAnchor };
       }
@@ -1845,7 +1878,14 @@ function requireCompassEvidence(evidence: WorkflowEvidence): { compass: CompassE
 }
 
 function requireWorktreeEvidence(evidence: WorkflowEvidence): {
-  worktree: { path: string; branch: string | null; head?: string; baseAnchor?: string; baseRef?: string };
+  worktree: {
+    path: string;
+    branch: string | null;
+    head?: string;
+    baseAnchor?: string;
+    baseRef?: string;
+    baseName?: string;
+  };
 } {
   if (evidence.worktree === undefined) {
     throw invalidWorkflowInput("The integration-worktree transition ran without a validated checkout; retry through mstar workflow integration-worktree.");

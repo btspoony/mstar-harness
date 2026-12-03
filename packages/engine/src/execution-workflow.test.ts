@@ -748,6 +748,37 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     expect(state.delivery).toBeUndefined();
   });
 
+  test("a concurrent base-anchor repair refuses the first pin instead of pinning the stale commit", async () => {
+    const fixture = await workflowFixture("worktree-base-repaired");
+    // The checkout and every Git ref stay put; only the authorized anchor
+    // repair moves branch.base from A to B in the read→commit window.
+    const candidate = join(fixture.repoRoot, "wt-base-candidate");
+    runGit(["worktree", "add", "-q", "--detach", candidate], fixture.repoRoot);
+    setWorkflowWitnessGapForTest(() => {
+      withRaw(fixture.context, (db) => {
+        db.prepare("update execution_workflows set state_json = json_set(state_json, '$.branch.base', ?) where workflow_id = ?")
+          .run("release", WORKFLOW_ID);
+      });
+    });
+    let refused;
+    try {
+      refused = await refusalOf(() => workflowMutation(fixture, "op-worktree-base-repaired", {
+        kind: "integration-worktree",
+        path: candidate,
+      }));
+    } finally {
+      setWorkflowWitnessGapForTest(undefined);
+    }
+    expect(refused.code).toBe("coordination.delivery-diverged");
+    expect(refused.message).toContain("branch.base changed");
+    const state = (await readExecutionState(fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
+    // Nothing was pinned and the recorded worktree did not move; only the
+    // repair's own anchor edit is visible.
+    expect(state.delivery).toBeUndefined();
+    expect(state.delivery_worktree_path).toBe(fixture.integrationPath);
+    expect((state.branch as Record<string, unknown>).base).toBe("release");
+  });
+
   test("a path-only reselection preserves the original delivery base pin", async () => {
     const fixture = await workflowFixture("worktree-base-preserved");
     const registeredBase = headOf(fixture.integrationPath);
