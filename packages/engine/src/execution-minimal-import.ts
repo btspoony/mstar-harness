@@ -1164,15 +1164,23 @@ export async function upgradeStoreMinimal(input: {
   let discovered: DiscoveredSource | undefined;
   try {
     discovered = discover(context, input.operator, input.acknowledgedSkips ?? [], workflowSkips, input.deliveryDeclarations ?? [], new Set(input.acknowledgedCompassSkips ?? []));
-  } catch {
-    // Discovery refusals other than the retired-anchor gate (tree safety,
-    // declarations, open-boundary compass races) re-fire IDENTICALLY at the
-    // import below with the pinned committed-schema wording and store state —
-    // the pre-schema ordering applies only to the gate refusal itself.
-    // KNOWN LIMIT (shortcut): a source that changes between discovery and
-    // import (e.g. a compass vanishing mid-read) is therefore re-classified on
-    // the second discovery instead of refusing pre-schema; upgrade when the
-    // committed-schema wording is renegotiated.
+  } catch (error) {
+    // NARROW pre-schema rule: a compass CONTENT race ("refusing to convert":
+    // the probe→read disappearance, an ELOOP, or a non-regular swap) is a
+    // changed-source refusal — it must never be re-classified into a legal
+    // absent source by a second discovery, so it propagates HERE, before any
+    // schema commit, leaving an existing store at its previous schema. Every
+    // OTHER discovery refusal (tree safety, caller-input delivery declarations,
+    // unmatched acknowledgements) defers and re-fires identically at the import
+    // below with the pinned committed-schema wording.
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.startsWith("refusing to convert")) {
+      throw new ExecutionError(
+        "execution.migration-conflict",
+        `${message} The store schema was not advanced and the legacy source bytes are unchanged.`,
+      );
+    }
+    // Re-fires identically at the import below; nothing was gated or committed.
   }
   if (discovered !== undefined && existsSync(dbPath)) {
     const nativeIds = new Set<string>();
