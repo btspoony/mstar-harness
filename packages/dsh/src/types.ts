@@ -84,7 +84,7 @@ export interface MstarEngineStatusPayload {
   /**
    * Workspace-state digest section (the fields of {@link MstarHarnessState}):
    * the plan registry, the open-residual rollup and detail, branch/policy
-   * anchors, row scopes, the project rollup, the knowledge index digest, the
+   * anchors, row scopes, the project rollup, the knowledge document digest, the
    * steering compass direction one-liner and the agent-flow ledger view.
    * Null when the workspace has no harness dir or no readable workspace
    * catalog (the state lines are absent).
@@ -189,7 +189,8 @@ export interface HarnessResidualView {
 /**
  * Where the workspace-state digest's open-item facts came from, and whether
  * that read was whole. `kind: 'store'` means the issue rollup AND the knowledge
- * catalog digest were read from the collaboration authority; `'unavailable'`
+ * document digest were read (issues from the collaboration authority, knowledge
+ * from discovery); `'unavailable'`
  * means that authority could not serve them (absent / staged / unreadable /
  * below-floor runtime) and `diagnostic` carries the refusal verbatim — never an
  * empty "no findings" rollup. `projection` is the read envelope's own
@@ -281,10 +282,10 @@ export type WorkflowSelectionView =
 /**
  * The workspace-state digest section of the unified engine-status row: the
  * plan registry, open residual counts and detail, branch/policy anchors and
- * row scopes, the project rollup, the knowledge index digest, the steering
+ * row scopes, the project rollup, the knowledge document digest, the steering
  * compass direction one-liner and the agent-flow ledger view. All fields come
  * from the same per-workspace cached build as the rest of the row (one ACTIVE
- * execution graph / compass / knowledge-index read per cache refresh — the
+ * execution graph / compass / document-listing read per cache refresh — the
  * TTL-bounded staleness tradeoff documented on
  * `buildCatalogPayload`).
  */
@@ -339,7 +340,7 @@ export interface MstarHarnessState {
   readonly integrationWorktreePath: string | null
   /** Plan rows' own recorded writable scope (worktree + branch). */
   readonly rowScopes: readonly HarnessRowScopeView[]
-  /** Knowledge catalog digest (docs count + categories) from the DB catalog, null when the store could not be read. */
+  /** Knowledge document digest (docs count + categories) from direct discovery, null when the store could not be read. */
   readonly knowledge: { readonly docCount: number; readonly categories: readonly string[] } | null
   /**
    * The open-item authority disclosure: where `residuals` / `residualFindings`

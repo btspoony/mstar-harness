@@ -1,15 +1,13 @@
 /**
  * `Workflows` — the list (IA §8.2).
  *
- * Facts: id, catalog title, projected status · phase, the root-register fact
- * (`rootKind:relativePath`), the projected updated time, plan `done/total`, and
+ * Facts: id, the Git document title, projected status · phase, the document's
+ * repository-relative path, the projected updated time, plan `done/total`, and
  * `execution-unavailable` **as a reason** where it applies.
  *
- * Not rendered, and asserted negatively: plan leases, terminal-adoption audit
- * rows and the catalog-pin badges (`catalog-missing`, `catalog-pin-missing`,
- * `catalog-pin-conflict`). §8.1 removes them as join bookkeeping — a plan's status
- * already says whether it is being worked, and the only badge that survives is
- * the one that explains a degradation.
+ * Not rendered, and asserted negatively: plan leases and terminal-adoption audit
+ * rows. §8.1 removes them as runtime internals; the only badge that exists is the
+ * one that explains a degradation.
  *
  * **Truncation is disclosed from `total`**, never from the page length: the store
  * reports an unpaged count, and a page that reported its own length as the total
@@ -43,8 +41,6 @@ export type WorkflowsCopy = {
     root: string;
     updated: string;
     plans: string;
-    /** The prototype's `Join badges` column. */
-    badges: string;
   };
   plansProgress: (done: number, total: number) => string;
   /** The filter card's own head. */
@@ -60,7 +56,7 @@ export type WorkflowsCopy = {
   registryNote?: (terminal: number) => string;
   /** The disclosure when `total` exceeds the rows shown. */
   truncated: (shown: number, total: number) => string;
-  noCatalogTitle: string;
+  noTitle: string;
   noRoot: string;
   /** `execution-unavailable` rendered as a reason, not as a chip. */
   executionUnavailable: string;
@@ -119,7 +115,7 @@ export function Workflows(props: WorkflowsProps) {
     {
       key: "title",
       header: copy.columns.title,
-      render: (row) => <TruncatedText text={row.title ?? copy.noCatalogTitle} />,
+      render: (row) => <TruncatedText text={row.title ?? copy.noTitle} />,
     },
     {
       key: "status",
@@ -153,27 +149,6 @@ export function Workflows(props: WorkflowsProps) {
       secondary: true,
       align: "end",
       render: (row) => <span className={"mono t-12"}>{row.updatedAt}</span>,
-    },
-    {
-      // The prototype's `Join badges`: the store's own join bookkeeping, said in words.
-      key: "badges",
-      header: copy.columns.badges,
-      width: "190px",
-      secondary: true,
-      render: (row) =>
-        row.badges.length === 0 ? (
-          <span className={"muted"}>—</span>
-        ) : (
-          <span className={"chips"}>
-            {row.badges.map((badge) => (
-              // The prototype's two tones: a conflict is the store disagreeing with
-              // itself, a missing pin is an absence. The word is always present.
-              <span key={badge} className={badge.includes("conflict") ? "badge conflict" : "badge missing"}>
-                {badge}
-              </span>
-            ))}
-          </span>
-        ),
     },
   ];
 

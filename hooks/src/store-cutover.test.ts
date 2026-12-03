@@ -1,6 +1,6 @@
 /**
  * store-cutover.test.ts — G4b: the ZCode PreToolUse(Write|Edit) gate's
- * issue/catalog authority boundary: what the store cutover refuses once it
+ * issue authority boundary: what the store cutover refuses once it
  * is the authority, and what it leaves untouched.
  *
  * Two runtimes are exercised deliberately:
@@ -43,7 +43,7 @@ const SKILL_POINTER = "(skill: mstar-artifacts/references/status-and-residuals.m
 const ENFORCEMENT_LINE =
   "Enforcement: hard \u2014 this repo opts in via .mstarc/compass; disable for this session with MSTAR_WRITE_GATE=off.";
 const AUTHORITY_LINE =
-  "Authority invariant (not the enforcement flag) \u2014 the issue/catalog authority is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";
+  "Authority invariant (not the enforcement flag) \u2014 the issue authority is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";
 
 const VALID_STATUS = JSON.stringify({ version: 2, updated_at: "2026-09-08", workflows: [] });
 const VALID_REGISTER = JSON.stringify({ entries: {} });

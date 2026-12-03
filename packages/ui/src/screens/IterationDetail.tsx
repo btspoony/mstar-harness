@@ -1,19 +1,13 @@
 /**
  * `IterationDetail` — one iteration (IA §8.2).
  *
- * Renders: catalog identity, execution (the linked workflow), the compass status
- * and its summary, the **gate step (1–4 of 5)**, the plan table, the **document
- * inventory** and the dates.
- *
- * The inventory is rendered because the prototype's detail screen has a Documents
- * card and the prototype is this interface's acceptance criterion. IA §8.1 had
- * excluded it ("documents say nothing about progress") — true, but that describes a
- * progress view, not this one.
+ * Renders: the compass document's Git identity, execution (the linked workflow), the
+ * compass status and its summary, the **gate step (1–4 of 5)**, the plan table and
+ * the dates.
  *
  * Not rendered, asserted negatively: the compass milestone-id list (the roadmap
  * feature owns milestones — repeating the ids here would be a second, weaker view of
- * the same thing), and every counter (`storeRevision`, `catalogRevision`, `builtAt`,
- * `checkedAt`).
+ * the same thing), and every counter (`storeRevision`, `builtAt`, `checkedAt`).
  *
  * **The gate display is four labels plus a never-marked fifth** (compass D29).
  * Step 5 is merge, the merge happens outside the harness, and no store row records
@@ -44,35 +38,30 @@ export type IterationDetailCopy = {
   plansCount: (n: number) => string;
   /** The head meta's last two segments: how much this iteration carries. */
   plansMeta: (n: number) => string;
-  documentsMeta: (n: number) => string;
-  catalogHeading: string;
-  /** The Catalog head's chip: the store still counts this as a registration. */
+  documentHeading: string;
+  /** Said in place of every execution fact when the execution overlay could not be read. */
+  executionUnavailable: string;
+  /** The execution head's chip: the store still counts this as a registration. */
   activeRegistration: string;
   executionHeading: string;
   /** The Compass panel's milestone mini table. */
   compassColumns: { milestone: string; target: string; status: string };
-  /** The prototype's Documents card. */
-  documentsHeading: string;
-  documentsCount: (n: number) => string;
-  documentsEmpty: string;
-  documentColumns: { title: string; lifecycle: string; kind: string; location: string; revision: string };
   fields: {
     id: string;
     title: string;
-    lifecycle: string;
-    /** The catalog panel's six row labels, matching the prototype's. */
-    kind: string;
-    revision: string;
-    registeredAt: string;
-    location: string;
-    catalogUpdatedAt: string;
+    /** The compass document's Git identity: path, commit and content hash. */
+    document: string;
+    documentKind: string;
+    path: string;
+    commit: string;
+    /** The commit cell for a document whose bytes are not committed at HEAD. */
+    uncommitted: string;
+    sha256: string;
+    noDocument: string;
     /** The execution panel's workflow state. */
     status: string;
     phase: string;
-    /** The execution lifecycle beside the catalog's archive state (plan Task 5). */
     executionLifecycle: string;
-    /** The projects the iteration belongs to (plan Task 5). */
-    projects: string;
     root: string;
     compassStatus: string;
     startedAt: string;
@@ -117,7 +106,9 @@ function planColumns(copy: IterationDetailCopy): DataTableColumn<IterationPlanRo
       header: copy.planColumns.status,
       render: (plan) => (
         <span>
-          {plan.status === null ? (
+          {plan.executionUnavailable ? (
+            <span className={"muted"}>{copy.executionUnavailable}</span>
+          ) : plan.status === null ? (
             <span className={"muted"}>{copy.fields.notStarted}</span>
           ) : (
             <StatusDot label={plan.status} tone={plan.statusTone} mono />
@@ -131,7 +122,9 @@ function planColumns(copy: IterationDetailCopy): DataTableColumn<IterationPlanRo
       header: copy.planColumns.progress,
       secondary: true,
       render: (plan) =>
-        plan.progress === null ? (
+        plan.executionUnavailable ? (
+          <span className={"muted"}>{copy.executionUnavailable}</span>
+        ) : plan.progress === null ? (
           <span className={"muted"} data-ms-plan-progress-absent="">
             {copy.planProgressAbsent}
           </span>
@@ -171,8 +164,6 @@ function IterationDetailBody(props: {
                   and the two counts a reader scans for. */}
               <div className="detail-meta">
                 <span className="mono">{value.iterationId}</span>
-                <span aria-hidden="true">·</span>
-                <span>{value.lifecycle ?? "—"}</span>
                 {value.compassStatus === null ? null : (
                   <>
                     <span aria-hidden="true">·</span>
@@ -182,11 +173,15 @@ function IterationDetailBody(props: {
                     </span>
                   </>
                 )}
-                {/* The prototype's last two segments: how much this iteration carries. */}
-                <span aria-hidden="true">·</span>
-                <span data-ms-meta-plans="">{copy.plansMeta(value.plans.length)}</span>
-                <span aria-hidden="true">·</span>
-                <span data-ms-meta-documents="">{copy.documentsMeta(value.documents.length)}</span>
+                {/* The prototype's last segment: how much this iteration carries. The
+                    count comes from projected plan rows, so it is omitted — not
+                    rendered as zero — when the overlay could not be read. */}
+                {value.executionUnavailable ? null : (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span data-ms-meta-plans="">{copy.plansMeta(value.plans.length)}</span>
+                  </>
+                )}
               </div>
             </div>
             {value.gatePosition === null ? null : (
@@ -199,11 +194,39 @@ function IterationDetailBody(props: {
           </header>
 
           <div className="detail-top">
-          <section className="panel" aria-labelledby="ms-iteration-catalog">
+          <section className="panel" aria-labelledby="ms-iteration-document">
             <div className="panel-head">
-              <h2 className="panel-title" id="ms-iteration-catalog">{copy.catalogHeading}</h2>
-              {/* The prototype's head states that the store still counts this as a
-                  registration — the same fact the workflow detail shows. */}
+              <h2 className="panel-title" id="ms-iteration-document">{copy.documentHeading}</h2>
+            </div>
+            <div className="panel-body">
+              <dl className="fields">
+            {value.document === null ? (
+              <Field label={copy.fields.document}>{copy.fields.noDocument}</Field>
+            ) : (
+              <>
+                <Field label={copy.fields.title}>{value.document.title}</Field>
+                <Field label={copy.fields.documentKind} mono>
+                  {value.document.documentKind}
+                </Field>
+                <Field label={copy.fields.path} mono>
+                  {value.document.path}
+                </Field>
+                <Field label={copy.fields.commit} mono>
+                  {value.document.commit ?? copy.fields.uncommitted}
+                </Field>
+                <Field label={copy.fields.sha256} mono>
+                  {value.document.sha256}
+                </Field>
+              </>
+            )}
+              </dl>
+            </div>
+          </section>
+          <section className="panel" aria-labelledby="ms-iteration-execution">
+            <div className="panel-head">
+              <h2 className="panel-title" id="ms-iteration-execution">{copy.executionHeading}</h2>
+              {/* The store still counts this as a registration — a fact about the
+                  linked workflow, so the chip rides the execution head. */}
               {value.activeRegistration ? (
                 <span className="panel-meta">
                   <span className="chip">{copy.activeRegistration}</span>
@@ -212,39 +235,12 @@ function IterationDetailBody(props: {
             </div>
             <div className="panel-body">
               <dl className="fields">
-            {/* The prototype's six rows, in its order, then the description beneath them. */}
-            <Field label={copy.fields.kind} mono>
-              {value.catalogKind ?? "—"}
-            </Field>
-            <Field label={copy.fields.lifecycle} mono>
-              {value.lifecycle ?? "—"}
-            </Field>
-            <Field label={copy.fields.revision} mono>
-              {value.revision ?? "—"}
-            </Field>
-            <Field label={copy.fields.registeredAt} mono>
-              {value.registeredAt ?? "—"}
-            </Field>
-            <Field label={copy.fields.location} mono>
-              {value.location ?? "—"}
-            </Field>
-            <Field label={copy.fields.catalogUpdatedAt} mono>
-              {value.catalogUpdatedAt ?? "—"}
-            </Field>
-            {value.description === null ? null : (
-              <p className={"prose t-12 secondary"} data-ms-catalog-description="">
-                {value.description}
-              </p>
-            )}
-              </dl>
-            </div>
-          </section>
-          <section className="panel" aria-labelledby="ms-iteration-execution">
-            <div className="panel-head">
-              <h2 className="panel-title" id="ms-iteration-execution">{copy.executionHeading}</h2>
-            </div>
-            <div className="panel-body">
-              <dl className="fields">
+            {value.executionUnavailable ? (
+              <Field label={copy.fields.workflow} mono>
+                {copy.executionUnavailable}
+              </Field>
+            ) : (
+              <>
             <Field label={copy.fields.workflow} mono>
               {value.workflowId === null ? (
                 copy.fields.noWorkflow
@@ -275,9 +271,8 @@ function IterationDetailBody(props: {
                 </Field>
               </>
             )}
-            <Field label={copy.fields.projects} mono>
-              {value.projects.length === 0 ? "—" : value.projects.join(" · ")}
-            </Field>
+              </>
+            )}
               </dl>
             </div>
           </section>
@@ -289,7 +284,9 @@ function IterationDetailBody(props: {
               {/* The prototype puts the status and the start time in the head, not the body. */}
               <span className="panel-meta">
                 {value.compassStatus === null ? (
-                  <span className={"muted"}>{copy.fields.noCompass}</span>
+                  <span className={"muted"}>
+                    {value.executionUnavailable ? copy.executionUnavailable : copy.fields.noCompass}
+                  </span>
                 ) : (
                   <StatusDot label={value.compassStatus} tone={value.compassTone} mono />
                 )}
@@ -305,7 +302,9 @@ function IterationDetailBody(props: {
             </div>
             <div className="panel-body compass-body">
               {value.summary === null ? (
-                <p className={"prose muted"}>{copy.fields.noSummary}</p>
+                <p className={"prose muted"}>
+                  {value.executionUnavailable ? copy.executionUnavailable : copy.fields.noSummary}
+                </p>
               ) : (
                 <p className={"prose"} data-ms-compass-summary="">
                   {value.summary}
@@ -342,75 +341,27 @@ function IterationDetailBody(props: {
               <h2 className="panel-title" id="ms-iteration-plans">
                 {copy.planTableHeading}
               </h2>
-              {/* The prototype's head counts the plans in this iteration. */}
-              <span className="panel-meta">{copy.plansCount(value.plans.length)}</span>
-            </div>
-            <DataTable
-              variant="detail"
-              caption={copy.planTableHeading}
-              columns={planColumns(copy)}
-              rows={value.plans}
-              rowKey={(plan) => plan.planId}
-            />
-          </section>
-
-          {/* The prototype's Documents card: the catalog inventory under this
-              iteration. It is a fact list, not a progress view — which is why the
-              model carries it only now that the screen has a place for it. */}
-          <section className="panel" aria-labelledby="ms-iteration-documents">
-            <div className="panel-head">
-              <h2 className="panel-title" id="ms-iteration-documents">
-                {copy.documentsHeading}
-              </h2>
+              {/* The prototype's head counts the plans in this iteration; the rows are
+                  projections, so the count is omitted when they were not read. */}
               <span className="panel-meta">
-                {copy.documentsCount(value.documents.length)}
+                {value.executionUnavailable ? copy.executionUnavailable : copy.plansCount(value.plans.length)}
               </span>
             </div>
-            <div className="panel-body tight">
-              {value.documents.length === 0 ? (
-                <p className="muted t-12">{copy.documentsEmpty}</p>
-              ) : (
-                /* The prototype's document table: fixed pixel widths and a scroller, so a
-                   narrow pane scrolls instead of squeezing the location
-                   (`prototype.html`, the Documents table's `data-narrow-cols` colgroup). */
-                <div className="table-wrap">
-                  <table className="table" data-ms-documents="" data-narrow-cols="2">
-                    <colgroup>
-                      <col />
-                      <col style={{ width: "110px" }} />
-                      <col style={{ width: "140px" }} />
-                      <col style={{ width: "520px" }} />
-                      <col style={{ width: "80px" }} />
-                    </colgroup>
-                  <thead>
-                    <tr>
-                      <th scope="col">{copy.documentColumns.title}</th>
-                      <th scope="col">{copy.documentColumns.lifecycle}</th>
-                      <th scope="col">{copy.documentColumns.kind}</th>
-                      <th scope="col">{copy.documentColumns.location}</th>
-                      <th scope="col">{copy.documentColumns.revision}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {value.documents.map((doc) => (
-                      <tr key={doc.location}>
-                        <td className="t-title">{doc.title}</td>
-                        <td className="mono">{doc.lifecycle}</td>
-                        <td className="mono t-12">{doc.documentKind}</td>
-                        <td className="mono t-11 secondary t-title">
-                          <TruncatedText text={doc.location} />
-                        </td>
-                        <td className="mono t-12" data-ms-align="end">
-                          {doc.revision}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                </div>
-              )}
-            </div>
+            {value.executionUnavailable ? (
+              <div className="panel-body tight">
+                <p className="muted t-12">{copy.executionUnavailable}</p>
+              </div>
+            ) : (
+              <DataTable
+                variant="detail"
+                caption={copy.planTableHeading}
+                columns={planColumns(copy)}
+                rows={value.plans}
+                rowKey={(plan) => plan.planId}
+              />
+            )}
           </section>
+
         </>
   );
 }

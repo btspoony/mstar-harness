@@ -31,10 +31,8 @@ import { bucketPlans, gateStepPosition, gateSteps, planProgress, type GateStepId
 import {
   OVERVIEW_MILESTONE_LIMIT,
   milestoneRow,
-  overviewIterationOf,
   residualModel,
   type MilestoneRow,
-  type OverviewIteration,
   type ResidualModel,
 } from "./overview.ts";
 import type { IterationGateStep, OverviewDTO, OverviewMember, WorkflowDTO } from "@mstar-harness/engine";
@@ -123,7 +121,6 @@ export type FocusOverview = {
   milestones: Resolved<readonly MilestoneRow[]>;
   /** The project those milestones belong to — the milestones panel's head states it. */
   milestoneProject: string | null;
-  latestIteration: Resolved<OverviewIteration | null>;
 };
 
 /**
@@ -151,7 +148,6 @@ export function focusOverviewModel(input: FocusOverviewInput, phase: "loading" |
         data: {
           residuals: member as OverviewDTO["residuals"],
           milestones: member as OverviewDTO["milestones"],
-          latestIteration: member as OverviewDTO["latestIteration"],
           workflows: member as OverviewDTO["workflows"],
           issueFlow: member as OverviewDTO["issueFlow"],
         } as OverviewDTO,
@@ -166,7 +162,6 @@ export function focusOverviewModel(input: FocusOverviewInput, phase: "loading" |
     whenNull: "absent",
     isEmpty: (milestoneRead) => milestoneRead.milestones.length === 0,
   });
-  const latestIteration = resolveMember(read.latestIteration, { phase, whenNull: "empty" });
   return {
     residuals:
       residuals.kind === "populated" ? { kind: "populated", value: residualModel(residuals.value.bySeverity) } : sameArm(residuals),
@@ -175,10 +170,6 @@ export function focusOverviewModel(input: FocusOverviewInput, phase: "loading" |
         ? { kind: "populated", value: milestones.value.milestones.slice(0, OVERVIEW_MILESTONE_LIMIT).map(milestoneRow) }
         : sameArm(milestones),
     milestoneProject: read.projectId ?? null,
-    latestIteration:
-      latestIteration.kind === "populated"
-        ? { kind: "populated", value: latestIteration.value === null ? null : overviewIterationOf(latestIteration.value) }
-        : sameArm(latestIteration),
   };
 }
 

@@ -11,9 +11,8 @@
  * unconditionally (canonical path and symlink alias alike).
  *
  * Every case runs against the REAL engine: a real `node:sqlite` database
- * created by `initializeStore` / `initializeExecutionAuthority`, real catalog
- * rows through `registerCatalogEntity`, the workflow through
- * `createExecutionWorkflow`, and the real dsh readers/gates. Nothing is
+ * created by `initializeStore` / `initializeExecutionAuthority`, the workflow
+ * through `createExecutionWorkflow`, and the real dsh readers/gates. Nothing is
  * mocked and no fixture echoes a canned reader result.
  */
 import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
@@ -26,7 +25,6 @@ import {
   initializeStore,
   openStore,
   readExecutionState,
-  registerCatalogEntity,
 } from '@mstar-harness/engine'
 import type { ExecutionCaller, ExecutionContext, IntegrationMergeLease } from '@mstar-harness/engine'
 import type { ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
@@ -34,7 +32,7 @@ import { buildCatalogPayloadWithStore } from '../src/gates/catalog.ts'
 import { ENGINE_STATUS_CONTEXT_NAME } from '../src/gates/system-prompt.ts'
 import { EXECUTION_DIRECT_WRITE_CODE, STORE_DIRECT_WRITE_CODE, storeAuthorityRefusals } from '../src/gates/store-authority.ts'
 import { activeRowsOf, readExecutionWorkflowSource } from '../src/gates/workflow-selection.ts'
-import { useCleanControlRoot, bootApp, seedHarness, seedPendingRegistration, v2Root, v2SnapshotWithPlans, v2WorkflowEntry, type BootResult } from './harness.ts'
+import { useCleanControlRoot, bootApp, seedHarness, v2Root, v2SnapshotWithPlans, v2WorkflowEntry, type BootResult } from './harness.ts'
 
 useCleanControlRoot()
 
@@ -86,17 +84,6 @@ async function seedExecutionAuthority(harnessDir: string, workflows: readonly Wo
   await ensureCollaborationAuthority({ harnessDir })
   let token = (await readExecutionState({ harnessDir })).token
   for (const workflow of workflows) {
-    await registerCatalogEntity(
-      { harnessDir },
-      {
-        kind: 'plan',
-        id: workflow.planId,
-        title: `${workflow.planId} title`,
-        rootKind: 'plans',
-        relativePath: `plans/${workflow.planId}.md`,
-      },
-      { operationId: `register-${workflow.planId}`, actor: 'project-manager' },
-    )
     const context: ExecutionContext = {
       harnessDir,
       caller: {
@@ -653,22 +640,4 @@ describe('execution-dsh-read — the DSh source reads the authority, never the r
     expect(activeRowsOf(source.snapshot).map((row) => row.id)).toEqual(['plan-db'])
   })
 
-  it('refuses a half-registered selection on the source read every consumer uses, and still selects a committed one', async () => {
-    const { harnessDir } = await appWithRoot('execution-registration-gate')
-    await seedExecutionAuthority(harnessDir, [
-      { id: 'wf-committed', planId: 'plan-committed' },
-      { id: 'wf-half', planId: 'plan-half' },
-    ])
-    seedPendingRegistration(harnessDir, 'wf-half')
-
-    const half = await readExecutionWorkflowSource({ harnessDir }, { selectedWorkflowId: 'wf-half' })
-    expect(half.kind).toBe('error')
-    if (half.kind !== 'error') throw new Error(`expected a structured refusal for the half-registered pick, got ${half.kind}`)
-    expect(half.selection).toMatchObject({ kind: 'error', code: 'catalog.registration-pending' })
-    expect(half.registration?.code).toBe('catalog.registration-pending')
-
-    const committed = await readExecutionWorkflowSource({ harnessDir }, { selectedWorkflowId: 'wf-committed' })
-    expect(committed.kind === 'active' ? committed.workflowId : null).toBe('wf-committed')
-    expect(committed.kind === 'active' ? activeRowsOf(committed.snapshot).map((row) => row.id) : []).toEqual(['plan-committed'])
-  })
 })

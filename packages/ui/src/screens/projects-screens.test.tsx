@@ -128,10 +128,10 @@ const projectsCopy: ProjectsCopy = {
   pageTitle: "Projects",
   totalMeta: (n) => `${n} ${n === 1 ? "project" : "projects"}`,
   openIssuesMeta: (n) => `${n} open ${n === 1 ? "issue" : "issues"}`,
-  headNote: "a project owns its milestones, issues and iterations",
+  headNote: "a project owns its milestones and its issues",
   tableCaption: "Projects",
   listHeading: "Catalog projects",
-  listMeta: "Select a project to open its milestones, issues and iterations",
+  listMeta: "Select a project to open its milestones and issues",
   lifecycleNote: "Lifecycle is the catalog lifecycle, never the execution state.",
   noLifecycle: "no lifecycle",
   openIssues: (count) => `${count} open`,
@@ -153,7 +153,7 @@ const detailCopy: ProjectDetailCopy = {
   openIssuesUnit: "open issues",
   breadcrumb: { label: "Breadcrumb", trail: "Projects" },
   tabLabel: "Features",
-  features: { issues: "Issues", iterations: "Iterations" },
+  features: { issues: "Issues" },
   milestones: {
     milestonesHeading: "Milestones",
     milestonesUnit: "milestones",
@@ -196,7 +196,7 @@ const detailCopy: ProjectDetailCopy = {
 const renderDetail = (
   input: {
     milestones?: Resolved<MilestonesModel>;
-    feature?: "issues" | "iterations";
+    feature?: "issues";
     identity?: ProjectIdentity;
     writes?: ProjectDetailProps["writes"];
     assignableIssues?: ProjectDetailProps["assignableIssues"];
@@ -212,7 +212,6 @@ const renderDetail = (
       onFeatureChange={() => {}}
       milestones={input.milestones ?? armOf(milestoneRead())}
       issues={<div data-ms-scoped-list="issues" />}
-      iterations={<div data-ms-scoped-list="iterations" />}
       copy={detailCopy}
       {...(input.writes === undefined ? {} : { writes: input.writes })}
       {...(input.assignableIssues === undefined ? {} : { assignableIssues: input.assignableIssues })}
@@ -259,16 +258,16 @@ describe("Projects list — the facts of §8.2", () => {
 describe("ProjectDetail — the milestone body and the fixed feature set", () => {
   const html = renderDetail({});
 
-  test("the two list features render in the fixed order", () => {
-    const positions = ["Issues", "Iterations"].map((label) => html.indexOf(label));
-    expect(positions.every((position) => position >= 0)).toBe(true);
-    expect(positions).toEqual([...positions].sort((a, b) => a - b));
-    expect(html.match(/role="tab"/g)?.length).toBe(2);
+  test("the fixed feature set renders, in order", () => {
+    expect(html).toContain("Issues");
+    // Iterations carry no project relation, so no scoped iteration tab exists.
+    expect(html).not.toContain("Iterations");
+    expect(html.match(/role="tab"/g)?.length).toBe(1);
   });
 
   test("Issues is the default for every project, by constant not by content", () => {
     expect(DEFAULT_PROJECT_FEATURE).toBe("issues");
-    expect(PROJECT_FEATURES).toEqual(["issues", "iterations"]);
+    expect(PROJECT_FEATURES).toEqual(["issues"]);
     expect(html).toContain('data-ms-feature="issues"');
     expect(html).toContain('aria-selected="true"');
   });
@@ -278,11 +277,9 @@ describe("ProjectDetail — the milestone body and the fixed feature set", () =>
     expect(html).not.toContain("roadmap");
   });
 
-  test("the milestone rollup is the default body, on every feature", () => {
+  test("the milestone rollup is the default body", () => {
     expect(html).toContain('data-ms-milestones=""');
     expect(html).toContain('data-ms-milestone-timeline=""');
-    // see packages/ui/src/screens/projects-screens.test.tsx - // The body is not a tab: selecting the other feature keeps it mounted.
-    expect(renderDetail({ feature: "iterations" })).toContain('data-ms-milestones=""');
   });
 
   test("it never auto-selects a feature that has content", () => {
@@ -524,15 +521,6 @@ describe("ProjectDetail — the scoped features carry a removable scope chip", (
     expect(html).toContain("project: engine");
     expect(html).toContain('data-ms-scope-clear="engine"');
     expect(html).toContain('data-ms-scoped-list="issues"');
-  });
-
-  test("the Iterations feature does the same, and its attribution arm comes from the model", () => {
-    const html = renderDetail({ feature: "iterations" });
-    expect(html).toContain('data-ms-scope-chip="engine"');
-    expect(html).toContain('data-ms-scoped-list="iterations"');
-    // The scope is a prop of the list component, so the list's own attribution
-    // arm decides absent-vs-empty; this screen never re-derives it.
-    expect(html).not.toContain('data-ms-absence="empty"');
   });
 
   test("clearing the scope is reported to the model, not handled in the screen", () => {

@@ -2,15 +2,14 @@
  * `WorkflowDetail` — one workflow, execution plus its plan table (IA §8.2).
  *
  * Renders: type, status · phase, started / ended / updated, the four branch
- * anchors (`base → source → integration → target`), the catalog identity, the
+ * anchors (`base → source → integration → target`), the Git document identity, the
  * `execution-unavailable` reason where it applies, and the plan table (plan id,
- * title, status · phase, **recorded progress**, done date).
+ * title, status · phase, **recorded progress**, done date, input-pin commit).
  *
  * Not rendered, and asserted negatively: plan leases (kind, holder, worktree,
- * expiry), the terminal-adoption audit rows (`lifecycle_adopted_at`, reason,
- * actor session, operation), and the catalog-pin badges. The first two are runtime
- * internals and an audit trail; the pin badges are join bookkeeping. The one
- * badge that stays is `execution-unavailable`, because it explains a degradation.
+ * expiry) and the terminal-adoption audit rows (`lifecycle_adopted_at`, reason,
+ * actor session, operation) — runtime internals and an audit trail. The one badge
+ * that exists is `execution-unavailable`, because it explains a degradation.
  *
  * The progress column is the plan's **recorded** progress — the coordinator's own
  * note. It is never a parsed checklist entry and the copy must never promise "the
@@ -35,10 +34,7 @@ export type WorkflowDetailCopy = {
   breadcrumb: { label: string; root: string; current: string };
   executionHeading: string;
   planTableHeading: string;
-  catalogHeading: string;
-  /** The head's pin chip and the catalog revision beside it. */
-  pinChip: string;
-  revisionMeta: (revision: number) => string;
+  documentHeading: string;
   /** `updated <when>` — the head's last meta fact. */
   updatedMeta: (when: string) => string;
   /** The chip beside the title: the store still counts this as a registration. */
@@ -60,17 +56,15 @@ export type WorkflowDetailCopy = {
     branchSource: string;
     branchIntegration: string;
     branchTarget: string;
-    root: string;
     title: string;
-    lifecycle: string;
     documentKind: string;
-    /** The catalog's revision counter and the two dates it records. */
-    revision: string;
-    registeredAt: string;
-    catalogUpdatedAt: string;
-    description: string;
+    path: string;
+    commit: string;
+    /** The commit cell for a document whose bytes are not committed at HEAD. */
+    uncommitted: string;
+    sha256: string;
+    noDocument: string;
     notStarted: string;
-    noCatalog: string;
   };
   planColumns: {
     planId: string;
@@ -78,7 +72,7 @@ export type WorkflowDetailCopy = {
     status: string;
     progress: string;
     doneAt: string;
-    /** The prototype's seventh column: the catalog revision a plan is pinned to. */
+    /** The prototype's seventh column: the Git commit a plan's inputs are pinned to. */
     pin: string;
   };
   /** The plan records no progress note — its own absent line. */
@@ -108,7 +102,7 @@ function planColumns(copy: WorkflowDetailCopy): DataTableColumn<WorkflowPlanRow>
       header: copy.planColumns.title,
       secondary: true,
       render: (plan) =>
-        plan.title === null ? <span className={"muted"}>{copy.fields.noCatalog}</span> : <TruncatedText text={plan.title} />,
+        plan.title === null ? <span className={"muted"}>{copy.fields.noDocument}</span> : <TruncatedText text={plan.title} />,
     },
     {
       key: "status",
@@ -264,53 +258,31 @@ export function WorkflowDetail(props: WorkflowDetailProps) {
           </section>
 
 
-          <section className="panel" aria-labelledby="ms-workflow-catalog">
+          <section className="panel" aria-labelledby="ms-workflow-document">
             <div className="panel-head">
-              <h2 className="panel-title" id="ms-workflow-catalog">
-                {copy.catalogHeading}
+              <h2 className="panel-title" id="ms-workflow-document">
+                {copy.documentHeading}
               </h2>
-              {/* The prototype's head carries the pin state and the catalog revision:
-                  `.chip` "Pin" then a mono `rev 3`. Shown only when a plan is pinned. */}
-              {props.model.value.plans.some((plan) => plan.pin !== null) ? (
-                <span className="panel-meta">
-                  <span className="chip">{copy.pinChip}</span>
-                  {props.model.value.catalog === null ? null : (
-                    <span className="mono" data-ms-catalog-revision="">
-                      {copy.revisionMeta(props.model.value.catalog.revision)}
-                    </span>
-                  )}
-                </span>
-              ) : null}
             </div>
             <div className="panel-body">
               <dl className="fields">
-            {props.model.value.catalog === null ? (
-              <Field label={copy.fields.title}>{copy.fields.noCatalog}</Field>
+            {props.model.value.document === null ? (
+              <Field label={copy.fields.title}>{copy.fields.noDocument}</Field>
             ) : (
               <>
-                <Field label={copy.fields.title}>{props.model.value.catalog.title}</Field>
-                <Field label={copy.fields.root} mono>
-                  {props.model.value.catalog.root}
+                <Field label={copy.fields.title}>{props.model.value.document.title}</Field>
+                <Field label={copy.fields.documentKind} mono>
+                  {props.model.value.document.documentKind}
                 </Field>
-                <Field label={copy.fields.lifecycle} mono>
-                  {props.model.value.catalog.lifecycle}
+                <Field label={copy.fields.path} mono>
+                  {props.model.value.document.path}
                 </Field>
-                <Field label={copy.fields.revision} mono>
-                  {props.model.value.catalog.revision}
+                <Field label={copy.fields.commit} mono>
+                  {props.model.value.document.commit ?? copy.fields.uncommitted}
                 </Field>
-                <Field label={copy.fields.registeredAt} mono>
-                  {props.model.value.catalog.registeredAt}
+                <Field label={copy.fields.sha256} mono>
+                  {props.model.value.document.sha256}
                 </Field>
-                <Field label={copy.fields.catalogUpdatedAt} mono>
-                  {props.model.value.catalog.updatedAt}
-                </Field>
-                {/* The prototype prints the description as a paragraph under the rows, not
-                    as a labelled field inside them. */}
-                {props.model.value.catalog.description === null ? null : (
-                  <p className={"prose t-12 secondary"} data-ms-catalog-description="">
-                    {props.model.value.catalog.description}
-                  </p>
-                )}
               </>
             )}
               </dl>

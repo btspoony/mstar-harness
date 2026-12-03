@@ -72,7 +72,6 @@ const partialObservation = {
   asOf: "2026-11-21T00:00:00.000Z",
   authority: { repoKey: "github.com/acme/repo", mode: "local" as const, storeId: "store-a", epoch: 1 },
   revision: 3,
-  catalogRevision: 1,
   code: "collaboration.observation-incomplete",
 };
 
@@ -115,7 +114,6 @@ const overviewEnvelope = (data: OverviewDTO, extra: Record<string, unknown> = {}
   data,
   projection,
   storeRevision: 41,
-  catalogRevision: 1,
   collaboration: null,
   execution: null,
   ...extra,
@@ -126,7 +124,6 @@ const milestonesEnvelope = (data: MilestoneRead, extra: Record<string, unknown> 
   data,
   projection,
   storeRevision: 41,
-  catalogRevision: 1,
   collaboration: null,
   execution: null,
   ...extra,
@@ -145,7 +142,6 @@ describe("the projects list", () => {
         JSON.stringify({
           ...listEnvelope([project()]),
           storeRevision: 1,
-          catalogRevision: 1,
           collaboration: partialObservation,
           execution: null,
         }),
@@ -373,42 +369,35 @@ describe("the detail's fixed feature set", () => {
         milestones: milestonesArm({ state: "read", data: milestoneRead() }),
         onBack: () => {},
         issues: createElement("div", { "data-ms-scoped-list": "issues" }),
-        iterations: createElement("div", { "data-ms-scoped-list": "iterations" }),
         copy: projectDetailCopy(copyFor("en")),
       }),
     );
   };
 
-  test("two tabs, in the product's fixed order, and no roadmap label", () => {
-    expect(PROJECT_FEATURES).toEqual(["issues", "iterations"]);
+  test("the fixed feature set, and no roadmap or iterations label", () => {
+    // Iterations carry no project relation, so the only scoped feature is Issues.
+    expect(PROJECT_FEATURES).toEqual(["issues"]);
     const html = render();
-    const order = ["Issues", "Iterations"].map((label) => html.indexOf(label));
-    expect(order).toEqual([...order].sort((a, b) => a - b));
-    expect(order.every((index) => index >= 0)).toBe(true);
-    expect(html.match(/role="tab"/g)?.length).toBe(2);
-    // see packages/cli/web/projects-data.test.ts - // No tab, route or label named roadmap survives.
+    expect(html).toContain("Issues");
+    expect(html).not.toContain("Iterations");
+    expect(html.match(/role="tab"/g)?.length).toBe(1);
+    // No tab, route or label named roadmap survives.
     expect(html).not.toContain("Roadmap");
     expect(html).not.toContain("roadmap");
   });
 
   test("Issues is the permanent default", () => {
     expect(DEFAULT_PROJECT_FEATURE).toBe("issues");
-    // see packages/cli/web/projects-data.test.ts - // The default is a constant, not "the first tab that has content": selecting
-    // `iterations` moves the selection and leaves the default where it was.
-    const iterations = render("iterations");
-    expect(iterations).toContain('data-ms-feature="iterations"');
     const issues = render("issues");
     expect(issues).toContain('data-ms-feature="issues"');
     expect(issues).not.toContain('data-ms-feature="iterations"');
   });
 
-  test("the milestone body renders from the rollup on every feature", () => {
+  test("the milestone body renders from the rollup", () => {
     const html = render();
     expect(html).toContain('data-ms-milestones=""');
     expect(html).toContain('data-ms-milestone-timeline=""');
     expect(html).toContain("Release the shared layer");
-    // see packages/cli/web/projects-data.test.ts - // The body is not a tab: it is present whichever feature is selected.
-    expect(render("iterations")).toContain('data-ms-milestones=""');
   });
 
   test("the breadcrumb names the trail and the project", () => {

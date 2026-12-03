@@ -39,7 +39,6 @@ import {
   ensureCollaborationAuthority,
   initializeStore,
   readExecutionState,
-  registerCatalogEntity,
 } from '@mstar-harness/engine'
 import type { ExecutionCaller, ExecutionContext, ExecutionSessionRef, StoreHandle } from '@mstar-harness/engine'
 import { adoptExecutionBinding, resolveExecutionLedgerTarget } from '../src/gates/workflow-selection.ts'
@@ -188,11 +187,6 @@ async function seedBoundAuthority(harnessDir: string, sessionId: string): Promis
   storeHandles.push(await initializeStore({ harnessDir }))
   await ensureCollaborationAuthority({ harnessDir })
   const rootToken = (await readExecutionState({ harnessDir })).token
-  await registerCatalogEntity(
-    { harnessDir },
-    { kind: 'plan', id: PLAN_ID, title: `${PLAN_ID} title`, rootKind: 'plans', relativePath: `plans/${PLAN_ID}.md` },
-    { operationId: `register-${PLAN_ID}`, actor: 'native-commands.spec' },
-  )
   const context = {
     harnessDir,
     caller: { sessionId, role: 'coordinator', workflowId: WORKFLOW_ID } satisfies ExecutionCaller,
@@ -260,11 +254,6 @@ async function seedUnboundWorkflow(harnessDir: string, coordinatorSessionId: str
   storeHandles.push(await initializeStore({ harnessDir }))
   await ensureCollaborationAuthority({ harnessDir })
   const rootToken = (await readExecutionState({ harnessDir })).token
-  await registerCatalogEntity(
-    { harnessDir },
-    { kind: 'plan', id: PLAN_ID, title: `${PLAN_ID} title`, rootKind: 'plans', relativePath: `plans/${PLAN_ID}.md` },
-    { operationId: `register-${PLAN_ID}`, actor: 'native-commands.spec' },
-  )
   const created = await createExecutionWorkflow(
     {
       harnessDir,

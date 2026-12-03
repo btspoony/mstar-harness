@@ -9,8 +9,7 @@
  * semantics.
  *
  * Refusals (UNCONDITIONAL — an authority invariant, not the document-validity
- * axis the hard/soft enforcement flag governs, the dsh
- * `catalogRegistrationVeto` precedent):
+ * axis the hard/soft enforcement flag governs):
  * - `store.direct-write-refused` — a hand write of `{HARNESS_DIR}/store.db`
  *   (or its `-wal`/`-shm` sidecars) directly at a harness root: those bytes
  *   are owned by the runtime;
@@ -150,10 +149,9 @@ function authorityViolation(code: string, message: string): ValidationResult {
 function storeDirectWriteRefusal(targetPath: string): ValidationResult {
   return authorityViolation(
     STORE_DIRECT_WRITE_CODE,
-    `${targetPath} is the issue/catalog authority database and is owned by the runtime — a direct ` +
+    `${targetPath} is the issue authority database and is owned by the runtime — a direct ` +
       'hand write is refused (the schema and its WAL are managed in-process). Schema changes go through ' +
-      '`mstar store init|upgrade|migrate`, findings through `mstar issue add|close`, catalog rows through ' +
-      '`mstar catalog register|update`',
+      '`mstar store init|upgrade|migrate`, findings through `mstar issue add|close`',
   )
 }
 

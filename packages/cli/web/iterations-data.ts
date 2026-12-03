@@ -33,10 +33,9 @@ import {
 
 import { ABSENT_PROJECTION } from "./absent-projection";
 
-/** Where the pair answers. `project` scopes the list; the host supplies it. */
-export function iterationsPath(projectId: string | null, offset = 0): string {
+/** Where the pair answers. Iterations carry no project relation, so the list is store-wide. */
+export function iterationsPath(offset = 0): string {
   const params = new URLSearchParams({ limit: "200", offset: String(offset) });
-  if (projectId !== null) params.set("project", projectId);
   return `/api/iterations?${params.toString()}`;
 }
 
@@ -45,15 +44,14 @@ export function iterationDetailPath(id: string): string {
 }
 
 /**
- * The list screen's copy: the dictionary's own words plus the two absence arms and
- * the one label it does not carry, whose headings are the page title.
+ * The list screen's copy: the dictionary's own words plus the absence arm and
+ * the one label it does not carry, whose heading is the page title.
  */
 export function iterationsCopy(copy: Copy): IterationsCopy {
   return {
     ...copy.iterations,
     notStarted: copy.iterationDetail.fields.notStarted,
     empty: { ...copy.state.empty, heading: copy.iterations.pageTitle },
-    absent: { ...copy.state.absent, heading: copy.iterations.pageTitle },
     unavailable: { ...copy.state.unavailable, heading: copy.iterations.pageTitle },
   };
 }
@@ -79,17 +77,16 @@ export type IterationDetailOutcome =
   | { kind: "ready"; model: Resolved<IterationDetailModel> }
   | { kind: "failed"; message: string };
 
-/** One list read. `projectId` comes from the route, never from the address bar twice. */
+/** One list read: store-wide, because iterations carry no project relation. */
 export async function readIterations(
   fetchImpl: typeof fetch,
-  projectId: string | null,
   signal?: AbortSignal,
 ): Promise<
   { status: "ready"; envelope: ReadEnvelope<IterationListDTO> } | { status: "error"; message: string }
 > {
   const result = await readAllListPages<IterationListDTO>(
     fetchImpl,
-    (offset) => iterationsPath(projectId, offset),
+    (offset) => iterationsPath(offset),
     signal,
   );
   if (result.status !== "ready") return result;
