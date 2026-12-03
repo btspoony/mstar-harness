@@ -165,10 +165,10 @@ PM 在需要持久化追踪时：
 
 ## Spec 驱动的分支模型（多 Plan · 同一 Spec）
 
-- **Iteration base branch**：创建 Spec/iteration 集成分支的祖先分支或 ref；必须显式记录，不能默认 `main` / `master`。**`branch.base` 是创建/merge 锚点，不是主 worktree 驻留事实**——主 worktree（control root）的驻留分支在生命周期写入前由 PM 记录为 **`main_worktree_branch`**（主 plan front matter），全程不切换。
-- **Spec 集成分支**：从 `iteration_base_branch` 创建；各 Plan 实现 merge 回此线后再视为 Spec 在代码侧集成。
-- **Plan 实现分支**：每 `plan_id` 一条（PM 书面）。
-- **PR target**：全部 Plans、各 plan 的 compound、与 iteration-close（specs/ADR 提升）完成后，向显式 `target_branch` 提 PR（窄例外见 Assignment front matter `branch_policy`）。
+- **Iteration base branch**：交付线的起点（`branch.base` / `iteration_base_branch`），必须显式记录，不能默认 `main` / `master`。**`branch.base` 是创建/merge 锚点，不是主 worktree 驻留事实**——主 worktree（control root）的驻留分支在生命周期写入前由 PM 记录为 **`main_worktree_branch`**（主 plan front matter），全程不切换。
+- **Delivery 线与 layer ref**：没有 iteration 级集成分支。各 plan 的 feature branch 串行 merge 进交付线（首个 accepted layer 之前是其注册 base 的 commit，之后是 `delivery.head_ref` 指向的 layer ref）；交付工作区是 detached 的 `delivery_worktree_path`，HEAD 跟随该线，每次串行合并由 completion 发布 `iteration-stack/<workflow-id>/sNN`。
+- **Plan 实现分支**：每 `plan_id` 一条（PM 书面），从当前交付线分出。
+- **PR target**：每个 layer ref 是该 PR 的 head（首个以显式 `target_branch` 为 base，其余以 live predecessor 为 base）；整链合并进 `target_branch`，窄例外见 Assignment front matter `branch_policy`。
 - **Standalone development plan**：单 plan 交付不经迭代集成序列——交付分支上完成 compound disposition（步骤 → **`mstar-knowledge/references/compound-workflow.md`**）后向显式 target 提交 PR，PR 身份（repo/head/target）在提交时记录；序列与语义 → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`（迭代序列不变，见上）。
 - Git 操作与 QC 单一 `HEAD` → **`mstar-branch-worktree`**。
 - ACTIVE workflow 行（DB）登记顶层 `branch.base`（`iteration_base_branch`）/ `branch.target`（`target_branch`），首次 accepted layer 后还有 `delivery.head_ref` / `delivery_worktree_path`；plan 行携带 `metadata.iteration_refs`、`primary_spec` 等普通来源事实 → **`mstar-artifacts`**。

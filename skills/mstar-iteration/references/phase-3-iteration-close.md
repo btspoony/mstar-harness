@@ -2,7 +2,7 @@
 
 > Loaded by `mstar-iteration` SKILL.md when entering Phase 3. **Read `mstar-harness-core` first.** Phase 2 全部 plan `Done` 后按 **Phase transition gates** 进入本 Phase。
 
-PM 在迭代内全部 plan Done 后执行。**本 Phase 在 delivery worktree（路径取 ACTIVE workflow 执行行的 `delivery_worktree_path`，detached，HEAD 为 `delivery.head_ref`）中运行**，产出物 commit 到 delivery 线（新建或推进 `iteration-stack/<iteration-id>/sNN`），随 close-delta layer PR 合入 workflow `branch.target`。入口：Phase 2 全部 plan `Done` 后按 **Phase transition gates** 进入。
+PM 在迭代内全部 plan Done 后执行。**本 Phase 在 delivery worktree（路径取 ACTIVE workflow 执行行的 `delivery_worktree_path`，detached，HEAD 为 `delivery.head_ref`）中运行**，产出物 commit 到 delivery 线（新建或推进 `iteration-stack/<workflow-id>/sNN`），随 close-delta layer PR 合入 workflow `branch.target`。入口：Phase 2 全部 plan `Done` 后按 **Phase transition gates** 进入。
 
 **Close Done 定义**：§3.1→§3.5 完成；compass frontmatter `status: completed` + `end_date`；新增 specs/ADR 完成 store catalog 登记。per-plan knowledge compound 已在各 plan `Done` 后完成，不替代 iteration-close。
 
@@ -87,24 +87,23 @@ PM 打印 **iteration-close exit checklist**；全部为 `[x]` 后方可 `git co
 
 **Commit 前提（HARD — detached-delivery-anchored，防递交到主 checkout 驻留分支）**：§3.5 的 close commit **在 delivery worktree（`delivery_worktree_path`）中执行，**绝不**在主 checkout（control root）或任一 feature worktree 上执行**——`git commit` 落在该检出的 detached HEAD 上，随后由它创建或推进 layer ref。当该检出不在记录的 delivery head（或注册 base）上时，未经下述核对直接执行本配方，specs/ADR promotion 会把 tracked 的 `{SPECS_DIR}/`、`{ADR_DIR}/` 递交到一个与交付线无关的提交上，close 内容永远进不了该链的 PR。因此 **任何 `git add` 之前**必须先验 HEAD；mismatch → **STOP**（不得 commit、不得 push、不得「先提交后挪」），先把 delivery worktree 对齐到记录的 commit，再重做（见下）。
 
-1. 解析 `<delivery-head>`：ACTIVE workflow 执行行 `delivery.head_ref`；尚无 accepted layer 时取 `delivery.base_sha`（首次 `mstar workflow delivery-worktree` 从 checkout HEAD pin 下），再无则取注册 `branch.base` 的 commit。仍缺 → STOP 按受守卫入口补齐，不默认 `main`。
-2. **先验后提交**（在执行 commit 的检出处）：`git -C <delivery-worktree-path> rev-parse HEAD` === `<delivery-head>`。§3.2–§3.4 产生的 tracked close 产物本就应处于未提交状态等待本 commit，**不要求**此处工作树干净。engine 可用 → 在 add/commit **前**运行 `mstar iteration gate --workflow <id> --compass <delivery-compass.md> --delivery-head <delivery.head_ref> --target <target_branch>` 并确认 exit 无 `EXIT_DELIVERY_HEAD_MISMATCH` / `EXIT_PR_BASE_MISMATCH`（Phase-3 窗口预期的其它 exit-1 除外，见 Phase transition gates 注）。
-3. **mismatch 时**：不产生任何提交。tracked 子树（`{SPECS_DIR}/`、`{ADR_DIR}/`、迭代 package 中 tracked 部分）的写入本就落在 **delivery worktree**（§3.2 直写）；mismatch 时先在该 clean checkout 中 `git checkout --detach '<delivery-head>'` 对齐，再重做这些写入，然后重跑本 checklist（进程产物 plans/iterations/status/sdd 为 gitignored 本地工件，经 control root 绝对路径读写，不受影响）。
+1. 解析 `<delivery-head-commit>`（提交 SHA）：`delivery.head_ref` 存在时先用 `git -C <delivery-worktree-path> rev-parse '<delivery.head_ref>^{commit}'` 解析为提交；否则取 `delivery.base_sha`（首次 `mstar workflow delivery-worktree` 从 checkout HEAD pin 下）；再无则用同一命令解析注册 `branch.base` 的提交。仍缺 → STOP 按受守卫入口补齐，不默认 `main`。
+2. **先验后提交**（在执行 commit 的检出处，SHA 对 SHA）：`git -C <delivery-worktree-path> rev-parse HEAD` === `<delivery-head-commit>`。§3.2–§3.4 产生的 tracked close 产物本就应处于未提交状态等待本 commit，**不要求**此处工作树干净。engine 可用 → 在 add/commit **前**运行 `mstar iteration gate --workflow <id> --compass <delivery-compass.md> --delivery-head <delivery.head_ref> --target <target_branch>` 并确认 exit 无 `EXIT_DELIVERY_HEAD_MISMATCH` / `EXIT_PR_BASE_MISMATCH`（Phase-3 窗口预期的其它 exit-1 除外，见 Phase transition gates 注）。
+3. **mismatch 时**：不产生任何提交。tracked 子树（`{SPECS_DIR}/`、`{ADR_DIR}/`、迭代 package 中 tracked 部分）的写入本就落在 **delivery worktree**（§3.2 直写）；mismatch 时先在该 clean checkout 中 `git checkout --detach '<delivery-head-commit>'` 对齐，再重做这些写入，然后重跑本 checklist（进程产物 plans/iterations/status/sdd 为 gitignored 本地工件，经 control root 绝对路径读写，不受影响）。
 
-**在 delivery worktree（`delivery_worktree_path`，detached 于 `<delivery-head>`）中执行 —— never the primary checkout**。Close commit 仅用已配置身份；身份缺失或失败则 **Blocked**，不得编造或用 `-c` 覆盖身份 → `mstar-roles/references/_shared/leaf-executor-core.md`「Git NEVER (repo writes)」。
+**在 delivery worktree（`delivery_worktree_path`，detached 于 `<delivery-head-commit>`）中执行 —— never the primary checkout**。Close commit 仅用已配置身份；身份缺失或失败则 **Blocked**，不得编造或用 `-c` 覆盖身份 → `mstar-roles/references/_shared/leaf-executor-core.md`「Git NEVER (repo writes)」。
 
 ```bash
-git rev-parse HEAD   # must print <delivery-head> — mismatch → STOP, see above
+git rev-parse HEAD   # must print <delivery-head-commit> — mismatch → STOP, see above
 git add {ITERATION_DIR}/<id>/ {ITERATION_DIR}/README.md {SPECS_DIR}/ {ADR_DIR}/
 git add STRATEGY.md   # only if updated in §3.3 (tracked root file); skip line otherwise
 git commit -m "chore(iteration): close <iteration-id> — specs/ADR promotion"   # no tracked change → seal the expected list, open no empty PR
-git update-ref refs/heads/iteration-stack/<iteration-id>/sNN "$(git rev-parse HEAD)"   # only with a close commit: create or advance the layer ref
 ```
 
 Staging 说明：`{SPECS_DIR}` 与 `{ADR_DIR}` 为解析后的实际语料目录（候选链见 `mstar-conventions`）；本轮更新过才加入。per-plan knowledge compound 的 tracked 写入已在各 plan `Done` 后提交到 delivery 线（各 plan 的 layer ref），本 commit 不重复提交。Milestone 与 issue 变更是 store 权威，不以 `git add` Markdown 文件代替。
 
 **Promoted corpus 过大时按 owner group 构建**：按 owner group 分组 stage 推广语料，每组各 commit 一次（上文 commit 步骤按组重复），使每组成为其 commit 上的独立 layer ref；其尺寸由下文单一 per-range sizing 步骤处理。close commit 之后只经 layer ref push 交付该内容（无独立 upstream 同步；push 门禁 → `mstar-roles/references/project-manager/pr-delivery.md`「Push cadence」）。
 
-**逐 range sizing（在任何 close layer push 与封存预期清单之前）**：按 `mstar-iteration/references/pr-stack.md`「Sizing」对全部 close range 做一次量测（size 档处置、评估记录与 owner 书面例外以该节为准）；非空 close-delta range 是 layer candidate，还须按同节与「Opening」通过双门 —— predecessor..HEAD 的 per-commit boundary check（`mstar worktree check --commit-boundary <json>`）与 layer-HEAD build probe —— 之后才写 `Build: pass (<build command>)`、创建并 push `iteration-stack/<iteration-id>/sNN`；pending 或 red boundary 与 build 失败同样阻断，不因 close 是收口而豁免。
+**逐 range sizing 与发布门禁（在任何 close layer push 与封存预期清单之前）**：按 `mstar-iteration/references/pr-stack.md`「Sizing」对全部 close range 做一次量测（size 档处置、评估记录与 owner 书面例外以该节为准）；非空 close-delta range 是 layer candidate，**先**按同节与「Opening」通过双门 —— predecessor..commit 的 per-commit boundary check（`mstar worktree check --commit-boundary <json>`）与 close-commit 的 build probe —— 通过后才写 `Build: pass (<build command>)`、按「Layer」确定 accountable scope 并创建 `iteration-stack/<workflow-id>/sNN`（`git update-ref refs/heads/iteration-stack/<workflow-id>/sNN "$(git rev-parse HEAD)"`），**最后**才 push 并开 PR；pending 或 red boundary 与 build 失败同样阻断，不因 close 是收口而豁免。
 
-commit 存在时按其每个 commit 建 `iteration-stack/<iteration-id>/sNN` 并发布：按「Layer」确定每层 accountable scope（close 层见该节的范围与拆分构造），再由它的单一 pusher push 该 layer ref，并以 live predecessor 为 base 开 close-delta layer PR（layer ref 是唯一的 PR head），随后按 `mstar-roles/references/project-manager/pr-delivery.md`「Publish the PR」→「Merge-ready checklist」→「Merge authorization」与 `pr-stack.md`「Landing」推进到整链合并。无 tracked 变更时不建 ref、不开 PR，封存预期清单供整链证明使用。close-delta layer 的 base 是它的 live predecessor，只有首个 open layer 才是当前权威 workflow `branch.target`；target 缺失时停止并按受守卫入口处理，不默认 `main`。
+门禁通过后按每个 close commit 对应的 layer ref 发布（只 push 与开 PR）：按「Layer」确定每层 accountable scope（close 层见该节的范围与拆分构造），再由它的单一 pusher push 该 layer ref，并以 live predecessor 为 base 开 close-delta layer PR（layer ref 是唯一的 PR head），随后按 `mstar-roles/references/project-manager/pr-delivery.md`「Publish the PR」→「Merge-ready checklist」→「Merge authorization」与 `pr-stack.md`「Landing」推进到整链合并。无 tracked 变更时不建 ref、不开 PR，封存预期清单供整链证明使用。close-delta layer 的 base 是它的 live predecessor，只有首个 open layer 才是当前权威 workflow `branch.target`；target 缺失时停止并按受守卫入口处理，不默认 `main`。

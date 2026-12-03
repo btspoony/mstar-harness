@@ -4,7 +4,7 @@
 
 | Caller | Route inputs |
 |---|---|
-| Iteration | The anchors recorded on the ACTIVE workflow execution row — `branch.target` (mirrored by the compass `target_branch`) and `delivery_worktree_path`; every PR head is a layer ref in `iteration-stack/<iteration-id>/sNN`, the delivery line the accepted layers advance, and the base is `branch.target` for the first open layer or the live predecessor layer ref for every other layer, per `mstar-iteration/references/pr-stack.md`; the compass `pr_merge_policy` selects the review path and the compass `PR stack` table records the chain. |
+| Iteration | The anchors recorded on the ACTIVE workflow execution row — `branch.target` (mirrored by the compass `target_branch`) and `delivery_worktree_path`; every PR head is a layer ref in `iteration-stack/<workflow-id>/sNN`, the delivery line the accepted layers advance, and the base is `branch.target` for the first open layer or the live predecessor layer ref for every other layer, per `mstar-iteration/references/pr-stack.md`; the compass `pr_merge_policy` selects the review path and the compass `PR stack` table records the chain. |
 | Standalone development | Its registered delivery branch and target. |
 | Report-only | None: a report-only workflow has no PR and does not enter this file. |
 
@@ -18,7 +18,7 @@ A stack delivers an iteration as a chain of stacked PRs: every stacked layer PR'
 
 1. 打印 **`## PR delivery`**
 2. Resolve base：iteration → 首个 open layer（无论是否已有 merged prefix）用 ACTIVE workflow 执行行 `branch.target`（compass frontmatter 镜像），其余 layer 用 live predecessor layer ref；standalone → registered target。base 缺失或 predecessor 不可核实 → **STOP**，问用户
-3. 创建 PR：iteration 的 head 永远是该 PR 的 layer ref `iteration-stack/<iteration-id>/sNN`（final close-delta layer 同样如此；layer ref 是唯一的 PR head），base 按 step 2；standalone → registered delivery branch → registered target
+3. 创建 PR：iteration 的 head 永远是该 PR 的 layer ref `iteration-stack/<workflow-id>/sNN`（final close-delta layer 同样如此；layer ref 是唯一的 PR head），base 按 step 2；standalone → registered delivery branch → registered target
 4. **Iteration:** PR 正文须含 residual 披露节：本迭代各 plan 的 open R# 清单（id + severity + 跟踪位置 + blocker-defer 标记；无 open 时写 `N/A — none open`）—— 职责 → **`mstar-artifacts`**「Findings cleanup modes」
 5. **Iteration:** PR 正文须写明 compass 记录的 `pr_merge_policy`（`reviewed-auto` / `reviewed-bot` / `owner-gated`）—— reviewer 据此知道本 PR 的 review 由本地 loop 还是挂载的 bot 提供，以及是否被期待给出 merge 批准
 6. Follow the shared public PR body interface → `mstar-roles/references/project-manager/pr-description.md`; item 4 above is that interface's residual disclosure applied to the iteration's plans, and item 5 is iteration-only.

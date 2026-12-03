@@ -5,7 +5,7 @@
 ## Layer
 
 - A layer is a coherent, task-reviewed delivery range with exactly one accountable plan; not every commit is a layer, and a plan's last layer carries its tracked compound output. Per-plan integration/Done proof and compound are unchanged. The accountable scope of a close layer is the iteration's corpus promotion: an oversized close delta is split by the plan that owns each corpus document, with that plan as the accountable scope, and the documents no plan owns form a last close layer whose accountable scope is the iteration close. The close step builds that split: one commit per owner group, each group its own layer ref (`phase-3-iteration-close.md` §3.5). The landing prerequisite follows the accountable scope: a plan-scoped layer's plan is `Done`; a close layer has the close commit it belongs to made and the iteration-close exit checklist passed.
-- Layer refs live in their own namespace, `iteration-stack/<iteration-id>/sNN`, never as a child of `branch.target` — Git cannot hold a branch and a nested branch of the same name.
+- Layer refs live in their own namespace, `iteration-stack/<workflow-id>/sNN`, never as a child of `branch.target` — Git cannot hold a branch and a nested branch of the same name.
 
 ## Sizing
 

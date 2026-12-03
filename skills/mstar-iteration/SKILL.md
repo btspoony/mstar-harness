@@ -41,7 +41,7 @@ Workflow Close Out (Terminal write → Unregister → Projection reconciliation 
 **关键定位**：
 
 - **PR delivery 是与执行并行的职责，不是 close 之后的编号阶段**：每个 review-ready layer 在 execute 期间发布 PR；发布、push cadence、review 面、merge-ready、merge 授权与 merge 核实 → `mstar-roles/references/project-manager/pr-delivery.md`（逐 PR 适用）。
-- **stack**：层级切分与 `iteration-stack/<iteration-id>/sNN` 命名、tracker、landing/propagation、compass `PR stack` 记录与整链证明 → `references/pr-stack.md`。
+- **stack**：层级切分与 `iteration-stack/<workflow-id>/sNN` 命名、tracker、landing/propagation、compass `PR stack` 记录与整链证明 → `references/pr-stack.md`。
 - **iteration-close** 在 delivery worktree 的 `delivery.head_ref` 上收口 specs/ADR 并记录交付投影候选；per-plan knowledge compound 已在各 plan `Done` 后完成；`delivered` 投影只在整链证明之后由 Workflow Close Out 的投影对齐写入。**开 layer PR ≠ 迭代交付完成，merge-ready ≠ 生命周期已关闭**。
 - **Workflow Close Out** 在整链证明之后（terminal execution transition → DB root unregister → 投影对齐 → 显式 cleanup；细则 → `mstar-roles/references/project-manager/workflow-close.md`，cleanup 契约 → `mstar-branch-worktree`）。
 - 一次迭代 = 一条有序 PR 链；per-plan compound 与 iteration-close 的 specs/ADR 产物随各层 PR 合入 workflow `branch.target`（ACTIVE：执行行）；final close-delta layer 仅在有非空 delta 时开。
@@ -54,7 +54,7 @@ Workflow Close Out (Terminal write → Unregister → Projection reconciliation 
 | **execute / resume**（推进或恢复 per-plan 循环） | **`references/phase-2-worktree-lease.md`**（§2.0 五道闸、§2.1–§2.5 loop/dispatch、control root + delivery worktree checklist）；execute 期可按层发布；全部 row `Done` 但仍有未发布的 reviewed range 时，先按 §2.0「Resume with every row Done」做 delivery-only 恢复再进 iteration-close |
 | **close**（全部 plan Done 后收口迭代） | **`references/phase-3-iteration-close.md`**（§3.0–§3.5：entry checklist、specs/ADR promotion、roadmap、完成标记、exit checklist + commit） |
 | **PR delivery**（每层 PR 的发布、push cadence、review 面、merge-ready、merge 授权与核实） | **`mstar-roles/references/project-manager/pr-delivery.md`**（`## Publish the PR`、`## Push cadence`、`## Review paths and surfaces`、`## Merge-ready loop`、`## Merge-ready checklist`、`## Merge authorization`、`## Unresolved conversation gate`） |
-| **stack**（层级切分与命名、tracker、landing/propagation、整链证明） | **`references/pr-stack.md`**（`iteration-stack/<iteration-id>/sNN` 命名、sizing、opening、tracking、landing、propagation、compass `PR stack` 记录与整链证明） |
+| **stack**（层级切分与命名、tracker、landing/propagation、整链证明） | **`references/pr-stack.md`**（`iteration-stack/<workflow-id>/sNN` 命名、sizing、opening、tracking、landing、propagation、compass `PR stack` 记录与整链证明） |
 | **Workflow Close Out**（整链证明后关闭 lifecycle） | **`mstar-roles/references/project-manager/workflow-close.md`**（Entry（whole-chain proof）→ Terminal write → Unregister → Projection reconciliation → Cleanup handoff：`mstar worktree cleanup`，dry-run 默认，`--apply` 才变更） |
 | **PR helper discovery**（仅 command 层按需） | **`references/pr-helper-discovery.md`**（babysit / greploop 发现） |
 
