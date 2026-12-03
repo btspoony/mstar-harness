@@ -265,8 +265,6 @@ export type DetailProps = {
   readonly locale: Locale
   readonly onBack: () => void
   readonly onOpenWorkflow?: (id: string) => void
-  /** A project detail's scoped Iterations read (`project` enforced on the request). */
-  readonly projectIterations?: MstarDashboardViewState
   /** A project detail's scoped Issues read (`project` enforced on the request). */
   readonly projectIssues?: MstarDashboardViewState
   /** see packages/dsh/src/client/panel/destinations.tsx - The projects list read — the project page's identity comes from the same rows the list renders. */
@@ -297,7 +295,6 @@ export function DetailBody({
   locale,
   onBack,
   onOpenWorkflow,
-  projectIterations,
   projectIssues,
   projects,
   writes,
@@ -372,7 +369,6 @@ export function DetailBody({
           state={state}
           locale={locale}
           onBack={onBack}
-          {...(projectIterations === undefined ? {} : { iterations: projectIterations })}
           {...(projectIssues === undefined ? {} : { issues: projectIssues })}
           {...(projects === undefined ? {} : { projects })}
           {...(writes === undefined ? {} : { writes })}
