@@ -11,7 +11,6 @@ import {
   initializeStore,
   readCollaborationAuthority,
   readExecutionState,
-  registerCatalogEntity,
   resolveCollaborationLocation,
   writeCollaborationBinding,
   type WorkflowEntry,
@@ -125,10 +124,11 @@ describe("dashboard ACTIVE projection views", () => {
           operationId: "dashboard-synthetic-create",
         },
       );
-      await registerCatalogEntity(
-        context,
-        { kind: "iteration", id, title: "Synthetic iteration", rootKind: "iterations", relativePath: id },
-        { operationId: "dashboard-synthetic-iteration", actor: "test" },
+      const compass = path.join(harnessDir, "iterations", id, "delivery-compass.md");
+      mkdirSync(path.dirname(compass), { recursive: true });
+      writeFileSync(
+        compass,
+        `---\niteration_id: ${id}\nstart_date: 2026-01-02\nstatus: active\niteration_base_branch: main\ntarget_branch: main\n---\n\n# ${id}\n`,
       );
       const workflows = await readDashboardView({ context, view: "workflows" });
       expect(workflows.projection.freshness).toBe("current");

@@ -105,12 +105,11 @@ interface Fixture {
 }
 function initializeFixtureStore(harness: string, cwd: string): void {
   const engineEntry = join(CLI_ROOT, "../engine/src/index.ts");
-  const script = `import { createExecutionWorkflow, ensureCollaborationAuthority, initializeStore, readExecutionAuthority, registerCatalogEntity } from ${JSON.stringify(engineEntry)};
+  const script = `import { createExecutionWorkflow, ensureCollaborationAuthority, initializeStore, readExecutionAuthority } from ${JSON.stringify(engineEntry)};
 const context = { harnessDir: ${JSON.stringify(harness)} };
 const store = await initializeStore(context); store.close();
 await ensureCollaborationAuthority(context);
 const initialized = await readExecutionAuthority(context);
-await registerCatalogEntity(context, { kind: "plan", id: ${JSON.stringify(PLAN_ID)}, title: ${JSON.stringify(`Plan ${PLAN_ID}`)}, rootKind: "plans", relativePath: ${JSON.stringify(`plans/${PLAN_ID}.md`)} }, { operationId: "register-plan", actor: "issue-cutover.test" });
 const caller = { sessionId: "fixture-coordinator", role: "coordinator", workflowId: ${JSON.stringify(WORKFLOW_ID)}, planId: null };
 await createExecutionWorkflow({ harnessDir: ${JSON.stringify(harness)}, caller }, {
   entry: { id: ${JSON.stringify(WORKFLOW_ID)}, type: "plan", started_at: "2026-09-18T00:00:00Z", dir: ${JSON.stringify(`workflows/${WORKFLOW_ID}`)} },
@@ -687,10 +686,7 @@ describe("remote collaboration CLI", () => {
         head: ["1".repeat(64)],
         binding: scope,
         milestones: [],
-        catalogEntities: [
-          { kind: "project", id: remoteIds.projectId, title: "Fixture", description: null, documentKind: null, lifecycle: "active", revision: 1 },
-        ],
-        catalogLinks: [],
+        identity: { title: "Fixture", description: null, lifecycle: "active" },
       },
       issues: [
         {

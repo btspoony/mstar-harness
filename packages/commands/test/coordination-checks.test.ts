@@ -15,10 +15,9 @@ import {
   initializeStore,
   evaluatePostMergeCloseFromExecutionAuthority,
   ensureCollaborationAuthority,
-  registerCatalogEntity,
-  type CatalogOperation,
   type WorkflowSnapshot,
 } from "../../engine/src/index.js";
+import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
 
 
 const roots: string[] = [];
@@ -84,9 +83,8 @@ async function activeWorkflow(
   store.close();
   await ensureCollaborationAuthority(storeContext);
   const planId = `plan-${workflowId}`;
-  await registerCatalogEntity(storeContext, {
-    kind: "plan", id: planId, title: planId, rootKind: "plans", relativePath: `${planId}.md`,
-  }, { operationId: `catalog-${workflowId}`, actor: "project-manager" } satisfies CatalogOperation);
+  mkdirSync(path.join(harness, "plans"), { recursive: true });
+  writeFileSync(path.join(harness, "plans", `${planId}.md`), planFrontMatter(planId, `# ${planId}\n`));
   const identity = { source: "local" as const, sessionId: `coordinator-${workflowId}`, role: "coordinator" as const, workflowId };
   const execution = executionContextFor(storeContext, identity);
   const created = await createExecutionWorkflow(execution, {

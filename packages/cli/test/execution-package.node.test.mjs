@@ -79,7 +79,6 @@ import {
   initializeStore,
   mutateExecutionPlan,
   readExecutionAuthority,
-  registerCatalogEntity,
   serializeExecutionValue,
 } from "@mstar-harness/engine";
 
@@ -752,12 +751,6 @@ test("H2's OMP source fixture recipe executes on the built engine under real Nod
   const sddDir = join(fixture.harness, "sdd", OMP_PLAN_ID);
   writeText(planPath, planFrontMatter(OMP_PLAN_ID, `# Plan ${OMP_PLAN_ID}
 `));
-
-  await registerCatalogEntity(
-    { harnessDir: fixture.harness },
-    { kind: "plan", id: OMP_PLAN_ID, title: `Plan ${OMP_PLAN_ID}`, rootKind: "plans", relativePath: `plans/${OMP_PLAN_ID}.md` },
-    { operationId: `register-${OMP_PLAN_ID}`, actor: "r3-node-regression" },
-  );
 
   const coordinatorContext = {
     harnessDir: fixture.harness,

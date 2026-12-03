@@ -434,7 +434,7 @@ export class RemoteCollaborationFixture {
     this.issues = issues;
   }
 
-  /** see packages/cli/test/support/remote-collaboration-fixture.ts - Replace the portable project document (milestones, catalog) a traversal renders. */
+  /** see packages/cli/test/support/remote-collaboration-fixture.ts - Replace the portable project document (identity, milestones) a traversal renders. */
   setProjectDocument(project: Readonly<Record<string, unknown>>): void {
     this.projectDocument = project;
   }
@@ -640,18 +640,7 @@ export class RemoteCollaborationFixture {
           head: ["1".repeat(64)],
           binding: check.scope,
           milestones: [],
-          catalogEntities: [
-            {
-              kind: "project",
-              id: project.localProjectId,
-              title: "Fixture project",
-              description: null,
-              documentKind: null,
-              lifecycle: "active",
-              revision: 1,
-            },
-          ],
-          catalogLinks: [],
+          identity: { title: "Fixture project", description: null, lifecycle: "active" },
           ...this.projectDocument,
         },
         issues: this.issues.map((issue) => {

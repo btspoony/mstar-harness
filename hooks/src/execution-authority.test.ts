@@ -80,9 +80,10 @@ function makeHarness(
 /**
  * REAL ACTIVE EXECUTION authority (primary spec §3/§4.3): a single
  * `initializeStore` (init creates AND activates the execution authority), then
- * the workflow that holds the plan row, all through the engine's own producers. The CAS parent for creation is the activated root
- * token read back from the store — never a second initializer (init is
- * create-only and a live authority refuses `execution.not-empty`).
+ * the workflow that holds a plan row, all through the engine's own producer.
+ * The CAS parent for creation is the activated root token read back from the
+ * store — never a second initializer (init is create-only and a live authority
+ * refuses `execution.not-empty`).
  */
 async function seedActiveExecutionAuthority(harness: string): Promise<void> {
   const handle = await initializeStore({ harnessDir: harness });

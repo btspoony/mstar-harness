@@ -517,7 +517,7 @@ describe("dashboard collaboration disclosure", () => {
 });
 
 describe("dashboard --project selector", () => {
-  test("refuses an id that only an issue names, and accepts a project row", async () => {
+  test("refuses an id that only an issue names, and accepts a registered project item", async () => {
     const { dir, context } = await workspace("project-selector-catalog-");
     // see packages/cli/test/dashboard-server.test.ts - // note: An issue-only project id is listed by the `projects` view with a synthesized item, but no
     // catalog row backs it.
@@ -540,7 +540,7 @@ describe("dashboard --project selector", () => {
     }, { actor: "project-manager", operationId: "capture-issue-only-project" });
     await expect(start(dir, { project: "issue-only-project" })).rejects.toThrow(/no project row exists/);
 
-    // see packages/cli/test/dashboard-server.test.ts - // invariant: A registered catalog project is the accepted selector.
+    // see packages/cli/test/dashboard-server.test.ts - // invariant: A registered project row is the accepted selector.
     await registerProject(
       context,
       { projectId: "registered-project", title: "Registered", relativePath: "registered-project" },
