@@ -80,7 +80,6 @@ import {
   setCompleteWitnessGapForTest,
 } from "./execution-coordination.js";
 import { resolveSddDir } from "./path.js";
-import { registerCatalogEntity } from "./catalog.js";
 import type { CatalogExecutionPin } from "./coordination.js";
 import { readExecutionCatalogPin } from "./coordination.js";
 import { mutateExecutionWorkflow } from "./execution-workflow.js";
@@ -284,7 +283,6 @@ function inTransaction<T>(context: StoreContext, body: (db: StoreDb) => T): T {
 
 type IssueFacts = {
   revision: number;
-  catalogRevision: number;
   issues: number;
   occurrences: number;
   provenance: number;
@@ -295,14 +293,7 @@ type IssueFacts = {
 };
 
 async function issueFacts(context: StoreContext): Promise<IssueFacts> {
-  const execution = await openStore(context, "read");
-  try {
-    // see packages/engine/src/collaboration-store.ts - schema v8 moved the catalog home to the execution store; the collaboration lane keeps only its own revision.
-    const meta = execution.db.prepare("select catalog_revision from store_meta where id = 1").get() as {
-      catalog_revision: number;
-    };
-    const catalogRevision = meta.catalog_revision;
-    return await withCollaborationWrite(context, (handle) => {
+  return await withCollaborationWrite(context, (handle) => {
       const db = handle.db;
       const count = (table: string): number => (db.prepare(`select count(*) as n from ${table}`).get() as { n: number }).n;
       const collaboration = db.prepare("select revision from collaboration_meta where id = 1").get() as { revision: number };
@@ -312,7 +303,6 @@ async function issueFacts(context: StoreContext): Promise<IssueFacts> {
       }>;
       return {
         revision: collaboration.revision,
-        catalogRevision,
         issues: count("issues"),
         occurrences: count("occurrences"),
         provenance: count("provenance"),
@@ -321,10 +311,7 @@ async function issueFacts(context: StoreContext): Promise<IssueFacts> {
         composite: operations.filter((row) => row.key_space === "composite").length,
         declined: operations.filter((row) => row.result_json.includes('"declined"')).length,
       };
-    });
-  } finally {
-    execution.close();
-  }
+  });
 }
 
 async function executionFacts(context: StoreContext): Promise<{ storeRevision: number; operations: number; intents: number }> {
@@ -702,7 +689,6 @@ describe("collaboration composite residual", () => {
     expect(receipt.replayed).toBe(false);
     const after = await issueFacts(fixture.context);
     expect(after.revision).toBe(before.revision + 1);
-    expect(after.catalogRevision).toBe(before.catalogRevision);
     expect(after.issues).toBe(before.issues + 1);
     expect(after.occurrences).toBe(before.occurrences + 1);
     expect(after.provenance).toBe(before.provenance + 2);
@@ -1037,9 +1023,9 @@ describe("collaboration composite residual", () => {
       handle.db
         .prepare(
           "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, request_hash, " +
-            "result_json, collaboration_revision, catalog_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, ?, ?, ?)",
+            "result_json, collaboration_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, ?, ?)",
         )
-        .run("composite-ack-unverifiable-1", accepted.storeId, accepted.epoch, "malformed-hash", "{not-json", 0, 0, new Date().toISOString());
+        .run("composite-ack-unverifiable-1", accepted.storeId, accepted.epoch, "malformed-hash", "{not-json", 0, new Date().toISOString());
     });
     const malformed = await mutateExecutionPlan(context, request);
     expect(malformed.replayed).toBe(true);
@@ -1642,7 +1628,6 @@ describe("collaboration findings observation \u2014 completion evidence", () => 
     expect(recorded.open).toEqual([]);
     expect(recorded.asOf).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(Number.isInteger(recorded.revision)).toBe(true);
-    expect(Number.isInteger(recorded.catalogRevision)).toBe(true);
     expect((recorded.authority as Record<string, unknown>).storeId).toBe(
       (await readCollaborationAuthority(fixture.context)).storeId,
     );
@@ -1698,303 +1683,3 @@ describe("collaboration findings observation \u2014 completion evidence", () => 
   });
 });
 
-async function sealedPinFacts(context: StoreContext): Promise<{ inputHash: string; pinJson: string | null }> {
-  const handle = await openStore(context, "read");
-  try {
-    const row = handle.db
-      .prepare("select input_hash, catalog_pin_json from execution_inputs where workflow_id = ? and plan_id = ?")
-      .get(COMPLETION_WORKFLOW, COMPLETION_PLAN) as { input_hash?: unknown; catalog_pin_json?: unknown } | undefined;
-    if (row === undefined || typeof row.input_hash !== "string") {
-      throw new Error("fixture: the completion plan has no sealed execution input");
-    }
-    return {
-      inputHash: row.input_hash,
-      pinJson: typeof row.catalog_pin_json === "string" ? row.catalog_pin_json : null,
-    };
-  } finally {
-    handle.close();
-  }
-}
-
-async function seedSealedPin(context: StoreContext, pin: CatalogExecutionPin): Promise<void> {
-  await inExecutionWrite(context, (db) => {
-    db.prepare("update execution_inputs set catalog_pin_json = ? where workflow_id = ? and plan_id = ?").run(
-      JSON.stringify(pin),
-      COMPLETION_WORKFLOW,
-      COMPLETION_PLAN,
-    );
-  });
-}
-
-async function recordActiveCutover(context: StoreContext, sourceStoreId: string): Promise<void> {
-  const authority = await readCollaborationAuthority(context);
-  await withCollaborationWrite(context, (handle) => {
-    handle.db
-      .prepare(
-        "insert into cutover_publications(manifest_id, phase, source_store_id, source_epoch, source_schema_version, " +
-          "source_revision, source_catalog_revision, manifest_digest, target_store_id, target_epoch, verified_at, activated_at) " +
-          "values (?, 'active', ?, 1, 21, 0, 0, ?, ?, ?, ?, ?)",
-      )
-      .run(
-        `manifest-${sourceStoreId}`,
-        sourceStoreId,
-        "0".repeat(64),
-        authority.storeId,
-        authority.epoch,
-        COMPLETION_TS,
-        COMPLETION_TS,
-      );
-  });
-}
-
-function preparePins(fixture: { worktreePath: string }) {
-  return {
-    worktreePath: fixture.worktreePath,
-    workingBranch: `feature/${COMPLETION_PLAN}`,
-    findingsCleanup: "zero-residual" as const,
-  };
-}
-
-describe("catalog pin \u2014 prepare source lineage and replay", () => {
-  test("catalog pin: a historical pin cannot rebind onto an unrelated active catalog", async () => {
-    const fixture = await completionFixture("pin-lineage-unproven");
-    const execution = await readExecutionState(fixture.context);
-    const authority = await readCollaborationAuthority(fixture.context);
-    const sealed = await sealedPinFacts(fixture.context);
-    const historical: CatalogExecutionPin = {
-      store_id: authority.storeId,
-      entity_revision: 1,
-      document_hash: sealed.inputHash,
-      relation_hash: "0".repeat(64),
-    };
-    await seedSealedPin(fixture.context, historical);
-    await recordActiveCutover(fixture.context, historical.store_id);
-
-    const refusal = await refusalOf(async () =>
-      prepareExecutionPlan(fixture.planContext, {
-        operationId: "prepare-lineage-unproven",
-        session: fixture.session,
-        expected: await fixture.token(),
-        planId: fixture.planId,
-        operation: { kind: "prepare", config: preparePins(fixture) },
-      }),
-    );
-    expect(refusal.code).toBe("catalog.execution-pin-conflict");
-    expect(detailsOf(refusal)).toMatchObject({
-      pin_store_id: historical.store_id,
-      catalog_store_id: execution.storeId,
-    });
-    expect((await sealedPinFacts(fixture.context)).pinJson).toBe(JSON.stringify(historical));
-  });
-
-  test("catalog pin: a pin on the active catalog store is re-frozen on the current revision", async () => {
-    const fixture = await completionFixture("pin-lineage-refrozen");
-    const execution = await readExecutionState(fixture.context);
-    const sealed = await sealedPinFacts(fixture.context);
-    await registerCatalogEntity(
-      fixture.context,
-      {
-        kind: "plan",
-        id: fixture.planId,
-        title: `Plan ${fixture.planId}`,
-        rootKind: "plans",
-        relativePath: `plans/${fixture.planId}.md`,
-      },
-      { operationId: "register-lineage-refrozen", actor: ACTOR },
-    );
-    const stale: CatalogExecutionPin = {
-      store_id: execution.storeId,
-      entity_revision: 7,
-      document_hash: sealed.inputHash,
-      relation_hash: "0".repeat(64),
-    };
-    await seedSealedPin(fixture.context, stale);
-
-    const prepared = await prepareExecutionPlan(fixture.planContext, {
-      operationId: "prepare-lineage-refrozen",
-      session: fixture.session,
-      expected: await fixture.token(),
-      planId: fixture.planId,
-      operation: { kind: "prepare", config: preparePins(fixture) },
-    });
-    expect(prepared.replayed).toBe(false);
-    const stored = JSON.parse((await sealedPinFacts(fixture.context)).pinJson!) as CatalogExecutionPin;
-    expect(stored.store_id).toBe(execution.storeId);
-    expect(stored.entity_revision).toBe(1);
-    expect(stored.document_hash).toBe(sealed.inputHash);
-    expect(stored.relation_hash).not.toBe(stale.relation_hash);
-  });
-
-  test("catalog pin: an active catalog missing the pinned plan refuses instead of clearing the pin", async () => {
-    const fixture = await completionFixture("pin-missing-entity");
-    const execution = await readExecutionState(fixture.context);
-    const sealed = await sealedPinFacts(fixture.context);
-    const pinned: CatalogExecutionPin = {
-      store_id: execution.storeId,
-      entity_revision: 1,
-      document_hash: sealed.inputHash,
-      relation_hash: "0".repeat(64),
-    };
-    await seedSealedPin(fixture.context, pinned);
-
-    const refusal = await refusalOf(async () =>
-      prepareExecutionPlan(fixture.planContext, {
-        operationId: "prepare-missing-entity",
-        session: fixture.session,
-        expected: await fixture.token(),
-        planId: fixture.planId,
-        operation: { kind: "prepare", config: preparePins(fixture) },
-      }),
-    );
-    expect(refusal.code).toBe("catalog.execution-pin-conflict");
-    expect(detailsOf(refusal).catalog_store_id).toBe(execution.storeId);
-    expect((await sealedPinFacts(fixture.context)).pinJson).toBe(JSON.stringify(pinned));
-
-    await registerCatalogEntity(
-      fixture.context,
-      {
-        kind: "plan",
-        id: fixture.planId,
-        title: `Plan ${fixture.planId}`,
-        rootKind: "plans",
-        relativePath: `plans/${fixture.planId}.md`,
-      },
-      { operationId: "register-missing-entity", actor: ACTOR },
-    );
-    const prepared = await prepareExecutionPlan(fixture.planContext, {
-      operationId: "prepare-missing-entity-registered",
-      session: fixture.session,
-      expected: await fixture.token(),
-      planId: fixture.planId,
-      operation: { kind: "prepare", config: preparePins(fixture) },
-    });
-    expect(prepared.replayed).toBe(false);
-    const stored = JSON.parse((await sealedPinFacts(fixture.context)).pinJson!) as CatalogExecutionPin;
-    expect(stored.store_id).toBe(execution.storeId);
-    expect(stored.entity_revision).toBe(1);
-  });
-
-  test("catalog pin: an unchanged prepare under a new operation id revalidates the pin", async () => {
-    const fixture = await completionFixture("pin-unchanged-lineage");
-    const execution = await readExecutionState(fixture.context);
-    const authority = await readCollaborationAuthority(fixture.context);
-    const sealed = await sealedPinFacts(fixture.context);
-    const config = {
-      worktreePath: fixture.worktreePath,
-      workingBranch: `feature/${COMPLETION_PLAN}`,
-      findingsCleanup: "allow-residual" as const,
-    };
-    const foreign: CatalogExecutionPin = {
-      store_id: authority.storeId,
-      entity_revision: 1,
-      document_hash: sealed.inputHash,
-      relation_hash: "0".repeat(64),
-    };
-    await seedSealedPin(fixture.context, foreign);
-
-    const refusal = await refusalOf(async () =>
-      prepareExecutionPlan(fixture.planContext, {
-        operationId: "prepare-unchanged-foreign",
-        session: fixture.session,
-        expected: await fixture.token(),
-        planId: fixture.planId,
-        operation: { kind: "prepare", config },
-      }),
-    );
-    expect(refusal.code).toBe("catalog.execution-pin-conflict");
-    expect(detailsOf(refusal)).toMatchObject({
-      pin_store_id: foreign.store_id,
-      catalog_store_id: execution.storeId,
-    });
-    expect((await sealedPinFacts(fixture.context)).pinJson).toBe(JSON.stringify(foreign));
-
-    const historical: CatalogExecutionPin = { ...foreign, store_id: execution.storeId };
-    await seedSealedPin(fixture.context, historical);
-    const satisfied = await prepareExecutionPlan(fixture.planContext, {
-      operationId: "prepare-unchanged-pinned",
-      session: fixture.session,
-      expected: await fixture.token(),
-      planId: fixture.planId,
-      operation: { kind: "prepare", config },
-    });
-    expect(satisfied.recovery?.outcome).toBe("already-satisfied");
-    expect((await sealedPinFacts(fixture.context)).pinJson).toBe(JSON.stringify(historical));
-  });
-
-  test("catalog pin: the read path refuses a foreign pin and accepts the active catalog store", async () => {
-    const fixture = await completionFixture("pin-read-lineage");
-    const execution = await readExecutionState(fixture.context);
-    const authority = await readCollaborationAuthority(fixture.context);
-    const sealed = await sealedPinFacts(fixture.context);
-    await registerCatalogEntity(
-      fixture.context,
-      {
-        kind: "plan",
-        id: fixture.planId,
-        title: `Plan ${fixture.planId}`,
-        rootKind: "plans",
-        relativePath: `plans/${fixture.planId}.md`,
-      },
-      { operationId: "register-read-lineage", actor: ACTOR },
-    );
-    const foreign: CatalogExecutionPin = {
-      store_id: authority.storeId,
-      entity_revision: 1,
-      document_hash: sealed.inputHash,
-      relation_hash: "0".repeat(64),
-    };
-    const read = (pin: CatalogExecutionPin) =>
-      readExecutionCatalogPin({
-        harnessRoot: fixture.context.harnessDir,
-        workflowId: COMPLETION_WORKFLOW,
-        planId: fixture.planId,
-        row: {
-          id: fixture.planId,
-          title: `Plan ${fixture.planId}`,
-          file: `plans/${fixture.planId}.md`,
-          status: "Todo",
-          metadata: { catalog_pin: pin },
-        },
-      });
-
-    const unproven = await read(foreign);
-    expect(unproven.source).toBe("row");
-    expect(unproven.conflict).toContain("not the active catalog store");
-    expect(unproven.conflict).toContain(execution.storeId);
-
-    const historical: CatalogExecutionPin = { ...foreign, store_id: execution.storeId };
-    const verified = await read(historical);
-    expect(verified.conflict).toBeNull();
-    expect(verified.pin).toEqual(historical);
-    expect(verified.catalog_moved).toBe(false);
-  });
-
-  test("catalog pin: an exact prepare retry replays after the collaboration store becomes unreadable", async () => {
-    const fixture = await completionFixture("prepare-replay-unavailable");
-    const expected = await fixture.token();
-    const config = {
-      worktreePath: fixture.worktreePath,
-      workingBranch: `feature/${COMPLETION_PLAN}`,
-      findingsCleanup: "allow-residual" as const,
-    };
-    const first = await prepareExecutionPlan(fixture.planContext, {
-      operationId: "prepare-replay",
-      session: fixture.session,
-      expected,
-      planId: fixture.planId,
-      operation: { kind: "prepare", config },
-    });
-    expect(first.replayed).toBe(false);
-
-    writeFileSync(collaborationLocation(fixture.context).dbPath, "not a sqlite database\n", "utf8");
-    const retry = await prepareExecutionPlan(fixture.planContext, {
-      operationId: "prepare-replay",
-      session: fixture.session,
-      expected,
-      planId: fixture.planId,
-      operation: { kind: "prepare", config },
-    });
-    expect(retry.replayed).toBe(true);
-    expect({ ...retry, replayed: false }).toEqual(first);
-  });
-});

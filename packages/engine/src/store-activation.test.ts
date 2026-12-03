@@ -4,8 +4,8 @@
  *
  * The historical migration/activation ladder cases are gone with the schema
  * reset; this suite keeps the recovery-point contract that still applies: a
- * consistent copy carries the execution identity, no catalog counter, refuses
- * another generation, and is evidence only for the store it describes.
+ * consistent copy carries the execution identity, refuses another generation,
+ * and is evidence only for the store it describes.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
@@ -72,7 +72,7 @@ async function receiptOf(context: StoreContext): Promise<BackupReceipt> {
 }
 
 describe("execution recovery points on the base schema", () => {
-  test("a backup carries the identity, schema and execution state and no catalog counter", async () => {
+  test("a backup carries the identity, schema and execution state", async () => {
     const context = harness();
     await fresh(context);
     const receipt = await receiptOf(context);
@@ -82,7 +82,6 @@ describe("execution recovery points on the base schema", () => {
     expect(receipt.authorityState).toBe("active");
     expect(receipt.execution?.protocolVersion).toBe(1);
     expect(receipt.execution?.authorityState).toBe("active");
-    expect(Object.hasOwn(receipt, "catalogRevision")).toBe(false);
     expect(receipt.counts).toEqual({ issues: 0, occurrences: 0, transitions: 0, migrationReceipts: 0 });
 
     const copy = await inspectBackupCopy(receipt.backupPath);
@@ -281,7 +280,6 @@ describe("activation of a reviewed import", () => {
 
     expect(receipt.phase).toBe("activated");
     expect(receipt.replayed).toBe(false);
-    expect(Object.hasOwn(receipt, "catalogRevision")).toBe(false);
     expect(receipt.backup.authority.state).toBe("staged");
     const lane = await readCollaborationStage(location, ({ db, authority }) => ({
       state: authority.state,

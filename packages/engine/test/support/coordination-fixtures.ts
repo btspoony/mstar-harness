@@ -19,7 +19,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { initializeStore, openStore, type StoreContext } from "../../src/store-db.js";
 import { CoordinationError } from "../../src/coordination-write.js";
-import { registerCatalogEntity } from "../../src/catalog.js";
 import { createFsStore, setArtifactStore } from "../../src/store.js";
 
 export const WORKFLOW_ID = "wf-plana";
@@ -361,7 +360,7 @@ export function arrayField(record: Record<string, unknown>, key: string): unknow
  */
 export async function gitFixture(): Promise<GitFixture> {
   const fixture = makeFixture() as GitFixture;
-  await storeBacked(fixture, [PLAN_ID, PEER_PLAN_ID]);
+  await storeBacked(fixture);
   fixture.baseSha = headOf(fixture.root);
   fixture.integrationPath = join(fixture.root, "wt-integration");
   // The two feature checkouts already exist (makeFixture created them on their
@@ -385,7 +384,7 @@ export async function gitFixture(): Promise<GitFixture> {
  */
 export async function standaloneGitFixture(): Promise<GitFixture> {
   const fixture = makeFixture() as GitFixture;
-  await storeBacked(fixture, [PLAN_ID]);
+  await storeBacked(fixture);
   fixture.baseSha = headOf(fixture.root);
   fixture.integrationPath = join(fixture.root, "wt-integration-unused");
   // The feature checkout on `feature/plan-a` already exists from makeFixture.
@@ -432,21 +431,15 @@ export async function reportOnlyGitFixture(): Promise<GitFixture> {
  * ------------------------------------------------------------------------ */
 
 /**
- * Put a real catalog store behind the fixture's harness. The store context is
- * the harness dir the scoped calls themselves resolve (`fixture.harness`), so
- * the pin writer and the pin readers address the same database.
+ * Put a real store behind the fixture's harness. The store context is the
+ * harness dir the scoped calls themselves resolve (`fixture.harness`), so the
+ * pin writer and the pin readers address the same database. Plan documents are
+ * discovered from the fixture's Git checkout, so nothing is registered.
  */
-export async function storeBacked(fixture: Fixture, plans: string[] = [PLAN_ID]): Promise<StoreContext> {
+export async function storeBacked(fixture: Fixture): Promise<StoreContext> {
   const context: StoreContext = { harnessDir: fixture.harness };
   const handle = await initializeStore(context);
   handle.close();
-  for (const [index, planId] of plans.entries()) {
-    await registerCatalogEntity(
-      context,
-      { kind: "plan", id: planId, title: `Plan ${planId}`, rootKind: "plans", relativePath: `${planId}.md` },
-      { operationId: `reg-${planId}-${index}`, actor: "project-manager" },
-    );
-  }
   // Seal IMMEDIATELY, while the writes above are still the most recent store
   // activity: the read-only open that follows can otherwise land in the window
   // `sealStoreForReaders` documents (this runtime checkpoints and removes a
