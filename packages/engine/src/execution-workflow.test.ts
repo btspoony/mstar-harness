@@ -56,7 +56,7 @@ import {
 import { evaluatePostMergeCloseFromExecutionAuthority } from "../src/iteration.js";
 import { initializeStore, storeDbPath, type StoreContext, type StoreDb } from "../src/store-db.js";
 import type { CompletionEvidence, PlanProgress } from "../src/coordination-write.js";
-import { assertDetachedDeliveryCheckout, prepareAmendmentComponent } from "../src/coordination.js";
+import { assertDetachedDeliveryCheckout } from "../src/coordination.js";
 import { ACTIVATION_PROTOCOL_VERSION, ensureCollaborationAuthority, validateActivationAttestation, type ActivationAttestation } from "../src/store-activation.js";
 import type { WorkflowEntry } from "../src/status.js";
 import type { WorkflowSnapshot } from "../src/workflow.js";
@@ -825,7 +825,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
       setWorkflowWitnessGapForTest(undefined);
     }
     expect(refused.code).toBe("coordination.delivery-diverged");
-    expect(refused.message).toContain("HEAD moved after its base commit was pinned");
+    expect(refused.message).toContain("HEAD changed between the selection and its commit");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
@@ -1570,7 +1570,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     publishDeliveryRef(fixture, closeRef);
     const noDelta = await attempt("op-close-delta-nodelta", { base_sha: floor, result_sha: floor, layer_ref: closeRef });
     expect(noDelta.code).toBe("coordination.delivery-diverged");
-    expect(noDelta.message).toContain("no delta");
+    expect(noDelta.message).toContain("equals its base, so the ref switch publishes nothing");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
 
     // The line advances by a legitimate compound commit; a side descendant of
@@ -3657,11 +3657,6 @@ describe("execution-coordinator-recovery: \u00A74.2 a terminal workflow's held l
  * temporary directory; no test reads or writes this checkout's `store.db`.
  */
 describe("execution-workflow: the Prepare amendment's components on the ACTIVE route (E08)", () => {
-  /** One amendment component identity, as the FILE route emits it. */
-  function fileRouteEntry(kind: "delivery-worktree" | "execution-policy", value: string): string {
-    return prepareAmendmentComponent(kind, value);
-  }
-
   test("connected amendment - the active route applies ONE shared execution-policy rule and reports ONE component identity (A23)", async () => {
     const fixture = await workflowFixture("amendment-shared-rule");
     // The closed vocabulary is one rule for both routes: the active route accepts
@@ -3676,7 +3671,7 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
         plan_parallelism: value,
         worktree_mode: "required",
       });
-      expect(receipt.recovery?.applied).toEqual([fileRouteEntry("execution-policy", value)]);
+      expect(receipt.recovery?.applied).toEqual([`execution-policy ${value}`]);
       expect(receipt.recovery?.outcome).toBe("applied");
       expect(receipt.recovery?.commitState).toBe("committed");
     }
@@ -3696,7 +3691,7 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
       kind: "delivery-worktree",
       path: fresh,
     });
-    expect(moved.recovery?.applied).toEqual([fileRouteEntry("delivery-worktree", realpathSync(fresh))]);
+    expect(moved.recovery?.applied).toEqual([`delivery-worktree ${realpathSync(fresh)}`]);
     expect((moved.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery_worktree_path).toBe(
       realpathSync(fresh),
     );
@@ -3710,7 +3705,7 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
     const policyReceipt = await workflowMutation(fixture, "op-amendment-policy", { kind: "execution-policy", policy });
     expect(policyReceipt.replayed).toBe(false);
     expect(policyReceipt.recovery?.outcome).toBe("applied");
-    expect(policyReceipt.recovery?.applied).toEqual([fileRouteEntry("execution-policy", "parallel")]);
+    expect(policyReceipt.recovery?.applied).toEqual(["execution-policy parallel"]);
     const afterPolicy = await workflowFootprint(fixture.context);
 
     // Component 2: the integration checkout. On this route each component is its
@@ -3723,7 +3718,7 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
       path: fresh,
     });
     expect(pathReceipt.replayed).toBe(false);
-    expect(pathReceipt.recovery?.applied).toEqual([fileRouteEntry("delivery-worktree", realpathSync(fresh))]);
+    expect(pathReceipt.recovery?.applied).toEqual([`delivery-worktree ${realpathSync(fresh)}`]);
     const afterBoth = await workflowFootprint(fixture.context);
     // Exactly ONE revision of the workflow and the store per applied component.
     expect(Number(afterBoth.workflow_revision)).toBe(Number(afterPolicy.workflow_revision) + 1);
@@ -3780,7 +3775,7 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
     });
     expect(receipt.replayed).toBe(false);
     expect(receipt.recovery?.outcome).toBe("applied");
-    expect(receipt.recovery?.applied).toEqual([fileRouteEntry("delivery-worktree", realpathSync(fresh))]);
+    expect(receipt.recovery?.applied).toEqual([`delivery-worktree ${realpathSync(fresh)}`]);
     const state = (await readExecutionState(fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
     expect(state.delivery_worktree_path).toBe(realpathSync(fresh));
 
@@ -3794,7 +3789,7 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
       path: fresh,
     });
     expect(repeat.replayed).toBe(false);
-    expect(repeat.recovery?.applied).toEqual([fileRouteEntry("delivery-worktree", realpathSync(fresh))]);
+    expect(repeat.recovery?.applied).toEqual([`delivery-worktree ${realpathSync(fresh)}`]);
     expect(repeat.recovery?.commitState).toBe("committed");
     expect(Number((await workflowFootprint(fixture.context)).workflow_revision)).toBe(
       Number(afterAlias.workflow_revision) + 1,
