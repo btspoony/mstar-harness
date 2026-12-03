@@ -425,7 +425,7 @@ async function basicFixture(prefix: string, registered = false): Promise<{
 
   const deliveryWt = join(root, "wt-delivery");
   const deliveryLayer = "iteration-stack/wf-1/s01";
-  git(["worktree", "add", "-q", "--detach", deliveryWt, "main"], root);
+  git(["worktree", "add", "-q", "--detach", deliveryWt, mainBranch], root);
 
   const doneWt = join(root, "wt-done-a");
   git(["worktree", "add", "-q", doneWt, "-b", "feature/done-a"], root);
@@ -983,7 +983,7 @@ async function terminalIntegrationFixture(prefix: string): Promise<{ root: strin
 
   const deliveryWt = join(root, "wt-delivery");
   const deliveryLayer = "iteration-stack/wf-9/s01";
-  git(["worktree", "add", "-q", "--detach", deliveryWt, "main"], root);
+  git(["worktree", "add", "-q", "--detach", deliveryWt, mainBranch], root);
 
   const doneWt = join(root, "wt-done-a");
   git(["worktree", "add", "-q", doneWt, "-b", "feature/done-a"], root);
@@ -1256,54 +1256,50 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
     }
   });
 
-  test("--remote apply retains the integration branch an open PR targets after the last layer ref is gone", async () => {
+  test("open-PR probing survives the last layer ref: a distinct layer is deleted while the owned base branch remains", async () => {
     // see skills/mstar-branch-worktree/references/worktree-cleanup.md —
-    // Devin #833: once an apply invocation has seen a layer candidate, every
-    // later destructive re-plan pass re-probes the open-PR bases even though
-    // the pass itself finds no layer ref. The post-deferred-worktree pass is
-    // the one that reaches the remote integration branch: skipping the probe
-    // there deleted a branch that is still an open PR's base.
+    // once an invocation has seen a layer candidate, every later destructive
+    // pass re-probes the open-PR bases even though the pass itself finds no
+    // layer ref. An implementation that stops probing after the final layer
+    // disappears would delete the still-open PR base in that later pass.
     const fx = await terminalIntegrationFixture("mstar-cleanup-remote-base-");
     const shim = installGhShim(fx.root);
     try {
       const bare = join(fx.root, "origin.git");
       git(["init", "-q", "--bare", bare], fx.root);
-      // see skills/mstar-branch-worktree/references/worktree-cleanup.md — the
-      // probe resolves its `--repo` slug from `git remote get-url origin`, so
-      // the GitHub-shaped URL stays the fetch URL and `remote.origin.pushurl`
-      // points every real push (setup AND the cleanup's compare-and-delete)
-      // at the local bare repo.
+      // The probe resolves its `--repo` slug from `git remote get-url origin`,
+      // so the GitHub-shaped URL stays the fetch URL and `remote.origin.pushurl`
+      // points every real push (setup AND the cleanup's compare-and-delete) at
+      // the local bare repo.
       git(["remote", "add", "origin", "https://github.com/acme/tools.git"], fx.root);
       git(["config", "remote.origin.pushurl", bare], fx.root);
-      // see skills/mstar-branch-worktree/references/worktree-cleanup.md —
-      // merge the integration branch into main so merge evidence exists,
-      // then publish it: a remote cleanup candidate the open-PR probe must
-      // still protect.
+      // The DISTINCT removable layer: merged into branch.target (main) so it is
+      // eligible, and published on the remote so its remote row is exercised.
       git(["merge", "-q", "--no-ff", "-m", "merge delivery", "iteration-stack/wf-9/s01"], fx.root);
       git(["push", "-q", "origin", "iteration-stack/wf-9/s01"], fx.root);
-      // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a
-      // layer ref merged into branch.target (main): this invocation sees a
-      // layer candidate, and the layer wave deletes it BEFORE the deferred
-      // worktree's re-plan — the pass that used to drop the probe.
-      git(["branch", "-f", "iteration-stack/wf-9/s01"], fx.root);
-      git(["checkout", "-q", "--detach", "iteration-stack/wf-9/s01"], fx.deliveryWt);
-      git(["push", "-q", "origin", "iteration-stack/wf-9/s01"], fx.root);
+      // The separate owned branch that IS the open PR base: plan-a's working
+      // branch, merged into the delivery line, checked out in its own worktree
+      // until the worktree wave removes it.
+      git(["push", "-q", "origin", "feature/done-a"], fx.root);
       const applied = runCli(["worktree", "cleanup", "--workflow", "wf-9", "--harness", fx.root, "--apply", "--remote"], fx.root, {
         ...shim.env,
-        MSTAR_GH_PR_LIST: JSON.stringify([{ baseRefName: "iteration-stack/wf-9/s01", headRefName: "feature/next" }]),
+        MSTAR_GH_PR_LIST: JSON.stringify([{ baseRefName: "feature/done-a", headRefName: "feature/next" }]),
       });
       expect(applied.exitCode, applied.stdout + applied.stderr).toBe(0);
-      // see skills/mstar-branch-worktree/references/worktree-cleanup.md — the
-      // open-PR base survives on a refuse row in both the local and the remote
-      // wave, and the later passes still probe it.
+      // The layer is gone in both waves: the state "all layer refs are gone" is
+      // reached inside this invocation.
+      expect(git(["for-each-ref", "refs/heads/iteration-stack"], fx.root)).toBe("");
+      expect(git(["for-each-ref", "refs/remotes/origin/iteration-stack"], fx.root)).toBe("");
+      // The open-PR base survives the LATER destructive passes — its refusal can
+      // only come from a probe that ran after the layer ref disappeared.
       const rows = decisionRows(applied).join("\n");
-      expect(rows).toContain("refuse | local-branch | iteration-stack/wf-9/s01 | cleanup.refuse.open-pr-base");
-      expect(rows).toContain("refuse | remote-branch | origin/iteration-stack/wf-9/s01 | cleanup.refuse.open-pr-base");
-      expect(git(["for-each-ref", "refs/heads/iteration-stack/wf-9/s01"], fx.root)).not.toBe("");
-      expect(git(["for-each-ref", "refs/remotes/origin/iteration-stack/wf-9/s01"], fx.root)).not.toBe("");
-      // see skills/mstar-branch-worktree/references/worktree-cleanup.md — one
-      // probe per destructive pass: plan, branch, layer, and the
-      // post-deferred-worktree re-plan.
+      expect(rows).toContain("refuse | local-branch | feature/done-a | cleanup.refuse.open-pr-base");
+      expect(rows).toContain("refuse | remote-branch | origin/feature/done-a | cleanup.refuse.open-pr-base");
+      expect(rows).not.toContain("remove | local-branch | feature/done-a");
+      expect(git(["for-each-ref", "refs/heads/feature/done-a"], fx.root)).not.toBe("");
+      expect(git(["for-each-ref", "refs/remotes/origin/feature/done-a"], fx.root)).not.toBe("");
+      // One probe per destructive pass (worktree, branch, layer, deferred
+      // delivery-worktree, post-removal re-plan).
       expect(readGhLog(shim.logPath).filter((entry) => entry.argv[0] === "pr" && entry.argv[1] === "list")).toHaveLength(5);
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
