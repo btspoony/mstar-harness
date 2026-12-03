@@ -26,6 +26,7 @@ import {
   type Severity,
 } from "./issue.js";
 import { MilestoneError, type MilestoneNamesRead, type MilestoneRead, type ProjectMilestoneDTO } from "./milestone-store.js";
+import { remoteSnapshotSchema } from "./remote-documents.js";
 import { StoreError, type StoreContext } from "./store-db.js";
 
 const PROVIDER_ISSUE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -316,12 +317,12 @@ function snapshotOf(raw: string | null, projectId: string): RemoteSnapshot | nul
       `The stored observation for project ${projectId} is not valid JSON; this cache cannot serve it. Nothing was read.`,
     );
   }
-  const issues = parsed !== null && typeof parsed === "object" && "issues" in parsed ? parsed.issues : undefined;
-  const project = parsed !== null && typeof parsed === "object" && "project" in parsed ? parsed.project : undefined;
-  if (!Array.isArray(issues) || project === null || typeof project !== "object") {
+  if (!remoteSnapshotSchema.safeParse(parsed).success) {
     throw new StoreError(
       "collaboration.unreadable",
-      `The stored observation for project ${projectId} is not a complete project snapshot; this cache cannot serve it. Nothing was read.`,
+      `The stored observation for project ${projectId} predates the current snapshot contract or is not a complete ` +
+        "project snapshot, so it cannot be served as current; nothing was read. Re-observe the project with " +
+        "`mstar store collaboration remote observe --harness <abs> --input <file|->` so the provider evidence is current.",
     );
   }
   return parsed as RemoteSnapshot;

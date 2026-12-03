@@ -924,7 +924,10 @@ const COLLABORATION_REMOTE_BATCH_SCHEMA: Migration = {
  * see packages/engine/src/collaboration-store.ts - The catalog leaves the lane's ledgers. The v8
  * rebuild dropped the catalog tables and the lane's counter, but the effect ledger and the
  * publication ledger kept a catalog revision that no writer can supply any more. Both are
- * rebuilt without it; their rows, phases and revisions cross unchanged.
+ * rebuilt without it; their rows, phases and revisions cross unchanged. Every retained
+ * observation is invalidated in the same cut: a pre-cutover snapshot carries the catalog's
+ * project document, so no observation written before this version satisfies the current
+ * contract, and only a fresh re-observe may serve one as current.
  */
 const COLLABORATION_CATALOG_FREE_V11_SQL = `
 create table collaboration_operations_catalog_free_stage(
@@ -979,6 +982,10 @@ select manifest_id, phase, source_store_id, source_epoch, source_schema_version,
 from cutover_publications;
 drop table cutover_publications;
 alter table cutover_publications_catalog_free_stage rename to cutover_publications;
+update remote_observations
+  set revision = revision + 1, as_of = null, completeness = 'unavailable',
+      code = 'remote.reobserve-required', snapshot_json = null
+  where snapshot_json is not null;
 `;
 
 const COLLABORATION_CATALOG_FREE_SCHEMA: Migration = {

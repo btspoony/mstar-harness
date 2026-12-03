@@ -1439,6 +1439,27 @@ function writeV7Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) 
   chmodSync(location.dbPath, 0o600);
 }
 
+/** see packages/engine/src/collaboration-store.test.ts - A real v10 lane: every immutable migration before the catalog-free cut, with its ledger row. */
+function writeV10Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
+  writeV1Lane(location);
+  const db = new DatabaseSync(location.dbPath);
+  try {
+    for (const migration of COLLABORATION_MIGRATIONS.slice(1, 10)) {
+      db.exec(migration.sql);
+      db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
+        migration.version,
+        migration.name,
+        migrationChecksum(migration),
+        "2026-11-21T00:00:00.000Z",
+      );
+    }
+    seed?.(db);
+  } finally {
+    db.close();
+  }
+  chmodSync(location.dbPath, 0o600);
+}
+
 async function bindLaneForLadder(context: StoreContext): Promise<void> {
   const location = resolveCollaborationLocation(context);
   const db = new DatabaseSync(location.dbPath, { readOnly: true });
@@ -2073,6 +2094,101 @@ describe("collaboration remote schema ladder", () => {
     }
     expect((await readCollaborationAuthority(context)).schemaVersion).toBe(LANE_CURRENT_VERSION);
   });
+
+  test("an upgrade invalidates a fresh pre-cutover observation and re-observe restores the read", async () => {
+    const fixture = remoteFixture("upgrade-pre-cutover-observation");
+    const commit = fixture.publish(fixture.payload());
+    const generation = Number(fixture.payload().generation);
+    const context = contextAt(fixture.repo);
+    const location = locationAt(fixture.repo);
+    const check = positiveCheck();
+    const legacySnapshot = JSON.parse(JSON.stringify(completeSnapshot(check))) as {
+      asOf: string;
+      project: Record<string, unknown>;
+    };
+    delete legacySnapshot.project.identity;
+    legacySnapshot.project.catalogEntities = LEGACY_CATALOG_ENTITIES;
+    legacySnapshot.project.catalogLinks = LEGACY_CATALOG_LINKS;
+    const legacyReceivedAt = new Date().toISOString();
+    writeV10Lane(location, (db) => {
+      db.prepare("update collaboration_meta set mode = 'remote' where id = 1").run();
+      db.prepare(
+        "insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, " +
+          "provider_project_id, journal_issue_id, writer_id, verified_at, verification_json) " +
+          "values (?, ?, ?, 'linear', ?, ?, ?, ?, ?, ?, ?)",
+      ).run(
+        generation,
+        SELECTED_PROJECT.localProjectId,
+        commit,
+        SELECTED_PROJECT.workspaceId,
+        SELECTED_PROJECT.teamId,
+        SELECTED_PROJECT.projectId,
+        SELECTED_PROJECT.journalIssueId,
+        SELECTED_PROJECT.writerId,
+        check.checkedAt,
+        JSON.stringify({ version: 1, outcome: check.outcome }),
+      );
+      db.prepare(
+        "insert into remote_observations(generation, project_key, revision, as_of, completeness, code, snapshot_json, received_at) " +
+          "values (?, ?, 1, ?, 'complete', null, ?, ?)",
+      ).run(
+        generation,
+        SELECTED_PROJECT.localProjectId,
+        legacySnapshot.asOf,
+        JSON.stringify(legacySnapshot),
+        legacyReceivedAt,
+      );
+    });
+    expect(ledgerVersions(location.dbPath)).toEqual(COLLABORATION_MIGRATIONS.slice(0, 10).map(({ version }) => version));
+    if (!existsSync(storeDbPath(context))) {
+      const handle = await initializeStore(context);
+      handle.close();
+    }
+    const recorded = metaRecord(location.dbPath);
+    writeRemoteCollaborationBinding(context, {
+      repoKey: fixture.repoKey,
+      selectorCommit: commit,
+      generation,
+      storeId: recorded.store_id,
+      epoch: recorded.authority_epoch,
+    });
+
+    const receipt = await upgradeCollaborationStore(context, "ops-engineer");
+    expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION });
+    const db = new DatabaseSync(location.dbPath);
+    try {
+      expect(
+        db.prepare("select revision, completeness, code, as_of, snapshot_json from remote_observations").get(),
+      ).toEqual({ revision: 2, completeness: "unavailable", code: "remote.reobserve-required", as_of: null, snapshot_json: null });
+      expect(db.prepare("select selector_commit, provider_project_id from remote_bindings").get()).toEqual({
+        selector_commit: commit,
+        provider_project_id: SELECTED_PROJECT.projectId,
+      });
+    } finally {
+      db.close();
+    }
+
+    const invalidated = await openRemoteReadView(context);
+    expect(invalidated.projects.get(SELECTED_PROJECT.localProjectId)).toMatchObject({
+      completeness: "unavailable",
+      code: "remote.reobserve-required",
+      snapshot: null,
+    });
+    expect(() => remoteProjectListItem(invalidated, SELECTED_PROJECT.localProjectId)).toThrow(
+      /\[remote\.unavailable\][\s\S]*remote\.reobserve-required/,
+    );
+
+    await ingestRemoteObservation(
+      context,
+      observation(positiveCheck(), { selectorCommit: commit, generation, expectRevision: 2 }),
+    );
+    const view = await openRemoteReadView(context);
+    expect(remoteProjectListItem(view, SELECTED_PROJECT.localProjectId)).toEqual({
+      projectId: SELECTED_PROJECT.localProjectId,
+      project: { id: SELECTED_PROJECT.localProjectId, title: "Fixture project", description: null, lifecycle: "active" },
+      openIssues: 1,
+    });
+  }, 30_000);
 
   test("a copy of the lane taken inside its own upgrade transaction recovers as v6 and replays to v7", async () => {
     // see packages/engine/src/collaboration-store.test.ts - // note: This case owns a FRESH home and its own synthetic origin, so the lane path it opens is
@@ -5480,7 +5596,7 @@ describe("remote outbox lifecycle", () => {
     });
   });
 
-  test("remote project reads expose the provider identity and refuse an identity-less observation", async () => {
+  test("remote project reads expose the provider identity and refuse a stored snapshot that predates the contract", async () => {
     const cache = await outboxCache("remote-project-identities");
     const view = await openRemoteReadView(cache.context);
     expect(remoteProjectIdentities(view, view.projectIds)).toEqual([
@@ -5515,12 +5631,10 @@ describe("remote outbox lifecycle", () => {
     } finally {
       lane.close();
     }
-    const withoutIdentity = await openRemoteReadView(cache.context);
-    expect(remoteProjectIdentities(withoutIdentity, withoutIdentity.projectIds)).toEqual([]);
-    expect(remoteProjectList(withoutIdentity).items).toEqual([
-      { projectId: SELECTED_PROJECT.localProjectId, project: null, openIssues: 1 },
-    ]);
-    expect(remoteProjectListItem(withoutIdentity, SELECTED_PROJECT.localProjectId)).toBeNull();
+    await expect(openRemoteReadView(cache.context)).rejects.toMatchObject({
+      code: "collaboration.unreadable",
+      message: expect.stringMatching(/predates the current snapshot contract[\s\S]*remote observe/),
+    });
   });
 
   test("a project-replace carrying the document catalog is refused at that member", async () => {

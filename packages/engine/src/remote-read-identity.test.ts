@@ -4,9 +4,9 @@
  * The suite binds one fixture checkout to a published selector, admits a complete
  * observation into a fresh cache lane and then reads it back through
  * `openRemoteReadView`. It proves the two authority rules end to end:
- * a current provider identity overrides a retained local row, and a current
- * observation that carries no identity REMOVES that row instead of letting it
- * stand as provider authority.
+ * a current provider identity overrides a retained local row, and a stored
+ * observation that predates the snapshot contract refuses the read instead of
+ * serving it as current until a re-observe replaces it.
  *
  * Run with `bun test packages/engine/src/remote-read-identity.test.ts`.
  */
@@ -108,18 +108,22 @@ describe("remote read project identity", () => {
     expect(currentProjectIdentity(view, REMOTE_IDS.projectId)?.lifecycle).toBe("archived");
   });
 
-  test("a stored observation without identity removes the retained row instead of serving it", async () => {
-    const { context, dbPath } = await admittedScope("pre-fix");
+  test("a stored observation that predates the snapshot contract refuses the read until it is re-observed", async () => {
+    const { context, dbPath, commit } = await admittedScope("pre-cutover");
     retainProjectRow(dbPath, "active");
     dropStoredIdentity(dbPath);
 
-    const view = await openRemoteReadView(context);
+    await expect(openRemoteReadView(context)).rejects.toMatchObject({
+      code: "collaboration.unreadable",
+      message: expect.stringMatching(/predates the current snapshot contract[\s\S]*remote observe/),
+    });
 
-    expect(view.projectRows.has(REMOTE_IDS.projectId)).toBe(false);
-    expect(remoteProjectList(view).items.map((item) => item.projectId)).toEqual([REMOTE_IDS.projectId]);
-    expect(remoteProjectList(view).items[0]?.project).toBeNull();
-    expect(remoteProjectListItem(view, REMOTE_IDS.projectId)).toBeNull();
-    expect(() => currentProjectIdentity(view, REMOTE_IDS.projectId)).toThrow(/\[remote\.unavailable\]/);
-    expect(() => currentProjectIdentity(view, REMOTE_IDS.projectId)).toThrow(/Re-observe the scope/);
+    await ingestRemoteObservation(context, submission(commit, positiveCheck(), completeSnapshot(), 1));
+    const view = await openRemoteReadView(context);
+    expect(currentProjectIdentity(view, REMOTE_IDS.projectId)).toMatchObject({
+      id: REMOTE_IDS.projectId,
+      title: "Fixture project",
+      lifecycle: "active",
+    });
   });
 });
