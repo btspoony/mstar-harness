@@ -68,9 +68,9 @@ Only these five, **lowercase English**:
 
 | `severity` | Meaning |
 | ---------- | ------- |
-| `critical` | **Unsafe to ship, reachable on this merge** — correctness bug, security hole, data loss, or broken public contract whose unsafe outcome can be triggered here; merge-blocking. Maps to QC **Critical** findings. |
-| `high` | Not blocking — the same unsafe-to-ship classes whose unsafe outcome is **not reachable on this merge** (narrow reach, unreachable path, or already mitigated), **or significant tech debt**; fix, escalate, or open a residual with PM follow-up. |
-| `medium` | Should address this or next milestone; may be open residual. |
+| `critical` | **Unsafe to ship, reachable on the normal path in this change/merge** — correctness bug, security hole, data loss, or broken public contract whose unsafe outcome can be triggered there; merge-blocking. Maps to QC **Critical** findings. |
+| `high` | Not blocking — a **concrete** unsafe-to-ship defect with narrow reach or already mitigated, **or significant tech debt**; never a theoretical or rare-edge candidate the default finding bar excludes. Fix, escalate, or open a residual with PM follow-up. |
+| `medium` | Should address this or next milestone; a substantive non-blocking normal-path issue, or another concrete non-blocking item; may be open residual. |
 | `low` | Small impact, cheap fix; may be open residual. |
 | `nit` | Informational, non-blocking findings. |
 
@@ -78,27 +78,27 @@ Summary vs `mstar-review-qc`: unresolved **`critical`** → usually `Request Cha
 
 ### 4. QC report section → JSON `severity`
 
-Grade by **what would happen if the finding is true**, never by how uncertain you are. Whether a finding blocks turns on whether its unsafe outcome is **reachable on this merge** — the axis defined in §3 — and not on the report section (Critical / Warning / Suggestion) it was filed under; the filing is a routing hint, not a severity decision. Two classes reach `high` or above: (a) **unsafe to ship** — correctness, security, data loss, broken public contract → `critical` / `high` even at low confidence; (b) **significant tech debt** → `high`. Everything else stays below: documentation accuracy, citations/line numbers, naming, wording, and test polish are `low` / `nit` — including inside a normative document — **unless the defect would itself drive an unsafe outcome**, in which case it follows the same reachability axis.
+Grade by **what would happen if the finding is true**, never by how uncertain you are. Whether a finding blocks turns on whether its unsafe outcome is **reachable on the normal path in this change/merge** — the axis defined in §3 — and not on the report section (Critical / Warning / Suggestion) it was filed under; the filing is a routing hint, not a severity decision. Two classes reach `high` or above: (a) **unsafe to ship** — correctness, security, data loss, broken public contract → `critical` / `high` even at low confidence; (b) **significant tech debt** → `high`. Everything else stays below: documentation accuracy, citations/line numbers, naming, wording, and test polish are `low` / `nit` — including inside a normative document — **unless the defect would itself drive an unsafe outcome**, in which case it follows the same reachability axis. Reportability comes first: the default finding bar (`mstar-review-qc/references/review-responsibility-boundaries.md` § Default finding bar) excludes theoretical and rare-edge candidates before any band is assigned.
 
 When capturing an issue from a QC report:
 
 | Report Findings section | JSON `severity` |
 | ----------------------- | --------------- |
-| **Critical** | Default `critical`. PM may record `high` only when the §3 axis puts the unsafe outcome outside reachability on this merge, with the reasoning stated in `title`/`scope`. |
-| **Warning** | `medium` for ordinary substantive non-blocking items. A security/correctness/data finding follows the same §3 reachability axis as the **Critical** row: `high` when the unsafe outcome is not reachable on this merge, `critical` when it is — note the Warning filing in `title`/`scope`. |
+| **Critical** | Default `critical`. PM may record `high` only when the §3 axis puts the concrete unsafe outcome off the normal path (narrow reach or already mitigated), with the reasoning stated in `title`/`scope`. |
+| **Warning** | `medium` for ordinary substantive non-blocking items. A security/correctness/data finding follows the same §3 axis as the **Critical** row: `high` when the concrete unsafe outcome is off the normal path (narrow reach or already mitigated), `critical` when it is on it — note the Warning filing in `title`/`scope`. |
 | **Suggestion** | `low` or `nit`: substantive improvement → `low`; purely informational → `nit`. |
 
 **Common mistake:** report **Warning** is not a valid `severity` string; there is no `warning` in the enum.
 
 ### 5. Cross-chain vocabulary (one axis, five severity values)
 
-The blocking judgement is decided **once**, on the §3 axis. Each chain's label set is a different projection of that one decision — map by **axis band**, never by label shape:
+The blocking judgement is decided **once**, on the §3 axis, and reportability comes first: the default finding bar (`mstar-review-qc/references/review-responsibility-boundaries.md` § Default finding bar) excludes theoretical and rare-edge candidates before any band is assigned. Each chain's label set is a different projection of that one decision — map by **axis band**, never by label shape:
 
 | Blocking judgement (§3 axis) | issue `severity` | PR-review merge class | plan-QC report section | L2 task review |
 | ---------------------------- | ------------------- | ----------------- | ---------------------- | -------------- |
-| **Blocking** — unsafe outcome reachable on this change/merge | `critical` | `must-fix` (implementation) · `may-fix` (tests / docs) | **Critical** | `Critical` |
-| High impact, non-blocking — unsafe but not reachable here, or significant tech debt | `high` | `should-fix` (implementation) · `may-fix` (tests / docs) | **Warning** | `Important` |
-| Substantive, non-blocking — below the above | `medium` | `should-fix` (implementation) · `may-fix` (tests / docs) | **Warning** | `Important` |
+| **Blocking** — unsafe outcome reachable on the normal path in this change/merge | `critical` | `must-fix` (implementation) · `may-fix` (tests / docs) | **Critical** | `Critical` |
+| High impact, non-blocking — concrete unsafe-to-ship defect with narrow reach or already mitigated, or significant tech debt (never a theoretical/rare-edge candidate) | `high` | `should-fix` (implementation) · `may-fix` (tests / docs) | **Warning** | `Important` |
+| Substantive, non-blocking normal-path issue | `medium` | `should-fix` (implementation) · `may-fix` (tests / docs) | **Warning** | `Important` |
 | Small and cheap | `low` | `may-fix` (implementation or tests) · `nit` (docs) | **Suggestion** | `Minor` |
 | Style / naming / wording | `nit` | `nit` (implementation, tests or docs) | **Suggestion** | `Minor` |
 
@@ -130,7 +130,7 @@ Intent: clear findings in the current plan session whenever possible. Open items
 1. After QC: default path is **fix-now + targeted re-review**, not `Approve with residuals`.
 2. Do **not** capture an open issue for items that can be fixed in this session.
 3. **Low-impact findings**: fix in-session **or** drop with no capture when no tracking is needed; do not capture style-only findings.
-4. **`Approve with residuals`** only when every remaining open item is a true blocker-defer (Durable Roadmap Gate written) — **except `critical`** (unsafe outcome reachable on this merge, §3): a `critical` is fixed now, or the risk is explicitly accepted and the issue is **closed** per item 6, never left open as the approval's remaining item.
+4. **`Approve with residuals`** only when every remaining open item is a true blocker-defer (Durable Roadmap Gate written) — **except `critical`** (unsafe outcome reachable on the normal path in this change/merge, §3): a `critical` is fixed now, or the risk is explicitly accepted and the issue is **closed** per item 6, never left open as the approval's remaining item.
 5. **True defer** only: external dependency; product/scope decision for a later iteration; or explicit **current-turn** user defer — plus Durable Roadmap Gate.
 6. **`waived` / `risk-accepted`**: still require PM + user/architect alignment; **close the issue** (do not leave it open). Prefer a cheap fix over waive-as-shortcut.
 7. Plan **Done**: prefer **no open issue linked to the plan**. If any open issues remain, **every** one must be blocker-defer with the Durable Roadmap Gate written and none may be `critical` (item 4); otherwise keep `InReview` / `Blocked`.
