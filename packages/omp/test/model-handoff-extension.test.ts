@@ -78,7 +78,6 @@ import {
   initializeStore,
   mutateExecutionPlan,
   readExecutionAuthority,
-  registerCatalogEntity,
   readExecutionState,
   setArtifactStore,
 } from "@mstar-harness/engine";
@@ -1862,11 +1861,6 @@ Plan body.
   store.close();
   await ensureCollaborationAuthority({ harnessDir: harness });
   const initialized = await readExecutionState({ harnessDir: harness });
-  await registerCatalogEntity(
-    { harnessDir: harness },
-    { kind: "plan", id: planId, title: planId, rootKind: "plans", relativePath: `plans/${planId}.md` },
-    { operationId: `register-${planId}`, actor: "model-handoff-extension.test" },
-  );
   const context: ExecutionContext = {
     harnessDir: harness,
     caller: { sessionId: coordinatorSessionId, role: "coordinator", workflowId } satisfies ExecutionCaller,

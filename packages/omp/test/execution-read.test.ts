@@ -7,8 +7,8 @@
  *
  * Every case runs the REAL readiness contract and extension modules against a
  * REAL `node:sqlite` store in a per-test temporary Git workspace: the engine's
- * own producers (`initializeStore` → `initializeExecutionAuthority` →
- * `registerCatalogEntity` → `createExecutionWorkflow`) build the authority, and
+ * own producers (`initializeStore` → `ensureCollaborationAuthority` →
+ * `createExecutionWorkflow`) build the authority, and
  * the fixtures then plant LEFTOVER root/snapshot JSON at the exact paths the
  * retired file route used to read. That leftover is the discriminator — a
  * surface that answered from the file route could not produce the assertions
@@ -45,7 +45,6 @@ import {
   ensureCollaborationAuthority,
   initializeStore,
   readExecutionAuthority,
-  registerCatalogEntity,
   resolveHarnessDir,
 } from "@mstar-harness/engine";
 import type { ExecutionCaller, ExecutionContext, ExecutionSessionRef } from "@mstar-harness/engine";
@@ -196,17 +195,6 @@ async function seedActiveAuthority(
   handle.close();
   await ensureCollaborationAuthority({ harnessDir: fixture.harness });
   const initialized = await readExecutionAuthority({ harnessDir: fixture.harness });
-  await registerCatalogEntity(
-    { harnessDir: fixture.harness },
-    {
-      kind: "plan",
-      id: PLAN_ID,
-      title: `${PLAN_ID} title`,
-      rootKind: "plans",
-      relativePath: `plans/${PLAN_ID}.md`,
-    },
-    { operationId: `register-${PLAN_ID}`, actor: "execution-read.test" },
-  );
   const context: ExecutionContext = {
     harnessDir: fixture.harness,
     caller: { sessionId: SESSION_ID, role: "coordinator", workflowId: WORKFLOW_ID } satisfies ExecutionCaller,

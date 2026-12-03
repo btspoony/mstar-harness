@@ -9,9 +9,10 @@
  *
  * Every case runs the real CLI entry as a subprocess against a temporary Git
  * workspace whose `.mstar` holds a REAL `node:sqlite` store activated by
- * `initializeStore` and populated by the engine's producers (`registerCatalogEntity` /
- * `createExecutionWorkflow`) — no hand-written DB rows. The leftovers the
- * retired file route would have served (`status.json`, `workflows/<id>/snapshot.json`)
+ * `initializeStore` and populated by the engine's producers
+ * (`createExecutionWorkflow` / `bindExecutionSession`) — no hand-written DB
+ * rows. The leftovers the retired file route would have served
+ * (`status.json`, `workflows/<id>/snapshot.json`)
  * are planted afterward, so every assertion distinguishes authority from file bytes.
  *
  * Acceptance criteria carried by these cases:

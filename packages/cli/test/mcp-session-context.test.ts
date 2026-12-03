@@ -19,7 +19,6 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { initializeStore, registerCatalogEntity } from "@mstar-harness/engine";
 import type { CommandEnvelope } from "@mstar-harness/commands";
 import { createMcpServer } from "../src/mcp/server";
 import { createContextResolver, type McpStdioOptions } from "../src/mcp/stdio";
