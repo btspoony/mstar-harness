@@ -19,7 +19,8 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -757,6 +758,11 @@ function setPlanMetadata(fixture: Fixture, planId: string, metadata: Record<stri
   });
 }
 
+/** sha256 of exact bytes, for relational assertions against frozen pins. */
+function sha256Text(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
 describe("execution-input-pin: prepare freezes Git facts", () => {
   test("freezes a committed spec and keeps that pin while the document is edited", async () => {
     const fixture = await seededWorkflow("pin-freeze");
@@ -768,7 +774,7 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
     const pin = first.data.frozenInput;
     expect(pin?.commit).toBe(commit);
     expect(pin?.inputs.map((input) => input.path)).toEqual(["docs/specs/frozen-spec.md"]);
-    expect(pin?.inputs[0]?.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(pin?.inputs[0]?.sha256).toBe(sha256Text("# Frozen spec\n"));
 
     // An edit is drift to report, never bytes to pick up: the same
     // configuration replays the frozen facts unchanged.
@@ -779,6 +785,24 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
     const again = await preparePlan(fixture, OWN_PLAN, "pin-freeze-2", config);
     expect(again.replayed).toBe(false);
     expect(again.data.frozenInput).toEqual(pin);
+  });
+
+  test("freezes the supplied feature checkout, not the control checkout", async () => {
+    const fixture = await seededWorkflow("pin-two-worktrees");
+    const featureCommit = commitSpec(fixture, "dual-spec.md", "# feature bytes\n");
+    // The feature checkout branches at the feature commit; the control checkout
+    // then moves ahead with different bytes for the same path.
+    const config = prepareCheckout(fixture, OWN_PLAN);
+    const controlCommit = commitSpec(fixture, "dual-spec.md", "# control bytes\n");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/dual-spec.md" });
+
+    const receipt = await preparePlan(fixture, OWN_PLAN, "pin-two-worktrees-1", config);
+    const pin = receipt.data.frozenInput;
+    expect(pin?.commit).toBe(featureCommit);
+    expect(pin?.commit).not.toBe(controlCommit);
+    // The frozen bytes are the feature checkout's committed bytes.
+    expect(pin?.inputs[0]?.sha256).toBe(sha256Text("# feature bytes\n"));
+    expect(pin?.inputs[0]?.sha256).not.toBe(sha256Text("# control bytes\n"));
   });
 
   test("freezes the plan document itself when the checkout tracks it", async () => {
@@ -798,21 +822,42 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
     expect(receipt.data.frozenInput?.inputs.map((input) => input.path)).toEqual([`.mstar/plans/${OWN_PLAN}.md`]);
   });
 
-  test("pins only Git-backed references: missing, uncommitted and external documents contribute nothing", async () => {
+  test("pins only Git-backed references: a missing or uncommitted document contributes nothing", async () => {
     const fixture = await seededWorkflow("pin-unprovable");
     const workspace = workspaceOf(fixture);
-    // Untracked (not committed) and outside the checkout: neither has a blob to freeze.
     mkdirSync(join(workspace, "docs", "specs"), { recursive: true });
     writeFileSync(join(workspace, "docs", "specs", "untracked.md"), "# Untracked\n");
-    const external = join(ROOT, "external-spec.md");
-    writeFileSync(external, "# External\n");
     setPlanMetadata(fixture, OWN_PLAN, {
       primary_spec: "docs/specs/absent.md",
-      spec_refs: ["docs/specs/untracked.md", external],
+      spec_refs: ["docs/specs/untracked.md"],
     });
 
     const receipt = await preparePlan(fixture, OWN_PLAN, "pin-unprovable-1", prepareCheckout(fixture, OWN_PLAN));
     expect(receipt.data.frozenInput).toBeNull();
+  });
+
+  test("does not pin a document from a configured external root", async () => {
+    const fixture = await seededWorkflow("pin-external-root");
+    const external = join(ROOT, "external-specs");
+    mkdirSync(external, { recursive: true });
+    writeFileSync(join(external, "spec.md"), "# External\n");
+    const mstarc = join(workspaceOf(fixture), ".mstarc");
+    writeFileSync(mstarc, `${readFileSync(mstarc, "utf8")}\n[config]\nspecs_dir=${external}\n`);
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "spec.md" });
+
+    const receipt = await preparePlan(fixture, OWN_PLAN, "pin-external-root-1", undefined);
+    expect(receipt.data.frozenInput).toBeNull();
+  });
+
+  test("refuses a declared reference that escapes its corpus root", async () => {
+    const fixture = await seededWorkflow("pin-escape");
+    mkdirSync(join(workspaceOf(fixture), "docs", "specs"), { recursive: true });
+    writeFileSync(join(workspaceOf(fixture), "docs", "specs", "real.md"), "# Real\n");
+    writeFileSync(join(workspaceOf(fixture), "docs", "outside.md"), "# Outside\n");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "../outside.md" });
+
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-escape-1", undefined));
+    expect(refusal.code).toBe("document.path-refused");
   });
 
   test("refuses a declared input reached through a symlink", async () => {
@@ -824,7 +869,7 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
     symlinkSync("../secret.md", join(specs, "linked.md"));
     setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/linked.md" });
 
-    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-symlink-1", prepareCheckout(fixture, OWN_PLAN)));
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-symlink-1", undefined));
     expect(refusal.code).toBe("document.symlink-refused");
   });
 
@@ -836,7 +881,46 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
     expect(refusal.code).toBe("coordination.git-proof");
   });
 
-  test("a consumer refuses a frozen pin the checkout no longer proves", async () => {
+  test("a fresh consuming operation refuses an unproven pin, while a replay serves its receipt", async () => {
+    const fixture = await seededWorkflow("pin-consumer");
+    const { context } = fixture;
+    commitSpec(fixture, "consumer-spec.md", "# Consumer\n");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/consumer-spec.md" });
+    const config = prepareCheckout(fixture, OWN_PLAN);
+    await preparePlan(fixture, OWN_PLAN, "pin-consumer-prepare", config);
+
+    const progressOperation = { kind: "progress", progress: { status: "InProgress", summary: "pinned", evidence_paths: [] } } as const;
+    const firstToken = await planTokenOf(fixture, OWN_PLAN);
+    const progressed = await planCall(fixture, OWN_PLAN, "pin-consumer-progress", firstToken, progressOperation as unknown as CoordinationOperation);
+    expect(progressed.replayed).toBe(false);
+
+    const setStoredPin = (pin: unknown): void => {
+      withRaw(context, (db) => {
+        db.prepare("update execution_inputs set input_pin_json = ? where workflow_id = ? and plan_id = ?")
+          .run(JSON.stringify(pin), WORKFLOW_ID, OWN_PLAN);
+      });
+    };
+    const pin = progressed.data.frozenInput!;
+    expect(pin).not.toBeNull();
+
+    // A changed blob refuses a fresh progress operation.
+    setStoredPin({ commit: pin.commit, inputs: [{ path: pin.inputs[0]!.path, sha256: "0".repeat(64) }] });
+    const changed = await refusalOf(() => progressPlan(fixture, OWN_PLAN, "pin-consumer-progress-changed", "InReview"));
+    expect(changed.code).toBe("execution.input-pin-conflict");
+
+    // An unavailable commit refuses it too.
+    setStoredPin({ commit: "f".repeat(40), inputs: pin.inputs });
+    const unavailable = await refusalOf(() => progressPlan(fixture, OWN_PLAN, "pin-consumer-progress-unavailable", "InReview"));
+    expect(unavailable.code).toBe("execution.input-pin-conflict");
+
+    // The committed operation still replays its receipt: the proof happens
+    // after the receipt lookup, so a retry never re-runs Git.
+    const replay = await planCall(fixture, OWN_PLAN, "pin-consumer-progress", firstToken, progressOperation as unknown as CoordinationOperation);
+    expect(replay.replayed).toBe(true);
+    expect(replay.data.coordination?.progress).toEqual(progressed.data.coordination?.progress);
+  });
+
+  test("prepare equality still refuses a frozen pin the recorded checkout no longer proves", async () => {
     const fixture = await seededWorkflow("pin-tampered");
     commitSpec(fixture, "tampered-spec.md", "# Tampered\n");
     setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/tampered-spec.md" });
@@ -844,21 +928,11 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
     const first = await preparePlan(fixture, OWN_PLAN, "pin-tampered-1", config);
     expect(first.data.frozenInput).not.toBeNull();
 
-    // A changed blob and an unavailable commit are both drift: the consumer
-    // refuses instead of re-freezing or silently trusting the row.
-    const tampered = { commit: first.data.frozenInput!.commit, inputs: [{ path: "docs/specs/tampered-spec.md", sha256: "0".repeat(64) }] };
-    withRaw(fixture.context, (db) => {
-      db.prepare("update execution_inputs set input_pin_json = ? where workflow_id = ? and plan_id = ?")
-        .run(JSON.stringify(tampered), WORKFLOW_ID, OWN_PLAN);
-    });
-    const changed = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-tampered-2", config));
-    expect(changed.code).toBe("execution.input-pin-conflict");
-
     withRaw(fixture.context, (db) => {
       db.prepare("update execution_inputs set input_pin_json = ? where workflow_id = ? and plan_id = ?")
         .run(JSON.stringify({ commit: "f".repeat(40), inputs: [] }), WORKFLOW_ID, OWN_PLAN);
     });
-    const unavailable = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-tampered-3", config));
+    const unavailable = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-tampered-2", config));
     expect(unavailable.code).toBe("execution.input-pin-conflict");
   });
 });

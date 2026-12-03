@@ -207,9 +207,11 @@ function controlHarnessRoot(context: ExecutionContext): string {
   return canonicalizeNearestExisting(dirname(storeDbPath(context)));
 }
 
-/** The checkout whose Git facts a prepare freezes: the caller's own checkout when it has one. */
-function inputCheckoutRoot(context: ExecutionContext): string {
-  return context.checkoutRoot ?? controlHarnessRoot(context);
+/** The checkout a plan's frozen inputs are proven against: its recorded worktree, else the caller's own checkout. */
+function planCheckoutRoot(context: ExecutionContext, plan: PlanRow): string {
+  const metadata = isPlainObject(plan.metadata) ? plan.metadata : {};
+  const recorded = isNonEmptyString(metadata.worktree_path) ? canonicalTarget(metadata.worktree_path) : undefined;
+  return recorded ?? context.checkoutRoot ?? controlHarnessRoot(context);
 }
 
 /** The document references a plan row names: its plan file plus the metadata document keys. */
@@ -234,28 +236,37 @@ function declaredInputRefs(context: ExecutionContext, plan: PlanRow): DocumentRe
 
 /**
  * Freeze the Git-proven inputs of one plan: its plan document and the metadata
- * documents it names, resolved through discovery (a symlinked reference is
- * refused, never followed) and kept only when the prepare checkout holds them
- * at HEAD. Process-local and external documents have no Git object to freeze,
- * so they are not part of the pin; `null` means no declared input is Git-backed.
+ * documents it names, resolved through discovery against the checkout the
+ * execution will run in (a symlinked reference is refused, never followed) and
+ * kept only when that checkout holds them at HEAD. Process-local and external
+ * documents have no Git object to freeze, so they are not part of the pin;
+ * `null` means no declared input is Git-backed.
  */
-function freezePlanInputs(context: ExecutionContext, plan: PlanRow): GitInputPin | null {
-  const repoRoot = checkoutRoot(inputCheckoutRoot(context));
+function freezePlanInputs(
+  context: ExecutionContext,
+  plan: PlanRow,
+  worktreePath: string | undefined,
+): GitInputPin | null {
+  const root = worktreePath ?? context.checkoutRoot ?? controlHarnessRoot(context);
+  const repoRoot = checkoutRoot(root);
   if (repoRoot === null) return null;
   const head = gitRead(repoRoot, ["rev-parse", "--verify", "HEAD^{commit}"]);
   if (head === undefined) return null;
+  // Discovery reads the documents where the execution consumes them, so the
+  // supplied feature checkout's committed bytes are the ones frozen.
+  const discovery = { harnessDir: context.harnessDir, checkoutRoot: root };
   const paths: string[] = [];
   for (const ref of declaredInputRefs(context, plan)) {
     let document;
     try {
-      document = getDocument(context, ref);
+      document = getDocument(discovery, ref);
     } catch (error) {
-      // A reference that names no document is legacy metadata, not an input;
-      // a symlink or an escaping path is still refused.
-      if (error instanceof DocumentError && (error.code === "document.missing" || error.code === "document.path-refused")) continue;
+      // Only a reference that names no document is legacy metadata; an
+      // escaping or symlinked path is refused, never silently dropped.
+      if (error instanceof DocumentError && error.code === "document.missing") continue;
       throw error;
     }
-    if (isAbsolute(document.path)) continue; // no repository owns this root
+    if (isAbsolute(document.path)) continue; // an external root has no repository to prove
     const checkoutPath = relative(repoRoot, join(repoRoot, document.path));
     if (checkoutPath === "" || checkoutPath.startsWith("..") || isAbsolute(checkoutPath)) continue;
     const gitPath = checkoutPath.split(sep).join("/");
@@ -693,6 +704,14 @@ function withExecutionPlanOperation<T>(
     // write. A served replay returns above and never reaches it, so a retry does
     // not re-run Git or re-hash evidence.
     preflight?.(witness, tx);
+    // Every CONSUMING operation proves the frozen Git inputs after the receipt
+    // replay and admission, so a served retry stays receipt-first while fresh
+    // work refuses an unavailable commit or a changed blob. `prepare` is the pin
+    // writer, and its own equality path proves the recorded pin.
+    if (request.operation.kind !== "prepare") {
+      const pin = readExecutionSealedInput(tx, witness.workflowId, witness.planId).pin;
+      if (pin !== null) assertExecutionInputPin(planCheckoutRoot(context, witness.view.plan as PlanRow), pin);
+    }
     // §4.1 an operation whose requested state the row ALREADY holds is decided
     // HERE — after admission, receipt conflict and freshness, but BEFORE the
     // shared revision advance and before the body: nothing about the plan row,
@@ -911,7 +930,10 @@ function alreadyPrepared(
   if (prior === undefined) return undefined;
   // A consumer proves the frozen input before trusting its own replay verdict.
   const pin = readExecutionSealedInput(tx, read.workflowId, read.planId).pin;
-  if (pin !== null) assertExecutionInputPin(inputCheckoutRoot(context), pin);
+  if (pin !== null) {
+    const checkout = effectiveScope(view, inputs.config).worktreePath ?? context.checkoutRoot ?? controlHarnessRoot(context);
+    assertExecutionInputPin(checkout, pin);
+  }
   if (prior.qa_gate !== inputs.config.acceptanceGate || (inputs.findingsCleanupSupplied && prior.findings_cleanup !== inputs.config.findingsCleanup)) {
     return undefined;
   }
@@ -963,7 +985,7 @@ function writePreparedConfig(
     : canonicalTarget(inputs.config.worktreePath);
   const nextBranch = inputs.config.workingBranch ??
     (isNonEmptyString(storedMetadata.working_branch) ? storedMetadata.working_branch : undefined);
-  const pin = freezePlanInputs(context, plan);
+  const pin = freezePlanInputs(context, plan, nextWorktree);
   const metadata: Record<string, unknown> = { ...storedMetadata };
   if (nextWorktree !== undefined) metadata.worktree_path = nextWorktree;
   if (nextBranch !== undefined) metadata.working_branch = nextBranch;
