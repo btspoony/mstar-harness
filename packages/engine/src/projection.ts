@@ -31,7 +31,7 @@
  */
 import { createHash } from "node:crypto";
 import { openStore, type StoreContext, type StoreDb, type StoreHandle } from "./store-db.js";
-import { DocumentError, getDocument, listDocuments, type DocumentDetail } from "./documents.js";
+import { DocumentError, getDocument, listDocuments, type DocumentDetail, type DocumentFailure } from "./documents.js";
 import type { StoreRootKind } from "./store-roots.js";
 import { isPlainObject } from "./coordination-write.js";
 import { parseDocumentFrontmatter } from "./document-frontmatter.js";
@@ -615,7 +615,20 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
     // Compasses are Git documents: discovery names them, the reader supplies the
     // bytes, and the compass flat profile parses the frontmatter.
     const compassRootKind: StoreRootKind = "iterations";
-    for (const document of listDocuments(context, { rootKinds: [compassRootKind] })) {
+    // An iteration subtree discovery could not read is a source problem, not an
+    // absence: it blocks publication instead of silently dropping compasses.
+    const compassFailures: DocumentFailure[] = [];
+    const compassDocuments = listDocuments(context, {
+      rootKinds: ["iterations"],
+      onFailure: (failure) => compassFailures.push(failure),
+    });
+    for (const failure of compassFailures) {
+      const sourceKey = sourceKeyOf("compass", compassRootKind, failure.path);
+      const message = `${failure.code}: ${failure.message}`;
+      sources.push({ sourceKey, kind: "compass", rootKind: compassRootKind, relativePath: failure.path, sha256: null, state: "inaccessible", diagnostic: message, declared: true });
+      diagnostics.push({ sourceKey, reason: "inaccessible", message });
+    }
+    for (const document of compassDocuments) {
       if (document.documentKind !== "compass") continue;
       const sourceKey = sourceKeyOf("compass", compassRootKind, document.path);
       const baseSource = { sourceKey, kind: "compass" as const, rootKind: compassRootKind, relativePath: document.path, declared: true };

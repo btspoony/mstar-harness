@@ -226,8 +226,9 @@ async function writeMilestoneRequest(
 /** see packages/engine/src/store-read.ts - the selector is proved against its own project row. */
 async function assertProjectExists(context: StoreContext, projectId: string): Promise<void> {
   const found = await readProjectRow(context, projectId);
-  // see packages/engine/src/store-read.ts - only a row the collaboration domain holds satisfies `--project`.
-  if (found === null) {
+  // see packages/engine/src/store-read.ts - only a row the collaboration domain holds satisfies `--project`;
+  // a counted project id without a row (a remote selection the cache never registered) is not a project.
+  if (found === null || found.project === null) {
     throw new Error(`Unknown project ${JSON.stringify(projectId)}: no project row exists. ` + "Check the id with `mstar project list` and retry.");
   }
 }

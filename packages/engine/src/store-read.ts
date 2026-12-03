@@ -300,7 +300,12 @@ export type IterationDTO = {
 
 export type IterationListDTO = { items: IterationDTO[]; total: number };
 
-/** One project and its current open-issue count. A registered project row carries its identity; an issue-only fallback row does not invent one. */
+/**
+ * One project and its current open-issue count. `project` is `null` when the read
+ * holds no collaboration project row for the id it counted issues for: a project
+ * id in a selection or an issue is scope evidence, never an identity, so this DTO
+ * never invents a title or a lifecycle for it.
+ */
 export type ProjectListItem = {
   project: {
     id: string;
@@ -312,7 +317,7 @@ export type ProjectListItem = {
     revision?: number;
     registeredAt?: string | null;
     updatedAt?: string | null;
-  };
+  } | null;
   openIssues: number;
 };
 

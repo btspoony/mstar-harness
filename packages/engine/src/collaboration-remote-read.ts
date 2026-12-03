@@ -61,7 +61,7 @@ export type RemoteReadView = Readonly<{
   phase: "active" | "draining";
   projectIds: readonly string[];
   projects: ReadonlyMap<string, RemoteProjectEvidence>;
-  /** Collaboration `projects` rows this lane holds; a selected project without one answers its own id. */
+  /** Collaboration `projects` rows this lane holds; a selected project without one has no identity. */
   projectRows: ReadonlyMap<string, RemoteProjectIdentity>;
   revision: number;
 }>;
@@ -960,65 +960,72 @@ export type RemoteProjectIdentity = Readonly<{
 }>;
 
 /**
- * The project identities of the requested selected projects: a stored `projects` row when the
- * lane holds one, its own id when the selector names a project the lane never registered.
- * An id outside the selected projects is not an identity this checkout can answer.
+ * The project identities of the requested selected projects, as the collaboration
+ * `projects` rows record them. A selection proves a project is IN SCOPE, never
+ * what it is: an id without a stored row has no identity (its own id and an
+ * `active` lifecycle would be invented), so it is absent here and the caller
+ * discloses that absence.
  */
 export function remoteProjectIdentities(view: RemoteReadView, projectIds: readonly string[]): RemoteProjectIdentity[] {
   const selected = new Set(view.projectIds);
-  return projectIds
-    .filter((projectId) => selected.has(projectId))
-    .map((projectId) =>
-      view.projectRows.get(projectId) ?? { id: projectId, title: projectId, description: null, lifecycle: "active" as const, revision: 1 },
-    );
+  return projectIds.flatMap((projectId) => {
+    if (!selected.has(projectId)) return [];
+    const row = view.projectRows.get(projectId);
+    return row === undefined ? [] : [row];
+  });
 }
 
 /** note: The project roll-up over MStar subjects; an unmarked issue never counts as an open finding. */
 export function remoteProjectList(view: RemoteReadView): {
-  items: Array<{ project: { id: string; title: string; description: string | null; lifecycle: "active" | "archived" | "superseded" | null }; openIssues: number }>;
+  items: RemoteProjectListItem[];
   total: number;
 } {
   const evidence = requireRemoteProjects(view);
   const identities = remoteProjectIdentities(view, view.projectIds);
   const items = evidence.map((entry) => {
-    const identity = identities.find((row) => row.id === entry.projectId);
+    const identity = identities.find((row) => row.id === entry.projectId) ?? null;
     const openIssues = (entry.snapshot?.issues ?? []).filter(
       (issue) => issue.mstar !== null && dispositionOf(entry.projectId, issue) === "open",
     ).length;
     return {
-      project: {
-        id: entry.projectId,
-        title: identity?.title ?? entry.projectId,
-        description: identity?.description ?? null,
-        lifecycle: identity?.lifecycle ?? null,
-      },
+      project:
+        identity === null
+          ? null
+          : { id: identity.id, title: identity.title, description: identity.description, lifecycle: identity.lifecycle },
       openIssues,
     };
   });
-  items.sort((left, right) => (left.project.title < right.project.title ? -1 : left.project.title > right.project.title ? 1 : 0));
+  items.sort((left, right) => {
+    const a = left.project?.title ?? "";
+    const b = right.project?.title ?? "";
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
   return { items, total: items.length };
 }
 
-/** see docs/specs/architecture/collaboration-authority.md — the stored project row, else the selected project id. */
-export function remoteProjectListItem(
-  view: RemoteReadView,
-  projectId: string,
-): { project: { id: string; title: string; description: string | null; lifecycle: "active" | "archived" | "superseded" | null }; openIssues: number } {
-  // The selector gate: an id outside the selected projects has no evidence, so no row either.
+/** note: One selected project's row, or `null` when the lane holds no collaboration `projects` row for it. */
+export type RemoteProjectListItem = Readonly<{
+  project: { id: string; title: string; description: string | null; lifecycle: "active" | "archived" | "superseded" } | null;
+  openIssues: number;
+}>;
+
+/**
+ * One selected project's row. The selector gate still refuses an id outside the
+ * selection (that is a scope error, not an absence), but a selected project the
+ * lane never registered answers `null`: selection and snapshot evidence prove
+ * scope, never a project identity or its lifecycle.
+ */
+export function remoteProjectListItem(view: RemoteReadView, projectId: string): RemoteProjectListItem | null {
   requireRemoteProjects(view, [projectId]);
-  const identity = remoteProjectIdentities(view, [projectId]).find((row) => row.id === projectId);
+  const identity = remoteProjectIdentities(view, [projectId])[0] ?? null;
+  if (identity === null) return null;
   const evidence = view.projects.get(projectId);
   const openIssues =
     evidence === undefined
       ? 0
       : (evidence.snapshot?.issues ?? []).filter((issue) => issue.mstar !== null && dispositionOf(projectId, issue) === "open").length;
   return {
-    project: {
-      id: projectId,
-      title: identity?.title ?? projectId,
-      description: identity?.description ?? null,
-      lifecycle: identity?.lifecycle ?? null,
-    },
+    project: { id: identity.id, title: identity.title, description: identity.description, lifecycle: identity.lifecycle },
     openIssues,
   };
 }
@@ -1075,10 +1082,17 @@ export function remoteMilestones(view: RemoteReadView, projectId: string, milest
   return { projectId, milestones, issues, unassignedIssues };
 }
 
-/** see packages/engine/src/store-read.ts - the remote arm of the milestone-name read: `remoteProjectList` gives the project order and `remoteMilestones` the order inside each project. */
+/**
+ * see packages/engine/src/store-read.ts - the remote arm of the milestone-name
+ * read: `remoteProjectList` gives the project order and `remoteMilestones` the
+ * order inside each project. A selected project without a `projects` row has no
+ * identity, so it contributes no named milestones.
+ */
 export function remoteMilestoneNames(view: RemoteReadView): MilestoneNamesRead {
   return {
-    milestones: remoteProjectList(view).items.flatMap(({ project }) =>
-      remoteMilestones(view, project.id).milestones.map((milestone) => ({ projectId: project.id, name: milestone.name }))),
+    milestones: remoteProjectList(view).items.flatMap(({ project }) => {
+      if (project === null) return [];
+      return remoteMilestones(view, project.id).milestones.map((milestone) => ({ projectId: project.id, name: milestone.name }));
+    }),
   };
 }

@@ -750,8 +750,8 @@ function observationGap(error: unknown): boolean {
 
 /**
  * One project identity row, or `null` when the project is not registered. The
- * collaboration lane is collaboration authority in local/mirror mode; a remote
- * checkout reads the admitted provider selection instead.
+ * collaboration `projects` table is project authority in every mode; a remote
+ * checkout reads its cache lane's own rows, and its selection is not identity.
  */
 export async function readProjectIdentity(context: StoreContext, projectId: string): Promise<ProjectIdentity | null> {
   if (typeof projectId !== "string" || projectId.trim() === "") return null;
@@ -774,38 +774,28 @@ export async function readProjectIdentity(context: StoreContext, projectId: stri
           "Project existence is not proven by a new selector while the old binding stays active; complete the reviewed remote bind and retry. Nothing was read as authority.",
       );
     }
-    const fallback: ProjectIdentity = {
+    // A selection proves the project is IN SCOPE, never what it is: only a collaboration
+    // `projects` row carries a title and a lifecycle. Without one the answer is an explicit
+    // absence (an unreadable evidence lane is an unproven identity, not a new one).
+    const { openRemoteReadView, remoteProjectIdentities } = await import("./collaboration-remote-read.js");
+    let identity;
+    try {
+      identity = remoteProjectIdentities(await openRemoteReadView(context), [id])[0];
+    } catch (error) {
+      if (!observationGap(error)) throw error;
+    }
+    if (identity === undefined) return null;
+    return {
       projectId: id,
-      title: id,
-      description: null,
+      title: identity.title,
+      description: identity.description,
       relativePath: null,
-      lifecycle: "active",
-      revision: 1,
+      lifecycle: identity.lifecycle,
+      revision: identity.revision,
       registeredAt: null,
       updatedAt: null,
       sourceHash: null,
     };
-    const { openRemoteReadView, remoteProjectIdentities } = await import("./collaboration-remote-read.js");
-    const view = await openRemoteReadView(context);
-    try {
-      const identity = remoteProjectIdentities(view, [id]).find((row) => row.id === id);
-      if (identity !== undefined) {
-        return {
-          projectId: id,
-          title: identity.title,
-          description: identity.description,
-          relativePath: null,
-          lifecycle: identity.lifecycle,
-          revision: identity.revision,
-          registeredAt: null,
-          updatedAt: null,
-          sourceHash: null,
-        };
-      }
-    } catch (error) {
-      if (!observationGap(error)) throw error;
-    }
-    return { ...fallback, revision: Math.max(1, view.projects.get(id)?.revision ?? 1) };
   }
   const handle = await openCollaborationStore(context, "read");
   try {
@@ -817,8 +807,8 @@ export async function readProjectIdentity(context: StoreContext, projectId: stri
 
 /**
  * Read-only existence proof: a project endpoint's authority is the collaboration
- * `projects` table (or the remote selection). An absent lane refuses; an
- * unregistered project answers `false`.
+ * `projects` table in every mode. An absent lane refuses; an unregistered project
+ * answers `false`, and a selection alone never proves one.
  */
 export async function projectExists(context: StoreContext, projectId: string): Promise<boolean> {
   return (await readProjectIdentity(context, projectId)) !== null;
