@@ -167,7 +167,7 @@ export async function openRemoteReadView(
     }>;
     // Project identity is collaboration `projects` authority, not snapshot content: a cache
     // admitted at the pre-projects inventory holds no table and answers the selector's ids.
-    const projectRows = new Map<string, RemoteProjectIdentity>();
+    const storedProjectRows = new Map<string, RemoteProjectIdentity>();
     const projectTable = handle.db
       .prepare("select count(*) as n from sqlite_master where type = 'table' and name = 'projects'")
       .get() as { n?: number } | undefined;
@@ -177,7 +177,7 @@ export async function openRemoteReadView(
         .all() as Array<Record<string, unknown>>;
       for (const row of stored) {
         if (typeof row.project_id !== "string" || row.project_id === "") continue;
-        projectRows.set(row.project_id, {
+        storedProjectRows.set(row.project_id, {
           id: row.project_id,
           title: typeof row.title === "string" && row.title !== "" ? row.title : row.project_id,
           description: typeof row.description === "string" ? row.description : null,
@@ -252,11 +252,10 @@ export async function openRemoteReadView(
       });
     }
     // The current admitted observation is provider authority: it supplies the identity for a fresh
-    // cache (no `projects` row at all) and overrides a retained row the provider has since changed.
-    // A row survives only where no current observation proves an identity.
-    for (const [projectId, identity] of projectIdentitiesFromEvidence(projects, projectRows)) {
-      projectRows.set(projectId, identity);
-    }
+    // cache (no `projects` row at all), overrides a retained row the provider has since changed, and
+    // REMOVES a retained row that a current observation proves nothing about (a pre-fix snapshot).
+    // Replacing the map wholesale is what carries the deletions, not just the additions.
+    const projectRows = projectIdentitiesFromEvidence(projects, storedProjectRows);
     const evidence = [...projects.values()];
     return {
       repoKey: handle.authority.repoKey,
