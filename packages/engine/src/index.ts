@@ -772,15 +772,13 @@ export {
   EXECUTION_PIN_CONFLICT_CODE,
   ExecutionPinConflictError,
   PLAN_PARALLELISM_VALUES,
+  assertExecutionInputPin,
   executionInputHash,
-  readExecutionCatalogPin,
+  readExecutionInputPin,
   resolveProcessHarnessDir,
 } from "./coordination.js";
 export type {
-  CatalogExecutionPin,
-  CatalogPinAbsence,
   CoordinationRole,
-  ExecutionCatalogPinState,
   PlanCoordinationOperation,
   ResidualInput,
 } from "./coordination.js";

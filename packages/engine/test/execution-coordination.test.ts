@@ -19,11 +19,10 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { registerCatalogEntity, updateCatalogEntity } from "../src/catalog.js";
 import { initializeCollaborationStore, readCollaborationAuthority, writeCollaborationBinding } from "../src/collaboration-store.js";
 import { resolveCollaborationLocation } from "../src/collaboration-identity.js";
 import {
@@ -127,15 +126,6 @@ function footprint(context: StoreContext): Record<string, unknown> {
   return row;
 }
 
-/** A catalog plan entity, registered through the real catalog verb. */
-async function registerPlan(context: StoreContext, planId: string): Promise<void> {
-  await registerCatalogEntity(
-    context,
-    { kind: "plan", id: planId, title: `${planId} title`, rootKind: "plans", relativePath: `plans/${planId}.md` },
-    { operationId: `register-${planId}`, actor: "execution-coordination.test" },
-  );
-}
-
 type Fixture = {
   context: StoreContext;
   epoch: number;
@@ -187,7 +177,6 @@ async function seededWorkflow(
   }
   writeCollaborationBinding(context, await readCollaborationAuthority(context));
   const initialized = await readExecutionState(context);
-  for (const planId of planIds) await registerPlan(context, planId);
   const coordinatorCaller = trustedCaller(COORDINATOR_ID);
   const created = await createExecutionWorkflow(domainContext(context, coordinatorCaller), {
     entry: { id: WORKFLOW_ID, type: "plan", started_at: TS, dir: `workflows/${WORKFLOW_ID}` } as WorkflowEntry,
@@ -735,56 +724,142 @@ describe("execution-prepare-progress: §3/§4.1 DB prepare and progress", () => 
     expect(footprint(context)).toEqual(before);
   });
 
-  test("refuses a prepare whose catalog registration is still pending, and records nothing", async () => {
-    const fixture = await seededWorkflow("prepare-pending-registration");
-    const { context, planTokens } = fixture;
-    const before = footprint(context);
-    withRaw(context, (db) => {
-      db.prepare(
-        "insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, after_versions_json, result_json, created_at, updated_at) " +
-          "values ('op-pending', 'h', 'execution-written', ?, '{}', '{}', null, ?, ?)",
-      ).run(JSON.stringify({ workflow: { workflowId: WORKFLOW_ID } }), TS, TS);
-    });
-    const storedBefore = storedReplaySurface(context, OWN_PLAN);
-    const pendingBefore = rows(context, "select * from catalog_operations where operation_id = 'op-pending'");
+});
 
-    const refusal = await refusalOf(() =>
-      planCall(fixture, OWN_PLAN, "prepare-pending", planTokens[OWN_PLAN]!, { kind: "prepare" }),
-    );
-    expect(refusal.code).toBe("catalog.registration-pending");
-    expect(refusal.message).toContain("root-visible");
-    expect(footprint(context)).toEqual({ ...before, operations: before.operations as number });
-    expect(storedReplaySurface(context, OWN_PLAN)).toEqual(storedBefore);
-    expect(rows(context, "select * from catalog_operations where operation_id = 'op-pending'")).toEqual(pendingBefore);
+/* ------------------------------------------------------------------------ *
+ * W4 — `prepare` freezes Git-backed job inputs
+ * ------------------------------------------------------------------------ */
+
+/** The fixture workspace checkout: the harness lives in `<workspace>/.mstar`. */
+function workspaceOf(fixture: Fixture): string {
+  return dirname(fixture.context.harnessDir);
+}
+
+/** One committed spec document in the fixture workspace, with the commit it landed in. */
+function commitSpec(fixture: Fixture, name: string, body: string): string {
+  const workspace = workspaceOf(fixture);
+  const absolute = join(workspace, "docs", "specs", name);
+  mkdirSync(dirname(absolute), { recursive: true });
+  writeFileSync(absolute, body);
+  execFileSync("git", ["-C", workspace, "add", `docs/specs/${name}`], { stdio: ["ignore", "ignore", "ignore"] });
+  execFileSync("git", ["-C", workspace, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", `spec ${name}`], {
+    stdio: ["ignore", "ignore", "ignore"],
+  });
+  return execFileSync("git", ["-C", workspace, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+}
+
+/** Replace one plan row's metadata block, as a registration or a preview would record it. */
+function setPlanMetadata(fixture: Fixture, planId: string, metadata: Record<string, unknown>): void {
+  const stored = planRow(fixture.context, planId);
+  withRaw(fixture.context, (db) => {
+    db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?")
+      .run(JSON.stringify({ ...stored, metadata }), WORKFLOW_ID, planId);
+  });
+}
+
+describe("execution-input-pin: prepare freezes Git facts", () => {
+  test("freezes a committed spec and keeps that pin while the document is edited", async () => {
+    const fixture = await seededWorkflow("pin-freeze");
+    const commit = commitSpec(fixture, "frozen-spec.md", "# Frozen spec\n");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/frozen-spec.md" });
+    const config = prepareCheckout(fixture, OWN_PLAN);
+
+    const first = await preparePlan(fixture, OWN_PLAN, "pin-freeze-1", config);
+    const pin = first.data.frozenInput;
+    expect(pin?.commit).toBe(commit);
+    expect(pin?.inputs.map((input) => input.path)).toEqual(["docs/specs/frozen-spec.md"]);
+    expect(pin?.inputs[0]?.sha256).toMatch(/^[0-9a-f]{64}$/);
+
+    // An edit is drift to report, never bytes to pick up: the same
+    // configuration replays the frozen facts unchanged.
+    writeFileSync(join(workspaceOf(fixture), "docs", "specs", "frozen-spec.md"), "# Edited\n");
+    const replay = await preparePlan(fixture, OWN_PLAN, "pin-freeze-1", config);
+    expect(replay.replayed).toBe(true);
+    expect(replay.data.frozenInput).toEqual(pin);
+    const again = await preparePlan(fixture, OWN_PLAN, "pin-freeze-2", config);
+    expect(again.replayed).toBe(false);
+    expect(again.data.frozenInput).toEqual(pin);
   });
 
-  test("a pending journal refuses an identical prepare under a new operation id, while a committed retry still replays", async () => {
-    const fixture = await seededWorkflow("prepare-pending-satisfied");
-    const { context } = fixture;
-    const config = prepareCheckout(fixture, OWN_PLAN);
-    const first = await preparePlan(fixture, OWN_PLAN, "prepare-committed", config);
-    expect(first.replayed).toBe(false);
-    const committedFootprint = footprint(context);
-    withRaw(context, (db) => {
-      db.prepare(
-        "insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, after_versions_json, result_json, created_at, updated_at) " +
-          "values ('op-pending-satisfied', 'h', 'prepared', ?, '{}', '{}', null, ?, ?)",
-      ).run(JSON.stringify({ workflow: { workflowId: WORKFLOW_ID } }), TS, TS);
+  test("freezes the plan document itself when the checkout tracks it", async () => {
+    const fixture = await seededWorkflow("pin-plan-file");
+    const workspace = workspaceOf(fixture);
+    const planFile = join(fixture.context.harnessDir, "plans", `${OWN_PLAN}.md`);
+    mkdirSync(dirname(planFile), { recursive: true });
+    writeFileSync(planFile, "# plan\n");
+    // The harness directory is ignored in the fixture, so the plan document is
+    // force-added: a tracked plan file is a Git input like any other.
+    execFileSync("git", ["-C", workspace, "add", "-f", `.mstar/plans/${OWN_PLAN}.md`], { stdio: ["ignore", "ignore", "ignore"] });
+    execFileSync("git", ["-C", workspace, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "plan"], {
+      stdio: ["ignore", "ignore", "ignore"],
     });
-    const replay = await preparePlan(fixture, OWN_PLAN, "prepare-committed", config);
-    expect(replay.replayed).toBe(true);
-    expect(replay.data.coordination?.prepared).toEqual(first.data.coordination?.prepared);
-    expect(footprint(context)).toEqual(committedFootprint);
 
-    const before = footprint(context);
-    const coordinationBefore = coordinationOf(context, OWN_PLAN);
-    const receiptsBefore = receiptIdentities(context);
-    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "prepare-satisfied-pending", config));
-    expect(refusal.code).toBe("catalog.registration-pending");
-    expect(refusal.message).toContain("op-pending-satisfied");
-    expect(footprint(context)).toEqual(before);
-    expect(coordinationOf(context, OWN_PLAN)).toEqual(coordinationBefore);
-    expect(receiptIdentities(context)).toEqual(receiptsBefore);
+    const receipt = await preparePlan(fixture, OWN_PLAN, "pin-plan-file-1", prepareCheckout(fixture, OWN_PLAN));
+    expect(receipt.data.frozenInput?.inputs.map((input) => input.path)).toEqual([`.mstar/plans/${OWN_PLAN}.md`]);
+  });
+
+  test("pins only Git-backed references: missing, uncommitted and external documents contribute nothing", async () => {
+    const fixture = await seededWorkflow("pin-unprovable");
+    const workspace = workspaceOf(fixture);
+    // Untracked (not committed) and outside the checkout: neither has a blob to freeze.
+    mkdirSync(join(workspace, "docs", "specs"), { recursive: true });
+    writeFileSync(join(workspace, "docs", "specs", "untracked.md"), "# Untracked\n");
+    const external = join(ROOT, "external-spec.md");
+    writeFileSync(external, "# External\n");
+    setPlanMetadata(fixture, OWN_PLAN, {
+      primary_spec: "docs/specs/absent.md",
+      spec_refs: ["docs/specs/untracked.md", external],
+    });
+
+    const receipt = await preparePlan(fixture, OWN_PLAN, "pin-unprovable-1", prepareCheckout(fixture, OWN_PLAN));
+    expect(receipt.data.frozenInput).toBeNull();
+  });
+
+  test("refuses a declared input reached through a symlink", async () => {
+    const fixture = await seededWorkflow("pin-symlink");
+    const specs = join(workspaceOf(fixture), "docs", "specs");
+    mkdirSync(specs, { recursive: true });
+    writeFileSync(join(specs, "real.md"), "# Real\n");
+    writeFileSync(join(workspaceOf(fixture), "docs", "secret.md"), "# Secret\n");
+    symlinkSync("../secret.md", join(specs, "linked.md"));
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/linked.md" });
+
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-symlink-1", prepareCheckout(fixture, OWN_PLAN)));
+    expect(refusal.code).toBe("document.symlink-refused");
+  });
+
+  test("still refuses a dirty supplied worktree", async () => {
+    const fixture = await seededWorkflow("pin-dirty");
+    const config = prepareCheckout(fixture, OWN_PLAN);
+    writeFileSync(join(config.worktreePath, "scratch.txt"), "uncommitted\n");
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-dirty-1", config));
+    expect(refusal.code).toBe("coordination.git-proof");
+  });
+
+  test("a consumer refuses a frozen pin the checkout no longer proves", async () => {
+    const fixture = await seededWorkflow("pin-tampered");
+    commitSpec(fixture, "tampered-spec.md", "# Tampered\n");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/tampered-spec.md" });
+    const config = prepareCheckout(fixture, OWN_PLAN);
+    const first = await preparePlan(fixture, OWN_PLAN, "pin-tampered-1", config);
+    expect(first.data.frozenInput).not.toBeNull();
+
+    // A changed blob and an unavailable commit are both drift: the consumer
+    // refuses instead of re-freezing or silently trusting the row.
+    const tampered = { commit: first.data.frozenInput!.commit, inputs: [{ path: "docs/specs/tampered-spec.md", sha256: "0".repeat(64) }] };
+    withRaw(fixture.context, (db) => {
+      db.prepare("update execution_inputs set input_pin_json = ? where workflow_id = ? and plan_id = ?")
+        .run(JSON.stringify(tampered), WORKFLOW_ID, OWN_PLAN);
+    });
+    const changed = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-tampered-2", config));
+    expect(changed.code).toBe("execution.input-pin-conflict");
+
+    withRaw(fixture.context, (db) => {
+      db.prepare("update execution_inputs set input_pin_json = ? where workflow_id = ? and plan_id = ?")
+        .run(JSON.stringify({ commit: "f".repeat(40), inputs: [] }), WORKFLOW_ID, OWN_PLAN);
+    });
+    const unavailable = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-tampered-3", config));
+    expect(unavailable.code).toBe("execution.input-pin-conflict");
   });
 });
 
@@ -1517,18 +1592,7 @@ describe("execution-concurrency: §3.1 concurrent plan operations", () => {
     );
   });
 
-  test("a catalog edit after prepare does not rewrite the recorded config", async () => {
-    const fixture = await seededWorkflow("catalog-edit-after-prepare");
-    const { context } = fixture;
-    await preparePlan(fixture, OWN_PLAN, "prepare-catalog", { workingBranch: `feature/${OWN_PLAN}` });
-    const prepared = (await readExecutionPlan(domainContext(context, fixture.coordinatorCaller), fixture.coordinator, OWN_PLAN)).data.coordination;
-    await updateCatalogEntity(context, { kind: "plan", id: OWN_PLAN }, { title: "Renamed" }, 1, {
-      operationId: "rename-own",
-      actor: "execution-coordination.test",
-    });
-    const after = (await readExecutionPlan(domainContext(context, fixture.coordinatorCaller), fixture.coordinator, OWN_PLAN)).data.coordination;
-    expect(after?.prepared).toEqual(prepared?.prepared);
-  });
+
 });
 
 /* ------------------------------------------------------------------------ *

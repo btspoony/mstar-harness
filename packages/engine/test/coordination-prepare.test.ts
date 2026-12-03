@@ -14,7 +14,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { registerCatalogEntity } from "../src/catalog.js";
 import { prepareExecutionPlan } from "../src/execution-coordination.js";
 import {
   bindExecutionSession,
@@ -52,10 +51,6 @@ async function dbPrepareFixture(deliveryKind: "development" | "verification/repo
   rmSync(join(fixture.harness, "workflows"), { recursive: true, force: true });
   (await initializeStore(context)).close();
   await ensureCollaborationAuthority(context);
-  await registerCatalogEntity(context, { kind: "plan", id: PLAN_ID, title: PLAN_ID, rootKind: "plans", relativePath: `plans/${PLAN_ID}.md` }, {
-    operationId: "register-prepare-guard-plan",
-    actor: "coordination-prepare.test",
-  });
   const caller: ExecutionCaller = { sessionId: FIXTURE_COORDINATOR_ID, role: "coordinator", workflowId: WORKFLOW_ID };
   const domain: ExecutionContext = { harnessDir: context.harnessDir, caller };
   const snapshot: WorkflowSnapshot = {

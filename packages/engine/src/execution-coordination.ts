@@ -17,11 +17,8 @@
  * `mutateExecutionPlan`.
  */
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
-import {
-  assertCatalogExecutionCommittedOn,
-  pendingRegistrationOf,
-} from "./catalog-registration.js";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { DocumentError, getDocument, type DocumentRef, type DocumentRootKind } from "./documents.js";
 import {
   CoordinationError,
   assertExactKeys,
@@ -37,24 +34,21 @@ import {
 } from "./coordination-write.js";
 import { earlierLayerObligation } from "./lint.js";
 import {
-  ExecutionPinConflictError,
   assertEvidenceInsidePlanArea,
+  assertExecutionInputPin,
   assertFeatureCheckout,
   assertIntegrationCheckout,
   assertViolationFree,
   captureGitProofWitness,
-  catalogFactsOn,
   gitObjectExists,
   gitRead,
   integrationProof,
-  pinIdentityIsProven,
   planAreaRoots,
   revalidateGitProofWitness,
-  selectCatalogPinOn,
-  type CatalogExecutionPin,
-  type CatalogFacts,
   type GitProofWitness,
 } from "./coordination.js";
+import { freezeGitInputs, type GitInputPin } from "./git-input-pin.js";
+import { checkoutRoot } from "./git-probe.js";
 import {
   IMPLEMENTED_OPERATIONS,
   assertCompletionReviewDecision,
@@ -211,6 +205,65 @@ function resolvePlanAddress(stated: string | undefined, kind: string): string {
  */
 function controlHarnessRoot(context: ExecutionContext): string {
   return canonicalizeNearestExisting(dirname(storeDbPath(context)));
+}
+
+/** The checkout whose Git facts a prepare freezes: the caller's own checkout when it has one. */
+function inputCheckoutRoot(context: ExecutionContext): string {
+  return context.checkoutRoot ?? controlHarnessRoot(context);
+}
+
+/** The document references a plan row names: its plan file plus the metadata document keys. */
+function declaredInputRefs(context: ExecutionContext, plan: PlanRow): DocumentRef[] {
+  const refs: DocumentRef[] = [];
+  if (isNonEmptyString(plan.file)) {
+    refs.push({ rootKind: "plans", path: isAbsolute(plan.file) ? plan.file : join(controlHarnessRoot(context), plan.file) });
+  }
+  const metadata = isPlainObject(plan.metadata) ? plan.metadata : {};
+  const add = (rootKind: DocumentRootKind, value: unknown): void => {
+    if (isNonEmptyString(value)) refs.push({ rootKind, path: value });
+  };
+  const addAll = (rootKind: DocumentRootKind, value: unknown): void => {
+    if (Array.isArray(value)) for (const entry of value) add(rootKind, entry);
+  };
+  add("specs", metadata.primary_spec);
+  addAll("specs", metadata.spec_refs);
+  add("iterations", metadata.iteration_compass);
+  addAll("iterations", metadata.iteration_refs);
+  return refs;
+}
+
+/**
+ * Freeze the Git-proven inputs of one plan: its plan document and the metadata
+ * documents it names, resolved through discovery (a symlinked reference is
+ * refused, never followed) and kept only when the prepare checkout holds them
+ * at HEAD. Process-local and external documents have no Git object to freeze,
+ * so they are not part of the pin; `null` means no declared input is Git-backed.
+ */
+function freezePlanInputs(context: ExecutionContext, plan: PlanRow): GitInputPin | null {
+  const repoRoot = checkoutRoot(inputCheckoutRoot(context));
+  if (repoRoot === null) return null;
+  const head = gitRead(repoRoot, ["rev-parse", "--verify", "HEAD^{commit}"]);
+  if (head === undefined) return null;
+  const paths: string[] = [];
+  for (const ref of declaredInputRefs(context, plan)) {
+    let document;
+    try {
+      document = getDocument(context, ref);
+    } catch (error) {
+      // A reference that names no document is legacy metadata, not an input;
+      // a symlink or an escaping path is still refused.
+      if (error instanceof DocumentError && (error.code === "document.missing" || error.code === "document.path-refused")) continue;
+      throw error;
+    }
+    if (isAbsolute(document.path)) continue; // no repository owns this root
+    const checkoutPath = relative(repoRoot, join(repoRoot, document.path));
+    if (checkoutPath === "" || checkoutPath.startsWith("..") || isAbsolute(checkoutPath)) continue;
+    const gitPath = checkoutPath.split(sep).join("/");
+    // Untracked and ignored documents are execution state, not Git authority.
+    if (gitRead(repoRoot, ["cat-file", "-e", `${head}:${gitPath}`]) === undefined) continue;
+    paths.push(join(repoRoot, document.path));
+  }
+  return paths.length === 0 ? null : freezeGitInputs(repoRoot, paths);
 }
 
 async function assertSparseExecutionAuthority(context: ExecutionContext, what: string): Promise<void> {
@@ -791,12 +844,12 @@ function assertWorkingBranchIsFeature(context: ExecutionContext, workingBranch: 
 
 /**
  * §3 `prepare` records the ordinary revisable execution configuration — the
- * explicit scope facts, the acceptance gate and the findings-cleanup mode — in one
- * transaction, and selects the frozen catalog input the registration pinned. It
- * is OPTIONAL: a row with no prior record completes on the same defaults, so
- * nothing downstream requires a prepare first. A later prepare revises the
- * recorded configuration, including while the row is active; the row's status,
- * progress and completion are never reset.
+ * explicit scope facts, the acceptance gate and the findings-cleanup mode — in
+ * one transaction, and freezes that plan's Git-proven inputs. It is OPTIONAL: a
+ * row with no prior record completes on the same defaults, so nothing
+ * downstream requires a prepare first. A later prepare revises the recorded
+ * configuration, including while the row is active; the row's status, progress
+ * and completion are never reset.
  *
  * §4.1 the transaction preflight validates the EFFECTIVE scope — the row's
  * recorded worktree/branch with supplied members applied — against actual
@@ -832,7 +885,7 @@ export async function prepareExecutionPlan(
       }
     },
     (witness, tx, at) => writePreparedConfig(context, resolved.read, inputs, witness, tx, at),
-    (witness, tx) => alreadyPrepared(witness.view, inputs, witness.token, tx, resolved.read),
+    (witness, tx) => alreadyPrepared(context, witness.view, inputs, witness.token, tx, resolved.read),
   );
 }
 
@@ -847,21 +900,18 @@ export async function prepareExecutionPlan(
  * preflight's, and both have already run by the time this is consulted.
  */
 function alreadyPrepared(
+  context: ExecutionContext,
   view: ExecutionPlanView,
   inputs: PreparedInputs,
   token: ExecutionToken,
   tx: ExecutionTransaction,
   read: ResolvedPlanRead,
 ): ExecutionRead<ExecutionPlanView> | undefined {
-  assertCatalogExecutionCommittedOn(tx.db, read.workflowId, pendingRegistrationOf(tx.db, read.workflowId));
   const prior = view.coordination?.prepared;
   if (prior === undefined) return undefined;
-  assertPinIdentityProven(
-    read.planId,
-    read.workflowId,
-    readExecutionSealedInput(tx, read.workflowId, read.planId).pin,
-    catalogFactsOn(tx.db, read.planId),
-  );
+  // A consumer proves the frozen input before trusting its own replay verdict.
+  const pin = readExecutionSealedInput(tx, read.workflowId, read.planId).pin;
+  if (pin !== null) assertExecutionInputPin(inputCheckoutRoot(context), pin);
   if (prior.qa_gate !== inputs.config.acceptanceGate || (inputs.findingsCleanupSupplied && prior.findings_cleanup !== inputs.config.findingsCleanup)) {
     return undefined;
   }
@@ -896,25 +946,6 @@ function effectiveScope(
   };
 }
 
-function assertPinIdentityProven(
-  planId: string,
-  workflowId: string,
-  pin: CatalogExecutionPin | null,
-  catalogFacts: CatalogFacts,
-): void {
-  if (pin === null || catalogFacts.store !== "active" || catalogFacts.storeId === null) return;
-  if (pinIdentityIsProven(pin, catalogFacts)) return;
-  throw new ExecutionPinConflictError(
-    `plan ${planId}'s recorded catalog identity names a store that is not the active catalog`,
-    {
-      workflow_id: workflowId,
-      plan_id: planId,
-      pin_store_id: pin.store_id,
-      catalog_store_id: catalogFacts.storeId,
-    },
-  );
-}
-
 /** The writing half of `prepare`, once the preflight admitted it. */
 function writePreparedConfig(
   context: ExecutionContext,
@@ -932,21 +963,7 @@ function writePreparedConfig(
     : canonicalTarget(inputs.config.worktreePath);
   const nextBranch = inputs.config.workingBranch ??
     (isNonEmptyString(storedMetadata.working_branch) ? storedMetadata.working_branch : undefined);
-  assertCatalogExecutionCommittedOn(tx.db, workflowId, pendingRegistrationOf(tx.db, workflowId));
-  const catalogFacts = catalogFactsOn(tx.db, planId);
-  const sealed = readExecutionSealedInput(tx, workflowId, planId);
-  const catalogActive = catalogFacts.store === "active" && catalogFacts.storeId !== null;
-  assertPinIdentityProven(planId, workflowId, sealed.pin, catalogFacts);
-  const selected = catalogActive
-    ? selectCatalogPinOn(catalogFacts, sealed.inputHash)
-    : sealed.pin;
-  if (catalogActive && selected === null && sealed.pin !== null) {
-    throw new ExecutionPinConflictError(
-      `plan ${planId} is pinned to catalog store ${sealed.pin.store_id}, but the active catalog no longer holds that plan entity`,
-      { workflow_id: workflowId, plan_id: planId, pin: sealed.pin, catalog_store_id: catalogFacts.storeId },
-    );
-  }
-  const pin = selected;
+  const pin = freezePlanInputs(context, plan);
   const metadata: Record<string, unknown> = { ...storedMetadata };
   if (nextWorktree !== undefined) metadata.worktree_path = nextWorktree;
   if (nextBranch !== undefined) metadata.working_branch = nextBranch;

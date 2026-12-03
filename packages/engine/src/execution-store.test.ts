@@ -26,8 +26,6 @@ import { DatabaseSync } from "node:sqlite";
 import { initializeCollaborationStore, readCollaborationAuthority, writeCollaborationBinding } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { assertExecutionSessionCurrent, resumeExecutionSession } from "./execution-session.js";
-import { registerCatalogEntity, updateCatalogEntity } from "./catalog.js";
-import { ExecutionPinConflictError, executionInputHash, type CatalogExecutionPin } from "./coordination.js";
 import {
   ExecutionError,
   assertExecutionToken,
@@ -475,7 +473,7 @@ describe("execution-schema: append-only coverage migration", () => {
         seedExecutionGraph(handle.db);
 
         const input = handle.db.prepare(
-          "insert into execution_inputs(workflow_id, plan_id, revision, input_json, input_hash, catalog_pin_json) " +
+          "insert into execution_inputs(workflow_id, plan_id, revision, input_json, input_hash, input_pin_json) " +
             "values (?, ?, 1, '{}', 'hash', null)",
         );
         expect(() => input.run("wf-1", "p-missing")).toThrow();
@@ -735,12 +733,10 @@ describe("execution-tokens: \u00A73.1 canonical value form and version tokens", 
  * C2 — one-transaction ownership and the empty execution initializer (§3/§4.1)
  * ------------------------------------------------------------------------ */
 
-/** A complete frozen catalog input identity (§1) for the read cases. */
+/** A complete frozen Git input for the read cases. */
 const FROZEN_PIN = {
-  store_id: "0f8fad5b-d9cb-469f-a165-70867728950e",
-  entity_revision: 4,
-  document_hash: "a".repeat(64),
-  relation_hash: "b".repeat(64),
+  commit: "a".repeat(40),
+  inputs: [{ path: "docs/specs/spec.md", sha256: "b".repeat(64) }],
 };
 
 /**
@@ -780,7 +776,7 @@ function seedAuthorityGraph(db: StoreDb, epoch: number, options: { stateId?: str
       "values ('wf-1', 'coordinator', 's-1', ?, 1, 'active', ?)",
   ).run(epoch, TS);
   db.prepare(
-    "insert into execution_inputs(workflow_id, plan_id, revision, input_json, input_hash, catalog_pin_json) " +
+    "insert into execution_inputs(workflow_id, plan_id, revision, input_json, input_hash, input_pin_json) " +
       "values ('wf-1', 'p-1', 1, '{}', 'input-hash', ?)",
   ).run(JSON.stringify(FROZEN_PIN));
 }
@@ -1216,14 +1212,14 @@ try {
     await expect(readExecutionState(context)).rejects.toMatchObject({ code: "store.corrupt" });
   });
 
-  test("refuses a frozen pin that is not a complete catalog execution identity", async () => {
+  test("refuses a frozen pin that is not a complete Git input identity", async () => {
     const { context, epoch } = await freshStore("read-malformed-pin");
     const writer = await openStore(context, "write");
     try {
       seedAuthorityGraph(writer.db, epoch);
       writer.db
-        .prepare("update execution_inputs set catalog_pin_json = ? where workflow_id = 'wf-1' and plan_id = 'p-1'")
-        .run(JSON.stringify({ ...FROZEN_PIN, document_hash: "" }));
+        .prepare("update execution_inputs set input_pin_json = ? where workflow_id = 'wf-1' and plan_id = 'p-1'")
+        .run(JSON.stringify({ ...FROZEN_PIN, inputs: [{ path: "/etc/passwd", sha256: "b".repeat(64) }] }));
     } finally {
       writer.close();
     }
@@ -1442,14 +1438,9 @@ describe("execution-read: the branch-doc projection refuses the rows it does rea
  * C3 — workflow creation, sealed inputs and the authoritative read (§3)
  * ------------------------------------------------------------------------ */
 
-/** A catalog plan entity, registered through the real catalog verb. */
-async function registerPlan(context: StoreContext, planId: string, title = `${planId} title`): Promise<number> {
-  const receipt = await registerCatalogEntity(
-    context,
-    { kind: "plan", id: planId, title, rootKind: "plans", relativePath: `plans/${planId}.md` },
-    { operationId: `register-${planId}`, actor: "execution-store.test" },
-  );
-  return receipt.revision;
+/** Plans are discovered from Git now: a creation binds no catalog row. */
+async function registerPlan(_context: StoreContext, _planId: string, _title?: string): Promise<number> {
+  return 1;
 }
 
 /** The trusted caller a domain verb authorizes against (§3 `ExecutionCaller`). */
@@ -1497,7 +1488,6 @@ function executionFootprint(context: StoreContext): Record<string, unknown> {
       rootRevision: scalar(db, "select revision from execution_meta where id = 1"),
       rootUpdatedAt: scalar(db, "select root_updated_at from execution_meta where id = 1"),
       storeRevision: scalar(db, "select revision from store_meta where id = 1"),
-      catalogRevision: scalar(db, "select catalog_revision from store_meta where id = 1"),
       workflows: scalar(db, "select count(*) as n from execution_workflows"),
       registry: scalar(db, "select count(*) as n from execution_registry"),
       plans: scalar(db, "select count(*) as n from execution_plans"),
@@ -1516,7 +1506,7 @@ function sealedInput(context: StoreContext, planId: string): Record<string, unkn
   try {
     return one(
       db,
-      `select input_json, input_hash, catalog_pin_json from execution_inputs where workflow_id = 'wf-1' and plan_id = '${planId}'`,
+      `select input_json, input_hash, input_pin_json from execution_inputs where workflow_id = 'wf-1' and plan_id = '${planId}'`,
     );
   } finally {
     db.close();
@@ -1599,18 +1589,18 @@ describe("execution-domain: \u00A73 workflow creation, sealed input and authorit
       ]);
       // The sealed selection is the frozen field set ONLY — status/metadata
       // progress never enters it, so reporting progress cannot move the seal.
-      expect(all(db, "select plan_id, revision, input_json, catalog_pin_json from execution_inputs order by plan_id")).toEqual([
+      expect(all(db, "select plan_id, revision, input_json, input_pin_json from execution_inputs order by plan_id")).toEqual([
         {
           plan_id: "p-1",
           revision: 1,
           input_json: '{"plan_id":"p-1","id":"p-1","title":"p-1 title","file":"plans/p-1.md"}',
-          catalog_pin_json: null,
+          input_pin_json: null,
         },
         {
           plan_id: "p-2",
           revision: 1,
           input_json: '{"plan_id":"p-2","id":"p-2","title":"p-2 title","file":"plans/p-2.md"}',
-          catalog_pin_json: null,
+          input_pin_json: null,
         },
       ]);
       const operation = one(
@@ -1913,38 +1903,6 @@ describe("execution-domain: \u00A73 workflow creation, sealed input and authorit
     expect(executionFootprint(context)).toEqual(footprint);
   });
 
-  test("refuses a selection whose catalog entity the store does not hold", async () => {
-    const { context } = await freshStore("domain-missing-catalog-entity");
-    const initialized = await readExecutionState(context);
-    const row = planRow("p-2");
-    const pin: CatalogExecutionPin = {
-      store_id: "not-this-store",
-      entity_revision: 1,
-      document_hash: executionInputHash(row, "p-2"),
-      relation_hash: "0".repeat(64),
-    };
-    const { entry, snapshot } = creationInput("wf-1", [{ ...row, metadata: { catalog_pin: pin } }]);
-    const footprint = executionFootprint(context);
-    const refusal = await createExecutionWorkflow(domainContext(context, domainCaller("wf-1")), {
-      entry,
-      snapshot,
-      expected: initialized.token,
-      operationId: "foreign-pin",
-    }).then(
-      () => {
-        throw new Error("expected the foreign-store pin to refuse creation");
-      },
-      (error: unknown) => error,
-    );
-    // §7 the retained semantic constraint is the store/ownership identity: a pin
-    // that names another store is never sealed as this store's frozen input. The
-    // recorded `document_hash` is provenance and is not compared.
-    expect(refusal).toBeInstanceOf(ExecutionPinConflictError);
-    expect((refusal as ExecutionPinConflictError).code).toBe("catalog.execution-pin-conflict");
-    expect((refusal as ExecutionPinConflictError).details.plan_id).toBe("p-2");
-    expect(executionFootprint(context)).toEqual(footprint);
-  });
-
   test("two writers on one root token commit once and conflict once, and the loser retries", async () => {
     const { context } = await freshStore("domain-contention");
     const initialized = await readExecutionState(context);
@@ -2011,52 +1969,7 @@ describe("execution-domain: \u00A73 workflow creation, sealed input and authorit
     expect(final.token).toBe(retried.token);
   });
 
-  test("an unrelated current catalog edit never rewrites the sealed input", async () => {
-    const { context } = await freshStore("domain-sealed-input");
-    const initialized = await readExecutionState(context);
-    const planRevision = await registerPlan(context, "p-1");
-    await registerPlan(context, "p-2");
-    const row = planRow("p-1");
-    // see docs/specs/architecture/collaboration-authority.md — the pin names store.db, which now carries the catalog.
-    const pin: CatalogExecutionPin = {
-      store_id: initialized.storeId,
-      entity_revision: planRevision,
-      document_hash: executionInputHash(row, "p-1"),
-      relation_hash: "0".repeat(64),
-    };
-    await createExecutionWorkflow(domainContext(context, domainCaller("wf-1")), {
-      ...creationInput("wf-1", [{ ...row, metadata: { catalog_pin: pin } }]),
-      expected: initialized.token,
-      operationId: "create-pinned",
-    });
-    // The sealed selection the read serves, read by its non-digest fields: the
-    // pin's own identity is what a catalog edit must leave alone.
-    const sealedSelection = async (): Promise<{ store_id: string; entity_revision: number }> => {
-      const sealed = sealedInput(context, "p-1");
-      const parsed = JSON.parse(String(sealed.catalog_pin_json)) as CatalogExecutionPin;
-      return { store_id: parsed.store_id, entity_revision: parsed.entity_revision };
-    };
-    const before = await sealedSelection();
-    expect(before).toEqual({ store_id: initialized.storeId, entity_revision: planRevision });
-    const catalogRevisionBefore = executionFootprint(context).catalogRevision;
 
-    // The CURRENT catalog moves: an unrelated plan entity is renamed, which
-    // bumps its entity revision and the catalog revision.
-    await updateCatalogEntity(
-      context,
-      { kind: "plan", id: "p-2" },
-      { title: "Renamed elsewhere" },
-      1,
-      { operationId: "rename-p-2", actor: "execution-store.test" },
-    );
-    expect(executionFootprint(context).catalogRevision).not.toBe(catalogRevisionBefore);
-
-    // The sealed selection is still the one captured at creation, and the
-    // authoritative read keeps serving it beside the renamed entity.
-    expect(await sealedSelection()).toEqual(before);
-    const state = await readExecutionState(context);
-    expect(state.data.workflows[0].plans[0].plan.title).toBe("p-1 title");
-  });
 
 });
 
@@ -3087,11 +3000,6 @@ async function completedLegacyPlan(label: string, options: { omitReviewBase?: bo
   }
   writeCollaborationBinding(context, await readCollaborationAuthority(context));
   const initialized = await readExecutionState(context);
-  await registerCatalogEntity(
-    context,
-    { kind: "plan", id: LEGACY_PLAN, title: `${LEGACY_PLAN} title`, rootKind: "plans", relativePath: `plans/${LEGACY_PLAN}.md` },
-    { operationId: `register-${label}`, actor: "execution-store.test" },
-  );
   const worktreePath = join(repoRoot, "wt-legacy");
   legacyGit(repoRoot, ["worktree", "add", "-q", "-b", `feature/${LEGACY_PLAN}`, worktreePath]);
   writeFileSync(join(worktreePath, "slice.txt"), "reviewed slice\n");

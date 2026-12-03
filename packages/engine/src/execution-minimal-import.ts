@@ -6,7 +6,7 @@ import { isNonEmptyString, isPlainObject } from "./coordination-write.js";
 import { rowPlanId, validatePlanRow, validateStatusV2, validateWorkflowEntry, type StatusV2Doc, type WorkflowEntry } from "./status.js";
 import { validateWorkflowSnapshot, WORKFLOW_SNAPSHOT_FILE, type WorkflowSnapshot } from "./workflow.js";
 import { CompassSkipError, convertLegacyV1Tree, DeliveryDeclarationError, MIGRATE_STATUS_FILE, type DeliveryLiftDeclarations, type LegacyV1Conversion } from "./migrate.js";
-import { ExecutionError, assertOperationId, suppliedCatalogPin, withExecutionTransaction, type ExecutionTransaction } from "./execution-store.js";
+import { ExecutionError, assertOperationId, withExecutionTransaction, type ExecutionTransaction } from "./execution-store.js";
 import { preflightUpgrade } from "./catalog-relocation.js";
 import { canonicalPath, isPathWithin, validateActivationAttestation } from "./store-activation.js";
 import { legacySnapshotInventory, projectLegacySnapshot, writeImportedExecutionWorkflow, type ImportedPlan, type ImportedSessionBinding } from "./execution-import-rows.js";
@@ -459,7 +459,7 @@ function discoverV1(
         const planRow: Record<string, unknown> = { ...(rawPlan as unknown as Record<string, unknown>), id };
         delete planRow.plan_id;
         const rawFlags = rawInventory.get(id) ?? { droppedSession: false, droppedLease: false };
-        plans.push({ id, row: planRow, pin: suppliedCatalogPin(planRow, converted.id, id), ...rawFlags });
+        plans.push({ id, row: planRow, pin: null, ...rawFlags });
       }
       // `workflows/<id>` is the canonical harness-relative registration dir —
       // an imported v1 lifecycle has no on-disk workflow directory to point at.
@@ -788,7 +788,7 @@ function discover(context: StoreContext, operator: string, acknowledgedSkips: re
         const planRow: Record<string, unknown> = { ...rawPlan, id };
         delete planRow.plan_id;
         const rawFlags = rawInventory.get(id) ?? { droppedSession: false, droppedLease: false };
-        plans.push({ id, row: planRow, pin: suppliedCatalogPin(planRow, entry.id, id), droppedSession: rawFlags.droppedSession, droppedLease: rawFlags.droppedLease });
+        plans.push({ id, row: planRow, pin: null, droppedSession: rawFlags.droppedSession, droppedLease: rawFlags.droppedLease });
       }
       if (coordinator !== null) verifyBinding(coordinator, { root, dir, workflowId: entry.id }, readTracked);
       for (const dirent of readdirSync(dir, { withFileTypes: true })) {
