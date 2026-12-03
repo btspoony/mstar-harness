@@ -8002,10 +8002,9 @@ var init_store_migrate = __esm(() => {
   HISTORY_ONLY_ABSENT_FIELDS = ["tracking", "target"];
 });
 var StoreActivationError;
-var EXECUTION_MIGRATION_VERSION;
-var CATALOG_COUNT_KEYS;
 var DECLINE_KEYS;
 var EFFECT_KEYS;
+var COMPOSITE_LEDGER_SCHEMA;
 var CONSUMER_KINDS;
 var DISPOSITIONS;
 var SESSION_STATES;
@@ -8026,10 +8025,9 @@ var init_store_activation = __esm(() => {
       this.code = code;
     }
   };
-  EXECUTION_MIGRATION_VERSION = MIGRATIONS.find((migration) => migration.name === "execution-authority")?.version ?? Number.POSITIVE_INFINITY;
-  CATALOG_COUNT_KEYS = ["catalog_entities", "catalog_links", "catalog_operations"];
   DECLINE_KEYS = ["at", "code", "details", "message"];
   EFFECT_KEYS = ["acknowledgedAt", "receipt"];
+  COMPOSITE_LEDGER_SCHEMA = MIGRATIONS[0].version;
   CONSUMER_KINDS = { cli: true, "host-plugin": true, hook: true, coordinator: true };
   DISPOSITIONS = {
     reloaded: true,
@@ -8049,6 +8047,7 @@ var init_store_activation = __esm(() => {
 var SOURCE_SCHEMA_FLOOR;
 var LIVE_SESSION_STATES;
 var LEDGER_COLUMNS;
+var SOURCE_PROJECT_COLUMNS;
 var init_collaboration_cutover = __esm(() => {
   init_collaboration_identity();
   init_collaboration_store();
@@ -8058,6 +8057,17 @@ var init_collaboration_cutover = __esm(() => {
   SOURCE_SCHEMA_FLOOR = MIGRATIONS[MIGRATIONS.length - 1].version;
   LIVE_SESSION_STATES = { active: true, suspended: true };
   LEDGER_COLUMNS = ["operation_id", "request_hash", "result_json", "committed_at"];
+  SOURCE_PROJECT_COLUMNS = [
+    "id",
+    "title",
+    "description",
+    "relative_path",
+    "lifecycle",
+    "revision",
+    "registered_at",
+    "updated_at",
+    "source_hash"
+  ];
 });
 var PLAN_OPERATION_SEMANTICS;
 var WORKFLOW_OPERATION_SEMANTICS;
@@ -9304,6 +9314,15 @@ function validateWorkflowSnapshot(doc) {
   if (doc.project !== undefined) {
     validateNonEmptyString3(violations, doc.project, "project", "workflow.snapshot.missing-project", "workflow.snapshot.invalid-project");
   }
+  if (doc.projects !== undefined) {
+    if (!Array.isArray(doc.projects) || doc.projects.length === 0) {
+      violations.push(violation6("medium", "workflow.snapshot.invalid-projects", "projects must be a non-empty array of project register ids"));
+    } else {
+      for (const projectId of doc.projects) {
+        validateNonEmptyString3(violations, projectId, "projects[]", "workflow.snapshot.missing-project", "workflow.snapshot.invalid-project");
+      }
+    }
+  }
   if (doc.completion_policy !== undefined) {
     validateNonEmptyString3(violations, doc.completion_policy, "completion_policy", "workflow.snapshot.missing-completion-policy", "workflow.snapshot.invalid-completion-policy");
   }
@@ -9778,7 +9797,7 @@ function validateAppliedMigrations(applied, migrations = MIGRATIONS) {
   return max;
 }
 function heldCollaborationTables(db, onHeld) {
-  return heldTablesAmong(db, COLLABORATION_AUTHORITY_TABLES, onHeld);
+  return heldTablesAmong(db, COLLABORATION_HELD_TABLES, onHeld);
 }
 function heldTablesAmong(db, tablesWanted, onHeld) {
   const tables = tableNamesOn(db);
@@ -10435,11 +10454,10 @@ values (1, 1, 'legacy', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 insert into projection_meta(id, generation, format_version, source_set_hash, built_at, checked_at, freshness, last_error_json)
 values (1, null, 1, null, null, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'unavailable', null);
 `;
-var SettlementAttestationNeeded;
 var MIGRATIONS;
+var BASE_AUTHORITY_TABLE_NAMES;
 var EXECUTION_TABLE_NAMES;
 var COLLABORATION_HELD_TABLES;
-var COLLABORATION_AUTHORITY_TABLES;
 var READ_OPEN_ATTEMPTS = 5;
 var READ_OPEN_BACKOFF_MS = 5;
 var dshTransactions;
@@ -10458,20 +10476,30 @@ var init_store_db = __esm(() => {
     }
   };
   RUNTIME_GLOBAL = globalThis;
-  SettlementAttestationNeeded = class SettlementAttestationNeeded extends Error {
-    holders;
-    stopped;
-    attestedAt;
-    constructor(holders, stopped, attestedAt) {
-      super("a held retired plan-PM claim needs a generated attestation");
-      this.holders = holders;
-      this.stopped = stopped;
-      this.attestedAt = attestedAt;
-      this.name = "SettlementAttestationNeeded";
-    }
-  };
   MIGRATIONS = [
     { version: 1, name: "execution-base", sql: EXECUTION_BASE_SCHEMA_SQL }
+  ];
+  BASE_AUTHORITY_TABLE_NAMES = [
+    "store_meta",
+    "store_operations",
+    "migration_receipts",
+    "legacy_input_retirement",
+    "execution_meta",
+    "execution_workflows",
+    "execution_registry",
+    "execution_plans",
+    "execution_sessions",
+    "execution_integration_leases",
+    "execution_inputs",
+    "execution_operations",
+    "execution_collaboration_intents",
+    "execution_collaboration_intents_legacy",
+    "execution_migrations",
+    "dsh_ledger_events",
+    "dsh_accepted_identities",
+    "dsh_scan_bounds",
+    "dsh_session_bindings",
+    "dsh_status_emissions"
   ];
   EXECUTION_TABLE_NAMES = [
     "execution_meta",
@@ -10497,7 +10525,6 @@ var init_store_db = __esm(() => {
     "project_bindings",
     "project_milestones"
   ];
-  COLLABORATION_AUTHORITY_TABLES = COLLABORATION_HELD_TABLES.filter((table) => table !== "catalog_operations");
   dshTransactions = new Set;
 });
 function messageOf3(error) {
@@ -10600,6 +10627,10 @@ function assertCurrentSchema(db, dbPath) {
   assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_CURRENT_COLUMNS, true);
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
 }
+function assertBatchStateSchema(db, dbPath) {
+  assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_V10_COLUMNS, true);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
+}
 function assertRemoteCacheSchema(db, dbPath) {
   assertInventory(db, dbPath, COLLABORATION_V2_TABLES, COLLABORATION_V2_COLUMNS, true);
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_V2);
@@ -10635,6 +10666,8 @@ function assertVersionInventory(db, dbPath, version) {
   const inventory = collaborationInventoryOf(version);
   if (inventory === COLLABORATION_CURRENT_COLUMNS)
     assertCurrentSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V10_COLUMNS)
+    assertBatchStateSchema(db, dbPath);
   else if (inventory === COLLABORATION_V8_COLUMNS)
     assertCatalogHomeSchema(db, dbPath);
   else if (inventory === COLLABORATION_V7_COLUMNS)
@@ -10752,14 +10785,9 @@ function assertKeyLayout(db, dbPath, layouts = COLLABORATION_KEY_LAYOUT) {
     }
   }
 }
-function hasCatalogRevision(db) {
-  return db.prepare("pragma table_info(collaboration_meta)").all().some((column) => column.name === "catalog_revision");
-}
 function readMeta2(db) {
-  const withCatalog = hasCatalogRevision(db);
-  const record = db.prepare("select repository_key, mode, store_id, authority_state, authority_epoch, revision" + (withCatalog ? ", catalog_revision" : "") + " from collaboration_meta where id = 1").get();
-  const catalogRevision = withCatalog ? record?.catalog_revision : 0;
-  if (record === undefined || typeof record.repository_key !== "string" || record.mode !== "local" && record.mode !== "mirror" && record.mode !== "remote" || typeof record.store_id !== "string" || record.authority_state !== "staged" && record.authority_state !== "active" || typeof record.authority_epoch !== "number" || typeof record.revision !== "number" || typeof catalogRevision !== "number") {
+  const record = db.prepare("select repository_key, mode, store_id, authority_state, authority_epoch, revision from collaboration_meta where id = 1").get();
+  if (record === undefined || typeof record.repository_key !== "string" || record.mode !== "local" && record.mode !== "mirror" && record.mode !== "remote" || typeof record.store_id !== "string" || record.authority_state !== "staged" && record.authority_state !== "active" || typeof record.authority_epoch !== "number" || typeof record.revision !== "number") {
     throw new StoreError("collaboration.unreadable", "collaboration_meta is missing or malformed; the repository binding cannot be verified. Nothing was modified.");
   }
   return {
@@ -10768,19 +10796,19 @@ function readMeta2(db) {
     storeId: record.store_id,
     state: record.authority_state,
     epoch: record.authority_epoch,
-    revision: record.revision,
-    catalogRevision
+    revision: record.revision
   };
 }
 function validateCollaborationMigrations(applied) {
-  const version = validateAppliedMigrations(applied, COLLABORATION_MIGRATIONS);
   for (const row of applied) {
     const compiled = COLLABORATION_MIGRATIONS.find((migration) => migration.version === row.version);
+    if (compiled === undefined)
+      continue;
     if (row.name !== compiled.name || row.checksum !== migrationChecksum2(compiled)) {
       throw new StoreError("store.corrupt", `The collaboration store records a v${String(row.version)} "${row.name}" migration that is not this build's ` + `compiled "${compiled.name}" migration; the lane is refused rather than trusted on unknown bytes. ` + `Nothing was modified.`, { migration: row.version, recordedChecksum: row.checksum, compiledChecksum: migrationChecksum2(compiled) });
     }
   }
-  return version;
+  return validateAppliedMigrations(applied, COLLABORATION_MIGRATIONS);
 }
 function admit(db, location, expected, requirement, options = {}) {
   try {
@@ -10804,8 +10832,7 @@ function admit(db, location, expected, requirement, options = {}) {
       epoch: meta.epoch,
       state: meta.state,
       schemaVersion,
-      revision: meta.revision,
-      catalogRevision: meta.catalogRevision
+      revision: meta.revision
     };
     if (requirement === "active" && authority.state !== "active")
       throw notActive(location.dbPath, authority.state);
@@ -10875,6 +10902,8 @@ function collaborationInventoryOf(version) {
     return COLLABORATION_V7_COLUMNS;
   if (version < COLLABORATION_REMOTE_BATCH_SCHEMA.version)
     return COLLABORATION_V8_COLUMNS;
+  if (version < COLLABORATION_CATALOG_FREE_SCHEMA.version)
+    return COLLABORATION_V10_COLUMNS;
   return COLLABORATION_CURRENT_COLUMNS;
 }
 function bindingPath(context) {
@@ -11839,6 +11868,61 @@ alter table remote_outbox add column migration_key text;
 create index remote_outbox_migration_key on remote_outbox(project_key, migration_key) where migration_key is not null;
 `;
 var COLLABORATION_REMOTE_BATCH_SCHEMA;
+var COLLABORATION_CATALOG_FREE_V11_SQL = `
+create table collaboration_operations_catalog_free_stage(
+  key_space text not null check (key_space in ('standalone','composite')),
+  operation_id text not null,
+  execution_store_id text,
+  execution_epoch integer,
+  request_hash text not null,
+  result_json text not null,
+  collaboration_revision integer,
+  committed_at text not null,
+  check (
+    (key_space = 'standalone' and execution_store_id is null and execution_epoch is null
+      and collaboration_revision is null)
+    or (key_space = 'composite' and execution_store_id is not null and execution_epoch is not null
+      and collaboration_revision is not null)
+  )
+);
+insert into collaboration_operations_catalog_free_stage(
+  key_space, operation_id, execution_store_id, execution_epoch, request_hash, result_json, collaboration_revision,
+  committed_at
+)
+select key_space, operation_id, execution_store_id, execution_epoch, request_hash, result_json, collaboration_revision,
+       committed_at
+from collaboration_operations;
+drop table collaboration_operations;
+alter table collaboration_operations_catalog_free_stage rename to collaboration_operations;
+create unique index collaboration_operations_standalone
+  on collaboration_operations(operation_id) where key_space = 'standalone';
+create unique index collaboration_operations_composite
+  on collaboration_operations(execution_store_id, execution_epoch, operation_id) where key_space = 'composite';
+create table cutover_publications_catalog_free_stage(
+  manifest_id text primary key,
+  phase text not null check (phase in ('verified','source-fenced','active')),
+  source_store_id text not null,
+  source_epoch integer not null,
+  source_schema_version integer not null,
+  source_revision integer not null,
+  manifest_digest text not null,
+  target_store_id text not null,
+  target_epoch integer not null,
+  verified_at text not null,
+  fenced_at text,
+  activated_at text
+);
+insert into cutover_publications_catalog_free_stage(
+  manifest_id, phase, source_store_id, source_epoch, source_schema_version, source_revision, manifest_digest,
+  target_store_id, target_epoch, verified_at, fenced_at, activated_at
+)
+select manifest_id, phase, source_store_id, source_epoch, source_schema_version, source_revision, manifest_digest,
+       target_store_id, target_epoch, verified_at, fenced_at, activated_at
+from cutover_publications;
+drop table cutover_publications;
+alter table cutover_publications_catalog_free_stage rename to cutover_publications;
+`;
+var COLLABORATION_CATALOG_FREE_SCHEMA;
 var COLLABORATION_MIGRATIONS;
 var COLLABORATION_REMOTE_TABLES;
 var COLLABORATION_OUTBOX_TABLES;
@@ -11858,6 +11942,7 @@ var COLLABORATION_V5_ROUTE_COLUMNS;
 var COLLABORATION_V6_COLUMNS;
 var COLLABORATION_V7_COLUMNS;
 var COLLABORATION_V8_COLUMNS;
+var COLLABORATION_V10_COLUMNS;
 var COLLABORATION_CURRENT_COLUMNS;
 var COLLABORATION_KEY_LAYOUT_V2;
 var COLLABORATION_KEY_LAYOUT_OUTBOX;
@@ -11938,6 +12023,11 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
     name: "collaboration-remote-batch",
     sql: COLLABORATION_REMOTE_BATCH_V9_SQL
   };
+  COLLABORATION_CATALOG_FREE_SCHEMA = {
+    version: 11,
+    name: "collaboration-catalog-free",
+    sql: COLLABORATION_CATALOG_FREE_V11_SQL
+  };
   COLLABORATION_MIGRATIONS = [
     COLLABORATION_SCHEMA,
     COLLABORATION_REMOTE_SCHEMA,
@@ -11948,7 +12038,8 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
     COLLABORATION_ROADMAP_REMOVAL_SCHEMA,
     COLLABORATION_CATALOG_HOME_SCHEMA,
     COLLABORATION_REMOTE_BATCH_SCHEMA,
-    COLLABORATION_BATCH_STATE_SCHEMA
+    COLLABORATION_BATCH_STATE_SCHEMA,
+    COLLABORATION_CATALOG_FREE_SCHEMA
   ];
   COLLABORATION_REMOTE_TABLES = [
     "remote_bindings",
@@ -12321,7 +12412,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
       "source_hash"
     ]
   };
-  COLLABORATION_CURRENT_COLUMNS = {
+  COLLABORATION_V10_COLUMNS = {
     ...COLLABORATION_V8_COLUMNS,
     remote_outbox: [...COLLABORATION_V8_COLUMNS.remote_outbox, "batch_id", "migration_key"],
     remote_outbox_batches: [
@@ -12338,6 +12429,11 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
       "admitted_at",
       "state"
     ]
+  };
+  COLLABORATION_CURRENT_COLUMNS = {
+    ...COLLABORATION_V10_COLUMNS,
+    collaboration_operations: COLLABORATION_V1_COLUMNS.collaboration_operations.filter((column) => column !== "catalog_revision"),
+    cutover_publications: COLLABORATION_V1_COLUMNS.cutover_publications.filter((column) => column !== "source_catalog_revision")
   };
   COLLABORATION_KEY_LAYOUT_V2 = [
     {
@@ -23932,7 +24028,7 @@ init_execution_store();
 init_status();
 init_workflow();
 init_store_db();
-init_activation_provisioning();
+init_collaboration_store();
 init_execution_store();
 init_store_db();
 var UNPARSEABLE_JSON = Symbol("unparseable-json");
@@ -23972,6 +24068,8 @@ init_workflow();
 init_store_db();
 init_execution_store();
 init_cross_authority_move();
+init_coordination_write();
+init_path();
 init_workflow();
 async function resolveCurrentAuthority(context) {
   const handle = await openStore(context, "read");
@@ -24201,10 +24299,16 @@ var milestoneDocument = object({
   createdAt: rfc3339,
   updatedAt: rfc3339
 }).strict();
+var projectIdentityDocument = object({
+  title: string5(),
+  description: string5().nullable(),
+  lifecycle: _enum(["active", "archived", "superseded"])
+}).strict();
 var projectDocument = object({
   projectId: string5(),
   milestones: array(milestoneDocument)
 }).strict();
+var snapshotProjectDocument = projectDocument.extend({ identity: projectIdentityDocument }).strict();
 var remoteSnapshot = object({
   asOf: rfc3339,
   coverage: union([
@@ -24216,7 +24320,7 @@ var remoteSnapshot = object({
       code: string5()
     }).strict()
   ]),
-  project: projectDocument.extend({ head: array(sha256Digest).nullable(), binding: providerScope }).strict(),
+  project: snapshotProjectDocument.extend({ head: array(sha256Digest).nullable(), binding: providerScope }).strict(),
   issues: array(remoteIssue2)
 }).strict();
 var frozenEvent2 = object({
@@ -24430,13 +24534,6 @@ init_core();
 init_execution_store();
 init_store_db();
 init_store_activation();
-var EXECUTION_MIGRATION_VERSION2 = MIGRATIONS.find((migration) => migration.name === "execution-authority")?.version ?? Number.POSITIVE_INFINITY;
-var EXECUTION_COVERAGE_MIGRATION_VERSION = MIGRATIONS.find((migration) => migration.name === "execution-coverage-column")?.version ?? Number.POSITIVE_INFINITY;
-var DSH_MIGRATION_VERSION = MIGRATIONS.find((migration) => migration.name === "dsh-host-ledgers")?.version ?? Number.POSITIVE_INFINITY;
-var EXECUTION_COORDINATOR_ONLY_MIGRATION_VERSION = MIGRATIONS.find((migration) => migration.name === "execution-coordinator-only")?.version ?? Number.POSITIVE_INFINITY;
-var DSH_LEGACY_PROVENANCE_MIGRATION_VERSION = MIGRATIONS.find((migration) => migration.name === "dsh-ledger-legacy-provenance")?.version ?? Number.POSITIVE_INFINITY;
-var EXECUTION_INTENTS_MIGRATION_VERSION = MIGRATIONS.find((migration) => migration.name === "execution-collaboration-intents")?.version ?? Number.POSITIVE_INFINITY;
-var EXECUTION_LEGACY_INTENTS_MIGRATION_VERSION = MIGRATIONS.find((migration) => migration.name === "catalog-relocation")?.version ?? Number.POSITIVE_INFINITY;
 init_recovery_intent();
 
 // hooks/src/mstar-write-gate.ts
