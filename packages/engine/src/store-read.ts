@@ -48,7 +48,7 @@ import {
   type RemoteReadView,
 } from "./collaboration-remote-read.js";
 import { resolveCollaborationLocation, type CollaborationLocation } from "./collaboration-identity.js";
-import { getDocument, listDocuments, type DocumentSummary } from "./documents.js";
+import { getDocument, listDocuments, type DocumentFailure, type DocumentSummary } from "./documents.js";
 import { ProjectionError, refreshProjections, type ProjectionFreshness, type SourceDiagnostic } from "./projection.js";
 import { SddScriptError } from "./sdd.js";
 import { openStore, readStoreAuthority, StoreError, type StoreContext, type StoreDb, type StoreHandle } from "./store-db.js";
@@ -60,8 +60,8 @@ import { isPlainObject } from "./coordination-write.js";
 import { canonicalizeNearestExisting } from "./path.js";
 import { WORKFLOW_TERMINAL_STATUSES } from "./workflow.js";
 
-/** Refusal codes the read boundary itself raises (both already frozen). */
-export type StoreReadErrorCode = "store.not-active" | "store.read-unstable";
+/** Refusal codes the read boundary itself raises. */
+export type StoreReadErrorCode = "store.not-active" | "store.read-unstable" | "store.read-corpus-unavailable";
 
 /** Typed refusal for a read the store cannot serve. */
 export class StoreReadError extends Error {
@@ -114,16 +114,27 @@ export type ReadEnvelope<T> = {
   execution: ExecutionObservation | null;
 };
 
-function documentTokenOf(context: StoreContext): string {
-  const entries = listDocuments(context).map(
-    (document) => `${document.rootKind}\u0000${document.path}\u0000${document.sha256}`,
-  );
-  return createHash("sha256").update(entries.sort().join("\n")).digest("hex");
+type DocumentSnapshot = { token: string; documents: readonly DocumentSummary[] };
+
+function discoverDocuments(context: StoreContext): DocumentSnapshot {
+  const failures: DocumentFailure[] = [];
+  const documents = listDocuments(context, { onFailure: (failure) => failures.push(failure) });
+  const [first] = failures;
+  if (first !== undefined) {
+    throw new StoreReadError(
+      "store.read-corpus-unavailable",
+      `${failures.length} corpus location(s) could not be read, so no complete document set exists to serve ` +
+        `(first: ${first.rootKind} ${first.path}: [${first.code}] ${first.message}). Fix the corpus and retry the read.`,
+    );
+  }
+  const entries = documents.map((document) => `${document.rootKind}\u0000${document.path}\u0000${document.sha256}`);
+  return { token: createHash("sha256").update(entries.sort().join("\n")).digest("hex"), documents };
 }
 
 /** The handles one view's synchronous work is composed from. */
 export type StoreReadSources = {
   context: StoreContext;
+  documents: readonly DocumentSummary[];
   collaboration: CollaborationStoreHandle | null;
   remote: RemoteReadView | null;
   execution: StoreHandle | null;
@@ -554,25 +565,23 @@ function readProjectionBlock(db: StoreDb): ReadProjection {
 // ---------------------------------------------------------------------------
 
 /**
- * Read one view, bracketed by two document-set scans: the page rows and the
- * envelope's `documentToken` must describe the SAME discovered set. A document
- * edit that lands after the rows were produced but before the token was taken
- * would otherwise pair stale rows with a fresh token, and a paged reader would
- * accept the splice. One retry settles a one-shot edit; a set that keeps moving
- * is refused rather than answered.
+ * Read one view over ONE corpus discovery: the view's document facts and the
+ * envelope's `documentToken` come from the same scan, so a paged reader cannot
+ * pair rows with a set they were not read from. A second scan after the view
+ * detects movement; a one-shot edit settles on one retry, and a set that keeps
+ * moving is refused rather than answered.
  */
 export async function withStoreRead<T>(context: StoreContext, query: StoreReadQuery<T>): Promise<ReadEnvelope<T>> {
-  let token = "";
+  let snapshot = discoverDocuments(context);
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const before = documentTokenOf(context);
-    const envelope = await withStoreReadOnce(context, query);
-    const after = documentTokenOf(context);
-    if (before === after) return { ...envelope, documentToken: before };
-    token = after;
+    const envelope = await withStoreReadOnce(context, query, snapshot.documents);
+    const after = discoverDocuments(context);
+    if (snapshot.token === after.token) return { ...envelope, documentToken: snapshot.token };
+    snapshot = after;
   }
   throw new StoreReadError(
     "store.read-unstable",
-    `the discovered document set changed while the view was read (settled at ${token}); the rows and the change ` +
+    `the discovered document set changed while the view was read (settled at ${snapshot.token}); the rows and the change ` +
       "token cannot be joined across two scans. Retry the read.",
   );
 }
@@ -588,7 +597,11 @@ export async function withStoreRead<T>(context: StoreContext, query: StoreReadQu
  * empty result set or a placeholder total. An optional source that cannot be
  * opened is disclosed as unavailable.
  */
-async function withStoreReadOnce<T>(context: StoreContext, query: StoreReadQuery<T>): Promise<ReadEnvelope<T>> {
+async function withStoreReadOnce<T>(
+  context: StoreContext,
+  query: StoreReadQuery<T>,
+  documents: readonly DocumentSummary[],
+): Promise<ReadEnvelope<T>> {
   const declared =
     typeof query === "object" &&
     query !== null &&
@@ -670,7 +683,7 @@ async function withStoreReadOnce<T>(context: StoreContext, query: StoreReadQuery
             : { asOf: null, code: executionCode };
       const projection = executionHandle === null ? unobservedProjection() : readProjectionFor(executionHandle);
 
-      const result = query.run({ context, collaboration: collaborationHandle, remote: remoteView, execution: executionHandle });
+      const result = query.run({ context, documents, collaboration: collaborationHandle, remote: remoteView, execution: executionHandle });
       const withGap: CollaborationObservation | null =
         collaboration !== null && result.collaborationGap !== undefined && collaboration.completeness !== "unavailable"
           ? { ...collaboration, completeness: "partial", code: result.collaborationGap }
@@ -1491,19 +1504,20 @@ function iterationOfCompass(path: string): string {
   return parts[parts.length - 2] ?? path;
 }
 
-function iterationDocuments(context: StoreContext): Map<string, DocumentIdentityDTO> {
+function iterationDocuments(sources: StoreReadSources): Map<string, DocumentIdentityDTO> {
   const byId = new Map<string, DocumentIdentityDTO>();
-  for (const summary of listDocuments(context, { rootKinds: ["iterations"] })) {
-    if (summary.documentKind !== "compass") continue;
+  for (const summary of sources.documents) {
+    if (summary.rootKind !== "iterations" || summary.documentKind !== "compass") continue;
     const iterationId = iterationOfCompass(summary.path);
     if (!byId.has(iterationId)) byId.set(iterationId, toDocumentIdentity(summary));
   }
   return byId;
 }
 
-function planDocuments(context: StoreContext): Map<string, DocumentIdentityDTO[]> {
+function planDocuments(sources: StoreReadSources): Map<string, DocumentIdentityDTO[]> {
   const byId = new Map<string, DocumentIdentityDTO[]>();
-  for (const summary of listDocuments(context, { rootKinds: ["plans"] })) {
+  for (const summary of sources.documents) {
+    if (summary.rootKind !== "plans") continue;
     const planId = (summary.path.split("/").pop() ?? summary.path).replace(/\.md$/i, "");
     const list = byId.get(planId) ?? [];
     list.push(toDocumentIdentity(summary));
@@ -1928,8 +1942,8 @@ function readWorkflowList(
 
   const scoped = generated.workflows.filter((workflow) => workflow.active_registration);
   const page = scoped.slice(offset, offset + limit);
-  const compasses = iterationDocuments(sources.context);
-  const plans = planDocuments(sources.context);
+  const compasses = iterationDocuments(sources);
+  const plans = planDocuments(sources);
   return {
     items: page.map((workflow) =>
       toWorkflowDTO(sources.context, workflow, plansByWorkflow.get(workflow.id) ?? [], generated.leases, compasses, plans, generated.planFiles),
@@ -1947,7 +1961,7 @@ function readWorkflowDetail(sources: StoreReadSources, filters: DashboardFilters
   const workflow = generated.workflows.find((row) => row.id === id);
   if (workflow === undefined) return null;
   const plans = generated.plans.filter((plan) => plan.workflow_id === id);
-  return toWorkflowDTO(sources.context, workflow, plans, generated.leases, iterationDocuments(sources.context), planDocuments(sources.context), generated.planFiles);
+  return toWorkflowDTO(sources.context, workflow, plans, generated.leases, iterationDocuments(sources), planDocuments(sources), generated.planFiles);
 }
 
 // ---------------------------------------------------------------------------
@@ -2099,8 +2113,8 @@ function gateStepOf(
   return plans.length > 0 && plans.every((plan) => plan.execution?.status === "Done") ? 3 : 2;
 }
 
-function orderedIterations(context: StoreContext): Array<[string, DocumentIdentityDTO]> {
-  return [...iterationDocuments(context).entries()].sort((left, right) => {
+function orderedIterations(sources: StoreReadSources): Array<[string, DocumentIdentityDTO]> {
+  return [...iterationDocuments(sources).entries()].sort((left, right) => {
     if (left[1].title !== right[1].title) return left[1].title < right[1].title ? -1 : 1;
     return left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0;
   });
@@ -2110,10 +2124,10 @@ function readIterationList(sources: StoreReadSources, filters: DashboardFilters)
   const db = executionSource(sources);
   const { limit, offset } = paging(filters.limit, filters.offset);
   const generated = readGeneratedRows(db);
-  const all = orderedIterations(sources.context);
+  const all = orderedIterations(sources);
   const compassByIteration = compassesByIteration(generated);
   const planIds = iterationMembershipPlanIds(compassByIteration, all.map(([iterationId]) => iterationId));
-  const planDocs = planDocuments(sources.context);
+  const planDocs = planDocuments(sources);
   const page = all.slice(offset, offset + limit);
   return {
     items: page.map(([iterationId, document]) =>
@@ -2128,11 +2142,11 @@ function readIterationDetail(sources: StoreReadSources, filters: DashboardFilter
   const iterationId = requireId(filters, "iteration-detail");
   const generated = readGeneratedRows(db);
   const compassByIteration = compassesByIteration(generated);
-  const document = iterationDocuments(sources.context).get(iterationId) ?? null;
+  const document = iterationDocuments(sources).get(iterationId) ?? null;
   const compassRow = compassByIteration.get(iterationId);
   if (document === null && compassRow === undefined) return null;
   const planIds = iterationMembershipPlanIds(compassByIteration, [iterationId]).get(iterationId) ?? [];
-  return composeIteration(sources.context, iterationId, document, generated, compassRow, planIds, planDocuments(sources.context), generated.planFiles);
+  return composeIteration(sources.context, iterationId, document, generated, compassRow, planIds, planDocuments(sources), generated.planFiles);
 }
 
 // ---------------------------------------------------------------------------

@@ -103,6 +103,9 @@ const PROCESS_ROOTS: Record<DocumentRootKind, boolean> = {
 };
 const COMPASS_FILE = "delivery-compass.md";
 
+/** Largest document discovery loads; a bigger file is reported as unreadable, never hashed whole. */
+export const MAX_DOCUMENT_BYTES = 1024 * 1024;
+
 const NO_PATHS: ReadonlySet<string> = new Set();
 
 type RootGit = { repoRoot: string; commit: string | null; tracked: ReadonlySet<string>; changed: ReadonlySet<string> };
@@ -123,7 +126,7 @@ export function listDocuments(context: StoreContext, options: ListDocumentsOptio
       continue;
     }
     const git = rootGit(root.path, rootKind);
-    for (const file of collectDocumentFiles(root.path, rootKind, "", options.onFailure)) {
+    for (const file of collectDocumentFiles(root.path, rootKind, "", git, options.onFailure)) {
       const absolute = join(root.path, file);
       const read = readDocumentFile(absolute, rootKind, root.path, git, options.onFailure);
       if (read === null) continue;
@@ -183,9 +186,11 @@ export function getDocument(context: StoreContext, ref: DocumentRef): DocumentDe
       throw new DocumentError("document.symlink-refused", `${ref.rootKind}:${ref.path} is reached through the symlink ${relative(root.path, current)}; discovery never follows symlinks, so pass a path that crosses none`);
     }
   }
-  const read = readDocumentFile(target, ref.rootKind, root.path, git, undefined);
+  const failures: DocumentFailure[] = [];
+  const read = readDocumentFile(target, ref.rootKind, root.path, git, (failure) => failures.push(failure));
   if (read === null) {
-    throw new DocumentError("document.unreadable", `${ref.rootKind}:${ref.path} is not a readable regular file; fix filesystem access and retry`);
+    const reason = failures[0]?.message ?? "is not a readable regular file; fix filesystem access and retry";
+    throw new DocumentError("document.unreadable", `${ref.rootKind}:${ref.path}: ${reason}`);
   }
   const { summary, frontmatterText, frontmatter, body } = describe(ref.rootKind, target, read, git);
   return { ...summary, frontmatterText, frontmatter, body };
@@ -292,6 +297,7 @@ function collectDocumentFiles(
   root: string,
   rootKind: DocumentRootKind,
   relativeDir: string,
+  git: RootGit | null,
   onFailure: ((failure: DocumentFailure) => void) | undefined,
 ): string[] {
   const dir = relativeDir === "" ? root : join(root, relativeDir);
@@ -310,12 +316,27 @@ function collectDocumentFiles(
   }
   const files: string[] = [];
   for (const entry of entries) {
-    if (entry.isSymbolicLink()) continue;
     const child = relativeDir === "" ? entry.name : `${relativeDir}/${entry.name}`;
-    if (entry.isDirectory()) files.push(...collectDocumentFiles(root, rootKind, child, onFailure));
+    if (entry.isSymbolicLink()) {
+      onFailure?.({
+        rootKind,
+        path: documentPath(join(root, child), git),
+        code: "document.symlink-refused",
+        message: "the entry is a symlink; discovery never follows symlinks, so declare a real file",
+      });
+      continue;
+    }
+    if (entry.isDirectory()) files.push(...collectDocumentFiles(root, rootKind, child, git, onFailure));
     else if (entry.isFile()) {
       const lower = entry.name.toLowerCase();
       if (lower.endsWith(".md") && ORDINARY_FILES[lower] !== true) files.push(child);
+    } else {
+      onFailure?.({
+        rootKind,
+        path: documentPath(join(root, child), git),
+        code: "document.unreadable",
+        message: "the entry is not a regular file or directory; discovery reads neither",
+      });
     }
   }
   return files.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
@@ -328,19 +349,28 @@ function readDocumentFile(
   git: RootGit | null,
   onFailure: ((failure: DocumentFailure) => void) | undefined,
 ): DocumentRead | null {
+  const fail = (message: string): null => {
+    onFailure?.({ rootKind, path: documentPath(absolute, git), code: "document.unreadable", message });
+    return null;
+  };
+  let info;
   try {
-    if (!lstatSync(absolute).isFile()) return null;
+    info = lstatSync(absolute);
+  } catch (error) {
+    return fail(`the document could not be read (${(error as NodeJS.ErrnoException).code ?? "unknown error"}); fix filesystem access and retry`);
+  }
+  if (!info.isFile()) return fail("the entry is not a regular file; discovery reads regular files only");
+  if (info.size > MAX_DOCUMENT_BYTES) {
+    return fail(`the document is larger than ${MAX_DOCUMENT_BYTES} bytes; split it or raise the bound before reading it`);
+  }
+  try {
     const bytes = readFileSync(absolute);
+    if (bytes.length > MAX_DOCUMENT_BYTES) {
+      return fail(`the document grew past ${MAX_DOCUMENT_BYTES} bytes while it was read; retry once it stops changing`);
+    }
     return { bytes, text: bytes.toString("utf8") };
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    onFailure?.({
-      rootKind,
-      path: documentPath(absolute, git),
-      code: "document.unreadable",
-      message: `the document could not be read (${code ?? "unknown error"}); fix filesystem access and retry`,
-    });
-    return null;
+    return fail(`the document could not be read (${(error as NodeJS.ErrnoException).code ?? "unknown error"}); fix filesystem access and retry`);
   }
 }
 
