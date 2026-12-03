@@ -929,7 +929,7 @@ describe("projection publication and last-good handling", () => {
   });
 
 
-  test("a compass written between capture and publication cannot be published as current", async () => {
+  test("a compass written between capture and publication is published, never omitted as current", async () => {
     const f = await fixture("forked-snapshot-");
     const report = await refreshProjections(f.context, {
       beforePublish: async (attempt) => {
@@ -937,16 +937,14 @@ describe("projection publication and last-good handling", () => {
         await seedIteration(f, "iter-fork");
       },
     });
+    // The document appeared after the first capture: the publication re-reads
+    // the corpus and publishes the set it actually found, so a document that
+    // exists is never reported current while missing from the generation.
     expect(report.published).toBe(true);
     expect(report.freshness).toBe("current");
-    // The capture was taken before the document existed, so this publication
-    // cannot claim it ...
-    expect(report.sources.map((source) => source.sourceKey)).not.toContain(
+    expect(report.sources.map((source) => source.sourceKey)).toContain(
       "compass:iterations:.mstar/iterations/iter-fork/delivery-compass.md",
     );
-    expect((await projections(f)).compasses.map((compass) => compass.iteration_id)).not.toContain("iter-fork");
-    // ... and the next refresh publishes the corpus as it now is.
-    await refreshProjections(f.context);
     expect((await projections(f)).compasses.map((compass) => compass.iteration_id)).toContain("iter-fork");
   });
 

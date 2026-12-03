@@ -1,8 +1,8 @@
 /** see packages/engine/src/store-read.test.ts - store-read.test.ts -- proof for the issue-store read boundary (contract §6). Every case runs against the real read boundary, the real issue/collaboration modules, the real projection refresh, the real migration runner and the real `node:sqlite` driver in a per-test temporary harness root. No mock database exists anywhere in this proof. Covered here: - one request = one read handle and ONE read transaction: a concurrent writer (its own connection, committing during the transaction) cannot change what the envelope's view data or revisions report; - the issue views answer exactly what the issue domain's own readers answer, with stable ordering and pagination; - old-generation disclosure survives current issue edits, and an issue-only read never triggers the refresh; - unknown historical dates are counted and disclosed, never imputed into a bucket; - every terminal disposition counts as retired (no "fixed"/"resolved" metric), with the authoritative current open count reported separately; - projected workflow/iteration DTOs join the catalog by id and disclose a missing link or pin as a badge instead of guessing; - an unavailable projection is disclosed as unavailable, not as zero work; - a store that cannot be served (missing, staged) fails instead of returning an empty result set. */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { dirname, join } from "node:path";
-import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
@@ -16,6 +16,7 @@ import { queryMilestones, type MilestoneRead } from "./milestone-store.js";
 import { assertPlanFindingsCurrent, findingsCleanupGate, observePlanFindings, readProjectBinding, registerProject as registerProjectIdentity } from "./project.js";
 import { captureProjectionSources, refreshProjections } from "./projection.js";
 import { createExecutionWorkflow, readExecutionState, type ExecutionCaller } from "./execution-store.js";
+import { executionInputHash, executionInputSelection } from "./coordination.js";
 import { planFrontMatter } from "./plan-frontmatter.test-support.js";
 import { initializeStore, openStore, storeDbPath, type StoreContext, type StoreDb } from "./store-db.js";
 import {
@@ -153,6 +154,53 @@ function planDocument(planId: string, title: string): string {
   return planFrontMatter(planId, `# ${title}\n`, { title });
 }
 
+/** Commit the workspace and answer the commit the documents now belong to. */
+function commitAll(dir: string, message: string): string {
+  execFileSync("git", ["add", "-A"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
+  execFileSync(
+    "git",
+    ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message],
+    { cwd: dir, stdio: ["ignore", "ignore", "ignore"] },
+  );
+  return execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir }).toString().trim();
+}
+
+function sha256OfFile(path: string): string {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+/**
+ * Freeze one plan row to a real Git commit plus the repository-relative plan
+ * path and its blob hash — the same facts a prepare writes — so the read join's
+ * `inputPinCommit` is proven against a non-null pin.
+ */
+function seedGitPin(
+  db: StoreDb,
+  workflowId: string,
+  planId: string,
+  pin: { commit: string; path: string; sha256: string },
+): void {
+  const row = db.prepare("select state_json from execution_plans where workflow_id = ? and plan_id = ?").get(workflowId, planId) as
+    | { state_json: string }
+    | undefined;
+  if (row === undefined) throw new Error(`fixture: execution_plans(${workflowId},${planId}) is missing`);
+  const state = JSON.parse(row.state_json);
+  // Creation already sealed the selection with a null pin; freezing inputs
+  // replaces the pin on that same row.
+  db.prepare(
+    "insert into execution_inputs(workflow_id, plan_id, revision, input_json, input_hash, input_pin_json) values (?, ?, 1, ?, ?, ?) " +
+      "on conflict(workflow_id, plan_id) do update set input_json = excluded.input_json, input_hash = excluded.input_hash, " +
+      "input_pin_json = excluded.input_pin_json",
+  ).run(
+    workflowId,
+    planId,
+    JSON.stringify(executionInputSelection(state, planId)),
+    executionInputHash(state, planId),
+    JSON.stringify({ commit: pin.commit, inputs: [{ path: pin.path, sha256: pin.sha256 }] }),
+  );
+  db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
+}
+
 /** A compass document: discovery names it and its frontmatter is the plan membership. */
 function compassDocument(iterationId: string, plans: string[]): string {
   return [
@@ -261,7 +309,9 @@ const COMPASS_DOC = [
 ].join("\n");
 
 /** A workspace with a published projection generation 1: one plan workflow whose plan document is on disk, an iteration with a compass document and a collaboration project. */
-async function projectedWorkspace(name: string): Promise<Fixture & { generation: number }> {
+async function projectedWorkspace(name: string): Promise<
+  Fixture & { generation: number; pin: { commit: string; path: string; sha256: string } }
+> {
   const fixture = await workspace(name);
   const { context } = fixture;
 
@@ -272,6 +322,11 @@ async function projectedWorkspace(name: string): Promise<Fixture & { generation:
   );
   writeDocument(fixture.harness, "plans/wf-read.md", planDocument("wf-read", "Plan wf-read"));
   writeDocument(fixture.harness, "iterations/iter-read/delivery-compass.md", COMPASS_DOC);
+  const pin = {
+    commit: commitAll(fixture.dir, "fixture: plan and compass documents"),
+    path: ".mstar/plans/wf-read.md",
+    sha256: sha256OfFile(join(fixture.harness, "plans", "wf-read.md")),
+  };
 
   // The pre-activation file route is retired (issue #428): the projection's
   // execution-ROW source is the ACTIVE execution graph, built here through the
@@ -303,12 +358,13 @@ async function projectedWorkspace(name: string): Promise<Fixture & { generation:
       holder: "session-2", claimed_at: STARTED_AT, plan_id: "wf-read",
       source_branch: "feature/wf-read", target_branch: "main",
     }));
-    executionHandle.db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
+    // A real prepare freezes the plan to its Git commit; the read join discloses it.
+    seedGitPin(executionHandle.db, "wf-read", "wf-read", pin);
   } finally { executionHandle.close(); }
 
   const report = await refreshProjections(context);
   if (report.generation === null) throw new Error(`fixture: projection not published (${report.freshness})`);
-  return { ...fixture, generation: report.generation };
+  return { ...fixture, generation: report.generation, pin };
 }
 
 /** A project's milestone row, inserted directly: the read side is what this suite proves. */
@@ -1079,7 +1135,7 @@ describe("projection views", () => {
   });
 
   test("workflows join their Git plan document by id and never leak a session payload", async () => {
-    const { context } = await projectedWorkspace("workflow-join-");
+    const { context, pin } = await projectedWorkspace("workflow-join-");
     const envelope = await withStoreRead(context, queryDashboard("workflows"));
     const workflow = envelope.data.items[0] as WorkflowDTO;
     expect(workflow.type).toBe("plan");
@@ -1094,7 +1150,10 @@ describe("projection views", () => {
     expect(workflow.badges).toEqual([]);
     expect(workflow.plans.map((plan) => plan.planId)).toEqual(["wf-read"]);
     expect(workflow.plans[0]?.progress).toBe("half way");
-    expect(workflow.plans[0]?.inputPinCommit).toBeNull();
+    // The frozen Git input survives the projection/read join as the commit the
+    // prepare froze, never re-read from the working tree.
+    expect(pin.commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(workflow.plans[0]?.inputPinCommit).toBe(pin.commit);
     expect(workflow.plans[0]?.document).toMatchObject({ title: "Plan wf-read" });
     expect(workflow.plans[0]?.badges).toEqual([]);
     expect(workflow.plans[0]?.leases.map((lease) => lease.kind)).toEqual(["integration-merge"]);
@@ -1183,9 +1242,16 @@ describe("projection views", () => {
   });
 
   test("a plan id shared by two workflows keeps each dashboard row's own execution state", async () => {
-    const { context, harness } = await workspace("dup-plan-id-");
+    const { dir, context, harness } = await workspace("dup-plan-id-");
     writeDocument(harness, "iterations/iter-dup/delivery-compass.md", compassDocument("iter-dup", ["wf-dup"]));
     writeDocument(harness, "plans/wf-dup.md", planDocument("wf-dup", "Plan wf-dup"));
+    // Two distinct commits: each workflow's row freezes its own, so the read
+    // must never serve one workflow's pin for the other's row.
+    const firstCommit = commitAll(dir, "fixture: dup documents");
+    writeDocument(harness, "notes.txt", "second commit\n");
+    const secondCommit = commitAll(dir, "fixture: second commit");
+    const dupPinPath = ".mstar/plans/wf-dup.md";
+    const dupPinSha = sha256OfFile(join(harness, "plans", "wf-dup.md"));
 
     // Same plan id under two different workflows: the plan workflow's own
     // execution row and the iteration workflow's row for the same plan. The
@@ -1232,7 +1298,8 @@ describe("projection views", () => {
     try {
       dupHandle.db.prepare("update execution_plans set coordination_json = ? where workflow_id = ? and plan_id = ?")
         .run(JSON.stringify({ progress: { status: "InProgress", summary: "plan-workflow progress", evidence_paths: [] } }), "wf-dup", "wf-dup");
-      dupHandle.db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
+      seedGitPin(dupHandle.db, "wf-dup", "wf-dup", { commit: firstCommit, path: dupPinPath, sha256: dupPinSha });
+      seedGitPin(dupHandle.db, "iter-dup", "wf-dup", { commit: secondCommit, path: dupPinPath, sha256: dupPinSha });
     } finally { dupHandle.close(); }
     await refreshProjections(context);
 
@@ -1240,12 +1307,14 @@ describe("projection views", () => {
     const planWorkflow = envelope.data.items.find((item) => item.id === "wf-dup") as WorkflowDTO;
     const iterationWorkflow = envelope.data.items.find((item) => item.id === "iter-dup") as WorkflowDTO;
 
-    // Each workflow keeps its own row state.
+    // Each workflow keeps its own row state and its own frozen Git pin.
     expect(planWorkflow.plans[0]?.status).toBe("InProgress");
     expect(planWorkflow.plans[0]?.progress).toBe("plan-workflow progress");
+    expect(planWorkflow.plans[0]?.inputPinCommit).toBe(firstCommit);
     expect(planWorkflow.plans[0]?.leases).toEqual([]);
 
     expect(iterationWorkflow.plans[0]?.status).toBe("Blocked");
+    expect(iterationWorkflow.plans[0]?.inputPinCommit).toBe(secondCommit);
     expect(iterationWorkflow.plans[0]?.leases).toEqual([]);
 
     // The iteration view resolves the plan's execution from the iteration's
@@ -1254,6 +1323,8 @@ describe("projection views", () => {
     expect(detail.data?.plans[0]?.execution?.workflowId).toBe("iter-dup");
     expect(detail.data?.plans[0]?.execution?.status).toBe("Blocked");
     expect(detail.data?.plans[0]?.execution?.phase).toBe("phase-3-close");
+    // The iteration's own row carries the second commit, not the plan workflow's.
+    expect(detail.data?.plans[0]?.inputPinCommit).toBe(secondCommit);
   });
 
   test("a milestone read never refreshes projections and answers for an unknown project with a refusal", async () => {
