@@ -405,14 +405,22 @@ export function workflowEntryPreDispatchCheck(input: WorkflowEntryPreDispatchInp
   }
   const deliveryPath = input.deliveryWorktreePath?.trim() ?? "";
   if (iteration) {
+    // The recorded state names the commit a (re)created checkout must carry: the
+    // recorded delivery line if a layer has landed, else the registered base a
+    // first selection starts from. The advertised argv carries ONE commit token.
+    const recordedHeadRef = input.deliveryHeadRef?.trim() ?? "";
+    const headArgument = recordedHeadRef === "" ? "<registered-branch-base-commit>" : `"${recordedHeadRef}"`;
+    const headStateNote = recordedHeadRef === ""
+      ? "Before the first layer lands, name the commit the registered branch.base resolves to."
+      : "If that recorded delivery line ref does not resolve here, restore or fetch it first.";
     if (deliveryPath === "") {
-      violations.push(violation("high", "worktree.entry.delivery-path-missing", `iteration "${input.workflowId}" has no recorded delivery_worktree_path`, `Create a fresh detached checkout at the delivery line or, before a layer has landed, at the commit the registered branch.base resolves to: \`git worktree add --detach <fresh-path> <delivery-head-ref or registered-base-commit>\` (never over an existing path), then register it through \`mstar workflow delivery-worktree --workflow ${shellQuote(input.workflowId)} --path <fresh-path>\`. A delivery checkout must be clean before entry and use; this check verifies that.`));
+      violations.push(violation("high", "worktree.entry.delivery-path-missing", `iteration "${input.workflowId}" has no recorded delivery_worktree_path`, `Create a fresh detached checkout at the recorded commit with \`git worktree add --detach <fresh-path> ${headArgument}\` (never over an existing path), then register it through \`mstar workflow delivery-worktree --workflow ${shellQuote(input.workflowId)} --path <fresh-path>\`. ${headStateNote} A delivery checkout must be clean before entry and use; this check verifies that.`));
     } else if (!existsSync(deliveryPath)) {
-      violations.push(violation("high", "worktree.entry.delivery-missing", `delivery worktree "${deliveryPath}" does not exist`, `Recreate the recorded checkout at the delivery line or, before a layer has landed, at the commit the registered branch.base resolves to: \`git worktree add --detach ${shellQuote(deliveryPath)} <delivery-head-ref or registered-base-commit>\` if that path is free, otherwise detach an existing clean checkout there; then register or verify it with \`mstar workflow delivery-worktree --workflow ${shellQuote(input.workflowId)} --path ${shellQuote(deliveryPath)}\`.`));
+      violations.push(violation("high", "worktree.entry.delivery-missing", `delivery worktree "${deliveryPath}" does not exist`, `Recreate the recorded checkout at the same commit with \`git worktree add --detach ${shellQuote(deliveryPath)} ${headArgument}\` if that path is free, otherwise detach an existing clean checkout there (\`git -C ${shellQuote(deliveryPath)} checkout --detach ${headArgument}\`); ${headStateNote} then register or verify it with \`mstar workflow delivery-worktree --workflow ${shellQuote(input.workflowId)} --path ${shellQuote(deliveryPath)}\`.`));
     } else {
       const probe = probeBranch(deliveryPath, opts);
       if ("error" in probe) violations.push(violation("high", "worktree.entry.delivery-branch-probe-failed", `cannot probe the delivery worktree: ${probe.error}`, `Inspect \`git -C ${shellQuote(deliveryPath)} rev-parse --show-toplevel\` and \`git -C ${shellQuote(deliveryPath)} branch --show-current\`; restore the accessible recorded checkout before rerunning mstar worktree check --workflow ${shellQuote(input.workflowId)} --entry.`));
-      else if (probe.branch !== "") violations.push(violation("high", "worktree.entry.delivery-branch-attached", `delivery worktree is on "${probe.branch}" \u2014 a delivery worktree is never branch-attached`, `Recreate it detached (\`git worktree add --detach ${shellQuote(deliveryPath)}\`); the delivery head ref advances through completion, not anchor repair.`));
+      else if (probe.branch !== "") violations.push(violation("high", "worktree.entry.delivery-branch-attached", `delivery worktree is on "${probe.branch}" \u2014 a delivery worktree is never branch-attached`, `Detach that clean checkout at the recorded commit (\`git -C ${shellQuote(deliveryPath)} checkout --detach ${headArgument}\`) or replace it with a fresh checkout at a new path; never add a worktree over the existing path. ${headStateNote} The delivery head ref advances through completion, not anchor repair.`));
       else {
         // Detached: when a layer has landed, the checkout must sit exactly on it.
         const headRef = input.deliveryHeadRef?.trim() ?? "";
@@ -1931,6 +1939,6 @@ export function singleReviewSnapshot(assignments: readonly QcSnapshotAssignment[
 }
 
 /** Shell-safe display of snapshot-controlled command arguments. */
-function shellQuote(value: string): string {
+export function shellQuote(value: string): string {
   return "'" + value.replaceAll("'", "'\"'\"'") + "'";
 }

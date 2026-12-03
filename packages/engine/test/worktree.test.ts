@@ -2628,7 +2628,11 @@ describe("workflowEntryPreDispatchCheck", () => {
       expect(branchRecovery).not.toContain("replacement");
       expect(branchRecovery).not.toContain("new-id");
       const attached = result.violations.find((entry) => entry.code === "worktree.entry.delivery-branch-attached");
-      expect(attached?.fix).toContain(`git worktree add --detach '${delivery}'`);
+      // A branch-attached checkout is detached in place: never an add over the
+      // path that already holds a checkout, and the commit is ONE token.
+      expect(attached?.fix).toContain(`git -C '${delivery}' checkout --detach <registered-branch-base-commit>`);
+      expect(attached?.fix).not.toContain(`git worktree add --detach '${delivery}'`);
+      expect(attached?.fix).toContain("never add a worktree over the existing path");
       expect(attached?.fix).toContain("advances through completion, not anchor repair");
       const dirtyFix = result.violations.find((entry) => entry.code === "worktree.entry.delivery-dirty")?.fix ?? "";
       expect(dirtyFix).toContain(`git -C '${delivery}' status --short`);
@@ -2647,8 +2651,21 @@ describe("workflowEntryPreDispatchCheck", () => {
     });
     expect(result.violations.map((entry) => entry.code)).toContain("worktree.entry.delivery-missing");
     expect(result.violations.map((entry) => entry.code)).toContain("worktree.main.unresolved");
-    expect(result.violations.find((entry) => entry.code === "worktree.entry.delivery-missing")?.fix).toContain("git worktree add --detach '/missing/delivery'");
+    const missingFix = result.violations.find((entry) => entry.code === "worktree.entry.delivery-missing")?.fix ?? "";
+    expect(missingFix).toContain("git worktree add --detach '/missing/delivery' <registered-branch-base-commit>");
     expect(result.violations.find((entry) => entry.code === "worktree.main.unresolved")?.fix).toContain("git worktree list --porcelain");
+    // A recorded layer ref is the check's own commit token, quoted as ONE argument.
+    const withHead = workflowEntryPreDispatchCheck({
+      workflowId: "wf",
+      workflowType: "iteration",
+      branch: { base: "main", target: "release" },
+      deliveryWorktreePath: "/missing/delivery",
+      deliveryHeadRef: "iteration-stack/wf/s1",
+      mainWorktree: null,
+      lifecycleBranches: [],
+    });
+    expect(withHead.violations.find((entry) => entry.code === "worktree.entry.delivery-missing")?.fix)
+      .toContain(`git worktree add --detach '/missing/delivery' "iteration-stack/wf/s1"`);
   });
 
   test("refuses a detached delivery checkout that is not on the recorded head ref", () => {

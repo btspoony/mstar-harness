@@ -799,6 +799,74 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     expect(state.delivery_worktree_path).toBe(realpathSync(fresh));
   });
 
+  /** The ONE commit token an advertised `git worktree add --detach` carries, or undefined. */
+  function advertisedCheckoutCommit(message: string): string | undefined {
+    return /git worktree add --detach <fresh-path> "([^"]+)"/.exec(message)?.[1];
+  }
+
+  test("a missing delivery worktree advertises the resolved registered base for a first selection, and following it pins that base", async () => {
+    const fixture = await workflowFixture("worktree-recovery-first", [], "iteration");
+    const registeredBase = headOf(fixture.repoRoot);
+    const fresh = join(fixture.repoRoot, "wt-recovered-first");
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-recover-first", { kind: "delivery-worktree", path: fresh }),
+    );
+    expect(refused.code).toBe("coordination.invalid-transition");
+    // ONE commit argument, exactly the resolved registered base: no ref+sha
+    // parenthetical and no prose can leak into the advertised argv.
+    const admitted = advertisedCheckoutCommit(refused.message);
+    expect(admitted).toBe(registeredBase);
+    expect(refused.message).toContain("the registered base");
+    runGit(["worktree", "add", "-q", "--detach", fresh, admitted!], fixture.repoRoot);
+    const selected = await workflowMutation(fixture, "op-recover-first-ok", { kind: "delivery-worktree", path: fresh });
+    const state = selected.data.workflows[0]!.state as unknown as Record<string, unknown>;
+    expect(state.delivery_worktree_path).toBe(realpathSync(fresh));
+    expect(state.delivery).toMatchObject({ base_sha: registeredBase });
+  });
+
+  test("before a layer lands, replacement recovery names the pinned base, not an advanced branch", async () => {
+    const fixture = await workflowFixture("worktree-recovery-pin", [], "iteration");
+    const pinned = headOf(fixture.repoRoot);
+    seedDeliveryBase(fixture, pinned);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base advanced"], fixture.repoRoot);
+    const advanced = headOf(fixture.repoRoot);
+    expect(advanced).not.toBe(pinned);
+    const fresh = join(fixture.repoRoot, "wt-recovered-pin");
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-recover-pin", { kind: "delivery-worktree", path: fresh }),
+    );
+    expect(refused.code).toBe("coordination.invalid-transition");
+    expect(advertisedCheckoutCommit(refused.message)).toBe(pinned);
+    expect(refused.message).toContain("the pinned delivery base");
+    runGit(["worktree", "add", "-q", "--detach", fresh, pinned], fixture.repoRoot);
+    const selected = await workflowMutation(fixture, "op-recover-pin-ok", { kind: "delivery-worktree", path: fresh });
+    expect((selected.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery).toMatchObject({ base_sha: pinned });
+  });
+
+  test("after a layer lands, replacement recovery names the recorded layer tip", async () => {
+    const fixture = await workflowFixture("worktree-recovery-layer", [], "iteration");
+    const pinned = headOf(fixture.repoRoot);
+    seedDeliveryBase(fixture, pinned);
+    writeText(join(fixture.integrationPath, "layer.txt"), "layer\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    const layerTip = publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture, DELIVERY_REF);
+    expect(layerTip).not.toBe(pinned);
+    const fresh = join(fixture.repoRoot, "wt-recovered-layer");
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-recover-layer", { kind: "delivery-worktree", path: fresh }),
+    );
+    expect(refused.code).toBe("coordination.invalid-transition");
+    expect(advertisedCheckoutCommit(refused.message)).toBe(layerTip);
+    expect(refused.message).toContain("the recorded delivery line");
+    runGit(["worktree", "add", "-q", "--detach", fresh, layerTip], fixture.repoRoot);
+    const selected = await workflowMutation(fixture, "op-recover-layer-ok", { kind: "delivery-worktree", path: fresh });
+    const state = selected.data.workflows[0]!.state as unknown as Record<string, unknown>;
+    expect(state.delivery_worktree_path).toBe(realpathSync(fresh));
+    expect(state.delivery).toMatchObject({ base_sha: pinned, head_ref: DELIVERY_REF, head_sha: layerTip });
+  });
+
   test("a HEAD move during delivery-worktree selection refuses the base pin instead of committing a stale fact", async () => {
     const fixture = await workflowFixture("worktree-detached");
     withRaw(fixture.context, (db) => {
@@ -825,7 +893,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
       setWorkflowWitnessGapForTest(undefined);
     }
     expect(refused.code).toBe("coordination.delivery-diverged");
-    expect(refused.message).toContain("HEAD changed between the selection and its commit");
+    expect(refused.message).toContain("HEAD changed after the selection witnessed");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
@@ -1623,6 +1691,81 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the close delta", closeRef], fixture.repoRoot);
     const closed = await workflowMutation(fixture, "op-close-delta-landed", closeEvidence);
     expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  });
+
+  test("a close delta that names the accepted predecessor gets successor-ref guidance, and that successor completes it", async () => {
+    const fixture = await workflowFixture("iteration-close-successor", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    seedDeliveryHeadRef(fixture);
+    const accepted = execFileSync("git", ["rev-parse", `refs/heads/${DELIVERY_REF}`], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
+    // A forward close commit in the recorded checkout; the accepted predecessor
+    // ref stays exactly where it is.
+    writeText(join(fixture.integrationPath, "close.txt"), "close work\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "close delta"], fixture.integrationPath);
+    const result = headOf(fixture.integrationPath);
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() => workflowMutation(fixture, "op-close-successor", {
+      kind: "delivery",
+      delivery: { delivery_close: { base_sha: accepted, result_sha: result, layer_ref: DELIVERY_REF } },
+    }));
+    expect(refused.code).toBe("coordination.delivery-diverged");
+    // The predecessor is never moved onto the result; a distinct successor is.
+    expect(refused.message).toContain("successor");
+    expect(refused.message).toContain("never moves the predecessor");
+    expect(refused.message).toContain(`git -C '${fixture.integrationPath}' branch <successor-layer-ref> ${result}`);
+    expect(refused.message).not.toContain(`update-ref refs/heads/${DELIVERY_REF} ${result}`);
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+    const successor = `iteration-stack/${WORKFLOW_ID}/s2`;
+    runGit(["branch", successor, result], fixture.repoRoot);
+    const advanced = await workflowMutation(fixture, "op-close-successor-ok", {
+      kind: "delivery",
+      delivery: { delivery_close: { base_sha: accepted, result_sha: result, layer_ref: successor } },
+    });
+    expect((advanced.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery)
+      .toMatchObject({ head_ref: successor, head_sha: result });
+  });
+
+  test("an absent close-delta ref gets create-only guidance, and a missing predecessor is recreated before a successor carries the result", async () => {
+    const fixture = await workflowFixture("iteration-close-missing-ref", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    seedDeliveryHeadRef(fixture);
+    const accepted = execFileSync("git", ["rev-parse", `refs/heads/${DELIVERY_REF}`], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
+    writeText(join(fixture.integrationPath, "close.txt"), "close work\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "close delta"], fixture.integrationPath);
+    const result = headOf(fixture.integrationPath);
+    const successor = `iteration-stack/${WORKFLOW_ID}/s2`;
+
+    // An absent successor name is advertised create-only: no unconditional move.
+    const created = await refusalOf(() => workflowMutation(fixture, "op-close-create", {
+      kind: "delivery",
+      delivery: { delivery_close: { base_sha: accepted, result_sha: result, layer_ref: successor } },
+    }));
+    expect(created.code).toBe("coordination.delivery-diverged");
+    expect(created.message).toContain(`branch ${successor} ${result}`);
+    expect(created.message).not.toContain("update-ref");
+
+    // A predecessor whose ref vanished is recreated create-only at its accepted
+    // result, and the result is published on a successor.
+    runGit(["update-ref", "-d", `refs/heads/${DELIVERY_REF}`], fixture.repoRoot);
+    const predecessor = await refusalOf(() => workflowMutation(fixture, "op-close-predecessor-missing", {
+      kind: "delivery",
+      delivery: { delivery_close: { base_sha: accepted, result_sha: result, layer_ref: DELIVERY_REF } },
+    }));
+    expect(predecessor.code).toBe("coordination.delivery-diverged");
+    expect(predecessor.message).toContain("recreate it create-only at the accepted result");
+    expect(predecessor.message).toContain(`branch ${DELIVERY_REF} ${accepted}`);
+    expect(predecessor.message).toContain("branch <successor-layer-ref>");
+
+    runGit(["branch", DELIVERY_REF, accepted], fixture.repoRoot);
+    runGit(["branch", successor, result], fixture.repoRoot);
+    const advanced = await workflowMutation(fixture, "op-close-predecessor-ok", {
+      kind: "delivery",
+      delivery: { delivery_close: { base_sha: accepted, result_sha: result, layer_ref: successor } },
+    });
+    expect((advanced.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery)
+      .toMatchObject({ head_ref: successor, head_sha: result });
   });
 
   test("a concurrent close advance or checkout reselection refuses the close delta with no write", async () => {
