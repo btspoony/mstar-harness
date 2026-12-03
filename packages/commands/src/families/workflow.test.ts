@@ -186,7 +186,7 @@ describe("workflow family advisories", () => {
     // The recovery names the supported single-project form and the iteration
     // surface that does carry many.
     expect(String(envelope.details?.recovery)).toContain("--project <projectId>");
-    expect(String(envelope.details?.recovery)).toContain("mstar catalog link");
+    expect(String(envelope.details?.recovery)).toContain("mstar iteration register");
   });
 
   test("a delivery branch created from the delivery branch warns and still registers", async () => {

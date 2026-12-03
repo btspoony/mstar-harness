@@ -366,6 +366,13 @@ export type WorkflowSnapshot = {
   /** Project register id recorded at registration (contract §3 register row). */
   project?: string;
   /**
+   * Every project the iteration was registered for, in declared order: the
+   * catalog links that used to carry the set are gone, so the execution
+   * snapshot is the authority for the iteration's project membership.
+   * `project` stays the first entry for single-project readers.
+   */
+  projects?: string[];
+  /**
    * Explicit completion policy for `verification/report-only` workflows,
    * recorded at registration (contract §1): names the evidence that completes
    * the workflow (e.g. acceptance artifacts or the report location).
@@ -757,6 +764,17 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
   }
   if (doc.project !== undefined) {
     validateNonEmptyString(violations, doc.project, "project", "workflow.snapshot.missing-project", "workflow.snapshot.invalid-project");
+  }
+  if (doc.projects !== undefined) {
+    if (!Array.isArray(doc.projects) || doc.projects.length === 0) {
+      violations.push(
+        violation("medium", "workflow.snapshot.invalid-projects", "projects must be a non-empty array of project register ids"),
+      );
+    } else {
+      for (const projectId of doc.projects) {
+        validateNonEmptyString(violations, projectId, "projects[]", "workflow.snapshot.missing-project", "workflow.snapshot.invalid-project");
+      }
+    }
   }
   if (doc.completion_policy !== undefined) {
     validateNonEmptyString(
@@ -1246,8 +1264,8 @@ export type RegisterIterationWorkflowOptions = {
   /** Project register id recorded on the snapshot (the first of `projects`). */
   project?: string;
   /**
-   * Every project the iteration belongs to (C4): one `belongs-to` catalog link
-   * per id is published with the registration delta. Optional; when omitted the
+   * Every project the iteration belongs to, recorded on the snapshot as
+   * `projects` (the first id is also `project`). Optional; when omitted the
    * iteration records no project membership.
    */
   projects?: string[];
@@ -1390,7 +1408,12 @@ export function iterationWorkflowSnapshot(
       },
     })),
   };
-  const firstProject = options.projects?.[0] ?? options.project;
+  // The whole declared project set is recorded: the iteration's project
+  // membership has no catalog relation any more, so dropping every id after the
+  // first would silently lose a declaration the caller made.
+  const projectSet = [...new Set([...(options.projects ?? []), ...(options.project === undefined ? [] : [options.project])])];
+  const firstProject = projectSet[0];
   if (firstProject !== undefined) snapshot.project = firstProject;
+  if (projectSet.length > 0) snapshot.projects = projectSet;
   return snapshot;
 }
