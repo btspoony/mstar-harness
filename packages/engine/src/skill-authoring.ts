@@ -18,7 +18,6 @@
  * The SkillsBench six principles and trigger-contract reasoning stay prompt.
  */
 import type { GateResult, Severity, ValidationResult } from "./core.js";
-import { lintSkillFrontmatter } from "./lint.js";
 import { resolveSkillRoot, type HostId } from "./host.js";
 
 /**

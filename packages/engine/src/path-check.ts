@@ -4,12 +4,11 @@
  * (committable tracked results), from bounded Git probes.
  * see skills/mstar-conventions/references/git-tracking-and-gitignore.md
  */
-import { execFileSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { Severity } from "./core.js";
 import { gitIgnored } from "./git-probe.js";
-import { gitProbeTimeoutMs, probeCheckoutRoot, readMainWorktree } from "./worktree.js";
+import { probeCheckoutRoot, readMainWorktree } from "./worktree.js";
 
 /** Refusal/severity vocabulary of the ownership check. */
 export type PathOwnershipCode =

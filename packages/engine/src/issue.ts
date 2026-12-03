@@ -25,8 +25,6 @@ import { IssueError, type IssueErrorCode } from "./issue-error.js";
 import {
   ISSUE_DISPOSITIONS,
   ISSUE_KINDS,
-  ISSUE_PROVENANCE_KINDS,
-  ISSUE_RELATIONS,
   ISSUE_SEVERITIES,
   TERMINAL_DISPOSITIONS,
   parseIssuePayload,

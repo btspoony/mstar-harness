@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
-import type { RemoteEvent, RemoteIntent, RemoteIssue, RemoteWriteOrigin } from "./collaboration-remote.js";
+import type { RemoteIntent, RemoteIssue, RemoteWriteOrigin } from "./collaboration-remote.js";
 import { withCollaborationWrite } from "./collaboration-store.js";
 import { remoteMilestoneNames, remoteMilestones } from "./collaboration-remote-read.js";
 import type { StoreContext, StoreDb } from "./store-db.js";

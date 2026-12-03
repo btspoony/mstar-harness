@@ -18,7 +18,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, type Dirent } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import type { GateResult, ValidationResult } from "./core.js";
-import { resolveReviewRunDir, type ReviewRunLevel, type ReviewRunRequest } from "./path.js";
+import { resolveReviewRunDir, type ReviewRunLevel } from "./path.js";
 
 function violation(severity: ValidationResult["severity"], code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity, code, message, fix };
