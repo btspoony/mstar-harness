@@ -22,6 +22,7 @@ import { applyStoreMigration, planStoreMigration } from "./store-migrate.js";
 import { historicalStore } from "./store-migration-fixtures.js";
 import { upgradeStoreMinimal } from "./execution-minimal-import.js";
 import { exportExecutionState } from "./execution-recovery.js";
+import { readExecutionState, parseExecutionToken } from "./execution-store.js";
 import { ACTIVATION_PROTOCOL_VERSION, activateStore, backupStore, ensureCollaborationAuthority } from "./store-activation.js";
 import { initializeCollaborationStore, readCollaborationStage, COLLABORATION_SOURCE_DROP_TABLES } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
@@ -2600,6 +2601,150 @@ describe("migration 20 - the cutover fence preserves catalog pins", () => {
     }
     await expect(openStore({ harnessDir: dir }, "read")).rejects.toMatchObject({ code: "store.schema-drift" });
 
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("migration 25 - delivery-head-ref", () => {
+  const PREVIOUS = MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version;
+  const ITERATION_STATE = (overrides: Record<string, unknown>): string =>
+    JSON.stringify({
+      schema_version: 1, id: "wf-iter", type: "iteration", status: "running",
+      started_at: "2026-12-01", updated_at: "2026-12-01",
+      branch: { base: "main", integration: "iteration/legacy", target: "main" },
+      ...overrides,
+    });
+
+  test("a fresh store carries no projection branch_integration column", async () => {
+    const dir = mkdtempSync(join(ROOT, "delivery-head-fresh-"));
+    const handle = await initializeStore({ harnessDir: dir });
+    try {
+      const columns = (handle.db.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: string }>).map((column) => column.name);
+      expect(columns).not.toContain("branch_integration");
+      expect(handle.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 0 });
+    } finally {
+      handle.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("an ACTIVE integration workflow refuses the upgrade naming the workflow and both recoveries, and the store stays at the previous schema", async () => {
+    const dir = mkdtempSync(join(ROOT, "delivery-head-gate-"));
+    const db = historicalStore(dir, PREVIOUS);
+    try {
+      db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values ('wf-iter', 1, null, ?, 'now', 'now')").run(ITERATION_STATE({}));
+    } finally {
+      db.close();
+    }
+    const refusal = await upgradeStore({ harnessDir: dir }).then(
+      () => { throw new Error("an ACTIVE integration workflow unexpectedly upgraded"); },
+      (error: Error & { code?: string; recovery?: string }) => error,
+    );
+    expect(refusal.code).toBe("store.upgrade-active-integration-workflow");
+    expect(refusal.message).toContain("'wf-iter'");
+    expect(refusal.message).toContain("no automatic conversion exists");
+    expect(String(refusal.recovery)).toContain("finish each workflow on the previous release");
+    expect(String(refusal.recovery)).toContain("mstar workflow lifecycle --workflow <id> --status stopped");
+    const untouched = await openStore({ harnessDir: dir }, "read");
+    try {
+      expect(untouched.db.prepare("select count(*) as n from schema_version where version > ?").get(PREVIOUS)).toEqual({ n: 0 });
+    } finally {
+      untouched.close();
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("an ACTIVE standalone plan carrying the retired anchor refuses the upgrade too", async () => {
+    const dir = mkdtempSync(join(ROOT, "delivery-head-standalone-"));
+    const activeJson = JSON.stringify({
+      schema_version: 1,
+      id: "wf-plan",
+      type: "plan",
+      status: "running",
+      started_at: "2026-12-01",
+      updated_at: "2026-12-01",
+      delivery_kind: "development",
+      branch: { base: "main", work: "feature/plan", integration: "integration/legacy", target: "main" },
+    });
+    const db = historicalStore(dir, PREVIOUS);
+    try {
+      db.prepare(
+        "insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values ('wf-plan', 1, null, ?, 'now', 'now')",
+      ).run(activeJson);
+    } finally {
+      db.close();
+    }
+    const refusal = await upgradeStore({ harnessDir: dir }).then(
+      () => { throw new Error("an ACTIVE standalone plan with the retired anchor unexpectedly upgraded"); },
+      (error: Error & { code?: string; recovery?: string }) => error,
+    );
+    expect(refusal.code).toBe("store.upgrade-active-integration-workflow");
+    expect(refusal.message).toContain("'wf-plan'");
+    expect(String(refusal.recovery)).toContain("mstar workflow lifecycle --workflow <id> --status stopped");
+    const untouched = await openStore({ harnessDir: dir }, "read");
+    try {
+      expect(untouched.db.prepare("select count(*) as n from schema_version where version > ?").get(PREVIOUS)).toEqual({ n: 0 });
+      expect(untouched.db.prepare("select state_json from execution_workflows where workflow_id = 'wf-plan'").get()).toEqual({
+        state_json: activeJson,
+      });
+    } finally {
+      untouched.close();
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("a store whose active rows are delivery-shaped upgrades: the checkout renames, terminal history stays byte-inert", async () => {
+    const checkout = mkdtempSync(join(ROOT, "delivery-head-upgrade-"));
+    execFileSync("git", ["init", "-q"], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"] });
+    const dir = join(checkout, ".mstar");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(checkout, ".mstarc"), "[collaboration]\nmode=local\nrepo_id=fixture-delivery-head-upgrade\n");
+    const db = historicalStore(dir, PREVIOUS);
+    const terminalJson = ITERATION_STATE({ id: "wf-done", status: "completed", ended_at: "2026-12-02" });
+    const activeJson = ITERATION_STATE({ id: "wf-active", branch: { base: "main", target: "main" }, integration_worktree_path: "/repo/wt-delivery" });
+    const planJson = JSON.stringify({
+      id: "plan-1", title: "Plan one", file: "plans/plan-1.md", status: "Todo",
+      metadata: { working_branch: "feature/plan-1", spec_integration_branch: "iteration/legacy", merge_target: "iteration/legacy", iteration_refs: ["iterations/wf-active/delivery-compass.md"] },
+    });
+    try {
+      db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values ('wf-done', 1, null, ?, 'now', 'now')").run(terminalJson);
+      db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values ('wf-active', 1, null, ?, 'now', 'now')").run(activeJson);
+      db.prepare("insert into execution_plans(workflow_id, plan_id, revision, ordinal, state_json, coordination_json) values ('wf-active', 'plan-1', 1, 0, ?, '{}')").run(planJson);
+      db.prepare("insert into execution_registry(workflow_id, entry_json) values ('wf-active', ?)")
+        .run(JSON.stringify({ id: "wf-active", type: "iteration", started_at: "2026-12-01", dir: "workflows/wf-active" }));
+    } finally {
+      db.close();
+    }
+    const result = await upgradeStoreMinimal({ context: { harnessDir: dir }, operator: "operator", operationId: "op-delivery-head-upgrade" });
+    expect(result.authorityState).toBe("active");
+    const graph = (await readExecutionState({ harnessDir: dir })).data;
+    expect(graph.workflows.map((workflow) => workflow.state.id)).toEqual(["wf-active"]);
+    const readActive = graph.workflows.find((workflow) => workflow.state.id === "wf-active")!;
+    expect(parseExecutionToken(readActive.workflowToken).revision).toBe(1);
+    expect(readActive.state).toMatchObject({ type: "iteration", status: "running", delivery_worktree_path: "/repo/wt-delivery" });
+    expect((readActive.state as unknown as Record<string, unknown>).integration_worktree_path).toBeUndefined();
+    const planRow = readActive.plans.find((plan) => plan.plan.id === "plan-1")!;
+    const planMetadata = (planRow.plan as unknown as { metadata?: Record<string, unknown> }).metadata ?? {};
+    expect(planMetadata).toEqual({ working_branch: "feature/plan-1", iteration_refs: ["iterations/wf-active/delivery-compass.md"] });
+    const terminal = (graph.terminalUnregistered ?? []).find((entry) => entry.id === "wf-done");
+    expect(terminal).toBeDefined();
+    expect(terminal!.status).toBe("completed");
+    expect(parseExecutionToken(terminal!.token).revision).toBe(1);
+    const upgraded = await openStore({ harnessDir: dir }, "read");
+    try {
+      const terminal = upgraded.db.prepare("select state_json from execution_workflows where workflow_id = 'wf-done'").get() as { state_json: string };
+      expect(terminal.state_json).toBe(terminalJson);
+      const columns = (upgraded.db.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: string }>).map((column) => column.name);
+      expect(columns).not.toContain("branch_integration");
+      // see packages/engine/src/collaboration-cutover.test.ts — the pre-step repairs only a missing project_milestones, so these triggers stay.
+      expect(
+        (upgraded.db.prepare(
+          "select name from sqlite_master where type='trigger' and name in ('issues_milestone_project_insert','issues_milestone_project_update') order by name",
+        ).all() as Array<{ name: string }>).map((row) => row.name),
+      ).toEqual(["issues_milestone_project_insert", "issues_milestone_project_update"]);
+    } finally {
+      upgraded.close();
+    }
     rmSync(dir, { recursive: true, force: true });
   });
 });

@@ -697,7 +697,7 @@ describe("overview read model", () => {
       started_at: STARTED_AT,
       updated_at: STARTED_AT,
       compass_ref: "iter-active/delivery-compass.md",
-      branch: { base: "main", integration: "int/iter-active", target: "main" },
+      branch: { base: "main", target: "main" },
       plans: [],
     };
     for (const id of ["iter-active", "iter-completed", "iter-stopped"]) {

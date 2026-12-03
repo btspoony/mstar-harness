@@ -66,6 +66,7 @@ export type StoreErrorCode =
   | "store.corrupt"
   | "store.busy"
   | "store.upgrade-attestation-missing"
+  | "store.upgrade-active-integration-workflow"
   | "store.upgrade-sync-run-open"
   | "store.upgrade-composite-open"
   | "store.upgrade-state-changed"
@@ -2538,6 +2539,156 @@ insert into catalog_entities select * from catalog_entities_v24_stage;
 drop table catalog_entities_v24_stage;
 `;
 
+/**
+ * Migration 25 - the delivery-head-ref schema cut (ADR
+ * `docs/adr/implemented/process/2026-12-03-delivery-head-ref.md`). The iteration
+ * integration anchor retires: the projection loses its `branch_integration`
+ * column, and the stored workflow JSON moves to the delivery contract through
+ * `normalizeDeliveryHeadAnchors` in the same transaction. Earlier migrations
+ * stay byte-identical so every applied store keeps its recorded checksum.
+ *
+ * The column drop is LAYOUT-DEPENDENT, so it runs in this version's
+ * `prepare` pre-step (`prepareDeliveryHeadRef`): it acts only when the table
+ * actually carries the member, so a store reconstructed without it (a rewind
+ * from a newer build, a fixture store) upgrades cleanly instead of failing the
+ * batch. The declared SQL below carries the version identity and the cut's
+ * ownership; the pre-step performs the DDL exactly once.
+ */
+export const MIGRATION_25_SQL = `
+-- delivery-head-ref: projection_workflows.branch_integration is dropped by
+-- prepareDeliveryHeadRef (layout-dependent: only when present), and the
+-- stored workflow/plan JSON is rewritten by normalizeDeliveryHeadAnchors.
+`;
+
+/**
+ * Migration 25's same-transaction layout pre-step: drop the retired
+ * `projection_workflows.branch_integration` member, only when the table carries
+ * it.
+ *
+ * A table REBUILD, not `alter table ... drop column`: SQLite's DROP COLUMN
+ * re-prepares every schema object to check for references, and a fenced
+ * collaboration cutover leaves the legacy `issues` triggers pointing at the
+ * project tables it dropped, so that rewrite is refused with a bare
+ * `SQL logic error` (or `no such table: main.project_milestones` when the engine
+ * re-parses the trigger) and the whole upgrade rolls back. Rename/create/insert/
+ * drop leaves the untouched objects alone and yields the same shape.
+ *
+ * A store whose `project_milestones` table is gone has no use for the triggers
+ * that reference it — every `issues` write through them already fails — so they
+ * are dropped first, and only in that case: with the table present the triggers
+ * stay exactly as the applied migration left them.
+ *
+ * see packages/engine/src/collaboration-cutover.test.ts
+ */
+function prepareDeliveryHeadRef(db: StoreDb): void {
+  const columns = db.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: unknown }>;
+  if (!columns.some((column) => column.name === "branch_integration")) return;
+  if (!tableNamesOn(db).has("project_milestones")) {
+    db.exec("drop trigger if exists issues_milestone_project_insert");
+    db.exec("drop trigger if exists issues_milestone_project_update");
+  }
+  db.exec(`
+create table projection_workflows_v25(
+  generation integer not null,
+  id text not null,
+  type text not null check (type in ('plan','iteration')),
+  status text not null,
+  phase text,
+  started_at text,
+  ended_at text,
+  updated_at text,
+  branch_base text,
+  branch_source text,
+  branch_target text,
+  active_registration integer not null check (active_registration in (0,1)),
+  primary key (generation, id)
+);
+insert into projection_workflows_v25(generation, id, type, status, phase, started_at, ended_at, updated_at, branch_base, branch_source, branch_target, active_registration)
+  select generation, id, type, status, phase, started_at, ended_at, updated_at, branch_base, branch_source, branch_target, active_registration from projection_workflows;
+drop table projection_workflows;
+alter table projection_workflows_v25 rename to projection_workflows;
+`);
+}
+
+/**
+ * The JSON half of migration 25, in the SAME exclusive transaction as the
+ * version row: ANY ACTIVE workflow still carrying `branch.integration` refuses
+ * the upgrade (no automatic conversion; the whole cutover rolls back) — the
+ * retired anchor is unreadable once the cut lands, whatever the workflow type,
+ * so an active standalone plan is refused exactly like an active iteration. A
+ * passing non-terminal row renames `integration_worktree_path` to
+ * `delivery_worktree_path`.
+ *
+ * see docs/adr/implemented/process/2026-12-03-delivery-head-ref.md
+ */
+function normalizeDeliveryHeadAnchors(db: StoreDb): void {
+  const tables = tableNamesOn(db);
+  if (!tables.has("execution_workflows")) return;
+  const rows = db
+    .prepare("select workflow_id, state_json from execution_workflows")
+    .all() as Array<{ workflow_id?: unknown; state_json?: unknown }>;
+  const active: string[] = [];
+  const renames: Array<{ workflowId: string; state: JsonRecord }> = [];
+  for (const row of rows) {
+    const workflowId = String(row.workflow_id ?? "");
+    const state = parseStoredRecord(row.state_json, `execution_workflows(${workflowId}).state_json`);
+    const status = typeof state.status === "string" ? state.status : "";
+    const terminal = status === "completed" || status === "failed" || status === "stopped";
+    const branch = isRecord(state.branch) ? state.branch : {};
+    const carriesIntegrationAnchor = typeof branch.integration === "string" && branch.integration.trim() !== "";
+    if (!terminal && carriesIntegrationAnchor) {
+      active.push(workflowId);
+      continue;
+    }
+    if (!terminal && typeof state.integration_worktree_path === "string" && state.integration_worktree_path !== "") {
+      const next: JsonRecord = { ...state };
+      next.delivery_worktree_path = next.integration_worktree_path;
+      delete next.integration_worktree_path;
+      renames.push({ workflowId, state: next });
+    }
+  }
+  if (active.length > 0) {
+    const named = active.map((id) => `'${id}'`).join(", ");
+    throw Object.assign(
+      new StoreError(
+        "store.upgrade-active-integration-workflow",
+        `The upgrade refuses ACTIVE workflow(s) ${named}: each is registered under the retired integration ` +
+          `model (branch.integration), and no automatic conversion exists - converting mid-flight would change what its ` +
+          `recorded completion evidence means. The store was left unchanged.`,
+        { workflows: [...active] },
+      ),
+      {
+        recovery:
+          `finish each workflow on the previous release, or record ` +
+          `\`mstar workflow lifecycle --workflow <id> --status stopped --reason <why>\`, then rerun the upgrade and ` +
+          `register a replacement under the new registration shape (branch base + target). An open aggregate PR whose head is ` +
+          `the old integration branch merges or closes on the previous release first - it never completes under the new schema.`,
+      },
+    );
+  }
+  const update = db.prepare("update execution_workflows set state_json = ? where workflow_id = ?");
+  for (const { workflowId, state } of renames) update.run(JSON.stringify(state), workflowId);
+  // Strip exactly `spec_integration_branch` / `merge_target` from stored plan
+  // state in the same transaction; every other plan fact stays as stored.
+  // see docs/specs/architecture/store-authority.md
+  const plans = db
+    .prepare("select workflow_id, plan_id, state_json from execution_plans")
+    .all() as Array<{ workflow_id?: unknown; plan_id?: unknown; state_json?: unknown }>;
+  const updatePlan = db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?");
+  for (const row of plans) {
+    const workflowId = String(row.workflow_id ?? "");
+    const planId = String(row.plan_id ?? "");
+    const state = parseStoredRecord(row.state_json, `execution_plans(${workflowId},${planId}).state_json`);
+    const metadata = isRecord(state.metadata) ? state.metadata : {};
+    if (!("spec_integration_branch" in metadata) && !("merge_target" in metadata)) continue;
+    const nextMetadata: JsonRecord = { ...metadata };
+    delete nextMetadata.spec_integration_branch;
+    delete nextMetadata.merge_target;
+    const next: JsonRecord = { ...state, metadata: nextMetadata };
+    updatePlan.run(JSON.stringify(next), workflowId, planId);
+  }
+}
+
 /** Ordered immutable migrations. Never mutate an applied entry - append only. */
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "issue-core", sql: MIGRATION_1_SQL },
@@ -2564,6 +2715,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 22, name: "execution-issue-move-intent", sql: MIGRATION_22_SQL },
   { version: 23, name: "milestone-effort-sessions", sql: MIGRATION_23_SQL, requiresTable: "project_milestones" },
   { version: 24, name: "catalog-relocation", sql: MIGRATION_24_SQL, prepare: prepareCatalogRelocation },
+  { version: 25, name: "delivery-head-ref", sql: MIGRATION_25_SQL, prepare: prepareDeliveryHeadRef, normalize: normalizeDeliveryHeadAnchors },
 ];
 
 /** see docs/specs/architecture/collaboration-authority.md — schema version that declares the execution catalog. */

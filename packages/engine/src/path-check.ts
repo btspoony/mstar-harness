@@ -1,30 +1,8 @@
 /**
- * Engine path-ownership module — decides whether a harness path is owned by the
- * Git checkout that is supposed to own it.
- *
- * Two ownership domains exist (plan-conventions § Git 跟踪策略), and they have
- * DIFFERENT owners:
- *
- * - **process** (plans, sdd, iterations, workflows, projects, reviews, the
- *   store) is local to the process: it may be Git-ignored, but it must live in
- *   the CONTROL checkout. An ignored process dir in a linked checkout is state
- *   nobody can find from the control root.
- * - **tracked** (specs, knowledge, adr) is shared through the branch: it must
- *   NOT be ignored, and it belongs to the CALLER's checkout — the work /
- *   integration worktree that carries the target branch.
- *
- * Names never decide; actual Git state does: an ignored path is wrong anywhere
- * but the control checkout, and a committable path is wrong anywhere but the
- * caller's checkout. The caller's tracked-result marking only adds a
- * non-blocking warning when such a location is ignored — the content can never
- * be shared, but nothing is misplaced.
- *
- * Both facts come from bounded Git probes, never from a layout guess:
- * `rev-parse --show-toplevel` from the target's nearest existing directory names
- * the checkout, then `check-ignore -q` runs IN that checkout with the absolute
- * target. `check-ignore` refuses a path belonging to another worktree (exit 128
- * "outside repository"), so `-C` must be the resolved checkout root. Directory
- * targets retain a trailing separator so Git applies directory-only rules.
+ * Engine path-ownership module — decides whether a harness path belongs to the
+ * control checkout (Git-ignored process state) or to the caller's checkout
+ * (committable tracked results), from bounded Git probes.
+ * see skills/mstar-conventions/references/git-tracking-and-gitignore.md
  */
 import { execFileSync } from "node:child_process";
 import { statSync } from "node:fs";
@@ -210,7 +188,7 @@ export function probePathOwnership(
       code: "path.result-outside-worktree",
       severity: "high",
       message: `${target.path} is committable in the checkout ${checkoutRoot}, but the caller works in ${callerCheckoutRoot}`,
-      fix: `Write tracked results in the checkout that carries the target branch (the work/integration worktree), not the control checkout. Run mstar path check.`,
+      fix: `Write tracked results in the checkout that carries the target branch (the work/delivery worktree), not the control checkout. Run mstar path check.`,
     };
   }
   return { ...facts, code: null, severity: null, message: null, fix: null };

@@ -170,6 +170,10 @@ export interface CommandDefinition<I = unknown, O = unknown> {
   readonly rootInputs?: readonly string[];
   readonly payloads?: Readonly<Record<string, PayloadDescriptor>>;
   readonly requirements?: readonly CommandRequirement[];
+  readonly inputDependencies?: Readonly<{
+    members: readonly string[];
+    when: string;
+  }>;
   decodeCliInput?(input: Record<string, unknown>): Record<string, unknown> | null;
   execute(input: I, context: InvocationContext): Promise<CommandEnvelope<O>>;
 }

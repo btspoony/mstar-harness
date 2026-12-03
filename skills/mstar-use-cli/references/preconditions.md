@@ -38,7 +38,7 @@ Failure shapes: no resolvable root exits `1` and prints a guidance line naming t
 
 Consequences:
 
-- coordinator verbs belong to main-worktree residency, or to the recorded integration worktree for the integration steps; running them from a product checkout is a precondition failure, not a convenience;
+- coordinator verbs belong to main-worktree residency, or to the recorded delivery worktree for the delivery-merge steps; running them from a product checkout is a precondition failure, not a convenience;
 - a CLI command run from the feature worktree derives the control root through Git; an MCP call must name it explicitly;
 - the reverse also holds: writing product files from the control checkout mixes the two domains, and a worktree check will notice.
 
@@ -83,7 +83,7 @@ Run the requested intent first. If it cannot establish a unique target, root, ca
 | ambiguous root or target | choose the correct associated workflow/plan or control root |
 | foreign live holder or stopped owner | authoritative stop/transfer evidence and authorization |
 | caller identity unavailable | acquire the correct independent identity; never infer it from a reference |
-| checkout/Git fact required by integration | use the recorded integration checkout or report unavailable Git fact |
+| checkout/Git fact required by a delivery merge | use the recorded delivery checkout or report an unavailable Git fact |
 
 ## 7. When a precondition cannot be met
 

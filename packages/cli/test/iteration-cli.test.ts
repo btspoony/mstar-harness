@@ -12,7 +12,7 @@
  * Each case runs the real CLI as a subprocess against a temp ACTIVE store.
  */
 import { describe, expect, test } from "bun:test";
-import { createExecutionWorkflow, initializeStore, readExecutionAuthority } from "@mstar-harness/engine";
+import { createExecutionWorkflow, initializeStore, openStore, readExecutionAuthority } from "@mstar-harness/engine";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -64,7 +64,8 @@ function iterationSnapshot(planStatuses: Array<[string, string]>) {
     started_at: TS,
     updated_at: "2026-08-08",
     compass_ref: "iterations/v9-9-9/delivery-compass.md",
-    branch: { base: "main", integration: "iteration/v9.9.9", target: "main" },
+    branch: { base: "main", target: "main" },
+
     plans: planStatuses.map(([id, status]) => ({ id, title: `Plan ${id}`, file: `plans/${id}.md`, status })),
   };
 }
@@ -137,6 +138,13 @@ async function withFixtures(
         operationId: `create-${WORKFLOW_ID}`,
       },
     );
+    const store = await openStore(context, "write");
+    try {
+      store.db.prepare("update execution_workflows set state_json = json_set(state_json, '$.delivery', json_object('head_ref', ?)) where workflow_id = ?")
+        .run("iteration-stack/v9.9.9/s1", WORKFLOW_ID);
+    } finally {
+      store.close();
+    }
     const snapshotPath = join(dir, "workflows", WORKFLOW_ID, "snapshot.json");
     const compassPath = join(dir, "delivery-compass.md");
     writeFileSync(compassPath, COMPASS_ACTIVE);
@@ -216,8 +224,7 @@ describe("mstar iteration gate — phase-transition evaluation", () => {
         "--workflow", WORKFLOW_ID,
         "--harness", dir,
         "--compass", compassPath,
-        "--branch", "iteration/v9.9.9",
-        "--integration", "iteration/v9.9.9",
+        "--delivery-head", "iteration-stack/v9.9.9/s1",
         "--target", "main",
       ]);
       expect(result.exitCode).toBe(0);
@@ -226,6 +233,16 @@ describe("mstar iteration gate — phase-transition evaluation", () => {
       expect((resultData.entry as { ok?: boolean }).ok).toBe(true);
       expect((resultData.exit as { ok?: boolean }).ok).toBe(true);
     }, [["plan-a", "Done"], ["plan-b", "Done"]]);
+  });
+
+  test("the retired --branch selector is not an alias: the flag is an unknown option", async () => {
+    await withFixtures((dir, _snapshotPath, compassPath) => {
+      const result = runCli(gateArgs(dir, compassPath, ["--branch", "iteration/v9.9.9"]));
+      expect(result.exitCode).toBe(2);
+      const refusal = envelope(result);
+      expect(refusal.code).toBe("command.invalid-input");
+      expect(String(refusal.message)).toContain("--branch");
+    });
   });
 
   test("compass-registered plan missing from status.json → phase-2-execute with entry violation printed", async () => {

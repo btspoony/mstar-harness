@@ -717,18 +717,17 @@ export default function phase2Orchestration(pi: ExtensionAPI): void {
 
   /* ---------------------------------------------------------- operations --- */
 
-  /** The engine's own coordinator-residency rule: main worktree, or the recorded integration worktree. */
-  const residencyRefusal = (ctx: ExtensionContext, integrationWorktreePath: string | undefined): ToolOutcome | null => {
+  const residencyRefusal = (ctx: ExtensionContext, deliveryWorktreePath: string | undefined): ToolOutcome | null => {
     const main = readMainWorktree(ctx.cwd);
     const allowed: string[] = [];
     if (main !== null) allowed.push(canonicalizeNearestExisting(main.root));
-    if (isNonEmptyString(integrationWorktreePath)) allowed.push(canonicalizeNearestExisting(integrationWorktreePath));
+    if (isNonEmptyString(deliveryWorktreePath)) allowed.push(canonicalizeNearestExisting(deliveryWorktreePath));
     const checkout = probeCheckoutRoot(ctx.cwd);
     const here = checkout === null ? null : canonicalizeNearestExisting(checkout);
     if (here === null || !allowed.includes(here)) {
       return refuse(
         "phase2.scope-mismatch",
-        `a coordinator session binds from the main worktree or the recorded integration worktree; ${here ?? ctx.cwd} is neither (${allowed.join(", ") || "none resolvable"})`,
+        `a coordinator session binds from the main worktree or the recorded delivery worktree; ${here ?? ctx.cwd} is neither (${allowed.join(", ") || "none resolvable"})`,
       );
     }
     return null;
@@ -772,7 +771,7 @@ export default function phase2Orchestration(pi: ExtensionAPI): void {
         `workflow ${workflowId} is bound to coordinator session ${coordinator?.sessionId ?? "(none)"}, not to this host session ${hostSessionId}; nothing was bound.`,
       );
     }
-    const residency = residencyRefusal(ctx, workflow.state.integration_worktree_path);
+    const residency = residencyRefusal(ctx, workflow.state.delivery_worktree_path);
     if (residency !== null) return residency;
     // The adopted reference is resumed against the current epoch/root before it
     // is recorded: a stale, revoked or foreign row is never persisted as a

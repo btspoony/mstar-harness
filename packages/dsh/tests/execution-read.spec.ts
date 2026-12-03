@@ -69,7 +69,7 @@ interface WorkflowSpec {
   readonly id: string
   readonly planId: string
   readonly planStatus?: string
-  readonly integrationWorktreePath?: string
+  readonly deliveryWorktreePath?: string
 }
 
 /**
@@ -123,8 +123,8 @@ async function seedExecutionAuthority(harnessDir: string, workflows: readonly Wo
           },
         ],
         delivery_kind: 'development',
-        ...(workflow.integrationWorktreePath !== undefined
-          ? { integration_worktree_path: workflow.integrationWorktreePath }
+        ...(workflow.deliveryWorktreePath !== undefined
+          ? { delivery_worktree_path: workflow.deliveryWorktreePath }
           : {}),
         branch: { source: `feature/${workflow.id}`, target: 'main' },
       } as never,
@@ -298,11 +298,10 @@ describe('execution-dsh-read — the DSh source reads the authority, never the r
     const { harnessDir } = await appWithRoot('execution-identity')
     const worktree = await tempDir('execution-worktree')
     await seedExecutionAuthority(harnessDir, [
-      { id: 'wf-alpha', planId: 'plan-alpha', integrationWorktreePath: worktree },
+      { id: 'wf-alpha', planId: 'plan-alpha', deliveryWorktreePath: worktree },
       { id: 'wf-beta', planId: 'plan-beta' },
     ])
 
-    // Rung 1 (cwd): the lifecycle owning the integration worktree, from DB state.
     const byCwd = await readExecutionWorkflowSource({ harnessDir }, { cwd: join(worktree, 'src') })
     expect(byCwd.kind === 'active' ? byCwd.workflowId : null).toBe('wf-alpha')
 
@@ -329,7 +328,7 @@ describe('execution-dsh-read — the DSh source reads the authority, never the r
     const { harnessDir } = await appWithRoot('execution-plan-binding')
     const worktree = await tempDir('execution-plan-binding-wt')
     await seedExecutionAuthority(harnessDir, [
-      { id: 'wf-alpha', planId: 'plan-alpha', integrationWorktreePath: worktree },
+      { id: 'wf-alpha', planId: 'plan-alpha', deliveryWorktreePath: worktree },
       { id: 'wf-beta', planId: 'plan-beta' },
     ])
 

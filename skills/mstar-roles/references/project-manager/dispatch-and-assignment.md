@@ -12,7 +12,7 @@ The concise gate summary remains in `references/project-manager.md`.
 - **Review/QC rounds are quantitative, not adjectival**: a read-only review / QC dispatch declares the front matter keys `budget` (expansion cap) and `return_shape`, so the seat stops when its assigned questions are answered or the cap is reached, returns the verdict it has plus a truncated-coverage declaration, and never expands until a human steers. Budget defaults, the truncation marker, and its relation to `Unconfirmed` → `mstar-harness-core` § 定向执行与验证边界. The severity bar for the round's findings → `mstar-artifacts` `mstar-artifacts/references/status-and-residuals.md`.
 - **Skill preset activation is PM-owned**: each role's preset menu lives in its `Skill Preset (PM-Activated)` section (`mstar-roles/references/<role>.md`), not self-loaded defaults; the omission / `none` / default-`standard` decision → **`mstar-roles`** § Load Order.
 - **One primary coordinator:** project-manager never runs as a subagent or as another per-row PM session (`references/project-manager.md` § Primary coordinator authority).
-- **Plan/task scope travels with Assignment:** absolute Plan Path, plan_id, SDD dir and Control harness root are inherited. Children do not select/prepare rows, mutate workflow/root/shared projections or clear integration exclusion.
+- **Plan/task scope travels with Assignment:** absolute Plan Path, plan_id, SDD dir and Control harness root are inherited. Children do not select/prepare rows, mutate workflow/root/shared projections or clear a delivery merge exclusion.
 - **No state authority travels with an Assignment:** session paths/references, CAS tokens and operation IDs stay with the primary coordinator. These are checked context, not bearer credentials, and never authorize a leaf. A leaf receiving them stops and reports the mismatch. Leaf Assignments are task instructions, not sealed plan admission records.
 
 The coordinator keeps operation intent and receipt in its primary session. Public actions derive ordinary prerequisites where safe; genuine scope/authorization conflicts name the missing facts without discarding applied components or blocking independent ready work.
@@ -101,8 +101,8 @@ phase_gate_checklist: |
 
 # ---- checkout and write ownership -----------------------------------------
 # EXACTLY ONE branch form — working_branch OR branch_policy, never both. working_branch also accepts a
-# flat string list for parallel tracks. Formal iteration: from metadata.spec_integration_branch;
-# integration cut from metadata.iteration_base_branch (mstar-iteration §2.3).
+# flat string list for parallel tracks. Formal iteration: the plan's feature branch is cut from the
+# current delivery head ref, else the registered branch.base (mstar-iteration §2.3).
 working_branch: <branch policy or create-from policy>
 # branch_policy: <direct on <branch> — <reason>>    <- the alternative form; drop working_branch to use it
 # control | work (absent = work) — control writes only the control root's gitignored process targets, and
@@ -218,13 +218,13 @@ State a claim only as strongly as the evidence in hand:
 - An artifact claim — `declared` / `recorded` / `written` — is stated only together with the command and the observed output that shows it; without both, describe the artifact as pending rather than done.
 - An asserted `path:line` carries its provenance: a normative-document citation is traced (`git show <ref>:<path>`) or fetched raw with a content identity check, so the quoted text is shown to come from the revision being cited — not from memory of the file.
 
-## L1 path fields (iteration Phase 2, lease gate not waived)
+## L1 path fields (iteration Phase 2, delivery checkout recorded; waiver does not relax it)
 
-When iteration **L1** is active (the integration worktree is recorded in the workflow snapshot `integration_worktree_path`; worktree mode is **not** waived):
+When iteration **L1** is active (the delivery worktree is recorded in the workflow snapshot `delivery_worktree_path`; worktree mode is **not** waived):
 
 | Field | Must be |
 |-------|---------|
-| **`worktree_path`** | Absolute feature checkout from row metadata.worktree_path; product/source edits only, distinct from main/control and integration for a `work`-domain Assignment — a control-domain Assignment instead names the control root itself |
+| **`worktree_path`** | Absolute feature checkout from row metadata.worktree_path; product/source edits only, distinct from main/control and the delivery worktree for a `work`-domain Assignment — a control-domain Assignment instead names the control root itself |
 | **`write_domain`** | `control` \| `work` (absent = `work`); `control` requires `worktree_path` = control root and `working_branch` = the branch that checkout currently has checked out (any of the three branch forms, including `branch_policy: direct on <branch> — <reason>`), writes only gitignored control-root process targets, and skips default-branch protection; the host dispatch gate runs the same validation, so an unverifiable control root refuses instead of passing |
 | **`control_write_paths`** | Required on `write_domain: control`: the actual process targets written (absolute, or resolved against `worktree_path`); each must be Git-ignored and inside the control root — a tracked target such as `.agents/specs/…` is refused; a trailing `/` declares a directory, otherwise the entry must be Git-ignored under BOTH file and directory rules (`.mstar/notes` is refused where only the file path is re-included) |
 | **`main_worktree_branch`** | The recorded residency branch from the main plan header, passed unchanged — the main worktree's attached branch must equal it (never a lifecycle-owned branch; never invented at check time) |

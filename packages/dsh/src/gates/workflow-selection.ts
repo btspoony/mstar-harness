@@ -1,48 +1,3 @@
-/**
- * Shared workflow selection resolvers (compass v3.0.0 § Catalog selection
- * rule; D4 binding order — locked 2026-09-11).
- *
- * The ACTIVE-SET resolver (`resolveActiveWorkflow`) picks the lifecycle a
- * session writes under, from ONE registry (the ACTIVE execution authority's
- * lifecycle registry; the pre-activation file route reads the root
- * `status.json` `workflows[]`) by the locked order: row scope (a plan row
- * whose `metadata.worktree_path` contains the hint's cwd) → cwd (a
- * `control_worktree_path` containing it) → the session's durable
- * `selectedWorkflowId` → the plan row the operation names (`hint.planId`) →
- * the only active entry. Each automatic rung needs EXACTLY ONE distinct
- * match; zero or several fall through, and nothing falls back to the
- * registry's first entry. Several ACTIVE lifecycles are ordinary, so the
- * operation-identified rung carries the common parallel case: a plan row
- * belongs to one lifecycle, which resolves the selection with no pick and no
- * discriminating cwd. Only when no rung applies does the resolver fail loud
- * (`workflow.selection.unbound-multi-active` + the active ids + how to name
- * one) — that refusal is scoped to the ONE operation, never a session-wide
- * write pause, and the read path shows the picker.
- *
- * READ path (catalog/panel): the same binding order → latest terminal
- * snapshot by mtime (history, reachable ONLY for an empty active set) →
- * clear error. WRITE path (agent-flow writer / ledger): active-set only —
- * the terminal-mtime fallback is catalog-read-only and MUST NOT be imported
- * by the writer. Both resolvers live in ONE module so the selection rule
- * cannot drift between the two consumers; the write side imports only
- * `resolveActiveWorkflow`.
- *
- * Module boundary: no barrel — consumers import by explicit relative path.
- * This module reads engine/fs + structural types only: the durable picker
- * store is loaded by the COMPOSITION EDGES (adapter / catalog /
- * workflow-ledger) and reaches the resolver as a plain `SessionHint`.
- *
- * TWO AUTHORITY ROUTES (primary spec §2.1/§5, plan S4). The binding order
- * above is the FILE route's rule and stays byte-identical on
- * `resolveActiveWorkflow`. While a control harness's EXECUTION authority is
- * ACTIVE the root `status.json` registry is retired as a source, so a source
- * consumer asks {@link readExecutionWorkflowSource} instead: it probes the ONE
- * route and, on the active route, reads the registry/plan state through
- * `readExecutionAuthority` and normalizes it into the SAME active-set input —
- * so the two routes share one binding rule and one identity discipline, and a
- * selector can never derive an answer from retired bytes or guess the
- * newest/only lifecycle.
- */
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path'
 import {
@@ -251,10 +206,10 @@ function readSnapshot(harnessDir: string, entry: ActiveEntry): Record<string, un
   try {
     const snapshot = asRecord(readJson(snapshotPath))
     if (snapshot === undefined) return undefined
-    if ('control_worktree_path' in snapshot && 'integration_worktree_path' in snapshot) return undefined
+    if ('control_worktree_path' in snapshot && 'delivery_worktree_path' in snapshot) return undefined
     if ('control_worktree_path' in snapshot) {
       const { control_worktree_path, ...rest } = snapshot
-      return { ...rest, integration_worktree_path: control_worktree_path }
+      return { ...rest, delivery_worktree_path: control_worktree_path }
     }
     return snapshot
   } catch {
@@ -267,17 +222,6 @@ function soleEntry(matches: Map<string, ActiveEntry>): ActiveEntry | undefined {
   return matches.size === 1 ? matches.values().next().value : undefined
 }
 
-/**
- * The two automatic rungs (row scope → cwd), each requiring EXACTLY ONE
- * distinct workflow: `undefined` means the rung did not decide (zero or
- * several matches, an omitted hint field, or no automatic evidence) and the
- * caller proceeds to explicit/unique. The two candidate sets are collected
- * independently in ONE pass: an entry that matched the row-scope rung is still
- * evaluated for the cwd rung, so an ambiguous row-scope rung (two recorded
- * scopes containing the cwd) can still be decided by a unique
- * `integration_worktree_path`. Each entry's snapshot is read at most once per
- * call, and only when a hint field could actually use it.
- */
 function automaticBinding(source: ActiveSetSource, hint: SessionHint): ActiveWorkflowSelection | undefined {
   const cwd = hint.cwd === '' ? undefined : hint.cwd
   if (cwd === undefined) return undefined
@@ -292,8 +236,8 @@ function automaticBinding(source: ActiveSetSource, hint: SessionHint): ActiveWor
     }
     // Rung 2 is collected independently: a row-scope match never removes the
     // entry from the cwd candidate set.
-    const integrationWorktree = snapshot.integration_worktree_path
-    if (cwd !== undefined && typeof integrationWorktree === 'string' && within(integrationWorktree, cwd)) {
+    const deliveryWorktree = snapshot.delivery_worktree_path
+    if (cwd !== undefined && typeof deliveryWorktree === 'string' && within(deliveryWorktree, cwd)) {
       cwdMatches.set(entry.id, entry)
     }
   }
@@ -328,16 +272,6 @@ function planBinding(source: ActiveSetSource, hint: SessionHint): ActiveWorkflow
   return only === undefined ? undefined : { kind: 'active', workflowId: only.id, dir: only.dir }
 }
 
-/**
- * The normalized ACTIVE-SET source the binding order below runs on: the
- * validated registry rows plus each entry's materialized state (the plan rows
- * with their own recorded scope and the lifecycle's integration topology). The
- * FILE route assembles it from `status.json` + the workflow snapshots; the
- * execution DB route normalizes `readExecutionAuthority`'s state into the SAME
- * shape (primary spec §5: source consumers normalize into the existing pure
- * gate input through an explicit adapter). The binding rule therefore exists
- * once and cannot drift between the two authority routes.
- */
 interface ActiveSetSource {
   readonly entries: readonly ActiveEntry[]
   snapshotOf(entry: ActiveEntry): Record<string, unknown> | undefined
@@ -393,18 +327,6 @@ function activeEntriesOf(registry: readonly unknown[]): { entries: ActiveEntry[]
   return { entries }
 }
 
-/**
- * The selection tail over an already-normalized active set (D4 binding order):
- * the physical automatic rungs (a plan row's worktree, the integration
- * worktree) → the session's durable `selectedWorkflowId` → the plan row the
- * CURRENT operation names → the only active entry. An explicit pick outranks
- * the inferred plan row so a contradictory pick reaches its own not-found path
- * instead of silently switching lifecycle. Explicit identity is preserved at
- * every rung — an id is either named by the session's own evidence, by the
- * operation's plan row, or the set is a single entry; a multi-active set with
- * no binding is `workflow.selection.unbound-multi-active` and NOTHING falls
- * back to the registry's first (or newest) entry.
- */
 function selectActiveWorkflow(source: ActiveSetSource, hint?: SessionHint): ActiveWorkflowSelection {
   if (hint !== undefined) {
     const automatic = automaticBinding(source, hint)
@@ -539,7 +461,7 @@ export function resolveActiveWorkflow(harnessDir: string, hint?: SessionHint): A
  * - `active` — the execution authority is ACTIVE. The state comes from
  *   `readExecutionAuthority` in ONE read transaction and is normalized into
  *   the SAME active-set input the file route builds (registry rows, plan rows
- *   with their own recorded scope, integration topology), so the binding order
+ *   with their own recorded scope, delivery topology), so the binding order
  *   is shared and can never disagree between the routes. The retired
  *   `status.json` / snapshots are NOT read: the DB registry is the whole
  *   active set, its ids are addressed exactly (no newest/unique guess), and a

@@ -94,10 +94,7 @@ export type PhaseTransition = "phase-2-execute" | "phase-3-close";
  * to git; callers (CLI / host hooks) probe and pass values in.
  */
 export type PhaseGateOptions = {
-  /** `git branch --show-current` of the working checkout (Phase 3 runs on the integration branch). */
-  currentBranch?: string;
-  /** Expected `spec_integration_branch` (status.json metadata / compass Delivery Branch Policy). */
-  specIntegrationBranch?: string;
+  deliveryHeadRef?: string;
   /** Resolved PR base branch for Phase 4 (§3.5 exit item 6). */
   prBaseBranch?: string;
 };
@@ -398,24 +395,29 @@ function exitFrontmatterClosed(compassDoc: CompassDoc): ValidationResult[] {
   return violations;
 }
 
-/** §3.5 exit item 5 — the working branch is `spec_integration_branch`. */
-function exitBranchCheck(opts: PhaseGateOptions): ValidationResult[] {
+function exitDeliveryHeadCheck(snapshotDoc: SnapshotDoc, opts: PhaseGateOptions): ValidationResult[] {
+  if (snapshotDoc.type !== "iteration") return [];
   const violations: ValidationResult[] = [];
-  const { currentBranch, specIntegrationBranch } = opts;
-  if (currentBranch === undefined || specIntegrationBranch === undefined) {
+  const delivery = snapshotDoc.delivery;
+  const recorded =
+    delivery !== null && typeof delivery === "object" && typeof (delivery as { head_ref?: unknown }).head_ref === "string"
+      ? (delivery as { head_ref: string }).head_ref
+      : undefined;
+  const { deliveryHeadRef } = opts;
+  if (deliveryHeadRef === undefined) {
     violations.push(
       violation(
         "medium",
-        "EXIT_BRANCH_UNVERIFIABLE",
-        "Cannot verify the current branch is spec_integration_branch \u2014 missing currentBranch / specIntegrationBranch probe inputs (mstar-iteration \u00a73.5 exit item 5)",
+        "EXIT_DELIVERY_HEAD_UNVERIFIABLE",
+        "Cannot verify the close runs at the delivery head ref \u2014 missing deliveryHeadRef probe input (mstar-iteration \u00A73.5 exit item 5)",
       ),
     );
-  } else if (currentBranch !== specIntegrationBranch) {
+  } else if (deliveryHeadRef !== recorded) {
     violations.push(
       violation(
         "high",
-        "EXIT_BRANCH_MISMATCH",
-        `Current branch '${currentBranch}' is not the spec_integration_branch '${specIntegrationBranch}' (mstar-iteration \u00a73.5 exit item 5)`,
+        "EXIT_DELIVERY_HEAD_MISMATCH",
+        `The supplied delivery head ref '${deliveryHeadRef}' is not the workflow's recorded delivery.head_ref '${String(recorded)}' (mstar-iteration \u00A73.5 exit item 5)`,
       ),
     );
   }
@@ -459,8 +461,8 @@ function exitPrBaseCheck(compassDoc: CompassDoc, opts: PhaseGateOptions): Valida
  * `findingsCleanupGate(register, planId)` — the snapshot carries no
  * residuals (residual close is a project-register state change).
  *
- * Pure function — git probes (`currentBranch`, `specIntegrationBranch`,
- * `prBaseBranch`) come from the caller via `opts`.
+ * Pure function — git probes (`prBaseBranch`) come from the
+ * caller via `opts`.
  */
 export function evaluatePhaseGate(
   snapshotDoc: SnapshotDoc,
@@ -474,7 +476,7 @@ export function evaluatePhaseGate(
   ];
   const exitViolations: ValidationResult[] = [
     ...exitFrontmatterClosed(compassDoc),
-    ...exitBranchCheck(opts),
+    ...exitDeliveryHeadCheck(snapshotDoc, opts),
     ...exitPrBaseCheck(compassDoc, opts),
   ];
   const allPlansDone =

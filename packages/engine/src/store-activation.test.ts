@@ -815,7 +815,7 @@ describe("store activation barrier", () => {
     const delta = fixture.manifest.catalog.entities.filter((entity) => entity.kind !== "project");
     const rewound = new DatabaseSync(storeDb.storeDbPath(fixture.context));
     try {
-      rewound.exec("delete from schema_version where version = 24; alter table store_meta drop column legacy_input_retirement;");
+      rewound.exec("delete from schema_version where version >= 24; alter table store_meta drop column legacy_input_retirement;");
     } finally {
       rewound.close();
     }

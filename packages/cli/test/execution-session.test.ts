@@ -1923,7 +1923,7 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     expect(await readExecutionAuthority(fixture.context)).toEqual(before);
   }, 30_000);
 
-  test("complete refuses the integration pair on the standalone development route", async () => {
+  test("complete refuses the delivery block on the standalone development route", async () => {
     const fixture = await activeDeliveryFixture("mstar-direct-completion-contamination");
     const identity = coordinatorIdentity();
     const initial = await readExecutionAuthority(fixture.context);
@@ -1955,7 +1955,7 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     });
     const contaminated = runCli(
       ["plan", "complete", "--plan", PLAN_ID, "--file", evidencePath,
-        "--integration-base-sha", fixture.baseSha, "--integration-result-sha", fixture.sourceSha,
+        "--delivery-base-sha", fixture.baseSha, "--delivery-result-sha", fixture.sourceSha, "--delivery-layer-ref", fixture.deliveryRef,
         "--harness", fixture.harnessDir],
       fixture,
       identity,
@@ -1965,10 +1965,8 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     // The refusal wrote nothing: the row is still the InReview row the coordinator recorded.
     expect(await storedRowStatus(fixture)).toBe("InReview");
 
-    // A half-stated integration pair is a caller-input refusal, never a
-    // silently half-recorded merge.
     const partial = runCli(
-      ["plan", "complete", "--plan", PLAN_ID, "--file", evidencePath, "--integration-base-sha", fixture.baseSha, "--harness", fixture.harnessDir],
+      ["plan", "complete", "--plan", PLAN_ID, "--file", evidencePath, "--delivery-base-sha", fixture.baseSha, "--harness", fixture.harnessDir],
       fixture,
       identity,
     );
@@ -2044,7 +2042,7 @@ interface ContinuationPlan {
   qcReport: string;
   qcConsolidated: string;
   sourceSha: string;
-  /** The integration HEAD this plan's serial merge started from. */
+  deliveryRef: string;
   mergeBase: string;
   /** The exact two-parent merge commit the completion names. */
   mergeResult: string;
@@ -2099,7 +2097,6 @@ async function continuationFixture(label: string): Promise<ContinuationFixture> 
       "start_date: 2026-09-24\n" +
       "status: active\n" +
       "iteration_base_branch: main\n" +
-      `spec_integration_branch: ${CONTINUATION_INTEGRATION_BRANCH}\n` +
       "target_branch: main\n" +
       "plans:\n" +
       `  - ${CONTINUATION_PLAN_A}\n` +
@@ -2115,7 +2112,7 @@ async function continuationFixture(label: string): Promise<ContinuationFixture> 
   );
 
   const integrationPath = join(root, "wt-integration");
-  execFileSync("git", ["worktree", "add", "-q", "-b", CONTINUATION_INTEGRATION_BRANCH, integrationPath, "main"], { cwd: root });
+  execFileSync("git", ["worktree", "add", "-q", "--detach", integrationPath, "main"], { cwd: root });
 
   const plans: ContinuationPlan[] = [];
   for (const [index, planId] of [CONTINUATION_PLAN_A, CONTINUATION_PLAN_B].entries()) {
@@ -2143,6 +2140,7 @@ async function continuationFixture(label: string): Promise<ContinuationFixture> 
       qcReport,
       qcConsolidated,
       sourceSha: headAt(worktree),
+      deliveryRef: `iteration-stack/${CONTINUATION_WORKFLOW}/s${index + 1}`,
       mergeBase: "",
       mergeResult: "",
     });
@@ -2208,7 +2206,6 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
         "--workflow", CONTINUATION_WORKFLOW,
         "--compass-ref", CONTINUATION_COMPASS_REF,
         "--branch-base", "main",
-        "--branch-integration", CONTINUATION_INTEGRATION_BRANCH,
         "--branch-target-iteration", "main",
         "--row", JSON.stringify({ id: CONTINUATION_PLAN_A, title: "Continuation plan 1", file: `plans/${CONTINUATION_PLAN_A}.md` }),
         "--row", JSON.stringify({ id: CONTINUATION_PLAN_B, title: "Continuation plan 2", file: `plans/${CONTINUATION_PLAN_B}.md` }),
@@ -2238,10 +2235,9 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
     expect(reference.sessionId).toBe(COORDINATOR_ID);
     expect(reference.role).toBe("coordinator");
 
-    // (3) The registered integration checkout the serial merge will happen in.
     step(
       [
-        "workflow", "integration-worktree",
+        "workflow", "delivery-worktree",
         "--workflow", CONTINUATION_WORKFLOW,
         "--expect", await continuationWorkflowToken(fixture),
         "--operation", "iw-continuation",
@@ -2249,7 +2245,7 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
         ...sessionArg,
         ...harnessArg,
       ],
-      "workflow integration-worktree",
+      "workflow delivery-worktree",
     );
 
     // (4) The one session drives plan A's whole chain, then plan B's, in the
@@ -2288,9 +2284,9 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
         expect(jsonOf(progressed).command).toBe("plan.progress");
       }
 
-      // The serial merge the coordinator actually performs for this row.
       plan.mergeBase = mergeBase;
       plan.mergeResult = mergeInto(fixture.integrationPath, plan.sourceSha, `Merge ${plan.id}`);
+      execFileSync("git", ["-C", fixture.root, "update-ref", `refs/heads/${plan.deliveryRef}`, plan.mergeResult]);
       mergeBase = plan.mergeResult;
 
       const evidencePath = join(fixture.root, `completion-${plan.id}.json`);
@@ -2306,8 +2302,9 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
           "plan", "complete",
           "--plan", plan.id,
           "--file", evidencePath,
-          "--integration-base-sha", plan.mergeBase,
-          "--integration-result-sha", plan.mergeResult,
+          "--delivery-base-sha", plan.mergeBase,
+          "--delivery-result-sha", plan.mergeResult,
+          "--delivery-layer-ref", plan.deliveryRef,
           ...sessionArg,
           ...workflowArg,
           ...harnessArg,
@@ -2331,9 +2328,10 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
       expect(row.plan.status).toBe("Done");
       expect(row.coordination?.completion?.completed_by).toBe(COORDINATOR_ID);
       expect(row.coordination?.completion?.source_sha).toBe(plan.sourceSha);
-      expect(row.coordination?.completion?.integration).toMatchObject({
+      expect(row.coordination?.completion?.delivery).toEqual({
         base_sha: plan.mergeBase,
         result_sha: plan.mergeResult,
+        layer_ref: plan.deliveryRef,
       });
     }
 

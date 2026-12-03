@@ -50,6 +50,10 @@ import {
   type StoreContext,
 } from "./store-db.js";
 
+const PRE_FLOOR_SCHEMA = MIGRATIONS.find((migration) => migration.name === "milestone-effort-sessions")!.version - 1;
+
+const PRE_RELOCATION_SCHEMA = MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version - 1;
+
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "mstar-collab-cutover-")));
 const HOME = join(ROOT, "home");
 mkdirSync(HOME);
@@ -161,7 +165,7 @@ const ROADMAP_CONTENT =
 
 function seedSchemaPreFloorSource(repo: string): { context: StoreContext; storeId: string; pinColumns: string[] } {
   const context = contextAt(repo);
-  const db = historicalStore(context.harnessDir, MIGRATIONS.length - 1);
+  const db = historicalStore(context.harnessDir, PRE_FLOOR_SCHEMA);
   try {
     db.exec(`
 insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at)
@@ -397,8 +401,7 @@ describe("collaboration cutover", () => {
   test("a combined source below the cutover source floor is refused with the store-upgrade recovery", async () => {
     const repo = makeRepo("https://github.com/acme/cutover-below-floor.git");
     const context = contextAt(repo);
-    const floor = MIGRATIONS.find((migration) => migration.name === "milestone-effort-sessions")!.version;
-    const db = historicalStore(context.harnessDir, floor - 1);
+    const db = historicalStore(context.harnessDir, PRE_FLOOR_SCHEMA);
     db.close();
     const refusal = await refusalOf(() => planCollaborationCutover(context));
     expect(refusal.code).toBe("collaboration.cutover-required");
@@ -1613,7 +1616,7 @@ values ('incomplete-op', 'incomplete-hash', '{"verdict":"upgraded","importedIds"
   test("a fenced combined store upgrades past the effort migration the fence's drop left behind", async () => {
     const repo = makeRepo("https://github.com/acme/cutover-fenced-upgrade.git");
     const context = contextAt(repo);
-    const fenced = historicalStore(context.harnessDir, MIGRATIONS.length - 1);
+    const fenced = historicalStore(context.harnessDir, PRE_RELOCATION_SCHEMA);
     try {
       fenced.exec(
         "insert into collaboration_cutover(id, manifest_id, manifest_digest, source_store_id, source_epoch, " +
@@ -1626,6 +1629,16 @@ values ('incomplete-op', 'incomplete-hash', '{"verdict":"upgraded","importedIds"
     } finally {
       fenced.close();
     }
+    const seeded = new DatabaseSync(join(context.harnessDir, "store.db"));
+    try {
+      expect(
+        (seeded.prepare(
+          "select name from sqlite_master where type='trigger' and name like 'issues_milestone_project_%' order by name",
+        ).all() as Array<{ name: string }>).map((row) => row.name),
+      ).toEqual(["issues_milestone_project_insert", "issues_milestone_project_update"]);
+    } finally {
+      seeded.close();
+    }
 
     expect(await upgradeStore(context)).toMatchObject({ schemaVersion: MIGRATIONS.length });
 
@@ -1634,12 +1647,17 @@ values ('incomplete-op', 'incomplete-hash', '{"verdict":"upgraded","importedIds"
       expect(
         after.prepare("select count(*) as n from sqlite_master where type='table' and name='project_milestones'").get(),
       ).toEqual({ n: 0 });
+      expect(
+        after.prepare(
+          "select name from sqlite_master where type='trigger' and name in ('issues_milestone_project_insert','issues_milestone_project_update') order by name",
+        ).all(),
+      ).toEqual([]);
     } finally {
       after.close();
     }
 
     const damaged = contextAt(makeRepo("https://github.com/acme/cutover-unfenced-damage.git"));
-    const unfenced = historicalStore(damaged.harnessDir, MIGRATIONS.length - 1);
+    const unfenced = historicalStore(damaged.harnessDir, PRE_RELOCATION_SCHEMA);
     try {
       unfenced.exec("drop table project_milestones");
       unfenced.exec("drop table project_roadmaps");

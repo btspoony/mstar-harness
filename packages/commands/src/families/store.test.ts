@@ -1171,6 +1171,13 @@ test("store.upgrade advances a combined source's execution schema before directi
     initialized.close();
 
     rewindToReleasedSchema(harness);
+    const before = new DatabaseSync(join(harness, "store.db"));
+    try {
+      expect((before.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: string }>)
+        .map((column) => column.name)).not.toContain("branch_integration");
+    } finally {
+      before.close();
+    }
 
     const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.upgrade");
     if (definition === undefined) throw new Error("missing store.upgrade definition");
@@ -1187,6 +1194,8 @@ test("store.upgrade advances a combined source's execution schema before directi
     const store = await openStore({ harnessDir: harness }, "read");
     try {
       expect(store.schemaVersion).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version);
+      expect((store.db.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: string }>)
+        .map((column) => column.name)).not.toContain("branch_integration");
     } finally {
       store.close();
     }
@@ -1257,6 +1266,14 @@ test("store.upgrade refuses an open mirror run before the schema leaves the rele
       .run();
     initialized.close();
     rewindToReleasedSchema(harness);
+    const restored = new DatabaseSync(join(harness, "store.db"));
+    try {
+      restored.exec("alter table projection_workflows add column branch_integration text");
+      expect((restored.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: string }>)
+        .map((column) => column.name)).toContain("branch_integration");
+    } finally {
+      restored.close();
+    }
     const releasedSchema = MIGRATIONS.find((migration) => migration.name === "collaboration-cutover-fence")!.version - 1;
 
     const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.upgrade");
@@ -1287,6 +1304,8 @@ test("store.upgrade refuses an open mirror run before the schema leaves the rele
     const upgraded = await openStore({ harnessDir: harness }, "read");
     try {
       expect(upgraded.schemaVersion).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version);
+      expect((upgraded.db.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: string }>)
+        .map((column) => column.name)).not.toContain("branch_integration");
     } finally {
       upgraded.close();
     }

@@ -1,26 +1,3 @@
-/**
- * CLI `mstar worktree check` — thin engine-backed wrapper over
- * `l1PreDispatchCheck` (main-worktree residency + integration topology +
- * feature/lease isolation) and `l2PreDispatchCheck` (parallel writable
- * tracks) — mstar-branch-worktree L1/L2 tables.
- * A sibling `worktree qc-alignment` group verifies assignment alignment
- * fields independently of worktree isolation and topology.
- *
- * L1 input comes from the workflow snapshot through the canonical reader
- * (`readWorkflowSnapshot` — the v1 `control_worktree_path` key is accepted as
- * an in-memory alias with a medium migration advisory): prepared plan metadata
- * (`worktree_path`, `working_branch`), `integration_worktree_path` +
- * `branch.integration`, and the Git-derived main worktree. `--integration`
- * overrides the snapshot integration path; `--control` is the deprecated
- * one-release alias (stderr notice; both flags together are usage exit 2).
- * `--main-branch` transports the RECORDED main-worktree branch (plan
- * header); the expectation falls back to the explicit `branch.base`, never
- * to the branch observed at check time. Process-harness resolution starts
- * at the verified main worktree, so a tracked-results `.mstar/` in a linked
- * feature checkout cannot win discovery. L2 is unchanged.
- *
- * Exit codes: 0 = OK, 1 = violations / status errors, 2 = usage.
- */
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -88,17 +65,10 @@ function worktreeFixture(root: string): string {
   return linked;
 }
 
-/**
- * Three-domain topology fixture: main repo at `root` on its default branch
- * (the recorded residency), a feature worktree at `root/linked` on
- * `feature/plan-a` (optionally nested under an arbitrary folder — the
- * documented `.worktrees` layout), and the dedicated integration worktree
- * at `root/integration` on `iteration/<WORKFLOW_ID>`.
- */
 function topologyFixture(
   root: string,
   opts: { nested?: boolean } = {},
-): { linked: string; integration: string; mainBranch: string; featureBranch: string; integrationBranch: string } {
+): { linked: string; delivery: string; mainBranch: string; featureBranch: string } {
   git(["init", "-q"], root);
   git(["config", "user.email", "worktree-cli-test@example.com"], root);
   git(["config", "user.name", "Worktree CLI Test"], root);
@@ -108,10 +78,9 @@ function topologyFixture(
   const mainBranch = git(["branch", "--show-current"], root);
   const linked = opts.nested === true ? join(root, "nested-checkouts", "wt-plan-a") : join(root, "linked");
   git(["worktree", "add", "-q", linked, "-b", "feature/plan-a"], root);
-  const integration = join(root, "integration");
-  const integrationBranch = `iteration/${WORKFLOW_ID}`;
-  git(["worktree", "add", "-q", integration, "-b", integrationBranch], root);
-  return { linked, integration, mainBranch, featureBranch: "feature/plan-a", integrationBranch };
+  const delivery = join(root, "delivery");
+  git(["worktree", "add", "-q", "--detach", delivery, "HEAD"], root);
+  return { linked, delivery, mainBranch, featureBranch: "feature/plan-a" };
 }
 
 /**
@@ -127,7 +96,7 @@ function writeSnapshot(dir: string, doc: Record<string, unknown>, workflowId: st
   const type = doc.type === "iteration" ? "iteration" : "plan";
   const snapshot = {
     schema_version: 1, id: workflowId, type, status: "running", started_at: startedAt, updated_at: startedAt,
-    branch: doc.branch, integration_worktree_path: doc.integration_worktree_path,
+    branch: doc.branch, delivery_worktree_path: doc.delivery_worktree_path,
     plans: Array.isArray(doc.plans) ? doc.plans : [],
   };
   const setup = `
@@ -182,20 +151,18 @@ function snapshotDoc(plans: unknown[], extra: Record<string, unknown> = {}): Rec
   };
 }
 
-/** Full-iteration snapshot over a topology: branch anchors + integration path. */
 function iterationSnapshotDoc(
   topo: ReturnType<typeof topologyFixture>,
   plans: unknown[],
   extra: Record<string, unknown> = {},
 ): Record<string, unknown> {
   return snapshotDoc(plans, {
-    branch: { base: topo.mainBranch, integration: topo.integrationBranch },
-    integration_worktree_path: topo.integration,
+    branch: { base: topo.mainBranch, target: topo.mainBranch },
+    delivery_worktree_path: topo.delivery,
     ...extra,
   });
 }
 
-/** Standalone-plan snapshot: main vs feature only (no integration topology). */
 function standaloneSnapshotDoc(mainBranch: string, plans: unknown[], extra: Record<string, unknown> = {}): Record<string, unknown> {
   return snapshotDoc(plans, { type: "plan", branch: { base: mainBranch }, ...extra });
 }
@@ -208,7 +175,7 @@ const PLAN_A = (worktreePath: string, workingBranch = "feature/plan-a") => ({
   metadata: { worktree_path: worktreePath, working_branch: workingBranch },
 });
 
-describe("mstar worktree check — L1 (main residency + integration + feature isolation)", () => {
+describe("mstar worktree check — L1 (main residency + delivery + feature isolation)", () => {
   test("full topology: lease worktree on the lease branch → OK, exit 0, prints main residency", () => {
     const root = tmpRoot("mstar-wt-l1-ok-");
     try {
@@ -242,7 +209,7 @@ describe("mstar worktree check — L1 (main residency + integration + feature is
     const root = tmpRoot("mstar-wt-l1-noexp-");
     try {
       const topo = topologyFixture(root);
-      writeSnapshot(root, snapshotDoc([PLAN_A(topo.linked)], { integration_worktree_path: topo.integration }));
+      writeSnapshot(root, snapshotDoc([PLAN_A(topo.linked)], { delivery_worktree_path: topo.delivery }));
       const result = runCli(
         ["worktree", "check", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root], { cwd: root });
       expectOutput(result, "refused", "worktree.main.expected-branch-missing", 1);
@@ -264,60 +231,6 @@ describe("mstar worktree check — L1 (main residency + integration + feature is
   });
 
 // retired v1 file snapshot alias subject
-
-  test("--integration override wins over the snapshot integration_worktree_path", () => {
-    const root = tmpRoot("mstar-wt-l1-int-");
-    try {
-      const topo = topologyFixture(root);
-      writeSnapshot(
-        root,
-        iterationSnapshotDoc(topo, [PLAN_A(topo.linked)], { integration_worktree_path: join(root, "bogus-integration") }),
-      );
-      const result = runCli(
-        [
-          "worktree", "check", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root,
-          "--main-branch", topo.mainBranch, "--integration", topo.integration,
-        ], { cwd: root });
-      expectOutput(result, "ok", "worktree.check.ok", 0);
-      expect(result.stderr).toBe("");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("deprecated --control alias behaves identically and warns on stderr", () => {
-    const root = tmpRoot("mstar-wt-l1-alias-flag-");
-    try {
-      const topo = topologyFixture(root);
-      writeSnapshot(
-        root,
-        iterationSnapshotDoc(topo, [PLAN_A(topo.linked)], { integration_worktree_path: join(root, "bogus-integration") }),
-      );
-      const result = runCli(
-        [
-          "worktree", "check", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root,
-          "--main-branch", topo.mainBranch, "--control", topo.integration,
-        ], { cwd: root });
-      expectOutput(result, "ok", "worktree.check.ok", 0);
-      expect(result.stderr).toContain("--control");
-      expect(result.stderr).toContain("deprecated");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("--integration together with --control → usage, exit 2", () => {
-    const root = tmpRoot("mstar-wt-l1-bothflags-");
-    try {
-      const result = runCli(
-        ["worktree", "check", "plan-a", "--workflow", WORKFLOW_ID, "--integration", root, "--control", root], { cwd: root });
-      const output = expectOutput(result, "usage", "usage", 2);
-      expect(output.message).toContain("usage: worktree check <plan-id>");
-      expect(output.message).toContain("--control");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
 
   test("feature worktree is the main worktree → worktree.l1.feature-equals-main, exit 1", () => {
     const root = tmpRoot("mstar-wt-l1-eqmain-");
@@ -374,14 +287,14 @@ describe("mstar worktree check — L1 (main residency + integration + feature is
     }
   });
 
-  test("iteration snapshot without integration_worktree_path → worktree.l1.integration-missing, exit 1", () => {
+  test("iteration snapshot without delivery_worktree_path → worktree.l1.delivery-path-missing, exit 1", () => {
     const root = tmpRoot("mstar-wt-l1-intmiss-");
     try {
       const topo = topologyFixture(root);
-      writeSnapshot(root, snapshotDoc([PLAN_A(topo.linked)], { branch: { base: topo.mainBranch } }));
+      writeSnapshot(root, snapshotDoc([PLAN_A(topo.linked)], { branch: { base: topo.mainBranch, target: topo.mainBranch } }));
       const result = runCli(
         ["worktree", "check", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", topo.mainBranch], { cwd: root });
-      expectOutput(result, "refused", "worktree.l1.integration-missing", 1);
+      expectOutput(result, "refused", "worktree.l1.delivery-path-missing", 1);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -488,17 +401,16 @@ describe("mstar worktree check — L1 (main residency + integration + feature is
 });
 
 describe("mstar worktree check — lifecycle-owned branches from ALL active workflows (L1 caller policy)", () => {
-  test("a sibling active workflow integration branch is attributed when main differs from the recorded expectation", () => {
+  test("a sibling active workflow's plan branch is attributed when main differs from the recorded expectation", () => {
     const root = tmpRoot("mstar-wt-l1-sibling-int-");
     try {
-      // Standalone governing plan (no integration topology of its own).
       const linked = worktreeFixture(root);
       const mainBranch = git(["branch", "--show-current"], root);
       writeSnapshot(root, standaloneSnapshotDoc(mainBranch, [PLAN_A(linked)]));
-      // A second ACTIVE workflow whose branch.integration IS the branch main
-      // currently sits on — the ownership evidence must come from the
-      // sibling snapshot, not only the governing one.
-      writeSnapshot(root, snapshotDoc([], { id: "wf-2", type: "plan", branch: { integration: mainBranch } }), "wf-2");
+      writeSnapshot(root, snapshotDoc(
+        [{ id: "plan-sibling", title: "Sibling plan", file: "plans/plan-sibling.md", status: "InProgress", metadata: { working_branch: mainBranch } }],
+        { id: "wf-2", type: "plan", branch: { base: mainBranch, target: mainBranch } },
+      ), "wf-2");
       const result = runCli(
         ["worktree", "check", "plan-a", "--workflow", WORKFLOW_ID, "--harness", root, "--main-branch", "recorded-main"], { cwd: root });
       const output = expectOutput(result, "refused", "worktree.main.residency-switched", 1);
@@ -536,15 +448,14 @@ describe("mstar worktree check — process-harness discovery starts at the verif
       const mainBranch = git(["branch", "--show-current"], root);
       const linked = join(root, "linked");
       git(["worktree", "add", "-q", linked, "-b", "feature/plan-a"], root);
-      const integration = join(root, "integration");
-      const integrationBranch = `iteration/${WORKFLOW_ID}`;
-      git(["worktree", "add", "-q", integration, "-b", integrationBranch], root);
+      const delivery = join(root, "delivery");
+      git(["worktree", "add", "-q", "--detach", delivery, "HEAD"], root);
       // Process SSOT written only at the MAIN root (default gitignored layout).
       writeSnapshot(
         join(root, ".mstar"),
         snapshotDoc(
           [PLAN_A(linked)],
-          { branch: { base: mainBranch, integration: integrationBranch }, integration_worktree_path: integration },
+          { branch: { base: mainBranch, target: mainBranch }, delivery_worktree_path: delivery },
         ),
       );
       // No --harness: discovery must start at the verified main worktree.
@@ -810,9 +721,7 @@ describe("mstar worktree check — commit boundary (--commit-boundary)", () => {
       { args: ["worktree", "check", "plan-a", "--commit-boundary", payload], token: "the <plan-id> argument" },
       { args: ["worktree", "check", "--plan", "plan-a", "--commit-boundary", payload], token: "--plan" },
       { args: ["worktree", "check", "--workflow", "wf-1", "--commit-boundary", payload], token: "--workflow" },
-      { args: ["worktree", "check", "--integration", "/tmp/integration", "--commit-boundary", payload], token: "--integration" },
       { args: ["worktree", "check", "--main-branch", "main", "--commit-boundary", payload], token: "--main-branch" },
-      { args: ["worktree", "check", "--control", "/tmp/control", "--commit-boundary", payload], token: "--control" },
       { args: ["worktree", "check", "--entry", "--commit-boundary", payload], token: "--entry" },
       { args: ["worktree", "check", "--control-clean", "--commit-boundary", payload], token: "--control-clean" },
     ];

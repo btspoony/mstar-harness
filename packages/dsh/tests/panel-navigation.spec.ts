@@ -58,7 +58,7 @@ const WORKFLOW = {
   type: 'plan',
   status: 'running',
   phase: 'phase-2-execute',
-  branch: { base: 'main', source: 'feature/focus', integration: null, target: 'main' },
+  branch: { base: 'main', source: 'feature/focus', target: 'main' },
   plans: [
     { planId: 'p-done', status: 'Done', progress: 'shipped' },
     { planId: 'p-run', status: 'InProgress', progress: 'recording the shell' },
@@ -393,7 +393,7 @@ describe('detail routes — a record read, not a landmark', () => {
     const markup = renderDetail({
       view: 'workflow-detail',
       id: 'wf-1',
-      ...envelope({ id: 'wf-1', type: 'plan', status: 'running', phase: 'phase-2-execute', branch: { base: 'main', source: 'feature/wf-1', integration: null, target: 'main' }, startedAt: null, updatedAt: null, plans: [], catalog: null, badges: [] }),
+      ...envelope({ id: 'wf-1', type: 'plan', status: 'running', phase: 'phase-2-execute', branch: { base: 'main', source: 'feature/wf-1', target: 'main' }, startedAt: null, updatedAt: null, plans: [], catalog: null, badges: [] }),
     })
     expect(markup).toContain('data-ms-screen="workflow-detail"')
     expect(markup).not.toContain('data-ms-destination-body="workflows"')

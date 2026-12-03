@@ -103,6 +103,8 @@ function legacyStatusBytes(root: string): Map<string, Buffer> {
   return new Map([["status.json", readFileSync(join(root, "status.json"))]]);
 }
 
+const LEGACY_ACTIVE_ITERATION = "v3.0.0";
+
 function hostileRoot(parent: string): string {
   return join(parent, "root $USER 'quote' $(printf injected) `printf injected`");
 }
@@ -112,22 +114,17 @@ async function expectRecoveredFixture(root: string, original: Map<string, Buffer
   expect(envelope.status).toBe("ok");
   expect(envelope.command).toBe("store.upgrade");
   expect(envelope.data?.authorityState).toBe("active");
-  if (!imported) expect(envelope.data?.imported).toBe(0);
 
   const state = await readExecutionState({ harnessDir: root });
+  expect(state.data.workflows).toHaveLength(0);
   if (imported) {
     const legacy = JSON.parse(original.get("status.json")!.toString("utf8")) as {
-      plans: { id: string; metadata?: { iteration_refs?: string[] } }[];
       metadata: { iteration_refs: string[] };
     };
-    expect(state.data.root.workflows.map(({ id }) => id)).toEqual(legacy.metadata.iteration_refs);
-    const expectedPlanIds = legacy.plans
-      .filter((plan) => plan.metadata?.iteration_refs?.some((id) => legacy.metadata.iteration_refs.includes(id)))
-      .map(({ id }) => id);
-    const planIds = state.data.workflows.flatMap((workflow) => workflow.plans.map((row) => row.plan.id));
-    expect(planIds.sort()).toEqual(expectedPlanIds.sort());
+    const receipt = envelope.data as { importedIds: string[] };
+    expect(receipt.importedIds).toEqual(expect.arrayContaining(legacy.metadata.iteration_refs));
   } else {
-    expect(state.data.workflows).toHaveLength(0);
+    expect(envelope.data?.imported).toBe(0);
   }
   const substitutedRoot = join(
     dirname(root),
@@ -181,6 +178,9 @@ describe("mstar migrate — retired verb", () => {
           writeFileSync(join(root, "status.json"), JSON.stringify({ version: 2, updated_at: "2026-10-13", workflows: [] }));
         } else {
           cpSync(V1_FIXTURE, root, { recursive: true });
+          // see docs/adr/implemented/process/2026-12-03-delivery-head-ref.md — a live legacy lifecycle is finished on the previous release before its tree upgrades.
+          const compass = join(root, "iterations", LEGACY_ACTIVE_ITERATION, "delivery-compass.md");
+          writeFileSync(compass, readFileSync(compass, "utf8").replace(/^status: .*$/m, "status: completed"));
         }
         identifyFixture(root);
         const original = legacyStatusBytes(root);

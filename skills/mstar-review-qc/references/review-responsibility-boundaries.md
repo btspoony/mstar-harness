@@ -32,19 +32,15 @@ Per-task spec/quality is **done** in L2 before L3. QC seats do not re-derive eac
 
 L2 independently judges whether affected executable behavior has meaningful product-behavior test evidence, accepting applicable existing evidence rather than requiring fresh tests per task. L3 independently checks the plan diff for uncovered cross-task behavior and test-quality gaps, consuming L1/L2 evidence rather than running tests or repeating task review. A test that only pins wording/source shape, forwards or copies an echo, duplicates its producer check, or depends on platform bytes is not coverage (`mstar-coding-behavior` § Evidence); docs/policy use scoped evidence instead. For touched planning documents (delivery compass, plans, specs, knowledge), both seats check local edit attribution (seat, model, ISO-8601 timestamp, iteration); record `unknown` when a model ID cannot be obtained, never guess another seat's model. Report a concrete missing attribution or inadequate evidence within reviewed scope, not an automatic missing-test finding.
 
-## Plan QC tri (SDD mandatory)
+## Default finding bar (L2 + L3)
 
-- Assignment: **`QC mode: full tri-review`** (implicit when `Execution mode: sdd`; PM may state explicitly).
-- **N=3** same dispatch message: QC#1 architecture/maintainability → `{SDD_DIR}/review/qc1.md`; QC#2 security/correctness → `{SDD_DIR}/review/qc2.md`; QC#3 performance/reliability → `{SDD_DIR}/review/qc3.md`.
-- PM **`{SDD_DIR}/review/qc-consolidated.md`** — cross-review synthesis; PM gate input and source for durable main-plan summary.
-- Dispatch must include **Review package path** (branch diff file).
-- **NEVER** substitute a single `qc-specialist` for L3 when SDD was used, unless user override: `QC mode: single — override: <reason>`.
+A finding exists only with a concrete, reachable normal-path scenario under the declared operating model and expected load — name the trigger and the observable wrong outcome — or a separately demonstrated security, data-loss, or public-contract failure. Extremely rare edge cases, theoretical race/interleaving windows, corrupted external state with no current producer, hypothetical future callers, and defensive-hardening requests are **not** default findings: omit them, or record them as non-blocking advisory (Minor/Suggestion), unless the Assignment explicitly requests edge-case or concurrency hardening.
 
-## Plan QC single-seat (inline / exception only)
+A candidate never becomes Critical/Warning/must-fix/Important merely because it is theoretically constructible. Prefer deleting the path or a simple guarded refusal over a new state machine, validation layer, fallback, or gate for an unreachable or rare condition. Reviewers return evidence; PM triage decides accept/reject/defer, and a rejected theoretical candidate creates no automatic fix loop.
 
-- Report: `{SDD_DIR}/review/qc.md`
-- `Execution mode: inline` hotfix paths; or explicit override on SDD plan.
-- `N=1`; no `qc-consolidated.md` required.
+## Plan QC seats
+
+**N=3** (`qc1`…`qc3` + PM `qc-consolidated.md`) whenever `Execution mode: sdd`; **N=1** (`qc.md`, no consolidated) for inline/hotfix or an explicit `QC mode: single — override: <reason>`. Seat dispatch, report paths, identity gate and the consolidated gate → **`mstar-review-qc`**.
 
 ## Fix waves
 

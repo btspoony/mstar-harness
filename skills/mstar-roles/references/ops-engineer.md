@@ -45,7 +45,7 @@ When assignment is marked `high-risk` (or a direct request is `high-risk` per §
 
 - Follow only the branch policy defined by PM (or the direct caller's branch form per § Direct invocation); never open a branch or switch to the default branch outside it
 - Same-repo parallel writers require worktree isolation
-- When Assignment includes **`Worktree path`**: `cd` there **before** first repo write; do not use PM integration checkout or default repo root
+- When Assignment includes **`Worktree path`**: `cd` there **before** first repo write; do not use PM delivery checkout or default repo root
 - Completion Report must state **`Worktree path used`** (absolute) when assigned
 
 ## Deliverable Template

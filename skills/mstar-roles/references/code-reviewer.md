@@ -53,13 +53,13 @@ Written to `REPORT_FILE` (`${SDD_DIR}/task-N-review.md`):
 
 ### Issue severity (Mode A)
 
-`Critical` / `Important` / `Minor` are this mode's projection of the one blocking judgement — the axis itself is defined once in `mstar-artifacts` `mstar-artifacts/references/status-and-residuals.md` (§ Residual findings: `severity` → §5 Cross-chain vocabulary). Do not re-derive its ladder here.
+`Critical` / `Important` / `Minor` are this mode's projection of the one blocking judgement — the axis itself is defined once in `mstar-artifacts` `mstar-artifacts/references/status-and-residuals.md` (§ Residual findings: `severity` → §5 Cross-chain vocabulary). Do not re-derive its ladder here. The default finding bar (`mstar-review-qc/references/review-responsibility-boundaries.md` § Default finding bar) decides whether a candidate is reportable at all.
 
 | Label | Threshold on the axis | Effect |
 | --- | --- | --- |
-| `Critical` | Unsafe **and** reachable in this task's diff: correctness bug, security hole, data loss, auth/authz bypass, broken public contract. | Blocks the task — drives the per-task fix loop (`mstar-sdd` `mstar-sdd/references/file-handoffs.md` § Fix loop). |
-| `Important` | High-impact but non-blocking: unsafe but **not** reachable in this diff, significant tech debt, or otherwise substantive. | Drives the per-task fix loop (same). |
-| `Minor` | Small and cheap, or style / naming / wording only. | Not a fix-loop driver — handed to `## Minor (for plan QC)` in the same ledger file (`mstar-sdd` SKILL.md). |
+| `Critical` | Unsafe **and** reachable on the normal path in this task's diff: correctness bug, security hole, data loss, auth/authz bypass, broken public contract. | Blocks the task — drives the per-task fix loop (`mstar-sdd` `mstar-sdd/references/file-handoffs.md` § Fix loop). |
+| `Important` | Substantive but non-blocking: a concrete defect whose unsafe outcome is not reachable in this diff (narrow reach or already mitigated), significant tech debt, or otherwise substantive; a theoretically constructible or rare-edge candidate is omitted or Minor/advisory, never Important. | Drives the per-task fix loop (same). |
+| `Minor` | Small and cheap, style / naming / wording only, or an advisory note the default bar does not treat as a defect. | Not a fix-loop driver — handed to `## Minor (for plan QC)` in the same ledger file (`mstar-sdd` SKILL.md). |
 
 Mode B (audit) does not use this vocabulary either — it reports with the audit finding format (`Impact` / `Effort` / `Risk` / `Confidence` per finding, no severity class; `mstar-audit` `mstar-audit/references/finding-format.md`) and ranks findings by `Priority` in the review report (`mstar-audit` `mstar-audit/references/codebase-audit.md` § Output format). Mode C (PR review) is the only mode that classifies with the **Merge class** (`must-fix` / `should-fix` / `may-fix` / `nit`; `mstar-audit` `mstar-audit/references/pr-review.md` § Merge class — PR findings only). Never mix label sets in one report.
 

@@ -28,7 +28,7 @@ const WORKFLOW = {
   type: 'plan',
   status: 'running',
   phase: null,
-  branch: { base: 'main', source: 's', integration: null, target: 'main' },
+  branch: { base: 'main', source: 's', target: 'main' },
   plans: [],
 }
 
@@ -58,7 +58,7 @@ describe('list → detail — the remaining lists open their record', () => {
       id: 'wf-1',
       state: envelope({
         id: 'wf-1', type: 'plan', status: 'running', phase: null,
-        branch: { base: 'main', source: 's', integration: null, target: 'main' },
+        branch: { base: 'main', source: 's', target: 'main' },
         startedAt: null, updatedAt: null, plans: [], catalog: null, badges: [],
       } satisfies Partial<WorkflowDTO>),
     })

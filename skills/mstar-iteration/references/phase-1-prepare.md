@@ -41,7 +41,7 @@ PM 在新迭代启动时执行。
 | **验收标准** | 迭代级别的 Done 定义 |
 | **非目标** | 明确排除在本次迭代外的事项 |
 | **Roadmap 上下文** | 从 store envelope 的 Direction + project milestones 确定 current / next iteration 位置，引用 milestone ID + 关联 issue 证据；缺失明确记录。compass `## Milestones` 是迭代交付节点，区别于 store 的项目 `project_milestones`，互不替代。 |
-| **Delivery branch policy** | `iteration_base_branch`（integration 分支从何处分出）、`spec_integration_branch`、`target_branch`（最终 PR 目标） |
+| **Delivery branch policy** | `iteration_base_branch`（delivery 线的起点，同时是注册 `branch.base`）、`target_branch`（最终 PR 目标） |
 | **PR merge policy** | 三选一，适用于本迭代链中的每个 PR：`reviewed-auto` — 本地 `mstar-pr-loop` 提供 PR 级 review；`reviewed-bot` — 挂载的外部 review bot 提供 review，不跑本地 loop；`owner-gated` — 不起 review loop，等人类 owner 对当前 PR head 的 merge 批准。授权谓词与证据读取 → `mstar-roles/references/project-manager/pr-delivery.md`「Merge authorization」。`interactive` 下与用户显式确认；`autonomous` 下按 `references/autonomous-direction-lock.md`「Autonomous policy resolve」推荐并落盘 rationale，不询问用户。任何模式都不得静默默认。记入 compass frontmatter `pr_merge_policy`，并在 `## Decisions` 中带 `source` 记录。 |
 | **Scale budget**（可选） | 仅当 caller **显式**给出或选用 **autonomous** 时适用：`S` = 1 **业务** plan；`M` = 2–3；`L` = 3–4（上限 4）；`XL` = **>4**（5+）。**只计实际业务交付 plan**，不计 harness 流程性工作（Review 链 / QC / PM Acceptance / compound / close / PR 等）。**interactive 默认不强制** S/M/L/XL。计数细则 → **`references/autonomous-direction-lock.md`** § Scale budget |
 
@@ -152,7 +152,6 @@ plans: []
 | Field | Value |
 |-------|-------|
 | iteration_base_branch | <branch-or-ref> |
-| spec_integration_branch | iteration/<iteration-id> |
 | target_branch | <PR target> |
 ```
 
@@ -196,15 +195,15 @@ iteration 正式全流程**必须**经 **`mstar iteration register`** 注册到�
 
 
 - **ACTIVE**：registration journal 写 `{HARNESS_DIR}/store.db` 的 workflow / Todo plan 行、`execution_registry` 与 catalog delta；使用 `--expect <root-execution-token> --operation <id>`，token 经 `mstar status validate` 获取。注册不授权实现。store-pinning / 写入顺序 / rollback 语义 → **`mstar-artifacts`** `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` §4a。输入与 flags 以 `mstar iteration register --help` 为准。
-- 分支锚点在 ACTIVE workflow 执行行：`base`（= `iteration_base_branch`，创建 integration 的祖先 ref，**不是**隐式 `main`）、`integration`（= `spec_integration_branch`）、`target`（= PR 目标分支）。
+- 分支锚点在 ACTIVE workflow 执行行：`base`（= `iteration_base_branch`，delivery 线的祖先 ref 与注册 base，**不是**隐式 `main`）、`target`（= PR 目标分支）。
 - 各 plan 行的 `file` 指针统一走**唯一**的注册 plan 解析器：落盘的是**规范绝对路径** `{PLAN_DIR}/<plan-id>.md`，不是调用方拼写的副本。可接受的输入只有规范绝对路径或**规范化 harness 相对路径**；仓库相对拼写 `.mstar/plans/<id>.md` 在第一条 journal 行、snapshot 或任何根写入之前即被拒绝（诊断给出收到的形式、base、期望的规范目标与允许的形式）。既有合法的 harness 相对行仍由同一解析器可读——这是声明的输入形式，不是回退搜索。
-- 各 plan 行 `metadata.iteration_refs`、`spec_integration_branch`、`merge_target`（`merge_target` 通常为 `spec_integration_branch`）由 producer 从 compass / integration 输入**派生**——PM 无需也不应手工构造这些字段。
+- 各 plan 行 `metadata.iteration_refs` 由 producer 从 compass 输入**派生**——PM 无需也不应手工构造；`spec_integration_branch` / `merge_target` 是退役字段，ACTIVE 行携带即被拒（delivery 线只经 `delivery.head_ref` 前进）。
 
 compass frontmatter 的 `iteration_base_branch` / `target_branch` **必须与**当前权威 workflow `branch` 一致；缺失处理见 Phase 2 §2.3。不得手工回填受保护状态。
 
 ACTIVE 的中途增减范围先按 §1.5 取得 coordinator 身份（托管宿主走宿主入口，本地 `mstar plan bind --workflow <id>`），再经 `mstar plan prepare` 修订受影响 plan 行的 Prepare 配置（source worktree/branch、PM Acceptance gate、findings cleanup；形状见 help）：行集在注册期确定，行配置的修订面是 `mstar plan prepare`。
 
-**中途增减范围（已存在且仍在 Prepare 的 workflow）**：用户/产品批准的范围扩张**不得**手改受保护状态。先以**显式获取的身份**取得该 workflow 的 coordinator 席位 —— 本地操作者用 `mstar plan bind --workflow <id>`（引擎从不生成 coordinator id，继承的 `MSTAR_HOST_SESSION_ID` 不授权 coordinator bootstrap），托管宿主走其宿主自有入口而**不经** shell；再经 `mstar plan show` 读取当前 plan 行视图、经 `mstar plan prepare` 修订受影响行的 Prepare 配置（PM Acceptance gate / findings cleanup / source worktree / branch）。行集在注册期确定；integration checkout 与 execution policy 分别经 `mstar workflow integration-worktree` / `mstar workflow execution-policy`。owner 席位丢失时经 `mstar session recover` 恢复（**不是** per-row identity；attestation 由引擎自动生成，`--attestation <path>` 仅为显式覆盖）。字段权威 → **`mstar-artifacts`** `mstar-artifacts/references/status-and-residuals.md`；forms / exit codes → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`。
+**中途增减范围（已存在且仍在 Prepare 的 workflow）**：用户/产品批准的范围扩张**不得**手改受保护状态。先以**显式获取的身份**取得该 workflow 的 coordinator 席位 —— 本地操作者用 `mstar plan bind --workflow <id>`（引擎从不生成 coordinator id，继承的 `MSTAR_HOST_SESSION_ID` 不授权 coordinator bootstrap），托管宿主走其宿主自有入口而**不经** shell；再经 `mstar plan show` 读取当前 plan 行视图、经 `mstar plan prepare` 修订受影响行的 Prepare 配置（PM Acceptance gate / findings cleanup / source worktree / branch）。行集在注册期确定；delivery checkout 与 execution policy 分别经 `mstar workflow delivery-worktree` / `mstar workflow execution-policy`。owner 席位丢失时经 `mstar session recover` 恢复（**不是** per-row identity；attestation 由引擎自动生成，`--attestation <path>` 仅为显式覆盖）。字段权威 → **`mstar-artifacts`** `mstar-artifacts/references/status-and-residuals.md`；forms / exit codes → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`。
 
 ## 1.5.5 产物边界（specs · iterations · knowledge）
 
@@ -212,13 +211,13 @@ Phase 1 与 §1.6 须遵守 **`references/iteration-artifact-boundaries.md`**（
 
 **写入边界**：Phase 1（含 §1.6）的规格落在 `<iteration-id>/specs/`；全局 `{SPECS_DIR}/` 在 Phase 3 iteration-close 提升时写入；`{KNOWLEDGE_DIR}/` 由 **`mstar-knowledge`** 在每个 plan `Done` 后写入。
 
-## 1.6 Review & Edit chain（integration 分支前强制）
+## 1.6 Review & Edit chain（delivery worktree 前强制）
 
 **Phase 1 在 PM lock 前不算完成**——compass/plans 初稿落盘 ≠ Done。
 
 **Assignment preflight（每次角色 invoke 前，HARD）**：自然语言 / skill 直接触发（非 command 路径）时，本 skill 不依赖 command 层 preflight——**每个** Phase 1 角色派发前，PM 必须运行 assignment preflight（`references/command-shared-invariants.md` 的 warn-only / `enforcement: hard` fail-fast 片段；`enforcement: hard` 时校验失败即阻断派发）。Command 层（`/iteration-start`）走其自身 preflight；本行确保 skill 触发路径门禁不缺失。
 
-派发机制 → **`mstar-dispatch-gates`**（specialist review-and-edit dispatch，**顺序链**）。PM **不得**创建 integration worktree 或 push `spec_integration_branch`（Phase 1 的全部写入目标——compass / plans / `<iteration-id>/` package——均为默认 gitignored 的本地工件；全局 `{SPECS_DIR}` 在 Phase 3 iteration-close 提升时写入并随 close commit 进入 integration 分支。因此 §1.6 完成后的 §6 仅**新建并 push** integration 分支），直到：
+派发机制 → **`mstar-dispatch-gates`**（specialist review-and-edit dispatch，**顺序链**）。PM **不得**在 §1.6 链完成前创建 delivery worktree（Phase 1 的全部写入目标——compass / plans / `<iteration-id>/` package——均为默认 gitignored 的本地工件；全局 `{SPECS_DIR}` 在 Phase 3 iteration-close 提升时写入并随 close-delta layer 交付。因此链完成后的 `iteration-start` 步骤只**新建并记录** detached delivery checkout，不 push 任何分支），直到：
 
 1. The §1.2.5 prototype checkpoint has passed and formal documents reflect its current baseline.
 2. PM has selected any needed **product-manager** and/or **architect** editing rounds and recorded include/omit rationale in compass `## Decisions`. Consider product complexity (new user journeys, priorities, ambiguous acceptance), technical complexity (cross-module/API/state/long-term contract changes), **remaining gaps after prototype contributions**, and what is already settled. Simple work with no such gaps may omit both; complexity/gaps may require one or both. Reassess at drafting and before lock whenever new questions or markers expose a missing product/technical decision.
@@ -236,24 +235,24 @@ Phase 1 与 §1.6 须遵守 **`references/iteration-artifact-boundaries.md`**（
 
 Before compass lock, review the **local ignored per-edit attribution record** against the edits in the specialist chain: actual ISO time, editor seat, observable model or `unknown`, iteration identity and scope. Correct an omission now with the actual correction time and an explicit note that the earlier edit was unobserved; never backdate or infer a child model. Canonical fields and tracked-example prohibition → `mstar-artifacts/references/plan-files-and-reports.md` § Edit attribution. This is a review obligation, not a machine gate.
 
-**Uncommitted-docs exception (bounded — Phase 1 only)**: prototype preparation and Review & Edit documents (`prototypes/`, compass, plans and the package) remain uncommitted local artifacts in the primary checkout/control root; its branch is not switched and no feature commit is created. This does not bypass host Plan-mode write limits. Global `{SPECS_DIR}` is written only by the Phase 3 promotion/close commit. The integration-worktree step (`phase-2-worktree-lease.md` §2.3 step 7) creates and pushes the integration branch itself; never carry primary-checkout documents or existing user changes into it.
+**Uncommitted-docs exception (bounded — Phase 1 only)**: prototype preparation and Review & Edit documents (`prototypes/`, compass, plans and the package) remain uncommitted local artifacts in the primary checkout/control root; its branch is not switched and no feature commit is created. This does not bypass host Plan-mode write limits. Global `{SPECS_DIR}` is written only by the Phase 3 promotion/close commit. The delivery-worktree step (`phase-2-worktree-lease.md` §2.3 checklist) creates and records that detached checkout itself and pushes nothing; never carry primary-checkout documents or existing user changes into it.
 
 **Anti-patterns**: authoring formal documents before the prototype checkpoint; treating an old approval as approval of changed design; using autonomous mode without opt-in; omitting a required specialist despite a remaining gap; fabricating skip receipts; PM replacing selected specialist edits/the mandatory writer without invoke; or parallelizing shared-document rounds.
 
-### Phase 1 completion checklist（入口在 integration 步骤前打印）
+### Phase 1 completion checklist（入口在 delivery-worktree 步骤前打印）
 
-Pre-integration gate — every `[x]` before walking §2.3:
+Pre-delivery-worktree gate — every `[x]` before walking §2.3:
 
 - [ ] Direction lock recorded in compass — interactive grill or the host plan-mode feedback loop plus its deferred grill; `autonomous` only with an explicit opt-in
 - [ ] Prototype at its approved current revision: package path/revision plus the genuine confirmation (or reasoned autonomous disposition) recorded, with feedback revisions retained
 - [ ] Running ACTIVE workflow registered from the ready compass and authored plans, branch anchors present; this session holds the coordinator seat and executed the `direction-lock` host action
 - [ ] product-manager / architect include/skip reasons recorded; every selected role returned, writing-specialist last; no fake skip receipts, omitted-role markers or unresolved blocking questions; no `{KNOWLEDGE_DIR}/` additions
 - [ ] PM final lock: compass `status: locked` and each plan's Prepare gate passes (blocked plans documented)
-- [ ] Branch policy locked (`iteration_base_branch` / `spec_integration_branch` / `target_branch`) in the compass and the ACTIVE workflow; never a silent `main`/`master`
+- [ ] Branch policy locked (`iteration_base_branch` / `target_branch`) in the compass and the ACTIVE workflow; never a silent `main`/`master`
 - [ ] `pr_merge_policy` locked (`reviewed-auto` | `reviewed-bot` | `owner-gated`) in compass frontmatter — explicitly confirmed with the user (`interactive`) or recommended with recorded rationale (`autonomous`), never defaulted, with `source` logged in `## Decisions` — its absence later stops a layer's merge-ready and returns here
 
-**Then** walk **`phase-2-worktree-lease.md` §2.3** checklist steps 1–7 and mark the closing item once the branch push has happened:
+**Then** walk **`phase-2-worktree-lease.md` §2.3** checklist steps 1–6 plus the `phase-1-lock` anchor at its tail, and mark the closing item once the detached delivery checkout is recorded:
 
-- [ ] Integration worktree created and the new `spec_integration_branch` pushed — Phase 1 writes stay gitignored local artifacts, global `{SPECS_DIR}` is promoted at iteration-close, never in the primary checkout
+- [ ] Detached delivery worktree created at the registered base commit and recorded as `delivery_worktree_path` — Phase 1 writes stay gitignored local artifacts, global `{SPECS_DIR}` is promoted at iteration-close, never in the primary checkout
 
-**Phase 1 完成 anchor（`phase-1-lock`）不在本文件触发**：compass `status: locked` 只是它的前置之一 —— 它只在 integration worktree 已建立（并记录 `integration_worktree_path`）、新建的 `spec_integration_branch` 已 push（branch push；Phase 1 的写入目标均为 gitignored 本地工件，全局 `{SPECS_DIR}` 在 Phase 3 提升时写入）之后才执行，因此其 marker 由 **`phase-2-worktree-lease.md` §2.3**「Integration worktree (Phase 2 entry) + control root」checklist tail 承载（Phase 1 路线经 `iteration-start` 的 Execute 步骤 5 走到该 checklist）。
+**Phase 1 完成 anchor（`phase-1-lock`）不在本文件触发**：它只在 detached delivery checkout 已建立（并记录 `delivery_worktree_path`）之后执行 —— 没有 branch push 这一前置（Phase 1 的写入目标均为 gitignored 本地工件，全局 `{SPECS_DIR}` 在 Phase 3 提升时写入）。其 marker 由 **`phase-2-worktree-lease.md` §2.3**「Delivery worktree (Phase 2 entry) + control root」checklist tail 承载（Phase 1 路线经 `iteration-start` 的 delivery-worktree 步骤走到该 checklist）。

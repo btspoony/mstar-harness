@@ -33,7 +33,7 @@ describe("P1: a capped overview member discloses its truncation", () => {
       workflows: {
         state: "read",
         data: {
-          items: [{ id: "wf-1", type: "plan", status: "running", phase: null, startedAt: null, endedAt: null, updatedAt: null, branch: { base: "main", source: "w", integration: "w", target: "main" }, catalog: null, plans: [], badges: [] }],
+          items: [{ id: "wf-1", type: "plan", status: "running", phase: null, startedAt: null, endedAt: null, updatedAt: null, branch: { base: "main", source: "w", target: "main" }, catalog: null, plans: [], badges: [] }],
           total: 120,
         },
       },

@@ -75,8 +75,8 @@ Shared lifecycle skills name **host-agnostic anchors** — named moments at whic
 | Anchor | Moment |
 |--------|--------|
 | `direction-lock` | direction locked, formal compass/plans ready, and workflow registered with coordinator seat acquired — before the Review & Edit chain |
-| `phase-1-lock` | Phase 1 completion — once the integration worktree exists and the newly created integration branch is pushed; Phase 1 commits nothing (the PM lock alone is not the moment) |
-| `phase-2-entry` | the Phase 2 execute/resume entry — after the §2.0 gates, before the per-plan loop; **not** the Phase-1-reused integration-worktree step |
+| `phase-1-lock` | Phase 1 completion — once the detached delivery checkout is recorded and its HEAD sits at the recorded delivery line; Phase 1 commits nothing and pushes no branch (the PM lock alone is not the moment) |
+| `phase-2-entry` | the Phase 2 execute/resume entry — after the §2.0 gates, before the per-plan loop; **not** the Phase-1-reused delivery-worktree step |
 | `rescheduling-checkpoint` | each `Rescheduling checkpoint` re-evaluation |
 
 **Execution rule.** At each anchor the PM executes whatever the **active host reference** declares under its own `## Host hooks` section for that anchor. A host reference that declares nothing for an anchor means **no-op**: never invent an action, never substitute another host's declaration, and never treat an absent declaration as permission to skip the anchor's shared step.
@@ -93,7 +93,7 @@ Carrier locations — the four markers in the shared corpus (all four live under
 | File | Location | Anchor |
 |------|----------|--------|
 | `mstar-iteration/references/phase-1-prepare.md` | §1.5, after formal compass/plans are ready, workflow registration creates its running ACTIVE lifecycle, and this session acquires the coordinator seat; before Review & Edit | `direction-lock` |
-| `mstar-iteration/references/phase-2-worktree-lease.md` | §2.3 「Integration worktree (Phase 2 entry) + control root」 checklist tail, after step 7 (integration-branch push — Phase 1 commits nothing) — the Phase 1 route reaches it through `iteration-start`'s integration-branch step, which carries a pointer only | `phase-1-lock` |
+| `mstar-iteration/references/phase-2-worktree-lease.md` | §2.3 「Delivery worktree (Phase 2 entry) + control root」 checklist tail, after steps 1–6 recorded the detached checkout (the Phase 1 route note that follows commits nothing and pushes no branch) — reached through `iteration-start`'s delivery-worktree step, which carries a pointer only | `phase-1-lock` |
 | `mstar-iteration/references/phase-2-worktree-lease.md` | immediately before the `## 2.4 Per-plan loop` heading (the Phase 2 execute/resume entry; §2.3 is the Phase-1-reused step and triggers nothing) | `phase-2-entry` |
 | `mstar-iteration/references/phase-2-worktree-lease.md` | `### Rescheduling checkpoint` | `rescheduling-checkpoint` (the five frozen reason names are handed off verbatim) |
 

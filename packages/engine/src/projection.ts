@@ -102,7 +102,6 @@ export type ProjectedWorkflow = {
   updatedAt: string | null;
   branchBase: string | null;
   branchSource: string | null;
-  branchIntegration: string | null;
   branchTarget: string | null;
   /** True while the root active-workflow register still lists this workflow. */
   activeRegistration: boolean;
@@ -445,12 +444,9 @@ async function readExecutionBindings(
 
 /**
  * Snapshot read acceptance mirrors the canonical reader's one permitted
- * migration diagnostic: a v1 `control_worktree_path` alias is accepted (it
- * names the integration worktree, which is NOT a projected column, so the
- * projection never depends on the alias value) while every other violation
- * refuses the source. The canonical reader normalizes that alias in memory
- * for readers that DO consume the path; `readWorkflowSnapshot`'s write
- * permission is untouched here.
+ * migration diagnostic: a v1 `control_worktree_path` alias is accepted while
+ * every other violation refuses the source.
+ * see docs/specs/architecture/store-authority.md
  */
 function bodyOf(content: string): string {
   const lines = content.split(/\r?\n/);
@@ -645,15 +641,10 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
           (id) => [id],
         );
     const workflowIds = new Set(workflows.map((item) => item.workflow_id));
-    // One header check for BOTH arms of the table: a workflow header owns no
-    // `plans` rows (`execution_plans` does) and no `integration_merge_lease`
-    // (the leases table does), so the snapshot validator is always handed the
-    // header-only document. The v1 worktree alias stays a READ diagnostic, never
-    // a projection refusal. A terminal header is a historical row, so nothing is
-    // narrowed by lifecycle status here: every check the validator makes is
-    // checked on a header that actually carries those fields, and a field the
-    // header simply does not have (`phase`, `branch`, `integration_worktree_path`,
-    // `delivery`, ...) is optional in the schema and stays absent.
+    // One header check for BOTH arms: a workflow header owns no `plans` rows and
+    // no `integration_merge_lease`, so the validator gets the header-only
+    // document; a field the header lacks is optional in the schema and stays absent.
+    // see docs/specs/architecture/store-authority.md
     const headerViolations = (state: Record<string, unknown>) =>
       validateWorkflowSnapshot({ ...state, plans: [] }).violations
         .filter((violation) => violation.code !== LEGACY_WORKTREE_PATH_CODE);
@@ -695,7 +686,7 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
         // the column and DTO field names stay as they are, so the projection
         // schema is unchanged. `branch_base` now fills for a plan too (the branch
         // the workflow was created from).
-        branchBase: text(branch.base), branchSource: text(deliveryBranchOf(branch)), branchIntegration: text(branch.integration), branchTarget: text(branch.target),
+        branchBase: text(branch.base), branchSource: text(deliveryBranchOf(branch)), branchTarget: text(branch.target),
         activeRegistration: registryIds.has(item.workflow_id),
       });
     }
@@ -760,7 +751,7 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
       rows.workflows.push({
         id: item.workflow_id, type: "iteration", status: state.status as string,
         phase: text(state.phase), startedAt: text(state.started_at), endedAt: text(state.ended_at), updatedAt: text(state.updated_at),
-        branchBase: text(branch.base), branchSource: text(deliveryBranchOf(branch)), branchIntegration: text(branch.integration), branchTarget: text(branch.target),
+        branchBase: text(branch.base), branchSource: text(deliveryBranchOf(branch)), branchTarget: text(branch.target),
         activeRegistration: false,
       });
     }
@@ -1040,7 +1031,6 @@ const PROJECTION_RENDERS: ReadonlyArray<{
         updated_at: workflow.updatedAt,
         branch_base: workflow.branchBase,
         branch_source: workflow.branchSource,
-        branch_integration: workflow.branchIntegration,
         branch_target: workflow.branchTarget,
         active_registration: workflow.activeRegistration ? 1 : 0,
       })),
@@ -1170,7 +1160,7 @@ function insertGeneration(db: StoreDb, generation: number, capture: ProjectionCa
   }
   const workflowStatement = db.prepare(
     "insert into projection_workflows(generation, id, type, status, phase, started_at, ended_at, updated_at, " +
-      "branch_base, branch_source, branch_integration, branch_target, active_registration) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "branch_base, branch_source, branch_target, active_registration) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
   for (const workflow of capture.rows.workflows) {
     workflowStatement.run(
@@ -1184,7 +1174,6 @@ function insertGeneration(db: StoreDb, generation: number, capture: ProjectionCa
       workflow.updatedAt,
       workflow.branchBase,
       workflow.branchSource,
-      workflow.branchIntegration,
       workflow.branchTarget,
       workflow.activeRegistration ? 1 : 0,
     );

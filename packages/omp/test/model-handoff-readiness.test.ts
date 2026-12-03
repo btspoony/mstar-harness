@@ -1,39 +1,8 @@
-/**
- * E1/E2 contract tests — explicit workflow binding and read-only Phase 1
- * readiness.
- *
- * Every Git fact runs in a disposable repository with a local bare remote and a
- * linked integration worktree; the harness root, register, workflow snapshot,
- * compass, coordinator envelope, plan files and review/Prepare payload copies
- * are fixtures inside that disposable main checkout. Nothing here reads or
- * writes the operator's repository, harness, sessions, model settings or
- * configuration, and no test reaches the network: the only remote is a local
- * bare repository created inside the fixture root.
- *
- * The binding E2 consumes is the *actual* return value of
- * `reserveHandoffBinding`, captured before the fixture creates the workflow
- * artifacts — the same order of operations the coordinator performs.
- */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import {
-
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  unlinkSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   bindExecutionSession,
   createExecutionWorkflow,
@@ -80,28 +49,6 @@ function git(args: readonly string[], cwd: string): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-function text(path: string): string {
-  return readFileSync(path, "utf8");
-}
-
-function writeJson(path: string, value: unknown): void {
-  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
-}
-
-/** CAS version of a file's current bytes, computed independently of the module. */
-function sha256(path: string): string {
-  return `sha256:${createHash("sha256").update(readFileSync(path)).digest("hex")}`;
-}
-
-/** Age a file's atime so a later read stays observable under Linux `relatime`. */
-function ageAtime(path: string): void {
-  utimesSync(path, new Date(Date.now() - 3_600_000), new Date());
-}
-
-function atimeOf(path: string): number {
-  return statSync(path).atimeMs;
-}
-
 function codesOf(readiness: Phase1Readiness): readonly string[] {
   return readiness.ready ? [] : readiness.codes;
 }
@@ -109,218 +56,6 @@ function codesOf(readiness: Phase1Readiness): readonly string[] {
 function detailsOf(readiness: Phase1Readiness): readonly string[] {
   return readiness.ready ? [] : readiness.diagnostics.map((entry) => entry.detail);
 }
-
-type Fixture = Readonly<{
-  root: string;
-  main: string;
-  harness: string;
-  integration: string;
-  integrationBranch: string;
-  workflowId: string;
-  siblingId: string;
-  sessionId: string;
-  planIds: readonly string[];
-  reportPaths: readonly string[];
-  binding: HandoffBinding;
-  input: Phase1CompletionInput;
-}>;
-
-async function buildFixture(options: { workflowId?: string; planIds?: readonly string[] } = {}): Promise<Fixture> {
-  const workflowId = options.workflowId ?? "fixture-iteration";
-  const siblingId = "fixture-sibling-iteration";
-  const planIds = options.planIds ?? ["fixture-plan"];
-  const sessionId = "fixture-session-0001";
-  const integrationBranch = "iteration/fixture";
-
-  const root = scratchDir();
-  const bare = join(root, "remote.git");
-  git(["init", "-q", "--bare", bare], root);
-  const main = join(root, "main");
-  git(["init", "-q", "-b", "main", main], root);
-  git(["config", "user.email", "fixture@example.invalid"], main);
-  git(["config", "user.name", "fixture"], main);
-  writeFileSync(join(main, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=omp-readiness-${root.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
-  writeFileSync(join(main, "README.md"), "fixture\n");
-  git(["add", "README.md"], main);
-  git(["commit", "-qm", "init"], main);
-  git(["remote", "add", "local-remote", bare], main);
-  git(["push", "-q", "-u", "local-remote", "main"], main);
-
-  const integration = join(root, "integration");
-  git(["worktree", "add", "-q", "-b", integrationBranch, integration], main);
-  git(["push", "-q", "-u", "local-remote", integrationBranch], integration);
-
-  const harness = join(main, ".mstar");
-  const workflowsDir = join(harness, "workflows");
-  const iterationsDir = join(harness, "iterations");
-  const plansDir = join(harness, "plans");
-  for (const dir of [workflowsDir, iterationsDir, plansDir]) mkdirSync(dir, { recursive: true });
-
-  // A sibling active iteration: registered, running and never adopted.
-  mkdirSync(join(workflowsDir, siblingId), { recursive: true });
-  writeJson(join(workflowsDir, siblingId, "snapshot.json"), {
-    schema_version: 1,
-    id: siblingId,
-    type: "iteration",
-    status: "running",
-    started_at: "2026-09-16",
-    updated_at: "2026-09-16T00:00:00.000Z",
-    plans: [],
-  });
-  writeRegister(harness, [siblingId]);
-
-  // E1 runs before the workflow artifacts exist — the real order of operations.
-  const reservation = await reserveHandoffBinding(
-    { workflowId, entry: "iteration-start", intent: "new-iteration", authority: "coordinator" },
-    { sessionId, cwd: main, taskSession: false },
-  );
-  if (!reservation.ok) throw new Error(`fixture reservation refused: ${reservation.code} ${reservation.message}`);
-  const binding = reservation.binding;
-
-  // The lawful workflow creation the coordinator performs after the reservation.
-  const workflowDir = join(workflowsDir, workflowId);
-  const iterationDir = join(iterationsDir, workflowId);
-  const guidesDir = join(iterationDir, "guides");
-  mkdirSync(join(workflowDir, "sessions"), { recursive: true });
-  mkdirSync(guidesDir, { recursive: true });
-  const envelopePath = join(workflowDir, "sessions", `${sessionId}.json`);
-  writeJson(envelopePath, {
-    schema_version: 1,
-    role: "coordinator",
-    session_id: sessionId,
-    workflow_id: workflowId,
-    harness_root: harness,
-  });
-  const planPaths = planIds.map((id) => join(plansDir, `${id}.md`));
-  // §4: a real registered plan markdown declares its own `plan_id` — the
-  // shared resolver (registration, the Prepare append and readiness) requires
-  // that declaration, so the fixture states it like any registered plan does.
-  planPaths.forEach((path, index) =>
-    writeFileSync(path, planFrontMatter(planIds[index]!, `# ${planIds[index]}
-
-Plan body.
-`)),
-  );
-  const evidencePaths = planIds.map((id) => join(guidesDir, `${id}-prepare.md`));
-  evidencePaths.forEach((path, index) => writeFileSync(path, `# Prepare evidence — ${planIds[index]}\n`));
-  const reportPaths = SPECIALISTS.map((role) => join(guidesDir, `${role}-return.md`));
-  reportPaths.forEach((path, index) => writeFileSync(path, `returned payload — ${SPECIALISTS[index]}\n`));
-  writeJson(join(workflowDir, "snapshot.json"), {
-    schema_version: 1,
-    id: workflowId,
-    type: "iteration",
-    status: "running",
-    phase: "phase-1-prepare",
-    started_at: "2026-09-16",
-    updated_at: "2026-09-16T00:00:00.000Z",
-    compass_ref: `iterations/${workflowId}/delivery-compass.md`,
-    branch: { base: "main", integration: integrationBranch, target: "main" },
-    execution_policy: { plan_parallelism: "parallel", worktree_mode: "required", push_policy: "after-review-wave" },
-    integration_worktree_path: integration,
-    plans: planIds.map((id, index) => ({
-      id,
-      title: id,
-      file: planPaths[index]!,
-      status: "InProgress",
-    })),
-    coordination: {
-      coordinator: { session_id: sessionId, session_file: envelopePath, bound_at: "2026-09-16T00:00:00.000Z" },
-    },
-  });
-  writeFileSync(
-    join(iterationDir, "delivery-compass.md"),
-    [
-      "---",
-      `iteration_id: ${workflowId}`,
-      "start_date: 2026-09-16",
-      "status: locked",
-      "iteration_base_branch: main",
-      `spec_integration_branch: ${integrationBranch}`,
-      "target_branch: main",
-      `integration_worktree_path: ${integration}`,
-      "plans:",
-      ...planIds.map((id) => `  - ${id}`),
-      "---",
-      "",
-      "# Fixture compass",
-      "",
-    ].join("\n"),
-  );
-  writeRegister(harness, [siblingId, workflowId]);
-
-  const input: Phase1CompletionInput = {
-    workflowId,
-    coordinatorSessionPath: envelopePath,
-    mainWorktreeBranch: "main",
-    reviews: [
-      { role: "product-manager", agentId: "fixture-pm-agent", resultRef: "agent://fixture-pm-agent", reportPath: reportPaths[0]! },
-      {
-        role: "architect",
-        agentId: "fixture-architect-agent",
-        resultRef: "agent://fixture-architect-agent",
-        reportPath: reportPaths[1]!,
-      },
-      {
-        role: "writing-specialist",
-        agentId: "fixture-writer-agent",
-        resultRef: "artifact://fixture-writer-agent",
-        reportPath: reportPaths[2]!,
-      },
-    ],
-    plans: planIds.map((id, index) => ({
-      planId: id,
-      planPath: planPaths[index]!,
-      prepareEvidencePath: evidencePaths[index]!,
-    })),
-  };
-
-  return { root, main, harness, integration, integrationBranch, workflowId, siblingId, sessionId, planIds, reportPaths, binding, input };
-}
-
-function writeRegister(harness: string, ids: readonly string[], dirs: Record<string, string> = {}): void {
-  writeJson(join(harness, "status.json"), {
-    version: 2,
-    updated_at: "2026-09-16",
-    workflows: ids.map((id) => ({ id, type: "iteration", started_at: "2026-09-16", dir: dirs[id] ?? `workflows/${id}` })),
-  });
-}
-
-function snapshotPathOf(fixture: Fixture): string {
-  return join(fixture.harness, "workflows", fixture.workflowId, "snapshot.json");
-}
-
-function compassPathOf(fixture: Fixture): string {
-  return join(fixture.harness, "iterations", fixture.workflowId, "delivery-compass.md");
-}
-
-/** The module derives refusal paths canonically (`realpath` of the nearest existing ancestor). */
-function canonicalize(path: string): string {
-  return realpathSync(dirname(path)) === dirname(path) ? path : join(realpathSync(dirname(path)), basename(path));
-}
-
-function patchSnapshot(fixture: Fixture, patch: Record<string, unknown>): void {
-  const path = snapshotPathOf(fixture);
-  const doc = JSON.parse(text(path)) as Record<string, unknown>;
-  writeJson(path, { ...doc, ...patch });
-}
-
-/** Replace one compass frontmatter line, matched by its key. */
-function setCompassField(fixture: Fixture, key: string, value: string): void {
-  const path = compassPathOf(fixture);
-  const body = text(path);
-  const pattern = new RegExp(`^${key}: .*$`, "mu");
-  if (!pattern.test(body)) throw new Error(`fixture compass has no ${key}`);
-  writeFileSync(path, body.replace(pattern, `${key}: ${value}`));
-}
-
-/** Point both documents at one integration checkout path (anchors stay in agreement). */
-function setIntegrationPath(fixture: Fixture, path: string): void {
-  patchSnapshot(fixture, { integration_worktree_path: path });
-  setCompassField(fixture, "integration_worktree_path", path);
-}
-
-
-
 
 /* ------------------------------------------------------------------------ *
  * The ACTIVE route (§6): DB root/workflow/plan views + real Git/artifact
@@ -333,8 +68,7 @@ type ActiveFixture = Readonly<{
   root: string;
   main: string;
   harness: string;
-  integration: string;
-  integrationBranch: string;
+  delivery: string;
   workflowId: string;
   planId: string;
   sessionId: string;
@@ -372,19 +106,10 @@ function plainRef(ref: ExecutionSessionRef): ExecutionSessionRef {
 }
 
 
-/**
- * The real ACTIVE-authority fixture: a store upgraded to an execution authority,
- * the plan registered in the catalog, one created workflow (running, with its
- * branch anchors, compass reference, integration checkout and plan row), the
- * coordinator bound under the host session id the binding adopts, the plan
- * configured through ordinary prepare, and the real artifact/Git witnesses the
- * checkpoint samples.
- */
 async function buildActiveFixture(options: ActiveFixtureOptions = {}): Promise<ActiveFixture> {
   const workflowId = "fixture-active-iteration";
   const planId = "fixture-active-plan";
   const sessionId = options.sessionId ?? "fixture-active-session-0001";
-  const integrationBranch = "iteration/fixture-active";
 
   const root = realpathSync(mkdtempSync(join(tmpdir(), "omp-handoff-active-")));
   SCRATCH.push(root);
@@ -401,9 +126,8 @@ async function buildActiveFixture(options: ActiveFixtureOptions = {}): Promise<A
   git(["remote", "add", "local-remote", bare], main);
   git(["push", "-q", "-u", "local-remote", "main"], main);
 
-  const integration = join(root, "integration");
-  git(["worktree", "add", "-q", "-b", integrationBranch, integration], main);
-  git(["push", "-q", "-u", "local-remote", integrationBranch], integration);
+  const delivery = join(root, "delivery");
+  git(["worktree", "add", "-q", "--detach", delivery, "main"], main);
 
   // No `status.json` and no `workflows/` directory: the execution authority is
   // initialized over an empty execution workspace, so no retired document can
@@ -441,9 +165,7 @@ Plan body.
       "start_date: 2026-09-16",
       `status: ${options.compassStatus ?? "locked"}`,
       "iteration_base_branch: main",
-      `spec_integration_branch: ${integrationBranch}`,
       "target_branch: main",
-      `integration_worktree_path: ${integration}`,
       "plans:",
       `  - ${planId}`,
       "---",
@@ -478,8 +200,8 @@ Plan body.
       started_at: "2026-09-16T00:00:00Z",
       updated_at: "2026-09-16T00:00:00Z",
       compass_ref: options.storedCompassRef ?? `iterations/${workflowId}/delivery-compass.md`,
-      branch: { base: "main", integration: integrationBranch, target: "main" },
-      integration_worktree_path: integration,
+      branch: { base: "main", target: "main" },
+      delivery_worktree_path: delivery,
       plans: [
         {
           id: planId,
@@ -543,8 +265,7 @@ Plan body.
     root,
     main,
     harness,
-    integration,
-    integrationBranch,
+    delivery,
     workflowId,
     planId,
     sessionId,
@@ -632,7 +353,7 @@ describe("E1 explicit binding on the ACTIVE route", () => {
     // A foreign control root.
     const foreignRoot = await reserveHandoffBinding(
       activeBindingInput(f.workflowId),
-      host({ ...adopted, harnessRoot: f.integration }),
+      host({ ...adopted, harnessRoot: f.delivery }),
     );
     expect(foreignRoot).toMatchObject({ ok: false, code: "invalid-root" });
 
@@ -652,7 +373,7 @@ describe("E2 phase 1 readiness on the ACTIVE route", () => {
     const readiness = await inspectPhase1Readiness(f.binding, f.input);
     expect(readiness.ready).toBe(true);
     if (!readiness.ready) throw new Error(`unexpected refusal: ${readiness.codes.join(", ")}`);
-    expect(readiness.integrationHead).toBe(git(["rev-parse", "HEAD"], f.integration));
+    expect(readiness.deliveryHead).toBe(git(["rev-parse", "HEAD"], f.delivery));
     const versions = readiness.receipt.artifactVersions.map((row) => row.path);
     expect(versions).toContain(realpathSync(f.compassPath));
     expect(versions).toContain(realpathSync(f.planPath));
@@ -713,13 +434,18 @@ describe("E2 phase 1 readiness on the ACTIVE route", () => {
     const baseline = await inspectPhase1Readiness(f.binding, f.input);
     expect(baseline.ready).toBe(true);
 
-    // A local commit the integration remote does not hold.
-    writeFileSync(join(f.integration, "unpushed.txt"), "local only\n");
-    git(["add", "unpushed.txt"], f.integration);
-    git(["commit", "-qm", "unpushed"], f.integration);
-    const unpushed = await inspectPhase1Readiness(f.binding, f.input);
-    expect(unpushed.ready).toBe(false);
-    expect(codesOf(unpushed)).toContain("push-unverified");
+    writeFileSync(join(f.delivery, "dirty.txt"), "uncommitted\n");
+    const dirty = await inspectPhase1Readiness(f.binding, f.input);
+    expect(dirty.ready).toBe(false);
+    expect(codesOf(dirty)).toContain("worktree-invalid");
+  }, 120_000);
+
+  test("a branch-attached delivery checkout is refused as branch-mismatch", async () => {
+    const f = await buildActiveFixture();
+    git(["checkout", "-q", "-b", "iteration/fixture-active"], f.delivery);
+    const attached = await inspectPhase1Readiness(f.binding, f.input);
+    expect(attached.ready).toBe(false);
+    expect(codesOf(attached)).toContain("branch-mismatch");
   }, 120_000);
 
   test("a repository-relative stored pointer is diagnosed, and the public repair makes the checkpoint ready", async () => {

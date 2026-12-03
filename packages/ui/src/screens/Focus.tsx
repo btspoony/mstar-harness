@@ -25,10 +25,8 @@ import type { GateStepId, Tone } from "../view-model/status.ts";
 /** Every visible string this screen needs. Task 5 supplies them. */
 export type FocusCopy = {
   pageTitle: string;
-  /** The four branch anchors' labels, shared with the workflow screens. */
   branchBase: string;
   branchSource: string;
-  branchIntegration: string;
   branchTarget: string;
   /** The binding header: `bound to this session`. */
   bindingBound: (workflowId: string) => string;
@@ -385,7 +383,6 @@ export function Focus(props: FocusProps) {
               {[
                 [copy.branchBase, workflow.value.branch.base] as const,
                 [copy.branchSource, workflow.value.branch.source] as const,
-                [copy.branchIntegration, workflow.value.branch.integration] as const,
                 [copy.branchTarget, workflow.value.branch.target] as const,
               ].map(([label, value], index) => (
                 <Fragment key={label}>

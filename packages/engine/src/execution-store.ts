@@ -133,9 +133,14 @@ export type ExecutionErrorCode =
   // caller branches on the exact refusal instead of parsing the message.
   | "workflow.reopen-completed"
   | "workflow.reopen-not-terminal"
+  | "workflow.reopen-retired-anchor"
   | "collaboration.operation-partial"
   | "store.not-active"
-  | "store.stale-epoch";
+  | "store.stale-epoch"
+  // The store-upgrade importer's gate for the retired integration model: an
+  // ACTIVE iteration registered under `branch.integration` refuses the import.
+  // see docs/specs/architecture/store-authority.md
+  | "store.upgrade-active-integration-workflow";
 
 /**
  * Typed refusal with an actionable, stable code. `details` is the
@@ -1979,6 +1984,7 @@ export function resolveCreateWorkflow(
         `that already holds the plan with mstar status validate and continue its existing rows.`,
       );
     }
+    assertCanonicalPlanMetadata({ workflowId, planId, state: row });
     plans.push({ planId, row, pin: suppliedCatalogPin(row, workflowId, planId) });
   }
   return { workflowId, entry: workflow, snapshot: doc, plans };
@@ -2949,6 +2955,24 @@ function writeExecutionSession(
 }
 
 /**
+ * The retired integration-model metadata keys are not writable plan facts: an
+ * INSERT or UPDATE that re-adds them is refused, the ONE guard both raw
+ * creation admission and the physical plan UPDATE apply.
+ * see docs/specs/architecture/store-authority.md
+ */
+function assertCanonicalPlanMetadata(input: { workflowId: string; planId: string; state: Record<string, unknown> }): void {
+  const metadata = isPlainObject(input.state.metadata) ? input.state.metadata : {};
+  if ("spec_integration_branch" in metadata || "merge_target" in metadata) {
+    throw new ExecutionError(
+      "execution.canonical-value",
+      `plan ${input.planId} of workflow ${input.workflowId} writes the retired integration metadata ` +
+        `(spec_integration_branch / merge_target) \u2014 the delivery head ref advances through completion, never through row metadata`,
+      { workflow_id: input.workflowId, plan_id: input.planId },
+    );
+  }
+}
+
+/**
  * §2.2 write one plan's state and coordination blocks in ONE statement: the row
  * revision is the column, `state_json` is the row minus the blocks that live in
  * their own columns, and `coordination_json` is the coordination block minus
@@ -2965,6 +2989,7 @@ export function writePlanCoordinationRow(
     revision: number;
   },
 ): void {
+  assertCanonicalPlanMetadata(input);
   tx.db
     .prepare(
       "update execution_plans set state_json = ?, coordination_json = ?, revision = ? where workflow_id = ? and plan_id = ?",

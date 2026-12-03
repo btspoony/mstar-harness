@@ -91,8 +91,7 @@ This table tracks **iteration delivery nodes**, not store `project_milestones` r
 
 | Field | Value |
 |-------|-------|
-| `iteration_base_branch` | <branch-or-ref integration branch is cut from> |
-| `spec_integration_branch` | <e.g. iteration/<iteration-id>> |
+| `iteration_base_branch` | <branch-or-ref the delivery line starts from> |
 | `target_branch` | <PR target after iteration-close> |
 
 ## PR stack
@@ -157,7 +156,7 @@ Notes:
 | `start_date` | Yes | Phase 1 |
 | `end_date` | No | Phase 3 §3.4 only |
 | `status` | Yes | Phase 1 → `active` / `locked`（§1.6 PM lock）；Phase 3 §3.4 → **`completed`**（YAML frontmatter，非 prose completion status） |
-| `iteration_base_branch` | Yes | Phase 1; integration branch must be created from this ref |
+| `iteration_base_branch` | Yes | Phase 1; registered `branch.base` — the delivery line starts from this ref |
 | `target_branch` | Yes | Phase 1; final PR target after Phase 3 |
 | `pr_merge_policy` | Yes | Phase 1 at direction lock: exactly `reviewed-auto`, `reviewed-bot` or `owner-gated`, confirmed with the user (`interactive`) or recommended with recorded rationale (`autonomous`), never defaulted. PR delivery dispatches its review path on it (`reviewed-auto` = local `mstar-pr-loop`; `reviewed-bot` = monitor the attached bot's own review, never start a local loop); Workflow Close Out requires the merge authorization it names (`mstar-roles/references/project-manager/pr-delivery.md`「Merge authorization」). |
 | `plans` (frontmatter) | Recommended | Phase 1 (initial), Phase 2 (add new) |

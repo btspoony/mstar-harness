@@ -90,7 +90,7 @@ export type FocusWorkflow = {
   type: string;
   phase: string | null;
   status: string;
-  branch: { base: string | null; source: string | null; integration: string | null; target: string | null };
+  branch: { base: string | null; source: string | null; target: string | null };
 };
 
 /** The session view model. */
@@ -285,7 +285,6 @@ export function focusModel(input: {
                   branch: {
                     base: resolvedWorkflow.value.branch.base,
                     source: resolvedWorkflow.value.branch.source,
-                    integration: resolvedWorkflow.value.branch.integration,
                     target: resolvedWorkflow.value.branch.target,
                   },
                 },

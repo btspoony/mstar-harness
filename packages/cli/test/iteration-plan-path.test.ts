@@ -63,8 +63,6 @@ function registerArgs(harness: string, workflowId: string, file: string, token: 
     compassRefFor(workflowId),
     "--branch-base",
     "main",
-    "--branch-integration",
-    "feature/20260918-iteration-plan-path",
     "--branch-target-iteration",
     "main",
     "--row",

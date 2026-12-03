@@ -29,7 +29,7 @@ import type { CommandDefinition } from "./types.js";
  * - writes workflow-scope delivery, lifecycle, adoption or coordinator ledger
  *   state: every action of the `workflow` family (`evidence`,
  *   `delivery-anchors`, `adopt-terminal`, `phase`, `lifecycle`,
- *   `execution-policy`, `integration-worktree`, and the create-only
+ *   `execution-policy`, `delivery-worktree`, and the create-only
  *   `register`), `status.workflow-close`, `workflow-note.append`, and the
  *   create-only `iteration.register`.
  *

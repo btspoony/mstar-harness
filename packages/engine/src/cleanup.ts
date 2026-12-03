@@ -30,7 +30,9 @@
  *      probed layer refs only)       → cleanup.refuse.open-pr-base
  *   8. unmerged/missing evidence     → cleanup.refuse.unmerged
  *   9. dirty/locked worktree         → cleanup.refuse.dirty-worktree /
- *                                      cleanup.refuse.locked-worktree
+ *                                      cleanup.refuse.locked-worktree /
+ *                                      cleanup.refuse.unreferenced-commit
+ *                                      (a detached delivery tip no ref holds)
  *  10. eligible                      → cleanup.remove.merged
  *
  * Guard scoping locked by the spec: the checked-out guard applies to branch
@@ -40,7 +42,7 @@
  * branch `refuse` until the post-removal re-plan). Merged evidence is a
  * branch-deletion precondition; removing a clean owned worktree loses no
  * commits, so worktree decisions are gated by ownership/eligibility and
- * cleanliness/lock only. Non-terminal integration branches/worktrees and
+ * cleanliness/lock only. Non-terminal delivery worktrees and
  * non-Done plan/track branches stay protected across ALL supplied
  * lifecycles, not only the selected one; a main worktree is never removed
  * and its branch candidate is independently protected by the ordinary
@@ -70,6 +72,7 @@ export type CleanupFacts = {
     isMain: boolean;
     clean: boolean;
     locked: boolean;
+    deliveryTipProven?: boolean;
   }[];
   snapshots: readonly WorkflowSnapshot[];
   defaultBranch: string;
@@ -100,6 +103,7 @@ const REASON = {
   refuseDirtyWorktree: "cleanup.refuse.dirty-worktree",
   refuseLockedWorktree: "cleanup.refuse.locked-worktree",
   refuseOpenPrBase: "cleanup.refuse.open-pr-base",
+  refuseUnreferencedCommit: "cleanup.refuse.unreferenced-commit",
   removeMerged: "cleanup.remove.merged",
 } as const;
 
@@ -153,28 +157,16 @@ function protectedRefReason(snapshots: readonly WorkflowSnapshot[], facts: Clean
 }
 
 /**
- * Rule 5 — non-terminal protection, across ALL supplied lifecycles.
- * A non-terminal lifecycle's integration branch/worktree and each non-Done
- * row's `metadata.working_branch`, `metadata.worktree_path`, and
- * `metadata.track_branches` refuse independently of attribution. Attribution
- * then decides the positive lane:
- * lifecycle-owned targets need valid terminal close; iteration plan/track
- * rows need only row `Done` while the parent still runs (first timing
- * lane); a standalone plan is the whole lifecycle, so terminal close is
- * required first. An unresolvable owner lifecycle or a missing
- * owner row refuses — probe failure/malformed state never substitutes an
- * empty-safe verdict.
+ * Rule 5 — non-terminal protection across ALL supplied lifecycles: a
+ * non-terminal lifecycle's delivery worktree and each non-Done row's working
+ * branch, worktree and track branches refuse independently of attribution.
+ * see docs/knowledge/tooling-decisions/worktree-cleanup-evidence-bounds-and-scope.md
  */
 function nonTerminalRefuses(
   snapshots: readonly WorkflowSnapshot[],
   target: CleanupTarget,
   ownerDoc: WorkflowSnapshot | undefined,
 ): boolean {
-  for (const doc of snapshots) {
-    if (isTerminalSnapshot(doc)) continue;
-    if (doc.branch?.integration !== undefined && doc.branch.integration === target.branch) return true;
-    if (doc.integration_worktree_path !== undefined && doc.integration_worktree_path === target.ref) return true;
-  }
   for (const doc of snapshots) {
     if (isTerminalSnapshot(doc)) continue;
     if (!Array.isArray(doc.plans)) continue;
@@ -205,14 +197,8 @@ function nonTerminalRefuses(
   return !isTerminalSnapshot(ownerDoc);
 }
 
-/**
- * Correct merged-evidence base for the candidate's owner
- * ( — plan/track → `branch.integration`; standalone plan/integration →
- * `branch.target`). `null` = no base anchor recorded; evidence cannot be
- * evaluated and the candidate refuses.
- */
 function mergedEvidenceBase(ownerDoc: WorkflowSnapshot, owner: NonNullable<CleanupTarget["owner"]>): string | null {
-  if (owner.planId !== undefined && ownerDoc.type === "iteration") return ownerDoc.branch?.integration ?? null;
+  if (owner.planId !== undefined && ownerDoc.type === "iteration") return ownerDoc.delivery?.head_ref ?? null;
   return ownerDoc.branch?.target ?? null;
 }
 
@@ -306,6 +292,7 @@ export function planWorktreeCleanup(snapshot: WorkflowSnapshot, facts: CleanupFa
       const record = facts.worktrees.find((wt) => wt.path === target.ref);
       if (!record || !record.clean) return decide("refuse", REASON.refuseDirtyWorktree);
       if (record.locked) return decide("refuse", REASON.refuseLockedWorktree);
+      if (record.deliveryTipProven === false) return decide("refuse", REASON.refuseUnreferencedCommit);
     }
     // 10. owned, eligible, protected-state checks passed — see skills/mstar-branch-worktree/references/worktree-cleanup.md.
     return decide("remove", REASON.removeMerged);

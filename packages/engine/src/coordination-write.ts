@@ -72,8 +72,8 @@ export const COORDINATION_ERROR_CODES = [
   // instead of sharing `git-unavailable`'s checkout instruction.
   "coordination.git-scratch-unavailable",
   "coordination.git-proof",
-  "coordination.integration-unresolved",
-  "coordination.integration-diverged",
+  "coordination.delivery-unresolved",
+  "coordination.delivery-diverged",
   "coordination.local-store-required",
   "coordination.direct-write-refused",
   "coordination.scoped-writer-required",
@@ -287,7 +287,8 @@ export type CompletionEvidence = {
   qc: { decision: "Approve" | "Approve with residuals"; reports: string[]; consolidated: string };
   acceptance: { gate: AcceptanceGate; decision: "pass"; report: string };
 };
-export type IntegrationResultInput = { base_sha: string; result_sha: string };
+/** The delivery block a direct completion states: the performed serial merge and the layer ref that publishes it. */
+export type DeliveryResultInput = { base_sha: string; result_sha: string; layer_ref: string };
 export type CompletionRecord = {
   source_branch: string | null;
   source_sha: string | null;
@@ -296,7 +297,7 @@ export type CompletionRecord = {
   review_head: string | null;
   qc: { decision: string; reports: EvidenceRef[]; consolidated: EvidenceRef };
   acceptance: { gate: string; decision: string; report: EvidenceRef };
-  integration?: { target_branch: string; worktree_path: string; base_sha: string; result_sha: string; verified_at: string };
+  delivery?: { base_sha: string; result_sha: string; layer_ref: string };
   completed_by: string;
   completed_at: string;
 };
@@ -427,9 +428,15 @@ function storedAcceptanceOf(record: Record<string, unknown>): Record<string, unk
   return isPlainObject(member) ? member : undefined;
 }
 
+function storedDeliveryOf(record: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (record.delivery !== undefined && record.integration !== undefined) return undefined;
+  const member = record.delivery ?? record.integration;
+  return isPlainObject(member) ? member : undefined;
+}
+
 function validateCompletionRecord(value: unknown, what: string, route: RowValidationRoute): ValidationResult[] {
   if (!isPlainObject(value)) return [invalid("coordination.row.completion-shape", `${what} must be an object`)];
-  const allowed = ["source_branch", "source_sha", "worktree_path", "review_base", "review_head", "qc", "acceptance", "qa", "integration", "completed_by", "completed_at"];
+  const allowed = ["source_branch", "source_sha", "worktree_path", "review_base", "review_head", "qc", "acceptance", "qa", "delivery", "integration", "completed_by", "completed_at"];
   const violations = Object.keys(value).filter((key) => !allowed.includes(key)).map((key) => invalid("coordination.row.completion-field", `${what} has unexpected key: ${key}`));
   const reportOnly = route === "standalone-report-only";
   if (!(reportOnly && value.source_branch === null) && !isNonEmptyString(value.source_branch)) {
@@ -471,22 +478,22 @@ function validateCompletionRecord(value: unknown, what: string, route: RowValida
     for (const key of Object.keys(acceptance)) if (!["gate", "decision", "report"].includes(key)) violations.push(invalid("coordination.row.completion-field", `${what}.acceptance has unexpected key: ${key}`));
     violations.push(...validateEvidenceRef(acceptance.report, `${what}.acceptance.report`));
   }
-  if (route !== "integration" && value.integration !== undefined) {
-    violations.push(invalid("coordination.row.completion-field", `${what}.integration is only valid for integration delivery`));
+  const delivery = storedDeliveryOf(value);
+  if (route !== "integration" && (value.delivery !== undefined || value.integration !== undefined)) {
+    violations.push(invalid("coordination.row.completion-field", `${what}.delivery is only valid for integration delivery`));
   }
-  if (route === "integration" && value.integration === undefined) {
-    violations.push(invalid("coordination.row.completion-field", `${what}.integration is required for verified integration delivery`));
+  if (route === "integration" && delivery === undefined) {
+    violations.push(invalid("coordination.row.completion-field", `${what}.delivery is required for verified integration delivery`));
   }
-  if (value.integration !== undefined) {
-    if (!isPlainObject(value.integration)) {
-      violations.push(invalid("coordination.row.completion-field", `${what}.integration must be a verified merge record`));
-    } else {
-      const fields = ["target_branch", "worktree_path", "base_sha", "result_sha", "verified_at"];
-      for (const key of Object.keys(value.integration)) if (!fields.includes(key)) violations.push(invalid("coordination.row.completion-field", `${what}.integration has unexpected key: ${key}`));
-      for (const key of fields) if (!isNonEmptyString(value.integration[key])) violations.push(invalid("coordination.row.completion-field", `${what}.integration.${key} is required`));
-      for (const key of ["base_sha", "result_sha"]) if (typeof value.integration[key] !== "string" || !GIT_SHA.test(value.integration[key])) violations.push(invalid("coordination.row.completion-field", `${what}.integration.${key} must be a full Git object id`));
-      if (typeof value.integration.worktree_path !== "string" || !isAbsolute(value.integration.worktree_path)) violations.push(invalid("coordination.row.completion-field", `${what}.integration.worktree_path must be absolute`));
-    }
+  if (delivery !== undefined) {
+    const key = value.delivery !== undefined ? "delivery" : "integration";
+    const fields = key === "delivery"
+      ? ["base_sha", "result_sha", "layer_ref"]
+      : ["target_branch", "worktree_path", "base_sha", "result_sha", "verified_at"];
+    for (const member of Object.keys(delivery)) if (!fields.includes(member)) violations.push(invalid("coordination.row.completion-field", `${what}.${key} has unexpected key: ${member}`));
+    for (const member of fields) if (!isNonEmptyString(delivery[member])) violations.push(invalid("coordination.row.completion-field", `${what}.${key}.${member} is required`));
+    for (const member of ["base_sha", "result_sha"]) if (typeof delivery[member] !== "string" || !GIT_SHA.test(delivery[member])) violations.push(invalid("coordination.row.completion-field", `${what}.${key}.${member} must be a full Git object id`));
+    if (key === "integration" && (typeof delivery.worktree_path !== "string" || !isAbsolute(delivery.worktree_path))) violations.push(invalid("coordination.row.completion-field", `${what}.integration.worktree_path must be absolute`));
   }
   return violations;
 }

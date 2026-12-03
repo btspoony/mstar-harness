@@ -82,10 +82,8 @@ export type OverviewCopy = {
   typeLabel: string;
   /** The link into the workflow's own screen. */
   openWorkflow: string;
-  /** The four branch anchors, as the header line labels them. */
   branchBase: string;
   branchSource: string;
-  branchIntegration: string;
   branchTarget: string;
   /** A plan whose progress note is empty. */
   planProgressAbsent: string;
@@ -303,7 +301,6 @@ function WorkflowRowView(props: {
   const anchors: Array<[string, string | null]> = [
     [copy.branchBase, branch.base],
     [copy.branchSource, branch.source],
-    [copy.branchIntegration, branch.integration],
     [copy.branchTarget, branch.target],
   ];
   const drawn = anchors.filter(([, value]) => value !== null);

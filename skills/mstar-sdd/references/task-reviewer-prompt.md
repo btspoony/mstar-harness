@@ -70,6 +70,12 @@ Dispatch:
     `Unconfirmed`, and never downgrade an earned verdict or invent a finding
     because coverage ended.
 
+    Apply the default finding bar
+    (`mstar-review-qc/references/review-responsibility-boundaries.md` § Default finding bar):
+    name a reachable normal-path trigger and the observable wrong outcome; extremely rare
+    edge cases, theoretical race windows and hypothetical callers are advisory or omitted
+    unless the Assignment explicitly requests edge-case/concurrency hardening.
+
     ## Output
 
     Write all of it to [REPORT_FILE].

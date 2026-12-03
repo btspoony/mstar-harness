@@ -280,21 +280,6 @@ describe("evaluatePhaseGate — phase transitions on workflow snapshot input (ms
     expect(result.exit.violations.some((v) => v.code === "EXIT_END_DATE_REQUIRED")).toBe(true);
   });
 
-  test("exit checklist: current branch must be spec_integration_branch (exit §3.5 item 5)", () => {
-    const result = evaluatePhaseGate(
-      snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }),
-      compass({ status: "completed", end_date: "2026-08-10" }),
-      { currentBranch: "feature/oops", specIntegrationBranch: "iteration/v9.9.9" },
-    );
-    expect(result.exit.violations.some((v) => v.code === "EXIT_BRANCH_MISMATCH")).toBe(true);
-    const okBranch = evaluatePhaseGate(
-      snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }),
-      compass({ status: "completed", end_date: "2026-08-10" }),
-      { currentBranch: "iteration/v9.9.9", specIntegrationBranch: "iteration/v9.9.9" },
-    );
-    expect(okBranch.exit.violations.some((v) => v.code === "EXIT_BRANCH_MISMATCH")).toBe(false);
-  });
-
   test("exit checklist: PR base must equal compass target_branch, not an undocumented main (exit §3.5 item 6)", () => {
     const result = evaluatePhaseGate(
       snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }),
@@ -311,22 +296,20 @@ describe("evaluatePhaseGate — phase transitions on workflow snapshot input (ms
     expect(okBase.exit.violations.some((v) => v.code === "EXIT_PR_BASE_MISMATCH")).toBe(false);
   });
 
-  test("missing git probe inputs make the exit branch/PR-base checks unverifiable", () => {
+  test("missing git probe inputs make the exit PR-base check unverifiable", () => {
     const result = evaluatePhaseGate(
       snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }),
       compass({ status: "completed", end_date: "2026-08-10" }),
     );
-    expect(result.exit.violations.some((v) => v.code === "EXIT_BRANCH_UNVERIFIABLE")).toBe(true);
     expect(result.exit.violations.some((v) => v.code === "EXIT_PR_BASE_UNVERIFIABLE")).toBe(true);
   });
 
   test("entry + exit checkable subsets all green → phase-3-close with ok as the readiness signal", () => {
     const result = evaluatePhaseGate(
-      snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }),
+      { ...snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }), delivery: { head_ref: "iteration-stack/wf-1/s2" } },
       compass({ status: "completed", end_date: "2026-08-10" }),
       {
-        currentBranch: "iteration/v9.9.9",
-        specIntegrationBranch: "iteration/v9.9.9",
+        deliveryHeadRef: "iteration-stack/wf-1/s2",
         prBaseBranch: "main",
       },
     );
@@ -337,6 +320,25 @@ describe("evaluatePhaseGate — phase transitions on workflow snapshot input (ms
     expect(result.violations).toEqual([]);
     expect(result.entry.ok).toBe(true);
     expect(result.exit.ok).toBe(true);
+  });
+
+  test("the close runs at the recorded delivery head ref, never beside it", () => {
+    const doc = { ...snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }), delivery: { head_ref: "iteration-stack/wf-1/s2" } };
+    const closed = compass({ status: "completed", end_date: "2026-08-10" });
+    const mismatch = evaluatePhaseGate(doc, closed, { deliveryHeadRef: "iteration-stack/wf-1/s1", prBaseBranch: "main" });
+    expect(mismatch.exit.violations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "EXIT_DELIVERY_HEAD_MISMATCH" }),
+    ]));
+    const unprobed = evaluatePhaseGate(doc, closed, { prBaseBranch: "main" });
+    expect(unprobed.exit.violations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "EXIT_DELIVERY_HEAD_UNVERIFIABLE" }),
+    ]));
+    const standalone = evaluatePhaseGate(
+      { ...snapshotDoc({ "plan-a": "Done" }), type: "plan" },
+      closed,
+      { prBaseBranch: "main" },
+    );
+    expect(standalone.exit.violations.some((v) => v.code.startsWith("EXIT_DELIVERY_HEAD"))).toBe(false);
   });
 
   test("compass frontmatter + status shape fixtures → phase-2-execute (registered slice plans not Done)", () => {
@@ -398,7 +400,7 @@ describe("evaluatePostMergeCloseFromExecutionAuthority — a terminal workflow's
           phase: "phase-2-execute",
           plans: [{ id: planId, title: planId, file: `${planId}.md`, status: "InProgress" }],
           delivery_kind: "development",
-          branch: { base: "main", source: "feature/test", target: "main", integration: "integration/test" },
+          branch: { base: "main", source: "feature/test", target: "main" },
         } as unknown as WorkflowSnapshot,
         expected: (await readExecutionState(context)).token,
         operationId: "create-phase6",

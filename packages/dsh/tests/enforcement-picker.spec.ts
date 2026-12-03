@@ -24,7 +24,7 @@ const WORKFLOW = {
   type: 'plan',
   status: 'running',
   phase: 'phase-2-execute',
-  branch: { base: 'main', source: 'feature/x', integration: null, target: 'main' },
+  branch: { base: 'main', source: 'feature/x', target: 'main' },
   plans: [{ planId: 'p-1', status: 'InProgress', progress: 'writing the bridge' }],
 }
 

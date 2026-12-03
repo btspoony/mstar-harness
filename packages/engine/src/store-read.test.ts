@@ -1305,7 +1305,7 @@ describe("projection views", () => {
         snapshot: {
           schema_version: 1, id: "iter-dup", type: "iteration", status: "running", started_at: STARTED_AT,
           updated_at: STARTED_AT, phase: "phase-3-close",
-          branch: { base: "main", source: "feature/wf-dup", integration: "integrate/iter-dup", target: "main" },
+          branch: { base: "main", source: "feature/wf-dup", target: "main" },
           plans: [{
             id: "wf-dup", title: "Plan wf-dup", file: "plans/wf-dup.md", status: "Blocked",
             metadata: { catalog_pin: pinFor(9), worktree_path: "/wt/iter-dup", working_branch: "integrate/iter-dup" },
@@ -2145,8 +2145,8 @@ describe("remote read boundary", () => {
       db.prepare("update projection_meta set generation = 1, checked_at = ?, freshness = 'current' where id = 1").run(FIXTURE_AT);
       db.prepare(
         "insert into projection_workflows(generation, id, type, status, phase, started_at, ended_at, updated_at, " +
-          "branch_base, branch_source, branch_integration, branch_target, active_registration) " +
-          "values (1, 'plan-1', 'plan', 'running', null, ?, null, null, null, null, null, null, 1)",
+          "branch_base, branch_source, branch_target, active_registration) " +
+          "values (1, 'plan-1', 'plan', 'running', null, ?, null, null, null, null, null, 1)",
       ).run(FIXTURE_AT);
     });
     const filtered = () =>
@@ -2414,8 +2414,8 @@ describe("remote read boundary", () => {
       db.prepare("update projection_meta set generation = 1, checked_at = ?, freshness = 'current' where id = 1").run(FIXTURE_AT);
       db.prepare(
         "insert into projection_workflows(generation, id, type, status, phase, started_at, ended_at, updated_at, " +
-          "branch_base, branch_source, branch_integration, branch_target, active_registration) " +
-          "values (1, 'plan-1', 'plan', 'running', null, ?, null, null, null, null, null, null, 1)",
+          "branch_base, branch_source, branch_target, active_registration) " +
+          "values (1, 'plan-1', 'plan', 'running', null, ?, null, null, null, null, null, 1)",
       ).run(FIXTURE_AT);
     });
 

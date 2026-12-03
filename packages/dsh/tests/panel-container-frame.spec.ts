@@ -39,7 +39,7 @@ const workflowFixture = {
   type: 'plan',
   status: 'running',
   phase: 'phase-2-execute',
-  branch: { base: 'main', source: 'feature/frame', integration: null, target: 'main' },
+  branch: { base: 'main', source: 'feature/frame', target: 'main' },
   plans: [{ planId: 'p-frame', status: 'InProgress', progress: null }],
 }
 const snapshot = {

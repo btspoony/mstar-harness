@@ -20,8 +20,6 @@ export function collectActiveLifecycleBranches(snapshots: readonly Record<string
   };
   for (const doc of snapshots) {
     const workflowId = typeof doc.id === "string" ? doc.id : null;
-    const branch = doc.branch;
-    if (isPlainObject(branch) && typeof branch.integration === "string" && branch.integration.trim() !== "") add(branch.integration, workflowId, null);
     if (!Array.isArray(doc.plans)) continue;
     for (const row of doc.plans) {
       if (!isPlainObject(row)) continue;

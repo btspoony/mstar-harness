@@ -49,7 +49,7 @@ Formal iteration Phase 2 uses the same SDD + tri rule — not a separate carve-o
 ## SDD implement
 
 - Follow **`mstar-sdd`** § Ready-task scheduling: independent ready tasks run concurrently after per-track worktree and artifact isolation; fresh implementers, one fresh reviewer per task.
-- Serialize only actual dependencies, overlapping writers, one sticky session, and integration merges. PM alone updates shared progress.
+- Serialize only actual dependencies, overlapping writers, one sticky session, and delivery merges. PM alone updates shared progress.
 - When the host only exposes separate asynchronous starts, issue every ready call before waiting for any result; same-message packaging is required only when supported.
 
 ## QC targeted re-review (after fixes)

@@ -1,22 +1,3 @@
-/**
- * `WorkflowDetail` — one workflow, execution plus its plan table (IA §8.2).
- *
- * Renders: type, status · phase, started / ended / updated, the four branch
- * anchors (`base → source → integration → target`), the catalog identity, the
- * `execution-unavailable` reason where it applies, and the plan table (plan id,
- * title, status · phase, **recorded progress**, done date).
- *
- * Not rendered, and asserted negatively: plan leases (kind, holder, worktree,
- * expiry), the terminal-adoption audit rows (`lifecycle_adopted_at`, reason,
- * actor session, operation), and the catalog-pin badges. The first two are runtime
- * internals and an audit trail; the pin badges are join bookkeeping. The one
- * badge that stays is `execution-unavailable`, because it explains a degradation.
- *
- * The progress column is the plan's **recorded** progress — the coordinator's own
- * note. It is never a parsed checklist entry and the copy must never promise "the
- * first uncompleted step" (compass D26): the store carries no checklist and the
- * view contract forbids reading the plan file.
- */
 import { Fragment } from "react";
 import { DataTable, type DataTableColumn } from "../components/DataTable.tsx";
 import { EmptyState } from "../components/EmptyState.tsx";
@@ -58,7 +39,6 @@ export type WorkflowDetailCopy = {
     updatedAt: string;
     branchBase: string;
     branchSource: string;
-    branchIntegration: string;
     branchTarget: string;
     root: string;
     title: string;

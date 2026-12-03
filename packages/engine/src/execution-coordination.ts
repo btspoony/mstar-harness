@@ -31,6 +31,7 @@ import {
   isPlainObject,
   validatePlanProgress,
   type CompletionRecord,
+  type DeliveryResultInput,
   type FindingsCleanupMode,
   type PlanPrepareConfig,
   type PreparedCoordination,
@@ -40,16 +41,20 @@ import {
   ExecutionPinConflictError,
   assertEvidenceInsidePlanArea,
   assertFeatureCheckout,
-  assertIntegrationCheckout,
+  assertDetachedDeliveryCheckout,
   assertViolationFree,
+  canonicalLayerRef,
   captureGitProofWitness,
   catalogFactsOn,
+  gitIsAncestor,
   gitObjectExists,
   gitRead,
+  localLayerRefCommit,
   integrationProof,
   pinIdentityIsProven,
   planAreaRoots,
   revalidateGitProofWitness,
+  shortBranchName,
   selectCatalogPinOn,
   type CatalogExecutionPin,
   type CatalogFacts,
@@ -58,13 +63,15 @@ import {
 import {
   IMPLEMENTED_OPERATIONS,
   assertCompletionReviewDecision,
-  assertNoIntegrationContamination,
+  assertNoDeliveryContamination,
   assertOperationRole,
   assertPrepareAdmission,
   assertTrackBranches,
   gitProof,
-  integrationAnchors,
-  integrationDiverged,
+  deliveryAnchors,
+  deliveryDiverged,
+  deliveryLineTarget,
+  deliveryUnresolved,
   projectBucketOf,
   readCompletionEvidence,
   requireProgressStatus,
@@ -170,6 +177,7 @@ import {
   isStandaloneReportOnlyWorkflow,
   rowValidationRoute,
   type IntegrationMergeLease,
+  type WorkflowDeliveryEvidence,
   type WorkflowSnapshot,
 } from "./workflow.js";
 import type { PlanCoordinationOperation } from "./coordination.js";
@@ -1722,7 +1730,7 @@ function assertEarlierLayersPublished(context: ExecutionContext, snapshot: Workf
     // reachability: manual — the message names the runtime block ids, so no statically provable command can live in it; see skills/mstar-iteration/references/pr-stack.md
     throw new CoordinationError(
       "coordination.layer-unpublished",
-      `The compass \`## PR stack\` table carries no \`Accountable plan\` column, so no row records a plan layer and rows added under another header are ignored; the earlier Done plans left unrecorded are ${blocking}. Add that column and one row per plan, then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --integration-base-sha <base> --integration-result-sha <result> (same --operation id).`,
+      `The compass \`## PR stack\` table carries no \`Accountable plan\` column, so no row records a plan layer and rows added under another header are ignored; the earlier Done plans left unrecorded are ${blocking}. Add that column and one row per plan, then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref> (same --operation id).`,
       details,
     );
   }
@@ -1730,7 +1738,7 @@ function assertEarlierLayersPublished(context: ExecutionContext, snapshot: Workf
     // reachability: manual — the message names the runtime block ids, so no statically provable command can live in it; see skills/mstar-iteration/references/pr-stack.md
     throw new CoordinationError(
       "coordination.layer-unpublished",
-      `The compass carries no \`## PR stack\` section, so no layer record names any plan's publication; the earlier Done plans left unrecorded are ${blocking}. Add that section and one row per plan, then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --integration-base-sha <base> --integration-result-sha <result> (same --operation id).`,
+      `The compass carries no \`## PR stack\` section, so no layer record names any plan's publication; the earlier Done plans left unrecorded are ${blocking}. Add that section and one row per plan, then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref> (same --operation id).`,
       details,
     );
   }
@@ -1739,7 +1747,7 @@ function assertEarlierLayersPublished(context: ExecutionContext, snapshot: Workf
     // reachability: manual — the message names the runtime unproven plan ids, so no statically provable command can live in it; see skills/mstar-iteration/references/pr-stack.md
     throw new CoordinationError(
       "coordination.layer-build-unproven",
-      `An earlier Done plan of this iteration has a \`## PR stack\` row naming a real layer PR whose \`Build\` cell records no passing build, so the layer's build is unproven; fill that row's \`Build\` cell with \`pass (<command>)\` after the layer's build succeeds, then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --integration-base-sha <base> --integration-result-sha <result> (same --operation id). The plans with an unproven build are ${unproven}.`,
+      `An earlier Done plan of this iteration has a \`## PR stack\` row naming a real layer PR whose \`Build\` cell records no passing build, so the layer's build is unproven; fill that row's \`Build\` cell with \`pass (<command>)\` after the layer's build succeeds, then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref> (same --operation id). The plans with an unproven build are ${unproven}.`,
       details,
     );
   }
@@ -1748,7 +1756,7 @@ function assertEarlierLayersPublished(context: ExecutionContext, snapshot: Workf
   // reachability: manual — the message names the runtime unrecorded plan ids, so no statically provable command can live in it; see skills/mstar-iteration/references/pr-stack.md
   throw new CoordinationError(
     "coordination.layer-unpublished",
-    `An earlier Done plan of this iteration has no PR stack row, so no layer record names its publication; add that row to the compass \`## PR stack\` table, then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --integration-base-sha <base> --integration-result-sha <result> (same --operation id). The unrecorded plans are ${unrecorded}. ` +
+    `An earlier Done plan of this iteration has no PR stack row, so no layer record names its publication; add that row to the compass \`## PR stack\` table, then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref> (same --operation id). The unrecorded plans are ${unrecorded}. ` +
       "The row names a real layer PR, or `\u2014` for an empty range, or the iteration's already-open aggregate PR; a compass without that section needs it added first, with one row per Done plan.",
     details,
   );
@@ -1848,6 +1856,29 @@ function completionEvidenceRefs(evidence: ValidatedCompletionEvidence): Completi
     },
     acceptance: { gate: evidence.acceptance_gate, decision: evidence.acceptance_decision, report: evidenceRefOf(evidence.acceptance_report) },
   };
+}
+
+/**
+ * §4.3 the workflow half of one accepted iteration completion: the delivery
+ * line advances to the layer ref the completion published, in the SAME
+ * transaction as the plan row, so no window exists in which a completed layer is
+ * not the recorded head ref.
+ * see docs/specs/architecture/store-authority.md
+ */
+function recordDeliveryHeadRef(
+  tx: ExecutionTransaction,
+  witness: ExecutionPlanWitness,
+  advance: { layerRef: string; resultSha: string },
+): void {
+  const header = witness.view.workflow as unknown as Record<string, unknown>;
+  const stored = isPlainObject(header.delivery) ? header.delivery : {};
+  const next = {
+    ...header,
+    delivery: { ...stored, head_ref: advance.layerRef, head_sha: advance.resultSha },
+  };
+  tx.db
+    .prepare("update execution_workflows set state_json = ? where workflow_id = ?")
+    .run(JSON.stringify(next), witness.workflowId);
 }
 
 /**
@@ -1967,36 +1998,48 @@ function assertSourceReviewProof(
 }
 
 /**
- * §E the EXACT merge proof of one iteration completion (contract line 162): the
- * named result commit exists in the recorded integration repository, its HEAD is
- * that commit, its two parents are exactly `[base_sha, source_sha]` in that
- * order, `base_sha` and `source_sha` are objects, and the result is reachable
- * from the observed integration HEAD. `integrationProof`'s broader `proven`
- * classification — which admits the base itself when the source is already an
- * ancestor — is NOT sufficient here: the direct operation names the already
- * performed serial merge, so a no-merge result is refused rather than accepted
- * as an implicit exemption.
+ * §E the EXACT delivery proof of one iteration completion: the result commit
+ * exists in the recorded delivery repository, its two parents are exactly
+ * `[base_sha, source_sha]` in that order, and the supplied layer ref is the
+ * workflow-owned local `iteration-stack/<workflow-id>/sNN` resolving to that
+ * same commit.
+ * see docs/specs/architecture/store-authority.md
  */
-function assertExactMergeResult(
+function assertDeliveryMergeResult(
   path: string,
+  workflowId: string,
   planId: string,
-  result: string,
-  baseSha: string,
+  requested: DeliveryResultInput,
   sourceSha: string,
-  head: string,
-): string {
+  delivery: WorkflowDeliveryEvidence,
+): { resultSha: string; layerRef: string } {
+  const { base_sha: baseSha, result_sha: result } = requested;
   if (!gitObjectExists(path, result) || !gitObjectExists(path, baseSha) || !gitObjectExists(path, sourceSha)) {
-    throw integrationDiverged(
+    throw deliveryDiverged(
       `plan ${planId} recorded result ${result} is not an object of ${path} together with its base ${baseSha} and source ${sourceSha}`,
       { plan_id: planId, result, base: baseSha, source: sourceSha, path },
     );
   }
-  if (!gitObjectExists(path, head)) {
-    throw integrationDiverged(`plan ${planId} integration HEAD ${head} is not an object of ${path}`, {
-      plan_id: planId,
-      head,
-      path,
-    });
+  const layerRef = canonicalLayerRef(workflowId, requested.layer_ref);
+  if (layerRef === undefined) {
+    throw deliveryDiverged(
+      `plan ${planId} layer ref ${JSON.stringify(requested.layer_ref)} is not this workflow's layer ref: name ` +
+        `iteration-stack/${workflowId}/sNN, optionally with the refs/heads/ prefix, and nothing else`,
+      { plan_id: planId, workflow_id: workflowId, layer_ref: requested.layer_ref, path },
+    );
+  }
+  const layerCommit = localLayerRefCommit(path, layerRef);
+  if (layerCommit === undefined) {
+    throw deliveryDiverged(
+      `plan ${planId} layer ref ${layerRef} does not exist as a local ref in ${path} \u2014 create or advance it before the completion`,
+      { plan_id: planId, workflow_id: workflowId, layer_ref: layerRef, path },
+    );
+  }
+  if (layerCommit !== result) {
+    throw deliveryDiverged(
+      `plan ${planId} layer ref ${layerRef} resolves to ${layerCommit}, not the recorded result ${result}`,
+      { plan_id: planId, layer_ref: layerRef, layer_commit: layerCommit, result, path },
+    );
   }
   const parentsLine = gitRead(path, ["rev-list", "--parents", "-n", "1", result]);
   const parents =
@@ -2007,19 +2050,55 @@ function assertExactMergeResult(
           .split(/\s+/)
           .slice(1);
   if (parents === undefined || parents.length !== 2 || parents[0] !== baseSha || parents[1] !== sourceSha) {
-    throw integrationDiverged(
+    throw deliveryDiverged(
       `plan ${planId} recorded result ${result} carries parents ${JSON.stringify(parents ?? null)}, expected the exact two-parent merge [${baseSha}, ${sourceSha}] \u2014 ` +
         `a direct completion names the serial merge that was performed, so a no-merge base is refused`,
       { plan_id: planId, result, base: baseSha, source: sourceSha, parents: parents ?? null },
     );
   }
-  if (gitRead(path, ["merge-base", "--is-ancestor", result, head]) === undefined) {
-    throw integrationDiverged(
-      `plan ${planId} recorded result ${result} is not reachable from the integration HEAD ${head}`,
-      { plan_id: planId, result, head, path },
+  const previousHeadRef = isNonEmptyString(delivery.head_ref) ? delivery.head_ref : undefined;
+  const previousHeadSha = isNonEmptyString(delivery.head_sha) ? delivery.head_sha : undefined;
+  if (previousHeadRef === undefined) {
+    if (!isNonEmptyString(delivery.base_sha)) {
+      throw deliveryUnresolved(
+        `workflow ${workflowId} records no delivery base commit, so plan ${planId}'s first layer has no authoritative starting point; select the delivery worktree again to pin delivery.base_sha`,
+        { plan_id: planId, workflow_id: workflowId, delivery_worktree: path },
+      );
+    }
+    if (baseSha !== delivery.base_sha) {
+      throw deliveryDiverged(
+        `plan ${planId} first-layer base ${baseSha} is not the workflow's pinned delivery base ${delivery.base_sha} \u2014 the first layer starts at the selected delivery worktree`,
+        { plan_id: planId, workflow_id: workflowId, base: baseSha, expected: delivery.base_sha, path },
+      );
+    }
+    return { resultSha: result, layerRef };
+  }
+  if (previousHeadSha === undefined) {
+    throw deliveryUnresolved(
+      `workflow ${workflowId} records delivery.head_ref ${previousHeadRef} but no accepted delivery result, so plan ${planId} cannot prove it builds on the delivery line`,
+      { plan_id: planId, workflow_id: workflowId, head_ref: previousHeadRef, path },
     );
   }
-  return result;
+  const tip = localLayerRefCommit(path, previousHeadRef);
+  if (tip === undefined) {
+    throw deliveryDiverged(
+      `the recorded delivery head ref ${previousHeadRef} does not resolve as a local ref in ${path}, so the serial merge cannot be placed on the delivery line`,
+      { plan_id: planId, workflow_id: workflowId, head_ref: previousHeadRef, path },
+    );
+  }
+  if (!gitIsAncestor(path, previousHeadSha, tip)) {
+    throw deliveryDiverged(
+      `the delivery head ref ${previousHeadRef} tip ${tip} no longer contains the accepted result ${previousHeadSha} \u2014 a rewound head ref cannot drop an accepted layer`,
+      { plan_id: planId, workflow_id: workflowId, head_ref: previousHeadRef, head_sha: previousHeadSha, tip, path },
+    );
+  }
+  if (baseSha !== tip) {
+    throw deliveryDiverged(
+      `plan ${planId} merge base ${baseSha} is not the current delivery tip ${tip} \u2014 a serial layer starts at the observed line, so forward compound work cannot be skipped`,
+      { plan_id: planId, workflow_id: workflowId, base: baseSha, tip, head_ref: previousHeadRef, path },
+    );
+  }
+  return { resultSha: result, layerRef };
 }
 
 /**
@@ -2097,11 +2176,12 @@ export function setCompleteWitnessGapForTest(callback: (() => void) | undefined)
  *   evidence and its registered source branch: the row worktree is clean, on
  *   that branch and at the pinned source commit, with the review range an
  *   ancestry;
- * - every other route additionally requires `integration: { base_sha, result_sha }`
- *   naming the serial merge the coordinator ACTUALLY performed, proven as the
- *   exact two-parent merge of base+source reachable from the observed
- *   integration HEAD — and the row's OWN feature checkout, ref and reviewed
- *   ancestry are proven in the same operation.
+ * - every other route additionally requires `delivery: { base_sha, result_sha,
+ *   layer_ref }` naming the serial merge the coordinator ACTUALLY performed,
+ *   proven as the exact two-parent merge of base+source whose layer ref
+ *   resolves to the result in the recorded detached delivery worktree — and the
+ *   row's OWN feature checkout, ref and reviewed ancestry are proven in the
+ *   same operation.
  *
  * §4.1/§7 every external Git read and every evidence hash happens before SQLite
  * ownership, and the Git witnesses they produced are re-read immediately before
@@ -2116,7 +2196,7 @@ export async function completeExecutionPlan(
 ): Promise<ExecutionReceipt<ExecutionPlanView>> {
   const resolved = resolvePlanOperationRequest(context.caller, request, "complete");
   const operation = resolved.call.operation;
-  assertExactKeys(operation as unknown as Record<string, unknown>, ["kind", "evidence", "integration"], "complete operation");
+  assertExactKeys(operation as unknown as Record<string, unknown>, ["kind", "evidence", "delivery"], "complete operation");
   const requestHash = planOperationRequestHash(context.caller, resolved.read, operation);
   // §4.1/§4.2 (R6/A09/A12) RECEIPT-FIRST: a committed receipt for this exact
   // semantic request is served on the READ route, before any Git command or
@@ -2169,13 +2249,13 @@ async function captureCompletionWitnesses(
   const before = await readExecutionPlan(context, read.planId);
   const snapshot = await readWorkflowSnapshot(context, read.workflowId);
   const route = deliveryRouteOf(snapshot);
-  if (route === "integration" && operation.integration === undefined) {
+  if (route === "integration" && operation.delivery === undefined) {
     throw invalidPlanInput(
-      "Complete on the integration route requires integration.base_sha and integration.result_sha for the performed serial merge; inspect the workflow with mstar status validate.",
-      { plan_id: read.planId, missing: "integration" },
+      "Complete on the integration route requires delivery.base_sha, delivery.result_sha and delivery.layer_ref for the performed serial merge; inspect the workflow with mstar status validate.",
+      { plan_id: read.planId, missing: "delivery" },
     );
   }
-  assertNoIntegrationContamination({ snapshot, planId: read.planId, integration: operation.integration, what: "complete" });
+  assertNoDeliveryContamination({ snapshot, planId: read.planId, delivery: operation.delivery, what: "complete" });
   // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
   if (snapshot.type === "iteration" && route === "integration") {
     assertEarlierLayersPublished(context, snapshot, read.planId);
@@ -2207,18 +2287,18 @@ async function captureCompletionWitnesses(
     assertSourceReviewProof(scope.worktreePath, evidence, anchors.sourceBranch, read.planId);
     return { git: [captureGitProofWitness(scope.worktreePath)], planAreas, evidenceRefs, findings };
   }
-  const anchors = integrationAnchors(snapshot, read.planId);
-  const checkout = assertIntegrationCheckout(anchors, read.planId);
-  const requested = operation.integration!;
+  const anchors = deliveryAnchors(snapshot, read.planId);
+  const requested = operation.delivery!;
+  assertDetachedDeliveryCheckout(anchors, `plan ${read.planId}`, requested.result_sha);
   const proven = assertSourceReviewProof(scope.worktreePath, evidence, scope.workingBranch, read.planId);
-  assertExactMergeResult(anchors.worktreePath, read.planId, requested.result_sha, requested.base_sha, proven.source_sha, checkout.head);
+  assertDeliveryMergeResult(anchors.worktreePath, snapshot.id, read.planId, requested, proven.source_sha, snapshot.delivery ?? {});
   return {
     planAreas,
     evidenceRefs,
     findings,
     git: [
       captureGitProofWitness(scope.worktreePath),
-      captureGitProofWitness(anchors.worktreePath, "coordination.integration-diverged"),
+      captureGitProofWitness(anchors.worktreePath, "coordination.delivery-diverged"),
     ],
   };
 }
@@ -2240,13 +2320,13 @@ function completeInTransaction(
   requireCompletableStatus(witness.view.plan as unknown as PlanRow, planId);
   const snapshot = witnessSnapshot(witness);
   const route = deliveryRouteOf(snapshot);
-  if (route === "integration" && operation.integration === undefined) {
+  if (route === "integration" && operation.delivery === undefined) {
     throw invalidPlanInput(
-      "Complete on the integration route requires integration.base_sha and integration.result_sha for the performed serial merge; inspect the workflow with mstar status validate.",
-      { plan_id: planId, missing: "integration" },
+      "Complete on the integration route requires delivery.base_sha, delivery.result_sha and delivery.layer_ref for the performed serial merge; inspect the workflow with mstar status validate.",
+      { plan_id: planId, missing: "delivery" },
     );
   }
-  assertNoIntegrationContamination({ snapshot, planId, integration: operation.integration, what: "complete" });
+  assertNoDeliveryContamination({ snapshot, planId, delivery: operation.delivery, what: "complete" });
   const evidence = readCompletionEvidence(operation.evidence);
   const prepared = effectivePrepareConfig(witness.view);
   assertCompletionReviewDecision(evidence, planId, prepared.qa_gate);
@@ -2282,32 +2362,27 @@ function completeInTransaction(
     record.review_base = proven.review_base;
     record.review_head = proven.review_head;
   } else if (route === "integration") {
-    const anchors = integrationAnchors(snapshot, planId);
-    const checkout = assertIntegrationCheckout(anchors, planId);
-    const requested = operation.integration!;
+    const anchors = deliveryAnchors(snapshot, planId);
+    const requested = operation.delivery!;
+    assertDetachedDeliveryCheckout(anchors, `plan ${planId}`, requested.result_sha);
     const proven = assertSourceReviewProof(scope!.worktreePath, evidence, scope!.workingBranch, planId);
-    const resultSha = assertExactMergeResult(
+    const advance = assertDeliveryMergeResult(
       anchors.worktreePath,
+      witness.workflowId,
       planId,
-      requested.result_sha,
-      requested.base_sha,
+      requested,
       proven.source_sha,
-      checkout.head,
+      snapshot.delivery ?? {},
     );
     record.source_sha = proven.source_sha;
     record.review_base = proven.review_base;
     record.review_head = proven.review_head;
-    record.integration = {
-      target_branch: anchors.targetBranch,
-      worktree_path: anchors.worktreePath,
-      base_sha: requested.base_sha,
-      result_sha: resultSha,
-      verified_at: at,
-    };
+    record.delivery = { base_sha: requested.base_sha, result_sha: advance.resultSha, layer_ref: advance.layerRef };
+    recordDeliveryHeadRef(tx, witness, { layerRef: advance.layerRef, resultSha: advance.resultSha });
     // This completion releases only its current coordinator's matching attempt.
     // A stopped predecessor's claim is settled by ordinary coordinator recovery,
     // never inferred or discarded by completion.
-    requireOwnMergeClaim(tx, witness, planId, scope!.workingBranch, anchors.targetBranch);
+    requireOwnMergeClaim(tx, witness, planId, scope!.workingBranch, deliveryLineTarget(snapshot) ?? requested.layer_ref);
   }
   if (prepared.findings_cleanup !== witnesses.findings.mode) {
     throw new CoordinationError(

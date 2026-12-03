@@ -292,10 +292,16 @@ function storedAcceptanceOf(record) {
   const member = record.acceptance ?? record.qa;
   return isPlainObject(member) ? member : undefined;
 }
+function storedDeliveryOf(record) {
+  if (record.delivery !== undefined && record.integration !== undefined)
+    return;
+  const member = record.delivery ?? record.integration;
+  return isPlainObject(member) ? member : undefined;
+}
 function validateCompletionRecord(value, what, route) {
   if (!isPlainObject(value))
     return [invalid("coordination.row.completion-shape", `${what} must be an object`)];
-  const allowed = ["source_branch", "source_sha", "worktree_path", "review_base", "review_head", "qc", "acceptance", "qa", "integration", "completed_by", "completed_at"];
+  const allowed = ["source_branch", "source_sha", "worktree_path", "review_base", "review_head", "qc", "acceptance", "qa", "delivery", "integration", "completed_by", "completed_at"];
   const violations = Object.keys(value).filter((key) => !allowed.includes(key)).map((key) => invalid("coordination.row.completion-field", `${what} has unexpected key: ${key}`));
   const reportOnly = route === "standalone-report-only";
   if (!(reportOnly && value.source_branch === null) && !isNonEmptyString(value.source_branch)) {
@@ -336,29 +342,27 @@ function validateCompletionRecord(value, what, route) {
         violations.push(invalid("coordination.row.completion-field", `${what}.acceptance has unexpected key: ${key}`));
     violations.push(...validateEvidenceRef(acceptance.report, `${what}.acceptance.report`));
   }
-  if (route !== "integration" && value.integration !== undefined) {
-    violations.push(invalid("coordination.row.completion-field", `${what}.integration is only valid for integration delivery`));
+  const delivery = storedDeliveryOf(value);
+  if (route !== "integration" && (value.delivery !== undefined || value.integration !== undefined)) {
+    violations.push(invalid("coordination.row.completion-field", `${what}.delivery is only valid for integration delivery`));
   }
-  if (route === "integration" && value.integration === undefined) {
-    violations.push(invalid("coordination.row.completion-field", `${what}.integration is required for verified integration delivery`));
+  if (route === "integration" && delivery === undefined) {
+    violations.push(invalid("coordination.row.completion-field", `${what}.delivery is required for verified integration delivery`));
   }
-  if (value.integration !== undefined) {
-    if (!isPlainObject(value.integration)) {
-      violations.push(invalid("coordination.row.completion-field", `${what}.integration must be a verified merge record`));
-    } else {
-      const fields = ["target_branch", "worktree_path", "base_sha", "result_sha", "verified_at"];
-      for (const key of Object.keys(value.integration))
-        if (!fields.includes(key))
-          violations.push(invalid("coordination.row.completion-field", `${what}.integration has unexpected key: ${key}`));
-      for (const key of fields)
-        if (!isNonEmptyString(value.integration[key]))
-          violations.push(invalid("coordination.row.completion-field", `${what}.integration.${key} is required`));
-      for (const key of ["base_sha", "result_sha"])
-        if (typeof value.integration[key] !== "string" || !GIT_SHA.test(value.integration[key]))
-          violations.push(invalid("coordination.row.completion-field", `${what}.integration.${key} must be a full Git object id`));
-      if (typeof value.integration.worktree_path !== "string" || !isAbsolute3(value.integration.worktree_path))
-        violations.push(invalid("coordination.row.completion-field", `${what}.integration.worktree_path must be absolute`));
-    }
+  if (delivery !== undefined) {
+    const key = value.delivery !== undefined ? "delivery" : "integration";
+    const fields = key === "delivery" ? ["base_sha", "result_sha", "layer_ref"] : ["target_branch", "worktree_path", "base_sha", "result_sha", "verified_at"];
+    for (const member of Object.keys(delivery))
+      if (!fields.includes(member))
+        violations.push(invalid("coordination.row.completion-field", `${what}.${key} has unexpected key: ${member}`));
+    for (const member of fields)
+      if (!isNonEmptyString(delivery[member]))
+        violations.push(invalid("coordination.row.completion-field", `${what}.${key}.${member} is required`));
+    for (const member of ["base_sha", "result_sha"])
+      if (typeof delivery[member] !== "string" || !GIT_SHA.test(delivery[member]))
+        violations.push(invalid("coordination.row.completion-field", `${what}.${key}.${member} must be a full Git object id`));
+    if (key === "integration" && (typeof delivery.worktree_path !== "string" || !isAbsolute3(delivery.worktree_path)))
+      violations.push(invalid("coordination.row.completion-field", `${what}.integration.worktree_path must be absolute`));
   }
   return violations;
 }
@@ -3933,7 +3937,7 @@ function validateNonEmptyString3(violations, value, field, missingCode, invalidC
 }
 function validateWorktreePathValue(violations, value, field) {
   if (typeof value !== "string" || value.trim() === "" || !isAbsolute10(value)) {
-    violations.push(violation7("high", "workflow.snapshot.invalid-integration-worktree-path", `${field} must be a non-empty absolute path — got ${JSON.stringify(value)}`, "record the absolute integration checkout path (integration_worktree_path)"));
+    violations.push(violation7("high", "workflow.snapshot.invalid-delivery-worktree-path", `${field} must be a non-empty absolute path — got ${JSON.stringify(value)}`, "record the absolute delivery worktree path (delivery_worktree_path)"));
   }
 }
 function deliveryEvidenceViolations(value, what) {
@@ -3945,10 +3949,36 @@ function deliveryEvidenceViolations(value, what) {
     invalid("must be an object");
     return violations;
   }
-  const members = ["compound", "merge"];
+  const members = ["compound", "merge", "head_ref", "base_sha", "head_sha", "delivery_close"];
   const unknownMembers = Object.keys(value).filter((key) => !members.includes(key));
   if (unknownMembers.length > 0)
     invalid(`unknown member(s) ${unknownMembers.join(", ")} — expected ${members.join(" | ")}`);
+  const headRef = value.head_ref;
+  if (headRef !== undefined && (typeof headRef !== "string" || headRef.trim() === "")) {
+    invalid("head_ref must be a non-empty string naming the delivery head ref (an iteration's latest layer ref)");
+  }
+  for (const member of ["base_sha", "head_sha"]) {
+    const commit = value[member];
+    if (commit !== undefined && (typeof commit !== "string" || !DELIVERY_COMMIT_RE.test(commit))) {
+      invalid(`${member} must be a full lowercase 40- or 64-hex Git object id`);
+    }
+  }
+  const close = value.delivery_close;
+  if (close !== undefined) {
+    if (!isPlainObject(close))
+      invalid("delivery_close must be an object");
+    else {
+      const unknown = Object.keys(close).filter((key) => !["base_sha", "result_sha", "layer_ref"].includes(key));
+      if (unknown.length > 0)
+        invalid(`delivery_close has unknown key(s) ${unknown.join(", ")} — expected base_sha | result_sha | layer_ref`);
+      for (const member of ["base_sha", "result_sha"]) {
+        if (typeof close[member] !== "string" || !DELIVERY_COMMIT_RE.test(close[member]))
+          invalid(`delivery_close.${member} must be a full lowercase 40- or 64-hex Git object id`);
+      }
+      if (typeof close.layer_ref !== "string" || close.layer_ref.trim() === "")
+        invalid("delivery_close.layer_ref must be a non-empty string naming the workflow layer ref");
+    }
+  }
   const compound = value.compound;
   if (compound !== undefined) {
     if (!isPlainObject(compound))
@@ -4056,7 +4086,7 @@ function validateWorkflowSnapshot(doc) {
     if (!isPlainObject(doc.branch)) {
       violations.push(violation7("medium", "workflow.snapshot.invalid-branch", "branch must be an object"));
     } else {
-      for (const key of ["base", "work", "source", "integration", "target"]) {
+      for (const key of ["base", "work", "source", "target"]) {
         if (doc.branch[key] !== undefined && (typeof doc.branch[key] !== "string" || doc.branch[key].trim() === "")) {
           violations.push(violation7("medium", "workflow.snapshot.invalid-branch", `branch.${key} must be a non-empty string`));
         }
@@ -4064,15 +4094,15 @@ function validateWorkflowSnapshot(doc) {
     }
   }
   const legacyWorktreePath = doc.control_worktree_path;
-  const canonicalWorktreePath = doc.integration_worktree_path;
+  const canonicalWorktreePath = doc.delivery_worktree_path;
   if (legacyWorktreePath !== undefined && canonicalWorktreePath !== undefined) {
-    violations.push(violation7("high", "workflow.snapshot.conflicting-worktree-paths", "both integration_worktree_path and the legacy control_worktree_path key are present — the canonical snapshot carries only integration_worktree_path (refused even when the values are equal)", "remove the legacy control_worktree_path key"));
+    violations.push(violation7("high", "workflow.snapshot.conflicting-worktree-paths", "both delivery_worktree_path and the legacy control_worktree_path key are present — the canonical snapshot carries only delivery_worktree_path (refused even when the values are equal)", "remove the legacy control_worktree_path key"));
   } else {
     if (canonicalWorktreePath !== undefined) {
-      validateWorktreePathValue(violations, canonicalWorktreePath, "integration_worktree_path");
+      validateWorktreePathValue(violations, canonicalWorktreePath, "delivery_worktree_path");
     }
     if (legacyWorktreePath !== undefined) {
-      violations.push(violation7("medium", "workflow.snapshot.legacy-control-worktree-path", "legacy control_worktree_path is present — the canonical reader normalizes it to integration_worktree_path in memory; migrate on the next authorized write (writers emit only the canonical key)", "rename control_worktree_path to integration_worktree_path on the next authorized write"));
+      violations.push(violation7("medium", "workflow.snapshot.legacy-control-worktree-path", "legacy control_worktree_path is present — the canonical reader normalizes it to delivery_worktree_path in memory; migrate on the next authorized write (writers emit only the canonical key)", "rename control_worktree_path to delivery_worktree_path on the next authorized write"));
       validateWorktreePathValue(violations, legacyWorktreePath, "control_worktree_path (legacy alias)");
     }
   }
@@ -4081,6 +4111,16 @@ function validateWorkflowSnapshot(doc) {
   }
   if (doc.compass_ref !== undefined) {
     validateNonEmptyString3(violations, doc.compass_ref, "compass_ref", "workflow.snapshot.missing-compass-ref", "workflow.snapshot.invalid-compass-ref");
+  }
+  const terminalHeader = typeof doc.status === "string" && WORKFLOW_TERMINAL_STATUSES.includes(doc.status);
+  if (!terminalHeader) {
+    const activeBranch = isPlainObject(doc.branch) ? doc.branch : {};
+    if (activeBranch.integration !== undefined) {
+      violations.push(violation7("high", "workflow.snapshot.retired-integration-anchor", `branch.integration is the retired integration anchor and is refused on an ACTIVE workflow — the delivery head ref advances through completion, never through a registered branch`, "register a replacement workflow under the new shape (branch base + target) instead; a terminal workflow keeps its stored anchor as inert history"));
+    }
+    if (doc.integration_worktree_path !== undefined) {
+      violations.push(violation7("high", "workflow.snapshot.retired-integration-worktree-path", "integration_worktree_path is the retired checkout member and is refused on an ACTIVE workflow — record delivery_worktree_path instead", "rename the recorded checkout to delivery_worktree_path (the migration and import routes already do)"));
+    }
   }
   if (doc.delivery_kind !== undefined) {
     if (typeof doc.delivery_kind !== "string" || !WORKFLOW_DELIVERY_KINDS.includes(doc.delivery_kind)) {
@@ -4096,7 +4136,7 @@ function validateWorkflowSnapshot(doc) {
   if (doc.delivery !== undefined) {
     violations.push(...deliveryEvidenceViolations(storedDeliveryEvidence(doc.delivery), "delivery"));
   }
-  const terminal = typeof doc.status === "string" && WORKFLOW_TERMINAL_STATUSES.includes(doc.status);
+  const terminal = terminalHeader;
   if (terminal) {
     if (doc.ended_at === undefined) {
       violations.push(violation7("high", "workflow.snapshot.missing-ended-at", `terminal status ${JSON.stringify(doc.status)} requires ended_at — a terminal snapshot must record when the lifecycle ended`));
@@ -4555,6 +4595,86 @@ function settleRetiredPlanPmIntegrationClaims(db, context) {
 }
 function seedIfAbsent(ddl) {
   return ddl.replace("create table ", "create table if not exists ");
+}
+function prepareDeliveryHeadRef(db) {
+  const columns = db.prepare("pragma table_info(projection_workflows)").all();
+  if (!columns.some((column) => column.name === "branch_integration"))
+    return;
+  if (!tableNamesOn2(db).has("project_milestones")) {
+    db.exec("drop trigger if exists issues_milestone_project_insert");
+    db.exec("drop trigger if exists issues_milestone_project_update");
+  }
+  db.exec(`
+create table projection_workflows_v25(
+  generation integer not null,
+  id text not null,
+  type text not null check (type in ('plan','iteration')),
+  status text not null,
+  phase text,
+  started_at text,
+  ended_at text,
+  updated_at text,
+  branch_base text,
+  branch_source text,
+  branch_target text,
+  active_registration integer not null check (active_registration in (0,1)),
+  primary key (generation, id)
+);
+insert into projection_workflows_v25(generation, id, type, status, phase, started_at, ended_at, updated_at, branch_base, branch_source, branch_target, active_registration)
+  select generation, id, type, status, phase, started_at, ended_at, updated_at, branch_base, branch_source, branch_target, active_registration from projection_workflows;
+drop table projection_workflows;
+alter table projection_workflows_v25 rename to projection_workflows;
+`);
+}
+function normalizeDeliveryHeadAnchors(db) {
+  const tables = tableNamesOn2(db);
+  if (!tables.has("execution_workflows"))
+    return;
+  const rows = db.prepare("select workflow_id, state_json from execution_workflows").all();
+  const active = [];
+  const renames = [];
+  for (const row of rows) {
+    const workflowId = String(row.workflow_id ?? "");
+    const state = parseStoredRecord(row.state_json, `execution_workflows(${workflowId}).state_json`);
+    const status = typeof state.status === "string" ? state.status : "";
+    const terminal = status === "completed" || status === "failed" || status === "stopped";
+    const branch = isRecord2(state.branch) ? state.branch : {};
+    const carriesIntegrationAnchor = typeof branch.integration === "string" && branch.integration.trim() !== "";
+    if (!terminal && carriesIntegrationAnchor) {
+      active.push(workflowId);
+      continue;
+    }
+    if (!terminal && typeof state.integration_worktree_path === "string" && state.integration_worktree_path !== "") {
+      const next = { ...state };
+      next.delivery_worktree_path = next.integration_worktree_path;
+      delete next.integration_worktree_path;
+      renames.push({ workflowId, state: next });
+    }
+  }
+  if (active.length > 0) {
+    const named = active.map((id) => `'${id}'`).join(", ");
+    throw Object.assign(new StoreError("store.upgrade-active-integration-workflow", `The upgrade refuses ACTIVE workflow(s) ${named}: each is registered under the retired integration model (branch.integration), and no automatic conversion exists - converting mid-flight would change what its recorded completion evidence means. The store was left unchanged.`, { workflows: [...active] }), {
+      recovery: `finish each workflow on the previous release, or record \`mstar workflow lifecycle --workflow <id> --status stopped --reason <why>\`, then rerun the upgrade and register a replacement under the new registration shape (branch base + target). An open aggregate PR whose head is the old integration branch merges or closes on the previous release first - it never completes under the new schema.`
+    });
+  }
+  const update = db.prepare("update execution_workflows set state_json = ? where workflow_id = ?");
+  for (const { workflowId, state } of renames)
+    update.run(JSON.stringify(state), workflowId);
+  const plans = db.prepare("select workflow_id, plan_id, state_json from execution_plans").all();
+  const updatePlan = db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?");
+  for (const row of plans) {
+    const workflowId = String(row.workflow_id ?? "");
+    const planId = String(row.plan_id ?? "");
+    const state = parseStoredRecord(row.state_json, `execution_plans(${workflowId},${planId}).state_json`);
+    const metadata = isRecord2(state.metadata) ? state.metadata : {};
+    if (!("spec_integration_branch" in metadata) && !("merge_target" in metadata))
+      continue;
+    const nextMetadata = { ...metadata };
+    delete nextMetadata.spec_integration_branch;
+    delete nextMetadata.merge_target;
+    const next = { ...state, metadata: nextMetadata };
+    updatePlan.run(JSON.stringify(next), workflowId, planId);
+  }
 }
 function prepareCatalogRelocation(db) {
   const tables = tableNamesOn2(db);
@@ -11051,7 +11171,11 @@ alter table project_milestones drop column target;
   source_hash text,
   primary key (kind, id),
   check (document_kind is null or kind = 'document')
-)`, CATALOG_RELOCATION_TABLES, MIGRATION_24_ROADMAPS_SQL, MIGRATION_24_MILESTONES_SQL, MIGRATION_24_SQL, MIGRATIONS, CATALOG_RELOCATION_SCHEMA_VERSION, DSH_HOST_STATE_MIGRATION, EXECUTION_TABLE_NAMES, EXECUTION_MIGRATION, COLLABORATION_HELD_TABLES, COLLABORATION_AUTHORITY_TABLES, READ_OPEN_ATTEMPTS = 5, READ_OPEN_BACKOFF_MS = 5, dshTransactions, init_store_db, COLLABORATION_SCHEMA_SQL = `
+)`, CATALOG_RELOCATION_TABLES, MIGRATION_24_ROADMAPS_SQL, MIGRATION_24_MILESTONES_SQL, MIGRATION_24_SQL, MIGRATION_25_SQL = `
+-- delivery-head-ref: projection_workflows.branch_integration is dropped by
+-- prepareDeliveryHeadRef (layout-dependent: only when present), and the
+-- stored workflow/plan JSON is rewritten by normalizeDeliveryHeadAnchors.
+`, MIGRATIONS, CATALOG_RELOCATION_SCHEMA_VERSION, DSH_HOST_STATE_MIGRATION, EXECUTION_TABLE_NAMES, EXECUTION_MIGRATION, COLLABORATION_HELD_TABLES, COLLABORATION_AUTHORITY_TABLES, READ_OPEN_ATTEMPTS = 5, READ_OPEN_BACKOFF_MS = 5, dshTransactions, init_store_db, COLLABORATION_SCHEMA_SQL = `
 create table collaboration_meta(
   id integer primary key check (id = 1),
   repository_key text not null,
@@ -11902,8 +12026,7 @@ var init_engine = __esm(() => {
     deliveryAnchorFlags = {
       base: "--branch-base",
       work: "--branch-work",
-      target: "--branch-target",
-      integration: null
+      target: "--branch-target"
     };
     COMMIT_BOUNDARY_MAX_BUFFER = 64 * 1024;
     COMMIT_BOUNDARY_GIT_BUFFER = (COMMIT_BOUNDARY_MAX_MATRIX + 1) * COMMIT_ID_LINE_BYTES + 1024;
@@ -12062,13 +12185,13 @@ var init_engine = __esm(() => {
         "operation.evidence",
         "operation.expectedIssueRevision"
       ],
-      complete: ["planId", "operation.kind", "operation.evidence", "operation.integration"]
+      complete: ["planId", "operation.kind", "operation.evidence", "operation.delivery"]
     };
     WORKFLOW_OPERATION_SEMANTICS = {
       phase: ["workflowId", "operation.kind", "operation.phase", "operation.compassPath"],
       lifecycle: ["workflowId", "operation.kind", "operation.status", "operation.reason"],
       "execution-policy": ["workflowId", "operation.kind", "operation.policy"],
-      "integration-worktree": ["workflowId", "operation.kind", "operation.path"],
+      "delivery-worktree": ["workflowId", "operation.kind", "operation.path"],
       delivery: ["workflowId", "operation.kind", "operation.delivery"],
       "delivery-anchors": ["workflowId", "operation.kind", "operation.branch", "operation.reason"],
       "compass-ref": ["workflowId", "operation.kind", "operation.compassPath", "operation.reason"]
@@ -15799,7 +15922,8 @@ drop table catalog_entities_v24_stage;
       { version: 21, name: "execution-collaboration-intents", sql: MIGRATION_21_SQL },
       { version: 22, name: "execution-issue-move-intent", sql: MIGRATION_22_SQL },
       { version: 23, name: "milestone-effort-sessions", sql: MIGRATION_23_SQL, requiresTable: "project_milestones" },
-      { version: 24, name: "catalog-relocation", sql: MIGRATION_24_SQL, prepare: prepareCatalogRelocation }
+      { version: 24, name: "catalog-relocation", sql: MIGRATION_24_SQL, prepare: prepareCatalogRelocation },
+      { version: 25, name: "delivery-head-ref", sql: MIGRATION_25_SQL, prepare: prepareDeliveryHeadRef, normalize: normalizeDeliveryHeadAnchors }
     ];
     CATALOG_RELOCATION_SCHEMA_VERSION = MIGRATIONS.find((migration) => migration.name === "catalog-relocation").version;
     DSH_HOST_STATE_MIGRATION = MIGRATIONS.find((migration) => migration.name === "dsh-host-ledgers");

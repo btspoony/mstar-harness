@@ -1020,7 +1020,8 @@ export async function resolveSddExecutionContext(input: SddExecutionContext): Pr
   const rowMetadata = match !== undefined && isPlainObject(match.row.metadata) ? match.row.metadata : {};
   const rowWorktreePath = typeof rowMetadata.worktree_path === "string" ? rowMetadata.worktree_path : "";
   const rowWorkingBranch = typeof rowMetadata.working_branch === "string" ? rowMetadata.working_branch : "";
-  if (match !== undefined && (match.row.status === "InProgress" || rowWorktreePath !== "" || rowWorkingBranch !== "")) {
+  const iterationRow = match !== undefined && match.state.type === "iteration";
+  if (match !== undefined && (iterationRow || match.row.status === "InProgress" || rowWorktreePath !== "" || rowWorkingBranch !== "")) {
     const state = match.state;
     const main = readMainWorktree(canonicalControlHarnessRoot);
     const snapshotBase =
@@ -1040,12 +1041,10 @@ export async function resolveSddExecutionContext(input: SddExecutionContext): Pr
     const expectedMainBranch = planDeclaredHeaders(input.planFile).get("main worktree branch") ?? snapshotBase;
     const l1 = l1PreDispatchCheck({
       workflowType: state.type === "iteration" ? "iteration" : "plan",
-      integrationWorktreePath:
-        typeof state.integration_worktree_path === "string" ? state.integration_worktree_path : "",
-      integrationBranch:
-        isPlainObject(state.branch) && typeof state.branch.integration === "string"
-          ? state.branch.integration
-          : "",
+      deliveryWorktreePath:
+        typeof state.delivery_worktree_path === "string" ? state.delivery_worktree_path : "",
+      deliveryHeadRef:
+        typeof state.delivery?.head_ref === "string" ? state.delivery.head_ref : undefined,
       mainWorktree: main,
       expectedMainBranch,
       lifecycleBranches: collectActiveLifecycleBranches(activeGraphLifecycleDocs(graph)),
@@ -1096,9 +1095,6 @@ export async function resolveSddExecutionContext(input: SddExecutionContext): Pr
         ),
       ]);
     }
-    // Standalone branch policy remains in force for a REGISTERED row that
-    // carries no feature scope yet (Todo/Done, no metadata): the row exists,
-    // so the plan is registered — only its execution ownership is not.
     const branchGate = assertBranchAlignment(canonicalFeatureCwd, workingBranch);
     if (!branchGate.ok) throwGateFail(branchGate.violations);
   }
