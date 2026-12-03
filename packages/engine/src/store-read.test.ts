@@ -1,6 +1,7 @@
 /** see packages/engine/src/store-read.test.ts - store-read.test.ts -- proof for the issue-store read boundary (contract §6). Every case runs against the real read boundary, the real issue/collaboration modules, the real projection refresh, the real migration runner and the real `node:sqlite` driver in a per-test temporary harness root. No mock database exists anywhere in this proof. Covered here: - one request = one read handle and ONE read transaction: a concurrent writer (its own connection, committing during the transaction) cannot change what the envelope's view data or revisions report; - the issue views answer exactly what the issue domain's own readers answer, with stable ordering and pagination; - old-generation disclosure survives current issue edits, and an issue-only read never triggers the refresh; - unknown historical dates are counted and disclosed, never imputed into a bucket; - every terminal disposition counts as retired (no "fixed"/"resolved" metric), with the authoritative current open count reported separately; - projected workflow/iteration DTOs join the catalog by id and disclose a missing link or pin as a badge instead of guessing; - an unavailable projection is disclosed as unavailable, not as zero work; - a store that cannot be served (missing, staged) fails instead of returning an empty result set. */
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import * as nodeFs from "node:fs";
 import * as nodeOs from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -147,6 +148,16 @@ function op(operationId: string): { operationId: string; actor: string } {
 
 function writeDocument(harness: string, relative: string, content: string): void {
   writeFile(join(harness, relative), content);
+}
+
+function countMarkdownReads(): { count(): number; restore(): void } {
+  let reads = 0;
+  const real = nodeFs.readFileSync;
+  const spy = spyOn(nodeFs, "readFileSync").mockImplementation(((path: unknown, options?: never) => {
+    if (typeof path === "string" && path.endsWith(".md")) reads += 1;
+    return (real as (path: unknown, options?: never) => unknown)(path, options);
+  }) as never);
+  return { count: () => reads, restore: () => spy.mockRestore() };
 }
 
 function planDocument(planId: string, title: string): string {
@@ -758,6 +769,87 @@ describe("read envelope and transaction", () => {
     await expect(withStoreRead(context, queryDashboard("issues", { issue: { disposition: "fixed" as never } }))).rejects.toMatchObject({
       exitCode: 2,
     });
+  });
+});
+
+describe("document discovery snapshot", () => {
+  test("one request scans the corpus once before and once after the view", async () => {
+    const { context } = await workspace("document-snapshot-");
+    writeDocument(context.harnessDir, "iterations/iter-read/delivery-compass.md", compassDocument("iter-read", []));
+    const reads = countMarkdownReads();
+    try {
+      const envelope = await withStoreRead(context, { ...queryDashboard("iterations"), needsProjection: false });
+      expect(envelope.documentToken).toMatch(/^[0-9a-f]{64}$/);
+      expect(envelope.data.items).toMatchObject([
+        { iterationId: "iter-read", document: { path: ".mstar/iterations/iter-read/delivery-compass.md" } },
+      ]);
+    } finally {
+      reads.restore();
+    }
+    expect(reads.count()).toBe(2);
+  });
+
+  test("a corpus edit during the read settles on one retry, and a corpus that keeps moving refuses", async () => {
+    const { context } = await workspace("document-snapshot-change-");
+    const base = queryDashboard("iterations");
+    let invocation = 0;
+    const settled = await withStoreRead(context, {
+      view: base.view,
+      needsProjection: false,
+      collaboration: base.collaboration,
+      execution: base.execution,
+      run: (sources) => {
+        if (invocation === 0) {
+          writeDocument(context.harnessDir, "iterations/iter-late/delivery-compass.md", compassDocument("iter-late", []));
+        }
+        invocation += 1;
+        return base.run(sources);
+      },
+    });
+    expect(invocation).toBe(2);
+    expect(settled.data.items).toMatchObject([{ iterationId: "iter-late" }]);
+    const stable = await withStoreRead(context, { ...base, needsProjection: false });
+    expect(settled.documentToken).toBe(stable.documentToken);
+
+    let moving = 0;
+    await expect(
+      withStoreRead(context, {
+        view: base.view,
+        needsProjection: false,
+        collaboration: base.collaboration,
+        execution: base.execution,
+        run: (sources) => {
+          moving += 1;
+          writeDocument(context.harnessDir, `iterations/iter-moving-${moving}/delivery-compass.md`, compassDocument(`iter-moving-${moving}`, []));
+          return base.run(sources);
+        },
+      }),
+    ).rejects.toMatchObject({ code: "store.read-unstable" });
+  });
+
+  test("a symlinked root refuses the read instead of certifying a shorter document set", async () => {
+    const { context, dir } = await workspace("document-snapshot-root-");
+    mkdirSync(join(dir, "docs"), { recursive: true });
+    writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n[config]\nknowledge_dir=docs/knowledge\n");
+    symlinkSync(join(dir, "docs"), join(dir, "docs", "knowledge"));
+
+    const failure = await withStoreRead(context, queryDashboard("issues")).catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: "store.read-corpus-unavailable" });
+    expect(String((failure as Error).message)).toContain("docs/knowledge");
+  });
+
+  test("a refused corpus entry refuses the document view that would answer without it", async () => {
+    const { context, harness, dir } = await workspace("document-snapshot-entry-");
+    mkdirSync(join(harness, "plans"), { recursive: true });
+    writeDocument(harness, "plans/plan-x.md", planDocument("plan-x", "Plan X"));
+    mkdirSync(join(dir, "docs"), { recursive: true });
+    symlinkSync(join(dir, "docs"), join(harness, "plans", "linked"));
+
+    const failure = await withStoreRead(context, { ...queryDashboard("iterations"), needsProjection: false }).catch(
+      (error: unknown) => error,
+    );
+    expect(failure).toMatchObject({ code: "store.read-corpus-unavailable" });
+    expect(String((failure as Error).message)).toContain("linked");
   });
 });
 

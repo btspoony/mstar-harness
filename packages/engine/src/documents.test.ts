@@ -12,7 +12,15 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, test } from "bun:test";
-import { getDocument, listDocuments, DocumentError, type DocumentErrorCode, type DocumentRef } from "./documents.js";
+import {
+  getDocument,
+  listDocuments,
+  DocumentError,
+  MAX_DOCUMENT_BYTES,
+  type DocumentErrorCode,
+  type DocumentFailure,
+  type DocumentRef,
+} from "./documents.js";
 import type { StoreContext } from "./store-db.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-documents-"));
@@ -135,7 +143,7 @@ describe("listDocuments", () => {
     expect(getDocument(context, { rootKind: "knowledge", path: document!.path }).sha256).toBe(document!.sha256);
   });
 
-  test("orders documents deterministically and skips symlinks and navigation files", () => {
+  test("orders documents deterministically and reports symlinked entries instead of vanishing", () => {
     const { context, root } = workspace("ordering");
     writeDocument(root, "docs/knowledge/zeta.md", "# Zeta\n");
     writeDocument(root, "docs/knowledge/alpha.md", "# Alpha\n");
@@ -144,12 +152,42 @@ describe("listDocuments", () => {
     writeDocument(root, "docs/specs/spec.md", "# Spec\n");
     symlinkSync(join(root, "docs/knowledge/alpha.md"), join(root, "docs/knowledge/linked.md"));
 
-    expect(listDocuments(context).map((document) => document.path)).toEqual([
+    const failures: DocumentFailure[] = [];
+    expect(listDocuments(context, { onFailure: (failure) => failures.push(failure) }).map((document) => document.path)).toEqual([
       "docs/knowledge/alpha.md",
       "docs/knowledge/nested/beta.md",
       "docs/knowledge/zeta.md",
       "docs/specs/spec.md",
     ]);
+    expect(failures.map((failure) => [failure.rootKind, failure.path, failure.code])).toEqual([
+      ["knowledge", "docs/knowledge/linked.md", "document.symlink-refused"],
+    ]);
+  });
+
+  test("reports a non-regular corpus entry instead of dropping it", () => {
+    const { context, root } = workspace("non-regular");
+    writeDocument(root, "docs/knowledge/pattern.md", "# Pattern\n");
+    execFileSync("mkfifo", [join(root, "docs/knowledge/pipe.md")]);
+
+    const failures: DocumentFailure[] = [];
+    expect(listDocuments(context, { rootKinds: ["knowledge"], onFailure: (failure) => failures.push(failure) }).map((document) => document.path)).toEqual([
+      "docs/knowledge/pattern.md",
+    ]);
+    expect(failures.map((failure) => [failure.path, failure.code])).toEqual([["docs/knowledge/pipe.md", "document.unreadable"]]);
+  });
+
+  test("refuses a document larger than the read bound instead of loading it whole", () => {
+    const { context, root } = workspace("oversize");
+    writeDocument(root, "docs/knowledge/small.md", "# Small\n");
+    writeFileSync(join(root, "docs/knowledge/huge.md"), Buffer.alloc(MAX_DOCUMENT_BYTES + 1, 0x61));
+
+    const failures: DocumentFailure[] = [];
+    expect(listDocuments(context, { rootKinds: ["knowledge"], onFailure: (failure) => failures.push(failure) }).map((document) => document.path)).toEqual([
+      "docs/knowledge/small.md",
+    ]);
+    expect(failures.map((failure) => [failure.path, failure.code])).toEqual([["docs/knowledge/huge.md", "document.unreadable"]]);
+    expect(failures[0]?.message).toContain(String(MAX_DOCUMENT_BYTES));
+    expect(refusalCode(context, { rootKind: "knowledge", path: "docs/knowledge/huge.md" })).toBe("document.unreadable");
   });
 
   test("withholds the commit label when the cleanliness probe fails", () => {
