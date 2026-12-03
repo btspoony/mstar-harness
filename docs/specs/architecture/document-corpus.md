@@ -65,7 +65,7 @@ Discovery reads working-tree bytes, so uncommitted edits are visible. `commit` i
 
 ### Plan and workflow input pins
 
-A prepared plan, workflow or iteration freezes its input documents as a Git pin rather than a catalog revision. `GitInputPin` is `{ commit, inputs: [{ path, sha256 }] }`; `freezeGitInputs` resolves the checkout root, pins `HEAD^{commit}` and hashes each input with the exact `<commit>:<path>` blob bytes. Paths are canonicalized inside the checkout, deduplicated, sorted and must exist at the frozen commit; a root without a commit refuses `git-input-pin.commit-unavailable`.
+A prepared plan, workflow or iteration freezes its input documents as a Git pin rather than a catalog revision. `GitInputPin` is `{ commit, inputs: [{ path, sha256 }] }`; `freezeGitInputs` resolves the checkout root, freezes the caller-supplied commit (the admitted HEAD — it never re-reads HEAD, so a checkout advancing mid-prepare cannot change what the pin proves) and hashes each input with the exact `<commit>:<path>` blob bytes. Paths are canonicalized inside the checkout, deduplicated, sorted and must exist at the frozen commit; a commit the checkout does not hold refuses `git-input-pin.commit-unavailable`.
 
 A pin has one commit root, so prepare freezes a declared input only while the resolved document's own `commit` equals the pin checkout's HEAD: a document owned by another Git checkout is never relativized into the prepared tree. A declared knowledge, specs or ADR input that is missing, untracked, edited or owned by another checkout refuses prepare (`document.missing` or `coordination.invalid-input`) instead of silently leaving the pin. `{PLAN_DIR}` and `{ITERATION_DIR}` documents are process-local, so they may stay unpinned by that policy.
 
