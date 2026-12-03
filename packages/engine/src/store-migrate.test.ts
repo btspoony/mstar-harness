@@ -218,42 +218,6 @@ describe("store-migrate preview", () => {
     // No staged receipt or store file appeared anywhere in the harness root.
     expect(existsSync(join(harness, "store.db"))).toBe(false);
   });
-
-  test("preview blocks on a catalog conflict instead of choosing a winner", async () => {
-    const { context, harness } = freshWorkspace("catalog-conflict-");
-    writeRegister(harness, "engine", { entries: { "plan-alpha": [entry({ id: "R1" })] } });
-    // Two explicit ids claim the SAME catalog location: a conflict a reviewer
-    // must resolve, never a silent preference (state-projection §4).
-    write(
-      harness,
-      "iterations/README.md",
-      [
-        "# Iterations",
-        "",
-        "| Iteration | Path | Description | Status |",
-        "|-----------|------|-------------|--------|",
-        "| `iter-one` | `iter-shared/` | First claim | `active` |",
-        "| `iter-two` | `iter-shared/` | Second claim | `active` |",
-        "",
-      ].join("\n"),
-    );
-    write(harness, "iterations/iter-shared/delivery-compass.md", "# iter-shared\n");
-
-    const manifest = await planStoreMigration(context);
-
-    expect(manifest.catalog.conflicts).toHaveLength(1);
-    expect(manifest.catalog.conflicts[0]!.field).toBe("id");
-    expect(manifest.blocksApply).toBe(true);
-    // The valid issue mapping still previews, but nothing is preferred: the
-    // disputed location is dropped from the proposals and every competing
-    // claim (both index rows and the directory's own compass identity) travels
-    // in the conflict for review, never a silent winner.
-    expect(manifest.mappings).toHaveLength(1);
-    expect(manifest.catalog.entities.filter((entity) => entity.relativePath === "iter-shared")).toHaveLength(0);
-    const claimValues = manifest.catalog.conflicts[0]!.values.map((value) => value.value);
-    expect(claimValues).toContain("iteration:iter-one");
-    expect(claimValues).toContain("iteration:iter-two");
-  });
 });
 
 describe("legacy vocabulary mapping", () => {
@@ -299,9 +263,6 @@ describe("legacy vocabulary mapping", () => {
     expect(manifest.mappings).toHaveLength(1);
     // The bucket name stays exactly where it belongs: the source identity.
     expect(manifest.mappings[0]!.source.bucket).toBe("backlog-2026-09");
-    // No catalog plan/document row is proposed for the synthetic bucket: the
-    // catalog proposals come from the P2 inventory, which never saw it.
-    expect(manifest.catalog.entities.some((entity) => entity.id.includes("backlog"))).toBe(false);
   });
 
   test("mapping reports unknown legacy semantics as unresolved instead of guessing", async () => {
@@ -366,8 +327,8 @@ async function createStagedApplyFixture(name: string): Promise<Fixture & { manif
   writeRegister(fixture.harness, "engine", {
     entries: { "plan-alpha": [entry({ id: "R1", severity: "medium" })] },
   });
-  // A consistent catalog source so the same transaction also imports catalog
-  // rows (one iteration index row with its compass document).
+  // A legacy iteration index is planned but no longer retired: the catalog
+  // registry is gone, so only its register files are reviewed.
   write(
     fixture.harness,
     join("iterations", "README.md"),
@@ -410,10 +371,6 @@ describe("store-migrate apply", () => {
     expect(transitions[0]!.occurred_at).toBe("2026-09-02");
     const meta = await laneMeta(context);
     expect(meta.authority_state).toBe("staged");
-    const carried = manifest.catalog.entities.filter((entity) => entity.kind !== "project").length;
-    expect(receipt.counts.catalogEntities).toBe(carried);
-    expect(carried).toBeGreaterThan(0);
-    expect((await executionCatalog(context)).catalogRevision).toBeGreaterThan(0);
     const counter = (await laneRows(context, "select next_value from issue_counter"))[0] as { next_value: number };
     expect(counter.next_value).toBeGreaterThan(3);
     const phases = await laneRows(context, "select operation_id from collaboration_operations where operation_id like 'migration:applied:%'");
@@ -530,35 +487,6 @@ describe("store-migrate apply", () => {
     expect(await laneRows(context, "select id from issues")).toEqual([]);
   });
 
-  test("apply stages the lane and writes only the catalog journal to a pristine execution store", async () => {
-    const fixture = freshWorkspace("pristine-store-");
-    writeRegister(fixture.harness, "_default", { entries: { "plan-alpha": [entry({ id: "R1" })] } });
-    const before = await initializeStore(fixture.context);
-    expect(before.epoch).toBe(1);
-    before.close();
-    await initializeCollaborationStore(laneLocation(fixture.context));
-    const manifest = await planStoreMigration(fixture.context);
-
-    const receipt = await applyStoreMigration(fixture.context, manifest);
-    expect(receipt.replayed).toBe(false);
-    expect(receipt.counts.issues).toBe(1);
-    expect(receipt.counts.catalogEntities).toBe(0);
-    expect((await laneMeta(fixture.context)).authority_state).toBe("staged");
-    const execution = await openStore(fixture.context, "read");
-    try {
-      expect(execution.db.prepare("select count(*) as n from issues").get()).toEqual({ n: 0 });
-      expect(execution.db.prepare("select count(*) as n from catalog_entities").get()).toEqual({ n: 0 });
-      expect(execution.db.prepare("select count(*) as n from catalog_operations").get()).toEqual({ n: 1 });
-    } finally {
-      execution.close();
-    }
-    expect(await laneRows(fixture.context, "select id from issues")).toHaveLength(1);
-
-    const promoted = await readCollaborationStage(laneLocation(fixture.context), ({ authority }) => authority);
-    expect(promoted.state).toBe("staged");
-    await expect(applyStoreMigration(fixture.context, manifest)).resolves.toMatchObject({ replayed: true });
-  });
-
   test("apply refuses an already published lane and a lane staged by the reviewed cutover", async () => {
     const published = await createStagedApplyFixture("lane-published-");
     const first = await applyStoreMigration(published.context, published.manifest);
@@ -605,8 +533,8 @@ describe("store-migrate apply", () => {
       handle.db
         .prepare(
           "insert into collaboration_cutover(id, manifest_id, manifest_digest, source_store_id, source_epoch, source_schema_version, " +
-            "source_revision, source_catalog_revision, target_store_id, target_epoch, backup_path, fenced_at) " +
-            "values (1, 'cutover-manifest', 'digest', 'source-store', 1, 21, 3, 1, 'target-store', 1, ?, ?)",
+            "source_revision, target_store_id, target_epoch, backup_path, fenced_at) " +
+            "values (1, 'cutover-manifest', 'digest', 'source-store', 1, 21, 3, 'target-store', 1, ?, ?)",
         )
         .run(join(context.harnessDir, "archived", "pre-fence.db"), "2026-11-21T00:00:00.000Z");
     } finally {
@@ -696,7 +624,7 @@ describe("store-migrate apply", () => {
     expect(await laneRows(context, "select id from occurrences")).toEqual([]);
     const meta = await laneMeta(context);
     expect(meta.revision).toBe(0);
-    expect((await executionCatalog(context)).catalogRevision).toBe(0);
+    expect(await executionRevision(context)).toBe(0);
     expect((await laneRows(context, "select next_value from issue_counter"))[0]!.next_value).toBe(1);
 
     // The same manifest applies cleanly afterwards.
@@ -907,297 +835,13 @@ async function stagedApplyWithExecution(name: string): Promise<Fixture & { manif
   return createStagedApplyFixture(name);
 }
 
-async function executionCatalog(context: StoreContext): Promise<{
-  entities: number;
-  links: number;
-  catalogRevision: number;
-  rootRevision: number;
-}> {
+/** The execution store's own root revision, read directly: an apply never writes it. */
+async function executionRevision(context: StoreContext): Promise<number> {
   const handle = await openStore(context, "read");
   try {
-    const meta = handle.db
-      .prepare("select catalog_revision as catalog_revision, revision as revision from store_meta where id = 1")
-      .get() as { catalog_revision: number; revision: number };
-    return {
-      entities: (handle.db.prepare("select count(*) as n from catalog_entities").get() as { n: number }).n,
-      links: (handle.db.prepare("select count(*) as n from catalog_links").get() as { n: number }).n,
-      catalogRevision: meta.catalog_revision,
-      rootRevision: meta.revision,
-    };
+    const row = handle.db.prepare("select revision from store_meta where id = 1").get() as { revision: number };
+    return row.revision;
   } finally {
     handle.close();
   }
 }
-
-describe("store-migrate apply two-authority ordering", () => {
-  test("the happy path records the lane marker and applies the catalog to the execution store", async () => {
-    const { context, manifest } = await stagedApplyWithExecution("two-authority-happy-");
-    const before = await executionCatalog(context);
-
-    const receipt = await applyStoreMigration(context, manifest);
-    expect(receipt).toMatchObject({ phase: "applied", replayed: false, catalogApplied: true });
-    const after = await executionCatalog(context);
-    expect(after.entities).toBe(manifest.catalog.entities.filter((entity) => entity.kind !== "project").length);
-    expect(after.catalogRevision).toBeGreaterThan(before.catalogRevision);
-    expect(after.rootRevision).toBe(before.rootRevision);
-
-    const marker = await laneRow(
-      context,
-      "select result_json from collaboration_operations where operation_id = ?",
-      `migration:applied:${receipt.manifestHash}`,
-    );
-    const stored = JSON.parse(String(marker?.result_json)) as { mapping: unknown[]; catalogDelta?: { entities: unknown[] } };
-    expect(stored.mapping).toHaveLength(manifest.mappings.length);
-    expect(stored.catalogDelta?.entities).toHaveLength(manifest.catalog.entities.filter((entity) => entity.kind !== "project").length);
-    expect(await laneRows(context, "select id from issues")).toHaveLength(manifest.mappings.length);
-  });
-
-  test("a missing lane and a not-staged lane refuse before the execution catalog is touched", async () => {
-    const missing = freshWorkspace("two-authority-missing-");
-    writeRegister(missing.harness, "engine", { entries: { "plan-alpha": [entry({ id: "R1" })] } });
-    const missingManifest = await planStoreMigration(missing.context);
-    (await initializeStore(missing.context)).close();
-    const missingBefore = await executionCatalog(missing.context);
-    await expect(applyStoreMigration(missing.context, missingManifest)).rejects.toMatchObject({
-      code: "collaboration.not-initialized",
-    });
-    expect(await executionCatalog(missing.context)).toEqual(missingBefore);
-
-    const staged = await stagedApplyWithExecution("two-authority-not-staged-");
-    const lane = new DatabaseSync(laneLocation(staged.context).dbPath);
-    try {
-      lane.prepare("update collaboration_meta set authority_state = 'active' where id = 1").run();
-    } finally {
-      lane.close();
-    }
-    const before = await executionCatalog(staged.context);
-    await expect(applyStoreMigration(staged.context, staged.manifest)).rejects.toMatchObject({
-      code: "store.migration-active-store",
-    });
-    expect(await executionCatalog(staged.context)).toEqual(before);
-  });
-
-  test("a removed or invalid mapping leaves the execution catalog unchanged", async () => {
-    const { context, manifest } = await stagedApplyWithExecution("two-authority-removed-");
-    await applyStoreMigration(context, manifest);
-    const before = await executionCatalog(context);
-
-    const removed = { ...manifest, blocksApply: false, mappings: manifest.mappings.slice(1) };
-    await expect(applyStoreMigration(context, removed)).rejects.toMatchObject({
-      code: "store.migration-row-removed",
-    });
-    expect(await executionCatalog(context)).toEqual(before);
-
-    const invalid = {
-      ...manifest,
-      blocksApply: false,
-      mappings: manifest.mappings.map((mapping, index) =>
-        index === 0 ? { ...mapping, classification: "unknown-classification" } : mapping,
-      ),
-    } as unknown as MigrationManifest;
-    await expect(applyStoreMigration(context, invalid)).rejects.toMatchObject({
-      code: "store.migration-manifest-invalid",
-    });
-    expect(await executionCatalog(context)).toEqual(before);
-  });
-
-  test("the execution apply uses the marker published after preflight, never the caller's delta", async () => {
-    const { context, manifest } = await stagedApplyWithExecution("two-authority-concurrent-");
-    const markerDelta = {
-      entities: [
-        {
-          kind: "plan",
-          id: "marker-only",
-          title: "Marker",
-          description: null,
-          rootKind: "plans",
-          relativePath: "marker-only.md",
-          documentKind: null,
-          lifecycle: "active",
-          sourceHash: null,
-        },
-      ],
-      links: [],
-    };
-    const stored = {
-      manifest,
-      mapping: [],
-      counts: {
-        issues: 0,
-        open: 0,
-        closed: 0,
-        history: 0,
-        excluded: 0,
-        catalogEntities: 1,
-        catalogLinks: 0,
-        created: 0,
-        updated: 0,
-        storeRevision: 1,
-      },
-      catalogDelta: markerDelta,
-      catalogApplied: false,
-    };
-    setStoreMigrationMarkerGapForTest((_manifest, hash) => {
-      const lane = new DatabaseSync(laneLocation(context).dbPath);
-      try {
-        lane
-          .prepare(
-            "insert or replace into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
-              "values ('standalone', ?, ?, ?, ?)",
-          )
-          .run(`migration:applied:${hash}`, hash, JSON.stringify(stored), "2026-11-21T00:00:00.000Z");
-      } finally {
-        lane.close();
-      }
-    });
-    try {
-      const receipt = await applyStoreMigration(context, manifest);
-      expect(receipt.counts.catalogEntities).toBe(1);
-      const handle = await openStore(context, "read");
-      try {
-        expect(handle.db.prepare("select count(*) as n from catalog_entities where id = 'marker-only'").get()).toEqual({ n: 1 });
-        expect(handle.db.prepare("select count(*) as n from catalog_entities where id <> 'marker-only'").get()).toEqual({ n: 0 });
-        const journal = handle.db
-          .prepare("select catalog_delta_json as d from catalog_operations where operation_id = ?")
-          .get(`migration:${receipt.manifestHash}`) as { d: string };
-        expect((JSON.parse(journal.d) as { entities: number }).entities).toBe(1);
-      } finally {
-        handle.close();
-      }
-    } finally {
-      setStoreMigrationMarkerGapForTest(undefined);
-    }
-  });
-
-  test("a register-bearing manifest keeps project identity out of the execution catalog", async () => {
-    const { context, manifest } = await stagedApplyWithExecution("project-identity-");
-    expect(manifest.catalog.entities.some((entity) => entity.kind === "project")).toBe(true);
-
-    const receipt = await applyStoreMigration(context, manifest);
-    const carried = manifest.catalog.entities.filter((entity) => entity.kind !== "project").length;
-    expect(receipt.counts.catalogEntities).toBe(carried);
-    const handle = await openStore(context, "read");
-    try {
-      expect(handle.db.prepare("select count(*) as n from catalog_entities").get()).toEqual({ n: carried });
-      expect(handle.db.prepare("select count(*) as n from catalog_entities where kind = 'project'").get()).toEqual({ n: 0 });
-    } finally {
-      handle.close();
-    }
-  });
-
-  test("a recorded delta carrying a project entity refuses before the execution catalog CHECK", async () => {
-    const { context, manifest } = await stagedApplyWithExecution("project-recorded-");
-    const before = await executionCatalog(context);
-    const stored = {
-      manifest,
-      mapping: [],
-      counts: {
-        issues: 0,
-        open: 0,
-        closed: 0,
-        history: 0,
-        excluded: 0,
-        catalogEntities: 1,
-        catalogLinks: 0,
-        created: 0,
-        updated: 0,
-        storeRevision: 1,
-      },
-      catalogDelta: {
-        entities: [
-          {
-            kind: "project",
-            id: "_default",
-            title: "Default",
-            description: null,
-            rootKind: "projects",
-            relativePath: "_default",
-            documentKind: null,
-            lifecycle: "active",
-            sourceHash: null,
-          },
-        ],
-        links: [],
-      },
-      catalogApplied: false,
-    };
-    setStoreMigrationMarkerGapForTest((_manifest, hash) => {
-      const lane = new DatabaseSync(laneLocation(context).dbPath);
-      try {
-        lane
-          .prepare(
-            "insert or replace into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
-              "values ('standalone', ?, ?, ?, ?)",
-          )
-          .run(`migration:applied:${hash}`, hash, JSON.stringify(stored), "2026-11-21T00:00:00.000Z");
-      } finally {
-        lane.close();
-      }
-    });
-    try {
-      await expect(applyStoreMigration(context, manifest)).rejects.toMatchObject({
-        code: "catalog.invalid-entity",
-        details: { kind: "project", id: "_default" },
-      });
-      expect(await executionCatalog(context)).toEqual(before);
-    } finally {
-      setStoreMigrationMarkerGapForTest(undefined);
-    }
-  });
-
-  test("a retry replays the recorded delta and leaves a later relocation untouched", async () => {
-    const { context, manifest } = await stagedApplyWithExecution("two-authority-claim-");
-    const first = await applyStoreMigration(context, manifest);
-    const recorded = manifest.catalog.entities[0]!;
-    const claim = new DatabaseSync(storeDbPath(context));
-    try {
-      claim
-        .prepare("update catalog_entities set relative_path = ? where kind = ? and id = ?")
-        .run("intervening/claim.md", recorded.kind, recorded.id);
-    } finally {
-      claim.close();
-    }
-    const before = await executionCatalog(context);
-    // see docs/specs/architecture/collaboration-authority.md — committed journal precedes old-location validation.
-    const replay = await applyStoreMigration(context, manifest);
-    expect(replay).toMatchObject({ replayed: true, catalogApplied: true });
-    expect(replay.issueIds).toEqual(first.issueIds);
-    expect(await executionCatalog(context)).toEqual(before);
-  });
-
-  test("a staged execution store defers the delta, and the retry after activation applies it once", async () => {
-    const { context, manifest } = await stagedApplyWithExecution("two-authority-deferred-");
-    const db = new DatabaseSync(storeDbPath(context));
-    try {
-      db.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
-    } finally {
-      db.close();
-    }
-
-    const deferred = await applyStoreMigration(context, manifest);
-    expect(deferred.catalogApplied).toBe(false);
-    expect((await executionCatalog(context)).entities).toBe(0);
-    const marker = await laneRow(
-      context,
-      "select result_json from collaboration_operations where operation_id = ?",
-      `migration:applied:${deferred.manifestHash}`,
-    );
-    expect((JSON.parse(String(marker?.result_json)) as { catalogDelta?: unknown }).catalogDelta).toBeDefined();
-
-    const active = new DatabaseSync(storeDbPath(context));
-    try {
-      active.prepare("update store_meta set authority_state = 'active' where id = 1").run();
-    } finally {
-      active.close();
-    }
-    const resumed = await applyStoreMigration(context, manifest);
-    expect(resumed).toMatchObject({ replayed: true, catalogApplied: true });
-    expect((await executionCatalog(context)).entities).toBe(manifest.catalog.entities.filter((entity) => entity.kind !== "project").length);
-
-    const again = await applyStoreMigration(context, manifest);
-    expect(again.replayed).toBe(true);
-    expect(again.issueIds).toEqual(resumed.issueIds);
-    expect((await executionCatalog(context)).entities).toBe(manifest.catalog.entities.filter((entity) => entity.kind !== "project").length);
-  });
-});
-

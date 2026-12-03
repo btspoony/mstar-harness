@@ -1606,7 +1606,6 @@ async function takeOrVerifyFenceBackup(prepared: Prepared): Promise<string> {
       copy.storeId !== manifest.source.storeId ||
       copy.epoch !== manifest.source.epoch ||
       copy.revision !== manifest.source.revision ||
-      copy.catalogRevision !== manifest.source.catalogRevision ||
       copy.schemaVersion !== manifest.source.schemaVersion
     ) {
       throw backupIncomplete(

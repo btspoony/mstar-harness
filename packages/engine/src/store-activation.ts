@@ -89,7 +89,6 @@ import {
 import { ACTIVATION_PROTOCOL_VERSION, readDeclaredNodeFloor, writeJson } from "./core.js";
 import { provisionActivationDocument, type ProvisionProcessFacts } from "./activation-provisioning.js";
 import {
-  applyDeferredCatalogRows,
   insertMigrationPhaseRow,
   migrationManifestHash,
   readMigrationPhaseRow,
@@ -277,20 +276,14 @@ export type BackupReceipt = {
   storeId: string;
   epoch: number;
   revision: number;
-  catalogRevision: number;
   authorityState: "staged" | "active";
   schemaVersion: number;
-  /** The execution identity of the copy; `null` when it predates migration 4. */
+  /** The execution identity of the copy; `null` when it carries no execution authority. */
   execution: BackupExecutionMeta | null;
   counts: {
     issues: number;
     occurrences: number;
     transitions: number;
-    catalogEntities?: number;
-    catalogLinks?: number;
-    catalog_entities?: number;
-    catalog_links?: number;
-    catalog_operations?: number;
     migrationReceipts: number;
   };
   /** The source still held committed, not-yet-checkpointed WAL frames when copied. */
@@ -324,7 +317,6 @@ export type ActivationReceipt = {
   /** The live authority epoch this activation created. */
   epoch: number;
   revision: number;
-  catalogRevision: number;
   attestationHash: string;
   attestation: ActivationAttestation;
   backup: ActivationRecoveryPoint;
@@ -338,6 +330,19 @@ export type RetiredRegister = {
   sha256: string;
   bytes: number;
   archivedPath: string;
+};
+
+/** The reviewed index section a legacy import proposes to retire. */
+type RetirementSectionSource = {
+  rootKind: CatalogRootKind;
+  relativePath: string;
+  header: string;
+  startLine: number;
+  endLine: number;
+  sha256: string;
+  preservedLines: number;
+  family: IndexFamily;
+  rows: string[];
 };
 
 /** One retired index section: the reviewed lines removed, the rest preserved. */
@@ -416,7 +421,6 @@ type LiveMeta = {
   authorityState: "staged" | "active";
   epoch: number;
   revision: number;
-  catalogRevision: number;
 };
 
 function readMetaRow(db: StoreDb): LiveMeta {
@@ -425,8 +429,7 @@ function readMetaRow(db: StoreDb): LiveMeta {
     typeof row.storeId !== "string" ||
     (row.authorityState !== "staged" && row.authorityState !== "active") ||
     typeof row.epoch !== "number" ||
-    typeof row.revision !== "number" ||
-    typeof row.catalogRevision !== "number"
+    typeof row.revision !== "number"
   ) {
     throw new StoreError("store.corrupt", "store_meta is missing or malformed; the authority generation cannot be verified");
   }
@@ -435,7 +438,6 @@ function readMetaRow(db: StoreDb): LiveMeta {
     authorityState: row.authorityState,
     epoch: row.epoch,
     revision: row.revision,
-    catalogRevision: row.catalogRevision,
   };
 }
 
@@ -461,36 +463,16 @@ function countsOf(db: StoreDb): BackupReceipt["counts"] {
     transitions: countOf("issue_transitions"),
     migrationReceipts: countOf("migration_receipts"),
   };
-  if (tables.has("catalog_entities")) {
-    counts.catalogEntities = countOf("catalog_entities");
-    counts.catalog_entities = countOf("catalog_entities");
-  }
-  if (tables.has("catalog_links")) {
-    counts.catalogLinks = countOf("catalog_links");
-    counts.catalog_links = countOf("catalog_links");
-  }
-  if (tables.has("catalog_operations")) counts.catalog_operations = countOf("catalog_operations");
   return counts;
 }
 
-/** The migration that introduced the execution authority (never a magic number). */
-const EXECUTION_MIGRATION_VERSION =
-  MIGRATIONS.find((migration) => migration.name === "execution-authority")?.version ?? Number.POSITIVE_INFINITY;
-
 /**
- * The execution identity of a COPY (§8 "read metadata from the backup
- * itself"), read directly like every other fact `inspectBackup` establishes:
- * the store-open boundary resolves exactly `<root>/store.db`, so a
- * `VACUUM INTO` copy can only be read by opening it here.
- *
- * The recorded migration set decides whether the copy has an execution
- * authority at all: below migration 4 it has none (`null` — absence is
- * disclosed, never treated as `legacy`), and at or above it the singleton must
- * exist and be well formed, because a copy that records the migration without
- * its schema is not a verified recovery point.
+ * Read the execution identity of a COPY (§8 "read metadata from the backup
+ * itself"). The single base schema always carries the execution tables, so a
+ * copy that records it must hold a well-formed singleton; a copy from another
+ * generation is refused earlier by the schema check.
  */
-function readExecutionMetaOfCopy(db: StoreDb, schemaVersion: number): BackupExecutionMeta | null {
-  if (schemaVersion < EXECUTION_MIGRATION_VERSION) return null;
+function readExecutionMetaOfCopy(db: StoreDb): BackupExecutionMeta {
   const row = db
     .prepare(
       "select protocol_version, authority_state, revision, root_updated_at, manifest_id, activated_at " +
@@ -508,8 +490,8 @@ function readExecutionMetaOfCopy(db: StoreDb, schemaVersion: number): BackupExec
   ) {
     throw new StoreActivationError(
       "store.activation-stale",
-      `the copy records migration ${EXECUTION_MIGRATION_VERSION} (execution-authority) but its execution metadata is ` +
-        `missing or malformed; the copy cannot be verified as an execution-bearing recovery point.`,
+      `the copy records the base schema but its execution metadata is missing or malformed; the copy cannot be ` +
+        `verified as an execution-bearing recovery point.`,
     );
   }
   return {
@@ -651,7 +633,6 @@ export type BackupInspection = {
   authorityState: "staged" | "active";
   epoch: number;
   revision: number;
-  catalogRevision: number;
   schemaVersion: number;
   execution: BackupExecutionMeta | null;
   counts: BackupReceipt["counts"];
@@ -688,17 +669,17 @@ function assertCopyIsConsistent(db: StoreDb, backupPath: string): void {
 
 /**
  * §8 "schema/migration checksums": the copy must record exactly THIS build's
- * immutable migration prefix — the same version ids, in the same order. A copy
- * recording a migration this engine does not have was written by a newer build
- * (it is "too new" to be read or installed here), and neither is accepted, so
+ * migration set — the same version ids and recorded names, in the same order.
+ * Execution schema is disposable and was reset in place, so an earlier
+ * generation can carry the same version id under another name; the name is the
+ * discriminator that refuses it. A copy recording a migration this engine does
+ * not have was written by a newer build, and neither is accepted, so
  * `store_id` equality alone can never make a foreign or future file look like
- * this store's recovery point. The recorded `name`/`checksum` columns are
- * provenance: "same version id, different SQL" is a build mismatch caught by
- * CI, not a runtime gate.
+ * this store's recovery point.
  */
 function assertCopySchemaIsThisBuild(db: StoreDb, backupPath: string): void {
   const rows = db
-    .prepare("select version from schema_version order by version")
+    .prepare("select version, name from schema_version order by version")
     .all() as Array<Record<string, unknown>>;
   if (rows.length === 0) {
     throw new StoreActivationError(
@@ -715,11 +696,11 @@ function assertCopySchemaIsThisBuild(db: StoreDb, backupPath: string): void {
   }
   for (const [index, row] of rows.entries()) {
     const migration = MIGRATIONS[index]!;
-    if (row.version !== migration.version) {
+    if (row.version !== migration.version || row.name !== migration.name) {
       throw new StoreActivationError(
         "store.activation-stale",
-        `the copy at ${backupPath} records migration ${String(row.version)} at position ${index + 1}, not this build's ` +
-          `${migration.version}; the copy is not this build's store.`,
+        `the copy at ${backupPath} records migration ${String(row.version)} "${String(row.name)}" at position ${index + 1}, ` +
+          `not this build's ${migration.version} "${migration.name}"; the copy is not this build's store.`,
       );
     }
   }
@@ -758,7 +739,7 @@ export async function inspectBackupCopy(backupPath: string): Promise<BackupInspe
       // §8: the execution protocol/state/root revision/manifest identity is
       // read from the COPY itself, so the receipt never claims execution
       // readiness the copy does not carry.
-      execution: readExecutionMetaOfCopy(db, schemaVersion),
+      execution: readExecutionMetaOfCopy(db),
       counts: countsOf(db),
     };
   } finally {
@@ -766,24 +747,12 @@ export async function inspectBackupCopy(backupPath: string): Promise<BackupInspe
   }
 }
 
-const CATALOG_COUNT_KEYS = ["catalog_entities", "catalog_links", "catalog_operations"] as const;
-
 function executionCountsMatch(
   image: Readonly<Record<string, number | undefined>>,
   recorded: Readonly<Record<string, number | undefined>>,
 ): boolean {
-  for (const key of CATALOG_COUNT_KEYS) {
-    const expected = recorded[key];
-    if (expected === undefined) {
-      if ((image[key] ?? 0) !== 0) return false;
-    } else if (image[key] !== expected) {
-      return false;
-    }
-  }
   const keys = new Set([...Object.keys(image), ...Object.keys(recorded)]);
-  return [...keys].every((key) =>
-    (CATALOG_COUNT_KEYS as readonly string[]).includes(key) ? true : image[key] === recorded[key],
-  );
+  return [...keys].every((key) => image[key] === recorded[key]);
 }
 
 function sameCounts(a: BackupReceipt["counts"], b: BackupReceipt["counts"]): boolean {
@@ -808,8 +777,8 @@ function defaultBackupPath(context: StoreContext, meta: LiveMeta, label?: string
  * frozen or quiesced window — so it is one committed generation of the store
  * whatever a concurrent writer commits before or after it. Every fact the
  * receipt records is then read from the image itself (`inspectBackupCopy`):
- * identity, epoch, revision, catalog revision, authority state, schema
- * version, execution identity and row counts. A differently timed live read or
+ * identity, epoch, revision, authority state, schema version, execution
+ * identity and row counts. A differently timed live read or
  * row-count snapshot is never compared against the copy, so a real concurrent
  * writer can neither make a coherent copy falsely mismatched nor make the
  * receipt describe a generation the bytes do not hold.
@@ -853,7 +822,6 @@ async function takeVerifiedBackup(
         existing.storeId !== meta.storeId ||
         existing.epoch !== meta.epoch ||
         existing.revision !== meta.revision ||
-        existing.catalogRevision !== meta.catalogRevision ||
         existing.authorityState !== meta.authorityState ||
         existing.schemaVersion !== schemaVersionOf(handle.db) ||
         !sameExecution(existing.execution, execution)
@@ -1308,7 +1276,7 @@ async function repairOwnRestorePublication(
   }
 }
 
-const COMPOSITE_LEDGER_SCHEMA = 21;
+const COMPOSITE_LEDGER_SCHEMA = MIGRATIONS[0]!.version;
 
 function assertStillCombined(handle: { db: StoreDb }, where: string): void {
   const fence = readCollaborationFence(handle.db);
@@ -1469,8 +1437,7 @@ export async function backupRepositoryStores(
     if (
       executionBefore.storeId !== executionAfter.storeId ||
       executionBefore.epoch !== executionAfter.epoch ||
-      executionBefore.revision !== executionAfter.revision ||
-      executionBefore.catalogRevision !== executionAfter.catalogRevision
+      executionBefore.revision !== executionAfter.revision
     ) {
       throw incompletePair(
         `The execution authority advanced while the pair was copied (revision ${executionBefore.revision} -> ` +
@@ -1508,7 +1475,6 @@ export async function backupRepositoryStores(
         storeId: execution!.storeId,
         epoch: execution!.epoch,
         revision: execution!.revision,
-        catalogRevision: execution!.catalogRevision,
       },
       collaboration: {
         name: basename(collaborationImagePath),
@@ -1663,7 +1629,6 @@ export async function backupPreCutoverStore(
       before.meta.storeId !== after.meta.storeId ||
       before.meta.epoch !== after.meta.epoch ||
       before.meta.revision !== after.meta.revision ||
-      before.meta.catalogRevision !== after.meta.catalogRevision ||
       before.schemaVersion !== after.schemaVersion
     ) {
       throw incompletePair(
@@ -1849,7 +1814,6 @@ type PairAttemptClaim = {
     storeId: string;
     epoch: number;
     revision: number;
-    catalogRevision: number;
   };
   collaboration: {
     name: string;
@@ -1945,7 +1909,7 @@ function requirePairAttemptClaim(path: string): PairAttemptClaim {
   } catch (error) {
     throw incompletePair(`The pair attempt evidence at ${path} cannot be read (${messageOf(error)}); nothing was published.`);
   }
-  const isSide = (value: unknown): value is PairAttemptClaim["execution"] => {
+  const isSide = (value: unknown, requireCatalog: boolean): value is PairAttemptClaim["execution"] => {
     if (value === null || typeof value !== "object") return false;
     const side = value as Record<string, unknown>;
     return (
@@ -1956,7 +1920,7 @@ function requirePairAttemptClaim(path: string): PairAttemptClaim {
       typeof side.storeId === "string" &&
       typeof side.epoch === "number" &&
       typeof side.revision === "number" &&
-      typeof side.catalogRevision === "number"
+      (!requireCatalog || typeof side.catalogRevision === "number")
     );
   };
   const record = parsed as Record<string, unknown> | null;
@@ -1965,8 +1929,8 @@ function requirePairAttemptClaim(path: string): PairAttemptClaim {
     typeof record !== "object" ||
     record.version !== 1 ||
     typeof record.attempt !== "string" ||
-    !isSide(record.execution) ||
-    !isSide(record.collaboration)
+    !isSide(record.execution, false) ||
+    !isSide(record.collaboration, true)
   ) {
     throw incompletePair(`The pair attempt evidence at ${path} is malformed; nothing was published.`);
   }
@@ -2165,7 +2129,6 @@ export async function restoreCollaborationBackup(
     executionCopy.storeId !== supplied.execution.storeId ||
     executionCopy.epoch !== supplied.execution.epoch ||
     executionCopy.revision !== supplied.execution.revision ||
-    executionCopy.catalogRevision !== supplied.execution.catalogRevision ||
     executionCopy.schemaVersion !== supplied.execution.schemaVersion ||
     executionCopy.authorityState !== supplied.execution.authorityState ||
     !executionCountsMatch(executionCopy.counts, supplied.execution.counts)
@@ -2188,45 +2151,9 @@ export async function restoreCollaborationBackup(
       `The collaboration image at ${collaborationImagePath} does not describe the generation the manifest records.`,
     );
   }
-  if (collaborationInspection.authority.schemaVersion <= 7) {
-    const entities = collaborationInspection.counts.catalog_entities ?? 0;
-    const links = collaborationInspection.counts.catalog_links ?? 0;
-    const operations = collaborationInspection.counts.catalog_operations ?? 0;
-    if (entities > 0 || links > 0 || operations > 0) {
-      throw new StoreError(
-        "collaboration.restore-legacy-catalog",
-        `The collaboration image ${collaborationImagePath} records schema ${String(collaborationInspection.authority.schemaVersion)} ` +
-          `and still carries ${String(entities)} catalog entit(ies), ${String(links)} link(s) and ${String(operations)} journal ` +
-          `row(s). This build's lane never reads those tables, so restoring the image alone would put catalog evidence back into ` +
-          `a lane it does not read. Lay the pair back down with the release that wrote it (5.0.1: "mstar store execution ` +
-          `restore" + "mstar store collaboration restore" from this manifest), then run "mstar store upgrade --operator <name>" ` +
-          `from this build to relocate the catalog. Nothing was written.`,
-        {
-          catalog_entities: entities,
-          catalog_links: links,
-          catalog_operations: operations,
-          laneVersion: collaborationInspection.authority.schemaVersion,
-        },
-      );
-    }
-  }
-  if (collaborationInspection.authority.schemaVersion >= 8 && executionCopy.schemaVersion < 24) {
-    throw incompletePair(
-      `The collaboration image is at schema ${String(collaborationInspection.authority.schemaVersion)} while its execution image ` +
-        `predates the catalog home (schema ${String(executionCopy.schemaVersion)}); the pair is not one consistent snapshot.`,
-    );
-  }
-  if (
-    collaborationInspection.authority.schemaVersion <= 7 &&
-    ((executionCopy.counts.catalog_entities ?? 0) > 0 ||
-      (executionCopy.counts.catalog_links ?? 0) > 0 ||
-      (executionCopy.counts.catalog_operations ?? 0) > 0)
-  ) {
-    throw incompletePair(
-      `The execution image already carries catalog rows while its collaboration image is at v${String(collaborationInspection.authority.schemaVersion)}; ` +
-        `the pair would put the catalog in two authorities.`,
-    );
-  }
+  // A pre-v8 lane is converted by the lane's own migration ladder during the
+  // restore; the execution base schema no longer carries a catalog home, so
+  // there is no cross-image catalog version to compare.
   assertNoPreparedCompositeOnImage(executionImagePath, { ledgerRequired: true });
   assertCausalBoundary(supplied, collaborationInspection, executionCopy);
 
@@ -3058,7 +2985,6 @@ export type ReviewedBackupAuthority = {
   storeId: string;
   epoch: number;
   schemaVersion: number;
-  catalogRevision: number;
 };
 
 /**
@@ -3125,14 +3051,12 @@ export async function assertBackupDescribesStore(
   if (
     receipt.storeId !== reviewed.storeId ||
     receipt.epoch !== reviewed.epoch ||
-    receipt.schemaVersion !== reviewed.schemaVersion ||
-    receipt.catalogRevision !== reviewed.catalogRevision
+    receipt.schemaVersion !== reviewed.schemaVersion
   ) {
     stale(
       `the recovery point ${receipt.backupPath} belongs to store ${receipt.storeId} epoch ${receipt.epoch} schema ` +
-        `${receipt.schemaVersion} catalog revision ${receipt.catalogRevision}, not to the reviewed authority ` +
-        `${reviewed.storeId} epoch ${reviewed.epoch} schema ${reviewed.schemaVersion} catalog revision ` +
-        `${reviewed.catalogRevision}; take a recovery point of the reviewed authority.`,
+        `${receipt.schemaVersion}, not to the reviewed authority ${reviewed.storeId} epoch ${reviewed.epoch} schema ` +
+        `${reviewed.schemaVersion}; take a recovery point of the reviewed authority.`,
     );
   }
   let copy: BackupInspection;
@@ -3148,7 +3072,6 @@ export async function assertBackupDescribesStore(
     copy.storeId !== receipt.storeId ||
     copy.epoch !== receipt.epoch ||
     copy.revision !== receipt.revision ||
-    copy.catalogRevision !== receipt.catalogRevision ||
     copy.authorityState !== receipt.authorityState ||
     copy.schemaVersion !== receipt.schemaVersion ||
     !sameExecution(copy.execution, receipt.execution ?? null) ||
@@ -3165,9 +3088,9 @@ export async function assertBackupDescribesStore(
     const counts = countsOf(handle.db);
     if (meta.authorityState !== receipt.authorityState || !sameCounts(counts, receipt.counts)) {
       stale(
-        `the recovery point ${receipt.backupPath} no longer describes the live issue/catalog authority ` +
-          `(${meta.authorityState}, ${counts.issues} issue(s) / ${counts.catalogEntities} catalog entit(ies) live). ` +
-          `Issue/catalog work committed after the point would be silently outside its coverage; take a fresh backup.`,
+        `the recovery point ${receipt.backupPath} no longer describes the live issue authority ` +
+          `(${meta.authorityState}, ${counts.issues} issue(s) live). ` +
+          `Issue work committed after the point would be silently outside its coverage; take a fresh backup.`,
       );
     }
   } finally {
@@ -3673,96 +3596,6 @@ function requireGeneratedOperator(operator: string | undefined): string {
  * valid attestation, and a verified consistent backup. It then flips the
  * authority state and increments the epoch atomically with the receipt row.
  */
-/**
- * Apply the migration deltas `store migrate --apply` deferred while the
- * execution store was staged. It runs in its own execution transaction after
- * the collaboration activation has committed, so no catalog row is visible
- * before the lane is active; the frozen-delta apply is journal-replayed.
- * see docs/specs/architecture/collaboration-authority.md
- */
-function applyDeferredCatalogOnActivation(context: StoreContext, rows: readonly MigrationPhaseRow[], at: string): void {
-  const deferred = rows.some((row) => {
-    try {
-      return (JSON.parse(row.resultJson) as StoredApply).catalogDelta != null;
-    } catch {
-      return false;
-    }
-  });
-  if (!deferred) return;
-  const dbPath = storeDbPath(context);
-  if (!existsSync(dbPath)) {
-    throw Object.assign(
-      new StoreError(
-        "store.not-initialized",
-        `A deferred catalog delta is recorded on the lane, but no execution store exists at ${dbPath}, so it cannot land. ` +
-          `Create one with "mstar store init --harness <abs>"; when legacy migration inputs block that initialization, re-run ` +
-          `it with "--discard-legacy" (the blocking inputs move to "<harness>/retired-legacy/<epoch>/" and are reported), then ` +
-          `re-run "mstar store activate" with the same migration manifest: the recorded activation replays and the delta ` +
-          `applies exactly once. An execution image of the lost store is not this route: "store execution restore-preview" ` +
-          `refuses a point that belongs to another store identity.`,
-      ),
-      {
-        recovery:
-          "run mstar store init --harness <abs> (add --discard-legacy when legacy migration inputs block it), then re-run mstar store activate with the same migration manifest; the recorded activation replays and the deferred catalog delta applies exactly once",
-      },
-    );
-  }
-  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
-    DatabaseSync: new (path: string) => StoreDb;
-  };
-  const execution = new DatabaseSync(dbPath);
-  try {
-    execution.exec("pragma busy_timeout = 5000");
-    execution.exec("pragma foreign_keys = ON");
-    execution.exec("begin immediate");
-    try {
-      applyDeferredCatalogRows(execution, rows, at);
-      execution.exec("commit");
-    } catch (error) {
-      try {
-        execution.exec("rollback");
-      } catch {
-      }
-      throw error;
-    }
-  } finally {
-    execution.close();
-  }
-}
-
-/**
- * One resumable outcome for an activation whose lane committed before its
- * catalog delta landed. see docs/specs/architecture/collaboration-authority.md
- */
-function activationCatalogPending(
-  activation: Pick<ActivationReceipt, "storeId" | "epoch" | "applyManifestHash">,
-  cause: unknown,
-): StoreActivationError {
-  const causeRecovery =
-    cause !== null && typeof cause === "object" && "recovery" in cause && typeof cause.recovery === "string"
-      ? cause.recovery
-      : undefined;
-  return Object.assign(
-    new StoreActivationError(
-      "store.activation-catalog-pending",
-      `The collaboration authority is now ACTIVE (store ${activation.storeId} epoch ${String(activation.epoch)}), but the ` +
-        `deferred catalog delta did not land in the execution store (${messageOf(cause)}). No row from that delta is visible ` +
-        `yet. Re-run "mstar store activate --manifest <path> --operator <name>" with the same manifest: the recorded ` +
-        `activation is replayed and the delta applied exactly once.`,
-    ),
-    {
-      recovery:
-        causeRecovery ??
-        "re-run mstar store activate --manifest <path> --operator <name> with the same manifest; the recorded activation is replayed and the deferred catalog delta applied exactly once",
-      details: {
-        storeId: activation.storeId,
-        epoch: activation.epoch,
-        manifestHash: activation.applyManifestHash,
-      },
-    },
-  );
-}
-
 export async function activateStore(
   context: StoreContext,
   receipt: MigrationReceipt,
@@ -3840,16 +3673,6 @@ export async function activateStore(
       gate.close();
     }
   }
-  const applyDeferredDelta = async (
-    activation: Pick<ActivationReceipt, "storeId" | "epoch" | "applyManifestHash" | "activatedAt">,
-  ): Promise<void> => {
-    const rows = await readCollaborationStage(location, ({ db }) => readMigrationPhaseRows(db, "applied"));
-    try {
-      applyDeferredCatalogOnActivation(context, rows, activation.activatedAt);
-    } catch (error) {
-      throw activationCatalogPending(activation, error);
-    }
-  };
   const inspection = await readCollaborationStage(location, ({ db, authority }) => ({
     authority,
     applied: readMigrationPhaseRow(db, "applied", receipt.manifestHash),
@@ -3874,7 +3697,6 @@ export async function activateStore(
           `${inspection.authority.storeId} epoch ${inspection.authority.epoch}; it cannot be served as this store's activation.`,
       );
     }
-    await applyDeferredDelta(published);
     writeCollaborationBinding(context, {
       repoKey: location.repoKey,
       mode: location.mode,
@@ -4008,7 +3830,6 @@ export async function activateStore(
       previousEpoch: meta.epoch,
       epoch,
       revision,
-      catalogRevision: authority.catalogRevision,
       attestationHash,
       attestation: activationValidated,
       backup,
@@ -4031,7 +3852,6 @@ export async function activateStore(
     rollbackClaim();
     throw error;
   }
-  await applyDeferredDelta(activated);
   return activated;
 }
 
@@ -4404,7 +4224,9 @@ export async function retireStoreSources(
   const meta = lane.authority;
 
   const registers = manifest.retirement.registers;
-  const sections = manifest.catalog.retirementSections;
+  // Document catalogs are read from Git now, so a reviewed import retires its
+  // register files only; there is no catalog index section to retire.
+  const sections: readonly RetirementSectionSource[] = [];
   const archiveDir = join(dirname(storeDbPath(context)), "archived", "store-migration", activationReceipt.applyManifestHash);
   const ledgerPath = join(archiveDir, "ledger.json");
   const retirementHash = sha256Bytes(

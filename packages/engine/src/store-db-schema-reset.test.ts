@@ -19,6 +19,7 @@ import {
   migrationChecksum,
   openStore,
   type StoreContext,
+  withDshWriteTransaction,
 } from "./store-db.js";
 
 const roots: string[] = [];
@@ -109,6 +110,52 @@ describe("fresh execution base schema", () => {
     }
   });
 
+  test("retains the non-catalog foreign keys and unique guards", async () => {
+    const context = harness();
+    await freshStore(context);
+    const db = openDb(context);
+    const foreignKeys = (table: string): string[] =>
+      (db.prepare(`pragma foreign_key_list(${table})`).all() as Array<{ table: string; from: string }>).map(
+        (row) => `${row.from}->${row.table}`,
+      );
+    const indexes = (table: string): string[] =>
+      (db.prepare(`pragma index_list(${table})`).all() as Array<{ name: string; unique: number }>).map(
+        (row) => row.name,
+      );
+    const uniqueIndexes = (table: string): string[] =>
+      (db.prepare(`pragma index_list(${table})`).all() as Array<{ name: string; unique: number }>)
+        .filter((row) => row.unique === 1)
+        .map((row) => row.name);
+    try {
+      expect(foreignKeys("execution_plans")).toContain("workflow_id->execution_workflows");
+      expect(foreignKeys("execution_sessions")).toContain("workflow_id->execution_workflows");
+      expect(foreignKeys("execution_inputs")).toContain("workflow_id->execution_plans");
+      expect(foreignKeys("execution_inputs")).toContain("plan_id->execution_plans");
+      expect(foreignKeys("issues")).toContain("milestone_id->project_milestones");
+      for (const table of ["occurrences", "provenance", "issue_transitions", "issue_project_moves"]) {
+        expect(foreignKeys(table)).toContain("issue_id->issues");
+      }
+      expect(foreignKeys("issue_sync_state")).toContain("local_id->issues");
+      expect(uniqueIndexes("execution_sessions")).toContain("execution_sessions_active_coordinator");
+      expect(uniqueIndexes("execution_collaboration_intents")).toContain("execution_collaboration_intents_pending_plan");
+      expect(uniqueIndexes("issues")).toContain("issues_external_identity");
+      expect(indexes("issues")).toContain("issues_milestone_disposition");
+
+      // Retained non-catalog columns that later consumers rely on.
+      expect(columnNames(db, "issue_sync_state")).toEqual(
+        expect.arrayContaining(["pending_target", "last_request_hash", "last_kind_label"]),
+      );
+      expect(columnNames(db, "dsh_ledger_events")).toEqual(
+        expect.arrayContaining(["legacy_source_digest", "legacy_line"]),
+      );
+      expect(columnNames(db, "execution_migrations")).toContain("coverage_json");
+      expect(columnNames(db, "projection_compasses")).toContain("plans_json");
+      expect(columnNames(db, "execution_collaboration_intents_legacy")).toContain("archived_at");
+    } finally {
+      db.close();
+    }
+  });
+
   test("a fresh store opens at the base version and is create-only", async () => {
     const context = harness();
     await freshStore(context);
@@ -170,6 +217,38 @@ describe("earlier execution generations are refused, not upgraded", () => {
       code: "store.schema-unsupported",
       details: { firstUnsupportedMigration: 2, storeSchemaVersion: 4, supportedSchemaMax: 1 },
     });
+  });
+
+  test("host-state writes refuse an unsupported generation and change nothing", async () => {
+    const context = harness();
+    await freshStore(context);
+    const db = openDb(context);
+    let revisionBefore: unknown;
+    try {
+      db.prepare("update schema_version set name = 'issue-core' where version = 1").run();
+      const row: unknown = db.prepare("select revision from store_meta where id = 1").get();
+      revisionBefore = row !== null && typeof row === "object" && "revision" in row ? row.revision : undefined;
+    } finally {
+      db.close();
+    }
+    let ran = false;
+    await expect(
+      Promise.resolve().then(() =>
+        withDshWriteTransaction(context, () => {
+          ran = true;
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "store.schema-unsupported" });
+    expect(ran).toBe(false);
+
+    const after = openDb(context);
+    try {
+      const row: unknown = after.prepare("select revision from store_meta where id = 1").get();
+      const revision = row !== null && typeof row === "object" && "revision" in row ? row.revision : undefined;
+      expect(revision).toBe(revisionBefore);
+    } finally {
+      after.close();
+    }
   });
 
   test("a store written past this build's single version is unsupported", async () => {

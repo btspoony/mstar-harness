@@ -39,11 +39,7 @@ import {
   restoreCollaborationBackup,
   retireStoreSources,
   upgradeExistingCollaborationStore,
-  advanceSchemaWithGeneratedAttestation,
-  preflightUpgrade,
-  relocateCatalogHome,
   upgradeStoreMinimal,
-  validateActivationAttestation,
   bindRemoteAuthority,
   ingestRemoteObservation,
   prepareRemoteAdoption,
@@ -173,7 +169,7 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
             : code === "collaboration.cutover-required" || code === "collaboration.cutover-conflict"
             ? "Run mstar store collaboration plan --harness <abs> --out <abs-manifest>, have the manifest reviewed, then apply and activate it with mstar store collaboration apply --harness <abs> --manifest <abs-manifest> and mstar store collaboration activate --harness <abs> --manifest <abs-manifest>. A source or target another activation owns is preserved, never overwritten."
             : code === "collaboration.cutover-not-quiescent"
-              ? "Settle the pending mirror batches or catalog registrations the refusal names with their own verbs, stop the remaining writers, then retry the same reviewed manifest."
+              ? "Settle the pending mirror batches or composite reservations the refusal names with their own verbs, stop the remaining writers, then retry the same reviewed manifest."
               : code === "collaboration.cutover-unconfirmed"
                 ? "Do not retry blindly and do not treat the source as unchanged: inspect the persisted fence record, the retained pre-fence image and the source's schema and tables, then recover from that verified evidence."
                 : code === "collaboration.backup-incomplete"
@@ -201,7 +197,7 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
           ? "Rerun the same upgrade with an explicit document whose attestedAt is at or after the claim instant: mstar store upgrade --operator <name> --attestation <absolute-json>."
           : code === "store.runtime-unsupported"
           ? "This command needs a runtime that provides native node:sqlite: install or select Node.js >=24.18.0 on PATH, then rerun the store verb you invoked with the same options — mstar store init, mstar store upgrade --operator <name> --harness <control-root>, mstar store backup --out <path>, mstar store migrate --manifest <path> --apply, mstar store activate --manifest <path> --operator <name>, or mstar store retire --manifest <path>. An existing store is untouched by this refusal, so nothing needs repair first."
-          : id === "store.init" && (message.includes("legacy execution state exists at ") || message.includes("legacy catalog data exists at "))
+          : id === "store.init" && (message.includes("legacy execution state exists at ") || message.includes("legacy issue data exists at "))
           ? "For a fresh workspace, run mstar harness scaffold then mstar store init; to preserve historical files, run mstar store upgrade --operator <name> --harness <control-root>."
           : code === "store.already-exists"
             ? id === "store.upgrade"
@@ -275,7 +271,7 @@ function findLegacyWorkspaceFact(harnessDir: string): string | null {
   if (existsSync(storePath)) return `a store already exists at ${storePath} — inspect it with mstar status validate instead of initializing`;
   const first = legacyWorkspaceInputs(harnessDir)[0];
   if (first === undefined) return null;
-  if (!first.execution) return `legacy catalog data exists at ${first.path} and prevents store initialization`;
+  if (!first.execution) return `legacy issue data exists at ${first.path} and prevents store initialization`;
   return (
     `legacy execution state exists at ${first.path} and prevents store initialization. For a fresh workspace, run ` +
     `"mstar harness scaffold" then "mstar store init"; to preserve historical file state, run ` +
@@ -509,14 +505,6 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
           });
         }
         await assertNoOpenCompositeReservations(context);
-        const resolvedAttestation = attestation === undefined ? undefined : validateActivationAttestation(attestation);
-        await preflightUpgrade(context);
-        let relocation = await relocateCatalogHome(context, {
-          operator,
-          attestation: resolvedAttestation,
-          advanceExecution: () =>
-            advanceSchemaWithGeneratedAttestation({ context, operator, attestation: resolvedAttestation }),
-        });
         const collaborationUpgrade = await upgradeExistingCollaborationStore(context, operator);
         try {
           await ensureCollaborationAuthority(context);
@@ -525,9 +513,8 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
           throw new StoreError(
             "collaboration.cutover-required",
             `${error.message.replace(/^\[[^\]]+\]\s*/, "")} ` +
-              `The execution schema now stands at version ${(await advanceSchemaWithGeneratedAttestation({ context, operator, attestation: resolvedAttestation }))}, past the last released 4.9.x build's ceiling, ` +
-              `and it is never lowered: that build refuses this store as \`store.schema-unsupported\` even after the cutover. ` +
-              `Complete the cutover ladder with this newer build.`,
+              `The execution store is now the disposable base schema, which the last released 4.9.x build refuses as ` +
+              `\`store.schema-unsupported\`. Complete the cutover ladder with this newer build.`,
           );
         }
         const upgraded = await upgradeStoreMinimal({
@@ -543,7 +530,6 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
         return ok(id, {
           ...upgraded,
           ...(collaborationUpgrade === null ? {} : { collaboration: collaborationUpgrade }),
-          ...(relocation === null ? {} : { relocation }),
         });
       }
       case "store.backup": {
@@ -568,11 +554,10 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
           sources: manifest.sources.map(({ project, relativePath, entryCount, sha256 }) => ({ project, relativePath, entryCount, sha256 })),
           mappings: manifest.mappings.length,
           unresolved: manifest.unresolved.length,
-          catalogConflicts: manifest.catalog.conflicts.length,
           blocksApply: manifest.blocksApply,
           manifestFile: report.out,
           reportError: report.reportError,
-          nextStep: manifest.blocksApply ? "resolve the unresolved mappings / catalog conflicts in review, then re-preview" : "have the manifest reviewed, then apply with --apply --manifest <path>",
+          nextStep: manifest.blocksApply ? "resolve the unresolved mappings in review, then re-preview" : "have the manifest reviewed, then apply with --apply --manifest <path>",
         });
       }
       case "store.activate": {
@@ -909,7 +894,7 @@ function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
   const optionHelp: Partial<Record<keyof StoreInput, string>> = {
     harness: "project harness directory, including the canonical control root; defaults to discovery from the working directory",
     discardLegacy:
-      "Move the legacy migration inputs that block store init to <harness>/retired-legacy/<epoch>/ (their bytes and sha256 are reported) and create the fresh execution store. Usable only while the execution store is missing, the collaboration lane is ACTIVE, and its recorded activation describes the live generation; any other state refuses store.upgrade-state-changed with reason discard-legacy-not-applicable before anything is created or moved. The same-manifest store activate then replays only the recorded catalog delta.",
+      "Move the legacy migration inputs that block store init to <harness>/retired-legacy/<epoch>/ (their bytes and sha256 are reported) and create the fresh execution store. Usable only while the execution store is missing, the collaboration lane is ACTIVE, and its recorded activation describes the live generation; any other state refuses store.upgrade-state-changed with reason discard-legacy-not-applicable before anything is created or moved. The same-manifest store activate then replays the recorded import once.",
     preCutover:
       "take the pre-cutover recovery point of a COMBINED store: one verified image of its own store.db, published beside --out as " +
       "<manifest>.execution.db under a manifest whose kind is `pre-cutover`. It refuses when a collaboration authority is ACTIVE, " +

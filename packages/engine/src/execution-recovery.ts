@@ -252,33 +252,6 @@ export type ExecutionDiagnosticExport = { format: "execution-diagnostic-v1"; can
 // Small shared helpers
 // ---------------------------------------------------------------------------
 
-/** The migration that introduced the execution authority (never a magic number). */
-const EXECUTION_MIGRATION_VERSION =
-  MIGRATIONS.find((migration) => migration.name === "execution-authority")?.version ?? Number.POSITIVE_INFINITY;
-/** The migration that added coverage to execution migration rows. */
-const EXECUTION_COVERAGE_MIGRATION_VERSION =
-  MIGRATIONS.find((migration) => migration.name === "execution-coverage-column")?.version ?? Number.POSITIVE_INFINITY;
-/** The migration that introduced the native Dsh host-state domain. */
-const DSH_MIGRATION_VERSION =
-  MIGRATIONS.find((migration) => migration.name === "dsh-host-ledgers")?.version ?? Number.POSITIVE_INFINITY;
-/**
- * The migration that made the execution session domain coordinator-only. It
- * DROPPED `execution_sessions.plan_id` (and the plan-PM seat) by rebuilding the
- * table, so a store below it carries a session column the current schema does
- * not — and one of its CHECK constraints requires that column's presence for a
- * plan-PM row. The inventory therefore gates the column by this migration, the
- * same way it gates the columns later migrations ADDED.
- */
-const EXECUTION_COORDINATOR_ONLY_MIGRATION_VERSION =
-  MIGRATIONS.find((migration) => migration.name === "execution-coordinator-only")?.version ?? Number.POSITIVE_INFINITY;
-/** The migration that recorded Dsh ledger legacy provenance columns. */
-const DSH_LEGACY_PROVENANCE_MIGRATION_VERSION =
-  MIGRATIONS.find((migration) => migration.name === "dsh-ledger-legacy-provenance")?.version ?? Number.POSITIVE_INFINITY;
-const EXECUTION_INTENTS_MIGRATION_VERSION =
-  MIGRATIONS.find((migration) => migration.name === "execution-collaboration-intents")?.version ?? Number.POSITIVE_INFINITY;
-const EXECUTION_LEGACY_INTENTS_MIGRATION_VERSION =
-  MIGRATIONS.find((migration) => migration.name === "catalog-relocation")?.version ?? Number.POSITIVE_INFINITY;
-
 /** §4.3: the canonical control harness root that owns this context's store. */
 function controlRootOf(context: StoreContext): string {
   return canonicalPath(dirname(storeDbPath(context)));
@@ -348,8 +321,6 @@ type AuthorityTable = {
   key: (row: Record<string, unknown>) => string;
   /** The row's own authority revision column, when the table carries one. */
   revisionColumn?: string;
-  /** True when the table only exists once its introducing migration applied. */
-  requires?: "execution" | "executionIntents" | "host";
 };
 
 function text(row: Record<string, unknown>, column: string): string {
@@ -370,7 +341,7 @@ const AUTHORITY_TABLES: readonly AuthorityTable[] = [
   {
     domain: "execution",
     table: "store_meta",
-    columns: ["id", "store_id", "authority_state", "authority_epoch", "revision", "catalog_revision", "created_at", "activated_at"],
+    columns: ["id", "store_id", "authority_state", "authority_epoch", "revision", "created_at", "activated_at", "legacy_input_retirement"],
     orderBy: "id",
     key: () => "store_meta",
     revisionColumn: "revision",
@@ -391,73 +362,11 @@ const AUTHORITY_TABLES: readonly AuthorityTable[] = [
   },
   {
     domain: "execution",
-    table: "catalog_entities",
-    columns: [
-      "kind",
-      "id",
-      "title",
-      "description",
-      "root_kind",
-      "relative_path",
-      "document_kind",
-      "lifecycle",
-      "revision",
-      "registered_at",
-      "updated_at",
-      "source_hash",
-    ],
-    orderBy: "kind, id",
-    key: (row) => `catalog-entity:${text(row, "kind")}/${text(row, "id")}`,
-    revisionColumn: "revision",
-  },
-  {
-    domain: "execution",
-    table: "catalog_links",
-    columns: ["from_kind", "from_id", "relation", "to_kind", "to_id", "ordinal"],
-    orderBy: "from_kind, from_id, relation, to_kind, to_id",
-    key: (row) =>
-      `catalog-link:${text(row, "from_kind")}/${text(row, "from_id")}/${text(row, "relation")}/${text(row, "to_kind")}/${text(row, "to_id")}`,
-  },
-  {
-    domain: "execution",
-    table: "catalog_operations",
-    columns: [
-      "operation_id",
-      "request_hash",
-      "phase",
-      "catalog_delta_json",
-      "before_versions_json",
-      "after_versions_json",
-      "result_json",
-      "created_at",
-      "updated_at",
-    ],
-    orderBy: "operation_id",
-    key: (row) => `catalog-operation:${text(row, "operation_id")}`,
-  },
-  {
-    domain: "execution",
-    table: "catalog_project_identity_legacy",
-    columns: ["id", "title", "description", "relative_path", "lifecycle", "revision", "registered_at", "updated_at", "source_hash"],
-    orderBy: "id",
-    key: (row) => `catalog-project-legacy:${text(row, "id")}`,
-    revisionColumn: "revision",
-  },
-  {
-    domain: "execution",
-    table: "catalog_execution_bindings",
-    columns: ["workflow_id", "catalog_kind", "catalog_id", "workflow_root_kind", "workflow_relative_path", "catalog_revision", "input_hash", "pin_json", "operation_id"],
-    orderBy: "workflow_id, catalog_kind, catalog_id",
-    key: (row) => `catalog-binding:${text(row, "workflow_id")}/${text(row, "catalog_kind")}/${text(row, "catalog_id")}`,
-  },
-  {
-    domain: "execution",
     table: "execution_meta",
     columns: ["id", "protocol_version", "authority_state", "revision", "root_updated_at", "manifest_id", "activated_at"],
     orderBy: "id",
     key: () => "execution_meta",
     revisionColumn: "revision",
-    requires: "execution",
   },
   {
     domain: "execution",
@@ -466,7 +375,6 @@ const AUTHORITY_TABLES: readonly AuthorityTable[] = [
     orderBy: "workflow_id",
     key: (row) => `workflow:${text(row, "workflow_id")}`,
     revisionColumn: "revision",
-    requires: "execution",
   },
   {
     domain: "execution",
@@ -474,7 +382,6 @@ const AUTHORITY_TABLES: readonly AuthorityTable[] = [
     columns: ["workflow_id", "entry_json"],
     orderBy: "workflow_id",
     key: (row) => `registry:${text(row, "workflow_id")}`,
-    requires: "execution",
   },
   {
     domain: "execution",
@@ -483,19 +390,14 @@ const AUTHORITY_TABLES: readonly AuthorityTable[] = [
     orderBy: "workflow_id, plan_id",
     key: (row) => `plan:${text(row, "workflow_id")}/${text(row, "plan_id")}`,
     revisionColumn: "revision",
-    requires: "execution",
   },
   {
     domain: "execution",
     table: "execution_sessions",
-    // `plan_id` is listed here because the inventory describes the schema a
-    // restore may actually meet: migration 9 dropped it, and
-    // `inventoryColumns` removes it at that version or later.
-    columns: ["workflow_id", "role", "session_id", "plan_id", "epoch", "revision", "state", "bound_at"],
+    columns: ["workflow_id", "role", "session_id", "epoch", "revision", "state", "bound_at"],
     orderBy: "workflow_id, role, session_id",
     key: (row) => `session:${text(row, "workflow_id")}/${text(row, "role")}/${text(row, "session_id")}`,
     revisionColumn: "revision",
-    requires: "execution",
   },
   {
     domain: "execution",
@@ -504,16 +406,14 @@ const AUTHORITY_TABLES: readonly AuthorityTable[] = [
     orderBy: "workflow_id",
     key: (row) => `integration-lease:${text(row, "workflow_id")}`,
     revisionColumn: "revision",
-    requires: "execution",
   },
   {
     domain: "execution",
     table: "execution_inputs",
-    columns: ["workflow_id", "plan_id", "revision", "input_json", "input_hash", "catalog_pin_json"],
+    columns: ["workflow_id", "plan_id", "revision", "input_json", "input_hash", "input_pin_json"],
     orderBy: "workflow_id, plan_id",
     key: (row) => `input:${text(row, "workflow_id")}/${text(row, "plan_id")}`,
     revisionColumn: "revision",
-    requires: "execution",
   },
   {
     domain: "execution",
@@ -521,7 +421,6 @@ const AUTHORITY_TABLES: readonly AuthorityTable[] = [
     columns: ["epoch", "operation_id", "request_hash", "store_id", "workflow_id", "plan_id", "result_json", "committed_at"],
     orderBy: "epoch, operation_id",
     key: (row) => `operation:${text(row, "epoch")}/${text(row, "operation_id")}`,
-    requires: "execution",
   },
   {
     domain: "execution",
@@ -549,7 +448,6 @@ const AUTHORITY_TABLES: readonly AuthorityTable[] = [
     ],
     orderBy: "execution_epoch, operation_id",
     key: (row) => `composite:${text(row, "execution_epoch")}/${text(row, "operation_id")}`,
-    requires: "executionIntents",
   },
   {
     domain: "execution",
@@ -595,7 +493,6 @@ const AUTHORITY_TABLES: readonly AuthorityTable[] = [
     ],
     orderBy: "manifest_id",
     key: (row) => `migration:${text(row, "manifest_id")}`,
-    requires: "execution",
   },
   {
     domain: "host",
@@ -603,7 +500,6 @@ const AUTHORITY_TABLES: readonly AuthorityTable[] = [
     columns: ["seq_rowid", "workflow_id", "event_id", "event_json", "recorded_at", "legacy_source_digest", "legacy_line"],
     orderBy: "seq_rowid",
     key: (row) => `ledger-event:${text(row, "seq_rowid")}`,
-    requires: "host",
   },
   {
     domain: "host",
@@ -611,7 +507,6 @@ const AUTHORITY_TABLES: readonly AuthorityTable[] = [
     columns: ["workflow_id", "event_id", "digest", "accepted_at"],
     orderBy: "workflow_id, event_id",
     key: (row) => `accepted:${text(row, "workflow_id")}/${text(row, "event_id")}`,
-    requires: "host",
   },
   {
     domain: "host",
@@ -619,7 +514,6 @@ const AUTHORITY_TABLES: readonly AuthorityTable[] = [
     columns: ["workflow_id", "session_id", "next", "stream"],
     orderBy: "workflow_id, session_id",
     key: (row) => `scan-bound:${text(row, "workflow_id")}/${text(row, "session_id")}`,
-    requires: "host",
   },
   {
     domain: "host",
@@ -627,7 +521,6 @@ const AUTHORITY_TABLES: readonly AuthorityTable[] = [
     columns: ["session_id", "cwd", "selected_workflow_id", "execution_binding", "excluded_before_seq", "updated_at"],
     orderBy: "session_id, cwd",
     key: (row) => `binding:${text(row, "session_id")}/${text(row, "cwd")}`,
-    requires: "host",
   },
   {
     domain: "host",
@@ -635,7 +528,6 @@ const AUTHORITY_TABLES: readonly AuthorityTable[] = [
     columns: ["session_id", "cwd", "turn", "emitted_at", "payload_json"],
     orderBy: "session_id, cwd",
     key: (row) => `emission:${text(row, "session_id")}/${text(row, "cwd")}`,
-    requires: "host",
   },
 ];
 
@@ -643,11 +535,6 @@ const REPLACEMENT_ORDER: readonly string[] = [
   "store_meta",
   "store_operations",
   "migration_receipts",
-  "catalog_entities",
-  "catalog_links",
-  "catalog_operations",
-  "catalog_project_identity_legacy",
-  "catalog_execution_bindings",
   "execution_meta",
   "execution_workflows",
   "execution_plans",
@@ -692,59 +579,29 @@ function replacementOrder(availability: TableAvailability): readonly AuthorityTa
 
 type TableAvailability = {
   tables: ReadonlySet<string>;
-  execution: boolean;
-  executionCoverage: boolean;
-  executionIntents: boolean;
-  host: boolean;
-  dshLegacyProvenance: boolean;
-  /** False at or after the migration that made the session domain coordinator-only. */
-  legacySessionPlanColumn: boolean;
 };
 
 /**
- * Which optional authority tables a store's own recorded schema version
- * carries. Every reader derives this the same way, from the version the store
- * records, so an older schema stays queryable and an unrecorded table is never
- * read as empty authority.
+ * Which authority tables a store actually carries. The base schema is the only
+ * schema generation, so presence is read from the connection and never from a
+ * recorded version.
  */
-function availabilityOf(schemaVersion: number, tables: ReadonlySet<string>): TableAvailability {
-  return {
-    tables,
-    execution: schemaVersion >= EXECUTION_MIGRATION_VERSION,
-    executionCoverage: schemaVersion >= EXECUTION_COVERAGE_MIGRATION_VERSION,
-    executionIntents: schemaVersion >= EXECUTION_INTENTS_MIGRATION_VERSION,
-    host: schemaVersion >= DSH_MIGRATION_VERSION,
-    dshLegacyProvenance: schemaVersion >= DSH_LEGACY_PROVENANCE_MIGRATION_VERSION,
-    legacySessionPlanColumn: schemaVersion < EXECUTION_COORDINATOR_ONLY_MIGRATION_VERSION,
-  };
+function availabilityOf(tables: ReadonlySet<string>): TableAvailability {
+  return { tables };
 }
 
 function available(table: AuthorityTable, availability: TableAvailability): boolean {
-  if (!availability.tables.has(table.table)) return false;
-  if (table.requires === "execution") return availability.execution;
-  if (table.requires === "executionIntents") return availability.executionIntents;
-  if (table.requires === "host") return availability.host;
-  return true;
+  return availability.tables.has(table.table);
 }
 
-/** The columns of one inventory table this store's schema actually carries. */
-function inventoryColumns(table: AuthorityTable, availability: TableAvailability): readonly string[] {
-  let columns = table.columns;
-  if (table.table === "execution_migrations" && !availability.executionCoverage) {
-    columns = columns.filter((column) => column !== "coverage_json");
-  }
-  if (table.table === "execution_sessions" && !availability.legacySessionPlanColumn) {
-    columns = columns.filter((column) => column !== "plan_id");
-  }
-  if (!availability.dshLegacyProvenance) {
-    columns = columns.filter((column) => column !== "legacy_source_digest" && column !== "legacy_line");
-  }
-  return columns;
+/** The columns of one inventory table. */
+function inventoryColumns(table: AuthorityTable): readonly string[] {
+  return table.columns;
 }
 
 /** The projected rows of ONE authority table, deterministic key order, duplicate keys refused. */
-function readTableRows(table: AuthorityTable, db: StoreDb, availability: TableAvailability): AuthorityRow[] {
-  const columns = inventoryColumns(table, availability);
+function readTableRows(table: AuthorityTable, db: StoreDb): AuthorityRow[] {
+  const columns = inventoryColumns(table);
   const found = db.prepare(`select ${columns.join(", ")} from ${table.table} order by ${table.orderBy}`).all() as Array<
     Record<string, unknown>
   >;
@@ -776,7 +633,7 @@ function readAuthorityRows(db: StoreDb, availability: TableAvailability): Author
   const seen = new Set<string>();
   for (const table of AUTHORITY_TABLES) {
     if (!available(table, availability)) continue;
-    for (const row of readTableRows(table, db, availability)) {
+    for (const row of readTableRows(table, db)) {
       if (seen.has(`${row.domain}\u0000${row.key}`)) {
         throw corrupt(
           `two ${table.table} rows share the inventory key ${JSON.stringify(row.key)}; the loss inventory cannot be trusted`,
@@ -797,14 +654,7 @@ function readCommittedOperationIds(db: StoreDb, availability: TableAvailability)
       ids.push(`operation:${text(row, "operation_id")}`);
     }
   }
-  if (availability.tables.has("catalog_operations")) {
-    for (const row of db
-      .prepare("select operation_id from catalog_operations where phase = 'committed' order by operation_id")
-      .all() as Array<Record<string, unknown>>) {
-      ids.push(`catalog-operation:${text(row, "operation_id")}`);
-    }
-  }
-  if (availability.execution) {
+  if (availability.tables.has("execution_operations")) {
     for (const row of db
       .prepare("select epoch, operation_id from execution_operations order by epoch, operation_id")
       .all() as Array<Record<string, unknown>>) {
@@ -1134,7 +984,7 @@ function readLiveSide(db: StoreDb, schemaVersion: number, execution: BackupExecu
   ) {
     throw corrupt(`${what} found store_meta missing or malformed; the live authority generation cannot be verified`);
   }
-  const availability = availabilityOf(schemaVersion, tableNamesOn(db));
+  const availability = availabilityOf(tableNamesOn(db));
   return {
     storeId: meta.storeId,
     epoch: meta.epoch,
@@ -1169,7 +1019,7 @@ async function readCopyRows(
     db.exec("pragma query_only=ON");
     db.exec("begin");
     try {
-      const availability = availabilityOf(schemaVersion, tableNamesOn(db));
+      const availability = availabilityOf(tableNamesOn(db));
       return {
         rows: readAuthorityRows(db, availability),
         operationIds: readCommittedOperationIds(db, availability),
@@ -1228,7 +1078,7 @@ async function readStagedImage(path: string, pointLabel: string): Promise<Staged
     db.exec("pragma query_only=ON");
     db.exec("begin");
     try {
-      const availability = availabilityOf(description.schemaVersion, tableNamesOn(db));
+      const availability = availabilityOf(tableNamesOn(db));
       return {
         path,
         storeId: description.storeId,
@@ -1281,7 +1131,7 @@ function replaceAuthorityRows(tx: StoreDb, image: StagedImage, availability: Tab
   for (const table of tables) {
     // The image's rows still carry their own table membership; grouping by
     // table name keeps the insert statement built once per table.
-    const columns = inventoryColumns(table, availability);
+    const columns = inventoryColumns(table);
     const statement = tx.prepare(
       `insert into ${table.table}(${columns.join(", ")}) values (${columns.map(() => "?").join(", ")})`,
     );
@@ -1845,7 +1695,7 @@ async function restoreInOneTransaction(
 
       const newEpoch = Math.max(before.epoch, image.epoch) + 1;
 
-      replaceAuthorityRows(handle.db, image, availabilityOf(before.schemaVersion, tableNamesOn(handle.db)));
+      replaceAuthorityRows(handle.db, image, availabilityOf(tableNamesOn(handle.db)));
       const changed = handle.db.prepare("update store_meta set authority_epoch = ? where id = 1").run(newEpoch) as {
         changes?: unknown;
       };
@@ -2198,7 +2048,7 @@ type DiagnosticPlan = {
   ordinal: number;
   state: unknown;
   coordination: unknown;
-  input: { inputJson: unknown; inputHash: string; catalogPin: unknown };
+  input: { inputJson: unknown; inputHash: string; inputPin: unknown };
 };
 
 /**
@@ -2219,53 +2069,33 @@ export async function exportExecutionState(context: StoreContext): Promise<Execu
       const meta = readStoreAuthority(handle.db);
       if (meta.missing || typeof meta.storeId !== "string") throw corrupt("store_meta is missing; there is no store identity to export");
 
-      const migrations =
-        handle.schemaVersion >= EXECUTION_MIGRATION_VERSION
-          ? (handle.db
-              .prepare("select manifest_id, manifest_hash, phase, created_at, updated_at, manifest_json from execution_migrations order by rowid")
-              .all() as Array<Record<string, unknown>>)
-          : [];
-      const governing = handle.schemaVersion >= EXECUTION_MIGRATION_VERSION ? latestGoverningMigration(handle.db) : null;
+      const migrations = handle.db
+        .prepare("select manifest_id, manifest_hash, phase, created_at, updated_at, manifest_json from execution_migrations order by rowid")
+        .all() as Array<Record<string, unknown>>;
+      const governing = latestGoverningMigration(handle.db);
 
-      const sessions =
-        handle.schemaVersion >= EXECUTION_MIGRATION_VERSION
-          ? (handle.db
-              .prepare("select workflow_id, role, session_id, epoch, revision, state, bound_at from execution_sessions order by workflow_id, role, session_id")
-              .all() as Array<Record<string, unknown>>)
-          : [];
-      const integrationLeases =
-        handle.schemaVersion >= EXECUTION_MIGRATION_VERSION
-          ? (handle.db
-              .prepare("select workflow_id, lease_json from execution_integration_leases order by workflow_id")
-              .all() as Array<Record<string, unknown>>)
-          : [];
-      const inputs =
-        handle.schemaVersion >= EXECUTION_MIGRATION_VERSION
-          ? (handle.db
-              .prepare("select workflow_id, plan_id, input_json, input_hash, catalog_pin_json from execution_inputs order by workflow_id, plan_id")
-              .all() as Array<Record<string, unknown>>)
-          : [];
-      const plans =
-        handle.schemaVersion >= EXECUTION_MIGRATION_VERSION
-          ? (handle.db
-              .prepare("select workflow_id, plan_id, revision, ordinal, state_json, coordination_json from execution_plans order by workflow_id, ordinal")
-              .all() as Array<Record<string, unknown>>)
-          : [];
-      const registry =
-        handle.schemaVersion >= EXECUTION_MIGRATION_VERSION
-          ? (handle.db.prepare("select workflow_id, entry_json from execution_registry order by workflow_id").all() as Array<Record<string, unknown>>)
-          : [];
-      const workflows =
-        handle.schemaVersion >= EXECUTION_MIGRATION_VERSION
-          ? (handle.db
-              .prepare("select workflow_id, revision, state_json, created_at, updated_at from execution_workflows order by workflow_id")
-              .all() as Array<Record<string, unknown>>)
-          : [];
+      const sessions = handle.db
+        .prepare("select workflow_id, role, session_id, epoch, revision, state, bound_at from execution_sessions order by workflow_id, role, session_id")
+        .all() as Array<Record<string, unknown>>;
+      const integrationLeases = handle.db
+        .prepare("select workflow_id, lease_json from execution_integration_leases order by workflow_id")
+        .all() as Array<Record<string, unknown>>;
+      const inputs = handle.db
+        .prepare("select workflow_id, plan_id, input_json, input_hash, input_pin_json from execution_inputs order by workflow_id, plan_id")
+        .all() as Array<Record<string, unknown>>;
+      const plans = handle.db
+        .prepare("select workflow_id, plan_id, revision, ordinal, state_json, coordination_json from execution_plans order by workflow_id, ordinal")
+        .all() as Array<Record<string, unknown>>;
+      const registry = handle.db
+        .prepare("select workflow_id, entry_json from execution_registry order by workflow_id")
+        .all() as Array<Record<string, unknown>>;
+      const workflows = handle.db
+        .prepare("select workflow_id, revision, state_json, created_at, updated_at from execution_workflows order by workflow_id")
+        .all() as Array<Record<string, unknown>>;
       // see packages/engine/src/store-db.ts - // invariant: The terminal legacy composite rows v24 archived are evidence, not a loss. The archive
       // stays verbatim on disk and in the authority inventory; the DIAGNOSTIC projection drops
       // the CAS token and runs every stored JSON body through the export's redaction contract.
       const legacyCompositeIntents =
-        handle.schemaVersion >= EXECUTION_LEGACY_INTENTS_MIGRATION_VERSION &&
         tableNamesOn(handle.db).has("execution_collaboration_intents_legacy")
           ? (
               handle.db
@@ -2311,7 +2141,6 @@ export async function exportExecutionState(context: StoreContext): Promise<Execu
           storeId: meta.storeId,
           epoch: meta.epoch,
           revision: meta.revision,
-          catalogRevision: meta.catalogRevision,
           authorityState: meta.authorityState,
           schemaVersion: handle.schemaVersion,
         },
@@ -2357,10 +2186,10 @@ export async function exportExecutionState(context: StoreContext): Promise<Execu
                         ? null
                         : parseStoredJson(sealed.input_json, `execution_inputs(${workflowId},${planId}).input_json`, redacted),
                     inputHash: sealed === undefined ? "" : text(sealed, "input_hash"),
-                    catalogPin:
-                      sealed === undefined || sealed.catalog_pin_json === null || sealed.catalog_pin_json === undefined
+                    inputPin:
+                      sealed === undefined || sealed.input_pin_json === null || sealed.input_pin_json === undefined
                         ? null
-                        : parseStoredJson(sealed.catalog_pin_json, `execution_inputs(${workflowId},${planId}).catalog_pin_json`, redacted),
+                        : parseStoredJson(sealed.input_pin_json, `execution_inputs(${workflowId},${planId}).input_pin_json`, redacted),
                   },
                 };
               }),

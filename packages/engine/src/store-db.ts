@@ -2013,6 +2013,9 @@ export function withDshWriteTransaction<T>(
   let db: StoreDb | undefined;
   try {
     db = openConnection(dbPath, "write", loadSqliteDriverSync().DatabaseSync);
+    // An earlier execution generation is refused before any host-state write:
+    // opening the driver must never turn an unsupported store into authority.
+    validateAppliedMigrations(readAppliedMigrations(db, false));
     const initial = readStoreMeta(db);
     const execution = readExecutionMeta(db);
     if (!execution || execution.authorityState !== "active") {
@@ -2023,6 +2026,9 @@ export function withDshWriteTransaction<T>(
     }
     db.exec("begin immediate");
     try {
+      // Re-read the generation inside the transaction snapshot: a competitor
+      // may have replaced the store between the pre-check and this write.
+      validateAppliedMigrations(readAppliedMigrations(db, false));
       const current = readStoreMeta(db);
       const currentExecution = readExecutionMeta(db);
       if (!currentExecution || currentExecution.authorityState !== "active") {
