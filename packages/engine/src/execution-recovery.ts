@@ -132,6 +132,7 @@ import {
   MIGRATIONS,
   StoreError,
   assertStoreRuntimeSupported,
+  missingBaseAuthorityTables,
   openStore,
   readStoreAuthority,
   storeDbPath,
@@ -362,6 +363,13 @@ const AUTHORITY_TABLES: readonly AuthorityTable[] = [
   },
   {
     domain: "execution",
+    table: "legacy_input_retirement",
+    columns: ["from_path", "kind", "to_path", "sha256", "state", "cause", "moved_at"],
+    orderBy: "from_path",
+    key: (row) => `legacy-input:${text(row, "from_path")}`,
+  },
+  {
+    domain: "execution",
     table: "execution_meta",
     columns: ["id", "protocol_version", "authority_state", "revision", "root_updated_at", "manifest_id", "activated_at"],
     orderBy: "id",
@@ -535,6 +543,7 @@ const REPLACEMENT_ORDER: readonly string[] = [
   "store_meta",
   "store_operations",
   "migration_receipts",
+  "legacy_input_retirement",
   "execution_meta",
   "execution_workflows",
   "execution_plans",
@@ -974,6 +983,10 @@ async function readLiveStore(context: StoreContext, what: string): Promise<LiveR
 }
 
 function readLiveSide(db: StoreDb, schemaVersion: number, execution: BackupExecutionMeta | null, what: string): LiveRead {
+  const missingTables = missingBaseAuthorityTables(db);
+  if (missingTables.length > 0) {
+    throw corrupt(`${what} found the live store missing required authority table(s) ${missingTables.join(", ")}`);
+  }
   const meta = readStoreAuthority(db);
   if (
     meta.missing ||
@@ -1019,6 +1032,13 @@ async function readCopyRows(
     db.exec("pragma query_only=ON");
     db.exec("begin");
     try {
+      const missingTables = missingBaseAuthorityTables(db);
+      if (missingTables.length > 0) {
+        throw lossUnaccepted(
+          `the recovery point at ${backupPath} is missing required authority table(s) ${missingTables.join(", ")}; ` +
+            `an inventory over it would omit authority a restore cannot put back. Nothing was replaced.`,
+        );
+      }
       const availability = availabilityOf(tableNamesOn(db));
       return {
         rows: readAuthorityRows(db, availability),

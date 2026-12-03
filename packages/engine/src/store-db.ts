@@ -1253,6 +1253,42 @@ export const MIGRATIONS: readonly Migration[] = [
 ];
 
 /**
+ * The authority tables the single base schema always creates. Recovery and
+ * backup verification treat these as REQUIRED: a SQLite-consistent image that
+ * lacks one of them is not a recovery point, because restoring it would delete
+ * live rows of a table it cannot restore (for example a prepared composite
+ * reservation).
+ */
+export const BASE_AUTHORITY_TABLE_NAMES = [
+  "store_meta",
+  "store_operations",
+  "migration_receipts",
+  "legacy_input_retirement",
+  "execution_meta",
+  "execution_workflows",
+  "execution_registry",
+  "execution_plans",
+  "execution_sessions",
+  "execution_integration_leases",
+  "execution_inputs",
+  "execution_operations",
+  "execution_collaboration_intents",
+  "execution_collaboration_intents_legacy",
+  "execution_migrations",
+  "dsh_ledger_events",
+  "dsh_accepted_identities",
+  "dsh_scan_bounds",
+  "dsh_session_bindings",
+  "dsh_status_emissions",
+] as const;
+
+/** The required authority tables missing from this connection, in listing order. */
+export function missingBaseAuthorityTables(db: StoreDb): string[] {
+  const present = tableNamesOn(db);
+  return BASE_AUTHORITY_TABLE_NAMES.filter((name) => !present.has(name));
+}
+
+/**
  * Execution tables the fresh schema must carry. A store that records the base
  * schema and lacks one of them is drift to refuse, not a state to reinterpret.
  */

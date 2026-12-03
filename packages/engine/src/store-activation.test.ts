@@ -7,12 +7,20 @@
  * consistent copy carries the execution identity, no catalog counter, refuses
  * another generation, and is evidence only for the store it describes.
  */
-import { afterEach, describe, expect, test } from "bun:test";
-import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { readDeclaredNodeFloor } from "./core.js";
+import { resolveCollaborationLocation } from "./collaboration-identity.js";
+import { initializeCollaborationStore, readCollaborationStage } from "./collaboration-store.js";
+import { applyStoreMigration, planStoreMigration } from "./store-migrate.js";
 import {
+  ACTIVATION_PROTOCOL_VERSION,
+  activateStore,
   assertBackupDescribesStore,
   backupStore,
   inspectBackupCopy,
@@ -163,4 +171,95 @@ insert into issues(id, project_id, title, kind, severity, impact, acceptance, cr
       handle.close();
     }
   });
+});
+
+const FIXTURE_ROOT = mkdtempSync(join(tmpdir(), "mstar-activation-flow-"));
+const LANE_HOME = join(FIXTURE_ROOT, "lane-home");
+mkdirSync(LANE_HOME, { recursive: true });
+let laneHomeSpy: { mockRestore(): void } | undefined;
+beforeAll(() => {
+  laneHomeSpy = spyOn(nodeOs, "homedir").mockImplementation(() => LANE_HOME);
+});
+afterAll(() => {
+  laneHomeSpy?.mockRestore();
+  rmSync(FIXTURE_ROOT, { recursive: true, force: true });
+});
+
+let repoSequence = 0;
+
+describe("activation of a reviewed import", () => {
+  test("stages the applied import, publishes the lane and keeps its issues", async () => {
+    const checkout = mkdtempSync(join(FIXTURE_ROOT, "activation-"));
+    roots.push(checkout);
+    execFileSync("git", ["init", "-q"], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"] });
+    writeFileSync(join(checkout, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=activation-${repoSequence++}\n`);
+    const harness = join(checkout, ".mstar");
+    const context: StoreContext = { harnessDir: harness, checkoutRoot: checkout };
+    mkdirSync(join(harness, "projects", "_default"), { recursive: true });
+    writeFileSync(
+      join(harness, "projects", "_default", "residuals.json"),
+      JSON.stringify({
+        entries: {
+          "plan-legacy": [
+            {
+              id: "R1",
+              title: "Activated residual",
+              severity: "high",
+              source: "qc1.md",
+              scope: "plan-scope",
+              decision: "defer",
+              owner: "pm",
+              target: "next-iteration",
+              tracking: "issue",
+              source_plan: "plan-legacy",
+              registered_at: "2026-09-01",
+            },
+          ],
+        },
+      }),
+    );
+
+    await fresh(context);
+    const location = resolveCollaborationLocation(context);
+    await initializeCollaborationStore(location);
+    const applied = await applyStoreMigration(context, await planStoreMigration(context));
+    expect(applied.counts.issues).toBe(1);
+
+    const floor = readDeclaredNodeFloor() ?? "0.0.0";
+    const receipt = await activateStore(
+      context,
+      applied,
+      {
+        version: ACTIVATION_PROTOCOL_VERSION,
+        attestedAt: "2026-10-04T00:00:00Z",
+        operator: { actor: "fixture-operator", authorizationRef: "activation test" },
+        consumers: [
+          {
+            entryId: "coordinator-fixture",
+            kind: "coordinator",
+            entrypoint: "/opt/mstar/cli.js",
+            runtime: "node",
+            runtimeVersion: `${Number.parseInt(floor.split(".")[0]!, 10) + 1}.0.0`,
+            version: "0.0.0-synthetic",
+            current: true,
+            disposition: "reloaded",
+          },
+        ],
+        stoppedSessions: [],
+      },
+      {},
+      { operator: "fixture-operator" },
+    );
+
+    expect(receipt.phase).toBe("activated");
+    expect(receipt.replayed).toBe(false);
+    expect(Object.hasOwn(receipt, "catalogRevision")).toBe(false);
+    expect(receipt.backup.authority.state).toBe("staged");
+    const lane = await readCollaborationStage(location, ({ db, authority }) => ({
+      state: authority.state,
+      issues: db.prepare("select title from issues order by id").all(),
+    }));
+    expect(lane.state).toBe("active");
+    expect(lane.issues).toEqual([{ title: "Activated residual" }]);
+  }, 60_000);
 });

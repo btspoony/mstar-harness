@@ -110,6 +110,7 @@ import {
   readCollaborationFence,
   readStoreAuthority,
   heldCollaborationSourceTables,
+  missingBaseAuthorityTables,
   storeDbPath,
   syncDirectoryEntry,
   tableNamesOn,
@@ -732,6 +733,14 @@ export async function inspectBackupCopy(backupPath: string): Promise<BackupInspe
     db.exec("pragma query_only=ON");
     assertCopyIsConsistent(db, backupPath);
     assertCopySchemaIsThisBuild(db, backupPath);
+    const missingTables = missingBaseAuthorityTables(db);
+    if (missingTables.length > 0) {
+      throw new StoreActivationError(
+        "store.activation-stale",
+        `the copy at ${backupPath} is missing the required authority table(s) ${missingTables.join(", ")}; ` +
+          `it cannot be a recovery point, because restoring it would delete live rows it cannot restore.`,
+      );
+    }
     const schemaVersion = schemaVersionOf(db);
     return {
       ...readMetaRow(db),

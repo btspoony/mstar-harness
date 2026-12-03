@@ -11,9 +11,9 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { exportExecutionState, previewExecutionRestore } from "./execution-recovery.js";
+import { exportExecutionState, previewExecutionRestore, restoreExecutionBackup } from "./execution-recovery.js";
 import { backupStore, inspectBackupCopy } from "./store-activation.js";
-import { initializeStore, type StoreContext } from "./store-db.js";
+import { initializeStore, openStore, type StoreContext } from "./store-db.js";
 
 const roots: string[] = [];
 
@@ -111,5 +111,170 @@ describe("recovery on the base schema", () => {
       db.close();
     }
     await expect(inspectBackupCopy(retired)).rejects.toMatchObject({ code: "store.activation-stale" });
+  });
+});
+
+const RESERVATION = `
+insert into execution_collaboration_intents(
+  execution_store_id, execution_epoch, operation_id, kind, request_hash, actor, expected_token,
+  reserved_revision, target_json, frozen_payload, phase, created_at, updated_at)
+values ('live-store', 1, 'op-live', 'issue-move', 'hash', 'operator', 'token', 1, '{}', '{}', 'prepared', 'now', 'now');
+`;
+
+const RETIREMENT = `
+insert into legacy_input_retirement(from_path, kind, to_path, sha256, state, cause, moved_at)
+values ('status.json', 'status', 'retired-legacy/1/status.json', '${"a".repeat(64)}', 'pending', null, null);
+`;
+
+async function preparedReservationCount(context: StoreContext): Promise<number> {
+  const handle = await openStore(context, "read");
+  try {
+    return (handle.db.prepare("select count(*) as n from execution_collaboration_intents").get() as { n: number }).n;
+  } finally {
+    handle.close();
+  }
+}
+
+function retiredState(context: StoreContext): string | undefined {
+  const db = new DatabaseSync(join(context.harnessDir, "store.db"));
+  try {
+    const row: unknown = db.prepare("select state from legacy_input_retirement where from_path = 'status.json'").get();
+    return row !== null && typeof row === "object" && "state" in row ? String(row.state) : undefined;
+  } finally {
+    db.close();
+  }
+}
+
+describe("restore refuses an incomplete recovery point", () => {
+  test("a backup missing the prepared-reservation ledger cannot erase live reservations", async () => {
+    const context = harness();
+    await populatedStore(context);
+    const out = join(context.harnessDir, "archived", "point.db");
+    await backupStore(context, { out });
+
+    // The image is still SQLite-consistent, but the base schema always carries
+    // the intent ledger: without it a restore would delete live reservations.
+    const copy = new DatabaseSync(out);
+    try {
+      copy.exec("drop table execution_collaboration_intents");
+    } finally {
+      copy.close();
+    }
+    editStore(context, (db) => db.exec(RESERVATION));
+    expect(await preparedReservationCount(context)).toBe(1);
+
+    await expect(inspectBackupCopy(out)).rejects.toMatchObject({ code: "store.activation-stale" });
+    await expect(previewExecutionRestore(context, out)).rejects.toBeDefined();
+    expect(await preparedReservationCount(context)).toBe(1);
+  });
+});
+
+describe("the retirement ledger is authority", () => {
+  test("a changed per-file entry is disclosed and restored with its marker", async () => {
+    const context = harness();
+    await populatedStore(context);
+    editStore(context, (db) => db.exec(RETIREMENT));
+    const out = join(context.harnessDir, "archived", "point.db");
+    await backupStore(context, { out });
+
+    editStore(context, (db) => {
+      db.exec("update legacy_input_retirement set state = 'moved', moved_at = 'now' where from_path = 'status.json'");
+    });
+    const preview = await previewExecutionRestore(context, out);
+    expect(preview.authorityDifferences).toContainEqual(
+      expect.objectContaining({ domain: "execution", key: "legacy-input:status.json" }),
+    );
+
+    await restoreExecutionBackup(context, { preview, operator: "operator", authorization: "test" });
+    expect(retiredState(context)).toBe("pending");
+  });
+});
+
+describe("restore is an atomic whole-domain replacement", () => {
+  test("the point's rows are installed, later rows removed and the epoch advanced", async () => {
+    const context = harness();
+    await populatedStore(context);
+    const out = join(context.harnessDir, "archived", "point.db");
+    await backupStore(context, { out });
+    editStore(context, (db) => {
+      db.exec("delete from execution_inputs");
+      db.exec("delete from execution_plans");
+      db.exec("delete from execution_registry");
+      db.exec("delete from execution_workflows");
+      db.exec(`
+insert into execution_workflows(workflow_id, revision, state_json, created_at, updated_at)
+  values ('wf-live', 1, '{"status":"Todo"}', 'now', 'now');
+`);
+    });
+
+    const preview = await previewExecutionRestore(context, out);
+    const receipt = await restoreExecutionBackup(context, { preview, operator: "operator", authorization: "test" });
+    expect(receipt.epoch).toBeGreaterThan(preview.liveEpoch);
+
+    const handle = await openStore(context, "read");
+    try {
+      const workflows = handle.db.prepare("select workflow_id from execution_workflows order by workflow_id").all();
+      expect(workflows).toEqual([{ workflow_id: "wf-1" }]);
+      expect(handle.db.prepare("select count(*) as n from execution_inputs").get()).toEqual({ n: 1 });
+      expect(handle.db.prepare("select count(*) as n from execution_registry").get()).toEqual({ n: 1 });
+    } finally {
+      handle.close();
+    }
+  });
+
+  test("a stale preview is refused after the live store moves", async () => {
+    const context = harness();
+    await populatedStore(context);
+    const out = join(context.harnessDir, "archived", "point.db");
+    await backupStore(context, { out });
+    const preview = await previewExecutionRestore(context, out);
+    editStore(context, (db) => {
+      db.exec(`
+insert into execution_workflows(workflow_id, revision, state_json, created_at, updated_at)
+  values ('wf-race', 1, '{"status":"Todo"}', 'now', 'now');
+`);
+    });
+    await expect(
+      restoreExecutionBackup(context, { preview, operator: "operator", authorization: "test" }),
+    ).rejects.toMatchObject({ code: "execution.recovery-loss-unaccepted" });
+    const handle = await openStore(context, "read");
+    try {
+      expect(handle.db.prepare("select 1 as present from execution_workflows where workflow_id = 'wf-race'").get()).toEqual({
+        present: 1,
+      });
+    } finally {
+      handle.close();
+    }
+  });
+
+  test("a failing replacement rolls back without advancing the epoch", async () => {
+    const context = harness();
+    await populatedStore(context);
+    const out = join(context.harnessDir, "archived", "point.db");
+    await backupStore(context, { out });
+    editStore(context, (db) => {
+      db.exec("delete from execution_inputs");
+      db.exec("delete from execution_plans");
+      db.exec("delete from execution_registry");
+      db.exec("delete from execution_workflows");
+      db.exec(`
+create trigger reject_workflow_insert before insert on execution_workflows
+begin
+  select raise(abort, 'injected replacement failure');
+end;
+`);
+    });
+    const preview = await previewExecutionRestore(context, out);
+    await expect(
+      restoreExecutionBackup(context, { preview, operator: "operator", authorization: "test" }),
+    ).rejects.toBeDefined();
+
+    const handle = await openStore(context, "read");
+    try {
+      expect(handle.epoch).toBe(preview.liveEpoch);
+      expect(handle.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 0 });
+    } finally {
+      handle.close();
+    }
   });
 });
