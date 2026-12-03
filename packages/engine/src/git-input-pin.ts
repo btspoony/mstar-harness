@@ -1,0 +1,168 @@
+/**
+ * git-input-pin.ts -- freeze plan inputs to Git facts.
+ *
+ * A pin names one commit and, for every input, its repository-relative path and
+ * the SHA-256 of the exact `<commit>:<path>` blob. Reading the blob (never the
+ * working tree, never trimmed text) is what makes a prepared execution
+ * reproducible: an edited input is drift to report, not bytes to pick up.
+ *
+ * The module imports no store, catalog or execution module. Callers serialize
+ * the pin into their own column and hand it back through `readGitInputPin`.
+ */
+import { relative, resolve, sep } from "node:path";
+import { sha256Bytes } from "./coordination-write.js";
+import { checkoutRoot, gitOutput, realpathNearest } from "./git-probe.js";
+
+/** One pinned input: repository-relative path plus the SHA-256 of its blob. */
+export type GitInputRef = { path: string; sha256: string };
+
+/** A prepared execution's frozen Git inputs, read at exactly one commit. */
+export type GitInputPin = { commit: string; inputs: GitInputRef[] };
+
+export type GitInputPinErrorCode =
+  | "git-input-pin.commit-unavailable"
+  | "git-input-pin.input-missing"
+  | "git-input-pin.path-refused"
+  | "git-input-pin.malformed";
+
+/** Refusal of a freeze or of an unreadable stored pin; the code is the contract. */
+export class GitInputPinError extends Error {
+  readonly code: GitInputPinErrorCode;
+
+  constructor(code: GitInputPinErrorCode, message: string) {
+    super(message);
+    this.name = "GitInputPinError";
+    this.code = code;
+  }
+}
+
+/** `ok`, a commit this checkout cannot resolve, or the inputs that no longer match. */
+export type GitInputPinCheck =
+  | { state: "ok" }
+  | { state: "commit-unavailable"; commit: string }
+  | { state: "changed"; changed: string[]; missing: string[] };
+
+const COMMIT_PATTERN = /^[0-9a-f]{40,64}$/;
+const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+
+/** A path resolved against `base`, made repository-relative, or a refusal when it leaves `repoRoot`. */
+function repositoryPath(repoRoot: string, base: string, path: string): string {
+  // Canonical spelling first: a symlinked checkout root or input would otherwise
+  // look like a different location and be refused as external.
+  const target = realpathNearest(resolve(base, path));
+  if (path === "" || (target !== repoRoot && !target.startsWith(repoRoot + sep))) {
+    throw new GitInputPinError(
+      "git-input-pin.path-refused",
+      `${path} is outside the checkout at ${repoRoot}; pin repository-relative input paths`,
+    );
+  }
+  return relative(repoRoot, target);
+}
+
+/** The exact bytes of one path at one commit; `undefined` when the commit lacks it. */
+function blobAt(repoRoot: string, commit: string, path: string): Buffer | undefined {
+  return gitOutput(repoRoot, ["cat-file", "blob", `${commit}:${path}`]);
+}
+
+function headCommit(repoRoot: string): string {
+  const output = gitOutput(repoRoot, ["rev-parse", "--verify", "HEAD^{commit}"]);
+  const commit = output?.toString("utf8").trim() ?? "";
+  if (!COMMIT_PATTERN.test(commit)) {
+    throw new GitInputPinError(
+      "git-input-pin.commit-unavailable",
+      `${repoRoot} has no commit to pin; a checkout with no HEAD cannot freeze inputs`,
+    );
+  }
+  return commit;
+}
+
+/**
+ * Freeze `paths` at the checkout's HEAD commit. Paths may be absolute or
+ * relative to `root`, are reduced to repository-relative form, deduped and
+ * sorted, and every input must exist at that commit.
+ */
+export function freezeGitInputs(root: string, paths: readonly string[]): GitInputPin {
+  const repoRoot = checkoutRoot(root);
+  if (repoRoot === null) {
+    throw new GitInputPinError(
+      "git-input-pin.commit-unavailable",
+      `${root} is not a Git checkout; a pin needs the repository that holds the inputs`,
+    );
+  }
+  const commit = headCommit(repoRoot);
+  const inputs: GitInputRef[] = [];
+  for (const path of [...new Set(paths.map((path) => repositoryPath(repoRoot, root, path)))].sort()) {
+    const blob = blobAt(repoRoot, commit, path);
+    if (blob === undefined) {
+      throw new GitInputPinError(
+        "git-input-pin.input-missing",
+        `${path} is not in commit ${commit}; commit the input before freezing it`,
+      );
+    }
+    inputs.push({ path, sha256: sha256Bytes(blob) });
+  }
+  return { commit, inputs };
+}
+
+/**
+ * The pin a stored column holds: `null` when no pin was recorded, the pin when
+ * it parses, a refusal when the value could not have been written by a freeze.
+ */
+export function readGitInputPin(json: string | null | undefined): GitInputPin | null {
+  if (json === null || json === undefined || json.trim() === "") return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(json);
+  } catch {
+    throw new GitInputPinError("git-input-pin.malformed", "the stored input pin is not JSON");
+  }
+  if (typeof value !== "object" || value === null) {
+    throw new GitInputPinError("git-input-pin.malformed", "the stored input pin is not an object");
+  }
+  const { commit, inputs } = value as { commit?: unknown; inputs?: unknown };
+  if (typeof commit !== "string" || !COMMIT_PATTERN.test(commit) || !Array.isArray(inputs)) {
+    throw new GitInputPinError("git-input-pin.malformed", "the stored input pin needs a commit and an input list");
+  }
+  const read: GitInputRef[] = [];
+  for (const entry of inputs as unknown[]) {
+    const input = entry as { path?: unknown; sha256?: unknown };
+    if (
+      typeof input?.path !== "string" ||
+      input.path === "" ||
+      typeof input.sha256 !== "string" ||
+      !SHA256_PATTERN.test(input.sha256)
+    ) {
+      throw new GitInputPinError("git-input-pin.malformed", "every pinned input needs a path and a sha256");
+    }
+    // A stored path is repository-relative; an absolute or escaping path was
+    // never produced by a freeze, so it is refused before any blob is read.
+    if (input.path.startsWith("/") || input.path.split("/").includes("..")) {
+      throw new GitInputPinError(
+        "git-input-pin.path-refused",
+        `${input.path} is outside the checkout; pinned inputs are repository-relative`,
+      );
+    }
+    read.push({ path: input.path, sha256: input.sha256 });
+  }
+  return { commit, inputs: read };
+}
+
+/**
+ * Check a pin against the checkout: the frozen commit must exist, and every
+ * input must still hash to the pinned SHA-256 at that commit. The working tree
+ * is never consulted, so later commits and edits do not invalidate a pin.
+ */
+export function verifyGitInputPin(root: string, pin: GitInputPin): GitInputPinCheck {
+  const repoRoot = checkoutRoot(root);
+  if (repoRoot === null || gitOutput(repoRoot, ["cat-file", "-e", `${pin.commit}^{commit}`]) === undefined) {
+    return { state: "commit-unavailable", commit: pin.commit };
+  }
+  const changed: string[] = [];
+  const missing: string[] = [];
+  for (const input of pin.inputs) {
+    const blob = blobAt(repoRoot, pin.commit, input.path);
+    if (blob === undefined) missing.push(input.path);
+    else if (sha256Bytes(blob) !== input.sha256) changed.push(input.path);
+  }
+  return changed.length === 0 && missing.length === 0 ? { state: "ok" } : { state: "changed", changed, missing };
+}

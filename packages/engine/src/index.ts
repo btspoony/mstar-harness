@@ -521,6 +521,11 @@ export type {
   ListDocumentsOptions,
 } from "./documents.js";
 export { DOCUMENT_KIND_NAMES, DocumentError, getDocument, listDocuments } from "./documents.js";
+// Git input pins: a prepared execution freezes one commit, the
+// repository-relative path of each input and the SHA-256 of its blob, so a
+// later edit is verifiable drift instead of silently substituted bytes.
+export type { GitInputPin, GitInputPinCheck, GitInputPinErrorCode, GitInputRef } from "./git-input-pin.js";
+export { GitInputPinError, freezeGitInputs, readGitInputPin, verifyGitInputPin } from "./git-input-pin.js";
 export {
   MAX_SYMLINK_HOPS,
   STORE_AUTHORITY_FILES,
