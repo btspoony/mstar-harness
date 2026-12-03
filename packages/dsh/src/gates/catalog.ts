@@ -957,8 +957,18 @@ function storeRefusalText(error: unknown): string {
   return typeof code === 'string' && code !== '' ? `[${code}] ${message}` : message
 }
 
-function readKnowledgeDigest(context: StoreContext): { docCount: number; categories: string[] } {
-  const documents = listDocuments(context, { rootKinds: ['knowledge'] })
+function readKnowledgeDigest(context: StoreContext): { docCount: number; categories: string[] } | null {
+  // see packages/engine/src/documents.ts — a corpus inspection discovery refuses is UNAVAILABLE, never empty:
+  // `docCount: 0` would state an absent corpus for a root that could not be listed, and the payload reserves
+  // null for exactly that.
+  let failed = false
+  const documents = listDocuments(context, {
+    rootKinds: ['knowledge'],
+    onFailure: () => {
+      failed = true
+    },
+  })
+  if (failed) return null
   const knowledgeDir = resolve(resolveKnowledgeDir(context.harnessDir, { create: false }))
   const repoRoot = resolveRepoRoot(knowledgeDir)
   const prefix = repoRoot === null ? '' : relative(repoRoot, knowledgeDir).split(sep).join('/')

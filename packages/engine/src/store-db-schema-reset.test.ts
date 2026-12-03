@@ -194,6 +194,48 @@ describe("earlier execution generations are refused, not upgraded", () => {
     }
   });
 
+  test("a refused store that still holds collaboration rows states those rows exist only in the file", async () => {
+    const context = harness();
+    await freshStore(context);
+    const db = openDb(context);
+    try {
+      db.prepare("update schema_version set name = 'issue-core' where version = 1").run();
+      db.prepare(
+        "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key)" +
+          " values ('I-000001', '_default', 'held issue', 'bug', 'high', 'i', 'a', '2026-01-01T00:00:00.000Z'," +
+          " '2026-01-01T00:00:00.000Z', 'held-issue')",
+      ).run();
+    } finally {
+      db.close();
+    }
+    const refusal = await openStore(context, "read").catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(StoreError);
+    const message = (refusal as StoreError).message;
+    // see docs/specs/architecture/store-authority.md — a retired generation is not something a newer build reads
+    // back, so the refusal must not send the operator to an impossible upgrade.
+    expect(message).not.toContain("Upgrade the harness");
+    // see docs/specs/architecture/store-authority.md — the held rows are the only copy of that collaboration state.
+    expect(message).toContain("exist only in this file");
+    expect(message).toContain("issues");
+    expect((refusal as StoreError).details?.recovery).toEqual(expect.stringContaining("before removing the file"));
+  });
+
+  test("a store written by a newer build keeps the newer-build recovery and claims no held rows", async () => {
+    const context = harness();
+    await freshStore(context);
+    const db = openDb(context);
+    try {
+      db.prepare("insert into schema_version values (2, 'future', ?, '2026-01-01T00:00:00.000Z')").run("0".repeat(64));
+    } finally {
+      db.close();
+    }
+    const refusal = await openStore(context, "read").catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(StoreError);
+    const recovery = (refusal as StoreError).details?.recovery;
+    expect(recovery).toEqual(expect.stringContaining("Upgrade the harness"));
+    expect(recovery).not.toContain("fresh execution store");
+  });
+
   test("a store that records the retired migration ladder refuses at its first unsupported version", async () => {
     const context = harness();
     await freshStore(context);
