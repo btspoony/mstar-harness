@@ -506,13 +506,14 @@ export type { DocumentField, DocumentFieldType, DocumentKind, DocumentSchema } f
 export { documentSchema, validateDocumentFrontmatter } from "./document-schema.js";
 // Git-backed document discovery: the corpus roots are read directly and metadata
 // is derived from the path and frontmatter, so no registration or cache stands
-// between a document and its listing. The corpus kind type stays `DocumentKind`
-// in `documents.ts`; this entry keeps the frontmatter-schema `DocumentKind`
-// export unambiguous, and consumers read the corpus kind through
-// `DocumentSummary.documentKind` / `DOCUMENT_KIND_NAMES`.
+// between a document and its listing. `document-schema.ts` already exports its
+// own `DocumentKind` (plan/assignment/sdd-brief/pm-acceptance), so this entry
+// names the corpus vocabulary `CorpusDocumentKind`; documents.ts keeps the
+// brief's `DocumentKind` name for direct module imports.
 export type {
   DocumentDetail,
   DocumentErrorCode,
+  DocumentKind as CorpusDocumentKind,
   DocumentLifecycle,
   DocumentRef,
   DocumentRootKind,

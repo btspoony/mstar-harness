@@ -155,6 +155,30 @@ describe("listDocuments", () => {
     ]);
   });
 
+  test("withholds the commit label when the cleanliness probe fails", () => {
+    const { context, root } = workspace("probe-failure");
+    const absolute = writeDocument(root, "docs/knowledge/pattern.md", "# Pattern\n");
+    commitAll(root);
+    // A corrupt index makes `git diff HEAD` fail while `ls-tree` still reads.
+    writeFileSync(join(root, ".git", "index"), "not a git index");
+
+    const [document] = listDocuments(context, { rootKinds: ["knowledge"] });
+    expect(document?.commit).toBeNull();
+    expect(document?.sha256).toBe(createHash("sha256").update(readFileSync(absolute)).digest("hex"));
+  });
+
+  test("never labels a process-only root with a commit, even when Git tracks it", () => {
+    const { context, root } = workspace("tracked-process-root");
+    rmSync(join(root, ".gitignore"));
+    writeDocument(root, ".mstar/plans/sample-plan.md", "# Plan\n");
+    commitAll(root);
+    expect(git(root, "ls-files", ".mstar/plans/sample-plan.md")).toBe(".mstar/plans/sample-plan.md");
+
+    expect(listDocuments(context, { rootKinds: ["plans"] }).map((document) => [document.path, document.commit])).toEqual([
+      [".mstar/plans/sample-plan.md", null],
+    ]);
+  });
+
   test("sees an edit without any registration step and labels only committed, clean bytes", () => {
     const { context, root } = workspace("edits");
     writeDocument(root, "docs/knowledge/pattern.md", "# First\n");
@@ -199,6 +223,38 @@ describe("getDocument", () => {
     symlinkSync(join(root, "docs/knowledge/real.md"), join(root, "docs/knowledge/linked.md"));
 
     expect(refusalCode(context, { rootKind: "knowledge", path: "docs/knowledge/linked.md" })).toBe("document.symlink-refused");
+  });
+
+  test("refuses a symlinked root and a symlinked directory inside the root", () => {
+    const { context, root } = workspace("symlinked-components");
+    writeDocument(root, "docs/knowledge/real.md", "# Real\n");
+    writeDocument(root, "docs/knowledge/nested/real/deep.md", "# Deep\n");
+    // A symlink that stays inside the root must still be refused, not followed.
+    symlinkSync(join(root, "docs/knowledge/nested"), join(root, "docs/knowledge/alias"));
+
+    expect(listDocuments(context, { rootKinds: ["knowledge"] }).map((document) => document.path)).toEqual([
+      "docs/knowledge/nested/real/deep.md",
+      "docs/knowledge/real.md",
+    ]);
+    expect(refusalCode(context, { rootKind: "knowledge", path: "docs/knowledge/alias/real/deep.md" })).toBe("document.symlink-refused");
+
+    const external = realpathSync(mkdtempSync(join(ROOT, "symlinked-root-")));
+    writeDocument(external, "pattern.md", "# Pattern\n");
+    symlinkSync(external, join(root, "docs/linked-knowledge"));
+    writeFileSync(join(root, ".mstarc"), "[config]\nknowledge_dir=docs/linked-knowledge\nspecs_dir=docs/specs\nadr_dir=docs/adr\n");
+
+    expect(listDocuments(context, { rootKinds: ["knowledge"] })).toEqual([]);
+    expect(refusalCode(context, { rootKind: "knowledge", path: join(external, "pattern.md") })).toBe("document.symlink-refused");
+  });
+
+  test("round-trips a listed path with outer whitespace", () => {
+    const { context, root } = workspace("round-trip");
+    writeFileSync(join(root, ".mstarc"), "[config]\nspecs_dir=.\nknowledge_dir=docs/knowledge\nadr_dir=docs/adr\n");
+    writeDocument(root, " spaced.md", "# Spaced\n");
+
+    const [document] = listDocuments(context, { rootKinds: ["specs"] });
+    expect(document?.path).toBe(" spaced.md");
+    expect(getDocument(context, { rootKind: "specs", path: document!.path })).toMatchObject({ path: " spaced.md", title: "Spaced" });
   });
 
   test("refuses a path outside the referenced root", () => {

@@ -12,16 +12,19 @@
  *
  * Identity is `rootKind` + `path`: the POSIX path of the document relative to
  * the repository that owns its root, or an absolute path when no repository
- * owns it (`commit` is then null). Symlinks are never followed.
+ * owns it (`commit` is then null). Symlinks are never followed: the configured
+ * root itself and every component below it must be real (symlinked ancestors of
+ * the root, such as a mount point or `/var` on macOS, are environment, not
+ * document structure). A failed Git probe withholds the commit label instead of
+ * assuming a clean tree.
  */
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { gitRead } from "./coordination.js";
 import { sha256Bytes } from "./coordination-write.js";
 import { extractFrontmatterAndBody, parseDocumentFrontmatter, type JsonObject } from "./document-frontmatter.js";
 import { mainWorktreeRoot } from "./git-probe.js";
 import {
-  canonicalizeNearestExisting,
   resolveAdrDir,
   resolveIterationDir,
   resolveKnowledgeDir,
@@ -102,9 +105,19 @@ const DOCUMENT_KINDS: Record<string, true> = {
   other: true,
 };
 const LIFECYCLES: Record<string, true> = { active: true, archived: true, superseded: true };
+/** Roots that hold local execution state: never a Git document corpus. */
+const PROCESS_ROOTS: Record<DocumentRootKind, boolean> = {
+  knowledge: false,
+  specs: false,
+  adr: false,
+  plans: true,
+  iterations: true,
+};
 const COMPASS_FILE = "delivery-compass.md";
 
-type RootGit = { repoRoot: string; commit: string | null; tracked: Set<string>; changed: Set<string> };
+const NO_PATHS: ReadonlySet<string> = new Set();
+
+type RootGit = { repoRoot: string; commit: string | null; tracked: ReadonlySet<string>; changed: ReadonlySet<string> };
 type DocumentRead = { bytes: Buffer; text: string };
 
 /**
@@ -114,11 +127,11 @@ type DocumentRead = { bytes: Buffer; text: string };
 export function listDocuments(context: StoreContext, options: ListDocumentsOptions = {}): DocumentSummary[] {
   const documents: DocumentSummary[] = [];
   for (const rootKind of options.rootKinds ?? ROOT_ORDER) {
-    const root = realDirectory(documentRoot(context, rootKind));
-    if (root === null) continue;
-    const git = rootGit(root);
-    for (const file of collectDocumentFiles(root)) {
-      const absolute = join(root, file);
+    const root = corpusRoot(documentRoot(context, rootKind));
+    if (root.state !== "ok") continue;
+    const git = rootGit(root.path, rootKind);
+    for (const file of collectDocumentFiles(root.path)) {
+      const absolute = join(root.path, file);
       const read = readDocumentFile(absolute);
       if (read === null) continue;
       documents.push(describe(rootKind, absolute, read, git).summary);
@@ -129,12 +142,15 @@ export function listDocuments(context: StoreContext, options: ListDocumentsOptio
 
 /** Read one document in full: its summary plus parsed frontmatter and body. */
 export function getDocument(context: StoreContext, ref: DocumentRef): DocumentDetail {
-  const root = realDirectory(documentRoot(context, ref.rootKind));
-  if (root === null) {
-    throw new DocumentError("document.missing", `${ref.rootKind} root is not present; no document can be read there (nothing was written)`);
+  const root = corpusRoot(documentRoot(context, ref.rootKind));
+  if (root.state === "symlink") {
+    throw new DocumentError("document.symlink-refused", `the ${ref.rootKind} root is a symlink; discovery never follows symlinks, so declare a real directory`);
   }
-  const git = rootGit(root);
-  const target = documentTarget(root, git, ref);
+  if (root.state !== "ok") {
+    throw new DocumentError("document.missing", `the ${ref.rootKind} root is not present; no document can be read there (nothing was written)`);
+  }
+  const git = rootGit(root.path, ref.rootKind);
+  const target = documentTarget(root.path, git, ref);
   let info;
   try {
     info = lstatSync(target);
@@ -151,10 +167,22 @@ export function getDocument(context: StoreContext, ref: DocumentRef): DocumentDe
   if (!info.isFile()) {
     throw new DocumentError("document.path-refused", `${ref.rootKind}:${ref.path} is not a regular file; pass a markdown document path`);
   }
-  // Containment is re-checked on the canonical path: a symlinked ancestor inside
-  // the root must not reach a file outside it.
-  if (!within(canonicalizeNearestExisting(root), canonicalizeNearestExisting(target))) {
-    throw new DocumentError("document.path-refused", `${ref.rootKind}:${ref.path} escapes the ${ref.rootKind} root through a symlinked parent; pass a path inside the root`);
+  // Every component between the root and the document must be a real
+  // directory: a symlinked directory that stays inside the root is still a
+  // followed symlink that listing never visits.
+  const segments = relative(root.path, target).split(sep);
+  let current = root.path;
+  for (const segment of segments.slice(0, -1)) {
+    current = join(current, segment);
+    let linked: boolean;
+    try {
+      linked = lstatSync(current).isSymbolicLink();
+    } catch (error) {
+      throw new DocumentError("document.unreadable", `${ref.rootKind}:${ref.path} could not be inspected (${(error as NodeJS.ErrnoException).code ?? "unknown error"}); fix filesystem access and retry`);
+    }
+    if (linked) {
+      throw new DocumentError("document.symlink-refused", `${ref.rootKind}:${ref.path} is reached through the symlink ${relative(root.path, current)}; discovery never follows symlinks, so pass a path that crosses none`);
+    }
   }
   const read = readDocumentFile(target);
   if (read === null) {
@@ -183,8 +211,8 @@ function documentRoot(context: StoreContext, rootKind: DocumentRootKind): string
   }
 }
 
-/** Repository facts of a root: its worktree top level and the commit it was read at. */
-function rootGit(root: string): RootGit | null {
+/** Repository facts of a root: its worktree top level and the commit a document may claim. */
+function rootGit(root: string, rootKind: DocumentRootKind): RootGit | null {
   // One call for the common case: `rev-parse` prints the top level, then HEAD.
   const both = gitRead(root, ["rev-parse", "--show-toplevel", "HEAD"]);
   const [repoRoot, commit] = both === undefined ? [undefined, undefined] : both.split("\n");
@@ -192,30 +220,38 @@ function rootGit(root: string): RootGit | null {
     // A checkout with no commit yet has no HEAD but still has a top level: paths
     // stay repository-relative, and the missing commit is reported as null.
     const top = gitRead(root, ["rev-parse", "--show-toplevel"]);
-    return top === undefined ? null : { repoRoot: top, commit: null, tracked: new Set(), changed: new Set() };
+    return top === undefined ? null : { repoRoot: top, commit: null, tracked: NO_PATHS, changed: NO_PATHS };
   }
-  if (commit === undefined) return { repoRoot, commit: null, tracked: new Set(), changed: new Set() };
+  // Process-only roots are local execution state even when a checkout happens
+  // to track them, so they never claim a commit.
+  if (commit === undefined || PROCESS_ROOTS[rootKind]) {
+    return { repoRoot, commit: null, tracked: NO_PATHS, changed: NO_PATHS };
+  }
   // `commit` labels a document only when HEAD holds it unchanged. Both probes
   // run from the repository root (a Git pathspec is cwd-relative, while their
   // output paths are repository-relative), and gitRead trims the whole output,
   // which can only clip whitespace at a path's outer edge.
   const scope = relative(repoRoot, root);
   const pathspec = scope === "" ? "." : scope;
-  return {
-    repoRoot,
-    commit,
-    tracked: new Set(zeroSeparated(gitRead(repoRoot, ["ls-tree", "-r", "-z", "--full-name", "--name-only", "HEAD", "--", pathspec]))),
-    changed: new Set(zeroSeparated(gitRead(repoRoot, ["diff", "--name-only", "-z", "HEAD", "--", pathspec]))),
-  };
+  const tracked = gitRead(repoRoot, ["ls-tree", "-r", "-z", "--full-name", "--name-only", "HEAD", "--", pathspec]);
+  const changed = gitRead(repoRoot, ["diff", "--name-only", "-z", "HEAD", "--", pathspec]);
+  // A failed probe leaves the tree's cleanliness unknown; withholding the label
+  // keeps dirty bytes from being paired with HEAD.
+  if (tracked === undefined || changed === undefined) {
+    return { repoRoot, commit: null, tracked: NO_PATHS, changed: NO_PATHS };
+  }
+  return { repoRoot, commit, tracked: new Set(zeroSeparated(tracked)), changed: new Set(zeroSeparated(changed)) };
 }
 
 /** `-z` output as paths; gitRead already dropped the trailing separator. */
-function zeroSeparated(output: string | undefined): string[] {
-  return output === undefined || output === "" ? [] : output.split("\0");
+function zeroSeparated(output: string): string[] {
+  return output === "" ? [] : output.split("\0");
 }
 
 function documentTarget(root: string, git: RootGit | null, ref: DocumentRef): string {
-  const raw = ref.path.trim();
+  // `path` is a filesystem identity: keep every character, including outer
+  // whitespace a listing reported.
+  const raw = ref.path;
   if (raw === "") {
     throw new DocumentError("document.path-refused", `a ${ref.rootKind} document path is required; pass the path a listing reports`);
   }
@@ -226,17 +262,25 @@ function documentTarget(root: string, git: RootGit | null, ref: DocumentRef): st
   return target;
 }
 
-/** Lexical or canonical containment; callers pass paths in the same form. */
+/** Root containment: the same path, or a path below it. */
 function within(root: string, target: string): boolean {
   return target === root || target.startsWith(root + sep);
 }
 
-function realDirectory(path: string): string | null {
+/** The configured root: a canonical directory, a symlink, or absent. */
+function corpusRoot(configured: string): { state: "ok"; path: string } | { state: "symlink" } | { state: "missing" } {
+  let info;
   try {
-    const real = realpathSync(path);
-    return statSync(real).isDirectory() ? real : null;
+    info = lstatSync(configured);
   } catch {
-    return null;
+    return { state: "missing" };
+  }
+  if (info.isSymbolicLink()) return { state: "symlink" };
+  if (!info.isDirectory()) return { state: "missing" };
+  try {
+    return { state: "ok", path: realpathSync(configured) };
+  } catch {
+    return { state: "missing" };
   }
 }
 
