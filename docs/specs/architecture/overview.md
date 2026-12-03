@@ -40,7 +40,7 @@ A harness operation travels through fixed layers, each with one responsibility:
 
 - **One contract set, two projections.** CLI verbs and MCP tools never diverge: both project `@mstar-harness/commands`, and a new operation lands in the contract package before any surface exposes it.
 - **Three authorities, one owner each.** Git owns documents; collaboration owns issues, milestones and project identity (or, under `remote`, the bound provider does, with the local database as cache and outbox); execution state is a disposable working set that exists only in the control checkout's store. No second writer, file mirror, cross-domain join, or worktree-local store is authoritative.
-- **Hosts never write any authority directly.** Every host-mediated write passes the shared gate path glue, which classifies the target before any document judgment.
+- **Hosts never write a protected SQLite authority directly.** The execution store and the collaboration database are gated: every host-mediated write passes the shared gate path glue, which classifies the target before any document judgment. Git-tracked documents and source remain ordinary edit targets.
 - **Engine and skills stay separable.** The engine owns what a program can check; skills own what requires judgment, and neither becomes a hard load-time dependency of the other.
 - **Lookup facts have one owner.** Document identity derives from the Git path, work items from collaboration, and active execution state from the store; prose tables are navigation.
 
