@@ -17,7 +17,7 @@ import {
   initializeStore,
   openStore,
   readExecutionState,
-  registerShippedCatalogExecution,
+  registerShippedExecution,
 } from "@mstar-harness/engine";
 import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
 
@@ -80,7 +80,7 @@ async function recoverableFixture(): Promise<{ root: string; harness: string; pr
       branchTarget: "main",
     },
   };
-  await registerShippedCatalogExecution(
+  await registerShippedExecution(
     executionContextFor({ harnessDir: harness }, { source: "local", sessionId: "registrar", workflowId: WORKFLOW, role: "coordinator" }, { allowUnsetSessionId: true }),
     { actor: "fixture", workflow },
   );

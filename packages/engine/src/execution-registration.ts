@@ -336,7 +336,7 @@ function replayOrRootToken(
  * replay rather than be judged stale. A supplied expectation is a constraint on
  * a NEW registration attempt, never a veto over an already-recorded operation.
  */
-export async function registerShippedCatalogExecution(
+export async function registerShippedExecution(
   context: ExecutionContext,
   input: {
     actor: string;

@@ -26,7 +26,6 @@ export { getSessionCommandDefinitions } from "./families/session.js";
 export { getWorkflowCommandDefinitions } from "./families/workflow.js";
 export { getIssueCommandDefinitions } from "./families/issue.js";
 export { getIssueSyncCommandDefinitions } from "./families/issue-sync.js";
-export { getCatalogCommandDefinitions } from "./families/catalog.js";
 export { getPlanboardCommandDefinitions } from "./families/planboard.js";
 export { getStoreCommandDefinitions } from "./families/store.js";
 export { getExecutionCommandDefinitions } from "./families/execution.js";

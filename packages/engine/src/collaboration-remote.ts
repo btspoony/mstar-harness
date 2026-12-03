@@ -28,7 +28,7 @@ import {
   type CollaborationStoreHandle,
   type IssueRef,
 } from "./collaboration-store.js";
-import { DOCUMENT_KIND_NAMES, type CatalogDocumentKind } from "./catalog.js";
+import { DOCUMENT_KIND_NAMES, type DocumentKind } from "./documents.js";
 import { IssueError, ISSUE_DISPOSITIONS, ISSUE_KINDS, ISSUE_PROVENANCE_KINDS, ISSUE_RELATIONS, ISSUE_SEVERITIES, occurrenceColumns, requireSemanticKey, type CaptureInput } from "./issue.js";
 import { parseIssuePayload } from "./issue-payload-schema.js";
 import {
@@ -149,7 +149,7 @@ export type RemoteCatalogEntity = Readonly<{
   title: string;
   description: string | null;
   /** see packages/engine/src/collaboration-remote.ts - The catalog's own kind vocabulary, not arbitrary text: the retired value never reaches a DTO. */
-  documentKind: CatalogDocumentKind | null;
+  documentKind: DocumentKind | null;
   lifecycle: "active" | "archived" | "superseded";
   revision: number;
 }>;
@@ -593,7 +593,7 @@ function catalogEntity(value: unknown, path: string): RemoteCatalogEntity {
     id: text(body.id, `${path}.id`),
     title: text(body.title, `${path}.title`),
     description: optionalText(body.description, `${path}.description`),
-    documentKind: documentKind as CatalogDocumentKind | null,
+    documentKind: documentKind as DocumentKind | null,
     lifecycle: oneOf(body.lifecycle, ["active", "archived", "superseded"], `${path}.lifecycle`),
     revision: positiveInteger(body.revision, `${path}.revision`),
   };

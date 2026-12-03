@@ -36,7 +36,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { openStore, type StoreContext, type StoreDb, type StoreHandle } from "./store-db.js";
-import { catalogRootDir, type CatalogLifecycle, type CatalogRootKind } from "./catalog.js";
+import type { DocumentLifecycle } from "./documents.js";
+import { STORE_ROOT_KINDS, storeRootDir, type StoreRootKind } from "./store-roots.js";
 import { isPlainObject } from "./coordination-write.js";
 import { parseCompassFrontmatterText, validateCompassFrontmatter } from "./iteration.js";
 import { readExecutionState, type ExecutionState } from "./execution-store.js";
@@ -83,7 +84,7 @@ export type SourceDiagnostic = { sourceKey: string; reason: string; message: str
 export type ProjectionSourceDigest = {
   sourceKey: string;
   kind: ProjectionSourceKind;
-  rootKind: CatalogRootKind;
+  rootKind: StoreRootKind;
   relativePath: string;
   sha256: string | null;
   state: ProjectionSourceState;
@@ -216,10 +217,10 @@ export class ProjectionError extends Error {
 // ---------------------------------------------------------------------------
 
 
-type SourceSpec = { source: "database"; sourceKey: string; kind: ProjectionSourceKind; rootKind: CatalogRootKind; relativePath: string; declared: boolean };
+type SourceSpec = { source: "database"; sourceKey: string; kind: ProjectionSourceKind; rootKind: StoreRootKind; relativePath: string; declared: boolean };
 
 /** A compass document is still read as a FILE (compasses stay Markdown on disk). */
-type CompassSourceSpec = { sourceKey: string; kind: ProjectionSourceKind; rootKind: CatalogRootKind; relativePath: string; absolutePath: string; declared: boolean };
+type CompassSourceSpec = { sourceKey: string; kind: ProjectionSourceKind; rootKind: StoreRootKind; relativePath: string; absolutePath: string; declared: boolean };
 type CompassSourceRead = { state: ProjectionSourceState; sha256: string | null; content: string | null; diagnostic: string | null };
 
 /** Read one compass document's bytes and classify the outcome. */
@@ -244,7 +245,7 @@ function readCompassSource(spec: CompassSourceSpec): CompassSourceRead {
 
 /** Canonical source key: `<kind>:<root_kind>:<relative path>`. Stable across
  * refreshes and independent of where the root happens to be mounted. */
-function sourceKeyOf(kind: ProjectionSourceKind, rootKind: CatalogRootKind, relativePath: string): string {
+function sourceKeyOf(kind: ProjectionSourceKind, rootKind: StoreRootKind, relativePath: string): string {
   return `${kind}:${rootKind}:${relativePath}`;
 }
 
@@ -252,45 +253,35 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-/** Root-kind guard for values read back from the catalog binding table. */
-const CATALOG_ROOT_KINDS: Record<string, true> = {
-  repository: true,
-  harness: true,
-  plans: true,
-  iterations: true,
-  specs: true,
-  knowledge: true,
-  projects: true,
-};
-
-function asCatalogRootKind(value: unknown): CatalogRootKind | null {
-  return typeof value === "string" && CATALOG_ROOT_KINDS[value] === true ? (value as CatalogRootKind) : null;
+/** Root-kind guard for values read back from a stored binding row. */
+function asCatalogRootKind(value: unknown): StoreRootKind | null {
+  return typeof value === "string" && STORE_ROOT_KINDS[value as StoreRootKind] === true ? (value as StoreRootKind) : null;
 }
 
 /** Lifecycle guard for a catalog owner read back from the store; an unknown
  *  value degrades to `active`, the required (non-historical) arm. */
 const CATALOG_LIFECYCLES: Record<string, true> = { active: true, archived: true, superseded: true };
 
-function asCatalogLifecycle(value: unknown): CatalogLifecycle {
-  return typeof value === "string" && CATALOG_LIFECYCLES[value] === true ? (value as CatalogLifecycle) : "active";
+function asCatalogLifecycle(value: unknown): DocumentLifecycle {
+  return typeof value === "string" && CATALOG_LIFECYCLES[value] === true ? (value as DocumentLifecycle) : "active";
 }
 
 type CatalogInputs = {
   catalogRevision: number | null;
   executionRevision: number | null;
-  bindings: Array<{ workflowId: string; rootKind: CatalogRootKind; relativePath: string }>;
+  bindings: Array<{ workflowId: string; rootKind: StoreRootKind; relativePath: string }>;
   compassDocs: Array<{
     iterationId: string;
     /** The owner iteration's catalog lifecycle: a positively historical owner
      *  (archived/superseded) does not require its compass to still exist. */
-    lifecycle: CatalogLifecycle;
-    rootKind: CatalogRootKind;
+    lifecycle: DocumentLifecycle;
+    rootKind: StoreRootKind;
     relativePath: string;
   }>;
   unavailable: { code: string; message: string } | null;
 };
 
-type CatalogDocumentRow = { id: string; rootKind: CatalogRootKind; relativePath: string; documentKind: string; lifecycle: string; revision: number };
+type CatalogDocumentRow = { id: string; rootKind: StoreRootKind; relativePath: string; documentKind: string; lifecycle: string; revision: number };
 
 function catalogRefusalCode(error: unknown): string {
   if (typeof error === "object" && error !== null && "code" in error) {
@@ -831,11 +822,11 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
     );
     // Historical = not actively registered AND (catalog archived/superseded OR a
     // terminal iteration workflow). Unknown or not-yet-executing owners stay required.
-    const historicalIteration = (iterationId: string, lifecycle: CatalogLifecycle): boolean =>
+    const historicalIteration = (iterationId: string, lifecycle: DocumentLifecycle): boolean =>
       !registeredIterations.has(iterationId) &&
       (lifecycle === "archived" || lifecycle === "superseded" || terminalIterations.has(iterationId));
     for (const doc of inputs.compassDocs) {
-      const fspec: CompassSourceSpec = { sourceKey: sourceKeyOf("compass", doc.rootKind, doc.relativePath), kind: "compass", rootKind: doc.rootKind, relativePath: doc.relativePath, absolutePath: join(catalogRootDir(context, doc.rootKind), doc.relativePath), declared: true };
+      const fspec: CompassSourceSpec = { sourceKey: sourceKeyOf("compass", doc.rootKind, doc.relativePath), kind: "compass", rootKind: doc.rootKind, relativePath: doc.relativePath, absolutePath: join(storeRootDir(context, doc.rootKind), doc.relativePath), declared: true };
       const read = readCompassSource(fspec);
       if (read.state !== "ok" || read.content === null) {
         // A positively historical iteration whose compass is simply gone is not a

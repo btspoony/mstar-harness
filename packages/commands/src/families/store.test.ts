@@ -363,7 +363,6 @@ async function pendingDiscardRecovery(root: string): Promise<{
   }
   const manifest = await planStoreMigration(context);
   const applied = await applyStoreMigration(context, manifest);
-  expect(applied.catalogApplied).toBe(false);
   const attestationPath = join(root, "attestation.json");
   const attestation = {
     version: ACTIVATION_PROTOCOL_VERSION,
@@ -386,14 +385,14 @@ async function pendingDiscardRecovery(root: string): Promise<{
   return { harness, epoch: activation.epoch, manifestPath, attestationPath, context };
 }
 
-test("store init --discard-legacy retires inputs through the ledger and the same manifest finishes the pending delta", async () => {
+test("store init --discard-legacy retires inputs through the ledger and the same manifest replays the activation", async () => {
   const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-"));
   try {
     const { harness, epoch, manifestPath, attestationPath, context } = await pendingDiscardRecovery(root);
     const plain = await executeCommand("store.init", { harness }, invocation(root));
     expect(plain).toMatchObject({ status: "refused", code: "store.already-exists" });
     if (plain.status !== "ok" && plain.status !== "usage") {
-      expect(plain.message).toContain("legacy catalog data exists at");
+      expect(plain.message).toContain("legacy issue data exists at");
     }
 
     const discarded = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
@@ -446,27 +445,10 @@ test("store init --discard-legacy retires inputs through the ledger and the same
     const activateInput = { harness, manifest: manifestPath, operator: "fixture-operator", attestation: attestationPath };
     const resumedActivation = await executeCommand("store.activate", activateInput, invocation(root));
     expect(resumedActivation.status, resumedActivation.status !== "ok" ? JSON.stringify(resumedActivation) : "").toBe("ok");
-    const deltaSize = (JSON.parse(readFileSync(manifestPath, "utf8")) as {
-      catalog: { entities: Array<{ kind: string }> };
-    }).catalog.entities.filter((entity) => entity.kind !== "project").length;
-    const catalog = await openStore(context, "read");
-    try {
-      const row = catalog.db.prepare("select count(*) as n from catalog_entities").get();
-      expect(row !== null && typeof row === "object" && "n" in row ? row.n : -1).toBe(deltaSize);
-    } finally {
-      catalog.close();
-    }
     const again = await executeCommand("store.activate", activateInput, invocation(root));
     expect(again.status, again.status !== "ok" ? JSON.stringify(again) : "").toBe("ok");
     if (again.status !== "ok") throw new Error("expected the same-manifest replay to succeed");
     expect((again.data as { replayed: boolean }).replayed).toBe(true);
-    const reread = await openStore(context, "read");
-    try {
-      const row = reread.db.prepare("select count(*) as n from catalog_entities").get();
-      expect(row !== null && typeof row === "object" && "n" in row ? row.n : -1).toBe(deltaSize);
-    } finally {
-      reread.close();
-    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -629,36 +611,18 @@ test("store activate refuses a started legacy-input retirement until the discard
         authority_state: "staged",
         legacy_input_retirement: "started",
       });
-      expect(staged.db.prepare("select count(*) as n from catalog_entities").get()).toEqual({ n: 0 });
     } finally {
       staged.close();
     }
 
     const discard = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
     expect(discard.status, discard.status !== "ok" ? JSON.stringify(discard) : "").toBe("ok");
-    const deltaSize = (JSON.parse(readFileSync(manifestPath, "utf8")) as {
-      catalog: { entities: Array<{ kind: string }> };
-    }).catalog.entities.filter((entity) => entity.kind !== "project").length;
     const activated = await executeCommand("store.activate", activateInput, invocation(root));
     expect(activated.status, activated.status !== "ok" ? JSON.stringify(activated) : "").toBe("ok");
-    const catalog = await openStore(context, "read");
-    try {
-      const row = catalog.db.prepare("select count(*) as n from catalog_entities").get();
-      expect(row !== null && typeof row === "object" && "n" in row ? row.n : -1).toBe(deltaSize);
-    } finally {
-      catalog.close();
-    }
     const replay = await executeCommand("store.activate", activateInput, invocation(root));
     expect(replay.status, replay.status !== "ok" ? JSON.stringify(replay) : "").toBe("ok");
     if (replay.status !== "ok") throw new Error("expected the replay to succeed");
     expect((replay.data as { replayed: boolean }).replayed).toBe(true);
-    const reread = await openStore(context, "read");
-    try {
-      const row = reread.db.prepare("select count(*) as n from catalog_entities").get();
-      expect(row !== null && typeof row === "object" && "n" in row ? row.n : -1).toBe(deltaSize);
-    } finally {
-      reread.close();
-    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1026,7 +990,6 @@ test("store.upgrade advances an admitted v1 collaboration lane and replays witho
     if (first.status !== "ok") throw new Error(`expected the upgrade to succeed: ${first.message}`);
     expect(first.data).toMatchObject({
       verdict: "upgraded",
-      relocation: { phase: "done", sourceStoreId: "v1-store", sourceEpoch: 1, entityCount: 0, linkCount: 0 },
       collaboration: { version: 1, fromVersion: LANE_CURRENT_VERSION, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 },
     });
     expect(v1LaneState(lanePath)).toEqual({ versions: LANE_LEDGER_VERSIONS, issueRef: true, issues: 1 });
@@ -1035,7 +998,6 @@ test("store.upgrade advances an admitted v1 collaboration lane and replays witho
     expect(replay.status).toBe("ok");
     if (replay.status !== "ok") throw new Error(`expected the replay to succeed: ${replay.message}`);
     expect(replay.data).toMatchObject({
-      relocation: { phase: "done" },
       collaboration: { fromVersion: LANE_CURRENT_VERSION, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 },
     });
 
@@ -1100,7 +1062,6 @@ test("store.upgrade refuses a v1 lane this checkout is not bound to and leaves i
     expect(owned.status).toBe("ok");
     if (owned.status !== "ok") throw new Error(`expected the owned upgrade to succeed: ${owned.message}`);
     expect(owned.data).toMatchObject({
-      relocation: { phase: "done" },
       collaboration: { version: 1, fromVersion: LANE_CURRENT_VERSION, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 },
     });
     expect(v1LaneState(dbPath)).toEqual({ versions: LANE_LEDGER_VERSIONS, issueRef: true, issues: 1 });

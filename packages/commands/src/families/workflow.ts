@@ -7,7 +7,7 @@ import {
   WORKFLOW_COMPOUND_OUTCOMES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES,
   adoptTerminalWorkflow, createFsStore, decodeExecutionSessionRef, derivePlanRegistration,
   executionContextFor, mutateExecutionWorkflow, readExecutionAuthority, readInactiveCoordinatorSessions,
-  registerShippedCatalogExecution,
+  registerShippedExecution,
   reopenExecutionWorkflow, resolveProcessHarnessDir, setArtifactStore,
   type ActivationAttestation,
   type ExecutionIdentity, type ExecutionToken, type RegistrationWorkflow, type WorkflowCompoundOutcome,
@@ -880,7 +880,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
           }) satisfies ExecutionIdentity,
           context,
         );
-        const result = await registerShippedCatalogExecution(
+        const result = await registerShippedExecution(
           executionContextFor({ harnessDir }, identity, { allowUnsetSessionId: true }),
           {
             actor: "mcp:workflow-register",
@@ -1252,7 +1252,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
         }) satisfies ExecutionIdentity,
         context,
       );
-      return ok("iteration.register", await registerShippedCatalogExecution(
+      return ok("iteration.register", await registerShippedExecution(
         executionContextFor({ harnessDir }, identity, { allowUnsetSessionId: true }),
         {
           actor: "mcp:iteration-register",

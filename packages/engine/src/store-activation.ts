@@ -56,7 +56,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { catalogRootDir, type CatalogRootKind } from "./catalog.js";
+import { storeRootDir, type StoreRootKind } from "./store-roots.js";
 import { resolveCollaborationLocation, type CollaborationLocation, type CollaborationMode } from "./collaboration-identity.js";
 import {
   COLLABORATION_MIGRATIONS,
@@ -85,11 +85,10 @@ import {
   readTables,
   type IndexFamily,
   type RawTable,
-} from "./catalog-import.js";
+} from "./legacy-index.js";
 import { ACTIVATION_PROTOCOL_VERSION, readDeclaredNodeFloor, writeJson } from "./core.js";
 import { provisionActivationDocument, type ProvisionProcessFacts } from "./activation-provisioning.js";
 import {
-  applyDeferredCatalogRows,
   insertMigrationPhaseRow,
   migrationManifestHash,
   readMigrationPhaseRow,
@@ -340,9 +339,22 @@ export type RetiredRegister = {
   archivedPath: string;
 };
 
+/** The reviewed index section a legacy import proposes to retire. */
+type RetirementSectionSource = {
+  rootKind: StoreRootKind;
+  relativePath: string;
+  header: string;
+  startLine: number;
+  endLine: number;
+  sha256: string;
+  preservedLines: number;
+  family: IndexFamily;
+  rows: string[];
+};
+
 /** One retired index section: the reviewed lines removed, the rest preserved. */
 export type RetiredSection = {
-  rootKind: CatalogRootKind;
+  rootKind: StoreRootKind;
   relativePath: string;
   header: string;
   startLine: number;
@@ -3450,7 +3462,7 @@ type RegisterSource = { project: string; absolutePath: string; relativePath: str
  * `_default` only, symlinks never followed).
  */
 function currentRegisterSources(context: StoreContext): RegisterSource[] {
-  const projectsRoot = catalogRootDir(context, "projects");
+  const projectsRoot = storeRootDir(context, "projects");
   let entries: Dirent[];
   try {
     entries = readdirSync(projectsRoot, { withFileTypes: true });
@@ -3498,7 +3510,7 @@ function revalidateSources(context: StoreContext, manifest: MigrationManifest, m
     }
   }
   for (const reviewedSource of manifest.sources) {
-    const live = readIfExists(join(catalogRootDir(context, "projects"), reviewedSource.relativePath));
+    const live = readIfExists(join(storeRootDir(context, "projects"), reviewedSource.relativePath));
     // A register an earlier retirement attempt already moved is verified per
     // item against the archive instead of against the live file.
     if (live === undefined && !retired.has(reviewedSource.relativePath)) {
@@ -3673,96 +3685,6 @@ function requireGeneratedOperator(operator: string | undefined): string {
  * valid attestation, and a verified consistent backup. It then flips the
  * authority state and increments the epoch atomically with the receipt row.
  */
-/**
- * Apply the migration deltas `store migrate --apply` deferred while the
- * execution store was staged. It runs in its own execution transaction after
- * the collaboration activation has committed, so no catalog row is visible
- * before the lane is active; the frozen-delta apply is journal-replayed.
- * see docs/specs/architecture/collaboration-authority.md
- */
-function applyDeferredCatalogOnActivation(context: StoreContext, rows: readonly MigrationPhaseRow[], at: string): void {
-  const deferred = rows.some((row) => {
-    try {
-      return (JSON.parse(row.resultJson) as StoredApply).catalogDelta != null;
-    } catch {
-      return false;
-    }
-  });
-  if (!deferred) return;
-  const dbPath = storeDbPath(context);
-  if (!existsSync(dbPath)) {
-    throw Object.assign(
-      new StoreError(
-        "store.not-initialized",
-        `A deferred catalog delta is recorded on the lane, but no execution store exists at ${dbPath}, so it cannot land. ` +
-          `Create one with "mstar store init --harness <abs>"; when legacy migration inputs block that initialization, re-run ` +
-          `it with "--discard-legacy" (the blocking inputs move to "<harness>/retired-legacy/<epoch>/" and are reported), then ` +
-          `re-run "mstar store activate" with the same migration manifest: the recorded activation replays and the delta ` +
-          `applies exactly once. An execution image of the lost store is not this route: "store execution restore-preview" ` +
-          `refuses a point that belongs to another store identity.`,
-      ),
-      {
-        recovery:
-          "run mstar store init --harness <abs> (add --discard-legacy when legacy migration inputs block it), then re-run mstar store activate with the same migration manifest; the recorded activation replays and the deferred catalog delta applies exactly once",
-      },
-    );
-  }
-  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
-    DatabaseSync: new (path: string) => StoreDb;
-  };
-  const execution = new DatabaseSync(dbPath);
-  try {
-    execution.exec("pragma busy_timeout = 5000");
-    execution.exec("pragma foreign_keys = ON");
-    execution.exec("begin immediate");
-    try {
-      applyDeferredCatalogRows(execution, rows, at);
-      execution.exec("commit");
-    } catch (error) {
-      try {
-        execution.exec("rollback");
-      } catch {
-      }
-      throw error;
-    }
-  } finally {
-    execution.close();
-  }
-}
-
-/**
- * One resumable outcome for an activation whose lane committed before its
- * catalog delta landed. see docs/specs/architecture/collaboration-authority.md
- */
-function activationCatalogPending(
-  activation: Pick<ActivationReceipt, "storeId" | "epoch" | "applyManifestHash">,
-  cause: unknown,
-): StoreActivationError {
-  const causeRecovery =
-    cause !== null && typeof cause === "object" && "recovery" in cause && typeof cause.recovery === "string"
-      ? cause.recovery
-      : undefined;
-  return Object.assign(
-    new StoreActivationError(
-      "store.activation-catalog-pending",
-      `The collaboration authority is now ACTIVE (store ${activation.storeId} epoch ${String(activation.epoch)}), but the ` +
-        `deferred catalog delta did not land in the execution store (${messageOf(cause)}). No row from that delta is visible ` +
-        `yet. Re-run "mstar store activate --manifest <path> --operator <name>" with the same manifest: the recorded ` +
-        `activation is replayed and the delta applied exactly once.`,
-    ),
-    {
-      recovery:
-        causeRecovery ??
-        "re-run mstar store activate --manifest <path> --operator <name> with the same manifest; the recorded activation is replayed and the deferred catalog delta applied exactly once",
-      details: {
-        storeId: activation.storeId,
-        epoch: activation.epoch,
-        manifestHash: activation.applyManifestHash,
-      },
-    },
-  );
-}
-
 export async function activateStore(
   context: StoreContext,
   receipt: MigrationReceipt,
@@ -3840,16 +3762,6 @@ export async function activateStore(
       gate.close();
     }
   }
-  const applyDeferredDelta = async (
-    activation: Pick<ActivationReceipt, "storeId" | "epoch" | "applyManifestHash" | "activatedAt">,
-  ): Promise<void> => {
-    const rows = await readCollaborationStage(location, ({ db }) => readMigrationPhaseRows(db, "applied"));
-    try {
-      applyDeferredCatalogOnActivation(context, rows, activation.activatedAt);
-    } catch (error) {
-      throw activationCatalogPending(activation, error);
-    }
-  };
   const inspection = await readCollaborationStage(location, ({ db, authority }) => ({
     authority,
     applied: readMigrationPhaseRow(db, "applied", receipt.manifestHash),
@@ -3874,7 +3786,6 @@ export async function activateStore(
           `${inspection.authority.storeId} epoch ${inspection.authority.epoch}; it cannot be served as this store's activation.`,
       );
     }
-    await applyDeferredDelta(published);
     writeCollaborationBinding(context, {
       repoKey: location.repoKey,
       mode: location.mode,
@@ -4031,7 +3942,6 @@ export async function activateStore(
     rollbackClaim();
     throw error;
   }
-  await applyDeferredDelta(activated);
   return activated;
 }
 
@@ -4048,7 +3958,7 @@ type LedgerRegisterItem = {
 };
 
 type LedgerSectionItem = {
-  rootKind: CatalogRootKind;
+  rootKind: StoreRootKind;
   relativePath: string;
   header: string;
   startLine: number;
@@ -4160,7 +4070,7 @@ function finalizeDisclosure(ledgerPath: string, ledger: RetirementLedger, receip
  * bytes changed since review is archived as it is now.
  */
 function retireRegister(context: StoreContext, ledgerPath: string, ledger: RetirementLedger, item: LedgerRegisterItem): void {
-  const livePath = join(catalogRootDir(context, "projects"), item.relativePath);
+  const livePath = join(storeRootDir(context, "projects"), item.relativePath);
   const liveBytes = readIfExists(livePath);
   if (liveBytes !== undefined) {
     mkdirSync(dirname(item.archivePath), { recursive: true });
@@ -4256,7 +4166,7 @@ function selectReviewedSection(
  * rows' absence, not by a total length or an archive.
  */
 function retireSection(context: StoreContext, ledgerPath: string, ledger: RetirementLedger, item: LedgerSectionItem, hooks: { afterStage?(stage: "section-write", completed: number): void }): void {
-  const livePath = join(catalogRootDir(context, item.rootKind), ...relativePathSegments(item.relativePath));
+  const livePath = join(storeRootDir(context, item.rootKind), ...relativePathSegments(item.relativePath));
   const live = readIfExists(livePath)?.toString("utf8");
   if (live === undefined) {
     throw new StoreActivationError(
@@ -4404,7 +4314,9 @@ export async function retireStoreSources(
   const meta = lane.authority;
 
   const registers = manifest.retirement.registers;
-  const sections = manifest.catalog.retirementSections;
+  // Document catalogs are read from Git now, so a reviewed import retires its
+  // register files only; there is no catalog index section to retire.
+  const sections: readonly RetirementSectionSource[] = [];
   const archiveDir = join(dirname(storeDbPath(context)), "archived", "store-migration", activationReceipt.applyManifestHash);
   const ledgerPath = join(archiveDir, "ledger.json");
   const retirementHash = sha256Bytes(

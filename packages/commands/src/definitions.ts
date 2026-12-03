@@ -11,7 +11,6 @@ import { getWorkflowCommandDefinitions } from "./families/workflow.js";
 import { getStoreCommandDefinitions } from "./families/store.js";
 import { getExecutionCommandDefinitions } from "./families/execution.js";
 import { getIssueCommandDefinitions } from "./families/issue.js";
-import { getCatalogCommandDefinitions } from "./families/catalog.js";
 import { getMilestoneCommandDefinitions } from "./families/milestone.js";
 import { getPlanboardCommandDefinitions } from "./families/planboard.js";
 import { getProjectCommandDefinitions } from "./families/project.js";
@@ -151,7 +150,6 @@ const canonicalDefinitions: readonly CommandDefinition[] = [
   ...getPlanboardCommandDefinitions(),
   ...getProjectCommandDefinitions(),
   ...getIssueSyncCommandDefinitions(),
-  ...getCatalogCommandDefinitions(),
   ...getStoreCommandDefinitions(),
   ...getExecutionLedgerCommandDefinitions(),
   ...getExecutionCommandDefinitions(),

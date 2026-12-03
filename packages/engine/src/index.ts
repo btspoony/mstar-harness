@@ -845,14 +845,6 @@ export {
   type MinimalStoreUpgradeResult,
   type OpenCompositeReservation,
 } from "./store-upgrade-minimal.js";
-export {
-  completeCatalogRelocation,
-  preflightUpgrade,
-  readCatalogRelocationReceipt,
-  relocateCatalogHome,
-  type CatalogRelocationPlan,
-  type CatalogRelocationReceipt,
-} from "./catalog-relocation.js";
 // Coordinator-only execution authority: version tokens, registration,
 // current coordinator binding and required workflow/plan reads.
 export type {
@@ -1085,103 +1077,12 @@ export { normalizeRepoRemote, readRepoIdentity } from "./issue-sync/identity.js"
 // No local issue is created, updated or closed.
 export type { IngestContext, IngestEntry, IngestReport } from "./issue-sync/ingest.js";
 export { ingestRecords } from "./issue-sync/ingest.js";
-// Catalog authority: catalog metadata is
-// the DB authority for project/iteration/plan/document identity, locations,
-// relations and archived/superseded lifecycle. No execution status, no
-// projection, no Markdown index.
-export type {
-  CatalogDetail,
-  CatalogDocumentKind,
-  CatalogEntity,
-  CatalogEntityInput,
-  CatalogEntityKind,
-  CatalogEntityPatch,
-  CatalogErrorCode,
-  CatalogFilter,
-  CatalogKey,
-  CatalogLifecycle,
-  CatalogLink,
-  CatalogLinkInput,
-  CatalogOperation,
-  CatalogPage,
-  CatalogReceipt,
-  CatalogRelation,
-  CatalogRootKind,
-} from "./catalog.js";
-export {
-  CatalogError,
-  catalogRootDir,
-  getCatalog,
-  linkCatalogEntities,
-  listCatalog,
-  registerCatalogEntity,
-  updateCatalogEntity,
-} from "./catalog.js";
 // see packages/engine/src/index.ts - // The `{HARNESS_DIR}/planboard.md` grammar and the findings `mstar planboard
 // check` reports. Pointers only: the planboard holds no state, and its read
 // touches the issue store without writing either side.
 export type { PlanboardFinding, PlanboardFindingCode, PlanboardFindings } from "./planboard.js";
+export { STORE_ROOT_KINDS, storeRootDir, type StoreRootKind } from "./store-roots.js";
 export { PLANBOARD_FINDING_CODES, PLANBOARD_FILE, PLANBOARD_SECTION_CAP, checkPlanboard, parsePlanboard } from "./planboard.js";
-// Catalog import/discovery/portability: discovery is a read-only proposal,
-// import applies a reviewed plan through the catalog domain verbs, export is
-// versioned transport. The CLI family
-// (contract §2 `mstar catalog ...`) consumes exactly this surface.
-export type {
-  CatalogExport,
-  CatalogImportConflict,
-  CatalogImportDrift,
-  CatalogImportEntityMapping,
-  CatalogImportEntityProposal,
-  CatalogImportErrorCode,
-  CatalogImportEvidence,
-  CatalogImportInput,
-  CatalogImportLinkProposal,
-  CatalogImportPartialState,
-  CatalogImportPlan,
-  CatalogImportProvenance,
-  CatalogImportReceipt,
-  CatalogImportReviewedLink,
-  CatalogImportRetirementSection,
-  CatalogImportSourceDigest,
-  CatalogImportUnknown,
-  CatalogImportUnknownCode,
-  CatalogImportVerification,
-} from "./catalog-import.js";
-export {
-  CATALOG_EXPORT_VERSION,
-  CATALOG_IMPORT_PLAN_VERSION,
-  CatalogImportError,
-  catalogExportToInputs,
-  discoverCatalog,
-  exportCatalog,
-  importCatalog,
-  planCatalogImport,
-  verifyCatalogImport,
-} from "./catalog-import.js";
-// Legacy registration-journal recovery: the ONE service that lists, aborts and
-// purges a half-written journal created before the ACTIVE-only cutover.
-// ADDITIVE export: the engine package's exports map is the only reachable
-// surface for the CLI transport and for the readers that must refuse a pending
-// operation.
-export type {
-  CatalogExecutionAbort,
-  CatalogExecutionBinding,
-  CatalogExecutionBindingKind,
-  CatalogExecutionKind,
-  CatalogExecutionPhase,
-  CatalogRegistrationErrorCode,
-  PendingCatalogRegistration,
-  PurgeCatalogRegistrationReceipt,
-} from "./catalog-registration.js";
-export {
-  CATALOG_REGISTRATION_JOURNAL_VERSION,
-  CatalogRegistrationError,
-  abortCatalogExecution,
-  assertCatalogExecutionCommitted,
-  listPendingCatalogRegistrations,
-  readCatalogRevisions,
-  purgeCatalogRegistration,
-} from "./catalog-registration.js";
 export {
   assertRegisteredCompassDocument,
   assertRegisteredPlanDocuments,
@@ -1196,10 +1097,10 @@ export {
   type RegistrationRequest,
   type RegistrationWorkflow,
 } from "./execution-registration-request.js";
-export { registerShippedCatalogExecution } from "./execution-registration.js";
+export { registerShippedExecution } from "./execution-registration.js";
 // Section 7 the ACTIVE registration route: the ONE verb that publishes the
 // execution lifecycle it registers — header, registry membership, plan rows,
-// sealed frozen inputs and the operation receipt. `registerShippedCatalogExecution`
+// sealed frozen inputs and the operation receipt. `registerShippedExecution`
 // (execution-registration.ts) composes onto the atomic
 // `commitExecutionRegistration`, deriving the root creation token internally;
 // identity is transport-resolved. No document registry, delta, binding or

@@ -1,5 +1,6 @@
 /** see packages/engine/src/store-read.ts - store-read.ts -- the issue-store READ boundary (state-projection-contract §6). One request = one read handle (`withStoreRead`): an optional lazy projection refresh for the views that need projected execution rows, then every view query inside ONE read transaction over committed store data. The view readers return DTOs only -- no source JSON is read or parsed here, and no filesystem probe happens in a view (source I/O is isolated in the projection refresh boundary, `refreshProjections`). Why the view SQL is written out here instead of calling `listIssues` / `getIssue` / `listCatalog`: those functions each open their OWN connection, which would break both contract §6 requirements -- "one store handle per request" and one transaction that sees issue, catalog and projection rows at the same point in time. The issue readers below therefore mirror `issue.ts` (`LAST_ACTIVITY_SQL`, `bindFilter`, `listIssues`, `getIssue`) statement for statement, and `store-read.test.ts` pins the two readers to the same answer so a future change to one side cannot drift silently. Refusals reuse the frozen vocabulary: `store.not-active` for a staged store, the issue domain's `issue.not-found` for an absent issue, and the engine's `SddScriptError(…, 2)` usage failure (the CLI's exit-2 / HTTP-400 class) for a request shape the contract does not define -- an unknown view, a missing required filter or an out-of-range page. */
-import type { CatalogDocumentKind, CatalogEntityKind, CatalogLifecycle, CatalogRootKind, CatalogKey } from "./catalog.js";
+import type { DocumentKind, DocumentLifecycle } from "./documents.js";
+import type { StoreRootKind } from "./store-roots.js";
 import {
   assertExecutionSelection,
   readExecutionAuthority,
@@ -53,6 +54,13 @@ import { ExecutionError } from "./execution-store.js";
 import type { AuthorityVerdict } from "./recovery-intent.js";
 import { SWITCHED_NOT_PRESENTED_SQL, assertPresented } from "./cross-authority-move.js";
 import { WORKFLOW_TERMINAL_STATUSES } from "./workflow.js";
+
+/** The identity vocabulary a dashboard DTO discloses: `(kind, id)` pairs. */
+type CatalogEntityKind = "project" | "iteration" | "plan" | "document";
+type CatalogKey = { kind: CatalogEntityKind; id: string };
+type CatalogDocumentKind = DocumentKind;
+type CatalogLifecycle = DocumentLifecycle;
+type CatalogRootKind = StoreRootKind;
 
 /** Refusal codes the read boundary itself raises (both already frozen). */
 export type StoreReadErrorCode = "store.not-active";
@@ -174,10 +182,10 @@ export type CatalogIdentityDTO = {
   id: string;
   title: string;
   description: string | null;
-  rootKind: CatalogRootKind | null;
+  rootKind: StoreRootKind | null;
   relativePath: string | null;
   documentKind: CatalogDocumentKind | null;
-  lifecycle: CatalogLifecycle;
+  lifecycle: DocumentLifecycle;
   revision: number;
   registeredAt: string | null;
   updatedAt: string | null;
@@ -321,9 +329,9 @@ export type IterationListDTO = { items: IterationDTO[]; total: number; attributi
 /** One project and its current open-issue count. A registered project row carries its identity; an issue-only fallback row does not invent one. */
 export type ProjectListItem = {
   project: Pick<CatalogIdentityDTO, "id" | "title" | "description"> & {
-    lifecycle: CatalogLifecycle | null;
+    lifecycle: DocumentLifecycle | null;
     kind?: "project";
-    rootKind?: CatalogRootKind;
+    rootKind?: StoreRootKind;
     relativePath?: string | null;
     documentKind?: CatalogDocumentKind | null;
     revision?: number;
@@ -1481,10 +1489,10 @@ type IdentityRow = {
   id: string;
   title: string;
   description: string | null;
-  root_kind: CatalogRootKind;
+  root_kind: StoreRootKind;
   relative_path: string;
   document_kind: CatalogDocumentKind | null;
-  lifecycle: CatalogLifecycle;
+  lifecycle: DocumentLifecycle;
   revision: number;
   registered_at: string;
   updated_at: string;
@@ -1544,7 +1552,7 @@ function readProjectListOn(db: StoreDb): ProjectListDTO {
       title: string | null;
       description: string | null;
       relative_path: string | null;
-      lifecycle: CatalogLifecycle | null;
+      lifecycle: DocumentLifecycle | null;
       revision: number | null;
       registered_at: string | null;
       updated_at: string | null;
@@ -1622,7 +1630,7 @@ function projectRowOn(db: StoreDb, projectId: string): ProjectListDTO["items"][n
         title: string;
         description: string | null;
         relative_path: string;
-        lifecycle: CatalogLifecycle;
+        lifecycle: DocumentLifecycle;
         revision: number;
         registered_at: string;
         updated_at: string;

@@ -26,7 +26,7 @@ import {
   type ProviderOnlyIssue,
   type Severity,
 } from "./issue.js";
-import type { CatalogDocumentKind } from "./catalog.js";
+import type { DocumentKind } from "./documents.js";
 import { MilestoneError, type MilestoneNamesRead, type MilestoneRead, type ProjectMilestoneDTO } from "./milestone-store.js";
 import { StoreError, type StoreContext } from "./store-db.js";
 
