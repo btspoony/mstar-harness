@@ -142,7 +142,12 @@ export function listDocuments(context: StoreContext, options: ListDocumentsOptio
 
 /** Read one document in full: its summary plus parsed frontmatter and body. */
 export function getDocument(context: StoreContext, ref: DocumentRef): DocumentDetail {
-  const root = corpusRoot(documentRoot(context, ref.rootKind));
+  const configured = documentRoot(context, ref.rootKind);
+  const root = corpusRoot(configured);
+  // Containment is a property of the reference, not of the root's existence:
+  // an ABSENT root must not turn an escaping reference into an absent document.
+  // A symlinked root keeps its own refusal first (discovery never follows it).
+  if (root.state === "missing") documentTarget(resolve(configured), null, ref);
   if (root.state === "symlink") {
     throw new DocumentError("document.symlink-refused", `the ${ref.rootKind} root is a symlink; discovery never follows symlinks, so declare a real directory`);
   }

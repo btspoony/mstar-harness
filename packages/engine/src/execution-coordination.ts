@@ -1329,6 +1329,14 @@ async function runResidualComposite(
     const resuming = hasPreparedCompositeIntent(tx, key);
     if (!resuming) assertRunningWorkflow(witness);
     if (!freshness.current) throw stalePlanRowRefusal(witness, freshness, composite.kind);
+    // A FRESH composite proves the frozen Git inputs before it reserves an
+    // intent or applies a collaboration effect. A resumed composite already
+    // applied its effect and must still be able to finalize it (partial-effect
+    // recovery), and a committed receipt replayed above never reaches here.
+    if (!resuming) {
+      const pin = readExecutionSealedInput(tx, witness.workflowId, witness.planId).pin;
+      if (pin !== null) assertExecutionInputPin(planCheckoutRoot(context, witness.view.plan as PlanRow), pin);
+    }
     const intent: CompositeIntent = {
       key,
       kind: composite.kind,

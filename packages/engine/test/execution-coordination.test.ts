@@ -860,6 +860,24 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
     expect(refusal.code).toBe("document.path-refused");
   });
 
+  test("refuses an escaping reference even when its corpus root is absent", async () => {
+    const fixture = await seededWorkflow("pin-escape-missing-root");
+    // No specs root exists in this workspace, so the reference must be decided
+    // by containment alone rather than reported as an absent document.
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "../outside.md" });
+
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-escape-missing-root-1", undefined));
+    expect(refusal.code).toBe("document.path-refused");
+  });
+
+  test("skips an absent in-root document when its corpus root is absent", async () => {
+    const fixture = await seededWorkflow("pin-missing-root");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "spec.md" });
+
+    const receipt = await preparePlan(fixture, OWN_PLAN, "pin-missing-root-1", undefined);
+    expect(receipt.data.frozenInput).toBeNull();
+  });
+
   test("refuses a declared input reached through a symlink", async () => {
     const fixture = await seededWorkflow("pin-symlink");
     const specs = join(workspaceOf(fixture), "docs", "specs");
@@ -1064,6 +1082,63 @@ describe("execution-residual: §3/§4.1 DB residual-add and residual-close", () 
       collaboration: { ...issueBefore.collaboration, asOf: "same" },
     });
     expect(footprint(context)).toEqual(before);
+  });
+
+  test("a fresh residual operation refuses an unproven pin, while its committed receipt replays", async () => {
+    const fixture = await seededWorkflow("residual-pin");
+    const { context } = fixture;
+    commitSpec(fixture, "residual-spec.md", "# Residual spec\n");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/residual-spec.md" });
+    await preparePlan(fixture, OWN_PLAN, "prepare-residual-pin", undefined);
+    const add = async (operationId: string, entries: Array<ReturnType<typeof finding>>) =>
+      residualAddExecutionPlan(domainContext(context, fixture.coordinatorCaller), {
+        operationId,
+        session: fixture.coordinator,
+        expected: await planTokenOf(fixture, OWN_PLAN),
+        planId: OWN_PLAN,
+        operation: { kind: "residual-add", entries },
+      });
+    const first = await residualAddExecutionPlan(domainContext(context, fixture.coordinatorCaller), {
+      operationId: "residual-pin-add",
+      session: fixture.coordinator,
+      expected: await planTokenOf(fixture, OWN_PLAN),
+      planId: OWN_PLAN,
+      operation: { kind: "residual-add", entries: [finding()] },
+    });
+    expect(first.replayed).toBe(false);
+    const issuesBefore = await linkedPlanIssues(context, OWN_PLAN);
+    expect(issuesBefore).toHaveLength(1);
+
+    const pin = first.data.frozenInput!;
+    const setStoredPin = (stored: unknown): void => {
+      withRaw(context, (db) => {
+        db.prepare("update execution_inputs set input_pin_json = ? where workflow_id = ? and plan_id = ?")
+          .run(JSON.stringify(stored), WORKFLOW_ID, OWN_PLAN);
+      });
+    };
+
+    // A changed blob and an unavailable commit both refuse BEFORE a reservation
+    // or any collaboration effect: no second issue appears.
+    setStoredPin({ commit: pin.commit, inputs: [{ path: pin.inputs[0]!.path, sha256: "0".repeat(64) }] });
+    const changed = await refusalOf(() => add("residual-pin-changed", [finding({ occurrenceKey: "occ-changed", rootCauseKey: "rc-changed" })]));
+    expect(changed.code).toBe("execution.input-pin-conflict");
+    expect(await linkedPlanIssues(context, OWN_PLAN)).toEqual(issuesBefore);
+
+    setStoredPin({ commit: "f".repeat(40), inputs: pin.inputs });
+    const unavailable = await refusalOf(() => add("residual-pin-unavailable", [finding({ occurrenceKey: "occ-unavailable", rootCauseKey: "rc-unavailable" })]));
+    expect(unavailable.code).toBe("execution.input-pin-conflict");
+    expect(await linkedPlanIssues(context, OWN_PLAN)).toEqual(issuesBefore);
+
+    // Receipt-first: the committed residual still replays its recorded receipt.
+    const replay = await residualAddExecutionPlan(domainContext(context, fixture.coordinatorCaller), {
+      operationId: "residual-pin-add",
+      session: fixture.coordinator,
+      expected: await planTokenOf(fixture, OWN_PLAN),
+      planId: OWN_PLAN,
+      operation: { kind: "residual-add", entries: [finding()] },
+    });
+    expect(replay.replayed).toBe(true);
+    expect(await linkedPlanIssues(context, OWN_PLAN)).toHaveLength(issuesBefore.length);
   });
 });
 
