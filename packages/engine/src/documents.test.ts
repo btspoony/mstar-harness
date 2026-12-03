@@ -1,0 +1,213 @@
+/**
+ * documents.test.ts -- proof for Git-backed document discovery.
+ *
+ * The suite runs against the real module, the real path resolvers and real Git
+ * checkouts in per-test temporary workspaces. No store, no mock filesystem.
+ *
+ * Run with `bun test packages/engine/src/documents.test.ts`.
+ */
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, describe, expect, test } from "bun:test";
+import { getDocument, listDocuments, DocumentError, type DocumentErrorCode, type DocumentRef } from "./documents.js";
+import type { StoreContext } from "./store-db.js";
+
+const ROOT = mkdtempSync(join(tmpdir(), "mstar-documents-"));
+
+afterAll(() => {
+  rmSync(ROOT, { recursive: true, force: true });
+});
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+
+/** A temp workspace with a `.mstar` harness and a real Git checkout. */
+function workspace(name: string): { context: StoreContext; root: string } {
+  const root = realpathSync(mkdtempSync(join(ROOT, name)));
+  const harness = join(root, ".mstar");
+  mkdirSync(harness, { recursive: true });
+  writeFileSync(join(root, ".mstarc"), "[config]\nknowledge_dir=docs/knowledge\nspecs_dir=docs/specs\nadr_dir=docs/adr\n");
+  // The process-only roots stay local, exactly as the harness layout ignores them.
+  writeFileSync(join(root, ".gitignore"), ".mstar/\n");
+  git(root, "init", "-q");
+  git(root, "config", "user.name", "documents fixture");
+  git(root, "config", "user.email", "documents@example.invalid");
+  return { context: { harnessDir: harness }, root };
+}
+
+function writeDocument(root: string, relativePath: string, content: string): string {
+  const absolute = join(root, relativePath);
+  mkdirSync(dirname(absolute), { recursive: true });
+  writeFileSync(absolute, content);
+  return absolute;
+}
+
+function commitAll(root: string): string {
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "fixture", "--no-gpg-sign");
+  return git(root, "rev-parse", "HEAD");
+}
+
+function refusalCode(context: StoreContext, ref: DocumentRef): DocumentErrorCode {
+  try {
+    getDocument(context, ref);
+  } catch (error) {
+    if (error instanceof DocumentError) return error.code;
+    throw error;
+  }
+  throw new Error("expected DocumentError");
+}
+
+describe("listDocuments", () => {
+  test("discovers knowledge, spec and ADR documents from the configured roots", () => {
+    const { context, root } = workspace("roots");
+    writeDocument(root, "docs/knowledge/pattern.md", "# Pattern\n");
+    writeDocument(root, "docs/specs/architecture.md", "# Architecture\n");
+    writeDocument(root, "docs/adr/proposed/decision.md", "# Decision\n");
+    writeDocument(root, "docs/knowledge/README.md", "# Navigation\n");
+
+    expect(listDocuments(context).map((document) => [document.rootKind, document.path])).toEqual([
+      ["knowledge", "docs/knowledge/pattern.md"],
+      ["specs", "docs/specs/architecture.md"],
+      ["adr", "docs/adr/proposed/decision.md"],
+    ]);
+  });
+
+  test("reports the Git commit the roots were read at and hashes the file bytes", () => {
+    const { context, root } = workspace("git-facts");
+    const absolute = writeDocument(root, "docs/knowledge/pattern.md", "# Pattern\n");
+    const head = commitAll(root);
+
+    const [document] = listDocuments(context, { rootKinds: ["knowledge"] });
+    expect(document?.commit).toBe(head);
+    expect(document?.sha256).toBe(createHash("sha256").update(readFileSync(absolute)).digest("hex"));
+  });
+
+  test("derives title, description, lifecycle and document kind from path and frontmatter", () => {
+    const { context, root } = workspace("metadata");
+    writeDocument(root, "docs/knowledge/declared.md", "---\ntitle: Declared title\ndescription: A short note.\nlifecycle: archived\n---\n\n# Body heading\n");
+    writeDocument(root, "docs/knowledge/heading.md", "# Heading title\n");
+    writeDocument(root, "docs/knowledge/plain-note.md", "no heading here\n");
+    writeDocument(root, "docs/knowledge/guide.md", "---\ndocument_kind: guide\n---\n# Guide\n");
+    writeDocument(root, "docs/specs/contract.md", "# Contract\n");
+
+    const byPath = new Map(listDocuments(context).map((document) => [document.path, document]));
+    expect(byPath.get("docs/knowledge/declared.md")).toMatchObject({
+      title: "Declared title",
+      description: "A short note.",
+      lifecycle: "archived",
+      documentKind: "knowledge",
+    });
+    expect(byPath.get("docs/knowledge/heading.md")?.title).toBe("Heading title");
+    expect(byPath.get("docs/knowledge/heading.md")?.lifecycle).toBeUndefined();
+    expect(byPath.get("docs/knowledge/plain-note.md")?.title).toBe("plain-note");
+    expect(byPath.get("docs/knowledge/guide.md")?.documentKind).toBe("guide");
+    expect(byPath.get("docs/specs/contract.md")?.documentKind).toBe("spec");
+  });
+
+  test("reads plans and iteration compass documents from their configured roots", () => {
+    const { context, root } = workspace("process-roots");
+    writeDocument(root, ".mstar/plans/sample-plan.md", "# Plan\n");
+    writeDocument(root, ".mstar/iterations/iter-1/delivery-compass.md", "# Compass\n");
+    writeDocument(root, ".mstar/iterations/iter-1/guides/how-to.md", "# How to\n");
+
+    const documents = listDocuments(context, { rootKinds: ["plans", "iterations"] });
+    expect(documents.map((document) => [document.path, document.documentKind])).toEqual([
+      [".mstar/plans/sample-plan.md", "plan"],
+      [".mstar/iterations/iter-1/delivery-compass.md", "compass"],
+      [".mstar/iterations/iter-1/guides/how-to.md", "other"],
+    ]);
+    // A root Git does not track never licenses a commit label.
+    expect(documents.map((document) => document.commit)).toEqual([null, null, null]);
+  });
+
+  test("keeps a root declared outside the repository discoverable with no commit", () => {
+    const { context, root } = workspace("external");
+    const external = realpathSync(mkdtempSync(join(ROOT, "external-corpus-")));
+    writeDocument(external, "notes/pattern.md", "# External pattern\n");
+    writeFileSync(join(root, ".mstarc"), `[config]\nknowledge_dir=${external}\nspecs_dir=docs/specs\nadr_dir=docs/adr\n`);
+
+    const [document] = listDocuments(context, { rootKinds: ["knowledge"] });
+    expect(document?.commit).toBeNull();
+    expect(document?.path).toBe(join(external, "notes/pattern.md"));
+    expect(document?.title).toBe("External pattern");
+    expect(getDocument(context, { rootKind: "knowledge", path: document!.path }).sha256).toBe(document!.sha256);
+  });
+
+  test("orders documents deterministically and skips symlinks and navigation files", () => {
+    const { context, root } = workspace("ordering");
+    writeDocument(root, "docs/knowledge/zeta.md", "# Zeta\n");
+    writeDocument(root, "docs/knowledge/alpha.md", "# Alpha\n");
+    writeDocument(root, "docs/knowledge/nested/beta.md", "# Beta\n");
+    writeDocument(root, "docs/knowledge/index.md", "# Index\n");
+    writeDocument(root, "docs/specs/spec.md", "# Spec\n");
+    symlinkSync(join(root, "docs/knowledge/alpha.md"), join(root, "docs/knowledge/linked.md"));
+
+    expect(listDocuments(context).map((document) => document.path)).toEqual([
+      "docs/knowledge/alpha.md",
+      "docs/knowledge/nested/beta.md",
+      "docs/knowledge/zeta.md",
+      "docs/specs/spec.md",
+    ]);
+  });
+
+  test("sees an edit without any registration step and labels only committed, clean bytes", () => {
+    const { context, root } = workspace("edits");
+    writeDocument(root, "docs/knowledge/pattern.md", "# First\n");
+    expect(listDocuments(context, { rootKinds: ["knowledge"] })[0]?.commit).toBeNull();
+
+    const head = commitAll(root);
+    const committed = listDocuments(context, { rootKinds: ["knowledge"] })[0]!;
+    expect(committed.title).toBe("First");
+    expect(committed.commit).toBe(head);
+
+    writeDocument(root, "docs/knowledge/pattern.md", "# Second\n");
+    const edited = listDocuments(context, { rootKinds: ["knowledge"] })[0]!;
+    expect(edited.title).toBe("Second");
+    expect(edited.commit).toBeNull();
+    expect(edited.sha256).not.toBe(committed.sha256);
+  });
+});
+
+describe("getDocument", () => {
+  test("returns parsed frontmatter and body for a discovered document", () => {
+    const { context, root } = workspace("detail");
+    writeDocument(root, "docs/knowledge/pattern.md", "---\ntitle: Declared\ntags:\n  - one\n---\n\nBody line\n");
+
+    const detail = getDocument(context, { rootKind: "knowledge", path: "docs/knowledge/pattern.md" });
+    expect(detail.title).toBe("Declared");
+    expect(detail.frontmatter["tags"]).toEqual(["one"]);
+    expect(detail.body).toContain("Body line");
+    expect(detail.body).not.toContain("title: Declared");
+  });
+
+  test("refuses a missing file or missing root with document.missing", () => {
+    const { context, root } = workspace("missing");
+    writeDocument(root, "docs/knowledge/real.md", "# Real\n");
+
+    expect(refusalCode(context, { rootKind: "knowledge", path: "docs/knowledge/absent.md" })).toBe("document.missing");
+    expect(refusalCode(context, { rootKind: "specs", path: "docs/specs/absent.md" })).toBe("document.missing");
+  });
+
+  test("refuses a symlink instead of following it", () => {
+    const { context, root } = workspace("symlink");
+    writeDocument(root, "docs/knowledge/real.md", "# Real\n");
+    symlinkSync(join(root, "docs/knowledge/real.md"), join(root, "docs/knowledge/linked.md"));
+
+    expect(refusalCode(context, { rootKind: "knowledge", path: "docs/knowledge/linked.md" })).toBe("document.symlink-refused");
+  });
+
+  test("refuses a path outside the referenced root", () => {
+    const { context, root } = workspace("escape");
+    writeDocument(root, "docs/knowledge/real.md", "# Real\n");
+    writeDocument(root, "docs/specs/contract.md", "# Contract\n");
+
+    expect(refusalCode(context, { rootKind: "knowledge", path: "docs/specs/contract.md" })).toBe("document.path-refused");
+    expect(refusalCode(context, { rootKind: "knowledge", path: "docs/knowledge/../../outside.md" })).toBe("document.path-refused");
+    expect(refusalCode(context, { rootKind: "knowledge", path: "" })).toBe("document.path-refused");
+  });
+});
