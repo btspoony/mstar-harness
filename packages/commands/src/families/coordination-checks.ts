@@ -75,8 +75,8 @@ export function getCoordinationChecksCommandDefinitions(): readonly CommandDefin
     }),
     command({
       id: "iteration.gate",
-      cli: { path: ["iteration", "gate"], aliases: [], arguments: [], options: [{ key: "workflow", flags: "--workflow <id>", required: true }, { key: "compass", flags: "--compass <path>", required: false }, { key: "phase", flags: "--phase <n>", required: false }, { key: "harness", flags: "--harness <path>", required: false }, { key: "branch", flags: "--branch <branch>", required: false }, { key: "integration", flags: "--integration <branch>", required: false }, { key: "target", flags: "--target <branch>", required: false }] },
-      input: z.object({ workflow: z.string().min(1), compass: z.string().optional(), phase: z.string().optional(), harness: z.string().optional(), branch: z.string().optional(), integration: z.string().optional(), target: z.string().optional() }), output, effects: ["read", "validate"], description: "Evaluate the iteration phase transition gate without mutation.",
+      cli: { path: ["iteration", "gate"], aliases: [], arguments: [], options: [{ key: "workflow", flags: "--workflow <id>", required: true }, { key: "compass", flags: "--compass <path>", required: false }, { key: "phase", flags: "--phase <n>", required: false }, { key: "harness", flags: "--harness <path>", required: false }, { key: "branch", flags: "--branch <branch>", required: false }, { key: "target", flags: "--target <branch>", required: false }] },
+      input: z.object({ workflow: z.string().min(1), compass: z.string().optional(), phase: z.string().optional(), harness: z.string().optional(), branch: z.string().optional(), target: z.string().optional() }), output, effects: ["read", "validate"], description: "Evaluate the iteration phase transition gate without mutation.",
       async execute(input, context) {
         const id = "iteration.gate";
         try {
@@ -105,7 +105,6 @@ export function getCoordinationChecksCommandDefinitions(): readonly CommandDefin
           const compassText = readFileSync(compassPath, "utf8");
           const base = evaluatePhaseGate(snapshot, parseCompassFrontmatterText(compassText, compassPath), {
             currentBranch: input.branch,
-            specIntegrationBranch: input.integration,
             prBaseBranch: input.target,
           });
           // The layer-publication reminder joins this gate's checks rather than

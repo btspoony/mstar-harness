@@ -245,11 +245,10 @@ function cleanupClaims(snapshot: WorkflowSnapshot, field: "branch" | "path", val
   const pathKey = (candidate: string) => {
     try { return fs.realpathSync(candidate); } catch { return path.resolve(candidate); }
   };
-  if (field === "branch" && snapshot.branch?.integration === value) claims.push({ workflowId: snapshot.id });
   // see skills/mstar-iteration/references/pr-stack.md — a layer ref names its
   // owning workflow; no planId, so merged evidence reads branch.target.
   if (field === "branch" && LAYER_REF.exec(value)?.[1] === snapshot.id) claims.push({ workflowId: snapshot.id });
-  if (field === "path" && [snapshot.integration_worktree_path, (snapshot as WorkflowSnapshot & { control_worktree_path?: string }).control_worktree_path].some((candidate) => typeof candidate === "string" && pathKey(candidate) === pathKey(value))) claims.push({ workflowId: snapshot.id });
+  if (field === "path" && typeof snapshot.delivery_worktree_path === "string" && pathKey(snapshot.delivery_worktree_path) === pathKey(value)) claims.push({ workflowId: snapshot.id });
   for (const row of snapshot.plans as unknown as Record<string, unknown>[]) {
     const meta = row.metadata as Record<string, unknown> | undefined;
     const matches = field === "branch"
@@ -364,7 +363,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const remoteCandidates: { branch: string; tip: string; base: string | undefined }[] = [];
   const bases = new Set(snapshots.flatMap((snapshot) => [
     snapshot.branch?.base,
-    snapshot.branch?.integration,
+    snapshot.delivery?.head_ref,
     snapshot.branch?.target,
   ].filter((base): base is string => typeof base === "string" && base !== "")));
   const baseOids = new Map<string, string>();
@@ -378,7 +377,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       if (!(input.allWorkflows || claims.some((claim) => claim.workflowId === input.workflow))) continue;
       const owner = cleanupOwner(claims, snapshots);
       const ownerSnapshot = snapshots.find((snapshot) => snapshot.id === owner?.workflowId);
-      const base = owner?.planId && ownerSnapshot?.type === "iteration" ? ownerSnapshot.branch?.integration : ownerSnapshot?.branch?.target;
+      const base = owner?.planId && ownerSnapshot?.type === "iteration" ? ownerSnapshot.delivery?.head_ref : ownerSnapshot?.branch?.target;
       targets.push({ kind: "remote-branch", ref: fullName!, branch, tip: tip ?? "", owner });
       remoteCandidates.push({ branch, tip: tip ?? "", base });
     }
@@ -486,7 +485,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const facts: CleanupFacts = { targets, worktrees: records, snapshots, defaultBranch, mergedLocalBranches, remoteEvidence, openPullRequestBases, openPullRequestProbeRefs: layerBranches };
   const plan = planWorktreeCleanup(selected, facts);
   if (!input.apply) return ok("worktree.cleanup", { workflow: input.workflow, dryRun: true, decisions: plan, probeNotes });
-  const evidenceBaseBranches = new Set(snapshots.flatMap((snapshot) => [snapshot.branch?.integration, snapshot.branch?.target]).filter((value): value is string => Boolean(value)).map(shortBranchName));
+  const evidenceBaseBranches = new Set(snapshots.flatMap((snapshot) => [snapshot.delivery?.head_ref, snapshot.branch?.target]).filter((value): value is string => Boolean(value)).map(shortBranchName));
   const deferred = new Set(plan.filter((row) => row.kind === "worktree" && row.verdict === "remove" && records.some((wt) => wt.path === row.ref && wt.branch !== null && evidenceBaseBranches.has(wt.branch))).map(({ ref }) => ref));
   for (const row of plan) if (row.kind === "worktree" && row.verdict === "remove" && !deferred.has(row.ref) && !records.find((wt) => wt.path === row.ref)?.isMain) {
     await git(invocation, ["worktree", "remove", row.ref], main.root);
@@ -504,7 +503,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const deleteBranchRow = async (row: { ref: string }): Promise<void> => {
     const target = targets.find((candidate) => candidate.kind === "local-branch" && candidate.ref === row.ref);
     const ownerSnapshot = snapshots.find((snapshot) => snapshot.id === target?.owner?.workflowId);
-    const base = target?.owner?.planId && ownerSnapshot?.type === "iteration" ? ownerSnapshot.branch?.integration : ownerSnapshot?.branch?.target;
+    const base = target?.owner?.planId && ownerSnapshot?.type === "iteration" ? ownerSnapshot.delivery?.head_ref : ownerSnapshot?.branch?.target;
     const sameNamed = base === undefined ? undefined : records.find((wt) => wt.branch === shortBranchName(base) && fs.existsSync(wt.path))?.path;
     const deletionCwd = sameNamed !== undefined && base !== undefined && base.startsWith("refs/remotes/")
       ? ((await processReply(invocation, ["git", "merge-base", "--is-ancestor", target?.tip ?? row.ref, "HEAD"], sameNamed)).exitCode === 0 ? sameNamed : main.root)

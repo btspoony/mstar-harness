@@ -591,7 +591,7 @@ function schema() {
     operationId: z.string().min(1).optional(), authorizationRef: z.string().min(1).optional(), input: z.unknown().optional(),
     phase: z.string().min(1).optional(), status: z.string().min(1).optional(), path: z.string().min(1).optional(),
     compass: z.string().min(1).optional(), policy: z.unknown().optional(), json: z.boolean().optional(),
-    row: z.array(z.unknown()).optional(), branchBase: z.string().min(1).optional(), branchIntegration: z.string().min(1).optional(),
+    row: z.array(z.unknown()).optional(), branchBase: z.string().min(1).optional(),
     branchTargetIteration: z.string().min(1).optional(), compassRef: z.string().min(1).optional(),
   });
 }
@@ -1216,10 +1216,10 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
       } : {}),
     }, transition.name === "execution-policy" ? { policy: workflowExecutionPolicySchema } : {}));
   }
-  defs.push(makeDefinition("iteration.register", "Register a create-only iteration workflow with its branch anchors and Todo rows.", "write", ["workflow", "compassRef", "branchBase", "branchIntegration", "branchTargetIteration", "row", "project", "startedAt", "harness", "expect", "operation"], async (input, context) => {
+  defs.push(makeDefinition("iteration.register", "Register a create-only iteration workflow with its branch anchors and Todo rows.", "write", ["workflow", "compassRef", "branchBase", "branchTargetIteration", "row", "project", "startedAt", "harness", "expect", "operation"], async (input, context) => {
     try {
-      if (input.workflow === undefined || input.workflow.trim() === "" || input.compassRef === undefined || input.compassRef.trim() === "" || input.branchBase === undefined || input.branchBase.trim() === "" || input.branchIntegration === undefined || input.branchIntegration.trim() === "" || input.branchTargetIteration === undefined || input.branchTargetIteration.trim() === "" || input.row === undefined || input.row.length === 0) {
-        return refusalEnvelope({ command: "iteration.register", status: "usage", code: "command.invalid-input", exitCode: 2, message: "workflow, compassRef, all branch anchors and rows are required" });
+      if (input.workflow === undefined || input.workflow.trim() === "" || input.compassRef === undefined || input.compassRef.trim() === "" || input.branchBase === undefined || input.branchBase.trim() === "" || input.branchTargetIteration === undefined || input.branchTargetIteration.trim() === "" || input.row === undefined || input.row.length === 0) {
+        return refusalEnvelope({ command: "iteration.register", status: "usage", code: "command.invalid-input", exitCode: 2, message: "workflow, compassRef, both branch anchors (base, target) and rows are required" });
       }
       const rows = input.row.map((value) => {
         if (typeof value !== "string") return value;
@@ -1243,7 +1243,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
       // project record, and every value becomes one `belongs-to` catalog link
       // through the producer's derived delta.
       const projects = input.project === undefined ? undefined : Array.isArray(input.project) ? input.project : [input.project];
-      const workflow: CatalogExecutionWorkflow = { kind: "iteration", workflowId: input.workflow, options: { harnessDir, compassRef: input.compassRef, branch: { base: input.branchBase, integration: input.branchIntegration, target: input.branchTargetIteration }, rows: rows as never[], ...(projects === undefined ? {} : { projects }), ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }) } };
+      const workflow: CatalogExecutionWorkflow = { kind: "iteration", workflowId: input.workflow, options: { harnessDir, compassRef: input.compassRef, branch: { base: input.branchBase, target: input.branchTargetIteration }, rows: rows as never[], ...(projects === undefined ? {} : { projects }), ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }) } };
       const identity = withLeafSeat(
         (context.executionIdentity ?? {
           source: context.host === undefined ? "local" : "host",

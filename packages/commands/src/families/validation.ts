@@ -249,8 +249,6 @@ function activeGraphLifecycleBranches(graph: ExecutionState): ActiveLifecycleBra
   const branches = new Map<string, ActiveLifecycleBranch>();
   for (const workflow of graph.workflows) {
     const workflowId = workflow.state.id;
-    const integration = workflow.state.branch?.integration;
-    if (typeof integration === "string" && integration.trim() !== "") branches.set(`${workflowId}\0`, { branch: integration, workflowId, planId: null });
     for (const view of workflow.plans) {
       const metadata = view.plan.metadata;
       if (!isPlainRecord(metadata)) continue;
@@ -1105,7 +1103,7 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
             workflowType: registered.state.type,
             workflowId: workflow,
             branch: registered.state.branch ?? {},
-            integrationWorktreePath: typeof registered.state.integration_worktree_path === "string" ? registered.state.integration_worktree_path : undefined,
+            deliveryWorktreePath: typeof registered.state.delivery_worktree_path === "string" ? registered.state.delivery_worktree_path : undefined,
             mainWorktree: readMainWorktree(context.cwd),
             lifecycleBranches: activeGraphLifecycleBranches(graph),
             integrationLease: registered.integrationLease ?? undefined,
@@ -1130,10 +1128,9 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
         const selectedIntegration = input.integration ?? input.control;
         const gate = l1PreDispatchCheck({
           workflowType: registered.state.type,
-          integrationWorktreePath: selectedIntegration !== undefined
+          deliveryWorktreePath: selectedIntegration !== undefined
             ? path.resolve(selectedIntegration)
-            : typeof registered.state.integration_worktree_path === "string" ? registered.state.integration_worktree_path : "",
-          integrationBranch: String(branch.integration ?? ""),
+            : typeof registered.state.delivery_worktree_path === "string" ? registered.state.delivery_worktree_path : "",
           mainWorktree: { root: primary, branch: mainBranch.stdout.trim() },
           expectedMainBranch: input.mainBranch ?? String(branch.base ?? ""),
           lifecycleBranches,
