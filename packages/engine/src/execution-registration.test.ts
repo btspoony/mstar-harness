@@ -520,6 +520,83 @@ describe("execution-registration", () => {
     expect(await footprint(fixture.context)).toEqual(accepted);
   });
 
+  test("registration-replays-a-committed-plan-whose-document-was-deleted", async () => {
+    const fixture = await activeFixture("plan-document-deleted");
+    const reviewed = planRequest({ context: fixture.context, operationId: "op-plan-document-deleted" });
+    const context: ExecutionContext = { ...fixture.context, caller: fixture.caller };
+    const shipped = { actor: "project-manager", workflow: reviewed.workflow, operationId: reviewed.operationId };
+    const committed = await registerShippedCatalogExecution(context, { ...shipped, expected: fixture.rootToken });
+    const accepted = await footprint(fixture.context);
+
+    // The lost-response retry arrives after the selected plan document was
+    // removed: the recorded operation still returns its receipt instead of
+    // re-proving a document the committed intent already proved (I-000868).
+    rmSync(join(fixture.context.harnessDir, "plans", `${PLAN_ID}.md`));
+    expect(await registerShippedCatalogExecution(context, { ...shipped, expected: fixture.rootToken })).toEqual(committed);
+    expect(
+      await commitExecutionRegistration(
+        { ...fixture.context, caller: fixture.caller },
+        { ...reviewed, expected: fixture.rootToken },
+      ),
+    ).toEqual(committed);
+    expect(await footprint(fixture.context)).toEqual(accepted);
+
+    // A NEW operation id has no receipt to replay, so it must still prove the
+    // document: the missing file refuses and nothing is written.
+    const refusal = await refusalOf(() =>
+      registerShippedCatalogExecution(context, { ...shipped, operationId: "op-plan-document-deleted-new" }),
+    );
+    expect(refusal.code).toBe("plan-path.not-a-file");
+    expect(await footprint(fixture.context)).toEqual(accepted);
+  });
+
+  test("registration-replays-a-committed-plan-whose-document-title-changed", async () => {
+    const fixture = await activeFixture("plan-document-changed");
+    const reviewed = planRequest({ context: fixture.context, operationId: "op-plan-document-changed" });
+    const context: ExecutionContext = { ...fixture.context, caller: fixture.caller };
+    const shipped = { actor: "project-manager", workflow: reviewed.workflow, operationId: reviewed.operationId };
+    const committed = await registerShippedCatalogExecution(context, { ...shipped, expected: fixture.rootToken });
+    const accepted = await footprint(fixture.context);
+
+    // The document is rewritten after the commit: the committed operation still
+    // replays, because the H1 constraint belongs to new registrations only.
+    writePlanDocument(fixture.context.harnessDir, PLAN_ID, "A rewritten heading");
+    expect(await registerShippedCatalogExecution(context, { ...shipped, expected: fixture.rootToken })).toEqual(committed);
+    expect(await footprint(fixture.context)).toEqual(accepted);
+
+    // A NEW operation id against that document is refused as the title
+    // constraint, and it is reported BEFORE the stale root token the retry
+    // still carries (the repair restates the request, not the token).
+    const refusal = await refusalOf(() =>
+      registerShippedCatalogExecution(context, { ...shipped, operationId: "op-plan-document-changed-new", expected: fixture.rootToken }),
+    );
+    expect(refusal.code).toBe("workflow.register.title-constraint");
+    expect(await footprint(fixture.context)).toEqual(accepted);
+  });
+
+  test("registration-records-every-declared-iteration-project", async () => {
+    const fixture = await activeFixture("iteration-projects");
+    const iterationId = "iter-20260921-projects";
+    writeReviewedCompass(fixture.context.harnessDir, iterationId);
+    const request = iterationRequest(fixture, iterationId, "op-iteration-projects");
+    const withProjects: IterationRegistrationRequest = {
+      ...request,
+      workflow: { ...request.workflow, options: { ...request.workflow.options, projects: ["engine", "platform"] } },
+    };
+    await commitExecutionRegistration(
+      { ...fixture.context, caller: { ...fixture.caller, workflowId: iterationId } },
+      { ...withProjects, expected: fixture.rootToken },
+    );
+
+    // The execution snapshot is the authority for the declared project set: no
+    // catalog relation records it any more, so every id must be persisted here
+    // and readable through the public state read.
+    const state = await readExecutionState(fixture.context);
+    const snapshot = state.data.workflows.find((workflow) => workflow.state.id === iterationId)?.state;
+    expect(snapshot?.project).toBe("engine");
+    expect(snapshot?.projects).toEqual(["engine", "platform"]);
+  });
+
   test("registration-stores-the-canonical-compass-pointer-of-an-in-root-alias", async () => {
     const fixture = await activeFixture("compass-alias");
     const iterationId = "iter-20260921-compass-alias";

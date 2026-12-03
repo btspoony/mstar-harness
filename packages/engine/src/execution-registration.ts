@@ -345,23 +345,6 @@ export async function registerShippedCatalogExecution(
     expected?: ExecutionToken;
   },
 ): Promise<RegistrationReceipt> {
-  // The selected plan document is proven FIRST, before any identity or token
-  // constraint: its H1 is the registration authority (R1), so a declared title
-  // that contradicts it is reported as that title constraint instead of as a
-  // later shape or token refusal. The document is not proven for a replay —
-  // this reads it, it does not refuse on its absence.
-  if (input.workflow.kind === "plan") {
-    const options: unknown = input.workflow.options;
-    if (isPlainObject(options) && typeof options.harnessDir === "string" && isPlainObject(options.plan)) {
-      const { file, id, title } = options.plan;
-      if (typeof file === "string") {
-        derivePlanRegistration({
-          harnessDir: options.harnessDir,
-          plan: { file, ...(typeof id === "string" ? { id } : {}), ...(typeof title === "string" ? { title } : {}) },
-        });
-      }
-    }
-  }
   // The operation id (supplied or derived) and the request fingerprint are
   // taken from the request's IDENTITY form: plan-row pointers canonical, as the
   // previous release hashed them, and the compass in the caller's own spelling,
@@ -396,6 +379,24 @@ export async function registerShippedCatalogExecution(
         legacyOperationIds,
       });
       if ("replayed" in replay) return replay;
+      // A NEW operation proves the selected plan document before its token
+      // constraint: the document's H1 is the registration authority (R1), so a
+      // declared title that contradicts it is reported as that title constraint
+      // rather than as a stale token. A replay above already returned its
+      // recorded receipt, so a committed registration still replays after its
+      // document was deleted or edited (I-000868).
+      if (input.workflow.kind === "plan") {
+        const options: unknown = input.workflow.options;
+        if (isPlainObject(options) && typeof options.harnessDir === "string" && isPlainObject(options.plan)) {
+          const { file, id, title } = options.plan;
+          if (typeof file === "string") {
+            derivePlanRegistration({
+              harnessDir: options.harnessDir,
+              plan: { file, ...(typeof id === "string" ? { id } : {}), ...(typeof title === "string" ? { title } : {}) },
+            });
+          }
+        }
+      }
       const expected = replay.expected;
       if (input.expected !== undefined) {
         assertExecutionToken(input.expected, {
