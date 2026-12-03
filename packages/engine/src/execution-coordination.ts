@@ -2097,10 +2097,10 @@ function assertDeliveryMergeResult(
       { plan_id: planId, workflow_id: workflowId, head_ref: previousHeadRef, head_sha: previousHeadSha, tip, path },
     );
   }
-  if (!gitIsAncestor(path, previousHeadSha, baseSha)) {
+  if (baseSha !== tip) {
     throw deliveryDiverged(
-      `plan ${planId} merge base ${baseSha} does not contain the previous accepted result ${previousHeadSha} \u2014 a serial layer merges onto the delivery line, never beside it`,
-      { plan_id: planId, workflow_id: workflowId, base: baseSha, head_sha: previousHeadSha, path },
+      `plan ${planId} merge base ${baseSha} is not the current delivery tip ${tip} \u2014 a serial layer starts at the observed line, so forward compound work cannot be skipped`,
+      { plan_id: planId, workflow_id: workflowId, base: baseSha, tip, head_ref: previousHeadRef, path },
     );
   }
   return { resultSha: result, layerRef };

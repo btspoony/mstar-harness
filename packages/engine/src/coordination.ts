@@ -1760,9 +1760,9 @@ export function canonicalLayerRef(workflowId: string, value: string): string | u
   return new RegExp(`^iteration-stack/${escaped}/s\\d+$`).test(short) ? short : undefined;
 }
 
-/** The exact commit one local layer ref names: no revision evaluation, no remote fallback. */
+/** The exact commit one local layer ref names: an exact ref lookup, never a revision expression. */
 export function localLayerRefCommit(path: string, layerRef: string): string | undefined {
-  const oid = gitRead(path, ["rev-parse", "--verify", "--quiet", `refs/heads/${layerRef}`]);
+  const oid = gitRead(path, ["show-ref", "--verify", "--hash", `refs/heads/${layerRef}`]);
   return oid === undefined || oid === "" ? undefined : oid;
 }
 

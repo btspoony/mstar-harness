@@ -1339,6 +1339,14 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     expect(missing.code).toBe("coordination.delivery-diverged");
     expect(missing.message).toContain("does not exist as a local ref");
 
+    // Another namespace holding the name (a tag at the expected OID) is not the
+    // local head the layer ref is: the exact ref lookup sees no branch.
+    execFileSync("git", ["-C", repo, "update-ref", `refs/tags/${deliveryRef}`, resultSha], { stdio: ["ignore", "ignore", "ignore"] });
+    const tagOnly = await attempt("complete-delivery-tag-only", { base_sha: baseSha, result_sha: resultSha, layer_ref: deliveryRef });
+    expect(tagOnly.code).toBe("coordination.delivery-diverged");
+    expect(tagOnly.message).toContain("does not exist as a local ref");
+    execFileSync("git", ["-C", repo, "update-ref", "-d", `refs/tags/${deliveryRef}`], { stdio: ["ignore", "ignore", "ignore"] });
+
     // An owned ref that resolves, but not to the recorded result.
     publishLayerRef(repo, deliveryRef, baseSha);
     const beside = await attempt("complete-delivery-beside", { base_sha: baseSha, result_sha: resultSha, layer_ref: deliveryRef });
@@ -1406,11 +1414,21 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
       delivery: { base_sha: baseSha, result_sha: resultSha, layer_ref: deliveryRef },
     });
     const before = footprint(context);
-    // The merge base predates the accepted result: a layer never merges beside the line.
+    // A side merge whose base is another descendant of the accepted floor (but
+    // not the observed tip) cannot skip the forward compound work: the merge
+    // itself is exact, so only the tip comparison can refuse it.
+    const sideTree = execFileSync("git", ["-C", repo, "rev-parse", `${accepted}^{tree}`], { encoding: "utf8" }).trim();
+    const sideBase = execFileSync("git", ["-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", sideTree, "-p", accepted, "-m", "side work"], { encoding: "utf8" }).trim();
+    execFileSync("git", ["-C", fixture.integrationPath, "checkout", "-q", "--detach", sideBase], { stdio: ["ignore", "ignore", "ignore"] });
+    const sideResult = mergeInto(fixture.integrationPath, sourceSha, "Merge plan-a beside the line");
+    publishLayerRef(repo, deliveryRef, sideResult);
     const besideToken = await planTokenOf(fixture, OWN_PLAN);
-    const beside = await refusalOf(() => planCall(fixture, OWN_PLAN, "complete-delivery-beside-line", besideToken, operation("")));
+    const beside = await refusalOf(() => planCall(fixture, OWN_PLAN, "complete-delivery-beside-line", besideToken, {
+      kind: "complete", evidence,
+      delivery: { base_sha: sideBase, result_sha: sideResult, layer_ref: deliveryRef },
+    } as CoordinationOperation));
     expect(beside.code).toBe("coordination.delivery-diverged");
-    expect(beside.message).toContain("does not contain the previous accepted result");
+    expect(beside.message).toContain("is not the current delivery tip");
     expect(footprint(context)).toEqual(before);
 
     // A base that DOES contain the accepted result passes preflight; rewinding the
@@ -1440,6 +1458,43 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
       setCompleteWitnessGapForTest(undefined);
     }
     expect(footprint(context)).toEqual(before);
+  }, 30000);
+
+  test("a later layer starting at the forward compound tip preserves that work", async () => {
+    const fixture = await realIterationFixture("complete-delivery-forward");
+    const { context, sourceSha, baseSha, deliveryRef } = fixture;
+    const repo = dirname(context.harnessDir);
+    await preparePlan(fixture, OWN_PLAN, "prepare-delivery-forward", {
+      worktreePath: join(context.harnessDir, "worktrees", OWN_PLAN),
+      workingBranch: `feature/${OWN_PLAN}`,
+    });
+    await progressPlan(fixture, OWN_PLAN, "progress-delivery-forward", "InProgress");
+    // The accepted floor is the worktree's start; a compound commit then advances
+    // the observed line beyond it.
+    const previousRef = `iteration-stack/${WORKFLOW_ID}/previous`;
+    publishLayerRef(repo, previousRef, baseSha);
+    withRaw(context, (db) => {
+      db.prepare("update execution_workflows set state_json = json_set(state_json, '$.delivery', json_object('head_ref', ?, 'head_sha', ?)) where workflow_id = ?")
+        .run(previousRef, baseSha, WORKFLOW_ID);
+    });
+    writeFileSync(join(fixture.integrationPath, "compound.txt"), "compound work\n");
+    execFileSync("git", ["-C", fixture.integrationPath, "add", "-A"], { stdio: ["ignore", "ignore", "ignore"] });
+    execFileSync("git", ["-C", fixture.integrationPath, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "compound"], { stdio: ["ignore", "ignore", "ignore"] });
+    const compound = execFileSync("git", ["-C", fixture.integrationPath, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    publishLayerRef(repo, previousRef, compound);
+    const resultSha = mergeInto(fixture.integrationPath, sourceSha, "Merge plan-a at the compound tip");
+    publishLayerRef(repo, deliveryRef, resultSha);
+
+    const completed = await planCall(fixture, OWN_PLAN, "complete-delivery-forward", await planTokenOf(fixture, OWN_PLAN), {
+      kind: "complete",
+      evidence: completionEvidence(context, sourceSha),
+      delivery: { base_sha: compound, result_sha: resultSha, layer_ref: deliveryRef },
+    } as CoordinationOperation);
+    expect(completed.data.coordination?.completion?.delivery).toEqual({
+      base_sha: compound, result_sha: resultSha, layer_ref: deliveryRef,
+    });
+    const state = await readExecutionState(context);
+    expect(state.data.workflows[0]!.state.delivery).toMatchObject({ head_ref: deliveryRef, head_sha: resultSha });
   }, 30000);
 
   test("the standalone development route completes on the real source checkout, refuses an integration input and replays after the checkout is gone", async () => {
