@@ -32,6 +32,7 @@ import {
   captureIssue,
   ensureCollaborationAuthority,
   initializeStore,
+  listDocuments,
   listIssues,
   openStore,
   readCollaborationAuthority,
@@ -213,7 +214,7 @@ function expectOwners(criterion: string): void {
 }
 
 describe("collaboration authority — ADR acceptance", () => {
-  test("criterion 1 — a local checkout deleted and recloned reads its seeded records with the retained user store and no execution state", async () => {
+  test("criterion 1 — a local checkout deleted and recloned reads its seeded records and committed documents with the retained user store and no execution state", async () => {
     expectOwners("1. Local persistence and isolation");
 
     const root = realpathSync(mkdtempSync(join(tmpdir(), "mstar-acceptance-reclone-")));
@@ -239,8 +240,11 @@ describe("collaboration authority — ADR acceptance", () => {
       git(publisher, "config", "user.name", "Acceptance Test");
       git(publisher, "config", "user.email", "acceptance@example.test");
       writeFileSync(join(publisher, ".mstarc"), "[collaboration]\nmode=local\n");
-      git(publisher, "add", ".mstarc");
-      git(publisher, "commit", "-q", "-m", "declare local collaboration");
+      mkdirSync(join(publisher, ".agents", "knowledge"), { recursive: true });
+      writeFileSync(join(publisher, ".agents", "knowledge", "reclone-recovery.md"), "# Reclone recovery\n\nA committed document outlives its checkout.\n");
+      git(publisher, "add", "-A");
+      git(publisher, "commit", "-q", "-m", "declare local collaboration and a committed knowledge document");
+      const seededCommit = git(publisher, "rev-parse", "HEAD");
       git(publisher, "push", "-q", bare, "HEAD:refs/heads/main");
       const checkout = (name: string): StoreContext => {
         const dir = join(root, name);
@@ -291,6 +295,14 @@ describe("collaboration authority — ADR acceptance", () => {
       });
       const recovered = await listIssues(second, {});
       expect(recovered.items.map((issue) => issue.title)).toEqual(["Reclone finding"]);
+      // Document discovery derives from the committed Git tree alone: no store
+      // exists in this clone, and reading claims the commit that holds it.
+      expect(
+        listDocuments(second).map(({ rootKind, path, commit, title }) => ({ rootKind, path, commit, title })),
+      ).toEqual([
+        { rootKind: "knowledge", path: ".agents/knowledge/reclone-recovery.md", commit: seededCommit, title: "Reclone recovery" },
+      ]);
+      expect(existsSync(join(second.harnessDir, "store.db"))).toBe(false);
       await expect(openStore(second, "read")).rejects.toMatchObject({ code: "store.not-initialized" });
     } finally {
       restoreEnvironment(ambient);
