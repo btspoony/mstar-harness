@@ -4844,7 +4844,7 @@ describe("execution-workflow-reopen: \u00A74.2 a closed lifecycle returns to run
     }));
     expect(refusal.code).toBe("workflow.reopen-retired-anchor");
     expect(refusal.message).toContain("retired integration model");
-    expect(String((refusal as { details?: Record<string, unknown>; recovery?: string }).recovery)).toContain("register a replacement workflow under the new shape");
+    expect(String(refusal.details.recovery)).toContain("register a replacement workflow under the new shape");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 

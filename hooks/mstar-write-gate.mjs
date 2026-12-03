@@ -9498,6 +9498,16 @@ function validateWorkflowSnapshot(doc) {
   if (doc.compass_ref !== undefined) {
     validateNonEmptyString3(violations, doc.compass_ref, "compass_ref", "workflow.snapshot.missing-compass-ref", "workflow.snapshot.invalid-compass-ref");
   }
+  const terminalHeader = typeof doc.status === "string" && WORKFLOW_TERMINAL_STATUSES.includes(doc.status);
+  if (!terminalHeader) {
+    const activeBranch = isPlainObject(doc.branch) ? doc.branch : {};
+    if (typeof activeBranch.integration === "string" && activeBranch.integration.trim() !== "") {
+      violations.push(violation7("high", "workflow.snapshot.retired-integration-anchor", `branch.integration is the retired integration anchor and is refused on an ACTIVE workflow — the delivery head ref advances through completion, never through a registered branch`, "register a replacement workflow under the new shape (branch base + target) instead; a terminal workflow keeps its stored anchor as inert history"));
+    }
+    if (doc.integration_worktree_path !== undefined) {
+      violations.push(violation7("high", "workflow.snapshot.retired-integration-worktree-path", "integration_worktree_path is the retired checkout member and is refused on an ACTIVE workflow — record delivery_worktree_path instead", "rename the recorded checkout to delivery_worktree_path (the migration and import routes already do)"));
+    }
+  }
   if (doc.delivery_kind !== undefined) {
     if (typeof doc.delivery_kind !== "string" || !WORKFLOW_DELIVERY_KINDS.includes(doc.delivery_kind)) {
       violations.push(violation7("medium", "workflow.snapshot.invalid-delivery-kind", `delivery_kind must be one of ${WORKFLOW_DELIVERY_KINDS.join(" | ")} — got ${JSON.stringify(doc.delivery_kind)}`));
@@ -9512,7 +9522,7 @@ function validateWorkflowSnapshot(doc) {
   if (doc.delivery !== undefined) {
     violations.push(...deliveryEvidenceViolations(storedDeliveryEvidence(doc.delivery), "delivery"));
   }
-  const terminal = typeof doc.status === "string" && WORKFLOW_TERMINAL_STATUSES.includes(doc.status);
+  const terminal = terminalHeader;
   if (terminal) {
     if (doc.ended_at === undefined) {
       violations.push(violation7("high", "workflow.snapshot.missing-ended-at", `terminal status ${JSON.stringify(doc.status)} requires ended_at — a terminal snapshot must record when the lifecycle ended`));
@@ -10180,6 +10190,21 @@ function normalizeDeliveryHeadAnchors(db) {
   const update = db.prepare("update execution_workflows set state_json = ? where workflow_id = ?");
   for (const { workflowId, state } of renames)
     update.run(JSON.stringify(state), workflowId);
+  const plans = db.prepare("select workflow_id, plan_id, state_json from execution_plans").all();
+  const updatePlan = db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?");
+  for (const row of plans) {
+    const workflowId = String(row.workflow_id ?? "");
+    const planId = String(row.plan_id ?? "");
+    const state = parseStoredRecord(row.state_json, `execution_plans(${workflowId},${planId}).state_json`);
+    const metadata = isRecord2(state.metadata) ? state.metadata : {};
+    if (!("spec_integration_branch" in metadata) && !("merge_target" in metadata))
+      continue;
+    const nextMetadata = { ...metadata };
+    delete nextMetadata.spec_integration_branch;
+    delete nextMetadata.merge_target;
+    const next = { ...state, metadata: nextMetadata };
+    updatePlan.run(JSON.stringify(next), workflowId, planId);
+  }
 }
 function prepareCatalogRelocation(db) {
   const tables = tableNamesOn2(db);
