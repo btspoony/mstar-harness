@@ -36,7 +36,6 @@ import { executeCommand } from "@mstar-harness/commands";
 import { receiptStable, runCli as runCliProcess, SRC_ENTRY, writeFixtureRepoId, type RunResult } from "./harness";
 import {
   captureIssue,
-  createExecutionWorkflow,
   encodeExecutionSessionRef,
   ensureCollaborationAuthority,
   initializeStore,
@@ -2143,32 +2142,6 @@ async function continuationFixture(label: string): Promise<ContinuationFixture> 
       mergeResult: "",
     });
   }
-
-  await createExecutionWorkflow(
-    { harnessDir, caller: { sessionId: COORDINATOR_ID, role: "coordinator", workflowId: CONTINUATION_WORKFLOW, planId: null } },
-    {
-      entry: { id: CONTINUATION_WORKFLOW, type: "iteration", started_at: "2026-09-24T00:00:00Z", dir: `workflows/${CONTINUATION_WORKFLOW}` },
-      snapshot: {
-        schema_version: 1,
-        id: CONTINUATION_WORKFLOW,
-        type: "iteration",
-        status: "running",
-        phase: "phase-1-prepare",
-        started_at: "2026-09-24T00:00:00Z",
-        updated_at: "2026-09-24",
-        compass_ref: CONTINUATION_COMPASS_REF,
-        branch: { base: "main", integration: CONTINUATION_INTEGRATION_BRANCH, target: "main" },
-        plans: plans.map((plan, index) => ({
-          id: plan.id,
-          title: `Continuation plan ${index + 1}`,
-          file: join(harnessDir, "plans", `${plan.id}.md`),
-          status: "Todo",
-        })),
-      },
-      expected: (await readExecutionAuthority(context)).token,
-      operationId: "create-continuation",
-    },
-  );
 
   return {
     root,

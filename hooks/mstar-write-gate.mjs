@@ -8088,13 +8088,13 @@ var init_recovery_intent = __esm(() => {
       "operation.evidence",
       "operation.expectedIssueRevision"
     ],
-    complete: ["planId", "operation.kind", "operation.evidence", "operation.integration"]
+    complete: ["planId", "operation.kind", "operation.evidence", "operation.delivery"]
   };
   WORKFLOW_OPERATION_SEMANTICS = {
     phase: ["workflowId", "operation.kind", "operation.phase", "operation.compassPath"],
     lifecycle: ["workflowId", "operation.kind", "operation.status", "operation.reason"],
     "execution-policy": ["workflowId", "operation.kind", "operation.policy"],
-    "integration-worktree": ["workflowId", "operation.kind", "operation.path"],
+    "delivery-worktree": ["workflowId", "operation.kind", "operation.path"],
     delivery: ["workflowId", "operation.kind", "operation.delivery"],
     "delivery-anchors": ["workflowId", "operation.kind", "operation.branch", "operation.reason"],
     "compass-ref": ["workflowId", "operation.kind", "operation.compassPath", "operation.reason"]
@@ -9553,7 +9553,7 @@ function validateNonEmptyString3(violations, value, field, missingCode, invalidC
 }
 function validateWorktreePathValue(violations, value, field) {
   if (typeof value !== "string" || value.trim() === "" || !isAbsolute10(value)) {
-    violations.push(violation6("high", "workflow.snapshot.invalid-integration-worktree-path", `${field} must be a non-empty absolute path — got ${JSON.stringify(value)}`, "record the absolute integration checkout path (integration_worktree_path)"));
+    violations.push(violation6("high", "workflow.snapshot.invalid-delivery-worktree-path", `${field} must be a non-empty absolute path — got ${JSON.stringify(value)}`, "record the absolute delivery worktree path (delivery_worktree_path)"));
   }
 }
 function deliveryEvidenceViolations(value, what) {
@@ -9712,13 +9712,13 @@ function validateWorkflowSnapshot(doc) {
   const legacyWorktreePath = doc.control_worktree_path;
   const canonicalWorktreePath = doc.delivery_worktree_path;
   if (legacyWorktreePath !== undefined && canonicalWorktreePath !== undefined) {
-    violations.push(violation6("high", "workflow.snapshot.conflicting-worktree-paths", "both integration_worktree_path and the legacy control_worktree_path key are present — the canonical snapshot carries only integration_worktree_path (refused even when the values are equal)", "remove the legacy control_worktree_path key"));
+    violations.push(violation6("high", "workflow.snapshot.conflicting-worktree-paths", "both delivery_worktree_path and the legacy control_worktree_path key are present — the canonical snapshot carries only delivery_worktree_path (refused even when the values are equal)", "remove the legacy control_worktree_path key"));
   } else {
     if (canonicalWorktreePath !== undefined) {
       validateWorktreePathValue(violations, canonicalWorktreePath, "delivery_worktree_path");
     }
     if (legacyWorktreePath !== undefined) {
-      violations.push(violation6("medium", "workflow.snapshot.legacy-control-worktree-path", "legacy control_worktree_path is present — the canonical reader normalizes it to integration_worktree_path in memory; migrate on the next authorized write (writers emit only the canonical key)", "rename control_worktree_path to integration_worktree_path on the next authorized write"));
+      violations.push(violation6("medium", "workflow.snapshot.legacy-control-worktree-path", "legacy control_worktree_path is present — the canonical reader normalizes it to delivery_worktree_path in memory; migrate on the next authorized write (writers emit only the canonical key)", "rename control_worktree_path to delivery_worktree_path on the next authorized write"));
       validateWorktreePathValue(violations, legacyWorktreePath, "control_worktree_path (legacy alias)");
     }
   }
@@ -9732,10 +9732,10 @@ function validateWorkflowSnapshot(doc) {
   if (!terminalHeader) {
     const activeBranch = isPlainObject(doc.branch) ? doc.branch : {};
     if (activeBranch.integration !== undefined) {
-      violations.push(violation7("high", "workflow.snapshot.retired-integration-anchor", `branch.integration is the retired integration anchor and is refused on an ACTIVE workflow — the delivery head ref advances through completion, never through a registered branch`, "register a replacement workflow under the new shape (branch base + target) instead; a terminal workflow keeps its stored anchor as inert history"));
+      violations.push(violation6("high", "workflow.snapshot.retired-integration-anchor", `branch.integration is the retired integration anchor and is refused on an ACTIVE workflow — the delivery head ref advances through completion, never through a registered branch`, "register a replacement workflow under the new shape (branch base + target) instead; a terminal workflow keeps its stored anchor as inert history"));
     }
     if (doc.integration_worktree_path !== undefined) {
-      violations.push(violation7("high", "workflow.snapshot.retired-integration-worktree-path", "integration_worktree_path is the retired checkout member and is refused on an ACTIVE workflow — record delivery_worktree_path instead", "rename the recorded checkout to delivery_worktree_path (the migration and import routes already do)"));
+      violations.push(violation6("high", "workflow.snapshot.retired-integration-worktree-path", "integration_worktree_path is the retired checkout member and is refused on an ACTIVE workflow — record delivery_worktree_path instead", "rename the recorded checkout to delivery_worktree_path (the migration and import routes already do)"));
     }
   }
   if (doc.delivery_kind !== undefined) {

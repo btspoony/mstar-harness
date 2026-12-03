@@ -1324,7 +1324,7 @@ describe("projection views", () => {
           entry: { id, type: "iteration", started_at: STARTED_AT, dir: `workflows/${id}` },
           snapshot: {
             schema_version: 1, id, type: "iteration", status: "running", started_at: STARTED_AT, updated_at: STARTED_AT,
-            phase: "phase-2-execute", branch: { base: "main", integration: `int/${id}`, target: "main" },
+            phase: "phase-2-execute", branch: { base: "main", target: "main" },
             plans: [], compass_ref: compassRef,
           } as never,
           expected: seeded.token,

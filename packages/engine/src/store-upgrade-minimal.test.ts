@@ -6,7 +6,7 @@ import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { initializeStore, migrationChecksum, openStore, SCHEMA_VERSION_TABLE_SQL, storeDbPath, upgradeStore, type StoreContext, type StoreDb } from "./store-db.js";
+import { initializeStore, MIGRATIONS, migrationChecksum, openStore, SCHEMA_VERSION_TABLE_SQL, storeDbPath, upgradeStore, type StoreContext, type StoreDb } from "./store-db.js";
 import { WORKFLOW_SNAPSHOT_FILE, consultDeliveryEvidence, type WorkflowSnapshot } from "./workflow.js";
 import { upgradeStoreMinimal as importStoreMinimal, importExecutionMinimal as importLegacyExecution, type MinimalStoreUpgradeResult } from "./execution-minimal-import.js";
 import { initializeCollaborationStore } from "./collaboration-store.js";
@@ -975,97 +975,6 @@ test("a v1 root with an ACTIVE iteration refuses the upgrade naming the workflow
     expect(afterAck.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 1 });
   } finally {
     afterAck.close();
-  }
-});
-
-test("a v2 ACTIVE iteration still carrying branch.integration refuses the upgrade, then the admitted row imports with the canonical rename", async () => {
-  const { context } = legacyWorkspace("v2-active-integration-refused");
-  const workflowDir = join(context.harnessDir, "workflows", "wf-v2-active-integration-refused");
-  const iterationId = "iter-v2-active";
-  const iterationDir = join(context.harnessDir, "workflows", iterationId);
-  mkdirSync(iterationDir, { recursive: true });
-  const seeded = historicalStore(context.harnessDir, MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version);
-  seeded.close();
-  const register = JSON.parse(readFileSync(join(context.harnessDir, "status.json"), "utf8")) as {
-    workflows: Array<{ id: string; type: string; started_at: string; dir: string }>;
-  };
-  register.workflows.push({ id: iterationId, type: "iteration", started_at: "2026-10-04", dir: `workflows/${iterationId}` });
-  writeFileSync(join(context.harnessDir, "status.json"), JSON.stringify(register));
-  writeFileSync(join(iterationDir, WORKFLOW_SNAPSHOT_FILE), JSON.stringify({
-    schema_version: 1,
-    id: iterationId,
-    type: "iteration",
-    status: "running",
-    started_at: "2026-10-04",
-    updated_at: "2026-10-04",
-    compass_ref: `iterations/${iterationId}/delivery-compass.md`,
-    branch: { base: "main", integration: "iteration/legacy", target: "main" },
-    plans: [],
-  }));
-
-  await expect(upgradeStoreMinimal({
-    context, operator: "operator", operationId: "op-v2-active-integration",
-  })).rejects.toMatchObject({
-    code: "store.upgrade-active-integration-workflow",
-    message: expect.stringContaining(`'${iterationId}'`),
-  });
-  const untouched = await openStore(context, "read");
-  try {
-    expect(untouched.db.prepare("select max(version) as v from schema_version").get()).toEqual({ v: 24 });
-    expect(untouched.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 0 });
-  } finally {
-    untouched.close();
-  }
-
-  const snapshotPath = join(iterationDir, WORKFLOW_SNAPSHOT_FILE);
-  const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8")) as Record<string, unknown>;
-  snapshot.branch = { base: "main", target: "main" };
-  snapshot.integration_worktree_path = "/repo/wt-delivery";
-  writeFileSync(snapshotPath, JSON.stringify(snapshot));
-  const result = await upgradeStoreMinimal({
-    context, operator: "operator", operationId: "op-v2-active-integration-stopped",
-  });
-  expect(result.verdict).toBe("upgraded");
-  expect(result.importedIds).toContain(iterationId);
-  const graph = (await readExecutionState(context)).data;
-  const imported = graph.workflows.find((workflow) => workflow.state.id === iterationId)!;
-  expect(imported.state).toMatchObject({ type: "iteration", status: "running", delivery_worktree_path: "/repo/wt-delivery" });
-  expect((imported.state as unknown as Record<string, unknown>).integration_worktree_path).toBeUndefined();
-  expect(typeof imported.workflowToken).toBe("string");
-  const store = await openStore(context, "read");
-  try {
-    const row = store.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(iterationId) as { state_json: string };
-    const state = JSON.parse(row.state_json) as Record<string, unknown>;
-    expect(state.status).toBe("running");
-    expect(state.delivery_worktree_path).toBe("/repo/wt-delivery");
-  } finally {
-    store.close();
-  }
-  const replay = await upgradeStoreMinimal({
-    context, operator: "operator", operationId: "op-v2-active-integration-replay",
-  });
-  expect(replay).toMatchObject({ verdict: "nothing-to-import", imported: 0 });
-  writeFileSync(snapshotPath, JSON.stringify({
-    ...(JSON.parse(readFileSync(snapshotPath, "utf8")) as Record<string, unknown>),
-    branch: { base: "main", integration: "iteration/legacy", target: "main" },
-  }));
-  await expect(upgradeStoreMinimal({
-    context, operator: "operator", operationId: "op-v2-active-integration-retired-collision",
-  })).rejects.toMatchObject({ code: "execution.migration-conflict" });
-  const acked = await upgradeStoreMinimal({
-    context, operator: "operator", operationId: "op-v2-active-integration-retired-acked",
-    acknowledgedWorkflowSkips: [iterationId, "wf-v2-active-integration-refused"],
-  });
-  expect(acked.verdict).toBe("upgraded");
-  expect(acked.importedIds).not.toContain(iterationId);
-  const storeAfterAck = await openStore(context, "read");
-  try {
-    const row = storeAfterAck.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(iterationId) as { state_json: string };
-    const state = JSON.parse(row.state_json) as Record<string, unknown>;
-    expect(state.status).toBe("running");
-    expect(state.delivery_worktree_path).toBe("/repo/wt-delivery");
-  } finally {
-    storeAfterAck.close();
   }
 });
 

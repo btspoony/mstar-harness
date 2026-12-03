@@ -42,6 +42,7 @@ import {
   assertViolationFree,
   canonicalLayerRef,
   captureGitProofWitness,
+  gitIsAncestor,
   gitObjectExists,
   gitRead,
   localLayerRefCommit,
