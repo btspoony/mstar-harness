@@ -80,8 +80,6 @@ import {
   setCompleteWitnessGapForTest,
 } from "./execution-coordination.js";
 import { resolveSddDir } from "./path.js";
-import type { CatalogExecutionPin } from "./coordination.js";
-import { readExecutionCatalogPin } from "./coordination.js";
 import { mutateExecutionWorkflow } from "./execution-workflow.js";
 import type { WorkflowSnapshot } from "./workflow.js";
 import type { WorkflowEntry } from "./status.js";

@@ -23,7 +23,7 @@ import {
   type RemoteProjectIdentity,
   type RemoteReadView,
 } from "./collaboration-remote-read.js";
-import type { RemoteSnapshot } from "./collaboration-remote.js";
+import type { RemoteProjectIdentityRecord, RemoteSnapshot } from "./collaboration-remote.js";
 
 const PROJECT = "p-alpha";
 const SCOPE = {
@@ -44,7 +44,7 @@ const MILESTONE = {
   updatedAt: "2026-12-03T00:00:00Z",
 };
 
-const IDENTITY = { title: "Alpha delivery", description: "the alpha project", lifecycle: "active" as const };
+const IDENTITY: RemoteProjectIdentityRecord = { title: "Alpha delivery", description: "the alpha project", lifecycle: "active" };
 
 /** One marked open issue, enough for the project roll-up count. */
 function openIssue(projectId: string, issueId: string): Record<string, unknown> {

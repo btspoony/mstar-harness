@@ -1,4 +1,4 @@
-/** see packages/engine/src/store-read.test.ts - store-read.test.ts -- proof for the issue-store read boundary (contract §6). Every case runs against the real read boundary, the real issue/catalog modules, the real projection refresh, the real migration runner and the real `node:sqlite` driver in a per-test temporary harness root. No mock database exists anywhere in this proof. Covered here: - one request = one read handle and ONE read transaction: a concurrent writer (its own connection, committing during the transaction) cannot change what the envelope's view data or revisions report; - the issue views answer exactly what the issue domain's own readers answer, with stable ordering and pagination; - old-generation disclosure survives current issue edits, and an issue-only read never triggers the refresh; - unknown historical dates are counted and disclosed, never imputed into a bucket; - every terminal disposition counts as retired (no "fixed"/"resolved" metric), with the authoritative current open count reported separately; - projected workflow/iteration DTOs join the catalog by id and disclose a missing link or pin as a badge instead of guessing; - an unavailable projection is disclosed as unavailable, not as zero work; - a store that cannot be served (missing, staged) fails instead of returning an empty result set. */
+/** see packages/engine/src/store-read.test.ts - store-read.test.ts -- proof for the issue-store read boundary (contract §6). Every case runs against the real read boundary, the real issue/collaboration modules, the real projection refresh, the real migration runner and the real `node:sqlite` driver in a per-test temporary harness root. No mock database exists anywhere in this proof. Covered here: - one request = one read handle and ONE read transaction: a concurrent writer (its own connection, committing during the transaction) cannot change what the envelope's view data or revisions report; - the issue views answer exactly what the issue domain's own readers answer, with stable ordering and pagination; - old-generation disclosure survives current issue edits, and an issue-only read never triggers the refresh; - unknown historical dates are counted and disclosed, never imputed into a bucket; - every terminal disposition counts as retired (no "fixed"/"resolved" metric), with the authoritative current open count reported separately; - projected workflow/iteration DTOs join the catalog by id and disclose a missing link or pin as a badge instead of guessing; - an unavailable projection is disclosed as unavailable, not as zero work; - a store that cannot be served (missing, staged) fails instead of returning an empty result set. */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { dirname, join } from "node:path";
@@ -6,7 +6,6 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { catalogRootDir, getCatalog, linkCatalogEntities, registerCatalogEntity, updateCatalogEntity, type CatalogOperation } from "./catalog.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { initializeCollaborationStore, mintIssueRef, readCollaborationAuthority, writeCollaborationBinding } from "./collaboration-store.js";
 import { bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, type RemoteMilestone, type RemoteSnapshot } from "./collaboration-remote.js";
@@ -15,9 +14,9 @@ import { remoteObserveDocumentSchema } from "./remote-documents.js";
 import { closeIssue, getIssue, listIssues, showIssue, type Disposition, type Severity } from "./issue.js";
 import { queryMilestones, type MilestoneRead } from "./milestone-store.js";
 import { assertPlanFindingsCurrent, findingsCleanupGate, observePlanFindings, readProjectBinding, registerProject as registerProjectIdentity } from "./project.js";
-import { executionInputHash } from "./coordination.js";
 import { captureProjectionSources, refreshProjections } from "./projection.js";
 import { createExecutionWorkflow, readExecutionState, type ExecutionCaller } from "./execution-store.js";
+import { planFrontMatter } from "./plan-frontmatter.test-support.js";
 import { initializeStore, openStore, storeDbPath, type StoreContext, type StoreDb } from "./store-db.js";
 import {
   completeSnapshot,
@@ -141,8 +140,37 @@ function writeFile(path: string, content: string): void {
   writeFileSync(path, content);
 }
 
-function op(operationId: string): CatalogOperation {
+function op(operationId: string): { operationId: string; actor: string } {
   return { operationId, actor: "project-manager" };
+}
+
+/** Write one Git-tracked document the read boundary discovers. */
+function writeDocument(harness: string, relative: string, content: string): void {
+  writeFile(join(harness, relative), content);
+}
+
+function planDocument(planId: string, title: string): string {
+  return planFrontMatter(planId, `# ${title}\n`, { title });
+}
+
+/** A compass document: discovery names it and its frontmatter is the plan membership. */
+function compassDocument(iterationId: string, plans: string[]): string {
+  return [
+    "---",
+    `iteration_id: ${iterationId}`,
+    "start_date: 2026-09-18",
+    "status: active",
+    "iteration_base_branch: main",
+    "target_branch: main",
+    plans.length === 0 ? "plans: []" : "plans:",
+    ...plans.map((planId) => `  - ${planId}`),
+    "---",
+    "",
+    `# ${iterationId} Delivery Compass`,
+    "",
+    "Reading the issue store is the whole point of this iteration.",
+    "",
+  ].join("\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -206,7 +234,7 @@ function issueCount(db: StoreDb): number {
 }
 
 // ---------------------------------------------------------------------------
-// Projection fixture (root status.json + one plan workflow + catalog inputs)
+// Projection fixture (one plan workflow, its Git plan document and a compass)
 // ---------------------------------------------------------------------------
 
 const COMPASS_DOC = [
@@ -232,8 +260,8 @@ const COMPASS_DOC = [
   "",
 ].join("\n");
 
-/** see packages/engine/src/store-read.test.ts - A workspace with a published projection generation 1: one plan workflow with a catalog plan row, an iteration with a compass document and a project. */
-async function projectedWorkspace(name: string): Promise<Fixture & { generation: number; planRevision: number }> {
+/** A workspace with a published projection generation 1: one plan workflow whose plan document is on disk, an iteration with a compass document and a collaboration project. */
+async function projectedWorkspace(name: string): Promise<Fixture & { generation: number }> {
   const fixture = await workspace(name);
   const { context } = fixture;
 
@@ -242,62 +270,13 @@ async function projectedWorkspace(name: string): Promise<Fixture & { generation:
     { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
     { operationId: "proj" },
   );
-  await registerCatalogEntity(
-    context,
-    { kind: "plan", id: "wf-read", title: "Plan wf-read", rootKind: "plans", relativePath: "wf-read.md" },
-    op("plan"),
-  );
-  await registerCatalogEntity(
-    context,
-    { kind: "iteration", id: "iter-read", title: "Iteration read", rootKind: "iterations", relativePath: "iter-read" },
-    op("iter"),
-  );
-  await registerCatalogEntity(
-    context,
-    {
-      kind: "document",
-      id: "doc-compass",
-      title: "Compass",
-      rootKind: "iterations",
-      relativePath: "iter-read/delivery-compass.md",
-      documentKind: "compass",
-    },
-    op("compass"),
-  );
-  await linkCatalogEntities(
-    context,
-    { from: { kind: "plan", id: "wf-read" }, relation: "belongs-to", to: { kind: "project", id: "proj-a" } },
-    op("link-plan-project"),
-  );
-  await linkCatalogEntities(
-    context,
-    { from: { kind: "plan", id: "wf-read" }, relation: "belongs-to", to: { kind: "iteration", id: "iter-read" } },
-    op("link-plan-iteration"),
-  );
-  await linkCatalogEntities(
-    context,
-    { from: { kind: "iteration", id: "iter-read" }, relation: "belongs-to", to: { kind: "project", id: "proj-a" } },
-    op("link-iteration-project"),
-  );
-  await linkCatalogEntities(
-    context,
-    { from: { kind: "iteration", id: "iter-read" }, relation: "documents", to: { kind: "document", id: "doc-compass" } },
-    op("link-compass"),
-  );
+  writeDocument(fixture.harness, "plans/wf-read.md", planDocument("wf-read", "Plan wf-read"));
+  writeDocument(fixture.harness, "iterations/iter-read/delivery-compass.md", COMPASS_DOC);
 
-  writeFile(join(catalogRootDir(context, "iterations"), "iter-read/delivery-compass.md"), COMPASS_DOC);
-  // The frozen pin must be the catalog revision this prepare actually saw:
-  // a link also bumps its from-row revision, so it is read back here.
-  const plan = await getCatalog(context, { kind: "plan", id: "wf-read" });
   // The pre-activation file route is retired (issue #428): the projection's
   // execution-ROW source is the ACTIVE execution graph, built here through the
   // real producer rather than by writing status.json / snapshot.json.
-  // `initializeStore` already activated the execution authority (issue #428),
-  // so the creation token is read back rather than re-initialized.
   const initialized = await readExecutionState(context);
-  const authorityReader = await openStore(context, "read");
-  const storeId = authorityReader.storeId;
-  authorityReader.close();
   const caller: ExecutionCaller = { sessionId: "store-read-coordinator", role: "coordinator", workflowId: "wf-read" };
   await createExecutionWorkflow({ harnessDir: fixture.harness, caller }, {
     entry: { id: "wf-read", type: "plan", started_at: STARTED_AT, dir: "workflows/wf-read" },
@@ -307,15 +286,7 @@ async function projectedWorkspace(name: string): Promise<Fixture & { generation:
       branch: { base: "main", source: "feature/wf-read", target: "main" },
       plans: [{
         id: "wf-read", title: "Plan wf-read", file: "plans/wf-read.md", status: "InProgress",
-        metadata: {
-          catalog_pin: {
-            store_id: storeId,
-            entity_revision: plan.entity.revision,
-            document_hash: executionInputHash({ id: "wf-read", plan_id: "wf-read", title: "Plan wf-read", file: "plans/wf-read.md", status: "InProgress" }, "wf-read"),
-            relation_hash: "0".repeat(64),
-          },
-          worktree_path: "/wt/wf-read", working_branch: "feature/wf-read",
-        },
+        metadata: { worktree_path: "/wt/wf-read", working_branch: "feature/wf-read" },
       }],
       delivery_kind: "development",
     } as never,
@@ -337,7 +308,7 @@ async function projectedWorkspace(name: string): Promise<Fixture & { generation:
 
   const report = await refreshProjections(context);
   if (report.generation === null) throw new Error(`fixture: projection not published (${report.freshness})`);
-  return { ...fixture, generation: report.generation, planRevision: plan.entity.revision };
+  return { ...fixture, generation: report.generation };
 }
 
 /** A project's milestone row, inserted directly: the read side is what this suite proves. */
@@ -626,11 +597,10 @@ describe("milestone views", () => {
 // ---------------------------------------------------------------------------
 
 describe("read envelope and transaction", () => {
-  test("one request discloses the store, catalog and projection revisions it read at", async () => {
+  test("one request discloses the store, execution and projection revisions it read at", async () => {
     const { context } = await projectedWorkspace("envelope-");
     const envelope = await withStoreRead(context, queryDashboard("workflows"));
     expect(envelope.storeRevision).toBeNull();
-    expect(envelope.catalogRevision).toBeGreaterThan(0);
     expect(envelope.execution).toMatchObject({ revision: expect.any(Number) });
     // A projection view refreshes before it reads, so this request publishes
     // the current generation itself. The disclosure must name exactly the
@@ -1108,20 +1078,24 @@ describe("projection views", () => {
     }
   });
 
-  test("workflows join the catalog by id and never leak a session payload", async () => {
-    const { context, planRevision } = await projectedWorkspace("workflow-join-");
+  test("workflows join their Git plan document by id and never leak a session payload", async () => {
+    const { context } = await projectedWorkspace("workflow-join-");
     const envelope = await withStoreRead(context, queryDashboard("workflows"));
     const workflow = envelope.data.items[0] as WorkflowDTO;
     expect(workflow.type).toBe("plan");
     expect(workflow.status).toBe("running");
     expect(workflow.phase).toBe("phase-2-execute");
     expect(workflow.activeRegistration).toBe(true);
-    expect(workflow.catalog?.id).toBe("wf-read");
-    expect(workflow.catalog?.kind).toBe("plan");
+    expect(workflow.document).toMatchObject({
+      path: ".mstar/plans/wf-read.md",
+      title: "Plan wf-read",
+      documentKind: "plan",
+    });
     expect(workflow.badges).toEqual([]);
     expect(workflow.plans.map((plan) => plan.planId)).toEqual(["wf-read"]);
     expect(workflow.plans[0]?.progress).toBe("half way");
-    expect(workflow.plans[0]?.catalogPinRevision).toBe(planRevision);
+    expect(workflow.plans[0]?.inputPinCommit).toBeNull();
+    expect(workflow.plans[0]?.document).toMatchObject({ title: "Plan wf-read" });
     expect(workflow.plans[0]?.badges).toEqual([]);
     expect(workflow.plans[0]?.leases.map((lease) => lease.kind)).toEqual(["integration-merge"]);
 
@@ -1130,23 +1104,9 @@ describe("projection views", () => {
     expect((await withStoreRead(context, queryDashboard("workflow-detail", { id: "nope" }))).data).toBeNull();
   });
 
-  test("a missing catalog link is a badge, not a guessed join", async () => {
+  test("a workflow whose plan document is absent reads no document instead of a guessed join", async () => {
     const { context, harness } = await workspace("workflow-unlinked-");
-    // The workflow is registered through the ACTIVE producer with NO catalog
-    // entity for the plan: the join by id finds nothing and must disclose a
-    // badge instead of guessing.
     const created = await readExecutionState(context);
-    const authorityReader = await openStore(context, "read");
-    const storeId = authorityReader.storeId;
-    authorityReader.close();
-    // Creation BINDS existing catalog identities (it never fabricates one), so
-    // the plan entity is registered while the workflow/plan LINK is absent --
-    // the join by id then finds nothing and must disclose a badge.
-    await registerCatalogEntity(
-      context,
-      { kind: "plan", id: "wf-read", title: "Plan wf-read", rootKind: "plans", relativePath: "wf-read.md" },
-      op("unlinked-plan"),
-    );
     const caller: ExecutionCaller = { sessionId: "unlinked-coordinator", role: "coordinator", workflowId: "wf-read" };
     await createExecutionWorkflow({ harnessDir: harness, caller }, {
       entry: { id: "wf-read", type: "plan", started_at: STARTED_AT, dir: "workflows/wf-read" },
@@ -1154,91 +1114,67 @@ describe("projection views", () => {
         schema_version: 1, id: "wf-read", type: "plan", status: "running", started_at: STARTED_AT,
         updated_at: STARTED_AT, phase: "phase-2-execute",
         branch: { base: "main", source: "feature/wf-read", target: "main" },
-        plans: [{
-          id: "wf-read", title: "Plan wf-read", file: "plans/wf-read.md", status: "InProgress",
-          metadata: {
-            catalog_pin: {
-              store_id: storeId,
-              entity_revision: 1,
-              document_hash: executionInputHash({ id: "wf-read", plan_id: "wf-read" }, "wf-read"),
-              relation_hash: "0".repeat(64),
-            },
-          },
-        }],
+        plans: [{ id: "wf-read", title: "Plan wf-read", file: "plans/wf-read.md", status: "InProgress" }],
         delivery_kind: "development",
       } as never,
       expected: created.token,
       operationId: "unlinked-create",
     });
-    // The catalog row the workflow's plan bound at creation is gone: the join
-    // by id finds nothing and must disclose a badge, never fabricate a row.
-    await withExecutionWrite(context, (db) => {
-      db.prepare("delete from catalog_links where from_id = ? or to_id = ?").run("wf-read", "wf-read");
-      db.prepare("delete from catalog_entities where kind = 'plan' and id = ?").run("wf-read");
-      db.prepare("update store_meta set catalog_revision = catalog_revision + 1 where id = 1").run();
-    });
     await refreshProjections(context);
 
     const envelope = await withStoreRead(context, queryDashboard("workflows"));
     const workflow = envelope.data.items[0] as WorkflowDTO;
-    expect(workflow.catalog).toBeNull();
-    expect(workflow.badges).toEqual(["catalog-missing"]);
-    expect(workflow.plans[0]?.catalog).toBeNull();
-    // The frozen pin is disclosed even when the catalog row it refers to is gone.
-    expect(workflow.plans[0]?.catalogPinRevision).toBe(1);
-    expect(workflow.plans[0]?.badges).toEqual(["catalog-missing"]);
+    // No document exists at the declared path, so the join answers null: a
+    // basename is never proof of a document's identity.
+    expect(workflow.document).toBeNull();
+    expect(workflow.badges).toEqual([]);
+    expect(workflow.plans[0]?.document).toBeNull();
+    expect(workflow.plans[0]?.inputPinCommit).toBeNull();
+    // The execution row itself still reads normally.
+    expect(workflow.plans[0]?.status).toBe("InProgress");
   });
 
-  test("a moved catalog revision after prepare is an explicit pin conflict", async () => {
-    const { context, planRevision } = await projectedWorkspace("workflow-pin-");
-    await updateCatalogEntity(context, { kind: "plan", id: "wf-read" }, { title: "Renamed plan" }, planRevision, op("rename"));
-    const envelope = await withStoreRead(context, queryDashboard("workflows"));
-    const workflow = envelope.data.items[0] as WorkflowDTO;
-    expect(workflow.catalog?.title).toBe("Renamed plan");
-    expect(workflow.catalog?.revision).toBe(planRevision + 1);
-    expect(workflow.plans[0]?.catalogPinRevision).toBe(planRevision);
-    expect(workflow.plans[0]?.badges).toEqual(["catalog-pin-conflict"]);
+  test("a plan document edited after publication is read from its current bytes", async () => {
+    const { context, harness } = await projectedWorkspace("workflow-pin-");
+    const before = (await withStoreRead(context, queryDashboard("workflows"))).data.items[0] as WorkflowDTO;
+    writeDocument(harness, "plans/wf-read.md", planDocument("wf-read", "Renamed plan"));
+    const after = (await withStoreRead(context, queryDashboard("workflows"))).data.items[0] as WorkflowDTO;
+    // Identity is the Git path; the bytes are read live, so the edit is visible
+    // without any registration step.
+    expect(after.document?.path).toBe(before.document?.path);
+    expect(after.document?.title).toBe("Renamed plan");
+    expect(after.document?.sha256).not.toBe(before.document?.sha256);
+    expect(after.plans[0]?.document?.title).toBe("Renamed plan");
   });
 
-  test("an iteration discloses catalog plan and document membership before any workflow starts", async () => {
-    const { context } = await projectedWorkspace("iteration-");
+  test("an iteration discloses its compass document and compass-declared plan membership before any workflow starts", async () => {
+    const { context, harness } = await projectedWorkspace("iteration-");
     const envelope = await withStoreRead(context, queryDashboard("iterations"));
     const iteration = envelope.data.items[0];
     expect(envelope.data.total).toBe(1);
     expect(iteration?.iterationId).toBe("iter-read");
-    expect(iteration?.catalog?.title).toBe("Iteration read");
+    expect(iteration?.document).toMatchObject({
+      path: ".mstar/iterations/iter-read/delivery-compass.md",
+      documentKind: "compass",
+    });
     expect(iteration?.compass?.summary).toContain("Reading the issue store");
     expect(iteration?.compass?.milestones).toEqual([{ milestone: "Read boundary", target: "2026-09-20", status: "pending" }]);
     expect(iteration?.plans.map((plan) => plan.planId)).toEqual(["wf-read"]);
     expect(iteration?.plans[0]?.execution?.workflowId).toBe("wf-read");
     expect(iteration?.plans[0]?.execution?.progress).toBe("half way");
-    expect(iteration?.documents.map((document) => document.id)).toEqual(["doc-compass"]);
     expect(iteration?.badges).toEqual([]);
 
-    // A catalog-only iteration (no execution at all) still exists.
-    await registerCatalogEntity(
-      context,
-      { kind: "iteration", id: "iter-planned", title: "Iteration planned", rootKind: "iterations", relativePath: "iter-planned" },
-      op("iter-planned"),
-    );
-    await registerCatalogEntity(
-      context,
-      { kind: "plan", id: "plan-planned", title: "Planned plan", rootKind: "plans", relativePath: "plan-planned.md" },
-      op("plan-planned"),
-    );
-    await linkCatalogEntities(
-      context,
-      { from: { kind: "plan", id: "plan-planned" }, relation: "belongs-to", to: { kind: "iteration", id: "iter-planned" } },
-      op("link-planned"),
-    );
+    // A compass-only iteration (no execution at all) still exists.
+    writeDocument(harness, "iterations/iter-planned/delivery-compass.md", compassDocument("iter-planned", ["plan-planned"]));
+    writeDocument(harness, "plans/plan-planned.md", planDocument("plan-planned", "Planned plan"));
     const listed = await withStoreRead(context, queryDashboard("iterations", { limit: 200 }));
     const planned = listed.data.items.find((item) => item.iterationId === "iter-planned");
-    expect(planned?.compass).toBeNull();
+    expect(planned?.compass).not.toBeNull();
     expect(planned?.plans.map((plan) => plan.planId)).toEqual(["plan-planned"]);
-    expect(planned?.plans[0]?.catalog?.title).toBe("Planned plan");
+    expect(planned?.plans[0]?.document).toMatchObject({ title: "Planned plan" });
     expect(planned?.plans[0]?.execution).toBeNull();
     expect(planned?.plans[0]?.badges).toEqual(["execution-unavailable"]);
-    const ordered = listed.data.items.map((item) => item.catalog?.title);
+    const ordered = listed.data.items.map((item) => item.document?.title ?? "");
     expect(ordered).toEqual([...ordered].sort());
 
     const detail = await withStoreRead(context, queryDashboard("iteration-detail", { id: "iter-read" }));
@@ -1248,37 +1184,14 @@ describe("projection views", () => {
 
   test("a plan id shared by two workflows keeps each dashboard row's own execution state", async () => {
     const { context, harness } = await workspace("dup-plan-id-");
-    await registerCatalogEntity(
-      context,
-      { kind: "plan", id: "wf-dup", title: "Plan wf-dup", rootKind: "plans", relativePath: "wf-dup.md" },
-      op("dup-plan"),
-    );
-    await registerCatalogEntity(
-      context,
-      { kind: "iteration", id: "iter-dup", title: "Iteration dup", rootKind: "iterations", relativePath: "iter-dup" },
-      op("dup-iter"),
-    );
-    await linkCatalogEntities(
-      context,
-      { from: { kind: "plan", id: "wf-dup" }, relation: "belongs-to", to: { kind: "iteration", id: "iter-dup" } },
-      op("dup-link"),
-    );
+    writeDocument(harness, "iterations/iter-dup/delivery-compass.md", compassDocument("iter-dup", ["wf-dup"]));
+    writeDocument(harness, "plans/wf-dup.md", planDocument("wf-dup", "Plan wf-dup"));
 
     // Same plan id under two different workflows: the plan workflow's own
     // execution row and the iteration workflow's row for the same plan. The
     // pre-activation file route is retired (issue #428), so the graph is built
     // through the ACTIVE producer.
     const seeded = await readExecutionState(context);
-    const authorityReader = await openStore(context, "read");
-    const storeId = authorityReader.storeId;
-    authorityReader.close();
-    const dupPlan = await getCatalog(context, { kind: "plan", id: "wf-dup" });
-    const pinFor = (revision: number) => ({
-      store_id: storeId,
-      entity_revision: revision,
-      document_hash: executionInputHash({ id: "wf-dup", plan_id: "wf-dup", title: "Plan wf-dup" }, "wf-dup"),
-      relation_hash: "0".repeat(64),
-    });
     await createExecutionWorkflow(
       { harnessDir: harness, caller: { sessionId: "dup-plan-coordinator", role: "coordinator" as const, workflowId: "wf-dup" } },
       {
@@ -1289,7 +1202,7 @@ describe("projection views", () => {
           branch: { base: "main", source: "feature/wf-dup", target: "main" },
           plans: [{
             id: "wf-dup", title: "Plan wf-dup", file: "plans/wf-dup.md", status: "InProgress",
-            metadata: { catalog_pin: pinFor(7), worktree_path: "/wt/wf-dup", working_branch: "feature/wf-dup" },
+            metadata: { worktree_path: "/wt/wf-dup", working_branch: "feature/wf-dup" },
           }],
           delivery_kind: "development",
         } as never,
@@ -1308,7 +1221,7 @@ describe("projection views", () => {
           branch: { base: "main", source: "feature/wf-dup", integration: "integrate/iter-dup", target: "main" },
           plans: [{
             id: "wf-dup", title: "Plan wf-dup", file: "plans/wf-dup.md", status: "Blocked",
-            metadata: { catalog_pin: pinFor(9), worktree_path: "/wt/iter-dup", working_branch: "integrate/iter-dup" },
+            metadata: { worktree_path: "/wt/iter-dup", working_branch: "integrate/iter-dup" },
           }],
         } as never,
         expected: afterPlan.token,
@@ -1321,22 +1234,18 @@ describe("projection views", () => {
         .run(JSON.stringify({ progress: { status: "InProgress", summary: "plan-workflow progress", evidence_paths: [] } }), "wf-dup", "wf-dup");
       dupHandle.db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
     } finally { dupHandle.close(); }
-    const dupPlanCatalog = await getCatalog(context, { kind: "plan", id: "wf-dup" });
-    expect(dupPlan.entity.revision).toBe(dupPlanCatalog.entity.revision);
     await refreshProjections(context);
 
     const envelope = await withStoreRead(context, queryDashboard("workflows"));
     const planWorkflow = envelope.data.items.find((item) => item.id === "wf-dup") as WorkflowDTO;
     const iterationWorkflow = envelope.data.items.find((item) => item.id === "iter-dup") as WorkflowDTO;
 
-    // Each workflow keeps its own row state and pin revision.
+    // Each workflow keeps its own row state.
     expect(planWorkflow.plans[0]?.status).toBe("InProgress");
     expect(planWorkflow.plans[0]?.progress).toBe("plan-workflow progress");
-    expect(planWorkflow.plans[0]?.catalogPinRevision).toBe(7);
     expect(planWorkflow.plans[0]?.leases).toEqual([]);
 
     expect(iterationWorkflow.plans[0]?.status).toBe("Blocked");
-    expect(iterationWorkflow.plans[0]?.catalogPinRevision).toBe(9);
     expect(iterationWorkflow.plans[0]?.leases).toEqual([]);
 
     // The iteration view resolves the plan's execution from the iteration's
@@ -1345,7 +1254,6 @@ describe("projection views", () => {
     expect(detail.data?.plans[0]?.execution?.workflowId).toBe("iter-dup");
     expect(detail.data?.plans[0]?.execution?.status).toBe("Blocked");
     expect(detail.data?.plans[0]?.execution?.phase).toBe("phase-3-close");
-    expect(detail.data?.plans[0]?.catalogPinRevision).toBe(9);
   });
 
   test("a milestone read never refreshes projections and answers for an unknown project with a refusal", async () => {
@@ -1391,7 +1299,7 @@ describe("projection views", () => {
 });
 
 describe("projects view", () => {
-  test("mixed catalog and issue-only projects sort by displayed title then id", async () => {
+  test("registered and issue-only projects sort by displayed title then id", async () => {
     const { context } = await workspace("mixed-project-order-");
     await registerProjectIdentity(context, { projectId: "registered-first", title: "Alpha", relativePath: "first" }, { operationId: "register-first" });
     await registerProjectIdentity(context, { projectId: "a-tie", title: "middle", relativePath: "tie" }, { operationId: "register-tie" });
@@ -1400,10 +1308,16 @@ describe("projects view", () => {
       seedIssue(db, { id: "middle-issue", title: "Middle", projectId: "middle" });
     });
     const projects = (await withStoreRead(context, queryDashboard("projects"))).data;
-    expect(projects.items.map(({ project }) => project.id)).toEqual(["registered-first", "a-tie", "middle", "registered-last"]);
+    // An issue-only id has no project row: it sorts by its own id and never invents a title.
+    expect(projects.items.map((item) => item.project?.id ?? item.projectId)).toEqual([
+      "registered-first",
+      "a-tie",
+      "middle",
+      "registered-last",
+    ]);
   });
 
-  test("issue-only projects reconcile with Issues without inventing catalog metadata", async () => {
+  test("issue-only projects reconcile with Issues without inventing project metadata", async () => {
     const { context } = await workspace("implicit-projects-");
     await withWrite(context, (db) => {
       seedIssue(db, { id: "implicit-one", title: "One", projectId: "default" });
@@ -1413,16 +1327,19 @@ describe("projects view", () => {
     const projects = (await withStoreRead(context, queryDashboard("projects"))).data;
     const issues = (await withStoreRead(context, queryDashboard("issues", { issue: { projectId: "default", disposition: "open" } }))).data;
     expect(projects.total).toBe(2);
-    expect(projects.items.find(({ project }) => project.id === "default")).toEqual({
-      project: { id: "default", title: "default", description: null, lifecycle: null },
+    // An issue-only id is scope evidence, never an identity: the row names the
+    // id and answers a null project instead of inventing a title.
+    expect(projects.items.find((item) => item.projectId === "default")).toEqual({
+      projectId: "default",
+      project: null,
       openIssues: issues.total,
     });
     expect(issues.total).toBe(2);
-    expect(projects.items.find(({ project }) => project.id === "other")?.openIssues).toBe(0);
+    expect(projects.items.find((item) => item.projectId === "other")?.openIssues).toBe(0);
     await registerProjectIdentity(context, { projectId: "default", title: "Registered default", relativePath: "default" }, { operationId: "register-default" });
     const registered = (await withStoreRead(context, queryDashboard("projects"))).data;
     expect(registered.total).toBe(projects.total);
-    expect(registered.items.find(({ project }) => project.id === "default")?.project.title).toBe("Registered default");
+    expect(registered.items.find((item) => item.projectId === "default")?.project?.title).toBe("Registered default");
   });
 
   test("projects returns every project in deterministic title/id order with identity and open issue counts", async () => {
@@ -1435,9 +1352,6 @@ describe("projects view", () => {
         relativePath: `project-${i}`,
       }, { operationId: `project-${i}` });
     }
-    await registerCatalogEntity(context, { kind: "plan", id: "plan-only", title: "Plan", rootKind: "plans", relativePath: "plan" }, op("plan-only"));
-    await registerCatalogEntity(context, { kind: "iteration", id: "iteration-only", title: "Iteration", rootKind: "plans", relativePath: "iteration" }, op("iteration-only"));
-    await registerCatalogEntity(context, { kind: "document", id: "document-only", title: "Document", rootKind: "projects", relativePath: "document", documentKind: "spec" }, op("document-only"));
     await withWrite(context, (db) => {
       seedIssue(db, { id: "project-issue-open", title: "Open", projectId: "a-project" });
       seedIssue(db, { id: "project-issue-open-2", title: "Open 2", projectId: "a-project" });
@@ -1447,37 +1361,27 @@ describe("projects view", () => {
     const second = await withStoreRead(context, queryDashboard("projects"));
     expect(first.data.items).toHaveLength(55);
     expect(first.data.total).toBe(55);
-    expect(first.data.items.map(({ project }) => project.id)).toEqual(second.data.items.map(({ project }) => project.id));
-    expect(first.data.items.filter(({ project }) => project.title === "Same").map(({ project }) => project.id)).toEqual(["a-project", "z-project"]);
-    expect(first.data.items.find(({ project }) => project.id === "a-project")).toEqual({
+    expect(first.data.items.map((item) => item.projectId)).toEqual(second.data.items.map((item) => item.projectId));
+    expect(first.data.items.filter(({ project }) => project?.title === "Same").map((item) => item.projectId)).toEqual(["a-project", "z-project"]);
+    expect(first.data.items.find((item) => item.projectId === "a-project")).toEqual({
+      projectId: "a-project",
       project: expect.objectContaining({
-        kind: "project", id: "a-project", title: "Same", description: null, rootKind: "projects",
-        relativePath: "a", documentKind: null, lifecycle: "active", revision: expect.any(Number),
+        kind: "project", id: "a-project", title: "Same", description: null,
+        relativePath: "a", lifecycle: "active", revision: expect.any(Number),
         registeredAt: expect.any(String), updatedAt: expect.any(String),
       }),
       openIssues: 2,
     });
-    expect(first.data.items.find(({ project }) => project.id === "z-project")?.openIssues).toBe(0);
-    expect(first.data.items.some(({ project }) => ["plan-only", "iteration-only", "document-only"].includes(project.id))).toBe(false);
+    expect(first.data.items.find((item) => item.projectId === "z-project")?.openIssues).toBe(0);
   });
 
-  test("projects empty catalog returns an empty successful list", async () => {
+  test("projects over an empty store answers an empty successful list", async () => {
     const { context } = await workspace("projects-empty-");
     expect((await withStoreRead(context, queryDashboard("projects"))).data).toEqual({ items: [], total: 0 });
   });
 });
 
-describe("execution catalog authority", () => {
-  test("direct creation seals a full catalog pin through the execution catalog", async () => {
-    const { context, planRevision } = await projectedWorkspace("creation-pin-");
-    const state = await readExecutionState(context);
-    const flow = state.data.workflows.find((workflow) => workflow.state.id === "wf-read");
-    expect(flow?.plans[0]?.frozenInput).toMatchObject({ entity_revision: planRevision });
-  });
-});
-
-
-  test("iteration views read the execution catalog without the collaboration lane", async () => {
+  test("iteration views read the execution authority without the collaboration lane", async () => {
     const { context } = await projectedWorkspace("iteration-refusal-");
     rmSync(resolveCollaborationLocation(context).dbPath, { force: true });
     const list = await withStoreRead(context, queryDashboard("iterations"));
@@ -1488,20 +1392,9 @@ describe("execution catalog authority", () => {
     expect(detail.collaboration).toBeNull();
   });
 
-  test("a pinned creation replays its receipt after the collaboration catalog becomes unavailable", async () => {
+  test("a creation replays its receipt after the collaboration lane becomes unavailable", async () => {
     const { context, harness } = await workspace("creation-replay-");
-    await registerProject(context, "proj-a");
-    await registerCatalogEntity(
-      context,
-      { kind: "plan", id: "p-replay", title: "Replay plan", rootKind: "plans", relativePath: "plans/p-replay.md" },
-      op("replay-plan"),
-    );
-    const executionReader = await openStore(context, "read");
-    const storeId = executionReader.storeId;
-    executionReader.close();
-    const plan = await getCatalog(context, { kind: "plan", id: "p-replay" });
     const state = await readExecutionState(context);
-    const row = { id: "p-replay", title: "Replay plan", file: "plans/p-replay.md", status: "InProgress" };
     const snapshot = {
       schema_version: 1,
       id: "wf-replay",
@@ -1510,19 +1403,7 @@ describe("execution catalog authority", () => {
       started_at: STARTED_AT,
       updated_at: STARTED_AT,
       phase: "phase-2-execute",
-      plans: [
-        {
-          ...row,
-          metadata: {
-            catalog_pin: {
-              store_id: storeId,
-              entity_revision: plan.entity.revision,
-              document_hash: executionInputHash(row, "p-replay"),
-              relation_hash: "0".repeat(64),
-            },
-          },
-        },
-      ],
+      plans: [{ id: "p-replay", title: "Replay plan", file: "plans/p-replay.md", status: "InProgress" }],
       delivery_kind: "development",
     } as never;
     const caller: ExecutionCaller = { sessionId: "replay-coordinator", role: "coordinator", workflowId: "wf-replay" };
@@ -1585,9 +1466,8 @@ describe("collaboration read boundary", () => {
     rmSync(resolveCollaborationLocation(context).dbPath, { force: true });
     const envelope = await withStoreRead(context, queryDashboard("workflows"));
     expect(envelope.data.items.map((item) => item.id)).toEqual(["wf-read"]);
-    expect(envelope.data.items[0]?.catalog).toMatchObject({ kind: "plan", id: "wf-read" });
+    expect(envelope.data.items[0]?.document).toMatchObject({ path: ".mstar/plans/wf-read.md", title: "Plan wf-read" });
     expect(envelope.storeRevision).toBeNull();
-    expect(envelope.catalogRevision).toBeGreaterThan(0);
     expect(envelope.collaboration).toBeNull();
     expect(envelope.execution).toMatchObject({ asOf: expect.any(String) });
     expect(envelope.projection.observed).toBe(true);
@@ -1600,11 +1480,11 @@ describe("collaboration read boundary", () => {
       needsProjection: false,
       collaboration: { scope: { kind: "project", key: "proj-a" }, required: true },
       execution: "not-requested",
-      run: () => ({ data: { rows: 0 }, collaborationGap: "catalog.discovery.missing-plan" }),
+      run: () => ({ data: { rows: 0 }, collaborationGap: "document.discovery.missing-plan" }),
     });
     expect(envelope.collaboration).toMatchObject({
       completeness: "partial",
-      code: "catalog.discovery.missing-plan",
+      code: "document.discovery.missing-plan",
       scope: { kind: "project", key: "proj-a" },
     });
     expect(envelope.storeRevision).not.toBeNull();
@@ -1612,20 +1492,7 @@ describe("collaboration read boundary", () => {
 });
 
 describe("collaboration projection sources", () => {
-  test("capture carries the store catalog revision independently of the execution revision", async () => {
-    const { context, planRevision } = await projectedWorkspace("projection-sources-split-");
-    const capture = await captureProjectionSources(context);
-    expect(capture.blocked).toBe(false);
-    expect(capture.catalogRevision).toBeGreaterThan(0);
-    expect(capture.executionRevision).toBeGreaterThan(0);
-
-    await updateCatalogEntity(context, { kind: "plan", id: "wf-read" }, { title: "Renamed" }, planRevision, op("rename-source"));
-    const moved = await captureProjectionSources(context);
-    expect(moved.catalogRevision).toBe((capture.catalogRevision ?? 0) + 1);
-    expect(moved.executionRevision).toBe(capture.executionRevision);
-  });
-
-  test("a missing catalog store refuses instead of publishing empty rows", async () => {
+  test("a missing store refuses instead of publishing empty rows", async () => {
     const { context } = await projectedWorkspace("projection-sources-missing-");
     rmSync(storeDbPath(context), { force: true });
     await expect(refreshProjections(context)).rejects.toMatchObject({ code: "store.not-initialized" });
@@ -1634,7 +1501,7 @@ describe("collaboration projection sources", () => {
     });
   });
 
-  test("a corrupt catalog store is not read as no rows", async () => {
+  test("a corrupt store is not read as no rows", async () => {
     const { context } = await projectedWorkspace("projection-sources-corrupt-");
     writeFileSync(storeDbPath(context), "not a database");
     await expect(refreshProjections(context)).rejects.toMatchObject({ code: "store.corrupt" });
@@ -1677,56 +1544,6 @@ describe("remote read boundary", () => {
       code: "remote.input-invalid",
       message: expect.stringContaining("submission.snapshot.project.milestones[0].target:"),
     });
-  });
-
-  test("a cache admitted before the retirement serves its retired document kind as other, never as roadmap", async () => {
-    const { context, check } = await boundScope("remote-cache-retired-kind");
-    // see packages/engine/src/store-read.test.ts - // note: A v6-era cache holds this row already: the admission that wrote it accepted the kind, so the
-    // fixture writes the stored snapshot directly instead of going through the (now refusing) ingest.
-    const stored = JSON.parse(
-      JSON.stringify(completeSnapshot(check)),
-    ) as { project: { catalogEntities: Array<Record<string, unknown>> } };
-    stored.project.catalogEntities.push({
-      kind: "document",
-      id: "doc-legacy-catalog",
-      title: "Legacy catalog document",
-      description: null,
-      documentKind: "roadmap",
-      lifecycle: "active",
-      revision: 4,
-    });
-    const lane = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
-    try {
-      lane.prepare("update remote_observations set snapshot_json = ? where project_key = ?").run(
-        JSON.stringify(stored),
-        REMOTE_IDS.projectId,
-      );
-    } finally {
-      lane.close();
-    }
-
-    // see packages/engine/src/store-read.test.ts - // invariant: The read normalizes the retired value with its identity intact - id, revision and
-    // lifecycle survive - so no surface serves a kind the catalog no longer admits.
-    const view = await openRemoteReadView(context, [REMOTE_IDS.projectId]);
-    const entities = view.projects.get(REMOTE_IDS.projectId)?.snapshot?.project.catalogEntities ?? [];
-    expect(entities.find((entity) => entity.id === "doc-legacy-catalog")).toMatchObject({
-      documentKind: "other",
-      kind: "document",
-      revision: 4,
-      lifecycle: "active",
-    });
-    // see packages/engine/src/store-read.test.ts - // invariant: The normalization is the READ's, not a rewrite of admitted evidence: the stored bytes
-    // still hold what the predecessor admitted.
-    const stored2 = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
-    try {
-      const raw = stored2.prepare("select project_key, snapshot_json from remote_observations").all() as Array<{
-        project_key?: string;
-        snapshot_json?: string;
-      }>;
-      expect(raw.some((row) => (row.snapshot_json ?? "").includes('"documentKind":"roadmap"'))).toBe(true);
-    } finally {
-      stored2.close();
-    }
   });
 
   test("a project.roadmap member is refused by path, and its absence is the only accepted shape", async () => {
@@ -1987,6 +1804,7 @@ describe("remote read boundary", () => {
     expect(projects.data).toEqual({
       items: [
         {
+          projectId: REMOTE_IDS.projectId,
           project: { id: REMOTE_IDS.projectId, title: "Fixture project", description: null, lifecycle: "active" },
           openIssues: 1,
         },
@@ -2093,26 +1911,15 @@ describe("remote read boundary", () => {
     });
   });
 
-  test("a project-filtered iteration list reads membership from the execution catalog", async () => {
+  test("an iteration list reads discovered compasses and never a remote project scope", async () => {
     const { context, commit } = await twoProjectBind("remote-read-iteration-scope");
     await initializeStore(context);
-    await registerCatalogEntity(
-      context,
-      { kind: "iteration", id: "iteration-a", title: "Iteration A", rootKind: "iterations", relativePath: "iteration-a" },
-      op("reg-iteration-a"),
-    );
-    await linkCatalogEntities(
-      context,
-      { from: { kind: "iteration", id: "iteration-a" }, relation: "belongs-to", to: { kind: "project", id: REMOTE_IDS.projectId } },
-      op("link-iteration-a"),
-    );
+    writeDocument(context.harnessDir, "iterations/iteration-a/delivery-compass.md", compassDocument("iteration-a", []));
     const filtered = () => withStoreRead(context, queryDashboard("iterations", { projectId: REMOTE_IDS.projectId }));
     const expectation = (envelope: ReadEnvelope<IterationListDTO>): void => {
-      expect(envelope.data).toMatchObject({
-        total: 1,
-        items: [{ iterationId: "iteration-a", projects: [REMOTE_IDS.projectId] }],
-        attribution: "present",
-      });
+      // Iterations are Git documents, not project-scoped rows: a remote
+      // project's observation state can never narrow or widen the list.
+      expect(envelope.data).toMatchObject({ total: 1, items: [{ iterationId: "iteration-a" }] });
       expect(envelope.collaboration).toBeNull();
     };
 
@@ -2128,19 +1935,10 @@ describe("remote read boundary", () => {
     expectation(await withStoreRead(context, queryDashboard("iterations")));
   });
 
-  test("a project-filtered workflow list reads identities from the execution catalog", async () => {
+  test("a workflow list joins the Git plan document and ignores a project selector", async () => {
     const { context } = await twoProjectBind("remote-read-workflow-scope");
     await initializeStore(context);
-    await registerCatalogEntity(
-      context,
-      { kind: "plan", id: "plan-1", title: "Plan one", rootKind: "plans", relativePath: "plan-1.md" },
-      op("reg-plan-1"),
-    );
-    await linkCatalogEntities(
-      context,
-      { from: { kind: "plan", id: "plan-1" }, relation: "belongs-to", to: { kind: "project", id: REMOTE_IDS.projectId } },
-      op("link-plan-1"),
-    );
+    writeDocument(context.harnessDir, "plans/plan-1.md", planDocument("plan-1", "Plan one"));
     await withExecutionWrite(context, (db) => {
       db.prepare("update projection_meta set generation = 1, checked_at = ?, freshness = 'current' where id = 1").run(FIXTURE_AT);
       db.prepare(
@@ -2155,7 +1953,7 @@ describe("remote read boundary", () => {
     for (const envelope of [await filtered(), unfiltered]) {
       expect(envelope.data).toMatchObject({
         total: 1,
-        items: [{ id: "plan-1", catalog: { kind: "plan", id: "plan-1", title: "Plan one" } }],
+        items: [{ id: "plan-1", document: { path: ".mstar/plans/plan-1.md", title: "Plan one" } }],
       });
       expect(envelope.collaboration).toBeNull();
     }
@@ -2397,19 +2195,10 @@ describe("remote read boundary", () => {
     expect(sampled).toBe(true);
   });
 
-  test("a project-scoped overview never carries another project's catalog identity", async () => {
+  test("a project-scoped overview never carries another project's workflow identity", async () => {
     const { context, commit } = await twoProjectBind("remote-read-overview-scope");
     await initializeStore(context);
-    await registerCatalogEntity(
-      context,
-      { kind: "plan", id: "plan-1", title: "Plan one", rootKind: "plans", relativePath: "plan-1.md" },
-      op("reg-plan-1"),
-    );
-    await linkCatalogEntities(
-      context,
-      { from: { kind: "plan", id: "plan-1" }, relation: "belongs-to", to: { kind: "project", id: REMOTE_IDS.projectId } },
-      op("link-plan-1"),
-    );
+    writeDocument(context.harnessDir, "plans/plan-1.md", planDocument("plan-1", "Plan one"));
     await withExecutionWrite(context, (db) => {
       db.prepare("update projection_meta set generation = 1, checked_at = ?, freshness = 'current' where id = 1").run(FIXTURE_AT);
       db.prepare(
@@ -2428,7 +2217,7 @@ describe("remote read boundary", () => {
     const workflows = scoped.data.workflows;
     if (workflows.state !== "read") throw new Error(`fixture: overview workflows is ${workflows.state}`);
     expect(workflows.data.items).toEqual([
-      expect.objectContaining({ id: "plan-1", catalog: expect.objectContaining({ id: "plan-1", title: "Plan one" }) }),
+      expect.objectContaining({ id: "plan-1", document: expect.objectContaining({ title: "Plan one" }) }),
     ]);
     expect(scoped.collaboration).toMatchObject({
       completeness: "complete",
