@@ -538,7 +538,7 @@ function completeOperation(input: PlanInput): PlanCoordinationOperation {
   const evidence = jsonObject(input.evidence ?? payloadFromFile(input.file, "file"), "evidence");
   const supplied = [input.deliveryBaseSha, input.deliveryResultSha, input.deliveryLayerRef].filter((value) => value !== undefined);
   if (supplied.length !== 0 && supplied.length !== 3) {
-    throw new PlanInputError("deliveryBaseSha, deliveryResultSha and deliveryLayerRef must be supplied together");
+    throw new PlanInputError("--delivery-base-sha, --delivery-result-sha and --delivery-layer-ref are one group: supply all three, or none");
   }
   return supplied.length === 0
     ? { kind: "complete", evidence: evidence as never }
@@ -801,6 +801,11 @@ function optionHelpFor(verb: (typeof commandNames)[number]): Partial<Record<stri
     // one a file payload and an inline --evidence value meet.
     evidence: `Completion evidence JSON object (--file <absolute-json> or inline). New completions require acceptance.gate pm-acceptance; mandatory is accepted only for an exact historical receipt replay. ${EVIDENCE_PATH_DESCRIPTION}`,
     file: `Completion evidence JSON file (absolute path); its qc.reports[], qc.consolidated, acceptance.report and evidence_paths[] values are evidence paths. ${EVIDENCE_PATH_DESCRIPTION}`,
+    // One delivery group: the iteration route states all three or none, and the
+    // engine refuses any partial triple before it reads Git.
+    deliveryBaseSha: "Delivery group member (iteration route): the serial merge's base commit; supply with --delivery-result-sha and --delivery-layer-ref, or omit all three.",
+    deliveryResultSha: "Delivery group member (iteration route): the exact two-parent merge commit; supply with --delivery-base-sha and --delivery-layer-ref, or omit all three.",
+    deliveryLayerRef: "Delivery group member (iteration route): the workflow-owned layer ref iteration-stack/<workflow-id>/sNN publishing that merge; supply with --delivery-base-sha and --delivery-result-sha, or omit all three.",
     expect: PLAN_EXPECT_HELP,
     sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}`,
   };

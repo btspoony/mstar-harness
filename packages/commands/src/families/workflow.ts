@@ -778,9 +778,16 @@ const deliveryEvidenceFields = {
   compound: compoundEvidenceSchema.optional(),
   merge: mergeEvidenceSchema.optional(),
 };
+const deliveryCloseSchema = z.object({
+  base_sha: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/),
+  result_sha: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/),
+  layer_ref: z.string().regex(/\S/),
+}).strict();
 const deliveryEvidenceSchema: z.ZodType<WorkflowDeliveryEvidence> = z.union([
   z.object({ ...deliveryEvidenceFields, compound: compoundEvidenceSchema }).strict(),
   z.object({ ...deliveryEvidenceFields, merge: mergeEvidenceSchema }).strict(),
+  // An iteration's verified close-delta advance (accepted only after every plan is Done).
+  z.object({ delivery_close: deliveryCloseSchema }).strict(),
 ]);
 
 /**

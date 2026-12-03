@@ -102,11 +102,24 @@ export type WorkflowCompoundOutcome = (typeof WORKFLOW_COMPOUND_OUTCOMES)[number
  * deliverable is, not a runtime artifact to fulfil with a sentence (§1).
  */
 export type WorkflowDeliveryEvidence = {
-  /** The lifecycle's current delivery head ref: for an iteration, the latest layer ref `iteration-stack/<workflow-id>/sNN` - the serial integration point. Absent until the first layer ref exists; it advances only through completion (`plan complete`), never through anchor repair. */
+  /** The lifecycle's current delivery head ref: for an iteration, the latest layer ref `iteration-stack/<workflow-id>/sNN` - the serial integration point. Absent until the first layer ref exists; it advances only through completion (`plan complete`) or a verified close-delta advance, never through anchor repair. */
   head_ref?: string;
+  /** The initial delivery base commit, pinned when the delivery worktree is selected: the first layer's base must equal it. */
+  base_sha?: string;
+  /** The minimum accepted delivery result: every later base and the close must contain it, so a rewound head ref cannot drop accepted work. */
+  head_sha?: string;
+  /**
+   * The close-delta proof a coordinator submits through `mstar workflow evidence`
+   * after every plan is Done: the verified serial merge (or close commit) that
+   * publishes the final layer ref. Consumed, never persisted.
+   */
+  delivery_close?: WorkflowDeliveryCloseInput;
   compound?: { outcome: WorkflowCompoundOutcome; reason?: string };
   merge?: { commit?: string };
 };
+
+/** One close-delta delivery advance: base commit, result commit, and the workflow-owned layer ref that publishes it. */
+export type WorkflowDeliveryCloseInput = { base_sha: string; result_sha: string; layer_ref: string };
 
 export type WorkflowLifecycleStatus = (typeof WORKFLOW_LIFECYCLE_STATUSES)[number];
 export type WorkflowLifecycleType = (typeof WORKFLOW_LIFECYCLE_TYPES)[number];
@@ -495,13 +508,31 @@ export function deliveryEvidenceViolations(value: unknown, what: string): Valida
     invalid("must be an object");
     return violations;
   }
-  const members = ["compound", "merge", "head_ref"] as const;
+  const members = ["compound", "merge", "head_ref", "base_sha", "head_sha", "delivery_close"] as const;
   const unknownMembers = Object.keys(value).filter((key) => !(members as readonly string[]).includes(key));
   if (unknownMembers.length > 0) invalid(`unknown member(s) ${unknownMembers.join(", ")} \u2014 expected ${members.join(" | ")}`);
 
   const headRef = value.head_ref;
   if (headRef !== undefined && (typeof headRef !== "string" || headRef.trim() === "")) {
     invalid("head_ref must be a non-empty string naming the delivery head ref (an iteration's latest layer ref)");
+  }
+  for (const member of ["base_sha", "head_sha"] as const) {
+    const commit = value[member];
+    if (commit !== undefined && (typeof commit !== "string" || !DELIVERY_COMMIT_RE.test(commit))) {
+      invalid(`${member} must be a full lowercase 40- or 64-hex Git object id`);
+    }
+  }
+  const close = value.delivery_close;
+  if (close !== undefined) {
+    if (!isPlainObject(close)) invalid("delivery_close must be an object");
+    else {
+      const unknown = Object.keys(close).filter((key) => !["base_sha", "result_sha", "layer_ref"].includes(key));
+      if (unknown.length > 0) invalid(`delivery_close has unknown key(s) ${unknown.join(", ")} \u2014 expected base_sha | result_sha | layer_ref`);
+      for (const member of ["base_sha", "result_sha"] as const) {
+        if (typeof close[member] !== "string" || !DELIVERY_COMMIT_RE.test(close[member])) invalid(`delivery_close.${member} must be a full lowercase 40- or 64-hex Git object id`);
+      }
+      if (typeof close.layer_ref !== "string" || close.layer_ref.trim() === "") invalid("delivery_close.layer_ref must be a non-empty string naming the workflow layer ref");
+    }
   }
 
 

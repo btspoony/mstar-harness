@@ -1716,14 +1716,59 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   );
   if ("violations" in base) return base.violations;
   const { checkout, target } = base;
-  const tip = deliveryRef(checkout, deliveryBranch, false);
-  if (tip !== undefined && gitIsAncestor(checkout, tip, target)) return [];
+  // The stored head ref is the canonical workflow-owned local ref, and the
+  // accepted result it last published is the minimum content the close must see:
+  // a rewound ref cannot drop an accepted layer while still proving the chain.
+  const accepted = isNonEmptyString(delivery.head_sha) ? delivery.head_sha : undefined;
+  if (accepted === undefined) {
+    return mergeUnproven(
+      `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} records no accepted delivery result (delivery.head_sha), so its landed chain cannot be measured`,
+      `An accepted layer records the result it published; if this store predates that fact, land the delivery line again through a verified advance or record the close as stopped with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'.`,
+    );
+  }
+  const tip = localLayerRefCommit(checkout, deliveryBranch);
+  if (tip === undefined) {
+    return mergeUnproven(
+      `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} has no local ref in ${checkout}, so its chain top cannot be shown to be on ${targetBranch} (${target})`,
+      `Restore the delivery head ref local to the recorded checkout, then retry the close.`,
+    );
+  }
+  if (!gitIsAncestor(checkout, accepted, tip)) {
+    return mergeUnproven(
+      `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} no longer contains the accepted delivery result ${accepted}, so the head ref was rewound past an accepted layer`,
+      `Advance ${deliveryBranch} to a commit that contains ${accepted}, or record the close as stopped with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'.`,
+    );
+  }
+  if (gitIsAncestor(checkout, tip, target)) return [];
   return mergeUnproven(
-    tip === undefined
-      ? `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} has no ref in ${checkout}, so its chain top cannot be shown to be on ${targetBranch} (${target})`
-      : `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} is not on ${targetBranch} (${target}), so the iteration's landed chain is unproven`,
+    `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} is not on ${targetBranch} (${target}), so the iteration's landed chain is unproven`,
     `Land ${deliveryBranch} on ${targetBranch} through the provider and fetch the target into the recorded checkout (the proof reads refs/remotes/origin/${targetBranch} first, then refs/heads/${targetBranch}; a fetched remote ref outranks a stale local head, while a local merge still proves the close where no remote ref exists), then retry the close; if the chain genuinely cannot land, ${stopped}.`,
   );
+}
+
+/**
+ * The workflow-owned layer ref spelling: the short `iteration-stack/<workflow-id>/sNN`
+ * name, or its ONE permitted local qualified form `refs/heads/<same>`. Any other
+ * spelling — a revision expression, a remote ref, a foreign branch — names no
+ * layer this workflow owns and canonicalizes to `undefined`.
+ */
+export function canonicalLayerRef(workflowId: string, value: string): string | undefined {
+  const prefix = "refs/heads/";
+  if (value.startsWith("refs/") && !value.startsWith(prefix)) return undefined;
+  const short = value.startsWith(prefix) ? value.slice(prefix.length) : value;
+  const escaped = workflowId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^iteration-stack/${escaped}/s\\d+$`).test(short) ? short : undefined;
+}
+
+/** The exact commit one local layer ref names: no revision evaluation, no remote fallback. */
+export function localLayerRefCommit(path: string, layerRef: string): string | undefined {
+  const oid = gitRead(path, ["rev-parse", "--verify", "--quiet", `refs/heads/${layerRef}`]);
+  return oid === undefined || oid === "" ? undefined : oid;
+}
+
+/** The recorded delivery head ref's tip, resolved as the exact local ref it is stored as. */
+export function recordedDeliveryHeadTip(path: string, headRef: string): string | undefined {
+  return localLayerRefCommit(path, headRef);
 }
 
 /**
@@ -1732,34 +1777,34 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
  * publishes. A branch-attached checkout is refused because a delivery workspace
  * carries no branch identity — the layer ref is the only ref that moves.
  */
-export function assertDetachedDeliveryCheckout(anchors: DeliveryAnchors, planId: string, expectedHead: string): GitCheckout {
+export function assertDetachedDeliveryCheckout(anchors: DeliveryAnchors, subject: string, expectedHead: string): GitCheckout {
   const checkout = gitCheckout(anchors.worktreePath);
   if (checkout === undefined) {
     throw deliveryDiverged(
-      `plan ${planId} delivery worktree ${anchors.worktreePath} is not a readable Git worktree`,
-      { plan_id: planId, worktree_path: anchors.worktreePath },
+      `${subject} delivery worktree ${anchors.worktreePath} is not a readable Git worktree`,
+      { subject, worktree_path: anchors.worktreePath },
     );
   }
   // A detached HEAD has no symbolic ref; anything else names a branch.
   const attached = gitRead(anchors.worktreePath, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
   if (attached !== undefined) {
     throw deliveryDiverged(
-      `plan ${planId} delivery worktree ${anchors.worktreePath} is on branch ${attached} \u2014 a delivery worktree is never branch-attached. Recreate it detached at the delivery head ref and retry.`,
-      { plan_id: planId, worktree_path: anchors.worktreePath, branch: attached },
+      `${subject} delivery worktree ${anchors.worktreePath} is on branch ${attached} \u2014 a delivery worktree is never branch-attached. Recreate it detached at the delivery head ref and retry.`,
+      { subject, worktree_path: anchors.worktreePath, branch: attached },
     );
   }
   if (checkout.head !== expectedHead) {
     throw deliveryDiverged(
-      `plan ${planId} delivery worktree ${anchors.worktreePath} HEAD ${checkout.head} is not the layer ref commit ${expectedHead} \u2014 the merge and the layer ref it publishes must be the same commit`,
-      { plan_id: planId, worktree_path: anchors.worktreePath, head: checkout.head, expected: expectedHead },
+      `${subject} delivery worktree ${anchors.worktreePath} HEAD ${checkout.head} is not the layer ref commit ${expectedHead} \u2014 the merge and the layer ref it publishes must be the same commit`,
+      { subject, worktree_path: anchors.worktreePath, head: checkout.head, expected: expectedHead },
     );
   }
   if (checkout.operation !== undefined || !checkout.clean) {
     throw deliveryUnresolved(
-      `plan ${planId} delivery worktree ${anchors.worktreePath} ${
+      `${subject} delivery worktree ${anchors.worktreePath} ${
         checkout.operation === undefined ? "has uncommitted changes" : `has an unfinished ${checkout.operation}`
       } \u2014 finish or abort it, then retry`,
-      { plan_id: planId, operation: checkout.operation, head: checkout.head },
+      { subject, operation: checkout.operation, head: checkout.head },
     );
   }
   return checkout;

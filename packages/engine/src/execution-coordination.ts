@@ -43,10 +43,13 @@ import {
   assertFeatureCheckout,
   assertDetachedDeliveryCheckout,
   assertViolationFree,
+  canonicalLayerRef,
   captureGitProofWitness,
   catalogFactsOn,
+  gitIsAncestor,
   gitObjectExists,
   gitRead,
+  localLayerRefCommit,
   integrationProof,
   pinIdentityIsProven,
   planAreaRoots,
@@ -68,6 +71,7 @@ import {
   deliveryAnchors,
   deliveryDiverged,
   deliveryLineTarget,
+  deliveryUnresolved,
   projectBucketOf,
   readCompletionEvidence,
   requireProgressStatus,
@@ -173,6 +177,7 @@ import {
   isStandaloneReportOnlyWorkflow,
   rowValidationRoute,
   type IntegrationMergeLease,
+  type WorkflowDeliveryEvidence,
   type WorkflowSnapshot,
 } from "./workflow.js";
 import type { PlanCoordinationOperation } from "./coordination.js";
@@ -1862,13 +1867,16 @@ function completionEvidenceRefs(evidence: ValidatedCompletionEvidence): Completi
 function recordDeliveryHeadRef(
   tx: ExecutionTransaction,
   witness: ExecutionPlanWitness,
-  layerRef: string,
+  advance: { layerRef: string; resultSha: string },
 ): void {
   // `view.workflow` is the stored HEADER only: plans, the lease and the
   // coordinator binding live in their own tables and are refused in state_json.
   const header = witness.view.workflow as unknown as Record<string, unknown>;
   const stored = isPlainObject(header.delivery) ? header.delivery : {};
-  const next = { ...header, delivery: { ...stored, head_ref: layerRef } };
+  const next = {
+    ...header,
+    delivery: { ...stored, head_ref: advance.layerRef, head_sha: advance.resultSha },
+  };
   tx.db
     .prepare("update execution_workflows set state_json = ? where workflow_id = ?")
     .run(JSON.stringify(next), witness.workflowId);
@@ -1993,24 +2001,47 @@ function assertSourceReviewProof(
 /**
  * §E the EXACT delivery proof of one iteration completion: the named result
  * commit exists in the recorded delivery repository, its two parents are
- * exactly `[base_sha, source_sha]` in that order, the supplied layer ref
- * resolves to that same commit, and — once this workflow has a delivery line —
- * the merge base is the previous head ref. `plan complete` names the serial
- * merge the coordinator already performed, so a no-merge result is refused
- * rather than accepted as an implicit exemption.
+ * exactly `[base_sha, source_sha]` in that order, the supplied layer ref is the
+ * workflow-owned local ref `iteration-stack/<workflow-id>/sNN` and resolves to
+ * that same commit. The first layer's base must be the pinned
+ * `delivery.base_sha`; every later base must contain the previous accepted
+ * `delivery.head_sha`, and the observed head-ref tip must still contain it, so
+ * a rewound ref cannot drop accepted work.
  */
 function assertDeliveryMergeResult(
   path: string,
+  workflowId: string,
   planId: string,
   requested: DeliveryResultInput,
   sourceSha: string,
-  recordedHead: string | undefined,
-): string {
-  const { base_sha: baseSha, result_sha: result, layer_ref: layerRef } = requested;
+  delivery: WorkflowDeliveryEvidence,
+): { resultSha: string; layerRef: string } {
+  const { base_sha: baseSha, result_sha: result } = requested;
   if (!gitObjectExists(path, result) || !gitObjectExists(path, baseSha) || !gitObjectExists(path, sourceSha)) {
     throw deliveryDiverged(
       `plan ${planId} recorded result ${result} is not an object of ${path} together with its base ${baseSha} and source ${sourceSha}`,
       { plan_id: planId, result, base: baseSha, source: sourceSha, path },
+    );
+  }
+  const layerRef = canonicalLayerRef(workflowId, requested.layer_ref);
+  if (layerRef === undefined) {
+    throw deliveryDiverged(
+      `plan ${planId} layer ref ${JSON.stringify(requested.layer_ref)} is not this workflow's layer ref: name ` +
+        `iteration-stack/${workflowId}/sNN, optionally with the refs/heads/ prefix, and nothing else`,
+      { plan_id: planId, workflow_id: workflowId, layer_ref: requested.layer_ref, path },
+    );
+  }
+  const layerCommit = localLayerRefCommit(path, layerRef);
+  if (layerCommit === undefined) {
+    throw deliveryDiverged(
+      `plan ${planId} layer ref ${layerRef} does not exist as a local ref in ${path} \u2014 create or advance it before the completion`,
+      { plan_id: planId, workflow_id: workflowId, layer_ref: layerRef, path },
+    );
+  }
+  if (layerCommit !== result) {
+    throw deliveryDiverged(
+      `plan ${planId} layer ref ${layerRef} resolves to ${layerCommit}, not the recorded result ${result}`,
+      { plan_id: planId, layer_ref: layerRef, layer_commit: layerCommit, result, path },
     );
   }
   const parentsLine = gitRead(path, ["rev-list", "--parents", "-n", "1", result]);
@@ -2028,29 +2059,51 @@ function assertDeliveryMergeResult(
       { plan_id: planId, result, base: baseSha, source: sourceSha, parents: parents ?? null },
     );
   }
-  const layerCommit = gitRead(path, ["rev-parse", "--verify", "--quiet", `refs/heads/${shortBranchName(layerRef)}`]);
-  if (layerCommit === undefined || layerCommit === "" || layerCommit !== result) {
-    throw deliveryDiverged(
-      `plan ${planId} layer ref ${layerRef} resolves to ${layerCommit || "no commit"}, not the recorded result ${result} \u2014 the layer ref publishes the merge and is created or advanced before the completion`,
-      { plan_id: planId, layer_ref: layerRef, layer_commit: layerCommit ?? null, result, path },
+  const previousHeadRef = isNonEmptyString(delivery.head_ref) ? delivery.head_ref : undefined;
+  const previousHeadSha = isNonEmptyString(delivery.head_sha) ? delivery.head_sha : undefined;
+  if (previousHeadRef === undefined) {
+    // The first layer starts from the base commit pinned when the delivery
+    // worktree was selected, never from a caller-chosen first parent.
+    if (!isNonEmptyString(delivery.base_sha)) {
+      throw deliveryUnresolved(
+        `workflow ${workflowId} records no delivery base commit, so plan ${planId}'s first layer has no authoritative starting point; select the delivery worktree again to pin delivery.base_sha`,
+        { plan_id: planId, workflow_id: workflowId, delivery_worktree: path },
+      );
+    }
+    if (baseSha !== delivery.base_sha) {
+      throw deliveryDiverged(
+        `plan ${planId} first-layer base ${baseSha} is not the workflow's pinned delivery base ${delivery.base_sha} \u2014 the first layer starts at the selected delivery worktree`,
+        { plan_id: planId, workflow_id: workflowId, base: baseSha, expected: delivery.base_sha, path },
+      );
+    }
+    return { resultSha: result, layerRef };
+  }
+  if (previousHeadSha === undefined) {
+    throw deliveryUnresolved(
+      `workflow ${workflowId} records delivery.head_ref ${previousHeadRef} but no accepted delivery result, so plan ${planId} cannot prove it builds on the delivery line`,
+      { plan_id: planId, workflow_id: workflowId, head_ref: previousHeadRef, path },
     );
   }
-  if (recordedHead !== undefined) {
-    const previous = gitRead(path, ["rev-parse", "--verify", "--quiet", `refs/heads/${shortBranchName(recordedHead)}`]);
-    if (previous === undefined || previous === "") {
-      throw deliveryDiverged(
-        `plan ${planId} recorded delivery head ref ${recordedHead} does not resolve in ${path}, so the serial merge cannot be placed on the delivery line`,
-        { plan_id: planId, head_ref: recordedHead, path },
-      );
-    }
-    if (previous !== baseSha) {
-      throw deliveryDiverged(
-        `plan ${planId} merge base ${baseSha} is not the recorded delivery head ${recordedHead} (${previous}) \u2014 a serial layer merges onto the delivery line, never beside it`,
-        { plan_id: planId, head_ref: recordedHead, expected: previous, actual: baseSha, path },
-      );
-    }
+  const tip = localLayerRefCommit(path, previousHeadRef);
+  if (tip === undefined) {
+    throw deliveryDiverged(
+      `the recorded delivery head ref ${previousHeadRef} does not resolve as a local ref in ${path}, so the serial merge cannot be placed on the delivery line`,
+      { plan_id: planId, workflow_id: workflowId, head_ref: previousHeadRef, path },
+    );
   }
-  return result;
+  if (!gitIsAncestor(path, previousHeadSha, tip)) {
+    throw deliveryDiverged(
+      `the delivery head ref ${previousHeadRef} tip ${tip} no longer contains the accepted result ${previousHeadSha} \u2014 a rewound head ref cannot drop an accepted layer`,
+      { plan_id: planId, workflow_id: workflowId, head_ref: previousHeadRef, head_sha: previousHeadSha, tip, path },
+    );
+  }
+  if (!gitIsAncestor(path, previousHeadSha, baseSha)) {
+    throw deliveryDiverged(
+      `plan ${planId} merge base ${baseSha} does not contain the previous accepted result ${previousHeadSha} \u2014 a serial layer merges onto the delivery line, never beside it`,
+      { plan_id: planId, workflow_id: workflowId, base: baseSha, head_sha: previousHeadSha, path },
+    );
+  }
+  return { resultSha: result, layerRef };
 }
 
 /**
@@ -2241,9 +2294,9 @@ async function captureCompletionWitnesses(
   }
   const anchors = deliveryAnchors(snapshot, read.planId);
   const requested = operation.delivery!;
-  assertDetachedDeliveryCheckout(anchors, read.planId, requested.result_sha);
+  assertDetachedDeliveryCheckout(anchors, `plan ${read.planId}`, requested.result_sha);
   const proven = assertSourceReviewProof(scope.worktreePath, evidence, scope.workingBranch, read.planId);
-  assertDeliveryMergeResult(anchors.worktreePath, read.planId, requested, proven.source_sha, anchors.headRef);
+  assertDeliveryMergeResult(anchors.worktreePath, snapshot.id, read.planId, requested, proven.source_sha, snapshot.delivery ?? {});
   return {
     planAreas,
     evidenceRefs,
@@ -2316,22 +2369,23 @@ function completeInTransaction(
   } else if (route === "integration") {
     const anchors = deliveryAnchors(snapshot, planId);
     const requested = operation.delivery!;
-    assertDetachedDeliveryCheckout(anchors, planId, requested.result_sha);
+    assertDetachedDeliveryCheckout(anchors, `plan ${planId}`, requested.result_sha);
     const proven = assertSourceReviewProof(scope!.worktreePath, evidence, scope!.workingBranch, planId);
-    const resultSha = assertDeliveryMergeResult(
+    const advance = assertDeliveryMergeResult(
       anchors.worktreePath,
+      witness.workflowId,
       planId,
       requested,
       proven.source_sha,
-      anchors.headRef,
+      snapshot.delivery ?? {},
     );
     record.source_sha = proven.source_sha;
     record.review_base = proven.review_base;
     record.review_head = proven.review_head;
-    record.delivery = { base_sha: requested.base_sha, result_sha: resultSha, layer_ref: requested.layer_ref };
+    record.delivery = { base_sha: requested.base_sha, result_sha: advance.resultSha, layer_ref: advance.layerRef };
     // The workflow's delivery line advances to the layer ref this completion
     // publishes, so the next layer merges onto it and the close proves its tip.
-    recordDeliveryHeadRef(tx, witness, requested.layer_ref);
+    recordDeliveryHeadRef(tx, witness, { layerRef: advance.layerRef, resultSha: advance.resultSha });
     // This completion releases only its current coordinator's matching attempt.
     // A stopped predecessor's claim is settled by ordinary coordinator recovery,
     // never inferred or discarded by completion.

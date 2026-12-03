@@ -403,13 +403,25 @@ function publishDeliveryRef(fixture: Fixture, ref = DELIVERY_REF): string {
   return tip;
 }
 
-/** Record the workflow's delivery head ref: the state a prior layer completion leaves behind. */
+/** Record the workflow's delivery head ref and its accepted result: the state a prior layer completion leaves behind. */
 function seedDeliveryHeadRef(fixture: Fixture, ref = DELIVERY_REF): void {
+  const accepted = execFileSync("git", ["rev-parse", `refs/heads/${ref}`], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
   withRaw(fixture.context, (db) => {
     const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
     const state = parsedJson(row.state_json);
     const delivery = state.delivery !== null && typeof state.delivery === "object" ? state.delivery as Record<string, unknown> : {};
-    state.delivery = { ...delivery, head_ref: ref };
+    state.delivery = { ...delivery, head_ref: ref, head_sha: accepted };
+    db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
+  });
+}
+
+/** Pin the initial delivery base: the state selecting the delivery worktree leaves behind. */
+function seedDeliveryBase(fixture: Fixture, baseSha: string): void {
+  withRaw(fixture.context, (db) => {
+    const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
+    const state = parsedJson(row.state_json);
+    const delivery = state.delivery !== null && typeof state.delivery === "object" ? state.delivery as Record<string, unknown> : {};
+    state.delivery = { ...delivery, base_sha: baseSha };
     db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
   });
 }
@@ -716,7 +728,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     expect(branchAttached.message).toContain("never branch-attached");
   });
 
-  test("a HEAD move inside the detached delivery worktree does not refuse the commit", async () => {
+  test("a HEAD move during delivery-worktree selection refuses the base pin instead of committing a stale fact", async () => {
     const fixture = await workflowFixture("worktree-detached");
     withRaw(fixture.context, (db) => {
       db.prepare(
@@ -725,25 +737,25 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     });
     const detached = join(fixture.repoRoot, "wt-recorded-earlier");
     runGit(["worktree", "add", "-q", "--detach", detached], fixture.repoRoot);
-    // The checkout is detached; a commit in the read→commit window moves only
-    // its HEAD. A detached checkout records no branch fact, so there is no
-    // alignment to re-read and the transition commits.
+    // Selecting the worktree PINS its HEAD as `delivery.base_sha`; a HEAD move in
+    // the read→commit window would store a stale base, so the commit boundary
+    // re-read refuses and writes nothing.
+    const before = await workflowFootprint(fixture.context);
     setWorkflowWitnessGapForTest(() => {
       runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "window move"], detached);
     });
-    let receipt;
+    let refused;
     try {
-      receipt = await workflowMutation(fixture, "op-worktree-same-branch", {
+      refused = await refusalOf(() => workflowMutation(fixture, "op-worktree-same-branch", {
         kind: "integration-worktree",
         path: detached,
-      });
+      }));
     } finally {
       setWorkflowWitnessGapForTest(undefined);
     }
-    expect(receipt.replayed).toBe(false);
-    expect((receipt.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery_worktree_path).toBe(
-      realpathSync(detached),
-    );
+    expect(refused.code).toBe("coordination.delivery-diverged");
+    expect(refused.message).toContain("HEAD moved after its base commit was pinned");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
   test("delivery evidence follows the declared kind, records once and refuses an unused or malformed member", async () => {
@@ -1461,6 +1473,50 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       status: "completed",
       reason: "every layer landed on its own merge",
     });
+    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
+  });
+
+  test("a close delta advances the recorded head only after every plan is Done and only with a verified proof", async () => {
+    const fixture = await workflowFixture("iteration-close-delta", [], "iteration", ["p-later"]);
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    seedDeliveryHeadRef(fixture);
+    const base = execFileSync("git", ["rev-parse", `refs/heads/${DELIVERY_REF}`], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
+    // A close commit is made in the detached worktree and published under the
+    // next layer ref.
+    writeText(join(fixture.integrationPath, "close-delta.txt"), "the close delta\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "close delta"], fixture.integrationPath);
+    const closeRef = `iteration-stack/${WORKFLOW_ID}/s2`;
+    const result = publishDeliveryRef(fixture, closeRef);
+    const closeDelta = {
+      kind: "delivery" as const,
+      delivery: { delivery_close: { base_sha: base, result_sha: result, layer_ref: closeRef } },
+    };
+    const closeEvidence = { kind: "lifecycle" as const, status: "completed" as const, reason: "the close delta landed" };
+
+    // A plan that is not Done blocks the advance, naming the row.
+    const before = await workflowFootprint(fixture.context);
+    const early = await refusalOf(() => workflowMutation(fixture, "op-close-delta-early", closeDelta));
+    expect(early.code).toBe("coordination.invalid-transition");
+    expect(JSON.stringify(early.details)).toContain("p-later");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+
+    setRowStatus(fixture.context, "p-later", "Done");
+    const advanced = await workflowMutation(fixture, "op-close-delta", closeDelta);
+    expect(advanced.replayed).toBe(false);
+    const header = advanced.data.workflows[0]!.state as unknown as Record<string, unknown>;
+    // The close-delta proof consumed the block and advanced both facts.
+    expect(header.delivery).toEqual({ head_ref: closeRef, head_sha: result });
+
+    // Landed plan layer + UNLANDED close delta: the terminal close refuses.
+    const unlanded = await refusalOf(() => workflowMutation(fixture, "op-close-delta-unlanded", closeEvidence));
+    expect(unlanded.code).toBe("coordination.invalid-transition");
+    expect(unlanded.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(JSON.stringify(unlanded.details)).toContain(closeRef);
+
+    // Once the delta lands on the target, the same close passes.
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "land the close delta", closeRef], fixture.repoRoot);
+    const closed = await workflowMutation(fixture, "op-close-delta-landed", closeEvidence);
     expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
   });
 
@@ -2885,6 +2941,7 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "reviewed source"], sourcePath);
     const sourceSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: sourcePath, encoding: "utf8" }).trim();
     const baseSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixture.integrationPath, encoding: "utf8" }).trim();
+    seedDeliveryBase(fixture, baseSha);
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", sourceSha, "-m", "serial source merge"], fixture.integrationPath);
     const resultSha = publishDeliveryRef(fixture);
     const harness = dirname(storeDbPath(fixture.context));
@@ -5069,6 +5126,7 @@ async function iterationCompletion(
   const baseSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixture.integrationPath, encoding: "utf8" }).trim();
   runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", sourceSha, "-m", "serial source merge"], fixture.integrationPath);
   const resultSha = publishDeliveryRef(fixture);
+  seedDeliveryBase(fixture, baseSha);
   const harness = dirname(storeDbPath(fixture.context));
   writeText(join(harness, "plans", `${PLAN_ID}.md`), `# ${PLAN_ID}\n`);
   await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), {

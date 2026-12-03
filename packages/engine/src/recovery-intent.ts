@@ -117,7 +117,7 @@ export const PLAN_OPERATION_SEMANTICS: Readonly<Record<PlanCoordinationOperation
     "operation.evidence",
     "operation.expectedIssueRevision",
   ],
-  complete: ["planId", "operation.kind", "operation.evidence", "operation.integration"],
+  complete: ["planId", "operation.kind", "operation.evidence", "operation.delivery"],
 };
 
 /**
