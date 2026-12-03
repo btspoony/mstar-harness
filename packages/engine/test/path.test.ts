@@ -58,14 +58,16 @@ import type { ReviewRunLevel } from "../src/path.js";
 import { readJson } from "../src/core.js";
 import { parseMstarc } from "../src/mstarc.js";
 import { initializeStore, openStore, resolveProcessHarnessDir } from "../src/index.js";
-import { tableNamesOn } from "../src/store-db.js";
+import { readProjectIdentity } from "../src/project.js";
+import { readStoreAuthority } from "../src/store-db.js";
 import { createFsStore, setArtifactStore } from "../src/store.js";
 
 const ENV_KEY = "MSTAR_HARNESS_DIR";
 
 /**
- * `scaffoldHarness` registers the default project through the collaboration
- * authority. Tests pin the filesystem store to the harness being created.
+ * `scaffoldHarness` defers the default project registration to the
+ * collaboration authority: a staged or uninitialized store is never activated
+ * by the scaffold. Tests pin the filesystem store to the harness being created.
  */
 afterEach(() => {
   setArtifactStore(undefined);
@@ -1497,27 +1499,21 @@ describe("scaffoldHarness", () => {
       const handle = await openStore(context, "write");
       handle.db.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
       handle.close();
-      const tablesBefore = await storeTables(context);
-
       setArtifactStore(createFsStore(resolve(root, ".mstar")));
       await scaffoldHarness(root);
 
-      // A staged store is not activated, so the deferred `_default` project
-      // registration writes nothing: the schema batch stays untouched.
-      expect(await storeTables(context)).toEqual(tablesBefore);
+      // Deferral is behavioral: the scaffold neither activates the store nor
+      // produces a `_default` identity — the registration never ran.
+      const staged = await openStore(context, "read");
+      expect(readStoreAuthority(staged.db).authorityState).toBe("staged");
+      staged.close();
+      await expect(readProjectIdentity(context, "_default")).rejects.toMatchObject({
+        code: "collaboration.repo-identity-unresolved",
+      });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
-
-  async function storeTables(storeContext: { harnessDir: string }): Promise<string[]> {
-    const handle = await openStore(storeContext, "read");
-    try {
-      return [...tableNamesOn(handle.db)].sort();
-    } finally {
-      handle.close();
-    }
-  }
 
   test("a .mstarc harness_dir is ignored when resolving the scaffold target", async () => {
     const root = tmpRoot("path-scaffold-mstarc-harness-");
