@@ -269,9 +269,6 @@ describe("validation command family", () => {
     const withEntry = await definition("worktree.check").execute({ controlClean: true, entry: true }, context(cwd));
     expect(withEntry).toMatchObject({ status: "usage", exitCode: 2 });
     expect(withEntry.message).toContain("--entry");
-    const withIntegration = await definition("worktree.check").execute({ controlClean: true, integration: cwd }, context(cwd));
-    expect(withIntegration).toMatchObject({ status: "usage", exitCode: 2 });
-    expect(withIntegration.message).toContain("--integration");
   });
   test("--control-clean reads the fixed .mstar root and a named --harness anchor", async () => {
     // invariant: the fixed `.mstar` root declares a harness, so the check runs

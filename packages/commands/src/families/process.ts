@@ -486,7 +486,13 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const plan = planWorktreeCleanup(selected, facts);
   if (!input.apply) return ok("worktree.cleanup", { workflow: input.workflow, dryRun: true, decisions: plan, probeNotes });
   const evidenceBaseBranches = new Set(snapshots.flatMap((snapshot) => [snapshot.delivery?.head_ref, snapshot.branch?.target]).filter((value): value is string => Boolean(value)).map(shortBranchName));
-  const deferred = new Set(plan.filter((row) => row.kind === "worktree" && row.verdict === "remove" && records.some((wt) => wt.path === row.ref && wt.branch !== null && evidenceBaseBranches.has(wt.branch))).map(({ ref }) => ref));
+  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — branch
+  // deletions are judged against the checkout that sits on the merge-evidence
+  // base: a branch-attached checkout of that base, or the recorded DETACHED
+  // delivery checkout whose HEAD is the delivery head ref. Defer those
+  // worktrees until the branch waves are done.
+  const evidenceCheckoutPaths = new Set(snapshots.flatMap((snapshot) => typeof snapshot.delivery_worktree_path === "string" && snapshot.delivery_worktree_path !== "" ? [pathKey(snapshot.delivery_worktree_path)] : []));
+  const deferred = new Set(plan.filter((row) => row.kind === "worktree" && row.verdict === "remove" && (evidenceCheckoutPaths.has(pathKey(row.ref)) || records.some((wt) => wt.path === row.ref && wt.branch !== null && evidenceBaseBranches.has(wt.branch)))).map(({ ref }) => ref));
   for (const row of plan) if (row.kind === "worktree" && row.verdict === "remove" && !deferred.has(row.ref) && !records.find((wt) => wt.path === row.ref)?.isMain) {
     await git(invocation, ["worktree", "remove", row.ref], main.root);
   }
@@ -505,9 +511,12 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     const ownerSnapshot = snapshots.find((snapshot) => snapshot.id === target?.owner?.workflowId);
     const base = target?.owner?.planId && ownerSnapshot?.type === "iteration" ? ownerSnapshot.delivery?.head_ref : ownerSnapshot?.branch?.target;
     const sameNamed = base === undefined ? undefined : records.find((wt) => wt.branch === shortBranchName(base) && fs.existsSync(wt.path))?.path;
+    // A delivery head ref is never checked out on a branch: its evidence
+    // checkout is the recorded DETACHED delivery worktree at that commit.
+    const detachedAtBase = base === undefined ? undefined : records.find((wt) => wt.branch === null && fs.existsSync(wt.path) && snapshots.some((snapshot) => snapshot.delivery?.head_ref === base && typeof snapshot.delivery_worktree_path === "string" && pathKey(snapshot.delivery_worktree_path) === pathKey(wt.path)))?.path;
     const deletionCwd = sameNamed !== undefined && base !== undefined && base.startsWith("refs/remotes/")
       ? ((await processReply(invocation, ["git", "merge-base", "--is-ancestor", target?.tip ?? row.ref, "HEAD"], sameNamed)).exitCode === 0 ? sameNamed : main.root)
-      : sameNamed ?? main.root;
+      : sameNamed ?? detachedAtBase ?? main.root;
     const reply = await processReply(invocation, ["git", "branch", "-d", row.ref], deletionCwd);
     if (reply.exitCode !== 0) throw new Error(reply.stderr.trim() || `git branch -d ${row.ref} exited ${reply.exitCode}`);
   };

@@ -40,7 +40,7 @@ function git(args: string[], cwd: string): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: boolean } = {}) {
+async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: boolean; delivery?: boolean } = {}) {
   const ctx = context();
   git(["init", "-q", "-b", "main"], ctx.cwd);
   git(["config", "user.name", "Process Test"], ctx.cwd);
@@ -61,6 +61,11 @@ async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: bo
   // skills/mstar-branch-worktree/references/worktree-cleanup.md).
   if (opts.origin) git(["remote", "add", "origin", "https://github.com/acme/tools.git"], ctx.cwd);
   if (opts.layer) git(["branch", "iteration-stack/wf-smoke/s01"], ctx.cwd);
+  // The delivery checkout is a DETACHED worktree at the delivery head ref —
+  // it is the merge-evidence checkout for plan branches, so cleanup defers
+  // its removal until the branch waves are done.
+  const delivery = opts.delivery && opts.layer ? path.join(ctx.cwd, "worktrees", "delivery") : undefined;
+  if (delivery !== undefined) git(["worktree", "add", "-q", "--detach", delivery, "iteration-stack/wf-smoke/s01"], ctx.cwd);
   const harness = path.join(ctx.cwd, ".mstar");
   mkdirSync(harness, { recursive: true });
   // Issue #428: worktree cleanup reads the ACTIVE execution store; create the
@@ -78,6 +83,7 @@ async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: bo
       schema_version: 1, id: workflowId, type: "plan", status: "running",
       started_at: "2026-09-27T00:00:00.000Z", updated_at: "2026-09-27T00:00:00.000Z",
       branch: { base: "main", target: "main" },
+      ...(delivery === undefined ? {} : { delivery_worktree_path: delivery }),
       plans: [{ id: "plan-smoke", title: "Smoke plan", file: "plans/plan-smoke.md", status: "Done", metadata: { working_branch: branch, worktree_path: worktree } }],
     } as never,
     expected: (await readExecutionState(storeContext)).token,
@@ -300,10 +306,11 @@ describe("process command family", () => {
 
   test("a missing gh in a late pass with no layer refs reports an unverified probe, not a refusal", async () => {
     // see skills/mstar-branch-worktree/references/worktree-cleanup.md — the
-    // post-deferred-worktree re-plan keeps the probe live while its probed-ref
-    // set is empty; an unverified probe there holds nothing back, so the note
-    // must not claim a layer-ref refusal that never happened.
-    const { ctx } = await cleanupFixture(true, { origin: true, layer: true });
+    // deferred delivery worktree is removed after the branch waves, so the
+    // post-removal re-plan keeps the probe live while its probed-ref set is
+    // empty; an unverified probe there holds nothing back, so the note must
+    // not claim a layer-ref refusal that never happened.
+    const { ctx } = await cleanupFixture(true, { origin: true, layer: true, delivery: true });
     ctx.effects.spawn = async (request) => {
       if (request.argv[0] === "gh") {
         let layerGone = false;
@@ -322,6 +329,8 @@ describe("process command family", () => {
     const notes = (probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
     expect(notes.some((note) => note.includes("refused"))).toBe(false);
     expect(notes.join(" || ")).toContain("`gh` was not found on PATH");
+    // The deferred delivery checkout is gone only after the branch waves ran.
+    expect(existsSync(path.join(ctx.cwd, "worktrees", "delivery"))).toBe(false);
   });
 
   test("a cancelled probe aborts the cleanup instead of deciding", async () => {
