@@ -2541,7 +2541,7 @@ drop table catalog_entities_v24_stage;
 
 /**
  * Migration 25 - the delivery-head-ref schema cut (ADR
- * `docs/adr/proposed/process/2026-12-03-delivery-head-ref.md`). The iteration
+ * `docs/adr/implemented/process/2026-12-03-delivery-head-ref.md`). The iteration
  * integration anchor retires: the projection loses its `branch_integration`
  * column, and the stored workflow JSON moves to the delivery contract through
  * `normalizeDeliveryHeadAnchors` in the same transaction. Earlier migrations
