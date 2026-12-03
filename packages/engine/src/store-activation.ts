@@ -56,7 +56,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { catalogRootDir, type CatalogRootKind } from "./catalog.js";
+import { storeRootDir, type StoreRootKind } from "./store-roots.js";
 import { resolveCollaborationLocation, type CollaborationLocation, type CollaborationMode } from "./collaboration-identity.js";
 import {
   COLLABORATION_MIGRATIONS,
@@ -85,7 +85,7 @@ import {
   readTables,
   type IndexFamily,
   type RawTable,
-} from "./catalog-import.js";
+} from "./legacy-index.js";
 import { ACTIVATION_PROTOCOL_VERSION, readDeclaredNodeFloor, writeJson } from "./core.js";
 import { provisionActivationDocument, type ProvisionProcessFacts } from "./activation-provisioning.js";
 import {
@@ -335,7 +335,7 @@ export type RetiredRegister = {
 
 /** The reviewed index section a legacy import proposes to retire. */
 type RetirementSectionSource = {
-  rootKind: CatalogRootKind;
+  rootKind: StoreRootKind;
   relativePath: string;
   header: string;
   startLine: number;
@@ -348,7 +348,7 @@ type RetirementSectionSource = {
 
 /** One retired index section: the reviewed lines removed, the rest preserved. */
 export type RetiredSection = {
-  rootKind: CatalogRootKind;
+  rootKind: StoreRootKind;
   relativePath: string;
   header: string;
   startLine: number;
@@ -3379,7 +3379,7 @@ type RegisterSource = { project: string; absolutePath: string; relativePath: str
  * `_default` only, symlinks never followed).
  */
 function currentRegisterSources(context: StoreContext): RegisterSource[] {
-  const projectsRoot = catalogRootDir(context, "projects");
+  const projectsRoot = storeRootDir(context, "projects");
   let entries: Dirent[];
   try {
     entries = readdirSync(projectsRoot, { withFileTypes: true });
@@ -3427,7 +3427,7 @@ function revalidateSources(context: StoreContext, manifest: MigrationManifest, m
     }
   }
   for (const reviewedSource of manifest.sources) {
-    const live = readIfExists(join(catalogRootDir(context, "projects"), reviewedSource.relativePath));
+    const live = readIfExists(join(storeRootDir(context, "projects"), reviewedSource.relativePath));
     // A register an earlier retirement attempt already moved is verified per
     // item against the archive instead of against the live file.
     if (live === undefined && !retired.has(reviewedSource.relativePath)) {
@@ -3874,7 +3874,7 @@ type LedgerRegisterItem = {
 };
 
 type LedgerSectionItem = {
-  rootKind: CatalogRootKind;
+  rootKind: StoreRootKind;
   relativePath: string;
   header: string;
   startLine: number;
@@ -3986,7 +3986,7 @@ function finalizeDisclosure(ledgerPath: string, ledger: RetirementLedger, receip
  * bytes changed since review is archived as it is now.
  */
 function retireRegister(context: StoreContext, ledgerPath: string, ledger: RetirementLedger, item: LedgerRegisterItem): void {
-  const livePath = join(catalogRootDir(context, "projects"), item.relativePath);
+  const livePath = join(storeRootDir(context, "projects"), item.relativePath);
   const liveBytes = readIfExists(livePath);
   if (liveBytes !== undefined) {
     mkdirSync(dirname(item.archivePath), { recursive: true });
@@ -4082,7 +4082,7 @@ function selectReviewedSection(
  * rows' absence, not by a total length or an archive.
  */
 function retireSection(context: StoreContext, ledgerPath: string, ledger: RetirementLedger, item: LedgerSectionItem, hooks: { afterStage?(stage: "section-write", completed: number): void }): void {
-  const livePath = join(catalogRootDir(context, item.rootKind), ...relativePathSegments(item.relativePath));
+  const livePath = join(storeRootDir(context, item.rootKind), ...relativePathSegments(item.relativePath));
   const live = readIfExists(livePath)?.toString("utf8");
   if (live === undefined) {
     throw new StoreActivationError(

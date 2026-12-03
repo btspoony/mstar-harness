@@ -14,6 +14,7 @@ import {
   applyCollaborationCutover,
   applyStoreMigration,
   assertNoOpenCompositeReservations,
+  assertCollaborationUpgradeReady,
   backupPreCutoverStore,
   backupRepositoryStores,
   ensureCollaborationAuthority,
@@ -504,7 +505,11 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
             code: "store.upgrade-dsh-ack-unmatched",
           });
         }
+        // A supplied attestation is proven before any durable write below, so an
+        // invalid document leaves both the execution store and the lane untouched.
+        const resolvedAttestation = attestation === undefined ? undefined : validateActivationAttestation(attestation);
         await assertNoOpenCompositeReservations(context);
+        await assertCollaborationUpgradeReady(context);
         const collaborationUpgrade = await upgradeExistingCollaborationStore(context, operator);
         try {
           await ensureCollaborationAuthority(context);
@@ -513,15 +518,14 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
           throw new StoreError(
             "collaboration.cutover-required",
             `${error.message.replace(/^\[[^\]]+\]\s*/, "")} ` +
-              `The execution store is now the disposable base schema, which the last released 4.9.x build refuses as ` +
-              `\`store.schema-unsupported\`. Complete the cutover ladder with this newer build.`,
+              `The execution store was not advanced. Complete the cutover ladder with this newer build.`,
           );
         }
         const upgraded = await upgradeStoreMinimal({
           context,
           operator,
           operationId: input.operation ?? randomUUID(),
-          ...(attestation === undefined ? {} : { attestation }),
+          ...(resolvedAttestation === undefined ? {} : { attestation: resolvedAttestation }),
           ...(input.ackSkipDsh === undefined ? {} : { acknowledgedSkips: input.ackSkipDsh }),
           ...(input.ackSkipWorkflow === undefined ? {} : { acknowledgedWorkflowSkips: input.ackSkipWorkflow }),
           ...(input.ackSkipCompass === undefined ? {} : { acknowledgedCompassSkips: input.ackSkipCompass }),
@@ -709,7 +713,7 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
     restore: "Restore the collaboration image of a verified pair into an ABSENT canonical target, create-only, with a bumped collaboration epoch and a recorded restore receipt. Never overwrites, quarantines or deletes an existing authority.",
     adopt: "Bind THIS checkout to an already published authority whose recorded lineage proves the exact live store and epoch. Mutates no collaboration data; refuses a missing, ambiguous or mismatched lineage and never overwrites a binding.",
     "migrate-export":
-      "Read one project's issues, their five history members and its milestones from ONE deferred collaboration read transaction, then publish the portable manifest `remote migrate-admit` consumes. Exit 0 discloses {manifestDigest, issues, milestones, sourceRevision} only after a create-only publish; an existing --out refuses migration.output-exists and stays byte-identical, and any publish failure removes the temp file and exits non-zero. Identity, timestamps and revision are preserved, the document catalog is never carried, and a remote checkout is refused (export BEFORE the remote bind retires the lane).",
+      "Read one project's issues, their five history members and its milestones from ONE deferred collaboration read transaction, then publish the portable manifest `remote migrate-admit` consumes. Exit 0 discloses {manifestDigest, issues, milestones, sourceRevision} only after a create-only publish; an existing --out refuses migration.output-exists and stays byte-identical, and any publish failure removes the temp file and exits non-zero. Identity, timestamps and revision are preserved, and a remote checkout is refused (export BEFORE the remote bind retires the lane).",
   };
   return {
     id,

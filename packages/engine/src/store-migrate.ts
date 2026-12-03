@@ -889,14 +889,13 @@ function reconcileMigratedIssue(db: StoreDb, row: ImportRow, issueId: string, at
 /**
  * `applyStoreMigration(context, manifest)` — the reviewed staged apply (§7).
  *
- * Requires a fully resolved manifest (no unresolved mapping, no catalog
- * conflict) and unchanged sources (byte hashes AND the source set). The issue
- * import, the catalog import and the applied phase receipt commit in ONE
- * collaboration-lane transaction; an identical manifest repeats as a replay
- * returning the recorded IDs; a changed manifest reconciles migration-owned
- * data through the stable legacy tuple, and a row removed from the sources
- * refuses instead of being deleted. The checkout's execution store is never
- * written: a combined source that still owns collaboration rows refuses with
+ * Requires a fully resolved manifest (no unresolved mapping) and unchanged
+ * sources (byte hashes AND the source set). The issue import and the applied
+ * phase receipt commit in ONE collaboration-lane transaction; an identical
+ * manifest repeats as a replay returning the recorded IDs; a changed manifest
+ * reconciles migration-owned data through the stable legacy tuple, and a row
+ * removed from the sources refuses instead of being deleted. The checkout's
+ * execution store is never written: a combined source that still owns collaboration rows refuses with
  * the cutover route, and an already published lane refuses as a second
  * activation. Legacy register files are never written.
  */

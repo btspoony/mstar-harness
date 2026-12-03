@@ -12,7 +12,7 @@
  * operator can run through a documented entry:
  * - `linear.provider-disabled` — the provider is not enabled in `.mstarc`
  *   (including a provider other than `linear`, the only one this iteration knows)
- * - `linear.project-unregistered` — the project has no catalog row
+ * - `linear.project-unregistered` — the project has no collaboration project row
  *   (emitted by the engine)
  * - `linear.rebind-refused` — the project already mirrors a different remote
  *   project (emitted by the engine)
@@ -143,7 +143,7 @@ const RECOVERY: Record<string, string> = {
   "store.schema-drift":
     "The store schema does not match what this build expects. Retrying cannot resolve it: follow the named condition in the message (upgrade the store with `mstar store upgrade --operator <name>`, or use the release that matches the schema).",
   "store.corrupt":
-    "The store cannot be read or cannot be verified, and this is the by-design no-hidden-data-loss boundary rather than a retryable failure. The boundary is a store that cannot be inventoried: a file no reader can open, or a store that opens but fails its own verification. `mstar store execution restore-preview` is what settles which of the two you have — it inventories the live store against the backup point and either names the loss that a restore would cost, after which `mstar store execution restore` applies that preview, or refuses and leaves both files untouched. Preserve the store.db exactly where it is: its bytes are the evidence. When work must continue, clone the repository into a fresh directory and continue there: the harness root is fixed at <main worktree>/.mstar, so one checkout holds one process root and a second harness cannot sit beside .mstarc in the same checkout. In the new clone run `mstar harness scaffold <new-clone-root>` (the scaffold takes the repository root), then `mstar store init`, then `mstar catalog discover` and any reviewed `mstar catalog import`. Leave the original checkout and its store.db untouched. This rebuild recovers no original authority, issues or execution history; the preserved bytes stay evidence and later salvage is unverified.",
+    "The store cannot be read or cannot be verified, and this is the by-design no-hidden-data-loss boundary rather than a retryable failure. The boundary is a store that cannot be inventoried: a file no reader can open, or a store that opens but fails its own verification. `mstar store execution restore-preview` is what settles which of the two you have — it inventories the live store against the backup point and either names the loss that a restore would cost, after which `mstar store execution restore` applies that preview, or refuses and leaves both files untouched. Preserve the store.db exactly where it is: its bytes are the evidence. When work must continue, clone the repository into a fresh directory and continue there: the harness root is fixed at <main worktree>/.mstar, so one checkout holds one process root and a second harness cannot sit beside .mstarc in the same checkout. In the new clone run `mstar harness scaffold <new-clone-root>` (the scaffold takes the repository root), then `mstar store init`; documents are read from Git directly, so no further import runs. Leave the original checkout and its store.db untouched. This rebuild recovers no original authority, issues or execution history; the preserved bytes stay evidence and later salvage is unverified.",
   "store.busy":
     "Another process holds the store. Wait for it to finish (or close the other mstar session), then retry.",
 };
@@ -285,7 +285,7 @@ async function run(id: string, input: Input, invocation: InvocationContext): Pro
 export function getProjectCommandDefinitions(): readonly CommandDefinition[] {
   const descriptions: Record<Verb, string> = {
     bind: "Record which external project a store project mirrors; workspace and team come from the .mstarc [linear] connection block.",
-    register: "Register one project identity row in the collaboration projects authority; `catalog register --kind project` is retired in favor of this verb.",
+    register: "Register one project identity row in the collaboration projects authority.",
     update: "Change one project identity row's title, description or lifecycle behind its revision guard.",
     show: "Show a project's identity row and the external project it mirrors, or the named absence when it mirrors none.",
   };

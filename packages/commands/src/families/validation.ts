@@ -11,7 +11,7 @@ import {
   assertTriIdentity,
   ADR_BUCKETS,
   ADR_CLASSES,
-  catalogRootDir,
+  storeRootDir,
   classifySkillLint,
   trackedDirCandidates,
   resolveAdrDir,
@@ -1494,7 +1494,7 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
             // or `./`-spelled equal path compares equal, a subdirectory does not.
             const checkoutRoot = probeCheckoutRoot(context.cwd);
             const storeContext = { harnessDir, ...(checkoutRoot === null ? {} : { checkoutRoot }) };
-            const configuredRoot = catalogRootDir(storeContext, "knowledge");
+            const configuredRoot = storeRootDir(storeContext, "knowledge");
             const named = canonicalPath(knowledgeDir);
             const root = canonicalPath(configuredRoot);
             if (named !== root) {

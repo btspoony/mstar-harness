@@ -9,8 +9,9 @@ import { CompassSkipError, convertLegacyV1Tree, DeliveryDeclarationError, MIGRAT
 import { ExecutionError, assertOperationId, withExecutionTransaction, type ExecutionTransaction } from "./execution-store.js";
 import { canonicalPath, isPathWithin, validateActivationAttestation } from "./store-activation.js";
 import { legacySnapshotInventory, projectLegacySnapshot, writeImportedExecutionWorkflow, type ImportedPlan, type ImportedSessionBinding } from "./execution-import-rows.js";
-import { initializeStore, openStore, StoreError, storeDbPath, upgradeStore, type MigrationContext, type StoreContext, type StoreDb } from "./store-db.js";
-import { type ProvisionProcessFacts } from "./activation-provisioning.js";
+import { SettlementAttestationNeeded, assertNoOpenCompositeReservations, initializeStore, openStore, StoreError, storeDbPath, upgradeStore, type MigrationContext, type StoreContext, type StoreDb } from "./store-db.js";
+import { assertCollaborationUpgradeReady } from "./collaboration-store.js";
+import { provisionActivationDocument, type ProvisionProcessFacts } from "./activation-provisioning.js";
 import { importDshHostStateFiles, type DshHostStateImportReport } from "./host-state-import.js";
 
 /** One registered workflow an execution-specific acknowledgement skipped importing. */
@@ -1058,6 +1059,11 @@ export async function upgradeStoreMinimal(input: {
 }): Promise<MinimalStoreUpgradeResult> {
   const { context } = input;
   assertOperationId(input.operationId);
+  // The public entry point owns the pre-write readiness gate: the command
+  // surface runs it before its earlier collaboration migration, and a direct
+  // caller must meet the same refusal before any execution state exists.
+  await assertNoOpenCompositeReservations(context);
+  await assertCollaborationUpgradeReady(context);
   const attestation: MigrationContext["attestation"] =
     input.attestation === undefined ? undefined : validateActivationAttestation(input.attestation);
   const dbPath = storeDbPath(context);

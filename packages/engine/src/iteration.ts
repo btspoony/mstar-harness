@@ -14,11 +14,9 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseDocumentFrontmatterEntries, setOwn } from "./document-frontmatter.js";
 import type { GateResult, Severity, ValidationResult } from "./core.js";
-// Call-time-only cycle with catalog.ts (which reaches this module through
-// coordination.ts): `catalogRootDir` only resolves roots when a catalog
-// consumer runs, and this module only calls it from its own completeness
-// query, so neither side dereferences the other during module evaluation.
-import { catalogRootDir } from "./catalog.js";
+// `storeRootDir` resolves layout roots from the store context; this module
+// only calls it from its own completeness query.
+import { storeRootDir } from "./store-roots.js";
 import { StoreError, openStore, readStoreAuthority, type StoreContext } from "./store-db.js";
 import { openCollaborationStore } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
@@ -883,7 +881,7 @@ function discoverCatalogLocations(context: StoreContext, roots: readonly Catalog
     // The catalog domain's own root resolver: registered `relative_path`s and
     // this proposal must be resolved by the same rule, or a complete catalog
     // would look incomplete.
-    const dir = catalogRootDir(context, rootKind);
+    const dir = storeRootDir(context, rootKind);
     switch (rootKind) {
       case "iterations": {
         for (const id of listChildDirectories(dir)) {

@@ -102,12 +102,6 @@
     "expectedCount": 1
   },
   {
-    "signature": "missing-recovery:packages/commands/src/families/catalog.ts:768a0f9b810b",
-    "justification": "Engine-supplied recovery text forwarded from the error details (`engineDetails.recovery ?? <per-verb literals>`); the forwarded branch names the runtime-specific project/remote route and the literal fallbacks are the catalog verbs, so strict static proof cannot evaluate the `??` expression \u2014 see I-000872. The forwarded text and the fallbacks are pinned by packages/commands/test/catalog-roadmap.test.ts.",
-    "trackingIssue": "I-000872",
-    "expectedCount": 1
-  },
-  {
     "signature": "missing-recovery:packages/commands/src/families/store.ts:2a3a9f99b988",
     "justification": "Engine-supplied recovery text forwarded through this family's refusal adapter (`engineErrorFacts(error).recovery ?? <per-code literals>`), the same shape pr.ts and issue-sync.ts use; strict static proof cannot evaluate the `??` expression \u2014 see I-000872.",
     "trackingIssue": "I-000872",
