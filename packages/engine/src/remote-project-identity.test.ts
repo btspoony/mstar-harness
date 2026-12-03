@@ -11,7 +11,9 @@
  * Run with `bun test packages/engine/src/remote-project-identity.test.ts`.
  */
 import { describe, expect, test } from "bun:test";
+import { remoteObserveDocumentSchema } from "./remote-documents.js";
 import {
+  projectIdentitiesFromEvidence,
   remoteMilestoneNames,
   remoteProjectIdentities,
   remoteProjectListItem,
@@ -41,13 +43,43 @@ const MILESTONE = {
   updatedAt: "2026-12-03T00:00:00Z",
 };
 
-function evidence(projectId: string, options: { milestones?: Array<typeof MILESTONE>; completeness?: "complete" | "partial" } = {}): RemoteProjectEvidence {
+const IDENTITY = { title: "Alpha delivery", description: "the alpha project", lifecycle: "active" as const };
+
+/** One marked open issue, enough for the project roll-up count. */
+function openIssue(projectId: string, issueId: string): Record<string, unknown> {
+  return {
+    identity: { ...SCOPE, issueId },
+    nativeTitle: "Native title",
+    nativeStatus: "Todo",
+    providerUpdatedAt: "2026-12-03T09:00:00Z",
+    mstar: {
+      issueRef: `mstar:issue:${issueId}`,
+      head: [],
+      fields: { disposition: "open" },
+      occurrences: [],
+      transitions: [],
+      relations: [],
+      provenance: [],
+      projectMoves: [],
+    },
+  };
+}
+
+function evidence(
+  projectId: string,
+  options: {
+    milestones?: Array<typeof MILESTONE>;
+    completeness?: "complete" | "partial";
+    identity?: typeof IDENTITY;
+    issues?: Record<string, unknown>[];
+  } = {},
+): RemoteProjectEvidence {
   const completeness = options.completeness ?? "complete";
   const snapshot = {
     asOf: "2026-12-03T10:00:00Z",
     coverage: completeness === "complete" ? { kind: "complete" as const } : { kind: "partial" as const, stream: "issues", nextCursor: null, code: "remote.observation.partial" },
-    project: { projectId, head: null, binding: SCOPE, milestones: options.milestones ?? [] },
-    issues: [],
+    project: { projectId, identity: options.identity ?? IDENTITY, head: null, binding: SCOPE, milestones: options.milestones ?? [] },
+    issues: options.issues ?? [],
   } as unknown as RemoteSnapshot;
   return {
     projectId,
@@ -103,6 +135,7 @@ describe("remote project identity", () => {
     });
     expect(remoteProjectList(read).items).toEqual([
       {
+        projectId: PROJECT,
         project: { id: PROJECT, title: "Alpha delivery", description: "the alpha project", lifecycle: "archived" },
         openIssues: 0,
       },
@@ -114,7 +147,7 @@ describe("remote project identity", () => {
 
     expect(remoteProjectIdentities(read, [PROJECT])).toEqual([]);
     expect(remoteProjectListItem(read, PROJECT)).toBeNull();
-    expect(remoteProjectList(read).items).toEqual([{ project: null, openIssues: 0 }]);
+    expect(remoteProjectList(read).items).toEqual([{ projectId: PROJECT, project: null, openIssues: 0 }]);
   });
 
   test("a selected id outside the selection is a scope error, not an absence", () => {
@@ -144,5 +177,59 @@ describe("remote project identity", () => {
     const read = view(new Map(), [evidence(PROJECT, { milestones: [MILESTONE], completeness: "partial" })]);
 
     expect(() => remoteMilestoneNames(read)).toThrow(/\[collaboration\.observation-incomplete\]/);
+  });
+
+  test("an observation carries the provider identity a fresh cache rebuilds from", () => {
+    const submission = {
+      version: 1 as const,
+      selectorCommit: "a".repeat(40),
+      generation: 2,
+      check: {
+        projectId: PROJECT,
+        scope: SCOPE,
+        journalIssueId: "44444444-4444-4444-8444-444444444444",
+        checkedAt: "2026-12-03T10:00:00Z",
+        outcome: { kind: "unavailable" as const },
+      },
+      expectRevision: 0,
+      snapshot: {
+        asOf: "2026-12-03T10:00:00Z",
+        coverage: { kind: "complete" as const },
+        project: { projectId: PROJECT, identity: { ...IDENTITY, lifecycle: "archived" }, head: null, binding: SCOPE, milestones: [MILESTONE] },
+        issues: [],
+      },
+    };
+
+    const parsed = remoteObserveDocumentSchema.parse(submission);
+    expect(parsed.snapshot?.project.identity).toEqual({ ...IDENTITY, lifecycle: "archived" });
+
+    // The identity is evidence, so the read derives it when the lane holds no row.
+    const derived = projectIdentitiesFromEvidence(new Map([[PROJECT, evidence(PROJECT, { identity: { ...IDENTITY, lifecycle: "archived" } })]]));
+    expect(derived.get(PROJECT)).toEqual({
+      id: PROJECT,
+      title: "Alpha delivery",
+      description: "the alpha project",
+      lifecycle: "archived",
+      revision: 3,
+    });
+
+    // A project-replace journal subject still carries milestones only: identity is provider-native.
+    expect("identity" in parsed.snapshot!.project).toBe(true);
+    expect(() => remoteObserveDocumentSchema.parse({ ...submission, snapshot: { ...submission.snapshot, project: { ...submission.snapshot.project, identity: undefined } } })).toThrow();
+  });
+
+  test("two identity-less projects stay distinguishable by id and count", () => {
+    const beta = "p-beta";
+    const read: RemoteReadView = {
+      ...view(new Map(), [
+        evidence(PROJECT, { issues: [openIssue(PROJECT, "55555555-5555-4555-8555-555555555555")] }),
+        evidence(beta, { issues: [] }),
+      ]),
+    };
+
+    expect(remoteProjectList(read).items).toEqual([
+      { projectId: PROJECT, project: null, openIssues: 1 },
+      { projectId: beta, project: null, openIssues: 0 },
+    ]);
   });
 });

@@ -251,6 +251,12 @@ export async function openRemoteReadView(
         snapshot: completeness === "unavailable" ? null : snapshotOf(row.snapshot_json, selected.localProjectId),
       });
     }
+    // A fresh or rebuilt cache holds no `projects` row: the admitted observation carries the
+    // provider-backed identity, and that evidence is what the identity is derived from. A stored
+    // row always wins — a local registration is the more specific record when both exist.
+    for (const [projectId, identity] of projectIdentitiesFromEvidence(projects)) {
+      if (!projectRows.has(projectId)) projectRows.set(projectId, identity);
+    }
     const evidence = [...projects.values()];
     return {
       repoKey: handle.authority.repoKey,
@@ -960,6 +966,30 @@ export type RemoteProjectIdentity = Readonly<{
 }>;
 
 /**
+ * The project identities the admitted observations themselves prove, keyed by
+ * project id. An observation's `project.identity` is provider-backed evidence, so
+ * a cache that holds no local `projects` row can still answer what the selected
+ * project is — without inventing a title, a lifecycle or a revision.
+ */
+export function projectIdentitiesFromEvidence(
+  evidence: ReadonlyMap<string, RemoteProjectEvidence>,
+): Map<string, RemoteProjectIdentity> {
+  const identities = new Map<string, RemoteProjectIdentity>();
+  for (const entry of evidence.values()) {
+    const identity = entry.snapshot?.project.identity;
+    if (identity === undefined) continue;
+    identities.set(entry.projectId, {
+      id: entry.projectId,
+      title: identity.title,
+      description: identity.description,
+      lifecycle: identity.lifecycle,
+      revision: entry.revision,
+    });
+  }
+  return identities;
+}
+
+/**
  * The project identities of the requested selected projects, as the collaboration
  * `projects` rows record them. A selection proves a project is IN SCOPE, never
  * what it is: an id without a stored row has no identity (its own id and an
@@ -988,6 +1018,7 @@ export function remoteProjectList(view: RemoteReadView): {
       (issue) => issue.mstar !== null && dispositionOf(entry.projectId, issue) === "open",
     ).length;
     return {
+      projectId: entry.projectId,
       project:
         identity === null
           ? null
@@ -1003,8 +1034,13 @@ export function remoteProjectList(view: RemoteReadView): {
   return { items, total: items.length };
 }
 
-/** note: One selected project's row, or `null` when the lane holds no collaboration `projects` row for it. */
+/**
+ * note: One selected project's list row. `projectId` is the id the scope and the
+ * observation name, so a row without an identity is still attributable; `project`
+ * carries the identity only when the lane (or the evidence) proves one.
+ */
 export type RemoteProjectListItem = Readonly<{
+  projectId: string;
   project: { id: string; title: string; description: string | null; lifecycle: "active" | "archived" | "superseded" } | null;
   openIssues: number;
 }>;
@@ -1025,6 +1061,7 @@ export function remoteProjectListItem(view: RemoteReadView, projectId: string): 
       ? 0
       : (evidence.snapshot?.issues ?? []).filter((issue) => issue.mstar !== null && dispositionOf(projectId, issue) === "open").length;
   return {
+    projectId,
     project: { id: identity.id, title: identity.title, description: identity.description, lifecycle: identity.lifecycle },
     openIssues,
   };

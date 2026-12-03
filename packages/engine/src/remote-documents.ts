@@ -207,10 +207,23 @@ const milestoneDocument = z.object({
 }).strict();
 
 
+/** Provider-backed project identity: the facts a fresh cache rebuilds from an observation. */
+const projectIdentityDocument = z.object({
+  title: z.string(),
+  description: z.string().nullable(),
+  lifecycle: z.enum(["active", "archived", "superseded"]),
+}).strict();
+
+/** The journal subject a `project-replace` freezes: milestones only, identity stays provider-native. */
 const projectDocument = z.object({
   projectId: z.string(),
   milestones: z.array(milestoneDocument),
 }).strict();
+
+/** The observed project: its provider identity plus the admitted milestones. */
+const snapshotProjectDocument = projectDocument
+  .extend({ identity: projectIdentityDocument })
+  .strict();
 
 const remoteSnapshot = z
   .object({
@@ -224,7 +237,7 @@ const remoteSnapshot = z
         code: z.string(),
       }).strict(),
     ]),
-    project: projectDocument.extend({ head: z.array(sha256Digest).nullable(), binding: providerScope }).strict(),
+    project: snapshotProjectDocument.extend({ head: z.array(sha256Digest).nullable(), binding: providerScope }).strict(),
     issues: z.array(remoteIssue),
   })
   .strict();

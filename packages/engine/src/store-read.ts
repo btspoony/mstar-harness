@@ -54,6 +54,7 @@ import { openStore, readStoreAuthority, StoreError, type StoreContext, type Stor
 import { ExecutionError } from "./execution-store.js";
 import type { AuthorityVerdict } from "./recovery-intent.js";
 import { SWITCHED_NOT_PRESENTED_SQL, assertPresented } from "./cross-authority-move.js";
+import { isPlainObject } from "./coordination-write.js";
 import { WORKFLOW_TERMINAL_STATUSES } from "./workflow.js";
 
 /** Refusal codes the read boundary itself raises (both already frozen). */
@@ -307,6 +308,12 @@ export type IterationListDTO = { items: IterationDTO[]; total: number };
  * never invents a title or a lifecycle for it.
  */
 export type ProjectListItem = {
+  /**
+   * The project id this row counts. It is known even when no identity row exists
+   * (an issue-only id, or a remote selection the cache never registered), so two
+   * identity-less projects stay distinguishable and selectable.
+   */
+  projectId: string;
   project: {
     id: string;
     title: string;
@@ -1474,14 +1481,36 @@ function iterationDocuments(context: StoreContext): Map<string, DocumentIdentity
   return byId;
 }
 
-/** Plan documents keyed by plan id (the file name without its extension). */
-function planDocuments(context: StoreContext): Map<string, DocumentIdentityDTO> {
-  const byId = new Map<string, DocumentIdentityDTO>();
+/**
+ * Plan documents grouped by plan id, every candidate kept: a plan id alone is not
+ * a path, and two plans may share a file name in different directories. The
+ * caller resolves one candidate through the plan's frozen input path.
+ */
+function planDocuments(context: StoreContext): Map<string, DocumentIdentityDTO[]> {
+  const byId = new Map<string, DocumentIdentityDTO[]>();
   for (const summary of listDocuments(context, { rootKinds: ["plans"] })) {
     const planId = (summary.path.split("/").pop() ?? summary.path).replace(/\.md$/i, "");
-    if (!byId.has(planId)) byId.set(planId, toDocumentIdentity(summary));
+    const list = byId.get(planId) ?? [];
+    list.push(toDocumentIdentity(summary));
+    byId.set(planId, list);
   }
+  for (const list of byId.values()) list.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
   return byId;
+}
+
+/**
+ * The plan document a plan row owns: the candidate whose Git path its frozen
+ * input names, else the only candidate when the id is unambiguous. A plan with no
+ * pin and a shared file name answers `null` — a basename is never proof of a
+ * document's identity, so the read does not guess one.
+ */
+export function documentForPlan(
+  candidates: readonly DocumentIdentityDTO[] | undefined,
+  frozenPath: string | null,
+): DocumentIdentityDTO | null {
+  if (candidates === undefined) return null;
+  if (frozenPath !== null) return candidates.find((candidate) => candidate.path === frozenPath) ?? null;
+  return candidates.length === 1 ? (candidates[0] as DocumentIdentityDTO) : null;
 }
 
 function readProjectListOn(db: StoreDb): ProjectListDTO {
@@ -1513,9 +1542,10 @@ function readProjectListOn(db: StoreDb): ProjectListDTO {
       open_issues: number;
     }>;
   const items = rows.map((row) => ({
+    projectId: row.id,
     project:
       row.title === null
-        ? { id: row.id, title: row.id, description: null, lifecycle: null }
+        ? null
         : {
             kind: "project" as const,
             id: row.id,
@@ -1591,6 +1621,7 @@ function projectRowOn(db: StoreDb, projectId: string): ProjectListDTO["items"][n
     | undefined;
   if (row === undefined) return null;
   return {
+    projectId: row.id,
     project: {
       kind: "project",
       id: row.id,
@@ -1666,7 +1697,43 @@ type GeneratedRows = {
   plans: ProjectedPlanRow[];
   leases: ProjectedLeaseRow[];
   compasses: ProjectedCompassRow[];
+  /** Each plan row's frozen first input path (its plan document), by `planInputKey`. */
+  inputPaths: Map<string, string>;
 };
+
+/** One execution plan row's frozen-input key: the projection's own (workflow_id, plan_id) pair. */
+function planInputKey(workflowId: string, planId: string): string {
+  return `${workflowId}\u0000${planId}`;
+}
+
+/**
+ * The plan document path each prepared plan froze: `prepare` freezes the plan file
+ * first, so the pin's first input is the plan's own Git path. A row with no pin,
+ * or with a pin that does not parse, names no path — the join then falls back to
+ * an unambiguous id and never to a guessed basename.
+ */
+function readPlanInputPaths(db: StoreDb): Map<string, string> {
+  const paths = new Map<string, string>();
+  const rows = db.prepare("select workflow_id, plan_id, input_pin_json from execution_inputs").all() as Array<{
+    workflow_id: string;
+    plan_id: string;
+    input_pin_json: string | null;
+  }>;
+  for (const row of rows) {
+    if (row.input_pin_json === null) continue;
+    let pin: unknown;
+    try {
+      pin = JSON.parse(row.input_pin_json);
+    } catch {
+      continue;
+    }
+    if (!isPlainObject(pin) || !Array.isArray(pin.inputs)) continue;
+    const first = pin.inputs[0];
+    if (!isPlainObject(first) || typeof first.path !== "string" || first.path === "") continue;
+    paths.set(planInputKey(row.workflow_id, row.plan_id), first.path);
+  }
+  return paths;
+}
 
 /**
  * Every projected row of the CURRENT generation, in one read. The projection is
@@ -1678,7 +1745,7 @@ function readGeneratedRows(db: StoreDb): GeneratedRows {
     (db.prepare("select generation from projection_meta where id = 1").get() as { generation?: unknown } | undefined)?.generation,
   );
   if (generation === null) {
-    return { generation: null, workflows: [], plans: [], leases: [], compasses: [] };
+    return { generation: null, workflows: [], plans: [], leases: [], compasses: [], inputPaths: new Map() };
   }
   return {
     generation,
@@ -1706,6 +1773,7 @@ function readGeneratedRows(db: StoreDb): GeneratedRows {
           "order by iteration_id asc",
       )
       .all(generation) as ProjectedCompassRow[],
+    inputPaths: readPlanInputPaths(db),
   };
 }
 
@@ -1713,9 +1781,11 @@ function readGeneratedRows(db: StoreDb): GeneratedRows {
 function workflowDocument(
   workflow: { id: string; type: string },
   compasses: Map<string, DocumentIdentityDTO>,
-  plans: Map<string, DocumentIdentityDTO>,
+  plans: Map<string, DocumentIdentityDTO[]>,
+  inputPaths: ReadonlyMap<string, string>,
 ): DocumentIdentityDTO | null {
-  return (workflow.type === "iteration" ? compasses.get(workflow.id) : plans.get(workflow.id)) ?? null;
+  if (workflow.type === "iteration") return compasses.get(workflow.id) ?? null;
+  return documentForPlan(plans.get(workflow.id), inputPaths.get(planInputKey(workflow.id, workflow.id)) ?? null);
 }
 
 function toWorkflowDTO(
@@ -1723,7 +1793,8 @@ function toWorkflowDTO(
   planRows: ProjectedPlanRow[],
   leases: ProjectedLeaseRow[],
   compasses: Map<string, DocumentIdentityDTO>,
-  plans: Map<string, DocumentIdentityDTO>,
+  plans: Map<string, DocumentIdentityDTO[]>,
+  inputPaths: ReadonlyMap<string, string>,
 ): WorkflowDTO {
   return {
     id: row.id,
@@ -1740,7 +1811,7 @@ function toWorkflowDTO(
       target: row.branch_target,
     },
     activeRegistration: row.active_registration === 1,
-    document: workflowDocument(row, compasses, plans),
+    document: workflowDocument(row, compasses, plans, inputPaths),
     plans: planRows.map((plan) => ({
       workflowId: plan.workflow_id,
       planId: plan.plan_id,
@@ -1749,7 +1820,7 @@ function toWorkflowDTO(
       phase: plan.phase,
       doneAt: plan.done_at,
       inputPinCommit: plan.input_pin_commit,
-      document: plans.get(plan.plan_id) ?? null,
+      document: documentForPlan(plans.get(plan.plan_id), inputPaths.get(planInputKey(row.id, plan.plan_id)) ?? null),
       leases: leases
         // Scope by the projection's own (workflow_id, plan_id) key: the same
         // plan id can execute under two workflows, and a plan row must only
@@ -1829,7 +1900,7 @@ function readWorkflowList(
   const plans = planDocuments(sources.context);
   return {
     items: page.map((workflow) =>
-      toWorkflowDTO(workflow, plansByWorkflow.get(workflow.id) ?? [], generated.leases, compasses, plans),
+      toWorkflowDTO(workflow, plansByWorkflow.get(workflow.id) ?? [], generated.leases, compasses, plans, generated.inputPaths),
     ),
     total: scoped.length,
     ...(terminal.unregistered.length === 0 ? {} : { terminalUnregistered: terminal.unregistered }),
@@ -1844,7 +1915,7 @@ function readWorkflowDetail(sources: StoreReadSources, filters: DashboardFilters
   const workflow = generated.workflows.find((row) => row.id === id);
   if (workflow === undefined) return null;
   const plans = generated.plans.filter((plan) => plan.workflow_id === id);
-  return toWorkflowDTO(workflow, plans, generated.leases, iterationDocuments(sources.context), planDocuments(sources.context));
+  return toWorkflowDTO(workflow, plans, generated.leases, iterationDocuments(sources.context), planDocuments(sources.context), generated.inputPaths);
 }
 
 // ---------------------------------------------------------------------------
@@ -1901,7 +1972,8 @@ function composeIteration(
   generated: GeneratedRows,
   compassRow: ProjectedCompassRow | undefined,
   planIds: readonly string[],
-  planDocs: Map<string, DocumentIdentityDTO>,
+  planDocs: Map<string, DocumentIdentityDTO[]>,
+  inputPaths: ReadonlyMap<string, string>,
 ): IterationDTO {
   const badges: DashboardBadge[] = [];
   if (generated.generation === null) badges.push("execution-unavailable");
@@ -1916,12 +1988,13 @@ function composeIteration(
     const executionRow =
       generated.plans.find((plan) => plan.plan_id === planId && plan.workflow_id === iterationId) ??
       generated.plans.find((plan) => plan.plan_id === planId && plan.workflow_id === planId);
+    const frozenPath = executionRow === undefined ? null : (inputPaths.get(planInputKey(executionRow.workflow_id, planId)) ?? null);
     if (executionRow === undefined) {
-      return { planId, document: planDocs.get(planId) ?? null, execution: null, inputPinCommit: null, badges: ["execution-unavailable"] };
+      return { planId, document: documentForPlan(planDocs.get(planId), frozenPath), execution: null, inputPinCommit: null, badges: ["execution-unavailable"] };
     }
     return {
       planId,
-      document: planDocs.get(planId) ?? null,
+      document: documentForPlan(planDocs.get(planId), frozenPath),
       execution: {
         workflowId: executionRow.workflow_id,
         status: executionRow.status,
@@ -2017,7 +2090,7 @@ function readIterationList(sources: StoreReadSources, filters: DashboardFilters)
   const page = all.slice(offset, offset + limit);
   return {
     items: page.map(([iterationId, document]) =>
-      composeIteration(iterationId, document, generated, compassByIteration.get(iterationId), planIds.get(iterationId) ?? [], planDocs),
+      composeIteration(iterationId, document, generated, compassByIteration.get(iterationId), planIds.get(iterationId) ?? [], planDocs, generated.inputPaths),
     ),
     total: all.length,
   };
@@ -2032,7 +2105,7 @@ function readIterationDetail(sources: StoreReadSources, filters: DashboardFilter
   const compassRow = compassByIteration.get(iterationId);
   if (document === null && compassRow === undefined) return null;
   const planIds = iterationMembershipPlanIds(compassByIteration, [iterationId]).get(iterationId) ?? [];
-  return composeIteration(iterationId, document, generated, compassRow, planIds, planDocuments(sources.context));
+  return composeIteration(iterationId, document, generated, compassRow, planIds, planDocuments(sources.context), generated.inputPaths);
 }
 
 // ---------------------------------------------------------------------------

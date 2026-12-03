@@ -231,6 +231,7 @@ export function completeSnapshot(check: ScopeCheck = positiveCheck()): RemoteSna
     coverage: { kind: "complete" },
     project: {
       projectId: check.projectId,
+      identity: { title: "Fixture project", description: null, lifecycle: "active" },
       head: ["1".repeat(64)],
       binding: check.scope,
       milestones: [
@@ -296,6 +297,7 @@ export function secondSnapshot(check: ScopeCheck, coverage: "complete" | "partia
     coverage: coverage === "complete" ? { kind: "complete" } : { kind: "partial", stream: "issues", nextCursor: "cursor-2", code: "remote.observation.partial" },
     project: {
       ...base.project,
+      identity: { title: "Fixture project two", description: null, lifecycle: "active" },
       milestones: [],
     },
     issues: [

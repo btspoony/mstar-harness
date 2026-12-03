@@ -168,8 +168,21 @@ export type RemoteIssue = Readonly<{
   mstar: RemoteMstarIssue | null;
 }>;
 
+/**
+ * note: Provider-backed project identity as the observation carries it. A fresh or
+ * rebuilt cache has no local project row, so the observation itself must be able
+ * to convey what the provider says the project is; nothing here re-introduces a
+ * document registry.
+ */
+export type RemoteProjectIdentityRecord = Readonly<{
+  title: string;
+  description: string | null;
+  lifecycle: "active" | "archived" | "superseded";
+}>;
+
 export type RemoteSnapshotProject = Readonly<{
   projectId: string;
+  identity: RemoteProjectIdentityRecord;
   head: readonly string[] | null;
   binding: ProviderProjectScope;
   milestones: readonly RemoteMilestone[];
@@ -518,6 +531,21 @@ function verificationBatch(value: unknown): VerificationBatch {
   };
 }
 
+/**
+ * note: The provider-backed project identity one observation carries: a title, an
+ * optional description and the closed lifecycle vocabulary. It is evidence of what
+ * the provider says, never a local registration.
+ */
+function projectIdentity(value: unknown, path: string): RemoteProjectIdentityRecord {
+  const body = record(value, path);
+  allowOnly(body, path, ["title", "description", "lifecycle"]);
+  return {
+    title: text(body.title, `${path}.title`),
+    description: optionalText(body.description, `${path}.description`),
+    lifecycle: oneOf(body.lifecycle, ["active", "archived", "superseded"], `${path}.lifecycle`),
+  };
+}
+
 function milestone(value: unknown, path: string): RemoteMilestone {
   const body = record(value, path);
   if (Object.hasOwn(body, "target")) invalid(`${path}.target`, '"target" is retired; submit "effortSessions" as null or an integer of at least 1 (a count of standard sessions)');
@@ -856,9 +884,11 @@ function snapshot(value: unknown, check: ScopeCheck): RemoteSnapshot {
       `The snapshot describes project ${projectId}, but this submission addresses ${check.projectId}. Nothing was written.`,
     );
   }
-  // see packages/engine/src/collaboration-remote.ts - // invariant: The project document's members are the contract's own. Document identity comes from Git,
-  // so the shape carries no catalog entries; the retired `roadmap` member stays refused by name.
-  allowOnly(project, "submission.snapshot.project", ["projectId", "head", "binding", "milestones"]);
+  // see packages/engine/src/collaboration-remote.ts - // invariant: The project document's members are the contract's own: provider identity, the
+  // derived head, the verified binding and the admitted milestones. Document identity comes from Git, so
+  // no catalog entry appears here, and the retired `roadmap` member stays refused by name.
+  allowOnly(project, "submission.snapshot.project", ["projectId", "identity", "head", "binding", "milestones"]);
+  const identity = projectIdentity(project.identity, "submission.snapshot.project.identity");
   const binding = projectScope(project.binding, "submission.snapshot.project.binding");
   if (!sameScope(binding, check.scope)) {
     throw new StoreError(
@@ -901,6 +931,7 @@ function snapshot(value: unknown, check: ScopeCheck): RemoteSnapshot {
     coverage: coverage(body.coverage, "submission.snapshot.coverage"),
     project: {
       projectId,
+      identity,
       head: project.head === null ? null : digestHead(project.head, "submission.snapshot.project.head"),
       binding,
       milestones,
