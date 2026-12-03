@@ -1,5 +1,5 @@
 /**
- * Workflows, iterations and projects: the list/detail state machines and the
+ * see packages/ui/src/view-model/lists.test.ts - Workflows, iterations and projects: the list/detail state machines and the
  * fact sets of IA §8.2.
  *
  * Each module's negative half is asserted here: no leases, no adoption rows, no
@@ -125,7 +125,6 @@ describe("workflows", () => {
     for (const removed of ["leases", "terminalUnregistered", "terminalAdoptions", "plans", "badges"]) {
       expect(Object.keys(row)).not.toContain(removed);
     }
-    // The one badge that exists is the reason a state is unavailable, not a chip.
     expect(row.executionUnavailableReason).toBeNull();
     expect(workflowRow(workflow({ badges: ["execution-unavailable"] })).executionUnavailableReason).not.toBeNull();
   });
@@ -155,9 +154,9 @@ describe("workflows", () => {
     expect(model.value.plans).toHaveLength(2);
     expect(model.value.plans[0]).toMatchObject({ planId: "p1", title: "Plan one", status: "Done" });
     expect(model.value.plans[1]).toMatchObject({ planId: "p2", title: null, status: "InProgress", progress: "wiring" });
-    // `pin` is carried now: the prototype's plan table has a Pin column, read from the
-    // DTO's `inputPinCommit`. Leases stay on the workflow, not on a plan row, and the
-    // join badges stay out.
+    // see packages/ui/src/view-model/lists.test.ts - The prototype's plan table has a
+    // Pin column, read from the DTO's `inputPinCommit`. Leases stay on the workflow,
+    // not on a plan row, and the join badges stay out.
     for (const removed of ["leases", "badges"]) {
       expect(Object.keys(model.value.plans[0] ?? {})).not.toContain(removed);
     }
@@ -188,7 +187,6 @@ describe("iterations", () => {
     for (const removed of ["documents", "projects", "lifecycle", "milestones", "revision", "counters"]) {
       expect(Object.keys(row)).not.toContain(removed);
     }
-    // The compass document's own title is the row's title.
     expect(row.title).toBe("An iteration");
   });
 

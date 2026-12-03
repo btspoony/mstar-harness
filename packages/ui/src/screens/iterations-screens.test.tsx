@@ -1,5 +1,5 @@
 /**
- * `Iterations` and `IterationDetail`.
+ * see packages/ui/src/screens/iterations-screens.test.tsx - `Iterations` and `IterationDetail`.
  *
  * Two things this file holds:
  *
@@ -56,7 +56,6 @@ const iteration = (over: Partial<IterationDTO> = {}): IterationDTO =>
       status: "locked",
     },
     workflow: { id: "issue-project-move", status: "running", phase: "phase-2-execute", activeRegistration: true },
-    // The engine DTO's own member (plan Task 5): the execution lifecycle.
     executionLifecycle: "active",
     plans: [
       {
@@ -218,10 +217,9 @@ describe("Iterations list — the facts of §8.2", () => {
   });
 
   test("the list never invents a step, and the detail screen still states it", () => {
-    // The list carries the prototype's columns, and the proven step is not one of
-    // them. The requirement it used to satisfy (IA §8.2: state the proven step) is met on
-    // the detail screen — so the assertion moved there rather than being dropped, which
-    // would have turned a spec regression into a green build.
+    // see packages/ui/src/screens/iterations-screens.test.tsx - The list carries the
+    // prototype's columns, and the proven step is not one of them: the requirement
+    // (IA §8.2: state the proven step) is met on the detail screen.
     const list = renderList([iteration({ compass: null, gateStep: null } as Partial<IterationDTO>)], 1);
     expect(list).not.toContain("step 0 of 5");
     expect(list).not.toContain('data-ms-iteration-step');
@@ -248,7 +246,6 @@ describe("Iterations list — the facts of §8.2", () => {
     expect(html).toContain("stopped");
     expect(html).not.toContain("No execution");
 
-    // The filter narrows on the execution lifecycle.
     const model = iterationListModel({
       data: { items: [completed, stopped], total: 2 },
       projection,
@@ -279,15 +276,15 @@ describe("Iterations list — the facts of §8.2", () => {
   });
 
   test("a missing projection generation still lists the discovered documents, with execution unavailable", () => {
-    // Iteration identity is a Git compass document; the projection only adds the
-    // execution overlay, so its absence must not hide the rows nor fabricate `none`.
+    // see packages/ui/src/screens/iterations-screens.test.tsx - Iteration identity is a
+    // Git compass document; the projection only adds the execution overlay, so its
+    // absence must not hide the rows nor fabricate `none`.
     const html = renderList([iteration()], 1, null);
     expect(html).toContain("iter-20261025-frontend-unification");
     expect(html).toContain("Frontend unification");
     expect(html).toContain("execution unavailable");
     expect(html).not.toContain("No execution");
     expect(html).not.toContain('data-ms-absence="unavailable"');
-    // No execution vocabulary is offered or counted without the overlay.
     expect(html).not.toContain(">step 2 of 5<");
   });
 });
@@ -309,8 +306,9 @@ describe("Iterations list — NEGATIVE: the removed surfaces", () => {
 });
 
 describe("Iterations — a degraded projection states no empty execution facts", () => {
-  // A realistic null-generation DTO: the compass and plan rows are projection
-  // rows, so the engine answers none of them (the document itself survives).
+  // see packages/ui/src/screens/iterations-screens.test.tsx - A realistic null-generation
+  // DTO: the compass and plan rows are projection rows, so the engine answers none of
+  // them (the document itself survives).
   const degraded = iteration({
     compass: null,
     workflow: null,
@@ -329,9 +327,10 @@ describe("Iterations — a degraded projection states no empty execution facts",
   });
 
   test("a preselected lifecycle filter never excludes the discovered document", () => {
-    // The filter value comes from the address bar and can predate the failed
-    // projection: with no lifecycle vocabulary, filtering on it would empty the
-    // page and present a store fact that was never read.
+    // see packages/ui/src/screens/iterations-screens.test.tsx - The filter value comes
+    // from the address bar and can predate the failed projection: with no lifecycle
+    // vocabulary, filtering on it would empty the page and present a store fact that
+    // was never read.
     const model = iterationListModel({
       data: { items: [degraded], total: 1 },
       projection: { ...projection, generation: null },
@@ -380,9 +379,10 @@ describe("IterationDetail — document identity, execution, compass, gate steps,
   });
 
   test("the compass milestones render as the prototype's mini table", () => {
-    // IA §8.1 kept the milestone-id list out because the roadmap feature owns milestones.
-    // The prototype's Compass panel nevertheless ends with this table, and the table is
-    // what ships; the ids themselves still do not appear.
+    // see packages/ui/src/screens/iterations-screens.test.tsx - IA §8.1 kept the
+    // milestone-id list out because the roadmap feature owns milestones. The prototype's
+    // Compass panel nevertheless ends with this table, and the table is what ships; the
+    // ids themselves still do not appear.
     expect(html).toContain("data-ms-compass-milestones");
     expect(html).toContain("Direction locked with the owner");
   });
@@ -483,10 +483,8 @@ describe("IterationDetail — the record read", () => {
   test("a missing projection generation still renders the document, marking execution unavailable", () => {
     const html = renderDetail(iteration(), null);
     expect(html).not.toContain('data-ms-absence="unavailable"');
-    // The Git identity is independent of the execution projection.
     expect(html).toContain("iterations/iter-20261025-frontend-unification/delivery-compass.md");
     expect(html).toContain("53f864593d793f9c94c348b5f1c1460accd94581");
-    // Every execution fact says unavailable; nothing claims "none" or "not started".
     expect(html).toContain("execution unavailable");
     expect(html).not.toContain("no workflow");
     expect(html).not.toContain("not started");

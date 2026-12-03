@@ -394,7 +394,7 @@ export const en = {
     gateStep: (step: number, of: number) => `step ${step} of ${of}`,
     noCompass: "No compass",
     noExecution: "No execution",
-    /** Said in place of every execution fact when the execution overlay could not be read. */
+    /** see packages/ui/src/locale/en.ts - Said in place of every execution fact when the execution overlay could not be read. */
     executionUnavailable: "execution unavailable",
     plansProgress: (done: number, total: number) => `${done}/${total} plans`,
   },

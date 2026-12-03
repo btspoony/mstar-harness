@@ -1,5 +1,5 @@
 /**
- * `Iterations` — the list (IA §8.2).
+ * see packages/ui/src/screens/Iterations.tsx - `Iterations` — the list (IA §8.2).
  *
  * Facts: iteration id, the compass document's Git title, the EXECUTION lifecycle
  * (`active` / `completed` / `stopped` — plan Task 5), the projected execution (its
@@ -46,13 +46,12 @@ export type IterationsCopy = {
   /** `step N of 5`, or the copy for an iteration that records no compass. */
   gateStep: (step: number, of: number) => string;
   noCompass: string;
-  /** Said in place of every execution fact when the execution overlay could not be read. */
+  /** see packages/ui/src/screens/Iterations.tsx - Said in place of every execution fact when the execution overlay could not be read. */
   executionUnavailable: string;
   /** Said in the execution column when no workflow is registered. */
   noExecution: string;
   notStarted: string;
   plansProgress: (done: number, total: number) => string;
-  /** The termination of a read that has no rows to show. */
   empty: { labelWord: string; heading: string; body: string; hint: string };
   unavailable: { labelWord: string; heading: string; body: string };
 };
@@ -71,8 +70,9 @@ const FILTERS_HEAD_ID = "ms-iterations-filters";
 
 export function Iterations(props: IterationsProps) {
   const { model, copy } = props;
-  // "Active" is the EXECUTION lifecycle's word (plan Task 5): the model counts the
-  // store's rows whose workflow is still running, not the current filter result.
+  // see packages/ui/src/screens/Iterations.tsx - "Active" is the EXECUTION lifecycle's
+  // word: the model counts the store's rows whose workflow is still running, not the
+  // current filter result.
   const activeCount = model.active;
   const filters = props.filters ?? DEFAULT_ITERATION_FILTERS;
 
@@ -85,8 +85,6 @@ export function Iterations(props: IterationsProps) {
         row.title === null ? <span className={"muted"}>{copy.notStarted}</span> : <TruncatedText text={row.title} />,
     },
     {
-      // The lifecycle column IS the execution lifecycle (plan Task 5): `active` /
-      // `completed` / `stopped`.
       key: "lifecycle",
       header: copy.columns.lifecycle,
       width: "110px",
@@ -126,8 +124,6 @@ export function Iterations(props: IterationsProps) {
     },
   ];
 
-  // One vocabulary in the row meta: the same execution lifecycle the column prints,
-  // then the compass and the numbers.
   const meta = (row: IterationRow) =>
     [
       row.executionUnavailable ? copy.executionUnavailable : row.executionLifecycle,
@@ -150,7 +146,7 @@ export function Iterations(props: IterationsProps) {
           document heading instead. */}
       <div className="screen-head">
         <h1>{copy.pageTitle}</h1>
-        {/* The prototype's head: the store's count, how many are active, then what
+        {/* see packages/ui/src/screens/Iterations.tsx - The prototype's head: the store's count, how many are active, then what
             "iteration" means here — discovered compass documents, not execution state. */}
         <div className="screen-meta">
           <span data-ms-count="">{copy.totalMeta(model.total)}</span>
@@ -208,7 +204,7 @@ export function Iterations(props: IterationsProps) {
               onRowActivate={props.onOpen === undefined ? undefined : (row) => props.onOpen?.(row.iterationId)}
             />
             <PanelFoot>
-              {/* The prototype's footer explains where the two facts come from, so a
+              {/* see packages/ui/src/screens/Iterations.tsx - The prototype's footer explains where the two facts come from, so a
                   reader knows "active" is the execution lifecycle and the execution
                   column is a projection over the compass documents. */}
               {model.executionUnavailable ? (

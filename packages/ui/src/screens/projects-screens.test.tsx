@@ -261,7 +261,7 @@ describe("ProjectDetail — the milestone body and the fixed feature set", () =>
 
   test("the fixed feature set renders, in order", () => {
     expect(html).toContain("Issues");
-    // Iterations carry no project relation, so no scoped iteration tab exists.
+    // see packages/ui/src/screens/projects-screens.test.tsx - Iterations carry no project relation, so no scoped iteration tab exists.
     expect(html).not.toContain("Iterations");
     expect(html.match(/role="tab"/g)?.length).toBe(1);
   });
