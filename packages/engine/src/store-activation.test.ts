@@ -9,7 +9,7 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -374,6 +374,22 @@ describe("bootstrap publication of a staged lane", () => {
   });
 });
 
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+function withTimeout<T>(promise: Promise<T>, label: string, ms = 5000): Promise<T> {
+  let timer!: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms: ${label}`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 async function pairFixture(name: string): Promise<{ context: StoreContext; location: ReturnType<typeof resolveCollaborationLocation> }> {
   const checkout = mkdtempSync(join(FIXTURE_ROOT, name));
   roots.push(checkout);
@@ -464,4 +480,39 @@ describe("pair backup and collaboration restore", () => {
       }),
     ).rejects.toMatchObject({ code: "collaboration.backup-incomplete" });
   }, 60_000);
+});
+
+describe("pair generation stability", () => {
+  test("a collaboration revision move during the copy refuses and publishes no pair", async () => {
+    const { context } = await pairFixture("pair-generation-move-");
+    const out = join(context.harnessDir, "archived", "pair.json");
+
+    const parked = deferred();
+    const release = deferred();
+    const backingUp = backupRepositoryStores(context, {
+      out,
+      hooks: {
+        afterImage: async () => {
+          parked.resolve();
+          await release.promise;
+        },
+      },
+    }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await withTimeout(parked.promise, "pair backup never reached its verified-image point");
+    await withCollaborationWrite(context, ({ db }) => {
+      db.prepare("update collaboration_meta set revision = revision + 1 where id = 1").run();
+      return null;
+    });
+    release.resolve();
+    const refusal = await withTimeout(backingUp, "pair backup never left its copy window");
+
+    expect(refusal).toMatchObject({ code: "collaboration.backup-incomplete" });
+    expect((refusal as Error).message).toContain("moved while the pair was copied");
+    expect(existsSync(out)).toBe(false);
+    expect(existsSync(`${out}.execution.db`)).toBe(false);
+    expect(existsSync(`${out}.collaboration.db`)).toBe(false);
+  }, 30_000);
 });

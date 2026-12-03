@@ -1359,7 +1359,15 @@ async function assertNoPreparedCompositeLive(context: StoreContext): Promise<voi
  */
 export async function backupRepositoryStores(
   context: StoreContext,
-  options: { out: string },
+  options: {
+    out: string;
+    /**
+     * Test-only synchronization seam: it runs after both private images exist
+     * and have been verified, and before the after-copy authority reads. The
+     * default is a no-op.
+     */
+    hooks?: { afterImage?: () => void | Promise<void> };
+  },
 ): Promise<RepositoryBackupReceipt> {
   if (typeof options?.out !== "string" || options.out.trim() === "") {
     throw incompletePair("A repository backup needs the absolute manifest path it publishes (--out <abs-manifest>).");
@@ -1425,6 +1433,10 @@ export async function backupRepositoryStores(
     collaborationInspection = await inspectCollaborationImage(privateCollaborationImage, location).catch((error: unknown) => {
       throw error instanceof StoreError ? error : incompletePair(`The collaboration image could not be verified (${messageOf(error)}).`);
     });
+
+    // Deterministic test seam: both images are taken and verified, the
+    // after-copy authority reads have not run yet.
+    await options.hooks?.afterImage?.();
 
     const executionAfter = await openStore(context, "read").then((handle) => {
       try {
