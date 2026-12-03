@@ -845,3 +845,43 @@ async function executionRevision(context: StoreContext): Promise<number> {
     handle.close();
   }
 }
+
+describe("store-migrate source discovery", () => {
+  test("a configured project_dir is the migration source root and its foreign keys survive apply", async () => {
+    const checkout = mkdtempSync(join(ROOT, "project-dir-"));
+    execFileSync("git", ["init", "-q"], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"] });
+    writeFileSync(
+      join(checkout, ".mstarc"),
+      `[collaboration]\nmode=local\nrepo_id=project-dir-${repoSequence++}\n[config]\nproject_dir = legacy-registers\n`,
+    );
+    const harness = join(checkout, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    const context = { harnessDir: harness, checkoutRoot: checkout };
+    const registerDir = join(checkout, "legacy-registers", "custom-project");
+    mkdirSync(registerDir, { recursive: true });
+    writeFileSync(
+      join(registerDir, "residuals.json"),
+      JSON.stringify({ entries: { "plan-custom": [entry({ id: "R1" })] } }),
+    );
+
+    const manifest = await planStoreMigration(context);
+    expect(manifest.sources.map((source) => source.project)).toEqual(["custom-project"]);
+    expect(manifest.mappings).toHaveLength(1);
+    expect(manifest.mappings[0]!.source.project).toBe("custom-project");
+
+    (await initializeStore(context)).close();
+    const location = resolveCollaborationLocation(context);
+    await initializeCollaborationStore(location);
+    const receipt = await applyStoreMigration(context, manifest);
+    expect(receipt.counts.issues).toBe(1);
+
+    const lane = await readCollaborationStage(location, ({ db }) => ({
+      issues: db.prepare("select project_id from issues order by id").all(),
+      provenance: db.prepare("select legacy_project from provenance where kind = 'migration'").all(),
+      foreignKeys: db.prepare("pragma foreign_key_check").all(),
+    }));
+    expect(lane.issues).toEqual([{ project_id: "custom-project" }]);
+    expect(lane.provenance).toEqual([{ legacy_project: "custom-project" }]);
+    expect(lane.foreignKeys).toEqual([]);
+  }, 30_000);
+});

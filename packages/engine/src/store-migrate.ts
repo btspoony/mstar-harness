@@ -3,6 +3,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, type Dirent } from "n
 import { dirname, join, resolve } from "node:path";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { mintIssueRef, readCollaborationStage, writeCollaborationStage } from "./collaboration-store.js";
+import { resolveProjectDir } from "./path.js";
 import { heldCollaborationSourceTables, openStore, readCollaborationFence, storeDbPath, StoreError, type StoreContext, type StoreDb } from "./store-db.js";
 import { computeIdentityKey, type Disposition, type IssueKind, type Severity } from "./issue.js";
 import { isOpenResidual, normalizeSeverity } from "./status.js";
@@ -166,7 +167,11 @@ function sha256Bytes(bytes: Buffer): string {
  * hard-coded `.mstar` path.
  */
 function registerSources(context: StoreContext): { project: string; absolutePath: string; relativePath: string }[] {
-  const projectsRoot = join(dirname(storeDbPath(context)), "projects");
+  // The configured project root wins: a `.mstarc` `[config] project_dir` is the
+  // same declaration every other project consumer resolves, so a custom layout
+  // is never silently scanned as an empty default directory.
+  const harness = dirname(storeDbPath(context));
+  const projectsRoot = resolveProjectDir(harness, { harnessDir: harness });
   let entries: Dirent[];
   try {
     entries = readdirSync(projectsRoot, { withFileTypes: true });
