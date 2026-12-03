@@ -1,15 +1,3 @@
-/**
- * §7 the ACTIVE registration route: one transaction publishes the execution
- * lifecycle of a reviewed workflow — its header, registry membership, plan rows
- * and their sealed frozen inputs, plus the operation receipt. A registration
- * writes execution rows only: no document registry, delta, binding or revision
- * counter is involved, and `prepare` is the one writer that freezes Git inputs.
- *
- * A failure anywhere — a refused document proof, a foreign identity, a
- * `SQLITE_BUSY` timeout, a process crash — rolls back the whole thing, so a
- * half-written lifecycle is never visible and nothing reports success for a
- * registration that did not commit.
- */
 import {
   assertRegisteredCompassDocument,
   assertRegisteredPlanDocuments,
@@ -45,34 +33,8 @@ import { derivePlanRegistration, stableJson } from "./workflow.js";
 /** §3.1: the operation kind this verb hashes its request under. */
 const COMMIT_REGISTRATION_OPERATION = "commitExecutionRegistration";
 
-/**
- * §4.2 the semantic selection of one registration intent: the reviewed workflow
- * and the actor attributed to every published row.
- *
- * `operationId` is the replay address and the root token is a checked
- * constraint rather than business intent. The fingerprint therefore remains
- * actor + canonical workflow. Retries with that same intent replay; a changed
- * intent conflicts (A13).
- */
 const REGISTRATION_SEMANTICS: SemanticSelection = ["actor", "workflow"];
 
-/**
- * §3.1/§4.2 the canonical envelope of one semantic selection. E01's published
- * rule for a selected path is "a path that is absent or `undefined` contributes
- * nothing; a path present with any other value — `null` included — is part of
- * the selection"; this applies that rule at every depth of the whole-subtree
- * paths this verb selects.
- *
- * It matters on the sparse route: a transport that builds the producer call
- * field-by-field from optional inputs (`plan.id`/`plan.title`) may pass an
- * explicit `undefined`, and `derivePlanRegistration` derives exactly that field.
- * Without this step the same omission would be ACCEPTED by the derivation and
- * REFUSED by the fingerprint as `execution.canonical-value`, i.e. one route
- * answering one intent two ways. A non-plain object and an `undefined` ARRAY
- * element are left exactly as they are, so a class instance or a hole in the
- * reviewed workflow still refuses as a non-canonical value instead of being
- * silently rewritten into a different request.
- */
 function canonicalIntent(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalIntent);
   if (!isPlainObject(value)) return value;
@@ -160,16 +122,6 @@ function derivedOperationId(intent: { actor: string; workflow: RegistrationWorkf
   return `op-${createHash("sha256").update(stableJson(intent), "utf8").digest("hex").slice(0, 24)}`;
 }
 
-/**
- * The derived operation ids previous releases recorded for the same intent: the
- * derivation over the identity forms those releases hashed. The live derivation
- * keeps the caller's compass spelling, so a non-canonical spelling now derives a
- * DIFFERENT id than the receipt an earlier release committed — the retry looks
- * its receipt up under every prior id instead. Empty when this call has no
- * distinct older form: a plan intent had none, and a pointer that no longer
- * resolves cannot have produced a legacy receipt this call can match (same rule
- * as `legacyRegistrationRequestHash`).
- */
 function legacyDerivedOperationIds(actor: string, identity: RegistrationRequest): string[] {
   let legacy: RegistrationRequest | null = null;
   try {
@@ -292,11 +244,6 @@ export async function commitExecutionRegistration(
   });
 }
 
-/**
- * The replay lookup of one shipped registration, on a transaction the caller
- * already owns: the committed receipt of any accepted operation id, or the root
- * token a NEW registration must present.
- */
 function replayOrRootToken(
   tx: ExecutionTransaction,
   input: {
@@ -345,12 +292,6 @@ export async function registerShippedExecution(
     expected?: ExecutionToken;
   },
 ): Promise<RegistrationReceipt> {
-  // The operation id (supplied or derived) and the request fingerprint are
-  // taken from the request's IDENTITY form: plan-row pointers canonical, as the
-  // previous release hashed them, and the compass in the caller's own spelling,
-  // so a re-spelled plan pointer keeps its derived id and a dangling alias
-  // still replays (I-000868, PR #578). The stored pointer and the
-  // new-registration proof stay canonical inside the commit.
   const drafted = canonicalRegistrationIdentity({
     operationId: input.operationId ?? "request-derived",
     actor: input.actor,
@@ -364,8 +305,6 @@ export async function registerShippedExecution(
   const replayForms = registrationReplayForms(context.caller, identity);
   const replayHashes = replayForms.map((form) => form.hash);
   const requestHash = replayHashes[0]!;
-  // Only a DERIVED id moved with the identity forms: a caller-supplied id keeps
-  // its single lookup plus the legacy fingerprints.
   const legacyOperationIds =
     input.operationId === undefined ? legacyDerivedOperationIds(input.actor, identity) : [];
   const preflight = await withExecutionTransaction<{ replayed: RegistrationReceipt } | { expected: ExecutionToken }>(
@@ -379,12 +318,6 @@ export async function registerShippedExecution(
         legacyOperationIds,
       });
       if ("replayed" in replay) return replay;
-      // A NEW operation proves the selected plan document before its token
-      // constraint: the document's H1 is the registration authority (R1), so a
-      // declared title that contradicts it is reported as that title constraint
-      // rather than as a stale token. A replay above already returned its
-      // recorded receipt, so a committed registration still replays after its
-      // document was deleted or edited (I-000868).
       if (input.workflow.kind === "plan") {
         const options: unknown = input.workflow.options;
         if (isPlainObject(options) && typeof options.harnessDir === "string" && isPlainObject(options.plan)) {

@@ -151,7 +151,6 @@ export type MigrationManifest = {
   unresolved: MigrationUnknown[];
   vocabulary: MigrationVocabulary;
   retirement: MigrationRetirement;
-  /** True when any unresolved mapping blocks apply. */
   blocksApply: boolean;
 };
 
@@ -167,9 +166,6 @@ function sha256Bytes(bytes: Buffer): string {
  * hard-coded `.mstar` path.
  */
 function registerSources(context: StoreContext): { project: string; absolutePath: string; relativePath: string }[] {
-  // The configured project root wins: a `.mstarc` `[config] project_dir` is the
-  // same declaration every other project consumer resolves, so a custom layout
-  // is never silently scanned as an empty default directory.
   const harness = dirname(storeDbPath(context));
   const projectsRoot = resolveProjectDir(harness, { harnessDir: harness });
   let entries: Dirent[];
@@ -444,8 +440,6 @@ export async function planStoreMigration(context: StoreContext): Promise<Migrati
     });
   }
 
-  // The reviewed manifest carries verbatim registers only: document identity
-  // and relations are read from Git at consumption time, never persisted.
   const sourceSetDigest = sha256Bytes(
     Buffer.from(
       sources
@@ -884,7 +878,6 @@ function reconcileMigratedIssue(db: StoreDb, row: ImportRow, issueId: string, at
     db.prepare("delete from issue_transitions where issue_id = ? and imported = 1").run(issueId);
   }
 }
-
 
 /**
  * `applyStoreMigration(context, manifest)` — the reviewed staged apply (§7).

@@ -1,10 +1,3 @@
-/**
- * store-upgrade-guards.test.ts -- the public `upgradeStoreMinimal` boundary
- * refuses an unsafe collaboration lane BEFORE it creates or advances the
- * execution store. The readiness gate is no longer only a command-surface
- * check: a direct engine caller meets the same refusal and leaves no execution
- * state behind. Every case runs the real modules against real sqlite files.
- */
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

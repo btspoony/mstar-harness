@@ -9,7 +9,6 @@ export type ImportedSessionBinding = { session_id: string; session_file: string;
 export type ImportedPlan = {
   id: string;
   row: Record<string, unknown>;
-  /** The Git input a stored row already froze, or `null` for a legacy row. */
   pin: GitInputPin | null;
   /** A legacy per-plan session binding the stopped workspace still records. */
   droppedSession: boolean;

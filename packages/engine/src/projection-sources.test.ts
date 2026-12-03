@@ -1,28 +1,3 @@
-/**
- * projection-sources.test.ts -- proof for the PURE validated source
- * snapshot (contract §5).
- *
- * Every case runs against the real projection module, the real store modules,
- * the real document reader and the real `node:sqlite` driver in a per-test
- * temporary harness root -- no mocked database, no mocked filesystem.
- *
- * Covered here (the pure half; publication/last-good lives in
- * projection.test.ts):
- *
- * - the exact §5 source set (the execution registry, served workflow rows,
- *   and every compass the Git document corpus discovers) and the exact §5
- *   table columns/keys;
- * - compass paths come from discovery (never README discovery);
- * - reuse of the shared validators (legacy snapshot alias accepted, invalid
- *   JSON/root refused) instead of a second parser;
- * - the fingerprint is byte-based: a same-size, same-mtime content change
- *   moves the digest and the source-set hash;
- * - state classification for missing/inaccessible/invalid sources;
- * - a source that moves while it is being read is a named
- *   `changed-during-read` diagnostic, not silence;
- * - capture writes nothing at all (no store/projection change), and
- *   its digests leak no absolute path.
- */
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
@@ -129,8 +104,6 @@ Narrative summary of the iteration.
 | Dev complete | 2026-09-20 | pending |
 `;
 
-/** The compass document a Git discovery names; the ACTIVE execution registry
- * supplies the registry source. */
 async function seedStandard(f: Fixture): Promise<void> {
   write(join(f.iterationsDir, "iter-a/delivery-compass.md"), COMPASS);
 }
@@ -181,9 +154,6 @@ describe("projection source capture (contract \u00a75)", () => {
     expect(capture.blocked).toBe(false);
     expect(capture.diagnostics).toEqual([]);
     expect(capture.formatVersion).toBe(PROJECTION_FORMAT_VERSION);
-    // The ACTIVE source set: the execution registry plus every compass the Git
-    // document corpus discovers. The status.json root and workflow snapshot
-    // files are retired file-route sources.
     expect(capture.sources.map((source) => source.sourceKey)).toEqual([
       "compass:iterations:.mstar/iterations/iter-a/delivery-compass.md",
       "root:harness:execution/registry",
@@ -236,7 +206,6 @@ describe("projection source capture (contract \u00a75)", () => {
         "branch_target",
         "active_registration",
       ]);
-      // No duplicate editable title/path: the Git document path is identity.
       expect(columnNames(db, "projection_plans")).toEqual([
         "generation",
         "workflow_id",
@@ -298,8 +267,6 @@ describe("projection source capture (contract \u00a75)", () => {
   test("an unreadable iteration corpus is an inaccessible source, not an absence", async () => {
     const f = await fixture("states-");
     await seedStandard(f);
-    // A symlinked iteration root cannot be followed, so the corpus is unreadable:
-    // that blocks publication instead of reading as "no compasses".
     const elsewhere = join(f.workspace, "outside-iterations");
     mkdirSync(elsewhere, { recursive: true });
     rmSync(f.iterationsDir, { recursive: true, force: true });

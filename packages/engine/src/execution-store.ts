@@ -202,7 +202,6 @@ export type ExecutionPlanView = {
   plan: Omit<PlanRow, "coordination" | "execution_lease">;
   coordination: RowCoordination | null;
   integrationLease: IntegrationMergeLease | null;
-  /** The Git facts `prepare` froze, or `null` when no input is Git-proven. */
   frozenInput: GitInputPin | null;
   // see packages/engine/src/workflow.ts (rowValidationRoute)
   deliveryRoute: DeliveryRoute;
@@ -864,7 +863,6 @@ function validationRefusal(what: string, violations: Array<{ code: string; messa
   return corrupt(`${what} does not validate (${violations.map((entry) => `${entry.code}: ${entry.message}`).join("; ")})`);
 }
 
-/** The frozen Git input of one plan row, or null when the plan carries none. */
 function readFrozenInput(json: unknown, what: string): GitInputPin | null {
   if (json === null || json === undefined) return null;
   if (typeof json !== "string") throw corrupt(`${what} is not a JSON string`);
@@ -1789,7 +1787,6 @@ export function assertOperationId(value: unknown): string {
 /** §3.1: the operation kind the create request hash is namespaced by. */
 const CREATE_WORKFLOW_OPERATION = "createExecutionWorkflow";
 
-/** One plan row of a supplied snapshot. */
 type ResolvedCreationPlan = {
   planId: string;
   /** The frozen row as supplied — the input of `executionInputHash`. */
@@ -2106,7 +2103,6 @@ function writeCreatedWorkflow(
     "insert into execution_plans(workflow_id, plan_id, revision, ordinal, state_json, coordination_json) " +
       "values (?, ?, 1, ?, ?, '{}')",
   );
-  // A creation seals no pin: `prepare` is the only writer that freezes Git facts.
   const insertInput = db.prepare(
     "insert into execution_inputs(workflow_id, plan_id, revision, input_json, input_hash) " +
       "values (?, ?, 1, ?, ?)",
@@ -2119,8 +2115,6 @@ function writeCreatedWorkflow(
     delete state.coordination;
     delete state.execution_lease;
     insertPlan.run(workflowId, plan.planId, ordinal, JSON.stringify(state));
-    // §2.2: ONE sealed selection per plan — the exact `executionInputHash`
-    // selection, sealed with its hash. A later prepare adds the Git pin.
     insertInput.run(
       workflowId,
       plan.planId,
@@ -2156,9 +2150,6 @@ export function writeExecutionCreation(
     creatorSessionId: isNonEmptyString(input.caller.sessionId) ? input.caller.sessionId : null,
     now: input.now,
   });
-  // Registry membership is a root change: the root revision and its timestamp
-  // advance together here, and this writer advances the STORE revision exactly
-  // once — the store-revision half of the multi-domain transaction.
   tx.db.prepare("update execution_meta set revision = revision + 1, root_updated_at = ? where id = 1").run(input.now);
   tx.db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
 }
@@ -2856,7 +2847,6 @@ export type ExecutionSealedInput = {
   revision: number;
   /** The frozen execution-input selection's hash — the sealed document half. */
   inputHash: string;
-  /** The Git facts `prepare` froze, or `null` when no input is Git-proven. */
   pin: GitInputPin | null;
 };
 

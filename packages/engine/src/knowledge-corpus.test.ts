@@ -58,7 +58,6 @@ function writeDocument(directory: string, name: string, content: string): string
   return absolute;
 }
 
-/** `chmod` cannot make a file unreadable to a process that owns the filesystem view as root. */
 const RUNNING_AS_ROOT = typeof process.getuid === "function" && process.getuid() === 0;
 
 describe("knowledge corpus completeness", () => {

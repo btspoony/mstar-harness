@@ -48,7 +48,6 @@ export function readTables(text: string): RawTable[] {
   return tables;
 }
 
-/** Plain text of a cell: drop markdown links/backticks, keep the label. */
 function cellText(cell: string): string {
   return cell
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
@@ -84,7 +83,6 @@ export function detectIndexFamily(header: string[]): IndexFamily | null {
 
 type PathResolution = { ok: true; relativePath: string } | { ok: false; reason: string };
 
-/** The normalized root-relative form of a register location. */
 function resolveRelativePath(raw: unknown, label: string): PathResolution {
   if (typeof raw !== "string" || raw.trim() === "") return { ok: false, reason: `${label} must be a nonblank relative path` };
   const value = raw.trim().replace(/\\/g, "/");

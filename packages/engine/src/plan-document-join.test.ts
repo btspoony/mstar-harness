@@ -23,7 +23,6 @@ afterAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
 });
 
-/** A temp checkout whose harness holds a real plans root. */
 function workspace(name: string): { context: StoreContext; root: string } {
   const root = realpathSync(mkdtempSync(join(ROOT, name)));
   const harness = join(root, ".mstar");
@@ -79,7 +78,6 @@ describe("execution plan document join", () => {
     expect(shipped?.title).toBe("Shipped delivery");
     expect(draft?.title).toBe("Draft delivery");
     expect(shipped?.sha256).not.toBe(draft?.sha256);
-    // Discovery indexes both by basename; the registered path is what tells them apart.
     expect(documentForPlan([draft!, shipped!], null)).toBeNull();
   });
 
@@ -90,7 +88,6 @@ describe("execution plan document join", () => {
     const document = registeredPlanDocument(context, "plans/local-only.md");
 
     expect(document?.title).toBe("Local only");
-    // Untracked: the plan is not Git-proven, and no pin is consulted to find it.
     expect(document?.commit).toBeNull();
   });
 
@@ -108,9 +105,7 @@ describe("execution plan document join", () => {
     const shipped = registeredPlanDocument(context, "plans/shipped/delivery.md");
     expect(shipped).not.toBeNull();
 
-    // The plan registered `plans/drafts/delivery.md`, which no longer exists; shipped.md shares its basename.
     expect(planDocumentFor(context, [shipped as DocumentIdentityDTO], "plans/drafts/delivery.md")).toBeNull();
-    // Without a registered path the single candidate may still answer (id-only fallback).
     expect(planDocumentFor(context, [shipped as DocumentIdentityDTO], undefined)).toEqual(shipped as DocumentIdentityDTO);
   });
 });

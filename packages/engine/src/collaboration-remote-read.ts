@@ -61,7 +61,6 @@ export type RemoteReadView = Readonly<{
   phase: "active" | "draining";
   projectIds: readonly string[];
   projects: ReadonlyMap<string, RemoteProjectEvidence>;
-  /** Collaboration `projects` rows this lane holds; a selected project without one has no identity. */
   projectRows: ReadonlyMap<string, RemoteProjectIdentity>;
   revision: number;
 }>;
@@ -165,8 +164,6 @@ export async function openRemoteReadView(
       state?: unknown;
       resolved_by?: unknown;
     }>;
-    // Project identity is collaboration `projects` authority, not snapshot content: a cache
-    // admitted at the pre-projects inventory holds no table and answers the selector's ids.
     const storedProjectRows = new Map<string, RemoteProjectIdentity>();
     const projectTable = handle.db
       .prepare("select count(*) as n from sqlite_master where type = 'table' and name = 'projects'")
@@ -251,10 +248,6 @@ export async function openRemoteReadView(
         snapshot: completeness === "unavailable" ? null : snapshotOf(row.snapshot_json, selected.localProjectId),
       });
     }
-    // The current admitted observation is provider authority: it supplies the identity for a fresh
-    // cache (no `projects` row at all), overrides a retained row the provider has since changed, and
-    // REMOVES a retained row that a current observation proves nothing about (a pre-fix snapshot).
-    // Replacing the map wholesale is what carries the deletions, not just the additions.
     const projectRows = projectIdentitiesFromEvidence(projects, storedProjectRows);
     const evidence = [...projects.values()];
     return {
@@ -964,11 +957,6 @@ export type RemoteProjectIdentity = Readonly<{
   revision: number;
 }>;
 
-/**
- * One observation's own evidence proof, without throwing: the SAME completeness,
- * freshness and traversal-age conditions every required remote read enforces.
- * A snapshot that does not clear them proves no current identity.
- */
 function currentEvidence(entry: RemoteProjectEvidence): boolean {
   return (
     entry.snapshot !== null &&
@@ -995,9 +983,6 @@ export function projectIdentitiesFromEvidence(
     if (!currentEvidence(entry)) continue;
     const identity = entry.snapshot?.project.identity;
     if (identity === undefined) {
-      // A current observation admitted before the identity field existed proves the project is in
-      // scope and current, but says nothing about what it is: the retained row is then NOT provider
-      // identity. Answer absence and let the caller require a new observation.
       identities.delete(entry.projectId);
       continue;
     }

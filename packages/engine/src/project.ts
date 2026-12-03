@@ -763,9 +763,6 @@ export async function readProjectIdentity(context: StoreContext, projectId: stri
           "Project existence is not proven by a new selector while the old binding stays active; complete the reviewed remote bind and retry. Nothing was read as authority.",
       );
     }
-    // A selection proves the project is IN SCOPE, never what it is: the identity is the CURRENT
-    // provider observation (or a retained row it does not contradict). Expired, partial or absent
-    // evidence propagates its own gap — an unproven identity is never reported as a current one.
     const { currentProjectIdentity, openRemoteReadView } = await import("./collaboration-remote-read.js");
     const identity = currentProjectIdentity(await openRemoteReadView(context), id);
     if (identity === null) return null;

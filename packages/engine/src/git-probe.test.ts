@@ -1,14 +1,3 @@
-/**
- * Git probe locale stability (I-001081) and raw output fidelity.
- *
- * The fatal-128 classification cannot tell "not a repository" from any other
- * fatal 128 by exit code, so it reads Git's stderr. A translated Git must
- * therefore classify exactly like the C-locale one.
- *
- * `gitOutput` is covered here too: its whole point is that `-z` path records
- * survive byte-for-byte, because trimming the list would clip whitespace from a
- * path and mislabel it elsewhere.
- */
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -128,7 +117,6 @@ describe("checkoutRootOrFailure", () => {
   });
 });
 
-/** A committed repository whose tracked paths may carry outer whitespace. */
 function committedRepo(name: string, files: readonly string[]): string {
   const dir = mkdtempSync(join(ROOT, name));
   execFileSync("git", ["init", "-q"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });

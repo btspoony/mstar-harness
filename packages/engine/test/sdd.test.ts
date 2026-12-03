@@ -1224,13 +1224,6 @@ async function ensureAuthority(f: ExecutionFixture): Promise<StoreContext> {
   return context;
 }
 
-/**
- * ACTIVE replacement for the retired file-probe fixture writers
- * (`writeSnapshot` + `writeStatusRegister`): registers the workflow in the
- * fixture's execution store, so `resolveSddExecutionContext` reads it through
- * the same transactional graph read production uses (the `dbPrepareFixture`
- * pattern).
- */
 async function seedWorkflow(
   f: ExecutionFixture,
   workflowId: string,

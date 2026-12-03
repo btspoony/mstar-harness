@@ -512,10 +512,6 @@ export function referenceExists(repoRoot: string, docText: string): ReferenceChe
   return { ok: violations.length === 0, violations, checked };
 }
 
-// ---------------------------------------------------------------------------
-// Knowledge corpus completeness — direct document validation
-// ---------------------------------------------------------------------------
-
 /**
  * The knowledge half of corpus validation: every body under `{KNOWLEDGE_DIR}` is
  * a document in its own right, so the check reads each one directly (the Git

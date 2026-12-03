@@ -328,15 +328,10 @@ describe("referenceExists", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// knowledge corpus completeness — every body is read as its own document
-// ---------------------------------------------------------------------------
-
 describe("knowledge corpus completeness", () => {
   const tmp = mkdtempSync(join(tmpdir(), "engine-compound-corpus-"));
   afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
-  /** A workspace with a real `.mstar` harness and knowledge bodies on disk. */
   function knowledgeWorkspace(name: string, bodies: string[]): { root: string; context: StoreContext } {
     const root = mkdtempSync(join(tmp, name));
     execFileSync("git", ["init", "-q"], { cwd: root, stdio: ["ignore", "ignore", "ignore"] });

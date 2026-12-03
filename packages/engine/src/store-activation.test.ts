@@ -1,12 +1,3 @@
-/**
- * store-activation.test.ts - backup and activation metadata on the single base
- * execution schema.
- *
- * The historical migration/activation ladder cases are gone with the schema
- * reset; this suite keeps the recovery-point contract that still applies: a
- * consistent copy carries the execution identity, refuses another generation,
- * and is evidence only for the store it describes.
- */
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -305,7 +296,6 @@ describe("activation of a reviewed import", () => {
     const { context, applied } = await activationFixture("activation-flip-");
     const staged = await laneMeta(context);
 
-    // A failure after the flip update rolls the whole barrier transaction back.
     const induced = await activateStore(context, applied, consumerAttestation(), {
       afterStage: (stage) => {
         if (stage === "flip") throw new Error("induced activation failure");
@@ -323,8 +313,6 @@ describe("activation of a reviewed import", () => {
     expect(activation.backup.counts.issues).toBe(applied.counts.issues);
     expect(await laneMeta(context)).toMatchObject({ state: "active", epoch: staged.epoch + 1, activated: 1 });
 
-    // Replay with the same and with a changed attestation serves the recorded
-    // activation: no second epoch bump, history not rewritten.
     const replay = await activateStore(context, applied, consumerAttestation(), {}, { operator: "fixture-operator" });
     expect(replay).toMatchObject({ replayed: true, activationHash: activation.activationHash, epoch: activation.epoch });
     const changed = await activateStore(
@@ -433,7 +421,6 @@ describe("pair backup and collaboration restore", () => {
     expect(before.projects).toEqual([{ project_id: "pair-project" }]);
     expect(before.issues).toEqual([{ title: "Pair issue" }]);
 
-    // Collaboration restore is create-only into an absent target.
     rmSync(location.dbPath);
     rmSync(`${location.dbPath}-wal`, { force: true });
     rmSync(`${location.dbPath}-shm`, { force: true });

@@ -314,8 +314,6 @@ describe("createFsStore path mapping", () => {
       const statusAlias = join(canonical, "alias", "status.json");
       const store = createFsStore(canonical);
 
-      // The alias resolves to the protected target before the boundary decides:
-      // a missing protected file is never created through a symlinked parent.
       await expect(store.put({ kind: "json", key: snapshotAlias, payload: { id: "wf-symlink-parent" } })).rejects.toMatchObject({
         code: "coordination.direct-write-refused",
       });
@@ -325,13 +323,11 @@ describe("createFsStore path mapping", () => {
       expect(existsSync(snapshotPath)).toBe(false);
       expect(existsSync(join(canonical, "status.json"))).toBe(false);
 
-      // An ordinary json document through the same symlinked parent still works.
       const notesAlias = join(canonical, "alias", "notes.json");
       await store.put({ kind: "json", key: notesAlias, payload: { note: "escape hatch" } });
       const notes = await store.get({ kind: "json", key: notesAlias });
       expect(notes).toEqual({ note: "escape hatch" });
 
-      // The same alias inside the private authorization context creates it.
       await withProtectedWrite(snapshotPath, "put", () =>
         store.put({ kind: "json", key: snapshotAlias, payload: { id: "wf-symlink-parent" } }),
       );

@@ -1,34 +1,3 @@
-/**
- * projection.ts -- disposable execution/roadmap projections over the JSON
- * execution authority (state-projection-contract §5/§6).
- *
- * The execution rows and the Git document corpus stay the authority;
- * everything this module writes lives in the `projection_*` tables and may be
- * dropped and rebuilt at any time. A refresh NEVER writes issue rows, never
- * consults the retired README indexes or the residual registers, and never
- * validates a closure authorization.
- *
- * Two boundaries, deliberately split (brief: "pure validated source snapshot
- * vs atomic publication/last-good handling"):
- *
- * 1. `captureProjectionSources(context)` reads every source ONCE, outside any
- *    database transaction, derives projected rows from the shared
- *    validators/parsers and records a fingerprint of the observed source set.
- * 2. `publishProjectionCapture(context, capture)` publishes those captured
- *    rows in ONE short write transaction. Source digests are provenance, not
- *    publication locks; the execution store's own revision remains a CAS.
- *
- * `refreshProjections(context)` is the read boundary's entry point: capture,
- * publish, and retry only if the execution revision moved. A capture whose
- * source fingerprint and rendered rows both match the published generation is
- * adopted without a rewrite, so a steady-state read writes nothing at all.
- *
- * Source set (contract §5): the execution registry, workflows, plans and
- * leases, plus every compass the Git document corpus discovers. Fingerprint =
- * SHA-256 over the sorted `(canonical source key, state, SHA-256 of the raw
- * bytes)` tuples plus the projection format version and execution revision.
- * mtime/size are NOT correctness tokens.
- */
 import { createHash } from "node:crypto";
 import { openStore, type StoreContext, type StoreDb, type StoreHandle } from "./store-db.js";
 import { DocumentError, getDocument, listDocuments, type DocumentDetail, type DocumentFailure } from "./documents.js";
@@ -82,7 +51,6 @@ export type ProjectionSourceDigest = {
   sha256: string | null;
   state: ProjectionSourceState;
   diagnostic: string | null;
-  /** Declared by the source set, versus a retained historical location. */
   declared: boolean;
 };
 
@@ -111,7 +79,6 @@ export type ProjectedPlan = {
   /** The workflow phase this row ran under -- the JSON has no per-row phase. */
   phase: string | null;
   doneAt: string | null;
-  /** Git commit the row's frozen inputs were pinned to, when prepared. */
   inputPinCommit: string | null;
 };
 
@@ -207,7 +174,6 @@ export class ProjectionError extends Error {
 // ---------------------------------------------------------------------------
 
 
-/** A database row rendered as one source: the projection's execution half. */
 type SourceSpec = { sourceKey: string; kind: ProjectionSourceKind; rootKind: StoreRootKind; relativePath: string; declared: boolean };
 
 /** Canonical source key: `<kind>:<root_kind>:<relative path>`. Stable across
@@ -220,7 +186,6 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-/** The execution store's own revision counter: the capture's CAS. */
 async function readExecutionRevision(context: StoreContext): Promise<number | null> {
   const handle = await openStore(context, "read");
   try {
@@ -231,7 +196,6 @@ async function readExecutionRevision(context: StoreContext): Promise<number | nu
   }
 }
 
-/** The iteration a compass belongs to: the directory that holds it. */
 function iterationOf(path: string): string {
   const parts = path.split("/");
   return parts.length < 2 ? "" : (parts[parts.length - 2] as string);
@@ -303,8 +267,6 @@ function parseMilestoneTable(body: string): Array<{ milestone: string; target: s
 function deriveCompass(iterationId: string, document: DocumentDetail): ProjectedCompass | { diagnostic: string } {
   let frontmatter: Record<string, unknown>;
   try {
-    // The compass flat profile: a declared value such as `5.0` is a branch name,
-    // never a number, so the strict document profile would rewrite it.
     frontmatter = parseDocumentFrontmatter(document.frontmatterText, document.path, "flat");
   } catch {
     return { diagnostic: "invalid: compass frontmatter is not parseable" };
@@ -588,10 +550,6 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
       const progressSummary = isPlainObject(mappedCoordination) && isPlainObject(mappedCoordination.progress) ? mappedCoordination.progress.summary : null;
       rows.plans.push({ workflowId: row.workflow_id, planId, status: text(authorityPlanView.plan.status), progress: text(progressSummary), phase: workflowPhases.get(row.workflow_id) ?? null, doneAt: text(authorityPlanView.plan.done_at), inputPinCommit });
     }
-    // Positive lifecycle evidence for a compass owner comes from rows this
-    // capture already projected: the authoritative registry and the terminal
-    // iteration workflows the served graph still carries. Mere absence from the
-    // registry is never evidence.
     const registeredIterations = new Set(
       rows.workflows
         .filter((workflow) => workflow.type === "iteration" && workflow.activeRegistration)
@@ -607,16 +565,10 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
         )
         .map((workflow) => workflow.id),
     );
-    // Historical = not actively registered AND (declared archived/superseded OR a
-    // terminal iteration workflow). Unknown or not-yet-executing owners stay required.
     const historicalIteration = (iterationId: string, lifecycle: string | undefined): boolean =>
       !registeredIterations.has(iterationId) &&
       (lifecycle === "archived" || lifecycle === "superseded" || terminalIterations.has(iterationId));
-    // Compasses are Git documents: discovery names them, the reader supplies the
-    // bytes, and the compass flat profile parses the frontmatter.
     const compassRootKind: StoreRootKind = "iterations";
-    // An iteration subtree discovery could not read is a source problem, not an
-    // absence: it blocks publication instead of silently dropping compasses.
     const compassFailures: DocumentFailure[] = [];
     const compassDocuments = listDocuments(context, {
       rootKinds: ["iterations"],
@@ -636,9 +588,6 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
       try {
         detail = getDocument(context, { rootKind: document.rootKind, path: document.path });
       } catch (error) {
-        // A positively historical iteration whose compass is simply gone is not a
-        // current failure and must not block publication. An unreadable document
-        // stays an error even for a historical iteration.
         if (error instanceof DocumentError && error.code === "document.missing" && historicalIteration(iterationOf(document.path), document.lifecycle)) continue;
         const code = error instanceof DocumentError ? error.code : "document.unreadable";
         const diagnostic = `${code}: ${error instanceof Error ? error.message : String(error)}`;
@@ -1104,11 +1053,6 @@ function recordRetainedHealth(
   }
 }
 
-/**
- * Diagnostics for a capture whose execution revision lost the race. `null`
- * movement means the capture simply could not be read; the capture's own
- * diagnostics already say why, and no movement is invented.
- */
 function movementDiagnostics(movement: Movement | null, attempts: number): SourceDiagnostic[] {
   if (movement === null) return [];
   return movement.keys.map((sourceKey) => ({
@@ -1287,13 +1231,6 @@ export async function publishProjectionCapture(context: StoreContext, capture: P
   return attempt.report;
 }
 
-/**
- * The document half of a capture: the compass sources Git discovery named and
- * the exact bytes each one hashed. Execution rows are covered by the execution
- * revision `attemptPublication` rechecks under its own transaction; a document
- * appearing, changing or vanishing between capture and publication is invisible
- * to that revision, so it needs this comparison instead.
- */
 function documentSourceSet(capture: ProjectionCapture): string {
   return JSON.stringify(
     capture.sources.filter((source) => source.kind === "compass").map((source) => [source.sourceKey, source.sha256, source.state]),
@@ -1308,6 +1245,7 @@ function documentSourceSet(capture: ProjectionCapture): string {
  * simplify: the confirmation is a read before the commit, not an atomic fence;
  * a write landing between the two can still be missed until the next refresh
  * sees it (accepted TOCTOU limit, bounded by the next projection read).
+ * upgrade: publication moves into a single transaction over the corpus read.
  */
 async function confirmDocumentSources(context: StoreContext, capture: ProjectionCapture): Promise<ProjectionCapture> {
   const confirmed = await captureProjectionSources(context);

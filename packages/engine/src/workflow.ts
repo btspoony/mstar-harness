@@ -365,12 +365,6 @@ export type WorkflowSnapshot = {
   delivery_kind?: WorkflowDeliveryKind;
   /** Project register id recorded at registration (contract §3 register row). */
   project?: string;
-  /**
-   * Every project the iteration was registered for, in declared order: the
-   * catalog links that used to carry the set are gone, so the execution
-   * snapshot is the authority for the iteration's project membership.
-   * `project` stays the first entry for single-project readers.
-   */
   projects?: string[];
   /**
    * Explicit completion policy for `verification/report-only` workflows,
@@ -1263,11 +1257,6 @@ export type RegisterIterationWorkflowOptions = {
   rows: Array<{ id: string; title: string; file: string }>;
   /** Project register id recorded on the snapshot (the first of `projects`). */
   project?: string;
-  /**
-   * Every project the iteration belongs to, recorded on the snapshot as
-   * `projects` (the first id is also `project`). Optional; when omitted the
-   * iteration records no project membership.
-   */
   projects?: string[];
   /** Registration timestamp (YYYY-MM-DD or RFC3339). Default: now. */
   startedAt?: string;
@@ -1408,9 +1397,6 @@ export function iterationWorkflowSnapshot(
       },
     })),
   };
-  // The whole declared project set is recorded: the iteration's project
-  // membership has no catalog relation any more, so dropping every id after the
-  // first would silently lose a declaration the caller made.
   const projectSet = [...new Set([...(options.projects ?? []), ...(options.project === undefined ? [] : [options.project])])];
   const firstProject = projectSet[0];
   if (firstProject !== undefined) snapshot.project = firstProject;

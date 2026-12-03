@@ -109,23 +109,11 @@ export type ReadEnvelope<T> = {
   data: T;
   projection: ReadProjection;
   storeRevision: number | null;
-  /**
-   * Deterministic change token over the DISCOVERED document set: the sorted
-   * `rootKind/path/sha256` entries hashed. A document edit moves it even when no
-   * store, collaboration, execution or projection revision moves, so a paged
-   * reader can refuse to splice two document states. Absent only from a host
-   * that does not compute it; never a claim that the set is unchanged.
-   */
   documentToken?: string;
   collaboration: CollaborationObservation | null;
   execution: ExecutionObservation | null;
 };
 
-/**
- * The discovered-document token. A filesystem walk at the read boundary — the
- * same discovery every document-backed view already performs, deliberately not
- * a registry or cache: a stale cached token would defeat its only purpose.
- */
 function documentTokenOf(context: StoreContext): string {
   const entries = listDocuments(context).map(
     (document) => `${document.rootKind}\u0000${document.path}\u0000${document.sha256}`,
@@ -135,7 +123,6 @@ function documentTokenOf(context: StoreContext): string {
 
 /** The handles one view's synchronous work is composed from. */
 export type StoreReadSources = {
-  /** The read's own context: Git documents are read directly, never through a store row. */
   context: StoreContext;
   collaboration: CollaborationStoreHandle | null;
   remote: RemoteReadView | null;
@@ -193,9 +180,7 @@ export type DashboardFilters = {
  * facts discovery derives, never a registry row.
  */
 export type DocumentIdentityDTO = {
-  /** Repository-relative path, absolute when no Git repository owns the root. */
   path: string;
-  /** HEAD the bytes belong to; null while the document is dirty, untracked or process-root. */
   commit: string | null;
   sha256: string;
   title: string;
@@ -235,7 +220,6 @@ export type WorkflowPlanDTO = {
   progress: string | null;
   phase: string | null;
   doneAt: string | null;
-  /** Git commit the row's frozen inputs were pinned to, when the plan was prepared. */
   inputPinCommit: string | null;
   document: DocumentIdentityDTO | null;
   leases: LeaseDTO[];
@@ -331,11 +315,6 @@ export type IterationListDTO = { items: IterationDTO[]; total: number };
  * never invents a title or a lifecycle for it.
  */
 export type ProjectListItem = {
-  /**
-   * The project id this row counts. It is known even when no identity row exists
-   * (an issue-only id, or a remote selection the cache never registered), so two
-   * identity-less projects stay distinguishable and selectable.
-   */
   projectId: string;
   project: {
     id: string;
@@ -1497,10 +1476,6 @@ function readIssueFlow(db: StoreDb, projectId: string | undefined): IssueFlow {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Git document identity (discovery reads the corpus directly)
-// ---------------------------------------------------------------------------
-
 function toDocumentIdentity(summary: DocumentSummary): DocumentIdentityDTO {
   return {
     path: summary.path,
@@ -1511,13 +1486,11 @@ function toDocumentIdentity(summary: DocumentSummary): DocumentIdentityDTO {
   };
 }
 
-/** The iteration id a compass belongs to: the directory that holds it. */
 function iterationOfCompass(path: string): string {
   const parts = path.split("/");
   return parts[parts.length - 2] ?? path;
 }
 
-/** Compass documents keyed by the iteration directory that holds them. */
 function iterationDocuments(context: StoreContext): Map<string, DocumentIdentityDTO> {
   const byId = new Map<string, DocumentIdentityDTO>();
   for (const summary of listDocuments(context, { rootKinds: ["iterations"] })) {
@@ -1528,11 +1501,6 @@ function iterationDocuments(context: StoreContext): Map<string, DocumentIdentity
   return byId;
 }
 
-/**
- * Plan documents grouped by plan id, every candidate kept: a plan id alone is not
- * a path, and two plans may share a file name in different directories. The
- * caller resolves one candidate through the plan's frozen input path.
- */
 function planDocuments(context: StoreContext): Map<string, DocumentIdentityDTO[]> {
   const byId = new Map<string, DocumentIdentityDTO[]>();
   for (const summary of listDocuments(context, { rootKinds: ["plans"] })) {
@@ -1744,21 +1712,13 @@ type GeneratedRows = {
   plans: ProjectedPlanRow[];
   leases: ProjectedLeaseRow[];
   compasses: ProjectedCompassRow[];
-  /** Each plan row's registered plan file, by `planInputKey`. */
   planFiles: Map<string, string>;
 };
 
-/** One execution plan row's frozen-input key: the projection's own (workflow_id, plan_id) pair. */
 function planInputKey(workflowId: string, planId: string): string {
   return `${workflowId}\u0000${planId}`;
 }
 
-/**
- * The plan document path each execution plan registered: its plan row's own `file`
- * (the registered location `prepare` also reads). The frozen input pin is NOT a
- * substitute — it is a sorted Git-path set, so its first entry may be a spec or an
- * iteration reference and a process-local plan contributes no entry at all.
- */
 function readRegisteredPlanFiles(db: StoreDb): Map<string, string> {
   const files = new Map<string, string>();
   const rows = db.prepare("select workflow_id, plan_id, state_json from execution_plans").all() as Array<{
@@ -1854,7 +1814,6 @@ function readGeneratedRows(db: StoreDb): GeneratedRows {
   };
 }
 
-/** The Git document that carries a workflow: its compass for an iteration, its plan file otherwise. */
 function workflowDocument(
   context: StoreContext,
   workflow: { id: string; type: string },
@@ -1901,9 +1860,6 @@ function toWorkflowDTO(
       inputPinCommit: plan.input_pin_commit,
       document: planDocumentFor(context, plans.get(plan.plan_id), planFiles.get(planInputKey(row.id, plan.plan_id))),
       leases: leases
-        // Scope by the projection's own (workflow_id, plan_id) key: the same
-        // plan id can execute under two workflows, and a plan row must only
-        // ever attach its own workflow's leases.
         .filter((lease) => lease.workflow_id === row.id && lease.plan_id === plan.plan_id)
         .map((lease) => ({
           workflowId: lease.workflow_id,
@@ -1970,9 +1926,6 @@ function readWorkflowList(
     plansByWorkflow.set(plan.workflow_id, list);
   }
 
-  // The list's rows stay ACTIVE-REGISTERED only (C3): the projection also
-  // carries terminal iteration workflows for the iteration views, so the
-  // membership rule is stated here rather than inherited from the row set.
   const scoped = generated.workflows.filter((workflow) => workflow.active_registration);
   const page = scoped.slice(offset, offset + limit);
   const compasses = iterationDocuments(sources.context);
@@ -2010,11 +1963,6 @@ function compassesByIteration(generated: GeneratedRows): Map<string, ProjectedCo
   return byIteration;
 }
 
-/**
- * The iteration's plan membership (C2): the de-duplicated, sorted ids of the
- * compass frontmatter `plans:` list. The compass is the authored membership
- * record, and Git owns both sides, so no second registration exists.
- */
 function iterationMembershipPlanIds(
   compassByIteration: Map<string, ProjectedCompassRow>,
   iterationIds: readonly string[],
@@ -2151,7 +2099,6 @@ function gateStepOf(
   return plans.length > 0 && plans.every((plan) => plan.execution?.status === "Done") ? 3 : 2;
 }
 
-/** Discovered compasses, ordered by title and then by iteration id. */
 function orderedIterations(context: StoreContext): Array<[string, DocumentIdentityDTO]> {
   return [...iterationDocuments(context).entries()].sort((left, right) => {
     if (left[1].title !== right[1].title) return left[1].title < right[1].title ? -1 : 1;

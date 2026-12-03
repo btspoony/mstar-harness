@@ -1,12 +1,3 @@
-/**
- * store-roots.ts -- the store context's layout roots.
- *
- * One resolver per root family, shared by the modules that read a document or
- * register location relative to the harness. Roots follow the same rules the
- * catalog resolver used: tracked results follow the caller's checkout, the
- * repository root is the main worktree that owns the harness, and resolving a
- * location never creates it.
- */
 import { dirname } from "node:path";
 import { mainWorktreeRoot, realpathNearest } from "./git-probe.js";
 import {
@@ -35,12 +26,6 @@ export const STORE_ROOT_KINDS: Record<StoreRootKind, true> = {
 export function storeRootDir(context: StoreContext, rootKind: StoreRootKind): string {
   const harness = dirname(storeDbPath(context));
   const mainRoot = dirname(harness);
-  // The repository root follows the caller's checkout for the same reason
-  // tracked results do; another repository's checkout keeps its own root.
-  // The harness may sit below the repository root (a nested `.mstar`), so
-  // the repository root is the main worktree that owns the harness. The
-  // `.agents/` corpora default there, never beside a harness that lives
-  // outside the checkout.
   const repoRoot = mainWorktreeRoot(harness) ?? mainRoot;
   switch (rootKind) {
     case "repository": {
@@ -56,7 +41,6 @@ export function storeRootDir(context: StoreContext, rootKind: StoreRootKind): st
       return resolvePlanDir(harness);
     case "iterations":
       return resolveIterationDir(harness);
-    // `create: false` -- resolving a location never creates a dir.
     case "specs":
       return context.checkoutRoot === undefined
         ? resolveSpecsDir(harness, { create: false, repoRoot })

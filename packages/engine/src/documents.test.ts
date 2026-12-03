@@ -25,13 +25,11 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-/** A temp workspace with a `.mstar` harness and a real Git checkout. */
 function workspace(name: string): { context: StoreContext; root: string } {
   const root = realpathSync(mkdtempSync(join(ROOT, name)));
   const harness = join(root, ".mstar");
   mkdirSync(harness, { recursive: true });
   writeFileSync(join(root, ".mstarc"), "[config]\nknowledge_dir=docs/knowledge\nspecs_dir=docs/specs\nadr_dir=docs/adr\n");
-  // The process-only roots stay local, exactly as the harness layout ignores them.
   writeFileSync(join(root, ".gitignore"), ".mstar/\n");
   git(root, "init", "-q");
   git(root, "config", "user.name", "documents fixture");
@@ -121,7 +119,6 @@ describe("listDocuments", () => {
       [".mstar/iterations/iter-1/delivery-compass.md", "compass"],
       [".mstar/iterations/iter-1/guides/how-to.md", "other"],
     ]);
-    // A root Git does not track never licenses a commit label.
     expect(documents.map((document) => document.commit)).toEqual([null, null, null]);
   });
 
@@ -159,7 +156,6 @@ describe("listDocuments", () => {
     const { context, root } = workspace("probe-failure");
     const absolute = writeDocument(root, "docs/knowledge/pattern.md", "# Pattern\n");
     commitAll(root);
-    // A corrupt index makes `git diff HEAD` fail while `ls-tree` still reads.
     writeFileSync(join(root, ".git", "index"), "not a git index");
 
     const [document] = listDocuments(context, { rootKinds: ["knowledge"] });
@@ -215,7 +211,6 @@ describe("listDocuments", () => {
     writeDocument(root, "docs/knowledge/pattern.md", "# Pattern\n");
     expect(listed()).toEqual(["docs/knowledge/pattern.md"]);
 
-    // A plain rename inside the configured root: the old path is gone, the new one is found.
     renameSync(join(root, "docs/knowledge/pattern.md"), join(root, "docs/knowledge/moved.md"));
     expect(listed()).toEqual(["docs/knowledge/moved.md"]);
 
@@ -256,7 +251,6 @@ describe("getDocument", () => {
     const { context, root } = workspace("symlinked-components");
     writeDocument(root, "docs/knowledge/real.md", "# Real\n");
     writeDocument(root, "docs/knowledge/nested/real/deep.md", "# Deep\n");
-    // A symlink that stays inside the root must still be refused, not followed.
     symlinkSync(join(root, "docs/knowledge/nested"), join(root, "docs/knowledge/alias"));
 
     expect(listDocuments(context, { rootKinds: ["knowledge"] }).map((document) => document.path)).toEqual([
@@ -304,13 +298,8 @@ describe("listDocuments across checkouts", () => {
     writeDocument(main, ".mstar/plans/main-plan.md", "# Main plan\n");
     commitAll(main);
 
-    // A worktree placed inside the main checkout's directory tree. Git's
-    // worktree answer, never the path prefix, decides that it is linked.
     const linked = join(main, ".worktrees", "feat");
     git(main, "worktree", "add", "-q", "-b", "feat", linked);
-    // The branch starts from main's commit, so the main-only documents are
-    // removed here: finding the linked-only ones proves discovery follows the
-    // checkout instead of falling back to the control one.
     rmSync(join(linked, "docs/knowledge/main-note.md"));
     rmSync(join(linked, "docs/specs/main-spec.md"));
     rmSync(join(linked, "docs/adr/proposed/main-decision.md"));
@@ -329,8 +318,6 @@ describe("listDocuments across checkouts", () => {
     ]);
     expect(tracked.map((document) => document.commit)).toEqual([linkedHead, linkedHead, linkedHead]);
 
-    // Process roots are local execution state: the linked checkout's own
-    // `.mstar/plans/` must not enter the listing, and no commit is claimed.
     const linkedPlans = listDocuments(linkedContext, { rootKinds: ["plans"] });
     expect(linkedPlans.map((document) => [document.path, document.commit])).toEqual([
       [".mstar/plans/main-plan.md", null],
@@ -363,8 +350,6 @@ describe("listDocuments across checkouts", () => {
 
     const linked = join(main, "linked");
     git(main, "worktree", "add", "-q", "-b", "ignored-fixture", linked);
-    // A corpus the linked branch ignores cannot be committed there, so it
-    // stays in the main checkout instead of following the branch.
     writeFileSync(join(linked, ".gitignore"), ".mstar/\ndocs/knowledge/\n");
     writeDocument(linked, "docs/knowledge/linked-note.md", "# Linked note\n");
 
