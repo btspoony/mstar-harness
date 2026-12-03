@@ -1766,11 +1766,6 @@ export function localLayerRefCommit(path: string, layerRef: string): string | un
   return oid === undefined || oid === "" ? undefined : oid;
 }
 
-/** The recorded delivery head ref's tip, resolved as the exact local ref it is stored as. */
-export function recordedDeliveryHeadTip(path: string, headRef: string): string | undefined {
-  return localLayerRefCommit(path, headRef);
-}
-
 /**
  * The recorded delivery worktree: a readable linked checkout, detached (never
  * on a branch), clean, and with HEAD exactly at the layer ref this completion
