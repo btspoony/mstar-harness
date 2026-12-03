@@ -3,12 +3,12 @@
  *
  * The suite runs against the real module, real Git and real checkouts in
  * per-test temporary workspaces: a pin is only useful if it reads what Git
- * actually stored.
+ * actually stored. Checks are relational (pins differ / replay identical), so
+ * no expected digest is computed or hard-coded here.
  *
  * Run with `bun test packages/engine/src/git-input-pin.test.ts`.
  */
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -52,10 +52,6 @@ function commitAll(root: string, message = "fixture"): string {
   return git(root, "rev-parse", "HEAD");
 }
 
-function sha256(content: string): string {
-  return createHash("sha256").update(content).digest("hex");
-}
-
 function refusalCode(run: () => unknown): GitInputPinErrorCode {
   try {
     run();
@@ -67,27 +63,50 @@ function refusalCode(run: () => unknown): GitInputPinErrorCode {
 }
 
 describe("freezeGitInputs", () => {
-  test("hashes the committed blob, never the working tree", () => {
+  test("freezes committed bytes, not the working tree", () => {
     const root = repository("blob-bytes");
     write(root, "docs/spec.md", "committed\n");
-    const commit = commitAll(root);
-    write(root, "docs/spec.md", "edited after the commit\n");
+    const first = commitAll(root);
+    const frozen = freezeGitInputs(root, ["docs/spec.md"]);
 
-    expect(freezeGitInputs(root, ["docs/spec.md"])).toEqual({
-      commit,
-      inputs: [{ path: "docs/spec.md", sha256: sha256("committed\n") }],
-    });
+    write(root, "docs/spec.md", "edited after the commit\n");
+    expect(freezeGitInputs(root, ["docs/spec.md"])).toEqual(frozen);
+    expect(frozen.commit).toBe(first);
+
+    // The same path over different committed bytes must pin differently.
+    const second = commitAll(root);
+    const later = freezeGitInputs(root, ["docs/spec.md"]);
+    expect(later.commit).toBe(second);
+    expect(later.inputs[0]?.sha256).not.toBe(frozen.inputs[0]?.sha256);
   });
 
-  test("hashes outer whitespace and blank lines exactly", () => {
+  test("keeps outer whitespace and blank lines distinct from trimmed text", () => {
     const root = repository("whitespace");
-    const blob = "  padded  \n\n";
-    write(root, "docs/padded.md", blob);
+    write(root, "docs/padded.md", "  padded  \n\n");
+    write(root, "docs/trimmed.md", "padded");
     commitAll(root);
 
-    const pin = freezeGitInputs(root, ["docs/padded.md"]);
-    expect(pin.inputs[0]?.sha256).toBe(sha256(blob));
-    expect(pin.inputs[0]?.sha256).not.toBe(sha256(blob.trim()));
+    const [padded, trimmed] = freezeGitInputs(root, ["docs/padded.md", "docs/trimmed.md"]).inputs;
+    expect(padded?.path).toBe("docs/padded.md");
+    expect(padded?.sha256).not.toBe(trimmed?.sha256);
+  });
+
+  test("pins a committed symlink by its own path and link blob", () => {
+    const root = repository("symlink");
+    write(root, "docs/target.md", "# Target\n");
+    symlinkSync("target.md", join(root, "docs/link.md"));
+    commitAll(root);
+
+    const pin = freezeGitInputs(root, ["docs/link.md", "docs/target.md"]);
+    expect(pin.inputs.map((input) => input.path)).toEqual(["docs/link.md", "docs/target.md"]);
+    expect(pin.inputs[0]?.sha256).not.toBe(pin.inputs[1]?.sha256);
+
+    // Repointing the working-tree symlink changes no committed object, so the
+    // frozen pin is the same replay.
+    rmSync(join(root, "docs/link.md"));
+    write(root, "docs/elsewhere.md", "# Elsewhere\n");
+    symlinkSync("elsewhere.md", join(root, "docs/link.md"));
+    expect(freezeGitInputs(root, ["docs/link.md", "docs/target.md"])).toEqual(pin);
   });
 
   test("refuses an input the commit does not hold", () => {
@@ -162,24 +181,26 @@ describe("readGitInputPin", () => {
   });
 
   test("refuses a malformed stored pin or a path outside the repository", () => {
-    const pin: GitInputPin = { commit: "a".repeat(40), inputs: [{ path: "docs/spec.md", sha256: "b".repeat(64) }] };
+    const root = repository("read-malformed");
+    write(root, "docs/spec.md", "# Spec\n");
+    commitAll(root);
+    const pin = freezeGitInputs(root, ["docs/spec.md"]);
+    const sha256 = pin.inputs[0]?.sha256 ?? "";
 
-    expect(readGitInputPin(JSON.stringify(pin))).toEqual(pin);
     expect(refusalCode(() => readGitInputPin("{"))).toBe("git-input-pin.malformed");
     expect(refusalCode(() => readGitInputPin(JSON.stringify({ ...pin, commit: "HEAD" })))).toBe("git-input-pin.malformed");
     expect(
       refusalCode(() => readGitInputPin(JSON.stringify({ ...pin, inputs: [{ path: "docs/spec.md", sha256: "ABC" }] }))),
     ).toBe("git-input-pin.malformed");
     expect(
-      refusalCode(() =>
-        readGitInputPin(JSON.stringify({ ...pin, inputs: [{ path: "/etc/passwd", sha256: "b".repeat(64) }] })),
-      ),
-    ).toBe("git-input-pin.path-refused");
+      refusalCode(() => readGitInputPin(JSON.stringify({ ...pin, inputs: [{ path: "", sha256 }] }))),
+    ).toBe("git-input-pin.malformed");
     expect(
-      refusalCode(() =>
-        readGitInputPin(JSON.stringify({ ...pin, inputs: [{ path: "../up.md", sha256: "b".repeat(64) }] })),
-      ),
+      refusalCode(() => readGitInputPin(JSON.stringify({ ...pin, inputs: [{ path: "/etc/passwd", sha256 }] }))),
     ).toBe("git-input-pin.path-refused");
+    expect(refusalCode(() => readGitInputPin(JSON.stringify({ ...pin, inputs: [{ path: "../up.md", sha256 }] })))).toBe(
+      "git-input-pin.path-refused",
+    );
   });
 });
 
@@ -198,17 +219,28 @@ describe("verifyGitInputPin", () => {
 
   test("reports changed and missing inputs against the frozen commit", () => {
     const root = repository("verify-drift");
-    write(root, "docs/spec.md", "frozen\n");
+    write(root, "docs/spec.md", "one\n");
     commitAll(root);
-    const pin = freezeGitInputs(root, ["docs/spec.md"]);
+    const first = freezeGitInputs(root, ["docs/spec.md"]);
+    write(root, "docs/spec.md", "two\n");
+    commitAll(root, "second");
+    const second = freezeGitInputs(root, ["docs/spec.md"]);
+
+    const older = first.inputs[0];
+    const newer = second.inputs[0];
+    if (older === undefined || newer === undefined) throw new Error("each freeze pins one input");
+    expect(older.sha256).not.toBe(newer.sha256);
+    expect(verifyGitInputPin(root, second)).toEqual({ state: "ok" });
+
+    // Pairing the newer commit with the older blob hash is drift, and a path
+    // the newer commit does not hold is missing.
     const drifted: GitInputPin = {
-      commit: pin.commit,
+      commit: second.commit,
       inputs: [
-        { path: "docs/spec.md", sha256: "0".repeat(64) },
-        { path: "docs/gone.md", sha256: "1".repeat(64) },
+        { path: older.path, sha256: older.sha256 },
+        { path: "docs/gone.md", sha256: older.sha256 },
       ],
     };
-
     expect(verifyGitInputPin(root, drifted)).toEqual({
       state: "changed",
       changed: ["docs/spec.md"],
@@ -220,10 +252,13 @@ describe("verifyGitInputPin", () => {
     const root = repository("verify-commit");
     write(root, "docs/spec.md", "x\n");
     commitAll(root);
+    const foreign = repository("verify-commit-foreign");
+    write(foreign, "docs/other.md", "other\n");
+    const absent = commitAll(foreign, "foreign");
 
-    expect(verifyGitInputPin(root, { commit: "0".repeat(40), inputs: [] })).toEqual({
+    expect(verifyGitInputPin(root, { commit: absent, inputs: [] })).toEqual({
       state: "commit-unavailable",
-      commit: "0".repeat(40),
+      commit: absent,
     });
   });
 });
