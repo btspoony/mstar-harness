@@ -8,7 +8,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, test } from "bun:test";
@@ -207,6 +207,20 @@ describe("listDocuments", () => {
     expect(edited.title).toBe("Second");
     expect(edited.commit).toBeNull();
     expect(edited.sha256).not.toBe(committed.sha256);
+  });
+
+  test("follows a move and a delete inside the same root without any registration step", () => {
+    const { context, root } = workspace("transitions");
+    const listed = () => listDocuments(context, { rootKinds: ["knowledge"] }).map((document) => document.path);
+    writeDocument(root, "docs/knowledge/pattern.md", "# Pattern\n");
+    expect(listed()).toEqual(["docs/knowledge/pattern.md"]);
+
+    // A plain rename inside the configured root: the old path is gone, the new one is found.
+    renameSync(join(root, "docs/knowledge/pattern.md"), join(root, "docs/knowledge/moved.md"));
+    expect(listed()).toEqual(["docs/knowledge/moved.md"]);
+
+    rmSync(join(root, "docs/knowledge/moved.md"));
+    expect(listed()).toEqual([]);
   });
 });
 
