@@ -187,69 +187,92 @@ afterAll(() => {
 
 let repoSequence = 0;
 
-describe("activation of a reviewed import", () => {
-  test("stages the applied import, publishes the lane and keeps its issues", async () => {
-    const checkout = mkdtempSync(join(FIXTURE_ROOT, "activation-"));
-    roots.push(checkout);
-    execFileSync("git", ["init", "-q"], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"] });
-    writeFileSync(join(checkout, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=activation-${repoSequence++}\n`);
-    const harness = join(checkout, ".mstar");
-    const context: StoreContext = { harnessDir: harness, checkoutRoot: checkout };
-    mkdirSync(join(harness, "projects", "_default"), { recursive: true });
-    writeFileSync(
-      join(harness, "projects", "_default", "residuals.json"),
-      JSON.stringify({
-        entries: {
-          "plan-legacy": [
-            {
-              id: "R1",
-              title: "Activated residual",
-              severity: "high",
-              source: "qc1.md",
-              scope: "plan-scope",
-              decision: "defer",
-              owner: "pm",
-              target: "next-iteration",
-              tracking: "issue",
-              source_plan: "plan-legacy",
-              registered_at: "2026-09-01",
-            },
-          ],
-        },
-      }),
-    );
+type ActivationFixture = {
+  context: StoreContext;
+  location: ReturnType<typeof resolveCollaborationLocation>;
+  applied: Awaited<ReturnType<typeof applyStoreMigration>>;
+};
 
-    await fresh(context);
-    const location = resolveCollaborationLocation(context);
-    await initializeCollaborationStore(location);
-    const applied = await applyStoreMigration(context, await planStoreMigration(context));
-    expect(applied.counts.issues).toBe(1);
-
-    const floor = readDeclaredNodeFloor() ?? "0.0.0";
-    const receipt = await activateStore(
-      context,
-      applied,
-      {
-        version: ACTIVATION_PROTOCOL_VERSION,
-        attestedAt: "2026-10-04T00:00:00Z",
-        operator: { actor: "fixture-operator", authorizationRef: "activation test" },
-        consumers: [
+async function activationFixture(name: string): Promise<ActivationFixture> {
+  const checkout = mkdtempSync(join(FIXTURE_ROOT, name));
+  roots.push(checkout);
+  execFileSync("git", ["init", "-q"], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"] });
+  writeFileSync(join(checkout, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=activation-${repoSequence++}\n`);
+  const harness = join(checkout, ".mstar");
+  const context: StoreContext = { harnessDir: harness, checkoutRoot: checkout };
+  mkdirSync(join(harness, "projects", "_default"), { recursive: true });
+  writeFileSync(
+    join(harness, "projects", "_default", "residuals.json"),
+    JSON.stringify({
+      entries: {
+        "plan-legacy": [
           {
-            entryId: "coordinator-fixture",
-            kind: "coordinator",
-            entrypoint: "/opt/mstar/cli.js",
-            runtime: "node",
-            runtimeVersion: `${Number.parseInt(floor.split(".")[0]!, 10) + 1}.0.0`,
-            version: "0.0.0-synthetic",
-            current: true,
-            disposition: "reloaded",
+            id: "R1",
+            title: "Activated residual",
+            severity: "high",
+            source: "qc1.md",
+            scope: "plan-scope",
+            decision: "defer",
+            owner: "pm",
+            target: "next-iteration",
+            tracking: "issue",
+            source_plan: "plan-legacy",
+            registered_at: "2026-09-01",
           },
         ],
-        stoppedSessions: [],
       },
-      {},
-      { operator: "fixture-operator" },
-    );
+    }),
+  );
+  await fresh(context);
+  const location = resolveCollaborationLocation(context);
+  await initializeCollaborationStore(location);
+  const applied = await applyStoreMigration(context, await planStoreMigration(context));
+  return { context, location, applied };
+}
+
+function consumerAttestation(overrides: Record<string, unknown> = {}) {
+  const floor = readDeclaredNodeFloor() ?? "0.0.0";
+  return {
+    version: ACTIVATION_PROTOCOL_VERSION,
+    attestedAt: "2026-10-04T00:00:00Z",
+    operator: { actor: "fixture-operator", authorizationRef: "activation test" },
+    consumers: [
+      {
+        entryId: "coordinator-fixture",
+        kind: "coordinator",
+        entrypoint: "/opt/mstar/cli.js",
+        runtime: "node",
+        runtimeVersion: `${Number.parseInt(floor.split(".")[0]!, 10) + 1}.0.0`,
+        version: "0.0.0-synthetic",
+        current: true,
+        disposition: "reloaded",
+      },
+    ],
+    stoppedSessions: [],
+    ...overrides,
+  } as Parameters<typeof activateStore>[2];
+}
+
+async function laneMeta(context: StoreContext) {
+  const location = resolveCollaborationLocation(context);
+  return readCollaborationStage(location, ({ db }) => ({
+    state: (db.prepare("select authority_state from collaboration_meta where id = 1").get() as { authority_state: string })
+      .authority_state,
+    epoch: (db.prepare("select authority_epoch from collaboration_meta where id = 1").get() as { authority_epoch: number })
+      .authority_epoch,
+    revision: (db.prepare("select revision from collaboration_meta where id = 1").get() as { revision: number }).revision,
+    activated: (db.prepare("select count(*) as n from collaboration_operations where operation_id like 'migration:activated:%'").get() as {
+      n: number;
+    }).n,
+  }));
+}
+
+describe("activation of a reviewed import", () => {
+  test("stages the applied import, publishes the lane and keeps its issues", async () => {
+    const { context, location, applied } = await activationFixture("activation-happy-");
+    expect(applied.counts.issues).toBe(1);
+
+    const receipt = await activateStore(context, applied, consumerAttestation(), {}, { operator: "fixture-operator" });
 
     expect(receipt.phase).toBe("activated");
     expect(receipt.replayed).toBe(false);
@@ -261,5 +284,54 @@ describe("activation of a reviewed import", () => {
     }));
     expect(lane.state).toBe("active");
     expect(lane.issues).toEqual([{ title: "Activated residual" }]);
+  }, 60_000);
+
+  test("an attestation without an installed consumer refuses and leaves the lane staged", async () => {
+    const { context, applied } = await activationFixture("activation-refusal-");
+    const before = await laneMeta(context);
+    await expect(
+      activateStore(context, applied, consumerAttestation({ consumers: [] }), {}, { operator: "fixture-operator" }),
+    ).rejects.toMatchObject({ code: "store.activation-blocked" });
+    const after = await laneMeta(context);
+    expect(after.state).toBe("staged");
+    expect(after.epoch).toBe(before.epoch);
+    expect(after.activated).toBe(0);
+  }, 60_000);
+
+  test("the epoch flip is atomic, single and idempotent on replay", async () => {
+    const { context, applied } = await activationFixture("activation-flip-");
+    const staged = await laneMeta(context);
+
+    // A failure after the flip update rolls the whole barrier transaction back.
+    const induced = await activateStore(context, applied, consumerAttestation(), {
+      afterStage: (stage) => {
+        if (stage === "flip") throw new Error("induced activation failure");
+      },
+    }, { operator: "fixture-operator" }).catch((error: unknown) => error);
+    expect(induced).toBeInstanceOf(Error);
+    const afterCrash = await laneMeta(context);
+    expect(afterCrash).toMatchObject({ state: "staged", epoch: staged.epoch, revision: staged.revision, activated: 0 });
+
+    const activation = await activateStore(context, applied, consumerAttestation(), {}, { operator: "fixture-operator" });
+    expect(activation.replayed).toBe(false);
+    expect(activation.previousEpoch).toBe(staged.epoch);
+    expect(activation.epoch).toBe(staged.epoch + 1);
+    expect(activation.revision).toBe(staged.revision + 1);
+    expect(activation.backup.counts.issues).toBe(applied.counts.issues);
+    expect(await laneMeta(context)).toMatchObject({ state: "active", epoch: staged.epoch + 1, activated: 1 });
+
+    // Replay with the same and with a changed attestation serves the recorded
+    // activation: no second epoch bump, history not rewritten.
+    const replay = await activateStore(context, applied, consumerAttestation(), {}, { operator: "fixture-operator" });
+    expect(replay).toMatchObject({ replayed: true, activationHash: activation.activationHash, epoch: activation.epoch });
+    const changed = await activateStore(
+      context,
+      applied,
+      consumerAttestation({ stoppedSessions: [{ sessionId: "sess-old-2", host: "omp", state: "stopped" }] }),
+      {},
+      { operator: "fixture-operator" },
+    );
+    expect(changed).toMatchObject({ replayed: true, activationHash: activation.activationHash });
+    expect((await laneMeta(context)).epoch).toBe(staged.epoch + 1);
   }, 60_000);
 });

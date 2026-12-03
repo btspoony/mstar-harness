@@ -7,7 +7,7 @@
  * `bun test packages/engine/src/execution-recovery-schema.test.ts`.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -275,6 +275,191 @@ end;
       expect(handle.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 0 });
     } finally {
       handle.close();
+    }
+  });
+});
+
+/** The pre-restore safety point appearing proves the restore is past staging. */
+function safetyPointExists(context: StoreContext): boolean {
+  const dir = join(context.harnessDir, "archived", "store-migration", "backups");
+  try {
+    return readdirSync(dir).some((name) => name.startsWith("pre-restore-"));
+  } catch {
+    return false;
+  }
+}
+
+function insertCompetitor(context: StoreContext): boolean {
+  const db = new DatabaseSync(join(context.harnessDir, "store.db"));
+  try {
+    db.exec(`
+insert into dsh_ledger_events(workflow_id, event_json, recorded_at)
+  values ('wf-1', '{"competitor":true}', 'now')
+`);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    db.close();
+  }
+}
+
+function workflowMark(context: StoreContext): string | undefined {
+  const db = new DatabaseSync(join(context.harnessDir, "store.db"));
+  try {
+    const row: unknown = db.prepare("select state_json from execution_workflows where workflow_id = 'wf-1'").get();
+    if (row === null || typeof row !== "object" || !("state_json" in row) || typeof row.state_json !== "string") return undefined;
+    const parsed = JSON.parse(row.state_json) as { mark?: string };
+    return parsed.mark;
+  } finally {
+    db.close();
+  }
+}
+
+async function epochOf(context: StoreContext): Promise<number> {
+  const handle = await openStore(context, "read");
+  try {
+    return handle.epoch;
+  } finally {
+    handle.close();
+  }
+}
+
+async function runWithSafetyPointHook(
+  context: StoreContext,
+  action: () => boolean,
+): Promise<{ acted: () => boolean; stop: () => Promise<void> }> {
+  let acted = false;
+  let stopped = false;
+  const loop = (async () => {
+    while (!stopped) {
+      await Bun.sleep(1);
+      if (acted || !safetyPointExists(context)) continue;
+      if (action()) acted = true;
+    }
+  })();
+  return {
+    acted: () => acted,
+    stop: async () => {
+      stopped = true;
+      await loop;
+    },
+  };
+}
+
+describe("restore admission and image integrity", () => {
+  test("a competitor commit at the admission boundary is refused as unapproved loss", async () => {
+    const context = harness();
+    await populatedStore(context);
+    const out = join(context.harnessDir, "archived", "point.db");
+    await backupStore(context, { out });
+    const preview = await previewExecutionRestore(context, out);
+    const liveEpoch = preview.liveEpoch;
+    const before = (await (async () => {
+      const handle = await openStore(context, "read");
+      try {
+        return handle.db.prepare("select count(*) as n from dsh_ledger_events").get() as { n: number };
+      } finally {
+        handle.close();
+      }
+    })()).n;
+
+    const hook = await runWithSafetyPointHook(context, () => insertCompetitor(context));
+    let refusal: unknown;
+    try {
+      refusal = await restoreExecutionBackup(context, { preview, operator: "operator", authorization: "test" }).catch(
+        (error: unknown) => error,
+      );
+    } finally {
+      await hook.stop();
+    }
+    expect(hook.acted()).toBe(true);
+    expect(refusal).toMatchObject({ code: "execution.recovery-loss-unaccepted" });
+    expect((refusal as Error).message).toContain("outside the authorized loss inventory");
+
+    expect(await epochOf(context)).toBe(liveEpoch);
+    const handle = await openStore(context, "read");
+    try {
+      expect(handle.db.prepare("select count(*) as n from dsh_ledger_events").get()).toEqual({ n: before + 1 });
+    } finally {
+      handle.close();
+    }
+
+    // The supported retry is a fresh preview: the competitor's work is disclosed
+    // as loss, and the restore then replaces it deliberately.
+    const current = await previewExecutionRestore(context, out);
+    const receipt = await restoreExecutionBackup(context, { preview: current, operator: "operator", authorization: "test" });
+    expect(receipt.epoch).toBe(Math.max(liveEpoch, current.backupEpoch) + 1);
+    const after = await openStore(context, "read");
+    try {
+      expect(after.db.prepare("select count(*) as n from dsh_ledger_events").get()).toEqual({ n: before });
+    } finally {
+      after.close();
+    }
+  });
+
+  test("the verified image is installed even when the selected backup is replaced during restore", async () => {
+    const context = harness();
+    await populatedStore(context);
+    editStore(context, (db) => {
+      db.exec("update execution_workflows set state_json = '{\"mark\":\"A\"}' where workflow_id = 'wf-1'");
+    });
+    const selected = join(context.harnessDir, "archived", "selected.db");
+    await backupStore(context, { out: selected });
+
+    editStore(context, (db) => {
+      db.exec("update execution_workflows set state_json = '{\"mark\":\"LIVE\"}' where workflow_id = 'wf-1'");
+    });
+    const replacement = join(context.harnessDir, "archived", "replacement.db");
+    await backupStore(context, { out: replacement });
+
+    const preview = await previewExecutionRestore(context, selected);
+    const hook = await runWithSafetyPointHook(context, () => {
+      writeFileSync(selected, readFileSync(replacement));
+      return true;
+    });
+    try {
+      await restoreExecutionBackup(context, { preview, operator: "operator", authorization: "test" });
+    } finally {
+      await hook.stop();
+    }
+    expect(hook.acted()).toBe(true);
+    expect(workflowMark(context)).toBe("A");
+  });
+
+  test("a committed restore reports success when the receipt copy cannot be written", async () => {
+    const context = harness();
+    await populatedStore(context);
+    const out = join(context.harnessDir, "archived", "point.db");
+    await backupStore(context, { out });
+    editStore(context, (db) => {
+      db.exec(`
+insert into execution_workflows(workflow_id, revision, state_json, created_at, updated_at)
+  values ('wf-live', 1, '{"status":"Todo"}', 'now', 'now');
+`);
+    });
+    const preview = await previewExecutionRestore(context, out);
+
+    // A regular file where the operator-facing copy directory belongs: the
+    // durable store receipt still commits, and the API must report success.
+    mkdirSync(join(context.harnessDir, "archived", "store-migration"), { recursive: true });
+    writeFileSync(join(context.harnessDir, "archived", "store-migration", "recovery"), "blocked\n");
+
+    const receipt = await restoreExecutionBackup(context, { preview, operator: "operator", authorization: "test" });
+    expect(receipt.epoch).toBe(Math.max(preview.liveEpoch, preview.backupEpoch) + 1);
+    expect(receipt.recoveryReceiptPath).toBeNull();
+    expect(await epochOf(context)).toBe(receipt.epoch);
+
+    const db = new DatabaseSync(join(context.harnessDir, "store.db"));
+    try {
+      const row: unknown = db
+        .prepare("select result_json from store_operations where operation_id like 'restore-attempt:%'")
+        .get();
+      const raw = row !== null && typeof row === "object" && "result_json" in row ? row.result_json : undefined;
+      expect(typeof raw).toBe("string");
+      expect(JSON.parse(String(raw))).toMatchObject({ newEpoch: receipt.epoch, phase: "replaced" });
+    } finally {
+      db.close();
     }
   });
 });
