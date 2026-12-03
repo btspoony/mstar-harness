@@ -1,5 +1,5 @@
 /**
- * `IterationDetail` — one iteration (IA §8.2).
+ * see packages/ui/src/screens/IterationDetail.tsx - `IterationDetail` — one iteration (IA §8.2).
  *
  * Renders: the compass document's Git identity, execution (the linked workflow), the
  * compass status and its summary, the **gate step (1–4 of 5)**, the plan table and
@@ -39,9 +39,9 @@ export type IterationDetailCopy = {
   /** The head meta's last two segments: how much this iteration carries. */
   plansMeta: (n: number) => string;
   documentHeading: string;
-  /** Said in place of every execution fact when the execution overlay could not be read. */
+  /** see packages/ui/src/screens/IterationDetail.tsx - Said in place of every execution fact when the execution overlay could not be read. */
   executionUnavailable: string;
-  /** The execution head's chip: the store still counts this as a registration. */
+  /** see packages/ui/src/screens/IterationDetail.tsx - The execution head's chip: the store still counts this as a registration. */
   activeRegistration: string;
   executionHeading: string;
   /** The Compass panel's milestone mini table. */
@@ -49,12 +49,10 @@ export type IterationDetailCopy = {
   fields: {
     id: string;
     title: string;
-    /** The compass document's Git identity: path, commit and content hash. */
     document: string;
     documentKind: string;
     path: string;
     commit: string;
-    /** The commit cell for a document whose bytes are not committed at HEAD. */
     uncommitted: string;
     sha256: string;
     noDocument: string;
@@ -173,7 +171,7 @@ function IterationDetailBody(props: {
                     </span>
                   </>
                 )}
-                {/* The prototype's last segment: how much this iteration carries. The
+                {/* see packages/ui/src/screens/IterationDetail.tsx - The prototype's last segment: how much this iteration carries. The
                     count comes from projected plan rows, so it is omitted — not
                     rendered as zero — when the overlay could not be read. */}
                 {value.executionUnavailable ? null : (
@@ -225,7 +223,7 @@ function IterationDetailBody(props: {
           <section className="panel" aria-labelledby="ms-iteration-execution">
             <div className="panel-head">
               <h2 className="panel-title" id="ms-iteration-execution">{copy.executionHeading}</h2>
-              {/* The store still counts this as a registration — a fact about the
+              {/* see packages/ui/src/screens/IterationDetail.tsx - The store still counts this as a registration — a fact about the
                   linked workflow, so the chip rides the execution head. */}
               {value.activeRegistration ? (
                 <span className="panel-meta">
@@ -341,7 +339,7 @@ function IterationDetailBody(props: {
               <h2 className="panel-title" id="ms-iteration-plans">
                 {copy.planTableHeading}
               </h2>
-              {/* The prototype's head counts the plans in this iteration; the rows are
+              {/* see packages/ui/src/screens/IterationDetail.tsx - The prototype's head counts the plans in this iteration; the rows are
                   projections, so the count is omitted when they were not read. */}
               <span className="panel-meta">
                 {value.executionUnavailable ? copy.executionUnavailable : copy.plansCount(value.plans.length)}

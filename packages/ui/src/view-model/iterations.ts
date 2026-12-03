@@ -1,5 +1,5 @@
 /**
- * Iterations list + detail transforms.
+ * see packages/ui/src/view-model/iterations.ts - Iterations list + detail transforms.
  *
  * IA §8.2: the list carries id, the compass document title, the EXECUTION
  * lifecycle, the projected execution, gate step, plan `done/total` and the dates;
@@ -40,10 +40,10 @@ export function iterationGateStep(iteration: IterationDTO): IterationGateStep | 
 /** One iteration list row. */
 export type IterationRow = {
   iterationId: string;
-  /** The compass document's title, or `null` when discovery found no compass. */
   title: string | null;
   /**
-   * True when the execution overlay could not be read (no projection generation).
+   * see packages/ui/src/view-model/iterations.ts - True when the execution overlay
+   * could not be read (no projection generation).
    * The row's document facts are real; its execution facts are explicitly
    * unavailable and must never be presented as `none`.
    */
@@ -97,7 +97,7 @@ export function iterationRow(iteration: IterationDTO, executionUnavailable = fal
 }
 
 /**
- * The list state.
+ * see packages/ui/src/view-model/iterations.ts - The list state.
  *
  * A discovered list does not empty when the projection is unavailable — it only
  * loses its execution overlay — so the rows resolve as one read instead of
@@ -115,12 +115,12 @@ export type IterationListModel = {
   lifecycles: readonly string[];
   /** How many rows the filters leave. */
   filtered: number;
-  /** Whether the rows' execution overlay could not be read; the documents still list. */
   executionUnavailable: boolean;
   /**
-   * Iterations whose EXECUTION lifecycle is `active`, before the filters narrow them:
+   * see packages/ui/src/view-model/iterations.ts - Iterations whose EXECUTION
+   * lifecycle is `active`, before the filters narrow them:
    * the head's count states the store, not the current filter result. The list's
-   * lifecycle column and filter read the execution lifecycle (plan Task 5).
+   * lifecycle column and filter read the execution lifecycle.
    */
   active: number;
 };
@@ -130,8 +130,9 @@ export function iterationListModel(read: {
   projection: { generation: number | null };
   filters?: IterationFilters;
 }): IterationListModel {
-  // An iteration's identity is a discovered compass document, so a missing
-  // projection generation costs the execution overlay only — never the rows.
+  // see packages/ui/src/view-model/iterations.ts - An iteration's identity is a
+  // discovered compass document, so a missing projection generation costs the
+  // execution overlay only — never the rows.
   const executionUnavailable = read.projection.generation === null;
   const resolved = resolveRead(read, {
     whenNull: "empty",
@@ -146,9 +147,9 @@ export function iterationListModel(read: {
   const q = filters.q.trim().toLowerCase();
   const kept = mapped.filter(
     (row) =>
-      // With no execution vocabulary the lifecycle term cannot answer for a
-      // document: a value preselected before the projection failed must not
-      // exclude rows that were never classified.
+      // see packages/ui/src/view-model/iterations.ts - With no execution vocabulary
+      // the lifecycle term cannot answer for a document: a value preselected before
+      // the projection failed must not exclude rows that were never classified.
       (executionUnavailable || filters.lifecycle === "" || row.executionLifecycle === filters.lifecycle) &&
       (q === "" || row.iterationId.toLowerCase().includes(q) || (row.title ?? "").toLowerCase().includes(q)),
   );
@@ -157,7 +158,6 @@ export function iterationListModel(read: {
   return {
     rows,
     total: read.data.total,
-    // Without the overlay there is no execution vocabulary to offer or count.
     lifecycles: executionUnavailable ? [] : [...new Set(mapped.map((row) => row.executionLifecycle))].sort(),
     filtered: kept.length,
     executionUnavailable,
@@ -169,7 +169,6 @@ export function iterationListModel(read: {
 export type IterationPlanRow = {
   planId: string;
   title: string | null;
-  /** True when the execution overlay could not be read; status/progress say unavailable. */
   executionUnavailable: boolean;
   status: string | null;
   statusTone: Tone;
@@ -195,9 +194,9 @@ export function iterationPlanRow(plan: IterationPlanDTO, executionUnavailable = 
 /** The compass document's Git identity as the detail discloses it. */
 export type IterationDocument = {
   title: string;
-  /** Repository-relative path, absolute when no Git repository owns the root. */
+  /** see packages/ui/src/view-model/iterations.ts - Repository-relative path, absolute when no Git repository owns the root. */
   path: string;
-  /** HEAD the bytes belong to, or `null` while dirty/untracked. */
+  /** see packages/ui/src/view-model/iterations.ts - HEAD the bytes belong to, or `null` while dirty/untracked. */
   commit: string | null;
   sha256: string;
   documentKind: string;
@@ -205,15 +204,14 @@ export type IterationDocument = {
 
 export type IterationDetailModel = {
   iterationId: string;
-  /** The compass document Git discovery found, or `null` when it found none. */
   document: IterationDocument | null;
   title: string | null;
   /**
-   * True when the execution overlay could not be read (no projection generation).
+   * see packages/ui/src/view-model/iterations.ts - True when the execution overlay
+   * could not be read (no projection generation).
    * The document identity still renders; every execution row says unavailable.
    */
   executionUnavailable: boolean;
-  /** The execution lifecycle (plan Task 5). */
   executionLifecycle: string;
   compassStatus: string | null;
   compassTone: Tone;
@@ -233,7 +231,8 @@ export type IterationDetailModel = {
   workflowStatus: string | null;
   workflowPhase: string | null;
   /**
-   * Whether the store still counts this as a registration — the execution head's
+   * see packages/ui/src/view-model/iterations.ts - Whether the store still counts this
+   * as a registration — the execution head's
    * chip. A workflow the registry no longer counts must not claim it.
    */
   activeRegistration: boolean;
@@ -249,8 +248,9 @@ export function iterationDetailModel(read: {
   data: IterationDTO | null;
   projection: { generation: number | null };
 }): Resolved<IterationDetailModel> {
-  // The record is a discovered compass document, not a projection row: a missing
-  // generation vs only the execution overlay, never the page.
+  // see packages/ui/src/view-model/iterations.ts - The record is a discovered compass
+  // document, not a projection row: a missing generation costs only the execution
+  // overlay, never the page.
   const executionUnavailable = read.projection.generation === null;
   const arm = resolveRecord(read, {
     unavailableReason: "the execution projection for this iteration could not be read",

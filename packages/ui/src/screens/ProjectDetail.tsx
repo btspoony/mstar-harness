@@ -304,12 +304,12 @@ export type ProjectDetailProps = {
   /** see packages/ui/src/screens/ProjectDetail.tsx - The milestone body's arm, resolved by `state.ts`/`milestonesArm`. */
   milestones: Resolved<MilestonesModel>;
   /**
-   * The scoped issue list, rendered by its own screen. Passing the element keeps
+   * see packages/ui/src/screens/ProjectDetail.tsx - The scoped issue list, rendered by its own screen. Passing the element keeps
    * this screen out of its state machine and out of a second table.
    */
   issues: React.ReactNode;
   /**
-   * How many rows the scoped list holds, for the tab's own count. A rendered node
+   * see packages/ui/src/screens/ProjectDetail.tsx - How many rows the scoped list holds, for the tab's own count. A rendered node
    * has no length, so the host states it, and an absent count renders no number
    * rather than a wrong one.
    */

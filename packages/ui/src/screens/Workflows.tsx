@@ -1,5 +1,5 @@
 /**
- * `Workflows` — the list (IA §8.2).
+ * see packages/ui/src/screens/Workflows.tsx - `Workflows` — the list (IA §8.2).
  *
  * Facts: id, the Git document title, projected status · phase, the document's
  * repository-relative path, the projected updated time, plan `done/total`, and

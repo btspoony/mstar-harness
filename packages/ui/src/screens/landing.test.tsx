@@ -698,7 +698,7 @@ describe("Overview — the four absence arms, and the short-container order", ()
     const page = overview({ residuals: { state: "unavailable", reason: "read failed" } });
     expect(page).toContain('data-ms-absence="unavailable"');
     expect(page).toContain("issue-project-move"); // workflows still there
-    expect(page).toContain("Milestone 0"); // milestones still there
+    expect(page).toContain("Milestone 0");
   });
 
   test("the short-container order: milestones collapse to one summary line first", () => {

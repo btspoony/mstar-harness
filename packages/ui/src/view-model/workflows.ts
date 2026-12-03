@@ -1,5 +1,5 @@
 /**
- * Workflows list + detail transforms.
+ * see packages/ui/src/view-model/workflows.ts - Workflows list + detail transforms.
  *
  * IA §8.2: the list carries id, the Git document title, type, status, phase, the
  * document's path, plan `done/total`, started and the branch anchors the row has;
@@ -40,12 +40,12 @@ export type WorkflowRow = {
   /** The projected updated time — the row's own freshness, not the envelope's. */
   updatedAt: string;
   /**
-   * The Git document's repository-relative path, or `null` when discovery found
+   * see packages/ui/src/view-model/workflows.ts - The Git document's
+   * repository-relative path, or `null` when discovery found
    * none. One cell: it is what a reader types to reach the record, and it is not
    * the `{HARNESS_DIR}` identity line.
    */
   root: string | null;
-  /** The Git document's title, when discovery found one. */
   title: string | null;
   branch: BranchAnchors;
   /** The store's own reason when the execution projection could not be read. */
@@ -227,7 +227,8 @@ export type WorkflowPlanRow = {
   phase: string | null;
   doneAt: string | null;
   /**
-   * The prototype's `Pin` column: the Git commit this plan's frozen inputs are
+   * see packages/ui/src/view-model/workflows.ts - The prototype's `Pin` column: the
+   * Git commit this plan's frozen inputs are
    * pinned to, or `null` when the plan was never prepared.
    */
   pin: string | null;
@@ -236,9 +237,9 @@ export type WorkflowPlanRow = {
 /** The Git document identity of a workflow, when discovery found one. */
 export type WorkflowDocument = {
   title: string;
-  /** Repository-relative path, absolute when no Git repository owns the root. */
+  /** see packages/ui/src/view-model/workflows.ts - Repository-relative path, absolute when no Git repository owns the root. */
   path: string;
-  /** HEAD the bytes belong to, or `null` while dirty/untracked. */
+  /** see packages/ui/src/view-model/workflows.ts - HEAD the bytes belong to, or `null` while dirty/untracked. */
   commit: string | null;
   sha256: string;
   documentKind: string;

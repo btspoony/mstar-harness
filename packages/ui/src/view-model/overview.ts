@@ -105,7 +105,6 @@ export function flowModel(flow: IssueFlow): IssueFlowSeries | null {
 /** One plan under a workflow: what the plan table's five columns read. */
 export type OverviewPlanRow = {
   planId: string;
-  /** The plan document's Git title, or null when discovery found none. */
   title: string | null;
   status: string | null;
   statusTone: Tone;

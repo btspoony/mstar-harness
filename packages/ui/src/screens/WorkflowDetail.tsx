@@ -1,5 +1,5 @@
 /**
- * `WorkflowDetail` — one workflow, execution plus its plan table (IA §8.2).
+ * see packages/ui/src/screens/WorkflowDetail.tsx - `WorkflowDetail` — one workflow, execution plus its plan table (IA §8.2).
  *
  * Renders: type, status · phase, started / ended / updated, the four branch
  * anchors (`base → source → integration → target`), the Git document identity, the
@@ -60,7 +60,6 @@ export type WorkflowDetailCopy = {
     documentKind: string;
     path: string;
     commit: string;
-    /** The commit cell for a document whose bytes are not committed at HEAD. */
     uncommitted: string;
     sha256: string;
     noDocument: string;
@@ -72,7 +71,7 @@ export type WorkflowDetailCopy = {
     status: string;
     progress: string;
     doneAt: string;
-    /** The prototype's seventh column: the Git commit a plan's inputs are pinned to. */
+    /** see packages/ui/src/screens/WorkflowDetail.tsx - The prototype's seventh column: the Git commit a plan's inputs are pinned to. */
     pin: string;
   };
   /** The plan records no progress note — its own absent line. */

@@ -1,5 +1,5 @@
 /**
- * `Workflows` and `WorkflowDetail`.
+ * see packages/ui/src/screens/workflows-screens.test.tsx - `Workflows` and `WorkflowDetail`.
  *
  * Two things this file exists to hold:
  *
@@ -260,8 +260,6 @@ describe("Workflows list — NEGATIVE: the removed join bookkeeping", () => {
   const html = renderList([workflow()], 1);
 
   test("no join-badge column survives", () => {
-    // The catalog badges no longer exist on the DTO; a column that kept rendering
-    // them would be advertising a surface the store cannot answer.
     for (const badge of ["catalog-missing", "catalog-pin-missing", "catalog-pin-conflict"]) {
       expect(renderList([workflow({ badges: [badge] as never })], 1)).not.toContain(badge);
     }
@@ -380,8 +378,8 @@ describe("WorkflowDetail — NEGATIVE: leases, adoption audit, catalog pins", ()
     for (const removed of ["terminalUnregistered", "terminalAdoptions", "pin", "catalog"]) {
       expect(Object.keys(model.value)).not.toContain(removed);
     }
-    // `leases` sits on the detail model (the card needs it); the document identity
-    // replaces the catalog panel.
+    // see packages/ui/src/screens/workflows-screens.test.tsx - `leases` sits on the
+    // detail model; the card needs it.
     expect(Object.keys(model.value)).toContain("leases");
     expect(Object.keys(model.value)).toContain("document");
   });

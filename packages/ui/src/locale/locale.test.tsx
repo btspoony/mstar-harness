@@ -208,8 +208,9 @@ describe("no key exists for a fact IA §8 marks not-rendered", () => {
     // the log that was removed.
     "issueDetail.fields.occurrences",
     "issueDetail.occurrenceCount",
-    // The Git document identity — path, commit and content hash — replaced the
-    // catalog panel; `documentKind` is one of its fields, not a document inventory.
+    // see packages/ui/src/locale/locale.test.tsx - The Git document identity — path,
+    // commit and content hash — replaced the catalog panel; `documentKind` is one of
+    // its fields, not a document inventory.
     "workflowDetail.fields.documentKind",
     "workflowDetail.documentHeading",
     "iterationDetail.documentHeading",
