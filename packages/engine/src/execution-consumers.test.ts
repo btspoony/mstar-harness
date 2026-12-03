@@ -188,24 +188,15 @@ async function activeGraph(label: string): Promise<StoreContext> {
   return context;
 }
 
-/**
- * A store whose recorded migrations stop before `execution-authority`
- * (migration 4): the execution schema was never applied to it, so its recorded
- * rows must stay a CONTIGUOUS prefix (1..3). Deleting only migration 4 would
- * leave the [1,2,3,5] hole a real corrupted store has, and the C1 contiguity
- * check refuses that shape as `store.schema-drift` — this fixture is about a
- * store that simply predates the execution tables, not about drift.
- */
-async function preExecutionStore(label: string): Promise<StoreContext> {
+async function unsupportedGenerationStore(label: string): Promise<StoreContext> {
   const context = controlRoot(label);
   const handle = await initializeStore(context);
+  handle.db
+    .prepare(
+      "insert into schema_version(version, name, checksum, applied_at) values (2, 'retired-generation', 'x', '2026-12-04T00:00:00Z')",
+    )
+    .run();
   handle.close();
-  const db = new DatabaseSync(join(context.harnessDir, "store.db"));
-  try {
-    db.exec("delete from schema_version where version >= 4");
-  } finally {
-    db.close();
-  }
   return context;
 }
 
@@ -365,7 +356,7 @@ describe("execution-authority-read \u2014 one exact read of the committed author
   test("the ACTIVE store answers; every non-ACTIVE store is a typed refusal with recovery", async () => {
     const active = await activeGraph("authority-read-route-active");
     const legacy = await legacyStore("authority-read-route-legacy");
-    const preExecution = await preExecutionStore("authority-read-route-unmigrated");
+    const unsupported = await unsupportedGenerationStore("authority-read-route-unsupported");
     const absent = controlRoot("authority-read-route-absent");
 
     // The ACTIVE store is the only route, and the routed source read answers
@@ -377,16 +368,19 @@ describe("execution-authority-read \u2014 one exact read of the committed author
 
     // A store that is PRESENT but not ACTIVE refuses `execution.not-active` and
     // names the one supported recovery; the retired file route never answers.
-    for (const context of [legacy, preExecution]) {
-      const refusal = await refusalOf(() => resolveExecutionReadRoute(context));
-      expect(refusal.code).toBe("execution.not-active");
-      expect(await refusalOf(() => readExecutionSource(context, { workflowId: WORKFLOW_A }))).toMatchObject({
-        code: "execution.not-active",
-      });
-    }
+    expect(await refusalOf(() => resolveExecutionReadRoute(legacy))).toEqual({ code: "execution.not-active" });
+    expect(await refusalOf(() => readExecutionSource(legacy, { workflowId: WORKFLOW_A }))).toEqual({
+      code: "execution.not-active",
+    });
+    expect(await refusalOf(() => resolveExecutionReadRoute(unsupported))).toEqual({
+      code: "store.schema-unsupported",
+    });
+    expect(await refusalOf(() => readExecutionSource(unsupported, { workflowId: WORKFLOW_A }))).toEqual({
+      code: "store.schema-unsupported",
+    });
     // A store that EXISTS and cannot be read is never a file fallback either.
     expect(await refusalOf(() => readExecutionAuthority(legacy))).toEqual({ code: "execution.not-active" });
-    expect(await refusalOf(() => readExecutionAuthority(preExecution))).toEqual({ code: "execution.not-active" });
+    expect(await refusalOf(() => readExecutionAuthority(unsupported))).toEqual({ code: "store.schema-unsupported" });
 
     // An ABSENT store refuses `store.not-initialized` with the two-path
     // bootstrap recovery instead of serving leftover JSON.
@@ -416,9 +410,8 @@ describe("execution-authority-read \u2014 one exact read of the committed author
       code: "store.not-initialized",
     });
 
-    // A store whose recorded schema stops before the execution tables.
-    const preExecution = await preExecutionStore("authority-read-unmigrated");
-    expect(await refusalOf(() => readExecutionAuthority(preExecution))).toEqual({ code: "execution.not-active" });
+    const unsupported = await unsupportedGenerationStore("authority-read-unsupported");
+    expect(await refusalOf(() => readExecutionAuthority(unsupported))).toEqual({ code: "store.schema-unsupported" });
 
     // Corrupt store bytes.
     const corrupt = await activeGraph("authority-read-corrupt");
