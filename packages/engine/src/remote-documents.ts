@@ -222,7 +222,8 @@ const snapshotProjectDocument = projectDocument
   .extend({ identity: projectIdentityDocument })
   .strict();
 
-const remoteSnapshot = z
+/** One whole-project observation snapshot: the shape every stored observation must still satisfy. */
+export const remoteSnapshotSchema = z
   .object({
     asOf: rfc3339,
     coverage: z.union([
@@ -277,7 +278,7 @@ export const remoteObserveDocumentSchema = z
     generation: z.number().int().positive(),
     check: scopeCheck,
     expectRevision: z.number().int().nonnegative(),
-    snapshot: remoteSnapshot.nullable(),
+    snapshot: remoteSnapshotSchema.nullable(),
   })
   .strict();
 
