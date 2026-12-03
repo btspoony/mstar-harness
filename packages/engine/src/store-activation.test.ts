@@ -9,21 +9,25 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { readDeclaredNodeFloor } from "./core.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
-import { initializeCollaborationStore, readCollaborationStage, writeCollaborationStage } from "./collaboration-store.js";
+import { initializeCollaborationStore, mintIssueRef, readCollaborationStage, withCollaborationWrite, writeCollaborationStage } from "./collaboration-store.js";
 import { applyStoreMigration, planStoreMigration } from "./store-migrate.js";
 import {
   ACTIVATION_PROTOCOL_VERSION,
   activateStore,
   assertBackupDescribesStore,
+  backupRepositoryStores,
   backupStore,
   ensureCollaborationAuthority,
+  restoreCollaborationBackup,
+  type ActivationAttestation,
+  type RepositoryBackupReceipt,
   inspectBackupCopy,
   type BackupReceipt,
 } from "./store-activation.js";
@@ -231,7 +235,7 @@ async function activationFixture(name: string): Promise<ActivationFixture> {
   return { context, location, applied };
 }
 
-function consumerAttestation(overrides: Record<string, unknown> = {}) {
+function consumerAttestation(overrides: Record<string, unknown> = {}): ActivationAttestation {
   const floor = readDeclaredNodeFloor() ?? "0.0.0";
   return {
     version: ACTIVATION_PROTOCOL_VERSION,
@@ -251,7 +255,7 @@ function consumerAttestation(overrides: Record<string, unknown> = {}) {
     ],
     stoppedSessions: [],
     ...overrides,
-  } as Parameters<typeof activateStore>[2];
+  } as ActivationAttestation;
 }
 
 async function laneMeta(context: StoreContext) {
@@ -368,4 +372,96 @@ describe("bootstrap publication of a staged lane", () => {
       code: "collaboration.not-active",
     });
   });
+});
+
+async function pairFixture(name: string): Promise<{ context: StoreContext; location: ReturnType<typeof resolveCollaborationLocation> }> {
+  const checkout = mkdtempSync(join(FIXTURE_ROOT, name));
+  roots.push(checkout);
+  execFileSync("git", ["init", "-q"], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"] });
+  writeFileSync(join(checkout, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=pair-${repoSequence++}\n`);
+  const harness = join(checkout, ".mstar");
+  mkdirSync(harness, { recursive: true });
+  const context: StoreContext = { harnessDir: harness, checkoutRoot: checkout };
+  await fresh(context);
+  await ensureCollaborationAuthority(context);
+  const location = resolveCollaborationLocation(context);
+  await withCollaborationWrite(context, ({ db }) => {
+    db.prepare(
+      "insert into projects(project_id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash) " +
+        "values ('pair-project', 'Pair project', null, 'pair-project', 'active', 1, 'now', 'now', null)",
+    ).run();
+    db.prepare(
+      "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key, issue_ref) " +
+        "values ('I-000001', 'pair-project', 'Pair issue', 'bug', 'high', 'i', 'a', 'now', 'now', 'pair-issue', ?)",
+    ).run(mintIssueRef());
+  });
+  return { context, location };
+}
+
+async function laneSnapshot(location: ReturnType<typeof resolveCollaborationLocation>) {
+  return readCollaborationStage(location, ({ db, authority }) => ({
+    state: authority.state,
+    epoch: authority.epoch,
+    projects: db.prepare("select project_id from projects order by project_id").all(),
+    issues: db.prepare("select title from issues order by id").all(),
+    foreignKeys: db.prepare("pragma foreign_key_check").all(),
+  }));
+}
+
+describe("pair backup and collaboration restore", () => {
+  test("a verified pair restores the collaboration project and issue", async () => {
+    const { context, location } = await pairFixture("pair-restore-");
+    const out = join(context.harnessDir, "archived", "pair.json");
+    const receipt: RepositoryBackupReceipt = await backupRepositoryStores(context, { out });
+    expect(receipt.execution.schemaVersion).toBe(1);
+    expect(receipt.collaboration.authority.state).toBe("active");
+    const before = await laneSnapshot(location);
+    expect(before.projects).toEqual([{ project_id: "pair-project" }]);
+    expect(before.issues).toEqual([{ title: "Pair issue" }]);
+
+    // Collaboration restore is create-only into an absent target.
+    rmSync(location.dbPath);
+    rmSync(`${location.dbPath}-wal`, { force: true });
+    rmSync(`${location.dbPath}-shm`, { force: true });
+
+    const restored = await restoreCollaborationBackup(context, receipt, {
+      operator: "fixture-operator",
+      attestation: consumerAttestation(),
+      manifestPath: receipt.manifestPath,
+    });
+    expect(restored.state).toBe("active");
+    expect(restored.epoch).toBeGreaterThan(before.epoch);
+    const after = await laneSnapshot(location);
+    expect(after.projects).toEqual([{ project_id: "pair-project" }]);
+    expect(after.issues).toEqual([{ title: "Pair issue" }]);
+    expect(after.foreignKeys).toEqual([]);
+  }, 60_000);
+
+  test("a manifest claiming another collaboration generation is refused", async () => {
+    const { context, location } = await pairFixture("pair-changed-generation-");
+    const out = join(context.harnessDir, "archived", "pair.json");
+    const receipt: RepositoryBackupReceipt = await backupRepositoryStores(context, { out });
+
+    const manifest = JSON.parse(readFileSync(receipt.manifestPath, "utf8")) as RepositoryBackupReceipt;
+    const changed: RepositoryBackupReceipt = {
+      ...manifest,
+      collaboration: {
+        ...manifest.collaboration,
+        authority: { ...manifest.collaboration.authority, revision: manifest.collaboration.authority.revision + 1 },
+      },
+    };
+    const changedPath = join(dirname(receipt.manifestPath), "pair-changed.json");
+    writeFileSync(changedPath, `${JSON.stringify(changed, null, 2)}\n`);
+
+    rmSync(location.dbPath);
+    rmSync(`${location.dbPath}-wal`, { force: true });
+    rmSync(`${location.dbPath}-shm`, { force: true });
+    await expect(
+      restoreCollaborationBackup(context, changed, {
+        operator: "fixture-operator",
+        attestation: consumerAttestation(),
+        manifestPath: changedPath,
+      }),
+    ).rejects.toMatchObject({ code: "collaboration.backup-incomplete" });
+  }, 60_000);
 });
