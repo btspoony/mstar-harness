@@ -22,7 +22,7 @@ import { applyStoreMigration, planStoreMigration } from "./store-migrate.js";
 import { historicalStore } from "./store-migration-fixtures.js";
 import { upgradeStoreMinimal } from "./execution-minimal-import.js";
 import { exportExecutionState } from "./execution-recovery.js";
-import { readExecutionState } from "./execution-store.js";
+import { readExecutionState, parseExecutionToken } from "./execution-store.js";
 import { ACTIVATION_PROTOCOL_VERSION, activateStore, backupStore, ensureCollaborationAuthority } from "./store-activation.js";
 import { initializeCollaborationStore, readCollaborationStage, COLLABORATION_SOURCE_DROP_TABLES } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
@@ -2693,15 +2693,23 @@ describe("migration 25 - delivery-head-ref", () => {
     // gone while every other metadata fact is preserved.
     const graph = (await readExecutionState({ harnessDir: dir })).data;
     // Registry membership is ACTIVE-lifecycle membership, so the public view
-    // lists the running row only; the terminal row stays raw history below.
+    // lists the running row only; the terminal row surfaces through
+    // `terminalUnregistered` (the same public read) instead of raw bytes.
     expect(graph.workflows.map((workflow) => workflow.state.id)).toEqual(["wf-active"]);
     const readActive = graph.workflows.find((workflow) => workflow.state.id === "wf-active")!;
-    expect(typeof readActive.workflowToken).toBe("string");
+    // The CAS token is the EXISTING revision-1 token, not a fresh string.
+    expect(parseExecutionToken(readActive.workflowToken).revision).toBe(1);
     expect(readActive.state).toMatchObject({ type: "iteration", status: "running", delivery_worktree_path: "/repo/wt-delivery" });
     expect((readActive.state as unknown as Record<string, unknown>).integration_worktree_path).toBeUndefined();
     const planRow = readActive.plans.find((plan) => plan.plan.id === "plan-1")!;
     const planMetadata = (planRow.plan as unknown as { metadata?: Record<string, unknown> }).metadata ?? {};
     expect(planMetadata).toEqual({ working_branch: "feature/plan-1", iteration_refs: ["iterations/wf-active/delivery-compass.md"] });
+    // The terminal row is public terminal history: id, status, revision and its
+    // own CAS token, with no registry membership.
+    const terminal = (graph.terminalUnregistered ?? []).find((entry) => entry.id === "wf-done");
+    expect(terminal).toBeDefined();
+    expect(terminal!.status).toBe("completed");
+    expect(parseExecutionToken(terminal!.token).revision).toBe(1);
     // Terminal history is inert: byte-identical header state_json, retired anchor included.
     const upgraded = await openStore({ harnessDir: dir }, "read");
     try {

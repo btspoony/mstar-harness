@@ -77,21 +77,14 @@ function rootOf(context: StoreContext): string {
 }
 
 /**
- * The store-upgrade gate for the retired integration model (plan
- * 20261203-delivery-head-ref migration table): an ACTIVE `type: iteration`
- * workflow registered under the integration model cannot convert mid-flight -
- * converting would change what its recorded completion evidence means - so the
- * import refuses naming each such workflow and its two recoveries, with the
- * source bytes untouched and nothing imported.
- *
- * A v1 running iteration is integration-model by construction (v1 registers no
- * other model); a v2 snapshot refuses only when its header still carries
- * `branch.integration`. Called only for rows admitted for import: proven
- * replays and acknowledged native collisions keep their native rows and
- * retained source history ungated.
+ * The ids of `rows` that are ACTIVE `type: iteration` workflows registered
+ * under the retired integration model: a v1 running iteration is
+ * integration-model by construction (v1 registers no other model); a v2
+ * snapshot qualifies only when its header still carries `branch.integration`.
+ * The ONE predicate the pre-schema file gate and the admission-time gate share.
  */
-function refuseActiveIntegrationWorkflows(rows: readonly Source[], v1Model: boolean): void {
-  const active = rows
+function retiredModelRowIds(rows: readonly Source[], v1Model: boolean): string[] {
+  return rows
     .filter(({ snapshot }) => {
       if (snapshot.type !== "iteration" || isTerminalSnapshot(snapshot)) return false;
       if (v1Model) return snapshot.status === "running";
@@ -100,6 +93,10 @@ function refuseActiveIntegrationWorkflows(rows: readonly Source[], v1Model: bool
     })
     .map(({ id }) => id)
     .sort();
+}
+
+function refuseActiveIntegrationWorkflows(rows: readonly Source[], v1Model: boolean): void {
+  const active = retiredModelRowIds(rows, v1Model);
   if (active.length === 0) return;
   const named = active.map((id) => `'${id}'`).join(", ");
   throw new ExecutionError(
@@ -892,11 +889,16 @@ function admitExecutionImport(
   const provenIds = new Set([...replayProof.proven].filter((id) => collidingIds.has(id)));
   const inputUnprovenIds = new Set([...replayProof.inputUnproven].filter((id) => collidingIds.has(id)));
   const importable = source.rows.filter((row) => !collidingIds.has(row.id));
+  // The retired-integration-model classification joins the ack contract here:
+  // a gate-refused id IS a refusable source, so an explicit
+  // `--ack-skip-workflow <id>` is matched (never "unmatched") and skips only
+  // that legacy import.
+  const gateRefusedIds = new Set(retiredModelRowIds(source.rows, source.liftRoute === "v1"));
   const acknowledgedCollisions = source.rows
     .filter((row) => collidingIds.has(row.id) && !provenIds.has(row.id) && workflowSkips.has(row.id))
     .map((row) => ({ id: row.id, path: relative(source.root, row.dir).split(/[\\/]+/).join("/") }));
   const unmatchedWorkflowSkips = [...workflowSkips]
-    .filter((id) => !source.refusedSourceIds.has(id) && !collidingIds.has(id));
+    .filter((id) => !source.refusedSourceIds.has(id) && !collidingIds.has(id) && !gateRefusedIds.has(id));
   if (unmatchedWorkflowSkips.length > 0) {
     throw new WorkflowSkipError(
       `--ack-skip-workflow ${unmatchedWorkflowSkips.join(" ")} matched no workflow source this run refuses \u2014 neither a registered source that is not a real in-root directory (a linked source or a non-directory path) nor a recognized legacy source whose id the native execution authority already holds. ` +
@@ -915,15 +917,23 @@ function admitExecutionImport(
         `No execution import was committed; schema initialization or normalization may already have committed. Legacy source bytes remain unchanged.`,
     );
   }
-  const importedIds = importable.map((row) => row.id);
   // The retired-integration-model gate runs HERE, after replay/collision
   // admission has classified the rows: a proven replay or an acknowledged
   // native collision keeps its native rows and its retained source history
-  // without being gated, and only a row this run is about to import can refuse.
-  refuseActiveIntegrationWorkflows(importable, source.liftRoute === "v1");
+  // without being gated. An admitted row registered under the retired model is
+  // refusable exactly like any other refused source: an explicit
+  // `--ack-skip-workflow <id>` skips ONLY its legacy import (the receipt
+  // reports the loss); without it, the upgrade refuses naming the workflow and
+  // its recoveries.
+  // An acknowledged gate-refused row is SKIPPED (its disposition is pushed
+  // below); an unacknowledged one already refused above.
+  const admitted = importable.filter((row) => !gateRefusedIds.has(row.id));
+  const refusedGate = importable.filter((row) => gateRefusedIds.has(row.id) && !workflowSkips.has(row.id));
+  if (refusedGate.length > 0) refuseActiveIntegrationWorkflows(refusedGate, source.liftRoute === "v1");
+  const importedIds = admitted.map((row) => row.id);
   const skipped = [...source.skipped];
   const dispositions: string[] = [...source.dispositions];
-  for (const row of importable) {
+  for (const row of admitted) {
     for (const plan of row.plans) {
       if (plan.droppedLease) dispositions.push(`workflow ${row.id} plan ${plan.id}: legacy per-plan execution lease dropped on import; the row imports as Blocked and the coordinator continues it through ordinary plan operations`);
       if (plan.droppedSession) dispositions.push(`workflow ${row.id} plan ${plan.id}: legacy plan-PM session binding dropped on import; that seat no longer exists`);
@@ -931,6 +941,14 @@ function admitExecutionImport(
     if (row.snapshot.integration_merge_lease !== undefined) {
       dispositions.push(`workflow ${row.id}: integration merge lease dropped on import; the coordinator re-establishes serial integration ownership through the ordinary completion operation`);
     }
+  }
+  for (const row of importable.filter((entry) => gateRefusedIds.has(entry.id))) {
+    const path = relative(source.root, row.dir).split(/[\\/]+/).join("/");
+    skipped.push({
+      path,
+      reason: `legacy source for workflow ${row.id} skipped by --ack-skip-workflow; the workflow is registered under the retired integration model, so its legacy IMPORT was skipped`,
+    });
+    dispositions.push(`workflow ${row.id}: skipped by --ack-skip-workflow; the workflow is registered under the retired integration model (branch.integration), so this run imported nothing for it and its legacy bytes remain in place at ${path} \u2014 finish or stop it on the previous release and register a replacement under the new shape (branch base + target).`);
   }
   for (const entry of acknowledgedCollisions) {
     skipped.push({
@@ -954,10 +972,10 @@ function admitExecutionImport(
     dispositions.push(`workflow ${entry.id}: skipped by --ack-skip-workflow; the operator acknowledged discarding this registered legacy execution source, so no workflow or plan row was imported for it. The refused source path was not read or followed (the per-item skip above names it and its exact cause) and its bytes remain in place \u2014 this is import disposal, not deletion, and no resumption is fabricated.`);
   }
   return {
-    importable,
+    importable: admitted,
     result: {
-      verdict: importable.length === 0 && provenIds.size > 0 ? "nothing-to-import" : "upgraded",
-      imported: importable.length,
+      verdict: admitted.length === 0 && provenIds.size > 0 ? "nothing-to-import" : "upgraded",
+      imported: admitted.length,
       importedIds,
       skipped,
       dispositions,
@@ -1019,7 +1037,7 @@ function readImportReceipt(
   return JSON.parse(String(prior.result_json)) as MinimalImportResult;
 }
 
-export async function importExecutionMinimal(input: { context: StoreContext; operator: string; operationId: string; acknowledgedSkips?: readonly string[]; acknowledgedWorkflowSkips?: readonly string[]; acknowledgedCompassSkips?: readonly string[]; deliveryDeclarations?: DeliveryLiftDeclarations }): Promise<MinimalImportResult> {
+export async function importExecutionMinimal(input: { context: StoreContext; operator: string; operationId: string; acknowledgedSkips?: readonly string[]; acknowledgedWorkflowSkips?: readonly string[]; acknowledgedCompassSkips?: readonly string[]; deliveryDeclarations?: DeliveryLiftDeclarations; discovered?: DiscoveredSource }): Promise<MinimalImportResult> {
   const { context, operator, operationId } = input;
   if (!isNonEmptyString(operator) || operator.trim() === "") throw new ExecutionError("execution.migration-conflict", "operator is required; rerun `store upgrade --operator <name>`.");
   assertOperationId(operationId);
@@ -1029,7 +1047,10 @@ export async function importExecutionMinimal(input: { context: StoreContext; ope
   // unmatched guard below reports rather than a silently discarded input.
   const workflowSkips = new Set(input.acknowledgedWorkflowSkips ?? []);
   const compassSkips = new Set(input.acknowledgedCompassSkips ?? []);
-  const source = discover(context, operator, input.acknowledgedSkips ?? [], workflowSkips, input.deliveryDeclarations ?? [], compassSkips);
+  // The schema-advancing entry discovers BEFORE the schema commit (so the
+  // retired-anchor file gate can refuse pre-commit) and passes the one
+  // discovery down; a direct post-schema caller discovers here.
+  const source = input.discovered ?? discover(context, operator, input.acknowledgedSkips ?? [], workflowSkips, input.deliveryDeclarations ?? [], compassSkips);
   // `sourceDigest` covers the legacy bytes READ; the caller's own
   // conversion-shaping input is hashed separately, so a stored receipt can prove
   // which declaration set produced the rows it committed.
@@ -1128,6 +1149,55 @@ export async function upgradeStoreMinimal(input: {
     input.attestation === undefined ? undefined : validateActivationAttestation(input.attestation);
   const dbPath = storeDbPath(context);
   mkdirSync(dirname(dbPath), { recursive: true });
+  // The retired-integration-model FILE gate runs BEFORE any schema commit ON AN
+  // EXISTING STORE: a refusing run leaves that store at its own (previous)
+  // schema, so the previous-release route the refusal names — finish the
+  // iteration on the old build — stays usable. Native-held ids are not gated:
+  // their retained history is replay/collision business, never an import this
+  // run would stage, and an acknowledged id is headed for the ack-skip
+  // disposition in admission. A discovery that fails for OTHER reasons (tree
+  // safety, declarations) defers its refusal to the import below, which
+  // re-fires it identically with the pinned committed-schema wording — the
+  // gate only re-orders the retired-anchor refusal. The ONE successful
+  // discovery result feeds both the gate and the import below.
+  const workflowSkips = new Set(input.acknowledgedWorkflowSkips ?? []);
+  let discovered: DiscoveredSource | undefined;
+  try {
+    discovered = discover(context, input.operator, input.acknowledgedSkips ?? [], workflowSkips, input.deliveryDeclarations ?? [], new Set(input.acknowledgedCompassSkips ?? []));
+  } catch {
+    // Discovery refusals other than the retired-anchor gate (tree safety,
+    // declarations, open-boundary compass races) re-fire IDENTICALLY at the
+    // import below with the pinned committed-schema wording and store state —
+    // the pre-schema ordering applies only to the gate refusal itself.
+    // KNOWN LIMIT (shortcut): a source that changes between discovery and
+    // import (e.g. a compass vanishing mid-read) is therefore re-classified on
+    // the second discovery instead of refusing pre-schema; upgrade when the
+    // committed-schema wording is renegotiated.
+  }
+  if (discovered !== undefined && existsSync(dbPath)) {
+    const nativeIds = new Set<string>();
+    const read = await openStore(context, "read");
+    try {
+      const hasWorkflows = read.db.prepare("select count(*) as n from sqlite_master where type='table' and name='execution_workflows'").get() as { n?: unknown };
+      if (Number(hasWorkflows.n) > 0) {
+        for (const row of read.db.prepare("select workflow_id from execution_workflows").all() as Array<{ workflow_id?: unknown }>) {
+          nativeIds.add(String(row.workflow_id ?? ""));
+        }
+      }
+    } finally {
+      read.close();
+    }
+    // An acknowledged id is headed for the ack-skip disposition in admission,
+    // never an import this run would stage — the pre-gate leaves it alone.
+    const candidates = discovered.rows.filter((row) => !nativeIds.has(row.id) && !workflowSkips.has(row.id));
+    const refused = retiredModelRowIds(candidates, discovered.liftRoute === "v1");
+    if (refused.length > 0) {
+      refuseActiveIntegrationWorkflows(
+        candidates.filter((row) => refused.includes(row.id)),
+        discovered.liftRoute === "v1",
+      );
+    }
+  }
   // Initialization publishes the canonical path in ONE atomic create-only step
   // (`initializeStore` builds the complete store beside it and hard-links it
   // into place), so this existence check can no longer route a peer onto the
@@ -1144,7 +1214,7 @@ export async function upgradeStoreMinimal(input: {
   });
   let result: MinimalImportResult;
   try {
-    result = await importExecutionMinimal(input);
+    result = await importExecutionMinimal({ ...input, discovered });
   } catch (error) {
     // A refused delivery declaration is a caller-input condition of THIS
     // attempt (missing/duplicate/unmatched/incoherent entry), not a damaged

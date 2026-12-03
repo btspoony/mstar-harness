@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { initializeStore, migrationChecksum, MIGRATIONS, openStore, SCHEMA_VERSION_TABLE_SQL, storeDbPath, upgradeStore, type StoreContext, type StoreDb } from "./store-db.js";
+import { historicalStore } from "./store-migration-fixtures.js";
 import { WORKFLOW_SNAPSHOT_FILE, consultDeliveryEvidence, type WorkflowSnapshot } from "./workflow.js";
 import { upgradeStoreMinimal as importStoreMinimal, importExecutionMinimal as importLegacyExecution, type MinimalStoreUpgradeResult } from "./execution-minimal-import.js";
 import { initializeCollaborationStore } from "./collaboration-store.js";
@@ -1853,11 +1854,31 @@ test("a v1 root with an ACTIVE iteration refuses the upgrade naming the workflow
   expect(recovery).toContain("finish each workflow on the PREVIOUS release");
   expect(recovery).toContain("`mstar workflow lifecycle --workflow <id> --status stopped --reason <why>`");
   expect(Array.isArray(refusal.details?.workflows) && (refusal.details!.workflows as string[]).includes("iter-v1")).toBe(true);
+  // The workspace held no store before this run, so the refusal fires at
+  // admission after the (new) store's initialization — zero rows imported.
   const store = await openStore(context, "read");
   try {
     expect(store.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 0 });
   } finally {
     store.close();
+  }
+
+  // The advertised `--ack-skip-workflow` recovery IS reachable: the gate-refused
+  // id is a refusable source, so the acknowledged rerun skips ONLY that legacy
+  // import (the receipt reports the loss) and the standalone plan imports.
+  const acked = await upgradeStoreMinimal({
+    context, operator: "operator", operationId: "op-v1-active-iteration-acked",
+    deliveryDeclarations: V1_STANDALONE_DECLARATION,
+    acknowledgedWorkflowSkips: ["iter-v1"],
+  });
+  expect(acked.verdict).toBe("upgraded");
+  expect(acked.importedIds).toEqual(["v1-standalone"]);
+  expect(acked.dispositions.join("\n")).toContain("iter-v1: skipped by --ack-skip-workflow; the workflow is registered under the retired integration model");
+  const afterAck = await openStore(context, "read");
+  try {
+    expect(afterAck.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 1 });
+  } finally {
+    afterAck.close();
   }
 });
 
@@ -1867,6 +1888,11 @@ test("a v2 ACTIVE iteration still carrying branch.integration refuses the upgrad
   const iterationId = "iter-v2-active";
   const iterationDir = join(context.harnessDir, "workflows", iterationId);
   mkdirSync(iterationDir, { recursive: true });
+  // An EXISTING previous-release store: the file refusal must fire BEFORE any
+  // schema commit, so the store stays at schema 24 and the previous-release
+  // route (finish the iteration on the old build) remains usable.
+  const seeded = historicalStore(context.harnessDir, MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version);
+  seeded.close();
   const register = JSON.parse(readFileSync(join(context.harnessDir, "status.json"), "utf8")) as {
     workflows: Array<{ id: string; type: string; started_at: string; dir: string }>;
   };
@@ -1890,6 +1916,15 @@ test("a v2 ACTIVE iteration still carrying branch.integration refuses the upgrad
     code: "store.upgrade-active-integration-workflow",
     message: expect.stringContaining(`'${iterationId}'`),
   });
+  // Nothing committed: the store stays at the previous release's schema, so the
+  // previous-release route (finish the iteration on the old build) is intact.
+  const untouched = await openStore(context, "read");
+  try {
+    expect(untouched.db.prepare("select max(version) as v from schema_version").get()).toEqual({ v: 24 });
+    expect(untouched.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 0 });
+  } finally {
+    untouched.close();
+  }
 
   // The documented recovery: finish it on the previous release (here: record
   // the anchor as retired history by re-registering the header under the new
@@ -1928,6 +1963,34 @@ test("a v2 ACTIVE iteration still carrying branch.integration refuses the upgrad
     context, operator: "operator", operationId: "op-v2-active-integration-replay",
   });
   expect(replay).toMatchObject({ verdict: "nothing-to-import", imported: 0 });
+  // A retained source EDITED back into the retired shape (running +
+  // branch.integration) is a native-held row, so the gate does NOT refuse the
+  // retained history — the collision contract handles it: unacknowledged it
+  // conflicts (schema already committed by the earlier import), and the
+  // advertised `--ack-skip-workflow` retry keeps the native rows.
+  writeFileSync(snapshotPath, JSON.stringify({
+    ...(JSON.parse(readFileSync(snapshotPath, "utf8")) as Record<string, unknown>),
+    branch: { base: "main", integration: "iteration/legacy", target: "main" },
+  }));
+  await expect(upgradeStoreMinimal({
+    context, operator: "operator", operationId: "op-v2-active-integration-retired-collision",
+  })).rejects.toMatchObject({ code: "execution.migration-conflict" });
+  const acked = await upgradeStoreMinimal({
+    context, operator: "operator", operationId: "op-v2-active-integration-retired-acked",
+    acknowledgedWorkflowSkips: [iterationId, "wf-v2-active-integration-refused"],
+  });
+  expect(acked.verdict).toBe("upgraded");
+  expect(acked.importedIds).not.toContain(iterationId);
+  const storeAfterAck = await openStore(context, "read");
+  try {
+    const row = storeAfterAck.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(iterationId) as { state_json: string };
+    const state = JSON.parse(row.state_json) as Record<string, unknown>;
+    // The NATIVE row is untouched: still the imported delivery shape.
+    expect(state.status).toBe("running");
+    expect(state.delivery_worktree_path).toBe("/repo/wt-delivery");
+  } finally {
+    storeAfterAck.close();
+  }
 });
 
 test("a v1 public upgrade refuses a symlinked workflows tree instead of silently skipping it", async () => {

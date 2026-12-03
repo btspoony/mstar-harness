@@ -1056,15 +1056,6 @@ function readWorkflowView(
     const planId = storedText(row.plan_id, `execution_plans(${workflowId}).plan_id`);
     const planRevision = storedRevision(row.revision, `execution_plans(${workflowId},${planId}).revision`);
     const planState = storedJsonObject(row.state_json, `execution_plans(${workflowId},${planId}).state_json`);
-    // The retired integration-model metadata keys are never a live plan fact:
-    // the schema-25 migration stripped them in place, and this view stops
-    // serving them for any row a store may still hold.
-    if (isPlainObject(planState.metadata) && ("spec_integration_branch" in planState.metadata || "merge_target" in planState.metadata)) {
-      const metadata = { ...(planState.metadata as Record<string, unknown>) };
-      delete metadata.spec_integration_branch;
-      delete metadata.merge_target;
-      planState.metadata = metadata;
-    }
     const storedCoordination = storedJsonObject(
       row.coordination_json,
       `execution_plans(${workflowId},${planId}).coordination_json`,
@@ -2979,6 +2970,18 @@ export function writePlanCoordinationRow(
     revision: number;
   },
 ): void {
+  // The retired integration-model metadata keys are not writable plan facts: a
+  // post-upgrade write that re-adds them is refused instead of looking
+  // canonical (the schema-25 migration stripped them in place).
+  const metadata = isPlainObject(input.state.metadata) ? input.state.metadata : {};
+  if ("spec_integration_branch" in metadata || "merge_target" in metadata) {
+    throw new ExecutionError(
+      "execution.canonical-value",
+      `plan ${input.planId} of workflow ${input.workflowId} writes the retired integration metadata ` +
+        `(spec_integration_branch / merge_target) \u2014 the delivery head ref advances through completion, never through row metadata`,
+      { workflow_id: input.workflowId, plan_id: input.planId },
+    );
+  }
   tx.db
     .prepare(
       "update execution_plans set state_json = ?, coordination_json = ?, revision = ? where workflow_id = ? and plan_id = ?",

@@ -695,11 +695,11 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
       violations.push(violation("medium", "workflow.snapshot.invalid-branch", "branch must be an object"));
     } else {
       // `work` is the delivery branch a plan workflow records; `source` is the
-      // pre-rename spelling old rows still carry. `integration` is the retired
-      // iteration anchor: rows registered before it was dropped keep the value
-      // as inert terminal history, so it stays shape-checked but no writer and
-      // no delivery reader admits it.
-      for (const key of ["base", "work", "source", "integration", "target"] as const) {
+      // pre-rename spelling old rows still carry. The retired `integration`
+      // anchor is NOT a validated member: stored terminal values stay untouched
+      // and shape-unchecked, and the retired key is detected only at the
+      // active-write/reopen/import gates.
+      for (const key of ["base", "work", "source", "target"] as const) {
         if (doc.branch[key] !== undefined && (typeof doc.branch[key] !== "string" || doc.branch[key].trim() === "")) {
           violations.push(violation("medium", "workflow.snapshot.invalid-branch", `branch.${key} must be a non-empty string`));
         }
