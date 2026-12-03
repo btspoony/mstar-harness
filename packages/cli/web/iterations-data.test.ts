@@ -56,7 +56,6 @@ const iteration = (over: Partial<IterationDTO> = {}): IterationDTO =>
     },
     compass: null,
     workflow: null,
-    // The engine DTO's own member (dashboard plan): the execution lifecycle.
     executionLifecycle: "active",
     plans: [],
     badges: [],
@@ -105,7 +104,6 @@ describe("the list read", () => {
   test("the path pages store-wide and never sends a project filter", () => {
     expect(iterationsPath()).toBe("/api/iterations?limit=200&offset=0");
     expect(iterationsPath(200)).toBe("/api/iterations?limit=200&offset=200");
-    // Iterations carry no project relation; the engine refuses the filter.
     expect(iterationsPath(0)).not.toContain("project=");
     expect(iterationDetailPath("iter/1")).toBe("/api/iterations/iter%2F1");
   });
@@ -141,7 +139,6 @@ describe("the list read", () => {
   });
 
   test("outcome 2 — no generation still lists the documents, with execution unavailable", () => {
-    // The rows are discovered Git documents; the projection only adds execution.
     const html = renderList([iteration()], 1, null);
     expect(html).toContain("iter-1");
     expect(html).toContain("Compass one");
@@ -156,9 +153,6 @@ describe("the list read", () => {
   });
 
   test("a realistic null-generation row keeps its document and claims no empty execution facts", () => {
-    // The compass and plan rows are projection rows: with no generation the engine
-    // answers none of them, and the page must not turn that into "0 active",
-    // "no compass" or "0 plans".
     const degraded = iteration({ compass: null, workflow: null, plans: [], gateStep: null, executionLifecycle: "none" });
     const html = renderList([degraded], 1, null);
     expect(html).toContain("Compass one");
@@ -190,7 +184,6 @@ describe("the list read", () => {
 
   test("the list carries no catalog inventory, project membership or counters", () => {
     const html = renderList([iteration()], 1);
-    // No catalog columns: no document count, no project membership, no attribution line.
     for (const removed of ["<th", "data-ms-attribution", "revision"]) {
       if (removed !== "<th") expect(html).not.toContain(removed);
     }

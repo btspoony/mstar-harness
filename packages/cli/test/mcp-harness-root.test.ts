@@ -347,9 +347,6 @@ describe("MCP harness root", () => {
     delete process.env.MSTAR_HARNESS_DIR;
     process.chdir(fixture.cwd);
     try {
-      // why: issue.list resolves its root from `input.harness`, not `controlRoot`:
-      // the named fixture store is read only when the selector reached that
-      // field. The cwd's own harness directory is never consulted.
       const named = await callIssueList(createContextResolver(), { harness: fixture.harness });
       expect(named).toMatchObject({ status: "ok", code: "issue.list.ok" });
       expect((named.data as { items: unknown[] }).items).toEqual([]);
@@ -644,10 +641,6 @@ describe("MCP harness root", () => {
     delete process.env.MSTAR_HARNESS_DIR;
     process.chdir(fixture.cwd);
     try {
-      // issue.list resolves its own root from the `harness` input field, so
-      // an explicit call names the workspace: the resolver must NOT refuse a
-      // call that supplies the very fact the refusal says is missing — the
-      // handler validates the named root and answers from it.
       const named = await callRawTool(createContextResolver(), "issue.list", { harness: fixture.harness });
       expect(named.isError).toBe(false);
       const envelope = named.structuredContent as CommandEnvelope;

@@ -132,8 +132,6 @@ describe("folded MCP command families", () => {
   test("the published MCP surface carries no catalog family", async () => {
     await withClient(async (_client, tools) => {
       const names = tools.map((tool) => tool.name);
-      // The sweep sees the real families, so an absent name is a removal and
-      // not an empty publication.
       expect(names).toContain(familyToolName("workflow"));
       expect(familyToolName("catalog")).toBe("mstar_catalog");
       expect(names).not.toContain("mstar_catalog");

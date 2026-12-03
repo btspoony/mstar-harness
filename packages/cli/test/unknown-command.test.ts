@@ -1,10 +1,3 @@
-/**
- * Removed command families — the retired `catalog` surface is an unknown
- * command through the real CLI entry. Both a family invocation and the
- * family's former `--help` form refuse as usage (exit 2) with the unknown-token
- * message; `--help` on a token that names no command never degrades into a
- * successful root help.
- */
 import { describe, expect, test } from "bun:test";
 import { runCli } from "./harness";
 

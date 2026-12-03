@@ -162,13 +162,6 @@ plan_path: .mstar/plans/20260808-example.md
     },
     {
       name: "compound validate <relative doc> + <relative --knowledge-dir>",
-      // Corpus completeness reads the Git documents and this fixture root has no
-      // harness, so the --knowledge-dir form refuses with exit 1 regardless of
-      // path resolution. The resolution property this matrix guards is still
-      // proven: schema OK requires the doc to resolve under the project root,
-      // and scope guard OK requires BOTH the doc and the --knowledge-dir to
-      // resolve there (a cwd-relative resolution would report
-      // compound.scope.outside instead).
       exit: 1,
       args: ["compound", "validate", "knowledge/doc.md", "--knowledge-dir", "knowledge"],
       setup: (dir) => {

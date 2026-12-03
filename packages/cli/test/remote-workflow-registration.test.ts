@@ -115,8 +115,6 @@ describe("built CLI remote workflow registration", () => {
 
     const result = sandbox.runJson(registerArgs(file, sandbox, "op-remote-workflow"));
     expect(result.exitCode, result.result.stderr).toBe(0);
-    // The receipt names the operation and its workflow: a registration records
-    // execution rows only, so there is no catalog revision or binding to report.
     expect(result.data).toEqual({ operationId: "op-remote-workflow", workflowId: WORKFLOW_ID });
     expect(rowCount(sandbox, "select count(*) as n from execution_workflows")).toBe(1);
     expect(rowCount(sandbox, "select count(*) as n from execution_collaboration_intents")).toBe(0);

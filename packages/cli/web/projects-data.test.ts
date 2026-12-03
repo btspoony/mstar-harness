@@ -375,13 +375,11 @@ describe("the detail's fixed feature set", () => {
   };
 
   test("the fixed feature set, and no roadmap or iterations label", () => {
-    // Iterations carry no project relation, so the only scoped feature is Issues.
     expect(PROJECT_FEATURES).toEqual(["issues"]);
     const html = render();
     expect(html).toContain("Issues");
     expect(html).not.toContain("Iterations");
     expect(html.match(/role="tab"/g)?.length).toBe(1);
-    // No tab, route or label named roadmap survives.
     expect(html).not.toContain("Roadmap");
     expect(html).not.toContain("roadmap");
   });
