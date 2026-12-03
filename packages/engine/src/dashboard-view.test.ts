@@ -15,7 +15,6 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { MAX_DASHBOARD_SEARCH_LENGTH, dashboardFailure, dashboardFilters, readDashboardView } from "./dashboard-view.js";
-import { catalogRootDir, linkCatalogEntities, registerCatalogEntity } from "./catalog.js";
 import { createExecutionWorkflow, readExecutionState } from "./execution-store.js";
 import { captureIssue, getIssue, ISSUE_DISPOSITIONS, ISSUE_KINDS, ISSUE_SEVERITIES } from "./issue.js";
 import { addMilestone } from "./milestone-store.js";
@@ -26,7 +25,6 @@ import { bindRemoteAuthority, ingestRemoteObservation } from "./collaboration-re
 import { completeSnapshot, createRemoteScope, positiveCheck, REMOTE_IDS, submission } from "./remote-scope.fixture.js";
 import { initializeStore, openStore } from "./store-db.js";
 import { queryDashboard, withStoreRead } from "./store-read.js";
-import type { CatalogEntityInput, CatalogOperation } from "./catalog.js";
 import type { IssueDetail, IssuePage } from "./issue.js";
 import type { MilestoneRead } from "./milestone-store.js";
 import type { StoreContext } from "./store-db.js";
@@ -128,7 +126,7 @@ describe("dashboardFilters refusals", () => {
     );
   });
 
-  test("refuses an id that could not be a catalog id", () => {
+  test("refuses an id that could not be a row id", () => {
     for (const unsafe of ["", ".", "..", "/", "\\", "a/b", "a\\b", "a\u0000b"]) {
       expect(() => dashboardFilters("issue-detail", {}, unsafe)).toThrow(/id must be a single safe id/);
     }
@@ -215,7 +213,6 @@ describe("readDashboardView over a real store", () => {
     expect(detail).toEqual(directDetail);
     expect(detailEvidence.completeness).toBe("complete");
     expect(typeof envelope.storeRevision).toBe("number");
-    expect(envelope.catalogRevision).toBe(0);
   });
 
   test("surfaces a store refusal through dashboardFailure", async () => {
@@ -293,7 +290,6 @@ describe("dashboard collaboration disclosure", () => {
     expect(list.items.map((item) => item.id)).toContain("p-disclosure");
     expect(envelope.collaboration).toBeNull();
     expect(envelope.storeRevision).toBeNull();
-    expect(envelope.catalogRevision).not.toBeNull();
     expect(envelope.execution).not.toBeNull();
   });
 
@@ -341,19 +337,17 @@ describe("overview read-model contract", () => {
       workflows: { state: "read", data: { items: [], total: 0 } },
       residuals: { state: "read", data: { open: 0, bySeverity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } },
       milestones: { state: "not-applicable", reason: "no project resolves for this read" },
-      latestIteration: { state: "read", data: null },
       issueFlow: { state: "unavailable", reason: "the store answered with an error" },
     } satisfies OverviewDTO;
     // The type contract only: the arms are named here, and the live reads below
     // are what pin the behaviour each member answers with.
-    // Six, not five: the prototype's milestones head states the project they belong to,
-    // so the DTO carries it beside the five members.
+    // Five: the prototype's milestones head states the project they belong to,
+    // so the DTO carries it beside the four members.
     expect(Object.keys(overview)).toEqual([
       "projectId",
       "workflows",
       "residuals",
       "milestones",
-      "latestIteration",
       "issueFlow",
     ]);
     expect(overview.milestones.state).toBe("not-applicable");
@@ -361,27 +355,24 @@ describe("overview read-model contract", () => {
     expect(declared.issueFlow).toEqual({ state: "unavailable", reason: "the store answered with an error" });
   });
 
-  test("a live iterations read carries the attribution disclosure and the gate step", async () => {
+  test("a live iterations read answers from the discovered compass document", async () => {
     const context = await workspace("overview-contract-");
     const empty = await readDashboardView({ context, view: "iterations" });
-    // No `belongs-to` link from any iteration: a project's silence has no source.
-    expect(empty.data as IterationListDTO).toEqual({ items: [], total: 0, attribution: "absent" });
+    // No compass document exists, so there is no iteration to list.
+    expect(empty.data as IterationListDTO).toEqual({ items: [], total: 0 });
 
-    await registerCatalogEntity(
-      context,
-      { kind: "iteration", id: "iter-contract", title: "Iteration contract", rootKind: "iterations", relativePath: "iter-contract" },
-      { actor: "project-manager", operationId: "register-iteration-contract" },
-    );
+    writeCompassDocument(context, { iterationId: "iter-contract", status: "active", startDate: "2026-09-01" });
     const detail = await readDashboardView({ context, view: "iteration-detail", id: "iter-contract" });
-    // A catalog-only iteration records no compass, so the step is the absent-arm null.
-    expect((detail.data as IterationDTO).gateStep).toBeNull();
+    // The compass alone proves Start: no workflow, no plan rows.
+    expect((detail.data as IterationDTO).gateStep).toBe(1);
+    expect((detail.data as IterationDTO).document).toMatchObject({ documentKind: "compass" });
     const listed = await readDashboardView({ context, view: "iterations" });
-    expect((listed.data as IterationListDTO).items[0]?.gateStep).toBeNull();
+    expect((listed.data as IterationListDTO).items[0]?.gateStep).toBe(1);
   });
 });
 
 // ---------------------------------------------------------------------------
-// Overview fixture: catalog rows, compass documents, projected workflows
+// Overview fixture: compass documents, projected workflows, collaboration rows
 // ---------------------------------------------------------------------------
 
 const STARTED_AT = "2026-09-18T00:00:00.000Z";
@@ -391,7 +382,7 @@ const STARTED_AT = "2026-09-18T00:00:00.000Z";
  * the iteration's plan execution status are the only inputs. `iter-done` is the
  * pinned interpretation of the overlapping rows -- a `completed` compass answers
  * step 4 even while a plan row is not `Done` (close writes `completed`; a stale
- * plan row cannot un-close it). `iter-none` answers `null` and has no compass.
+ * plan row cannot un-close it).
  */
 const GATE_CASES: ReadonlyArray<{
   iterationId: string;
@@ -405,14 +396,14 @@ const GATE_CASES: ReadonlyArray<{
 }> = [
   { iterationId: "iter-open", status: "active", startDate: "2026-09-01", planStatus: "Todo", gateStep: 1 },
   { iterationId: "iter-flight", status: "locked", startDate: "2026-09-20", planStatus: "InProgress", gateStep: 2,
-    // C2 fixture: the compass declares two plans, one catalog-linked and one
-    // declared-only; the union read answers both rows exactly once.
+    // C2 fixture: the compass declares two plans, one with a workflow row and
+    // one declared-only; the read answers both rows exactly once.
     plans: ["p-iter-flight", "p-ghost"] },
   { iterationId: "iter-close", status: "locked", startDate: "2026-09-10", planStatus: "Done", gateStep: 3 },
   { iterationId: "iter-done", status: "completed", startDate: "2026-09-05", endDate: "2026-09-25", planStatus: "InProgress", gateStep: 4 },
 ];
 
-function operation(operationId: string): CatalogOperation {
+function operation(operationId: string): { actor: string; operationId: string } {
   return { actor: "project-manager", operationId };
 }
 
@@ -436,6 +427,15 @@ function compassDoc(entry: { iterationId: string; status: string; startDate: str
     "The store is the one read authority.",
     "",
   ].join("\n");
+}
+
+/** Write one compass document under the iteration root: discovery names it. */
+function writeCompassDocument(
+  context: StoreContext,
+  entry: { iterationId: string; status: string; startDate: string; endDate?: string; plans?: string[] },
+): void {
+  mkdirSync(join(context.harnessDir, "iterations", entry.iterationId), { recursive: true });
+  writeFileSync(join(context.harnessDir, "iterations", entry.iterationId, "delivery-compass.md"), compassDoc(entry));
 }
 
 function readMember<T>(member: OverviewMember<T>): T {
@@ -479,83 +479,26 @@ async function createPlanWorkflow(context: StoreContext, planId: string, planSta
  */
 async function scopedOverviewWorkspace(name: string): Promise<StoreContext> {
   const context = await workspace(name);
-  const register = async (input: CatalogEntityInput): Promise<void> => {
-    if (input.kind === "project") {
-      await registerProjectIdentity(
-        context,
-        { projectId: input.id, title: input.title, description: input.description, relativePath: input.relativePath },
-        { operationId: `register-project-${input.id}` },
-      );
-      return;
-    }
-    await registerCatalogEntity(context, input, operation(`register-${input.kind}-${input.id}`));
-  };
-
-  await register({ kind: "project", id: "proj-a", title: "Project A", rootKind: "projects", relativePath: "proj-a" });
-  await register({ kind: "iteration", id: "iter-none", title: "Iteration without compass", rootKind: "iterations", relativePath: "iter-none" });
+  await registerProjectIdentity(
+    context,
+    { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
+    { operationId: "register-proj-a" },
+  );
 
   for (const entry of GATE_CASES) {
-    await register({ kind: "iteration", id: entry.iterationId, title: entry.iterationId, rootKind: "iterations", relativePath: entry.iterationId });
-    await linkCatalogEntities(
-      context,
-      { from: { kind: "iteration", id: entry.iterationId }, relation: "belongs-to", to: { kind: "project", id: "proj-a" } },
-      operation(`link-${entry.iterationId}-project`),
-    );
-    await register({
-      kind: "document",
-      id: `doc-${entry.iterationId}`,
-      title: `${entry.iterationId} compass`,
-      rootKind: "iterations",
-      relativePath: `${entry.iterationId}/delivery-compass.md`,
-      documentKind: "compass",
-    });
-    await linkCatalogEntities(
-      context,
-      { from: { kind: "iteration", id: entry.iterationId }, relation: "documents", to: { kind: "document", id: `doc-${entry.iterationId}` } },
-      operation(`link-doc-${entry.iterationId}`),
-    );
-    const planId = `p-${entry.iterationId}`;
-    await register({ kind: "plan", id: planId, title: planId, rootKind: "plans", relativePath: `${planId}.md` });
-    await linkCatalogEntities(
-      context,
-      { from: { kind: "plan", id: planId }, relation: "belongs-to", to: { kind: "iteration", id: entry.iterationId } },
-      operation(`link-${planId}-iteration`),
-    );
-    await createPlanWorkflow(context, planId, entry.planStatus);
-    mkdirSync(join(catalogRootDir(context, "iterations"), entry.iterationId), { recursive: true });
-    writeFileSync(
-      join(catalogRootDir(context, "iterations"), entry.iterationId, "delivery-compass.md"),
-      compassDoc(entry),
-    );
+    const plans = entry.plans ?? [`p-${entry.iterationId}`];
+    // The compass frontmatter is the authored plan membership (C2).
+    writeCompassDocument(context, { ...entry, plans });
+    for (const planId of plans) {
+      if (planId === "p-ghost") continue;
+      await createPlanWorkflow(context, planId, entry.planStatus);
+    }
   }
 
   // A locked iteration with a compass and ZERO plan links: the normal gap
-  // between Phase 1 and the first plan `belongs-to` link. It proves Start, not
-  // Close -- `plans.every(...)` would be vacuously true here (qc1/qc3 F-002).
-  await register({ kind: "iteration", id: "iter-no-plan", title: "Locked, no plans", rootKind: "iterations", relativePath: "iter-no-plan" });
-  await linkCatalogEntities(
-    context,
-    { from: { kind: "iteration", id: "iter-no-plan" }, relation: "belongs-to", to: { kind: "project", id: "proj-a" } },
-    operation("link-iter-no-plan-project"),
-  );
-  await register({
-    kind: "document",
-    id: "doc-iter-no-plan",
-    title: "iter-no-plan compass",
-    rootKind: "iterations",
-    relativePath: "iter-no-plan/delivery-compass.md",
-    documentKind: "compass",
-  });
-  await linkCatalogEntities(
-    context,
-    { from: { kind: "iteration", id: "iter-no-plan" }, relation: "documents", to: { kind: "document", id: "doc-iter-no-plan" } },
-    operation("link-doc-iter-no-plan"),
-  );
-  mkdirSync(join(catalogRootDir(context, "iterations"), "iter-no-plan"), { recursive: true });
-  writeFileSync(
-    join(catalogRootDir(context, "iterations"), "iter-no-plan", "delivery-compass.md"),
-    compassDoc({ iterationId: "iter-no-plan", status: "locked", startDate: "2026-08-20" }),
-  );
+  // between Phase 1 and the first plan. It proves Start, not Close --
+  // `plans.every(...)` would be vacuously true here (qc1/qc3 F-002).
+  writeCompassDocument(context, { iterationId: "iter-no-plan", status: "locked", startDate: "2026-08-20", plans: [] });
 
   await addMilestone(
     context,
@@ -635,12 +578,6 @@ describe("overview read model", () => {
     expect(milestones.milestones.map((milestone) => milestone.name)).toEqual(["Read boundary"]);
     expect(milestones.milestones.map((milestone) => milestone.effortSessions)).toEqual([3]);
 
-    // Latest iteration: the newest compass start date inside the project, and
-    // it reuses IterationDTO, so the gate step travels with it.
-    const latest = readMember(overview.latestIteration);
-    expect(latest?.iterationId).toBe("iter-flight");
-    expect(latest?.gateStep).toBe(2);
-
     // Issue flow: the project-scoped series reconciles with the open total.
     expect(readMember(overview.issueFlow).currentOpen).toBe(6);
 
@@ -648,7 +585,7 @@ describe("overview read model", () => {
     expect(typeof envelope.storeRevision).toBe("number");
   });
 
-  test("gateStep follows the store-provable mapping and attribution discloses its source", async () => {
+  test("gateStep follows the store-provable mapping", async () => {
     const context = await scopedOverview();
     const listed = await readDashboardView({ context, view: "iterations" });
     const list = listed.data as IterationListDTO;
@@ -659,34 +596,27 @@ describe("overview read model", () => {
       "iter-flight": 2,
       // Locked compass with zero plan links: Close is not proven (qc1/qc3 F-002).
       "iter-no-plan": 2,
-      "iter-none": null,
       "iter-open": 1,
     });
-    expect(list.attribution).toBe("present");
   });
 
-  test("plan membership is the union of compass plans and catalog links, deduplicated (C2)", async () => {
+  test("plan membership is the compass-declared list, deduplicated (C2)", async () => {
     const context = await scopedOverview();
     const listed = await readDashboardView({ context, view: "iterations" });
     const row = ((listed.data as IterationListDTO).items).find((item) => item.iterationId === "iter-flight");
     if (row === undefined) throw new Error("fixture: iter-flight missing");
-    // The compass declares two ids and one is catalog-linked: the union is
-    // two rows, each exactly once.
+    // The compass declares two ids: two rows, each exactly once, sorted.
     expect(row.plans.map((plan) => plan.planId)).toEqual(["p-ghost", "p-iter-flight"]);
-    // A declared id absent from the catalog is the explicit missing arm.
+    // A declared id with no execution row is the explicit unavailable arm.
     const ghost = row.plans.find((plan) => plan.planId === "p-ghost");
-    expect(ghost?.catalog).toBeNull();
-    expect(ghost?.badges).toContain("catalog-missing");
+    expect(ghost?.execution).toBeNull();
+    expect(ghost?.badges).toContain("execution-unavailable");
   });
 
-  test("executionLifecycle answers from the iteration workflow, never the catalog row (C1)", async () => {
+  test("executionLifecycle answers from the iteration workflow (C1)", async () => {
     const context = await workspace("execution-lifecycle-");
     const register = async (id: string): Promise<void> => {
-      await registerCatalogEntity(
-        context,
-        { kind: "iteration", id, title: id, rootKind: "iterations", relativePath: id },
-        operation(`register-${id}`),
-      );
+      writeCompassDocument(context, { iterationId: id, status: "active", startDate: "2026-09-01", plans: [] });
     };
     const activeState = {
       schema_version: 1,
@@ -736,46 +666,25 @@ describe("overview read model", () => {
     } finally {
       handle.close();
     }
+    // A discovered compass with no iteration workflow: the read proves no
+    // execution lifecycle for it.
     await register("iter-none");
-
-    // C4: one iteration, two projects -- both disclosed sorted, and the list
-    // filter matches either of them.
-    for (const projectId of ["proj-b", "proj-a"]) {
-      await registerProjectIdentity(
-        context,
-        { projectId, title: projectId, relativePath: projectId },
-        { operationId: `register-${projectId}` },
-      );
-      await linkCatalogEntities(
-        context,
-        { from: { kind: "iteration", id: "iter-active" }, relation: "belongs-to", to: { kind: "project", id: projectId } },
-        operation(`link-iter-active-${projectId}`),
-      );
-    }
-    for (const project of ["proj-a", "proj-b"]) {
-      const scoped = await readDashboardView({ context, view: "iterations", params: { project } });
-      expect(((scoped.data as IterationListDTO).items).map((item) => item.iterationId)).toEqual(["iter-active"]);
-    }
-    const allIterations = await readDashboardView({ context, view: "iterations" });
-    const active = ((allIterations.data as IterationListDTO).items).find((item) => item.iterationId === "iter-active");
-    expect(active?.projects).toEqual(["proj-a", "proj-b"]);
 
     const listed = await readDashboardView({ context, view: "iterations" });
     const lifecycle = Object.fromEntries(
       ((listed.data as IterationListDTO).items).map((item) => [item.iterationId, item.executionLifecycle]),
     );
-    // All four literals: the derivation reads the projected workflow row and
-    // never the catalog row.
+    // All four literals: the derivation reads the projected workflow row.
     expect(lifecycle).toEqual({
       "iter-active": "active",
       "iter-completed": "completed",
       "iter-stopped": "stopped",
       "iter-none": "none",
     });
-    // The catalog lifecycle is untouched: the row still reads `active` while
-    // the execution lifecycle answers `completed`.
+    // The compass document still records `active` while the execution
+    // lifecycle answers `completed`: the two vocabularies stay separate.
     const detail = await readDashboardView({ context, view: "iteration-detail", id: "iter-completed" });
-    expect((detail.data as IterationDTO).catalog?.lifecycle).toBe("active");
+    expect((detail.data as IterationDTO).compass?.status).toBe("active");
     expect((detail.data as IterationDTO).executionLifecycle).toBe("completed");
 
     // The projected status is a free string: a NON-terminal value on a row the
@@ -797,17 +706,12 @@ describe("overview read model", () => {
     expect(paused?.executionLifecycle).toBe("active");
   });
 
-  test("without a project the two project-scoped members answer not-applicable only", async () => {
+  test("without a project the project-scoped member answers not-applicable only", async () => {
     const context = await workspace("overview-unscoped-");
-    await registerCatalogEntity(
-      context,
-      { kind: "iteration", id: "iter-loose", title: "Loose iteration", rootKind: "iterations", relativePath: "iter-loose" },
-      operation("register-iter-loose"),
-    );
+    writeCompassDocument(context, { iterationId: "iter-loose", status: "active", startDate: "2026-09-01", plans: [] });
 
     const overview = (await readDashboardView({ context, view: "overview" })).data as OverviewDTO;
     expect(overview.milestones).toEqual({ state: "not-applicable", reason: "no project resolves for this read" });
-    expect(overview.latestIteration).toEqual({ state: "not-applicable", reason: "no project resolves for this read" });
     // The store-wide members still answer; none of them is project-scoped.
     expect(readMember(overview.workflows)).toEqual({ items: [], total: 0 });
     expect(readMember(overview.residuals)).toEqual({
@@ -816,9 +720,9 @@ describe("overview read model", () => {
     });
     expect(readMember(overview.issueFlow).currentOpen).toBe(0);
 
-    // An iteration the store never attributed to a project: the absent arm, not empty.
+    // The unbounded iteration list still answers: nothing here is project-scoped.
     const listed = await readDashboardView({ context, view: "iterations" });
-    expect((listed.data as IterationListDTO).attribution).toBe("absent");
+    expect((listed.data as IterationListDTO).items.map((item) => item.iterationId)).toEqual(["iter-loose"]);
   });
 
   test("a resolved project with no milestones answers milestones with data, never not-applicable", async () => {
@@ -837,8 +741,8 @@ describe("overview read model", () => {
       issues: [],
       unassignedIssues: 0,
     });
-    // No iteration in the project is the empty arm of the same member, never unavailable.
-    expect(overview.latestIteration).toEqual({ state: "read", data: null });
+    // The other members still answer from the same read.
+    expect(readMember(overview.residuals).open).toBe(0);
   });
 
   test("a compass row with no status answers the least step the store can prove", async () => {
@@ -896,17 +800,15 @@ describe("overview read model", () => {
     expect(envelope.projection.freshness).toBe("unavailable");
     expect(envelope.projection.generation).toBeNull();
     expect(overview.workflows.state).toBe("unavailable");
-    expect(overview.latestIteration.state).toBe("unavailable");
     // The reason is the store's own projection message, not a rewritten one.
     expect(overview.workflows.state === "unavailable" ? overview.workflows.reason : "").not.toBe("");
     // The table readers are untouched: they still answer from the same snapshot.
     for (const member of [overview.residuals, overview.milestones, overview.issueFlow] as const) {
       expect(member.state).toBe("read");
     }
-    // Without a project the iteration member stays not-applicable; the workflow
-    // member has no project scope and still discloses the unreadable projection.
+    // The workflow member has no project scope and still discloses the
+    // unreadable projection without a project either.
     const unscoped = (await readDashboardView({ context, view: "overview" })).data as OverviewDTO;
-    expect(unscoped.latestIteration.state).toBe("not-applicable");
     expect(unscoped.workflows.state).toBe("unavailable");
   });
 
@@ -946,7 +848,7 @@ describe("overview read model", () => {
     expect(overview.milestones.state === "unavailable" ? overview.milestones.reason : "").toContain(
       "Project proj-a does not exist",
     );
-    for (const member of [overview.workflows, overview.residuals, overview.latestIteration, overview.issueFlow] as const) {
+    for (const member of [overview.workflows, overview.residuals, overview.issueFlow] as const) {
       expect(member.state).toBe("read");
     }
   });

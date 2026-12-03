@@ -1288,6 +1288,33 @@ export async function publishProjectionCapture(context: StoreContext, capture: P
 }
 
 /**
+ * The document half of a capture: the compass sources Git discovery named and
+ * the exact bytes each one hashed. Execution rows are covered by the execution
+ * revision `attemptPublication` rechecks under its own transaction; a document
+ * appearing, changing or vanishing between capture and publication is invisible
+ * to that revision, so it needs this comparison instead.
+ */
+function documentSourceSet(capture: ProjectionCapture): string {
+  return JSON.stringify(
+    capture.sources.filter((source) => source.kind === "compass").map((source) => [source.sourceKey, source.sha256, source.state]),
+  );
+}
+
+/**
+ * Re-read the corpus right before publication and take the newer answer when
+ * the document source set moved. Publishing the older set would report
+ * `current` while omitting a document that exists.
+ *
+ * simplify: the confirmation is a read before the commit, not an atomic fence;
+ * a write landing between the two can still be missed until the next refresh
+ * sees it (accepted TOCTOU limit, bounded by the next projection read).
+ */
+async function confirmDocumentSources(context: StoreContext, capture: ProjectionCapture): Promise<ProjectionCapture> {
+  const confirmed = await captureProjectionSources(context);
+  return documentSourceSet(confirmed) === documentSourceSet(capture) ? capture : confirmed;
+}
+
+/**
  * Capture, publish, and retry once if the execution revision moved.
  * Content digests never make a capture stale. Source problems are represented
  * in the report; unusable stores remain visible to the caller.
@@ -1295,10 +1322,12 @@ export async function publishProjectionCapture(context: StoreContext, capture: P
 export async function refreshProjections(context: StoreContext, hooks: { beforePublish?(attempt: number): void | Promise<void> } = {}): Promise<RefreshReport> {
   let capture = await captureProjectionSources(context);
   await hooks.beforePublish?.(1);
+  capture = await confirmDocumentSources(context, capture);
   let attempt = await attemptPublication(context, capture, 1);
   if (attempt.kind === "source-stale") {
     capture = await captureProjectionSources(context);
     await hooks.beforePublish?.(2);
+    capture = await confirmDocumentSources(context, capture);
     attempt = await attemptPublication(context, capture, 2);
     if (attempt.kind === "source-stale") {
       const handle = await openStore(context, "write");

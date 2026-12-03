@@ -33,7 +33,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   commitExecutionRegistration,
-  registerShippedCatalogExecution,
+  registerShippedExecution,
 } from "./execution-registration.js";
 import {
   canonicalRegistrationIdentity,
@@ -308,26 +308,6 @@ describe("execution-registration", () => {
 
   test("registration-writes-execution-rows-only", async () => {
     const fixture = await activeFixture("rows-only");
-    const tables = (await all<{ name: string }>(fixture.context, "select name from sqlite_master where type = 'table'")).map(
-      (row) => row.name,
-    );
-    // The document registry is gone from the schema this route writes into: a
-    // registration cannot create, bind or revise a catalog row it has no home
-    // for.
-    for (const retired of [
-      "catalog_entities",
-      "catalog_links",
-      "catalog_operations",
-      "catalog_execution_bindings",
-      "catalog_pin",
-      "catalog_revision",
-    ]) {
-      expect(tables).not.toContain(retired);
-    }
-    const metaColumns = (await all<{ name: string }>(fixture.context, "select name from pragma_table_info('store_meta')")).map(
-      (row) => row.name,
-    );
-    expect(metaColumns).not.toContain("catalog_revision");
 
     const receipt = await registerPlanWorkflow(fixture, "op-rows-only");
     expect(receipt).toEqual({ operationId: "op-rows-only", workflowId: WORKFLOW_ID });
@@ -499,7 +479,7 @@ describe("execution-registration", () => {
     const request = iterationRequest(fixture, iterationId, "op-deleted-docs");
     const context: ExecutionContext = { ...fixture.context, caller: { ...fixture.caller, workflowId: iterationId } };
     const shipped = { actor: "project-manager", workflow: request.workflow, operationId: request.operationId };
-    const committed = await registerShippedCatalogExecution(context, { ...shipped, expected: fixture.rootToken });
+    const committed = await registerShippedExecution(context, { ...shipped, expected: fixture.rootToken });
     const accepted = await footprint(fixture.context);
 
     // The reviewed documents are removed after the commit: the recorded
@@ -507,14 +487,14 @@ describe("execution-registration", () => {
     // committed intent already proved (I-000868).
     rmSync(join(fixture.context.harnessDir, "delivery-compass.md"));
     rmSync(join(fixture.context.harnessDir, "plans", `${iterationId}-plan.md`));
-    expect(await registerShippedCatalogExecution(context, { ...shipped, expected: fixture.rootToken })).toEqual(committed);
+    expect(await registerShippedExecution(context, { ...shipped, expected: fixture.rootToken })).toEqual(committed);
     expect(await commitExecutionRegistration(context, { ...request, expected: fixture.rootToken })).toEqual(committed);
     expect(await footprint(fixture.context)).toEqual(accepted);
 
     // A NEW operation id against the missing documents is still refused, and
     // the refusal writes nothing.
     const refusal = await refusalOf(() =>
-      registerShippedCatalogExecution(context, { ...shipped, operationId: "op-deleted-docs-new" }),
+      registerShippedExecution(context, { ...shipped, operationId: "op-deleted-docs-new" }),
     );
     expect(refusal.code).toBe("coordination.invalid-input");
     expect(await footprint(fixture.context)).toEqual(accepted);
@@ -525,14 +505,14 @@ describe("execution-registration", () => {
     const reviewed = planRequest({ context: fixture.context, operationId: "op-plan-document-deleted" });
     const context: ExecutionContext = { ...fixture.context, caller: fixture.caller };
     const shipped = { actor: "project-manager", workflow: reviewed.workflow, operationId: reviewed.operationId };
-    const committed = await registerShippedCatalogExecution(context, { ...shipped, expected: fixture.rootToken });
+    const committed = await registerShippedExecution(context, { ...shipped, expected: fixture.rootToken });
     const accepted = await footprint(fixture.context);
 
     // The lost-response retry arrives after the selected plan document was
     // removed: the recorded operation still returns its receipt instead of
     // re-proving a document the committed intent already proved (I-000868).
     rmSync(join(fixture.context.harnessDir, "plans", `${PLAN_ID}.md`));
-    expect(await registerShippedCatalogExecution(context, { ...shipped, expected: fixture.rootToken })).toEqual(committed);
+    expect(await registerShippedExecution(context, { ...shipped, expected: fixture.rootToken })).toEqual(committed);
     expect(
       await commitExecutionRegistration(
         { ...fixture.context, caller: fixture.caller },
@@ -544,7 +524,7 @@ describe("execution-registration", () => {
     // A NEW operation id has no receipt to replay, so it must still prove the
     // document: the missing file refuses and nothing is written.
     const refusal = await refusalOf(() =>
-      registerShippedCatalogExecution(context, { ...shipped, operationId: "op-plan-document-deleted-new" }),
+      registerShippedExecution(context, { ...shipped, operationId: "op-plan-document-deleted-new" }),
     );
     expect(refusal.code).toBe("plan-path.not-a-file");
     expect(await footprint(fixture.context)).toEqual(accepted);
@@ -555,20 +535,20 @@ describe("execution-registration", () => {
     const reviewed = planRequest({ context: fixture.context, operationId: "op-plan-document-changed" });
     const context: ExecutionContext = { ...fixture.context, caller: fixture.caller };
     const shipped = { actor: "project-manager", workflow: reviewed.workflow, operationId: reviewed.operationId };
-    const committed = await registerShippedCatalogExecution(context, { ...shipped, expected: fixture.rootToken });
+    const committed = await registerShippedExecution(context, { ...shipped, expected: fixture.rootToken });
     const accepted = await footprint(fixture.context);
 
     // The document is rewritten after the commit: the committed operation still
     // replays, because the H1 constraint belongs to new registrations only.
     writePlanDocument(fixture.context.harnessDir, PLAN_ID, "A rewritten heading");
-    expect(await registerShippedCatalogExecution(context, { ...shipped, expected: fixture.rootToken })).toEqual(committed);
+    expect(await registerShippedExecution(context, { ...shipped, expected: fixture.rootToken })).toEqual(committed);
     expect(await footprint(fixture.context)).toEqual(accepted);
 
     // A NEW operation id against that document is refused as the title
     // constraint, and it is reported BEFORE the stale root token the retry
     // still carries (the repair restates the request, not the token).
     const refusal = await refusalOf(() =>
-      registerShippedCatalogExecution(context, { ...shipped, operationId: "op-plan-document-changed-new", expected: fixture.rootToken }),
+      registerShippedExecution(context, { ...shipped, operationId: "op-plan-document-changed-new", expected: fixture.rootToken }),
     );
     expect(refusal.code).toBe("workflow.register.title-constraint");
     expect(await footprint(fixture.context)).toEqual(accepted);
@@ -588,9 +568,9 @@ describe("execution-registration", () => {
       { ...withProjects, expected: fixture.rootToken },
     );
 
-    // The execution snapshot is the authority for the declared project set: no
-    // catalog relation records it any more, so every id must be persisted here
-    // and readable through the public state read.
+    // The execution snapshot is the authority for the declared project set, so
+    // every id must be persisted here and readable through the public state
+    // read.
     const state = await readExecutionState(fixture.context);
     const snapshot = state.data.workflows.find((workflow) => workflow.state.id === iterationId)?.state;
     expect(snapshot?.project).toBe("engine");
@@ -669,12 +649,12 @@ describe("execution-registration", () => {
     // identity is its own spelling, and both producers replay the receipt.
     rmSync(compassPath);
     expect(await commitExecutionRegistration(context, { ...request, expected: fixture.rootToken })).toEqual(committed);
-    expect(await registerShippedCatalogExecution(context, { ...shipped, expected: fixture.rootToken })).toEqual(committed);
+    expect(await registerShippedExecution(context, { ...shipped, expected: fixture.rootToken })).toEqual(committed);
     expect(await footprint(fixture.context)).toEqual(accepted);
 
     // A NEW operation id against the dangling alias is still refused.
     const refusal = await refusalOf(() =>
-      registerShippedCatalogExecution(context, { ...shipped, operationId: "op-iteration-compass-alias-replay-new" }),
+      registerShippedExecution(context, { ...shipped, operationId: "op-iteration-compass-alias-replay-new" }),
     );
     expect(refusal.code).toBe("coordination.invalid-input");
     expect(await footprint(fixture.context)).toEqual(accepted);
@@ -974,7 +954,7 @@ describe("execution-registration \u2014 recovery-first registration", () => {
     const fixture = await activeFixture("shipped-registration");
     const reviewed = planRequest({ context: fixture.context, operationId: "unused-shipped-operation" });
     const context: ExecutionContext = { ...fixture.context, caller: fixture.caller };
-    const receipt = await registerShippedCatalogExecution(context, {
+    const receipt = await registerShippedExecution(context, {
       actor: "project-manager",
       workflow: reviewed.workflow,
       expected: fixture.rootToken,
@@ -994,11 +974,11 @@ describe("execution-registration \u2014 recovery-first registration", () => {
     // registration advances the root, so a retry carrying it is exactly the case
     // that must replay through the recorded receipt, not be judged stale.
     const constraints = { actor: "project-manager", workflow: reviewed.workflow, expected: fixture.rootToken };
-    const accepted = await registerShippedCatalogExecution(context, constraints);
+    const accepted = await registerShippedExecution(context, constraints);
     const registered = await footprint(fixture.context);
     expect(registered).toMatchObject({ root_revision: 2, operations: 1 });
 
-    expect(await registerShippedCatalogExecution(context, constraints)).toEqual(accepted);
+    expect(await registerShippedExecution(context, constraints)).toEqual(accepted);
     expect(await footprint(fixture.context)).toEqual(registered);
     expect(noJsonRegistrationFiles(fixture.workspace)).toBe(true);
   });
@@ -1007,12 +987,12 @@ describe("execution-registration \u2014 recovery-first registration", () => {
     const fixture = await activeFixture("shipped-registration-stale");
     const first = planRequest({ context: fixture.context, operationId: "op-shipped-first" });
     const context: ExecutionContext = { ...fixture.context, caller: fixture.caller };
-    await registerShippedCatalogExecution(context, { actor: "project-manager", workflow: first.workflow });
+    await registerShippedExecution(context, { actor: "project-manager", workflow: first.workflow });
 
     const second = planRequest({ context: fixture.context, operationId: "op-shipped-second", workflowId: WORKFLOW_ID_ALT });
     const secondContext: ExecutionContext = { ...fixture.context, caller: { ...fixture.caller, workflowId: WORKFLOW_ID_ALT } };
     const staleRoot = await refusalOf(() =>
-      registerShippedCatalogExecution(secondContext, {
+      registerShippedExecution(secondContext, {
         actor: "project-manager",
         workflow: second.workflow,
         expected: fixture.rootToken,
@@ -1021,10 +1001,9 @@ describe("execution-registration \u2014 recovery-first registration", () => {
     expect(staleRoot.code).toBe("execution.stale-token");
     expect(staleRoot.message).toContain("mstar status validate");
 
-    // The current token is the only constraint a new operation needs: the
-    // registration carries no catalog revision to restate.
+    // The current token is the only constraint a new operation needs.
     const current = await readExecutionState(fixture.context);
-    const accepted = await registerShippedCatalogExecution(secondContext, {
+    const accepted = await registerShippedExecution(secondContext, {
       actor: "project-manager",
       workflow: second.workflow,
       expected: current.token,

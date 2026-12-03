@@ -1,15 +1,14 @@
 /**
  * Engine compound module — knowledge-doc frontmatter schema validation,
- * reference existence checks, knowledge catalog completeness, and
- * Maintain scope guarding.
+ * reference existence checks, knowledge corpus completeness, and Maintain scope
+ * guarding.
  *
  * Spec sources (cited per test): skills/mstar-doc-corpus/references/schema.yaml
  * (required/optional fields, track rules),
  * skills/mstar-doc-corpus/references/category-mapping.md
  * (problem_type → category directory),
- * mstar-knowledge SKILL.md (`## Workflow — Capture`) Phase 6 (the knowledge
- * index duty is now the
- * catalog-completeness query, state-projection contract §4), and
+ * mstar-knowledge SKILL.md (`## Workflow — Capture`) Phase 6 (every knowledge
+ * body is validated directly; Git holds the corpus) and
  * mstar-knowledge SKILL.md (`## Workflow — Maintain`) (scope SSOT:
  * knowledge/**,
  * knowledge/README.md, and CONCEPTS.md).
@@ -21,16 +20,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
-  assertKnowledgeCatalogCompleteness,
+  assertKnowledgeDocumentCompleteness,
   compoundRefreshScope,
   referenceExists,
   scopeGuard,
   validateSchemaYaml,
 } from "../src/compound.js";
-import { registerCatalogEntity } from "../src/catalog.js";
 import { resolveKnowledgeDir } from "../src/path.js";
 import { createFsStore } from "../src/store.js";
-import { ensureCollaborationAuthority } from "../src/store-activation.js";
 import { initializeStore, type StoreContext } from "../src/store-db.js";
 
 const hasCode = (g: { violations: { code: string }[] }, code: string) =>
@@ -332,69 +329,49 @@ describe("referenceExists", () => {
 });
 
 // ---------------------------------------------------------------------------
-// knowledge catalog completeness — the DB query that replaced the README index
-// (state-projection contract §4)
+// knowledge corpus completeness — every body is read as its own document
 // ---------------------------------------------------------------------------
 
-describe("knowledge catalog completeness — the DB query that replaced the README index", () => {
-  const tmp = mkdtempSync(join(tmpdir(), "engine-compound-idx-"));
+describe("knowledge corpus completeness", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "engine-compound-corpus-"));
   afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
-  /** A workspace with a real `.mstar` harness, knowledge bodies and a store. */
-  async function knowledgeWorkspace(name: string, bodies: string[]): Promise<{ root: string; context: StoreContext }> {
+  /** A workspace with a real `.mstar` harness and knowledge bodies on disk. */
+  function knowledgeWorkspace(name: string, bodies: string[]): { root: string; context: StoreContext } {
     const root = mkdtempSync(join(tmp, name));
     execFileSync("git", ["init", "-q"], { cwd: root, stdio: ["ignore", "ignore", "ignore"] });
-    writeFileSync(
-      join(root, ".mstarc"),
-      `[collaboration]\nmode=local\nrepo_id=fixture-${root.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`,
-    );
-    const harness = join(root, ".mstar");
-    mkdirSync(join(harness, "plans"), { recursive: true });
+    mkdirSync(join(root, ".mstar", "plans"), { recursive: true });
+    const knowledge = join(root, ".agents", "knowledge");
     for (const relative of bodies) {
-      mkdirSync(dirname(join(root, ".agents", "knowledge", relative)), { recursive: true });
-      writeFileSync(join(root, ".agents", "knowledge", relative), "# doc\n");
+      const target = join(knowledge, relative);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, relative === "README.md" || relative === "index.md" ? "# Index\n" : DOC_BUG_GOOD);
     }
-    const context: StoreContext = { harnessDir: harness };
-    const handle = await initializeStore(context);
-    handle.close();
-    await ensureCollaborationAuthority(context);
-    return { root, context };
+    return { root, context: { harnessDir: join(root, ".mstar") } };
   }
 
-  test("catalog discovery: every knowledge body registered → complete without any README", async () => {
-    const { context } = await knowledgeWorkspace("knowledge-ok-", [
-      "runtime-errors/parser-null.md",
-      "best-practices/engine-modules.md",
+  test("every knowledge body validates without any README index or registration", async () => {
+    const { context } = knowledgeWorkspace("knowledge-ok-", [
+      "logic-errors/parser-null.md",
+      "logic-errors/engine-modules.md",
       "README.md",
       "index.md",
     ]);
-    await registerCatalogEntity(context, { kind: "document", id: "doc-parser-null", title: "Parser null", rootKind: "knowledge", relativePath: "runtime-errors/parser-null.md", documentKind: "knowledge" }, { operationId: "reg-doc-1", actor: "compound" });
-    await registerCatalogEntity(context, { kind: "document", id: "doc-engine-modules", title: "Engine modules", rootKind: "knowledge", relativePath: "best-practices/engine-modules.md", documentKind: "knowledge" }, { operationId: "reg-doc-2", actor: "compound" });
     // The index files themselves are not knowledge documents.
-    const result = await assertKnowledgeCatalogCompleteness(context);
+    const result = await assertKnowledgeDocumentCompleteness(context);
     expect(result.ok).toBe(true);
     expect(result.violations).toEqual([]);
   });
 
-  test("catalog discovery: a knowledge body with no catalog row is a gap", async () => {
-    const { context } = await knowledgeWorkspace("knowledge-missing-", ["logic-errors/grammar-regex.md"]);
-    const result = await assertKnowledgeCatalogCompleteness(context);
-    expect(result.ok).toBe(false);
-    const codes = result.violations.map((violation) => violation.code);
-    expect(codes).toEqual(["catalog.discovery.missing-document"]);
-    expect(result.violations[0]!.message).toContain("knowledge/logic-errors/grammar-regex.md");
-  });
-
-  test("catalog discovery: a symlink cycle inside the knowledge dir cannot hang the walk", async () => {
-    const { root, context } = await knowledgeWorkspace("knowledge-cycle-", ["logic-errors/cycle-a.md"]);
+  test("a symlink cycle inside the knowledge dir cannot hang the walk", async () => {
+    const { root, context } = knowledgeWorkspace("knowledge-cycle-", ["logic-errors/cycle-a.md"]);
     const knowledgeDir = join(root, ".agents", "knowledge");
     // Two cycle shapes: a dir → root loop and a self-loop. Both must be skipped
     // as symlinks (bounded walk — the test itself would hang on a
     // follow-everything walker).
     symlinkSync(knowledgeDir, join(knowledgeDir, "logic-errors", "back-to-root"));
     symlinkSync(knowledgeDir, join(knowledgeDir, "self-loop"));
-    await registerCatalogEntity(context, { kind: "document", id: "doc-cycle-a", title: "Cycle A", rootKind: "knowledge", relativePath: "logic-errors/cycle-a.md", documentKind: "knowledge" }, { operationId: "reg-cycle", actor: "compound" });
-    const result = await assertKnowledgeCatalogCompleteness(context);
+    const result = await assertKnowledgeDocumentCompleteness(context);
     expect(result.ok).toBe(true);
   });
 });
