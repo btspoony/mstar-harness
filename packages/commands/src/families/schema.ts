@@ -170,7 +170,12 @@ function commandSchemaDescriptor(definition: CommandDefinition): CommandSchemaDe
   const input = {
     ...jsonSchema,
     required,
-    ...(definition.inputDependencies === undefined ? {} : { dependentRequired: definition.inputDependencies }),
+    ...(definition.inputDependencies === undefined ? {} : {
+      dependentRequired: Object.fromEntries(definition.inputDependencies.members.map((member) => [
+        member,
+        definition.inputDependencies!.members.filter((peer) => peer !== member),
+      ])),
+    }),
     "x-mstar-requirements": requirements,
   };
   const properties = jsonSchema.properties !== null && typeof jsonSchema.properties === "object"

@@ -852,9 +852,8 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
       // triple check stays the runtime enforcement.
       ...(verb === "complete" ? {
         inputDependencies: {
-          deliveryBaseSha: ["deliveryResultSha", "deliveryLayerRef"],
-          deliveryResultSha: ["deliveryBaseSha", "deliveryLayerRef"],
-          deliveryLayerRef: ["deliveryBaseSha", "deliveryResultSha"],
+          members: ["deliveryBaseSha", "deliveryResultSha", "deliveryLayerRef"],
+          when: "delivery group deliveryBaseSha+deliveryResultSha+deliveryLayerRef: all three on the iteration route, or all three omitted on a non-iteration route",
         },
       } : {}),
       payloads: Object.fromEntries(

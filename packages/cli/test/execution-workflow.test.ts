@@ -423,6 +423,20 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect(replayedFields).toEqual(committedFields);
   });
 
+  test("the retired integration-worktree verb and schema id are refused as unknown", async () => {
+    const fixture = await activeFixture("mstar-workflow-retired-verb");
+    const retiredVerb = runCli(
+      ["workflow", "integration-worktree", "--workflow", WORKFLOW_ID, "--path", fixture.root],
+      fixture,
+      coordinatorIdentity(),
+    );
+    expect(retiredVerb.exitCode).toBe(2);
+    expect(String(jsonOf(retiredVerb).message)).toContain("unknown command 'integration-worktree'");
+    const retiredSchema = runCli(["schema", "--command", "workflow.integration-worktree"], fixture);
+    expect(retiredSchema.exitCode).toBe(2);
+    expect(String(jsonOf(retiredSchema).message)).toContain('unknown command id "workflow.integration-worktree"');
+  });
+
   test("the terminal lifecycle is atomic and the retired file close has no active route", async () => {
     const fixture = await activeFixture("mstar-workflow-terminal");
     const identity = coordinatorIdentity();

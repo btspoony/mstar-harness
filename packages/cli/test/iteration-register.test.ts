@@ -396,9 +396,6 @@ describe("mstar iteration register", () => {
       variants.push([...base, "--row", '["p1"]']);
       variants.push([...base, "--row", "42"]);
       // Parser-class failures reach the CommanderError → exit 2 handler.
-      // The retired integration anchor has no alias: the flag the previous
-      // model required is an unknown option, never a second spelling.
-      variants.push([...base, "--branch-integration", "feature/integrate"]);
       variants.push([...base, "--unknown-flag"]);
       variants.push(["iteration", "register", "--workflow"]);
       variants.push([...base, "excess-argument"]);
@@ -407,6 +404,11 @@ describe("mstar iteration register", () => {
         const result = runCli(args);
         if (result.exitCode !== 2) throw new Error(`expected usage for ${args.join(" ")}, got: ${result.stdout}`);
       }
+      // The retired integration anchor has no alias: the flag the previous model
+      // required is an unknown option, and the diagnostic names it.
+      const retired = runCli([...base, "--branch-integration", "feature/integrate"]);
+      expect(retired.exitCode).toBe(2);
+      expect(message(retired)).toContain("unknown option '--branch-integration'");
       expect(existsSync(root)).toBe(false);
       expect(existsSync(snapshot)).toBe(false);
 

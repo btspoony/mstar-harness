@@ -672,6 +672,16 @@ describe("folded MCP command families", () => {
     });
   });
 
+  test("the folded plan complete line states the delivery group and where it binds", async () => {
+    await withClient(async (_client, tools) => {
+      const plan = tools.find((tool) => tool.name === "mstar_plan");
+      expect(plan?.description).toContain("- complete:");
+      expect(plan?.description).toContain("delivery group deliveryBaseSha+deliveryResultSha+deliveryLayerRef");
+      expect(plan?.description).toContain("all three on the iteration route");
+      expect(plan?.description).toContain("all three omitted on a non-iteration route");
+    });
+  });
+
   /**
    * A re-take is a recorded product decision, not a mechanical re-measure;
    * the same instruction rides the assertion message so it is what a failing

@@ -236,7 +236,11 @@ function familyDescription(
     const requirement = alternatives.length > 0
       ? `exactly one of ${alternatives.join(", ")}`
       : required.length === 0 ? "no required fields" : required.join(", ");
-    lines.push(`- ${actions[index]}: ${requirement}${payload}`);
+    // A cross-field group the flat union cannot express (its members are not
+    // unconditionally required) still rides the one line that owns that action.
+    const group = member.definition.inputDependencies;
+    const groupNote = group === undefined ? "" : `; ${group.when}`;
+    lines.push(`- ${actions[index]}: ${requirement}${payload}${groupNote}`);
   });
   // A field the family cannot publish without contradicting one of its actions
   // is named here instead: the caller still learns it exists, and the per-action
