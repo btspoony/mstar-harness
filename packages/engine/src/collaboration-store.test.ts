@@ -6704,6 +6704,23 @@ function compositeKeyOf(context: StoreContext, operationId: string): {
   }
 }
 
+/** The current observation revision and selector commit of the fixture project. */
+function observationState(dbPath: string): { revision: number; selectorCommit: string } {
+  const db = new DatabaseSync(dbPath);
+  try {
+    const row = db
+      .prepare(
+        "select o.revision as revision, b.selector_commit as selector from remote_observations o " +
+          "join remote_bindings b on b.generation = o.generation and b.project_key = o.project_key " +
+          "where o.project_key = 'fixture-project'",
+      )
+      .get() as { revision?: unknown; selector?: unknown };
+    return { revision: Number(row.revision), selectorCommit: String(row.selector) };
+  } finally {
+    db.close();
+  }
+}
+
 /** Record one Git pin on the remote workflow's plan input row. */
 function setExecutionPin(context: StoreContext, planId: string, pin: unknown): void {
   const db = new DatabaseSync(storeDbPath(context));
@@ -6847,6 +6864,89 @@ describe("remote composite flows", () => {
     expect(await intentPhases(cache.context, "residual-remote-durable")).toEqual(["confirmed"]);
     expect(outboxRows(cache.dbPath)).toHaveLength(1);
   });
+
+  test("a two-entry remote batch refuses to freeze the absent child under an unprovable pin", async () => {
+    const cache = await outboxCache("composite-remote-partial-batch");
+    const workflow = await remoteExecutionWorkflow(cache);
+    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
+    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
+    const request = {
+      planId: workflow.planId,
+      operationId: "residual-remote-partial-batch",
+      operation: { kind: "residual-add" as const, entries: [residualEntry("batch-1"), residualEntry("batch-2")] },
+      expected: workflow.planToken,
+      session: workflow.session,
+    };
+
+    // Interrupt the second child's freeze: the reservation keeps one durable
+    // intent and one absent child.
+    let admissions = 0;
+    setRemoteReplayAdmissionGapForTest(() => {
+      admissions += 1;
+      if (admissions === 2) throw new Error("simulated provider freeze interruption");
+    });
+    let interrupted: { code?: string };
+    try {
+      interrupted = await refusalOf(() => residualAddExecutionPlan(execution, request));
+    } finally {
+      setRemoteReplayAdmissionGapForTest(undefined);
+    }
+    expect(interrupted.code).toBe("collaboration.operation-partial");
+    const key = compositeKeyOf(cache.context, "residual-remote-partial-batch");
+    const first = remoteCompositeEntryOperationId(key, 0);
+    const second = remoteCompositeEntryOperationId(key, 1);
+    expect(outboxRows(cache.dbPath).map((row) => row.operation_id)).toEqual([first]);
+    expect(outboxStateOf(cache.dbPath, first)).toBe("enqueued");
+
+    // The durable first child must not authorize freezing its absent sibling.
+    setExecutionPin(cache.context, workflow.planId, { commit: "f".repeat(40), inputs: [] });
+    const refused = await refusalOf(() => residualAddExecutionPlan(execution, request));
+    expect(refused.code).toBe("execution.input-pin-conflict");
+    expect(outboxRows(cache.dbPath).map((row) => row.operation_id)).toEqual([first]);
+
+    // A provable pin lets the same reservation freeze only the absent child.
+    setExecutionPin(cache.context, workflow.planId, { commit: cache.commit, inputs: [] });
+    const resumed = await refusalOf(() => residualAddExecutionPlan(execution, request));
+    expect(resumed.code).toBe("collaboration.operation-partial");
+    expect(outboxRows(cache.dbPath).map((row) => row.operation_id).sort()).toEqual([first, second].sort());
+  }, 20_000);
+
+  test("a two-entry remote batch whose children are all durable finalizes under an unprovable pin", async () => {
+    const cache = await outboxCache("composite-remote-whole-batch");
+    const workflow = await remoteExecutionWorkflow(cache);
+    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
+    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
+    const request = {
+      planId: workflow.planId,
+      operationId: "residual-remote-whole-batch",
+      operation: { kind: "residual-add" as const, entries: [residualEntry("whole-1"), residualEntry("whole-2")] },
+      expected: workflow.planToken,
+      session: workflow.session,
+    };
+
+    const queued = await refusalOf(() => residualAddExecutionPlan(execution, request));
+    expect(queued.code).toBe("collaboration.operation-partial");
+    const key = compositeKeyOf(cache.context, "residual-remote-whole-batch");
+    const first = remoteCompositeEntryOperationId(key, 0);
+    const second = remoteCompositeEntryOperationId(key, 1);
+    expect(outboxRows(cache.dbPath)).toHaveLength(2);
+
+    // Every child is durable: the whole batch is recovered and finalized as-is.
+    setExecutionPin(cache.context, workflow.planId, { commit: "f".repeat(40), inputs: [] });
+    await confirmIntent(cache, first, "77777777-7777-4777-8777-777777777777");
+    // Confirming one child invalidates the project base, so the second dispatch
+    // runs on the next observation a host would record before sending.
+    const state = observationState(cache.dbPath);
+    await ingestRemoteObservation(
+      cache.context,
+      observation(positiveCheck(), { selectorCommit: state.selectorCommit, generation: 3, expectRevision: state.revision }),
+    );
+    await confirmIntent(cache, second, "88888888-8888-4888-8888-888888888888");
+    const completed = await residualAddExecutionPlan(execution, request);
+    expect(completed.operationId).toBe("residual-remote-whole-batch");
+    expect(await intentPhases(cache.context, "residual-remote-whole-batch")).toEqual(["confirmed"]);
+    expect(outboxRows(cache.dbPath)).toHaveLength(2);
+  }, 20_000);
 
   test("a remote residual-close checks the plan link and the admitted revision before freezing", async () => {
     const cache = await outboxCache("composite-residual-close");

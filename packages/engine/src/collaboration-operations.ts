@@ -1152,23 +1152,26 @@ function outstandingRecovery(entry: RemoteIntent, leaf: RemoteIntentRead | undef
 }
 
 /**
- * Whether any identity this composite would freeze already holds a durable
- * remote intent. An unreadable lane proves nothing either way, so it is
- * reported as not durable: the freeze attempt itself surfaces the real failure.
+ * Whether EVERY identity this composite would freeze already holds a durable
+ * remote intent. Only an entirely durable batch is recovery; one durable child
+ * never authorizes freezing its absent siblings. An unreadable lane or an empty
+ * identity list proves nothing either way, so both report not durable: the
+ * freeze attempt itself surfaces the real failure.
  */
-async function remoteIntentsAlreadyFrozen(
+async function remoteIntentsAllFrozen(
   context: StoreContext,
   operationIds: readonly string[],
 ): Promise<boolean> {
+  if (operationIds.length === 0) return false;
   for (const operationId of operationIds) {
     try {
       await readRemoteIntent(context, operationId);
-      return true;
     } catch (error) {
-      if (codeOf(error) !== "remote.intent-not-found") return false;
+      if (codeOf(error) === "remote.intent-not-found") return false;
+      return false;
     }
   }
-  return false;
+  return true;
 }
 
 async function runRemoteComposite<T>(
@@ -1191,11 +1194,11 @@ async function runRemoteComposite<T>(
     });
   }
   // A retained reservation alone does not prove a provider intent is durable:
-  // it may have failed BEFORE freezing. A resume that would newly freeze an
-  // intent must still prove the admitted execution facts; an already durable or
-  // confirmed intent is recovered and finalized as-is, never re-frozen, so it
-  // needs no proof.
-  if (effects.verify !== undefined && !(await remoteIntentsAlreadyFrozen(context, effects.remoteIds?.(intent) ?? []))) {
+  // it may have failed BEFORE freezing, or after freezing only SOME children of
+  // a batch. The proof therefore runs unless the WHOLE batch is already durable;
+  // a durable child never authorizes freezing its absent siblings. A fully
+  // durable batch is recovered and finalized as-is, never re-frozen.
+  if (effects.verify !== undefined && !(await remoteIntentsAllFrozen(context, effects.remoteIds?.(intent) ?? []))) {
     effects.verify();
   }
   let remoteIntents: readonly RemoteIntent[] | null;
