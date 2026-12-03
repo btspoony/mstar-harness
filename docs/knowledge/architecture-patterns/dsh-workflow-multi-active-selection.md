@@ -29,7 +29,7 @@ The active set legally holds N>1 active lifecycles (operator design intent: para
 Binding order — one resolver (`workflow-selection.ts` `selectActiveWorkflow`), all consumers call it with a `SessionHint` (`cwd` / `sessionId` / `selectedWorkflowId` / `planId`):
 
 1. **Row scope** — a plan row's `metadata.worktree_path` (with a recorded `working_branch`) contains the session cwd.
-2. **Cwd** — session cwd equals/inside the lifecycle's `integration_worktree_path` (realpath when both exist; trailing-sep-guarded prefix otherwise). Collected independently of rung 1: a row-scope match never removes an entry from the cwd candidate set.
+2. **Cwd** — session cwd equals/inside the lifecycle's `delivery_worktree_path` (realpath when both exist; trailing-sep-guarded prefix otherwise). Collected independently of rung 1: a row-scope match never removes an entry from the cwd candidate set.
 3. **Explicit** — session-persisted `selectedWorkflowId` naming an *active* id (terminal ids ignored on the write path). It outranks an inferred rung.
 4. **Plan row named by the operation** — `hint.planId` is a row of exactly one lifecycle (the normal parallel-worktree case: cwd alone can never discriminate).
 5. **Unique active** — `length === 1`, no warning.
