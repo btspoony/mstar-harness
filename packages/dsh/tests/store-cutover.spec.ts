@@ -1,21 +1,4 @@
-/**
- * store-cutover.spec.ts — the dsh host's issue-authority cutover.
- *
- * Every case runs against the REAL engine: a real `node:sqlite` database
- * created by `initializeStore`, real migrations, real issue rows written
- * through the domain verbs (`captureIssue` / `linkIssue`), discovered document
- * files on disk and the real dsh readers and gates. Nothing is mocked and no
- * fixture echoes a canned reader result — the assertions read what the host
- * actually renders and gates.
- *
- * What the cutover has to prove (task brief §Proof):
- * 1. DB issue data and discovered documents are visible with NO live index
- *    and NO live register on disk — the readers never fall back to either.
- * 2. A stale/unavailable PROJECTION is distinguished from a current one.
- * 3. A runtime refusal (below-floor / missing capability) is NOT rendered as
- *    empty findings, and never passes a closure gate.
- * 5. The current phase and the plan rows' recorded scope still come from the JSON execution authority.
- */
+/** see docs/specs/architecture/store-authority.md for the issue-authority cutover under test. */
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { appendFile, mkdir, mkdtemp, rm, symlink, unlink, writeFile } from 'node:fs/promises'
@@ -140,10 +123,6 @@ function stepPayload(messages: unknown[], cwd: string) {
 }
 
 
-/* ===========================================================================
- * 1. The issue authority is visible with no live index/register
- * ========================================================================== */
-
 describe('store cutover — the authority is the store, never the retired files', () => {
   it('renders DB issues and discovered knowledge documents with no register and no README index on disk', async () => {
     const { app, harnessDir } = await storeApp()
@@ -170,7 +149,6 @@ describe('store cutover — the authority is the store, never the retired files'
       ['I-000002', 'nit', 'open nit from the DB'],
     ])
     expect(state.project.openResiduals).toEqual(state.residuals)
-    // The digest came from discovery under the knowledge root — no README.md exists.
     expect(state.knowledge).toEqual({ docCount: 1, categories: ['conventions'] })
     expect(state.storeFacts?.kind).toBe('store')
     expect(state.storeFacts?.completeness).toBe('complete')
@@ -182,9 +160,6 @@ describe('store cutover — the authority is the store, never the retired files'
   it("reads knowledge categories from the root's own repository, not the harness repository", async () => {
     const { app, harnessDir } = await storeApp()
     const root = dirname(harnessDir)
-    // The knowledge root is a DECLARED directory inside a nested checkout, so
-    // discovery reports its documents relative to `nested/`, never to the
-    // harness's own repository — the two prefixes differ.
     await appendFile(join(root, '.mstarc'), '\n[config]\nknowledge_dir = nested/docs/knowledge\n')
     const knowledge = join(root, 'nested', 'docs', 'knowledge')
     await mkdir(join(knowledge, 'conventions'), { recursive: true })
@@ -195,8 +170,6 @@ describe('store cutover — the authority is the store, never the retired files'
     const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
     expect(state).not.toBeNull()
     if (state === null) return
-    // The root-level document declares no category; the categorized one is
-    // `conventions`. A wrong basis would report the path's first segment (`docs`).
     expect(state.knowledge).toEqual({ docCount: 2, categories: ['conventions'] })
   })
 
@@ -868,8 +841,6 @@ describe('collaboration host authority — source combinations and diagnostics',
     expect((register as StatusVetoError).violations.map((violation) => violation.code)).toEqual(['project.register.retired'])
 
     const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
-    // The issue rollup is the collaboration authority's own read; it answers
-    // without an execution store and projects no execution verdict.
     expect(state?.storeFacts).toMatchObject({ kind: 'store', completeness: 'complete', projection: null, diagnostic: null })
     expect(state?.storeFacts?.storeRevision).not.toBeNull()
   })

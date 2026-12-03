@@ -376,11 +376,7 @@ async function gateStatusIntent(
   try {
     if (harnessDir === null) return
     const kind = harnessDocKindOfTarget(harnessDir, target.displayPath)
-    // FW-1/G4b: the store-authority refusal class is decided BEFORE any
-    // document validation and vetoes in BOTH enforcement modes — a hand write
-    // of the store database, or of a retired/unreadable-authority register,
-    // is an authority invariant no enforcement flag governs. The pre-activation
-    // legacy register route returns no refusals and keeps the document path below.
+    // see docs/specs/architecture/store-authority.md § Read/write refusal surface.
     const authorityRefusals = await storeAuthorityRefusals({
       resolvedHarnessDir: harnessDir,
       directKind: kind,

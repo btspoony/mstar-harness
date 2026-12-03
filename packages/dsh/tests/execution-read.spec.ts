@@ -1,20 +1,4 @@
-/**
- * execution-read.spec.ts — §5 source readiness of the dsh host (plan S4).
- *
- * The dsh gates select the lifecycle their verdict is about from the root
- * `status.json` registry and the workflow snapshots. While the control
- * harness's EXECUTION authority is ACTIVE both documents are retired as a
- * source, so the selection has to come from the DB adapter
- * (`readExecutionWorkflowSource` → `readExecutionAuthority`) with explicit
- * identities — never a newest/only guess and never a fallback to the retired
- * bytes — and a write to a retired coordination document has to be refused
- * unconditionally (canonical path and symlink alias alike).
- *
- * Every case runs against the REAL engine: a real `node:sqlite` database
- * created by `initializeStore` / `initializeExecutionAuthority`, the workflow
- * through `createExecutionWorkflow`, and the real dsh readers/gates. Nothing is
- * mocked and no fixture echoes a canned reader result.
- */
+/** see packages/dsh/README.md § Execution read route for the source readiness under test. */
 import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'

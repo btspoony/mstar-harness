@@ -1,24 +1,4 @@
-/**
- * project family — the project↔provider correspondence verb
- * (binding-config plan Task 5).
- *
- * `mstar project bind --project <id> --provider linear --remote-project <name-or-id>`
- * records which external project a store project mirrors. The connection facts
- * (`workspace`, `team`) are NOT flags: they are read from the repo's `.mstarc`
- * `[linear]` connection block, so a repo names them in exactly one place
- * (compass D2). A Linear project name is never a `.mstarc` key.
- *
- * Refusals carry the contract's `linear.*` vocabulary and a recovery the
- * operator can run through a documented entry:
- * - `linear.provider-disabled` — the provider is not enabled in `.mstarc`
- *   (including a provider other than `linear`, the only one this iteration knows)
- * - `linear.project-unregistered` — the project has no collaboration project row
- *   (emitted by the engine)
- * - `linear.rebind-refused` — the project already mirrors a different remote
- *   project (emitted by the engine)
- * - `linear.binding-incomplete` / `linear.mode-refused` — the `.mstarc` block
- *   itself is invalid (emitted by `parseLinearBinding`)
- */
+/** see docs/specs/architecture/collaboration-authority.md for the project↔provider bind contract. */
 import { refusalEnvelope } from "../envelope.js";
 import { engineErrorFacts } from "./family-refusal.js";
 import { SddScriptError } from "@mstar-harness/engine";

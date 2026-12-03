@@ -1230,17 +1230,6 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
       }
       const harnessDir = resolveProcessHarnessDir(context.cwd, input.harness);
       if (harnessDir === null) return refusalEnvelope({ command: "iteration.register", status: "usage", code: "command.invalid-input", exitCode: 2, message: "harness dir not found; supply harness" });
-      // The producer's request fingerprint is the caller's spelling, so this
-      // transport hands `--compass-ref` through unchanged: canonicalization
-      // follows symlinks, and settling it here would move the fingerprint of a
-      // committed alias once its target is deleted, turning its retry into a
-      // refusal. Containment is the PRODUCER's post-replay proof: it resolves
-      // the pointer against the real harness root, so an absolute pointer under
-      // a symlinked `--harness` and an external alias onto an in-root compass
-      // are accepted, while a genuinely escaping pointer is still refused for a
-      // new registration (I-000868, PR #578).
-      // `--project` is repeatable: the first value stays the snapshot's project
-      // record and every value is recorded on it as the iteration's project set.
       const projects = input.project === undefined ? undefined : Array.isArray(input.project) ? input.project : [input.project];
       const workflow: RegistrationWorkflow = { kind: "iteration", workflowId: input.workflow, options: { harnessDir, compassRef: input.compassRef, branch: { base: input.branchBase, integration: input.branchIntegration, target: input.branchTargetIteration }, rows: rows as never[], ...(projects === undefined ? {} : { projects }), ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }) } };
       const identity = withLeafSeat(

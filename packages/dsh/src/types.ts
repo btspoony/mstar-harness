@@ -81,14 +81,6 @@ export interface MstarEngineStatusPayload {
    * steering compass resolve (the `mstar iteration gate` tool result shape).
    */
   readonly iteration?: MstarIterationGateView
-  /**
-   * Workspace-state digest section (the fields of {@link MstarHarnessState}):
-   * the plan registry, the open-residual rollup and detail, branch/policy
-   * anchors, row scopes, the project rollup, the knowledge document digest, the
-   * steering compass direction one-liner and the agent-flow ledger view.
-   * Null when the workspace has no harness dir or no readable workspace
-   * catalog (the state lines are absent).
-   */
   readonly state: MstarHarnessState | null
 }
 
@@ -340,7 +332,6 @@ export interface MstarHarnessState {
   readonly integrationWorktreePath: string | null
   /** Plan rows' own recorded writable scope (worktree + branch). */
   readonly rowScopes: readonly HarnessRowScopeView[]
-  /** Knowledge document digest (docs count + categories) from direct discovery, null when the store could not be read. */
   readonly knowledge: { readonly docCount: number; readonly categories: readonly string[] } | null
   /**
    * The open-item authority disclosure: where `residuals` / `residualFindings`

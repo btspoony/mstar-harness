@@ -56,13 +56,7 @@ function taskDispatchEntries(input: unknown): DispatchEntry[] {
   return flat !== null && flat.task !== "" ? [flat] : [];
 }
 
-// ---------------------------------------------------------------------------
-// Gate 1b — collaboration authority paths (store.db + retired registers)
-// ---------------------------------------------------------------------------
-
-/** Refusal codes for the authority paths (G4b). Their vocabulary mirrors the
- * frozen store/register families: `store.*` for the authority database,
- * `project.register.*` for the retired register document. */
+/** see docs/specs/architecture/store-authority.md § Read/write refusal surface for the authority refusal codes. */
 const STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
 const STORE_AUTHORITY_UNAVAILABLE_CODE = "store.authority-unavailable";
 const REGISTER_RETIRED_CODE = "project.register.retired";

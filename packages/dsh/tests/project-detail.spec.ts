@@ -45,9 +45,7 @@ describe('project detail — the milestone body, one feature, Issues the default
     expect(markup).toContain('data-ms-screen="project-detail"')
     expect(markup).toContain(uiEn.projectDetail.milestones.milestonesHeading)
     expect(markup).toContain(uiEn.projectDetail.features.issues)
-    // No tab, route or label named roadmap survives.
     expect(markup).not.toContain('Roadmap')
-    // Issues is the default feature: the project's issue list IS the body under it.
     expect(markup).toContain('a project issue')
   })
 })

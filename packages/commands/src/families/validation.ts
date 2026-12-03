@@ -1468,13 +1468,6 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
         const violations: Violation[] = [...validateSchemaYaml(readFileSync(docPath, "utf8")).violations];
         if (input.knowledgeDir !== undefined) {
           const knowledgeDir = absolute(context.cwd, input.knowledgeDir);
-          // Corpus validation reads the knowledge bodies directly, so the check
-          // needs the process harness this invocation belongs to in order to know
-          // which directory IS the knowledge corpus: the root the launcher pinned
-          // for the session first (a pinned MCP server must not fall back to the
-          // cwd's harness), then the same process probe the CLI performs.
-          // FAIL-CLOSED: without a resolvable root, report the refusal instead of
-          // a corpus verdict the command cannot make.
           const harnessDir = context.controlRoot ?? resolveProcessHarnessDir(context.cwd);
           if (harnessDir === null) {
             violations.push({
@@ -1485,13 +1478,6 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
               fix: "run this command from the repository that owns the fixed harness root (<main worktree>/.mstar), or omit --knowledge-dir to validate only this document",
             });
           } else {
-            // Discovery reads ONE root: the harness-resolved knowledge root. Its
-            // verdict is that root's, so it is not a verdict about any other
-            // directory as a knowledge store — answering a caller's other
-            // directory with it reports a different question as if it were the
-            // named one's. Only the configured root ITSELF is proven, normalized:
-            // a symlinked or `./`-spelled equal path compares equal, a
-            // subdirectory does not.
             const checkoutRoot = probeCheckoutRoot(context.cwd);
             const storeContext = { harnessDir, ...(checkoutRoot === null ? {} : { checkoutRoot }) };
             const configuredRoot = storeRootDir(storeContext, "knowledge");
