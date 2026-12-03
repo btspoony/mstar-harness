@@ -1,6 +1,6 @@
 /**
  * Engine compound module — knowledge-doc frontmatter schema validation,
- * reference existence checks, catalog completeness for the knowledge family,
+ * reference existence checks, corpus completeness for the knowledge family,
  * and Maintain scope guarding.
  *
  * Spec sources (all embedded as constants — no runtime skill-file reads):
@@ -10,8 +10,8 @@
  * - skills/mstar-doc-corpus/references/category-mapping.md: problem_type → category
  *   directory mapping (rule 1: category must match the directory name).
  * - mstar-knowledge SKILL.md (`## Workflow — Capture`) Phase 6: the knowledge
- *   index duty is now a catalog-completeness query over `store.db`
- *   (state-projection contract §4); the README table is not a register.
+ *   index duty is discharged by discovery itself — Git holds every body, so a
+ *   document is complete by existing and by meeting this schema.
  * - mstar-knowledge SKILL.md (`## Workflow — Maintain`) § 产物与操作路径
  *   (scope SSOT): only
  *   `{KNOWLEDGE_DIR}/**`, `knowledge/README.md`, and
@@ -20,7 +20,7 @@
 import { existsSync, readdirSync, readFileSync, type Dirent } from "node:fs";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { GateResult, ValidationResult } from "./core.js";
-import { assertCatalogCompleteness } from "./iteration.js";
+import { DocumentError, getDocument, listDocuments, type DocumentFailure } from "./documents.js";
 import type { StoreContext } from "./store-db.js";
 
 function violation(severity: ValidationResult["severity"], code: string, message: string, fix?: string): ValidationResult {
@@ -235,19 +235,31 @@ function parseYamlLite(text: string): Record<string, unknown> | null {
  * `tags-too-many` / `invalid-last-updated` / `invalid-related-components`
  */
 export function validateSchemaYaml(frontmatterText: string): GateResult {
-  const violations: ValidationResult[] = [];
   const doc = parseYamlLite(frontmatterText);
   if (doc === null) {
-    violations.push(
-      violation(
-        "medium",
-        "compound.schema.missing-frontmatter",
-        "no `---` YAML frontmatter block found \u2014 knowledge docs must open with the schema.yaml contract (mstar-doc-corpus/references/schema.yaml)",
-        "add the fenced frontmatter with module, date, problem_type, category, severity",
-      ),
-    );
-    return { ok: false, violations };
+    return {
+      ok: false,
+      violations: [
+        violation(
+          "medium",
+          "compound.schema.missing-frontmatter",
+          "no `---` YAML frontmatter block found \u2014 knowledge docs must open with the schema.yaml contract (mstar-doc-corpus/references/schema.yaml)",
+          "add the fenced frontmatter with module, date, problem_type, category, severity",
+        ),
+      ],
+    };
   }
+  const violations = validateSchemaFields(doc);
+  return { ok: violations.length === 0, violations };
+}
+
+/**
+ * The schema.yaml field rules over an already-parsed frontmatter map: the direct
+ * document reader hands its declaration map here, so corpus validation and a
+ * single-document read share one rule set.
+ */
+export function validateSchemaFields(doc: Record<string, unknown>): ValidationResult[] {
+  const violations: ValidationResult[] = [];
 
   const isStr = (v: unknown): v is string => typeof v === "string";
   const missing = (field: string) =>
@@ -367,7 +379,7 @@ export function validateSchemaYaml(frontmatterText: string): GateResult {
     violations.push(violation("low", "compound.schema.invalid-related-components", "optional `related_components` must be a YAML list (schema.yaml optional_fields.related_components)", "list the other components involved"));
   }
 
-  return { ok: violations.length === 0, violations };
+  return violations;
 }
 
 // ---------------------------------------------------------------------------
@@ -501,17 +513,45 @@ export function referenceExists(repoRoot: string, docText: string): ReferenceChe
 }
 
 // ---------------------------------------------------------------------------
-// Knowledge catalog completeness — the DB query that replaced the README index
+// Knowledge corpus completeness — direct document validation
 // ---------------------------------------------------------------------------
 
 /**
- * The knowledge half of the catalog completeness query: every knowledge body
- * under `{KNOWLEDGE_DIR}` must be registered in the catalog. No README table is
- * involved, and a missing/staged store refuses instead of reading as an empty
- * (complete) catalog — see `readCatalogCompleteness` for the exact discipline.
+ * The knowledge half of corpus validation: every body under `{KNOWLEDGE_DIR}` is
+ * a document in its own right, so the check reads each one directly (the Git
+ * document reader) and holds it to the schema.yaml contract. No README table and
+ * no registration step exists.
+ *
+ * An unreadable corpus is never a complete one: discovery reports every root,
+ * subtree and file it could not read, and each report is a high-severity
+ * violation. A document the reader refuses is reported the same way.
  */
-export async function assertKnowledgeCatalogCompleteness(context: StoreContext): Promise<GateResult> {
-  return await assertCatalogCompleteness(context, ["knowledge"]);
+export async function assertKnowledgeDocumentCompleteness(context: StoreContext): Promise<GateResult> {
+  const violations: ValidationResult[] = [];
+  const failures: DocumentFailure[] = [];
+  const documents = listDocuments(context, {
+    rootKinds: ["knowledge"],
+    onFailure: (failure) => failures.push(failure),
+  });
+  for (const failure of failures) {
+    violations.push(
+      violation("high", failure.code, `${failure.path}: ${failure.message}`, "fix the knowledge corpus so discovery can read every location; an unreadable corpus is not a complete one"),
+    );
+  }
+  for (const summary of documents) {
+    let detail;
+    try {
+      detail = getDocument(context, { rootKind: summary.rootKind, path: summary.path });
+    } catch (error) {
+      if (!(error instanceof DocumentError)) throw error;
+      violations.push(violation("high", error.code, `${summary.path}: ${error.message}`, "fix the knowledge document so discovery can read it"));
+      continue;
+    }
+    for (const entry of validateSchemaFields(detail.frontmatter)) {
+      violations.push({ ...entry, message: `${summary.path}: ${entry.message}` });
+    }
+  }
+  return { ok: violations.length === 0, violations };
 }
 
 // ---------------------------------------------------------------------------

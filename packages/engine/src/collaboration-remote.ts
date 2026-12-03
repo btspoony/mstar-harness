@@ -28,7 +28,6 @@ import {
   type CollaborationStoreHandle,
   type IssueRef,
 } from "./collaboration-store.js";
-import { DOCUMENT_KIND_NAMES, type DocumentKind } from "./documents.js";
 import { IssueError, ISSUE_DISPOSITIONS, ISSUE_KINDS, ISSUE_PROVENANCE_KINDS, ISSUE_RELATIONS, ISSUE_SEVERITIES, occurrenceColumns, requireSemanticKey, type CaptureInput } from "./issue.js";
 import { parseIssuePayload } from "./issue-payload-schema.js";
 import {
@@ -143,26 +142,6 @@ export type RemoteMilestone = Readonly<{
   updatedAt: string;
 }>;
 
-export type RemoteCatalogEntity = Readonly<{
-  kind: "project" | "iteration" | "plan" | "document";
-  id: string;
-  title: string;
-  description: string | null;
-  /** see packages/engine/src/collaboration-remote.ts - The catalog's own kind vocabulary, not arbitrary text: the retired value never reaches a DTO. */
-  documentKind: DocumentKind | null;
-  lifecycle: "active" | "archived" | "superseded";
-  revision: number;
-}>;
-
-export type RemoteCatalogLink = Readonly<{
-  fromKind: "project" | "iteration" | "plan" | "document";
-  fromId: string;
-  relation: "belongs-to" | "documents" | "spec-ref" | "knowledge-ref" | "derived-from" | "supersedes";
-  toKind: "project" | "iteration" | "plan" | "document";
-  toId: string;
-  ordinal: number | null;
-}>;
-
 /**
  * note: The MStar subject as it travels in the snapshot. Its interior history is the
  * reviewed subject document the read boundary consumes, so this boundary
@@ -189,29 +168,25 @@ export type RemoteIssue = Readonly<{
   mstar: RemoteMstarIssue | null;
 }>;
 
+/**
+ * note: Provider-backed project identity as the observation carries it. A fresh or
+ * rebuilt cache has no local project row, so the observation itself must be able
+ * to convey what the provider says the project is; nothing here re-introduces a
+ * document registry.
+ */
+export type RemoteProjectIdentityRecord = Readonly<{
+  title: string;
+  description: string | null;
+  lifecycle: "active" | "archived" | "superseded";
+}>;
+
 export type RemoteSnapshotProject = Readonly<{
   projectId: string;
+  identity: RemoteProjectIdentityRecord;
   head: readonly string[] | null;
   binding: ProviderProjectScope;
   milestones: readonly RemoteMilestone[];
-  catalogEntities: readonly RemoteCatalogEntity[];
-  catalogLinks: readonly RemoteCatalogLink[];
 }>;
-
-/**
- * invariant: The ONE place a retired catalog kind is removed from admitted evidence. It runs on the parsed
- * document - never the stored bytes - so both the read boundary and the write/freeze boundary speak the
- * surviving vocabulary while the admitted evidence stays exactly what the predecessor wrote. Identity,
- * revision and registration are untouched; only the retired value changes.
- */
-export function normalizeRetiredDocumentKind(snapshot: RemoteSnapshot): RemoteSnapshot {
-  const project = snapshot.project as unknown as { catalogEntities?: Array<Record<string, unknown>> } | undefined;
-  if (project === undefined || !Array.isArray(project.catalogEntities)) return snapshot;
-  for (const entity of project.catalogEntities) {
-    if (entity.documentKind === "roadmap") entity.documentKind = "other";
-  }
-  return snapshot;
-}
 
 /** note: A complete traversal, or the one known gap that makes this a partial observation. */
 export type SnapshotCoverage =
@@ -556,6 +531,21 @@ function verificationBatch(value: unknown): VerificationBatch {
   };
 }
 
+/**
+ * note: The provider-backed project identity one observation carries: a title, an
+ * optional description and the closed lifecycle vocabulary. It is evidence of what
+ * the provider says, never a local registration.
+ */
+function projectIdentity(value: unknown, path: string): RemoteProjectIdentityRecord {
+  const body = record(value, path);
+  allowOnly(body, path, ["title", "description", "lifecycle"]);
+  return {
+    title: text(body.title, `${path}.title`),
+    description: optionalText(body.description, `${path}.description`),
+    lifecycle: oneOf(body.lifecycle, ["active", "archived", "superseded"], `${path}.lifecycle`),
+  };
+}
+
 function milestone(value: unknown, path: string): RemoteMilestone {
   const body = record(value, path);
   if (Object.hasOwn(body, "target")) invalid(`${path}.target`, '"target" is retired; submit "effortSessions" as null or an integer of at least 1 (a count of standard sessions)');
@@ -568,55 +558,6 @@ function milestone(value: unknown, path: string): RemoteMilestone {
     revision: positiveInteger(body.revision, `${path}.revision`),
     createdAt: instant(body.createdAt, `${path}.createdAt`),
     updatedAt: instant(body.updatedAt, `${path}.updatedAt`),
-  };
-}
-
-const CATALOG_KINDS = ["project", "iteration", "plan", "document"] as const;
-const CATALOG_RELATIONS = [
-  "belongs-to", "documents", "spec-ref", "knowledge-ref", "derived-from", "supersedes",
-] as const;
-
-function catalogEntity(value: unknown, path: string): RemoteCatalogEntity {
-  const body = record(value, path);
-  const documentKind = optionalText(body.documentKind, `${path}.documentKind`);
-  if (documentKind !== null && body.kind !== "document") {
-    invalid(`${path}.documentKind`, "only a document entity carries a document kind");
-  }
-  // see packages/engine/src/collaboration-remote.ts - // invariant: The retired catalog kind is refused by path here, before any write: the project
-  // snapshot's catalog entries carry the same vocabulary the local catalog verbs enforce, so a
-  // retired value cannot re-enter through the remote surface.
-  if (documentKind !== null && !(DOCUMENT_KIND_NAMES as readonly string[]).includes(documentKind)) {
-    invalid(`${path}.documentKind`, `is not a document kind; expected one of ${DOCUMENT_KIND_NAMES.join(", ")}`);
-  }
-  return {
-    kind: oneOf(body.kind, CATALOG_KINDS, `${path}.kind`),
-    id: text(body.id, `${path}.id`),
-    title: text(body.title, `${path}.title`),
-    description: optionalText(body.description, `${path}.description`),
-    documentKind: documentKind as DocumentKind | null,
-    lifecycle: oneOf(body.lifecycle, ["active", "archived", "superseded"], `${path}.lifecycle`),
-    revision: positiveInteger(body.revision, `${path}.revision`),
-  };
-}
-
-function legacyCatalogEntity(value: unknown, path: string): RemoteCatalogEntity {
-  if (isRecord(value) && value.documentKind === "roadmap") {
-    const validated = catalogEntity({ ...value, documentKind: "other" }, path);
-    return { ...validated, documentKind: "roadmap" as RemoteCatalogEntity["documentKind"] };
-  }
-  return catalogEntity(value, path);
-}
-
-function catalogLink(value: unknown, path: string): RemoteCatalogLink {
-  const body = record(value, path);
-  const ordinal = body.ordinal === null ? null : nonNegativeInteger(body.ordinal, `${path}.ordinal`);
-  return {
-    fromKind: oneOf(body.fromKind, CATALOG_KINDS, `${path}.fromKind`),
-    fromId: text(body.fromId, `${path}.fromId`),
-    relation: oneOf(body.relation, CATALOG_RELATIONS, `${path}.relation`),
-    toKind: oneOf(body.toKind, CATALOG_KINDS, `${path}.toKind`),
-    toId: text(body.toId, `${path}.toId`),
-    ordinal,
   };
 }
 
@@ -943,10 +884,11 @@ function snapshot(value: unknown, check: ScopeCheck): RemoteSnapshot {
       `The snapshot describes project ${projectId}, but this submission addresses ${check.projectId}. Nothing was written.`,
     );
   }
-  // see packages/engine/src/collaboration-remote.ts - // invariant: The project document's members are the contract's own. The retired `roadmap` member
-  // is refused by name at its path, and its absence is the only accepted shape - the shape was
-  // revised in place, so the submission stays `version: 1`.
-  allowOnly(project, "submission.snapshot.project", ["projectId", "head", "binding", "milestones", "catalogEntities", "catalogLinks"]);
+  // see packages/engine/src/collaboration-remote.ts - // invariant: The project document's members are the contract's own: provider identity, the
+  // derived head, the verified binding and the admitted milestones. Document identity comes from Git, so
+  // no catalog entry appears here, and the retired `roadmap` member stays refused by name.
+  allowOnly(project, "submission.snapshot.project", ["projectId", "identity", "head", "binding", "milestones"]);
+  const identity = projectIdentity(project.identity, "submission.snapshot.project.identity");
   const binding = projectScope(project.binding, "submission.snapshot.project.binding");
   if (!sameScope(binding, check.scope)) {
     throw new StoreError(
@@ -961,19 +903,6 @@ function snapshot(value: unknown, check: ScopeCheck): RemoteSnapshot {
   if (new Set(milestones.map((entry) => entry.milestoneId)).size !== milestones.length) {
     invalid("submission.snapshot.project.milestones", "must not repeat a milestone id");
   }
-  const catalogEntities = project.catalogEntities === undefined || project.catalogEntities === null
-    ? []
-    : list(project.catalogEntities, "submission.snapshot.project.catalogEntities").map((entry, index) =>
-        legacyCatalogEntity(entry, `submission.snapshot.project.catalogEntities[${index}]`),
-      );
-  if (new Set(catalogEntities.map((entry) => `${entry.kind}:${entry.id}`)).size !== catalogEntities.length) {
-    invalid("submission.snapshot.project.catalogEntities", "must not repeat a (kind, id) pair");
-  }
-  const catalogLinks = project.catalogLinks === undefined || project.catalogLinks === null
-    ? []
-    : list(project.catalogLinks, "submission.snapshot.project.catalogLinks").map((entry, index) =>
-        catalogLink(entry, `submission.snapshot.project.catalogLinks[${index}]`),
-      );
   const issues = list(body.issues, "submission.snapshot.issues").map((entry, index) =>
     remoteIssue(entry, `submission.snapshot.issues[${index}]`),
   );
@@ -1002,11 +931,10 @@ function snapshot(value: unknown, check: ScopeCheck): RemoteSnapshot {
     coverage: coverage(body.coverage, "submission.snapshot.coverage"),
     project: {
       projectId,
+      identity,
       head: project.head === null ? null : digestHead(project.head, "submission.snapshot.project.head"),
       binding,
       milestones,
-      catalogEntities,
-      catalogLinks,
     },
     issues,
   };
@@ -2348,27 +2276,16 @@ function frozenIssueSubject(value: unknown, path: string, errors?: string[]): Re
   };
 }
 
-type EventValidation = "freeze" | "read";
-
 function frozenProjectSubject(
   value: unknown,
   path: string,
   projectKey: string,
   errors: string[] | undefined,
-  validation: EventValidation,
 ): Record<string, unknown> {
   const body = collected(errors, () => record(value, path), {} as Record<string, unknown>);
   if ("head" in body) invalid(`${path}.head`, "is derived and is not frozen");
   if ("binding" in body) invalid(`${path}.binding`, "is supplied by the selected scope");
-  if (validation === "freeze") {
-    for (const member of ["catalogEntities", "catalogLinks"] as const) {
-      if (!(member in body)) continue;
-      const detail = "the document catalog is execution authority and is never written to the provider journal";
-      if (errors === undefined) invalid(`${path}.${member}`, detail);
-      errors.push(`${path}.${member}: ${detail}`);
-    }
-  }
-  allowOnly(body, path, ["projectId", "milestones", "catalogEntities", "catalogLinks"], errors);
+  allowOnly(body, path, ["projectId", "milestones"], errors);
   const projectId = collected(errors, () => text(body.projectId, `${path}.projectId`), "");
   if (projectId !== "" && projectId !== projectKey) {
     const message = `${path}.projectId: must be the event's project`;
@@ -2388,32 +2305,7 @@ function frozenProjectSubject(
     milestones.map((entry) => entry.milestoneId).filter((id): id is string => typeof id === "string" && id !== ""),
     "must not repeat a milestone id",
   );
-  if (validation === "freeze") return { projectId, milestones };
-  const catalogEntities = "catalogEntities" in body
-    ? collected(errors, () => list(body.catalogEntities, `${path}.catalogEntities`), []).map((entry, index) =>
-        collected(errors, () => legacyCatalogEntity(entry, `${path}.catalogEntities[${index}]`), {} as unknown as RemoteCatalogEntity),
-      )
-    : undefined;
-  if (catalogEntities !== undefined) {
-    repeated(
-      "catalogEntities",
-      catalogEntities
-        .filter((entry) => typeof entry.kind === "string" && typeof entry.id === "string")
-        .map((entry) => `${entry.kind}:${entry.id}`),
-      "must not repeat a (kind, id) pair",
-    );
-  }
-  const catalogLinks = "catalogLinks" in body
-    ? collected(errors, () => list(body.catalogLinks, `${path}.catalogLinks`), []).map((entry, index) =>
-        collected(errors, () => catalogLink(entry, `${path}.catalogLinks[${index}]`), {} as unknown as RemoteCatalogLink),
-      )
-    : undefined;
-  return {
-    projectId,
-    milestones,
-    ...(catalogEntities === undefined ? {} : { catalogEntities }),
-    ...(catalogLinks === undefined ? {} : { catalogLinks }),
-  };
+  return { projectId, milestones };
 }
 
 function intentBinding(raw: unknown): RemoteIntentBinding {
@@ -2455,7 +2347,6 @@ function remoteEvent(
   binding: RemoteIntentBinding,
   errors?: string[],
   path = "request.event",
-  validation: EventValidation = "read",
 ): RemoteEvent {
   const body = record(raw, path);
   allowOnly(body, path, ["version", "repoKey", "projectId", "operationId", "parents", "change"], errors);
@@ -2481,7 +2372,7 @@ function remoteEvent(
   let frozen: RemoteEventChange;
   if (kind === "project-replace") {
     allowOnly(change, `${path}.change`, ["kind", "project"], errors);
-    frozen = { kind, project: frozenProjectSubject(change.project, `${path}.change.project`, projectId, errors, validation) };
+    frozen = { kind, project: frozenProjectSubject(change.project, `${path}.change.project`, projectId, errors) };
   } else {
     allowOnly(change, `${path}.change`, ["kind", "issueRef", "mstar"], errors);
     frozen = {
@@ -2647,7 +2538,7 @@ export async function prepareRemoteIntent(
     "binding", "event", "target", "expectedHeads", "executionKey", "origin", "result",
   ]);
   const binding = intentBinding(body.binding);
-  const event = remoteEvent(body.event, binding, undefined, "request.event", "freeze");
+  const event = remoteEvent(body.event, binding, undefined, "request.event");
   const target = intentTarget(body.target, event.change, binding);
   const expectedHeads = digestHead(body.expectedHeads, "request.expectedHeads");
   const origin = body.origin === undefined || body.origin === null ? null : writeOrigin(body.origin, "request.origin");
@@ -4519,7 +4410,6 @@ export async function admitRemoteBatch(
           scope.binding,
           undefined,
           "manifest.milestones",
-          "freeze",
         );
         return { event, target: intentTarget(scope.binding.journalIssueId, event.change, scope.binding), expectedHeads: head };
       }
@@ -4539,7 +4429,6 @@ export async function admitRemoteBatch(
         scope.binding,
         undefined,
         `manifest.issues[${String(position)}]`,
-        "freeze",
       );
       return { event, target: intentTarget(null, event.change, scope.binding), expectedHeads: [] };
     };
@@ -5715,7 +5604,7 @@ function assertDispatchBase(
   let snapshot: RemoteSnapshot | null = null;
   if (scope !== undefined && typeof scope.snapshot_json === "string") {
     try {
-      snapshot = normalizeRetiredDocumentKind(JSON.parse(scope.snapshot_json) as RemoteSnapshot);
+      snapshot = JSON.parse(scope.snapshot_json) as RemoteSnapshot;
     } catch {
       return refuse(`The stored observation of ${row.projectKey} is unreadable.`);
     }
@@ -5995,7 +5884,7 @@ function storedSnapshot(db: StoreDb, generation: number, projectKey: string): Re
   const scope = scopeRow(db, generation, projectKey);
   if (scope === undefined || typeof scope.snapshot_json !== "string") return null;
   try {
-    return normalizeRetiredDocumentKind(JSON.parse(scope.snapshot_json) as RemoteSnapshot);
+    return JSON.parse(scope.snapshot_json) as RemoteSnapshot;
   } catch {
     return null;
   }
@@ -6261,7 +6150,7 @@ export async function prepareRemoteResolution(
     assertFrozenBinding(db, stored.request.binding, conflicted);
     assertAdmittedLane(admittedLane(context), original, stored.request.binding, conflicted, "a reviewed resolution");
     const binding = stored.request.binding;
-    const event = remoteEvent(resolution.event, binding, undefined, "resolution.event", "freeze");
+    const event = remoteEvent(resolution.event, binding, undefined, "resolution.event");
     if (event.operationId !== operationId) {
       invalid("resolution.event.operationId", "must name the resolution's own operation id");
     }
@@ -6594,7 +6483,7 @@ async function readWriteScope(context: StoreContext, projectId: string): Promise
       // see packages/engine/src/collaboration-remote.ts - // invariant: The write path parses the SAME admitted evidence the read path does, so it takes the
       // same normalization: a cache admitted before the retirement must not make this process refuse its
       // own project-replace over a kind it no longer knows.
-      snapshot = normalizeRetiredDocumentKind(JSON.parse(scope.snapshot_json) as RemoteSnapshot);
+      snapshot = JSON.parse(scope.snapshot_json) as RemoteSnapshot;
     } catch {
       throw new StoreError(
         "collaboration.unreadable",
@@ -7150,8 +7039,8 @@ export type RemoteProjectWrite = Readonly<{
 
 /**
  * Freeze one ordinary PROJECT-JOURNAL change (milestones) as a durable remote
- * intent against the observed journal head. Never a local SQL effect, and never a
- * document-catalog row: that catalog is execution authority in every mode.
+ * intent against the observed journal head. Never a local SQL effect, and never
+ * a local document row: Git holds document identity in every mode.
  */
 export async function prepareRemoteProjectWrite(context: StoreContext, write: RemoteProjectWrite): Promise<RemoteIntent> {
   const projectId = text(write?.projectId, "projectId");

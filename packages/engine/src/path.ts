@@ -884,7 +884,7 @@ export async function scaffoldHarness(root: string, options: ScaffoldOptions = {
   mkdirSync(defaultProjectDir, { recursive: true });
   for (const dir of [knowledgeDir, specsDir, adrDir]) mkdirSync(dir, { recursive: true });
   seedAdrTree(adrDir);
-  await registerScaffoldCatalog(harness);
+  await registerScaffoldProject(harness);
   return harnessDir;
 }
 
@@ -1029,18 +1029,18 @@ Date: <yyyy-mm-dd>
 <What this commits the project to, what it costs, and how each risk is mitigated.>
 `;
 /**
- * Register the scaffolded `_default` project through the catalog domain
- * boundary. The project directory is the canonical location; the roadmap
- * body is explicit project content and remains outside scaffold ownership.
+ * Register the scaffolded `_default` project in the collaboration domain. The
+ * project directory is the canonical location; the roadmap body is explicit
+ * project content and remains outside scaffold ownership.
  *
  * The store context uses the already-resolved scaffold harness directory.
  * Its own plans/ child must not cause a second round of root discovery.
  *
- * Catalog registration is not a scaffold precondition: workspaces without an
- * active store defer registration to store activation. Existing `_default`
- * catalog identity and location win unchanged.
+ * Registration is not a scaffold precondition: workspaces without an active
+ * store defer it to store activation, and an existing `_default` row wins
+ * unchanged.
  */
-async function registerScaffoldCatalog(harnessDir: string): Promise<void> {
+async function registerScaffoldProject(harnessDir: string): Promise<void> {
   const context: StoreContext = { harnessDir };
   try {
     if (await projectExists(context, _DEFAULT_PROJECT)) return;
@@ -1055,12 +1055,12 @@ async function registerScaffoldCatalog(harnessDir: string): Promise<void> {
       { operationId: `scaffold:project:${_DEFAULT_PROJECT}` },
     );
   } catch (error) {
-    if (catalogRegistrationUnavailable(error)) return;
+    if (projectRegistrationUnavailable(error)) return;
     throw error;
   }
 }
 
-function catalogRegistrationUnavailable(error: unknown): boolean {
+function projectRegistrationUnavailable(error: unknown): boolean {
   if (error instanceof CollaborationIdentityError && error.code === "collaboration.repo-identity-unresolved") return true;
   if (error === null || typeof error !== "object" || !("code" in error)) return false;
   const code = error.code;

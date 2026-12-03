@@ -540,7 +540,7 @@ export async function readProjectBinding(
 /**
  * Record (or re-confirm) the external project a store project mirrors.
  *
- * - an unregistered catalog project → `linear.project-unregistered`
+ * - an unregistered project → `linear.project-unregistered`
  * - a project already mirroring a DIFFERENT remote project → `linear.rebind-refused`
  * - the identical pair → a no-op success (`changed: false`), never a refusal
  *
@@ -737,21 +737,10 @@ function projectRow(db: StoreDb, projectId: string): ProjectIdentity | null {
   };
 }
 
-function observationGap(error: unknown): boolean {
-  if (!(error instanceof StoreError)) return false;
-  const code = String(error.code);
-  return (
-    code === "remote.unavailable" ||
-    code === "remote.effect-conflict" ||
-    code === "collaboration.observation-incomplete" ||
-    code === "collaboration.observation-stale"
-  );
-}
-
 /**
  * One project identity row, or `null` when the project is not registered. The
- * collaboration lane is collaboration authority in local/mirror mode; a remote
- * checkout reads the admitted provider selection instead.
+ * collaboration `projects` table is project authority in every mode; a remote
+ * checkout reads its cache lane's own rows, and its selection is not identity.
  */
 export async function readProjectIdentity(context: StoreContext, projectId: string): Promise<ProjectIdentity | null> {
   if (typeof projectId !== "string" || projectId.trim() === "") return null;
@@ -774,38 +763,23 @@ export async function readProjectIdentity(context: StoreContext, projectId: stri
           "Project existence is not proven by a new selector while the old binding stays active; complete the reviewed remote bind and retry. Nothing was read as authority.",
       );
     }
-    const fallback: ProjectIdentity = {
+    // A selection proves the project is IN SCOPE, never what it is: the identity is the CURRENT
+    // provider observation (or a retained row it does not contradict). Expired, partial or absent
+    // evidence propagates its own gap — an unproven identity is never reported as a current one.
+    const { currentProjectIdentity, openRemoteReadView } = await import("./collaboration-remote-read.js");
+    const identity = currentProjectIdentity(await openRemoteReadView(context), id);
+    if (identity === null) return null;
+    return {
       projectId: id,
-      title: id,
-      description: null,
+      title: identity.title,
+      description: identity.description,
       relativePath: null,
-      lifecycle: "active",
-      revision: 1,
+      lifecycle: identity.lifecycle,
+      revision: identity.revision,
       registeredAt: null,
       updatedAt: null,
       sourceHash: null,
     };
-    const { openRemoteReadView, remoteProjectIdentities } = await import("./collaboration-remote-read.js");
-    const view = await openRemoteReadView(context);
-    try {
-      const identity = remoteProjectIdentities(view, [id]).find((row) => row.id === id);
-      if (identity !== undefined) {
-        return {
-          projectId: id,
-          title: identity.title,
-          description: identity.description,
-          relativePath: null,
-          lifecycle: identity.lifecycle,
-          revision: identity.revision,
-          registeredAt: null,
-          updatedAt: null,
-          sourceHash: null,
-        };
-      }
-    } catch (error) {
-      if (!observationGap(error)) throw error;
-    }
-    return { ...fallback, revision: Math.max(1, view.projects.get(id)?.revision ?? 1) };
   }
   const handle = await openCollaborationStore(context, "read");
   try {
@@ -816,10 +790,9 @@ export async function readProjectIdentity(context: StoreContext, projectId: stri
 }
 
 /**
- * Read-only existence proof consumed by `catalog link`: a project endpoint is a
- * logical id in the execution catalog, so its authority is the collaboration
- * `projects` table (or the remote selection). An absent lane refuses; an
- * unregistered project answers `false`.
+ * Read-only existence proof: a project endpoint's authority is the collaboration
+ * `projects` table in every mode. An absent lane refuses; an unregistered project
+ * answers `false`, and a selection alone never proves one.
  */
 export async function projectExists(context: StoreContext, projectId: string): Promise<boolean> {
   return (await readProjectIdentity(context, projectId)) !== null;
@@ -939,9 +912,8 @@ function expectProjectStoreRevision(actual: number, expected: number | undefined
 }
 
 /**
- * Register one project identity row in the collaboration `projects` table. This
- * is the project authority `catalog register --kind project` names; the execution
- * catalog holds no project rows.
+ * Register one project identity row in the collaboration `projects` table: that
+ * table is the only project authority, and no execution row carries a project.
  */
 export async function registerProject(
   context: StoreContext,

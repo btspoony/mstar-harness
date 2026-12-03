@@ -65,6 +65,8 @@ export type DocumentSummary = {
 };
 
 export type DocumentDetail = DocumentSummary & {
+  /** The fenced frontmatter text as written; empty when the document has no fence. */
+  frontmatterText: string;
   frontmatter: JsonObject;
   body: string;
 };
@@ -81,9 +83,29 @@ export class DocumentError extends Error {
   }
 }
 
+/**
+ * One corpus location discovery could not read: an unavailable or symlinked
+ * root, an unreadable directory, or a file that could not be read. A caller
+ * that needs a complete corpus passes `onFailure`; discovery never decides on
+ * the caller's behalf that a broken location is simply absent.
+ */
+export type DocumentFailure = {
+  rootKind: DocumentRootKind;
+  /** The path that could not be read, in the form the caller can act on. */
+  path: string;
+  code: DocumentErrorCode;
+  message: string;
+};
+
 export type ListDocumentsOptions = {
   /** Root kinds to scan; every configured root by default. */
   rootKinds?: readonly DocumentRootKind[];
+  /**
+   * Receives every corpus location this listing could not read. Without it a
+   * listing is best-effort (a display read lists what it can see); a validator
+   * must pass it, because an unreadable corpus is not a complete one.
+   */
+  onFailure?: (failure: DocumentFailure) => void;
 };
 
 export type DocumentRef = {
@@ -127,12 +149,17 @@ type DocumentRead = { bytes: Buffer; text: string };
 export function listDocuments(context: StoreContext, options: ListDocumentsOptions = {}): DocumentSummary[] {
   const documents: DocumentSummary[] = [];
   for (const rootKind of options.rootKinds ?? ROOT_ORDER) {
-    const root = corpusRoot(documentRoot(context, rootKind));
-    if (root.state !== "ok") continue;
+    const configured = documentRoot(context, rootKind);
+    const root = corpusRoot(configured);
+    if (root.state === "absent") continue;
+    if (root.state === "failed") {
+      options.onFailure?.({ rootKind, path: configured, code: root.code, message: root.message });
+      continue;
+    }
     const git = rootGit(root.path, rootKind);
-    for (const file of collectDocumentFiles(root.path)) {
+    for (const file of collectDocumentFiles(root.path, rootKind, "", options.onFailure)) {
       const absolute = join(root.path, file);
-      const read = readDocumentFile(absolute);
+      const read = readDocumentFile(absolute, rootKind, root.path, git, options.onFailure);
       if (read === null) continue;
       documents.push(describe(rootKind, absolute, read, git).summary);
     }
@@ -148,8 +175,7 @@ export function getDocument(context: StoreContext, ref: DocumentRef): DocumentDe
   // an ABSENT root must not turn an escaping reference into an absent document.
   // It is decided from the same repository base an existing Git-backed root
   // uses, so `../` traversal cannot hide behind a different resolution base.
-  // A symlinked root keeps its own refusal first (discovery never follows it).
-  if (root.state === "missing") {
+  if (root.state === "absent") {
     const repoRoot = nearestRepoRoot(resolve(configured));
     documentTarget(
       resolve(configured),
@@ -157,10 +183,10 @@ export function getDocument(context: StoreContext, ref: DocumentRef): DocumentDe
       ref,
     );
   }
-  if (root.state === "symlink") {
-    throw new DocumentError("document.symlink-refused", `the ${ref.rootKind} root is a symlink; discovery never follows symlinks, so declare a real directory`);
+  if (root.state === "failed") {
+    throw new DocumentError(root.code, `the ${ref.rootKind} root: ${root.message}`);
   }
-  if (root.state !== "ok") {
+  if (root.state === "absent") {
     throw new DocumentError("document.missing", `the ${ref.rootKind} root is not present; no document can be read there (nothing was written)`);
   }
   const git = rootGit(root.path, ref.rootKind);
@@ -198,12 +224,12 @@ export function getDocument(context: StoreContext, ref: DocumentRef): DocumentDe
       throw new DocumentError("document.symlink-refused", `${ref.rootKind}:${ref.path} is reached through the symlink ${relative(root.path, current)}; discovery never follows symlinks, so pass a path that crosses none`);
     }
   }
-  const read = readDocumentFile(target);
+  const read = readDocumentFile(target, ref.rootKind, root.path, git, undefined);
   if (read === null) {
     throw new DocumentError("document.unreadable", `${ref.rootKind}:${ref.path} is not a readable regular file; fix filesystem access and retry`);
   }
-  const { summary, frontmatter, body } = describe(ref.rootKind, target, read, git);
-  return { ...summary, frontmatter, body };
+  const { summary, frontmatterText, frontmatter, body } = describe(ref.rootKind, target, read, git);
+  return { ...summary, frontmatterText, frontmatter, body };
 }
 
 /** The already-resolved absolute root of one document corpus. */
@@ -283,6 +309,7 @@ function within(root: string, target: string): boolean {
 }
 
 /**
+/**
  * The repository that owns a path, probed from its nearest existing ancestor:
  * a corpus root that does not exist yet still has the repository identity an
  * existing root would report, so references resolve from the same base.
@@ -300,37 +327,66 @@ function nearestRepoRoot(preferred: string): string | null {
   }
 }
 
-/** The configured root: a canonical directory, a symlink, or absent. */
-function corpusRoot(configured: string): { state: "ok"; path: string } | { state: "symlink" } | { state: "missing" } {
+/**
+ * The configured root: a canonical directory, absent (`ENOENT`), or failed with
+ * the refusal a reader would raise. An absent root contributes nothing; a root
+ * that exists but cannot be read is reported, never read as empty.
+ */
+function corpusRoot(
+  configured: string,
+): { state: "ok"; path: string } | { state: "absent" } | { state: "failed"; code: DocumentErrorCode; message: string } {
   let info;
   try {
     info = lstatSync(configured);
-  } catch {
-    return { state: "missing" };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { state: "absent" };
+    return { state: "failed", code: "document.unreadable", message: `the ${"root"} could not be inspected (${code ?? "unknown error"}); fix filesystem access and retry` };
   }
-  if (info.isSymbolicLink()) return { state: "symlink" };
-  if (!info.isDirectory()) return { state: "missing" };
+  if (info.isSymbolicLink()) {
+    return { state: "failed", code: "document.symlink-refused", message: "the root is a symlink; discovery never follows symlinks, so declare a real directory" };
+  }
+  if (!info.isDirectory()) {
+    return { state: "failed", code: "document.unreadable", message: "the root is not a directory; fix the corpus layout and retry" };
+  }
   try {
     return { state: "ok", path: realpathSync(configured) };
-  } catch {
-    return { state: "missing" };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return { state: "failed", code: "document.unreadable", message: `the root could not be resolved (${code ?? "unknown error"}); fix filesystem access and retry` };
   }
 }
 
-/** Every document path under `root`, root-relative and deterministic. */
-function collectDocumentFiles(root: string, relativeDir = ""): string[] {
+/**
+ * Every document path under `root`, root-relative and deterministic. A
+ * directory that cannot be read is REPORTED, not skipped: a subtree the walk
+ * could not enter is not an empty subtree.
+ */
+function collectDocumentFiles(
+  root: string,
+  rootKind: DocumentRootKind,
+  relativeDir: string,
+  onFailure: ((failure: DocumentFailure) => void) | undefined,
+): string[] {
   const dir = relativeDir === "" ? root : join(root, relativeDir);
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    onFailure?.({
+      rootKind,
+      path: relativeDir === "" ? root : relativeDir,
+      code: "document.unreadable",
+      message: `the directory could not be listed (${code ?? "unknown error"}); fix filesystem access and retry`,
+    });
     return [];
   }
   const files: string[] = [];
   for (const entry of entries) {
     if (entry.isSymbolicLink()) continue;
     const child = relativeDir === "" ? entry.name : `${relativeDir}/${entry.name}`;
-    if (entry.isDirectory()) files.push(...collectDocumentFiles(root, child));
+    if (entry.isDirectory()) files.push(...collectDocumentFiles(root, rootKind, child, onFailure));
     else if (entry.isFile()) {
       const lower = entry.name.toLowerCase();
       if (lower.endsWith(".md") && ORDINARY_FILES[lower] !== true) files.push(child);
@@ -340,12 +396,25 @@ function collectDocumentFiles(root: string, relativeDir = ""): string[] {
 }
 
 /** Read one regular file once: exact bytes for the hash, decoded text for metadata. */
-function readDocumentFile(absolute: string): DocumentRead | null {
+function readDocumentFile(
+  absolute: string,
+  rootKind: DocumentRootKind,
+  root: string,
+  git: RootGit | null,
+  onFailure: ((failure: DocumentFailure) => void) | undefined,
+): DocumentRead | null {
   try {
     if (!lstatSync(absolute).isFile()) return null;
     const bytes = readFileSync(absolute);
     return { bytes, text: bytes.toString("utf8") };
-  } catch {
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    onFailure?.({
+      rootKind,
+      path: documentPath(absolute, git),
+      code: "document.unreadable",
+      message: `the document could not be read (${code ?? "unknown error"}); fix filesystem access and retry`,
+    });
     return null;
   }
 }
@@ -356,9 +425,9 @@ function describe(
   absolute: string,
   read: DocumentRead,
   git: RootGit | null,
-): { summary: DocumentSummary; frontmatter: JsonObject; body: string } {
+): { summary: DocumentSummary; frontmatterText: string; frontmatter: JsonObject; body: string } {
   const path = documentPath(absolute, git);
-  const { frontmatter, body } = parseDocument(read.text, path);
+  const { frontmatterText, frontmatter, body } = parseDocument(read.text, path);
   const name = basename(absolute);
   const commit = git !== null && git.commit !== null && git.tracked.has(path) && !git.changed.has(path) ? git.commit : null;
   const summary: DocumentSummary = {
@@ -373,7 +442,7 @@ function describe(
   if (description !== null) summary.description = description;
   const lifecycle = lifecycleOf(frontmatter);
   if (lifecycle !== undefined) summary.lifecycle = lifecycle;
-  return { summary, frontmatter, body };
+  return { summary, frontmatterText, frontmatter, body };
 }
 
 function documentPath(absolute: string, git: RootGit | null): string {
@@ -383,14 +452,14 @@ function documentPath(absolute: string, git: RootGit | null): string {
   return rel === "" || rel.startsWith("..") || isAbsolute(rel) ? posix : rel.split(sep).join("/");
 }
 
-function parseDocument(text: string, label: string): { frontmatter: JsonObject; body: string } {
+function parseDocument(text: string, label: string): { frontmatterText: string; frontmatter: JsonObject; body: string } {
   const { frontmatter, body, fenced } = extractFrontmatterAndBody(text);
-  if (!fenced) return { frontmatter: {}, body };
+  if (!fenced) return { frontmatterText: "", frontmatter: {}, body };
   try {
-    return { frontmatter: parseDocumentFrontmatter(frontmatter, label), body };
+    return { frontmatterText: frontmatter, frontmatter: parseDocumentFrontmatter(frontmatter, label), body };
   } catch {
     // A malformed block must not hide the document: its path and body still derive it.
-    return { frontmatter: {}, body };
+    return { frontmatterText: frontmatter, frontmatter: {}, body };
   }
 }
 

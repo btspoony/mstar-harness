@@ -2200,7 +2200,7 @@ export function lintSpecsTree(dir: string, options: LintProfileOptions = {}): Ga
           "medium",
           "lint.specs.index-missing",
           `no README.md index in the specs tree (${specs.length} spec${specs.length === 1 ? "" : "s"} unindexed)`,
-          "add {SPECS_DIR}/README.md with one relative link per spec; the table is a prose index, the catalog rows remain the registry",
+          "add {SPECS_DIR}/README.md with one relative link per spec; the table is a prose index, and Git holds each spec, not a registry",
         ),
       );
     }

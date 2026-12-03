@@ -5,7 +5,6 @@ import {
   ISSUE_RELATIONS,
   ISSUE_SEVERITIES,
 } from "./issue.js";
-import { DOCUMENT_KIND_NAMES } from "./documents.js";
 import { z } from "zod";
 
 const gitObjectId = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
@@ -208,33 +207,23 @@ const milestoneDocument = z.object({
 }).strict();
 
 
-const catalogEntityDocument = z.object({
-  kind: z.enum(["project", "iteration", "plan", "document"]),
-  id: z.string(),
+/** Provider-backed project identity: the facts a fresh cache rebuilds from an observation. */
+const projectIdentityDocument = z.object({
   title: z.string(),
   description: z.string().nullable(),
-  // see packages/engine/src/remote-documents.ts - // invariant: The published shape carries the ONE surviving vocabulary, so a caller building from it
-  // cannot submit the retired kind and never learns a value the runtime would refuse.
-  documentKind: z.enum(DOCUMENT_KIND_NAMES).nullable(),
   lifecycle: z.enum(["active", "archived", "superseded"]),
-  revision: z.number().int().positive(),
 }).strict();
 
-const catalogLinkDocument = z.object({
-  fromKind: z.enum(["project", "iteration", "plan", "document"]),
-  fromId: z.string(),
-  relation: z.enum(["belongs-to", "documents", "spec-ref", "knowledge-ref", "derived-from", "supersedes"]),
-  toKind: z.enum(["project", "iteration", "plan", "document"]),
-  toId: z.string(),
-  ordinal: z.number().int().nonnegative().nullable(),
-}).strict();
-
+/** The journal subject a `project-replace` freezes: milestones only, identity stays provider-native. */
 const projectDocument = z.object({
   projectId: z.string(),
   milestones: z.array(milestoneDocument),
-  catalogEntities: z.array(catalogEntityDocument).optional(),
-  catalogLinks: z.array(catalogLinkDocument).optional(),
 }).strict();
+
+/** The observed project: its provider identity plus the admitted milestones. */
+const snapshotProjectDocument = projectDocument
+  .extend({ identity: projectIdentityDocument })
+  .strict();
 
 const remoteSnapshot = z
   .object({
@@ -248,7 +237,7 @@ const remoteSnapshot = z
         code: z.string(),
       }).strict(),
     ]),
-    project: projectDocument.extend({ head: z.array(sha256Digest).nullable(), binding: providerScope }).strict(),
+    project: snapshotProjectDocument.extend({ head: z.array(sha256Digest).nullable(), binding: providerScope }).strict(),
     issues: z.array(remoteIssue),
   })
   .strict();

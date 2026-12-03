@@ -4,7 +4,7 @@
  * One view name becomes validated `DashboardFilters`, then one `withStoreRead`
  * envelope: unknown enum values, an over-limit page and an excessive literal
  * search (>200 chars) are refused before any store access, and an id/project
- * that could not be a catalog id (a path separator or a traversal segment) is
+ * that could not be a document id (a path separator or a traversal segment) is
  * refused as a usage error rather than passed on.
  *
  * No transport knowledge lives here. The CLI's HTTP server and the dsh panel
@@ -37,14 +37,17 @@ export const MAX_DASHBOARD_SEARCH_LENGTH = 200;
 const VIEW_QUERY_FIELDS: Record<DashboardView, readonly string[]> = {
   issues: ["project", "disposition", "kind", "severity", "q", "limit", "offset"],
   "issue-detail": ["project"],
-  workflows: ["project", "limit", "offset"],
+  // No project relation exists for a workflow or an iteration: Git documents and
+  // the execution projection carry none, so `project` refuses here instead of
+  // answering a different question.
+  workflows: ["limit", "offset"],
   "workflow-detail": [],
-  iterations: ["project", "limit", "offset"],
+  iterations: ["limit", "offset"],
   "iteration-detail": [],
   "issue-flow": ["project"],
   projects: [],
-  // `project` scopes milestones, latestIteration and issueFlow; the view reads
-  // no page window and no issue filter, so both keep refusing.
+  // `project` scopes milestones and issueFlow; the view reads no page window and
+  // no issue filter, so both keep refusing.
   overview: ["project"],
   // see packages/engine/src/dashboard-view.ts - the milestone read takes the same project selector.
   milestones: ["project"],
@@ -58,7 +61,7 @@ function refuse(message: string): never {
   throw new SddScriptError(message, 2);
 }
 
-/** An id that could be a catalog/issue id: no separators, no traversal segment. */
+/** An id that could be a document/issue id: no separators, no traversal segment. */
 function requireSafeId(label: string, value: string): string {
   if (value === "" || value === "." || value === ".." || /[/\\\u0000]/.test(value)) {
     refuse(`${label} must be a single safe id`);
