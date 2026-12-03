@@ -106,7 +106,7 @@ describe('P2 — an unreadable workflow is not a missing one', () => {
     } as never))
   }
 
-  it('the split holds for BOTH record details (iteration too — the arm the earlier test missed)', () => {
+  it('a workflow record needs the projection; a discovered iteration record does not', () => {
     const { createElement } = require('react') as typeof import('react')
     const { renderToStaticMarkup } = require('react-dom/server') as typeof import('react-dom/server')
     const { PanelShell } = require('../src/client/panel/panel-shell.tsx') as typeof import('../src/client/panel/panel-shell.tsx')
@@ -123,10 +123,11 @@ describe('P2 — an unreadable workflow is not a missing one', () => {
         detail: { view: 'iteration-detail', id: 'iter-1', state: { kind: 'ok', envelope: { data: null, projection: projectionOf(generation) } } },
         onBack: () => {},
       } as never))
-    // Fresh/stale projection: the iteration is NOT "missing".
-    expect(renderIteration(null)).toContain('data-ms-absence="unavailable"')
-    expect(renderIteration(null)).not.toContain('data-ms-absence="absent"')
-    // Published generation + null record: it really does not exist.
+    // The iteration's record is a discovered compass document, not a projection
+    // row, so no generation vetoes it: a null record is absent either way.
+    // (`packages/ui/src/view-model/iterations.ts` — `iterationDetailModel`.)
+    expect(renderIteration(null)).toContain('data-ms-absence="absent"')
+    expect(renderIteration(null)).not.toContain('data-ms-absence="unavailable"')
     expect(renderIteration(1)).toContain('data-ms-absence="absent"')
   })
 
