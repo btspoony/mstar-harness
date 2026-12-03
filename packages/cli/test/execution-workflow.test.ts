@@ -6,7 +6,7 @@
  * The cases drive the DIRECT workflow writer entries of `index.ts`
  * (`workflow register`, `iteration register`, `workflow evidence`,
  * `status workflow-close`) and the closed workflow verb grammar
- * (`phase`, `lifecycle`, `execution-policy`, `integration-worktree`) against a
+ * (`phase`, `lifecycle`, `execution-policy`, `delivery-worktree`) against a
  * real active execution authority, then read the stored header back through the
  * engine — never through the CLI's own claim.
  *
@@ -56,7 +56,6 @@ const PLAN_ID = "20260922-execution-workflow-plan";
 
 const COORDINATOR_ID = "coord-exec-workflow";
 const ITERATION_ID = "iter-exec-workflow";
-const INTEGRATION_BRANCH = "iteration/exec-workflow";
 /** The completion policy a `verification/report-only` registration records. */
 const REPORT_ONLY_POLICY = `acceptance report at plans/${PLAN_ID}/report.md`;
 
@@ -530,7 +529,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect(String(jsonOf(reopened).code)).toMatch(/^(coordination|execution)\./);
   });
 
-  test("an iteration registration records its reviewed integration checkout, and the phase gate reads its own compass", async () => {
+  test("an iteration registration records its detached delivery checkout, and the phase gate reads its own compass", async () => {
     const fixture = await activeFixture("mstar-workflow-iteration");
     const identity = coordinatorIdentity(ITERATION_ID);
     const registered = runCli(
@@ -543,8 +542,6 @@ describe("mstar workflow \u2014 documented invocation", () => {
         writeIterationCompass(fixture, ITERATION_ID),
         "--branch-base",
         "main",
-        "--branch-integration",
-        INTEGRATION_BRANCH,
         "--branch-target-iteration",
         "main",
         "--row",
@@ -566,9 +563,9 @@ describe("mstar workflow \u2014 documented invocation", () => {
 
     const bound = bindCoordinator(fixture, ITERATION_ID, await workflowTokenOf(fixture, ITERATION_ID), "bind-iteration-coordinator");
 
-    // The main/control checkout is never an integration checkout.
+    // The main/control checkout is never the delivery worktree.
     const mainCheckout = runCli(
-      workflowVerbArgs("integration-worktree", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "iw-1", [
+      workflowVerbArgs("delivery-worktree", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "iw-1", [
         "--path",
         fixture.root,
       ]),
@@ -576,21 +573,25 @@ describe("mstar workflow \u2014 documented invocation", () => {
       identity,
     );
     expect(mainCheckout.exitCode).toBe(1);
-    expect((await storedHeader(fixture, ITERATION_ID)).integration_worktree_path).toBeUndefined();
+    expect((await storedHeader(fixture, ITERATION_ID)).delivery_worktree_path).toBeUndefined();
 
-    // A dedicated linked checkout ON the registered integration branch records.
-    const integrationPath = join(fixture.root, "wt-integration");
-    execFileSync("git", ["worktree", "add", "-q", "-b", INTEGRATION_BRANCH, integrationPath, "main"], { cwd: fixture.root });
+    // A dedicated DETACHED checkout of this repository at the registered base
+    // records, and the selection pins `delivery.base_sha` from its HEAD.
+    const deliveryPath = join(fixture.root, "wt-delivery");
+    execFileSync("git", ["worktree", "add", "-q", "--detach", deliveryPath, "main"], { cwd: fixture.root });
+    const baseSha = execFileSync("git", ["rev-parse", "main"], { cwd: fixture.root, encoding: "utf8" }).trim();
     const recorded = runCli(
-      workflowVerbArgs("integration-worktree", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "iw-2", [
+      workflowVerbArgs("delivery-worktree", fixture, bound, await workflowTokenOf(fixture, ITERATION_ID), "iw-2", [
         "--path",
-        integrationPath,
+        deliveryPath,
       ]),
       fixture,
       identity,
     );
     expect(recorded.exitCode).toBe(0);
-    expect(String((await storedHeader(fixture, ITERATION_ID)).integration_worktree_path)).toBe(realpathSync(integrationPath));
+    const recordedHeader = await storedHeader(fixture, ITERATION_ID);
+    expect(String(recordedHeader.delivery_worktree_path)).toBe(realpathSync(deliveryPath));
+    expect(recordedHeader.delivery).toMatchObject({ base_sha: baseSha });
 
     // The phase transition reads the lifecycle's OWN registered compass: a
     // caller-supplied path refuses before any gate verdict.
@@ -610,8 +611,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect(existsSync(strayCompass)).toBe(false);
 
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md —
-    // the close is writable once every row is Done, the compass closed and the
-    // recorded integration checkout is on its own branch.
+    // the close is writable once every row is Done and the compass closed.
     const store = await openStore(fixture.context, "write");
     try {
       const row = store.db
@@ -655,8 +655,6 @@ describe("mstar workflow \u2014 documented invocation", () => {
         writeIterationCompass(fixture, ITERATION_ID),
         "--branch-base",
         "main",
-        "--branch-integration",
-        INTEGRATION_BRANCH,
         "--branch-target-iteration",
         "main",
         "--row",
@@ -696,7 +694,6 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect((await storedHeader(fixture, ITERATION_ID)).branch).toEqual({
       base: "main",
       target: "main",
-      integration: INTEGRATION_BRANCH,
     });
 
     // The anchors the type DOES carry stay revisable, and the header never gains
@@ -713,7 +710,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     );
     expect(based.exitCode).toBe(0);
     const recorded = (await storedHeader(fixture, ITERATION_ID)).branch as Record<string, unknown>;
-    expect(recorded).toEqual({ base: "release/root", target: "main", integration: INTEGRATION_BRANCH });
+    expect(recorded).toEqual({ base: "release/root", target: "main" });
     expect(Object.hasOwn(recorded, "work")).toBe(false);
   });
 
@@ -1010,7 +1007,6 @@ describe("mstar workflow \u2014 documented invocation", () => {
         "--workflow", ITERATION_ID,
         "--compass-ref", compassRef,
         "--branch-base", "main",
-        "--branch-integration", INTEGRATION_BRANCH,
         "--branch-target-iteration", "main",
         "--row", JSON.stringify({ id: PLAN_ID, title: "Iteration row", file: `plans/${PLAN_ID}.md` }),
         "--expect", await rootTokenOf(fixture),
@@ -1068,7 +1064,7 @@ describe("mstar workflow \u2014 documented invocation", () => {
     expect(dataOf(repaired).replayed).toBe(false);
     const after = await storedHeader(fixture, ITERATION_ID);
     expect(after.compass_ref).toBe(compassRef);
-    for (const key of ["id", "type", "status", "started_at", "branch", "integration_worktree_path"] as const) {
+    for (const key of ["id", "type", "status", "started_at", "branch", "delivery_worktree_path"] as const) {
       expect(after[key]).toEqual(before[key]);
     }
     expect(await planRows(fixture, ITERATION_ID)).toEqual(planRowsBefore);

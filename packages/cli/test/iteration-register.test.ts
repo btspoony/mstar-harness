@@ -79,8 +79,6 @@ function registerArgs(harness: string, extra: string[] = [], compassRef = COMPAS
     compassRef,
     "--branch-base",
     "main",
-    "--branch-integration",
-    "feature/20260918-iteration-register-cli-integrate",
     "--branch-target-iteration",
     "main",
     "--row",
@@ -188,7 +186,6 @@ describe("mstar iteration register", () => {
       });
       expect(view.state.branch).toEqual({
         base: "main",
-        integration: "feature/20260918-iteration-register-cli-integrate",
         target: "main",
       });
       expect(view.plans.map((item) => item.plan)).toEqual([
@@ -199,8 +196,6 @@ describe("mstar iteration register", () => {
           status: "Todo",
           metadata: {
             iteration_refs: [COMPASS_REF],
-            spec_integration_branch: "feature/20260918-iteration-register-cli-integrate",
-            merge_target: "feature/20260918-iteration-register-cli-integrate",
           },
         },
         {
@@ -210,8 +205,6 @@ describe("mstar iteration register", () => {
           status: "Todo",
           metadata: {
             iteration_refs: [COMPASS_REF],
-            spec_integration_branch: "feature/20260918-iteration-register-cli-integrate",
-            merge_target: "feature/20260918-iteration-register-cli-integrate",
           },
         },
       ]);
@@ -376,7 +369,6 @@ describe("mstar iteration register", () => {
         ["--workflow", WORKFLOW_ID],
         ["--compass-ref", COMPASS_REF],
         ["--branch-base", "main"],
-        ["--branch-integration", "feature/integrate"],
         ["--branch-target-iteration", "main"],
         ["--row", row("p1")],
       ] as const) {
@@ -404,6 +396,9 @@ describe("mstar iteration register", () => {
       variants.push([...base, "--row", '["p1"]']);
       variants.push([...base, "--row", "42"]);
       // Parser-class failures reach the CommanderError → exit 2 handler.
+      // The retired integration anchor has no alias: the flag the previous
+      // model required is an unknown option, never a second spelling.
+      variants.push([...base, "--branch-integration", "feature/integrate"]);
       variants.push([...base, "--unknown-flag"]);
       variants.push(["iteration", "register", "--workflow"]);
       variants.push([...base, "excess-argument"]);

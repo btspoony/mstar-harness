@@ -237,6 +237,16 @@ describe("mstar iteration gate — phase-transition evaluation", () => {
     }, [["plan-a", "Done"], ["plan-b", "Done"]]);
   });
 
+  test("the retired --branch selector is not an alias: the flag is an unknown option", async () => {
+    await withFixtures((dir, _snapshotPath, compassPath) => {
+      const result = runCli(gateArgs(dir, compassPath, ["--branch", "iteration/v9.9.9"]));
+      expect(result.exitCode).toBe(2);
+      const refusal = envelope(result);
+      expect(refusal.code).toBe("command.invalid-input");
+      expect(String(refusal.message)).toContain("--branch");
+    });
+  });
+
   test("compass-registered plan missing from status.json → phase-2-execute with entry violation printed", async () => {
     await withFixtures((dir, _snapshotPath, compassPath) => {
       const result = runCli(["iteration", "gate", "--workflow", WORKFLOW_ID, "--harness", dir, "--compass", compassPath]);

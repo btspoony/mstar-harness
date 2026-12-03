@@ -50,6 +50,23 @@ function sessionContext(): InvocationContext {
 const roots: string[] = [];
 afterAll(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
+describe("workflow family — the delivery-worktree verb", () => {
+  test("publishes delivery-worktree only: the retired integration-worktree verb has no alias", () => {
+    const definitions = getWorkflowCommandDefinitions();
+    expect(definitions.map((entry) => entry.id)).toContain("workflow.delivery-worktree");
+    expect(definitions.map((entry) => entry.id)).not.toContain("workflow.integration-worktree");
+    const verb = definitions.find((entry) => entry.id === "workflow.delivery-worktree");
+    expect(verb?.cli.path).toEqual(["workflow", "delivery-worktree"]);
+    expect(verb?.cli.aliases).toEqual([]);
+    expect(verb?.cli.options.map((option) => option.key)).toContain("path");
+    // The help contract states both stored facts, not the retired checkout.
+    expect(verb?.description).toContain("delivery_worktree_path");
+    expect(verb?.description).toContain("delivery.base_sha");
+    expect(verb?.description).not.toContain("integration");
+    expect(verb?.cli.options.find((option) => option.key === "path")?.help).toContain("delivery.base_sha");
+  });
+});
+
 /**
  * A temp harness holding one ACTIVE store and the plan document the
  * registration resolves its id and title from.

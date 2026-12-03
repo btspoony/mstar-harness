@@ -2241,10 +2241,10 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
     expect(reference.sessionId).toBe(COORDINATOR_ID);
     expect(reference.role).toBe("coordinator");
 
-    // (3) The registered integration checkout the serial merge will happen in.
+    // (3) The registered detached delivery checkout the serial merge will happen in.
     step(
       [
-        "workflow", "integration-worktree",
+        "workflow", "delivery-worktree",
         "--workflow", CONTINUATION_WORKFLOW,
         "--expect", await continuationWorkflowToken(fixture),
         "--operation", "iw-continuation",
@@ -2252,7 +2252,7 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
         ...sessionArg,
         ...harnessArg,
       ],
-      "workflow integration-worktree",
+      "workflow delivery-worktree",
     );
 
     // (4) The one session drives plan A's whole chain, then plan B's, in the
