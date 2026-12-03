@@ -92,10 +92,8 @@ import {
 } from "./collaboration-remote.js";
 import { openRemoteReadView, remoteMilestones, remoteProjectIdentities, remoteProjectListItem, remoteProjectList } from "./collaboration-remote-read.js";
 import { remoteReceiptDocumentSchema } from "./remote-documents.js";
-import { MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, initializeStore, migrationChecksum, openStore, storeDbPath, upgradeStore, type StoreContext } from "./store-db.js";
+import { MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, initializeStore, migrationChecksum, openStore, storeDbPath, type StoreContext } from "./store-db.js";
 
-import { relocateCatalogHome } from "./catalog-relocation.js";
-import { historicalStore } from "./store-migration-fixtures.js";
 import {
   abandonCompositeReservation,
   remoteCompositeEntryOperationId,
@@ -378,7 +376,6 @@ describe("collaboration store", () => {
       schemaVersion: LANE_CURRENT_VERSION,
       epoch: 1,
       revision: 0,
-      catalogRevision: 0,
     });
     expect(first.storeId).toMatch(/^[0-9a-f-]{36}$/);
 
@@ -395,6 +392,10 @@ describe("collaboration store", () => {
     })();
     expect(versions).toEqual(LANE_LEDGER_ROWS);
     expect(tableNames(location.dbPath).length).toBe(COLLABORATION_TABLES.length);
+    expect(tableNames(location.dbPath).filter((table) => table.startsWith("catalog_"))).toEqual([]);
+    expect(hasColumn(location.dbPath, "collaboration_meta", "catalog_revision")).toBe(false);
+    expect(hasColumn(location.dbPath, "collaboration_operations", "catalog_revision")).toBe(false);
+    expect(hasColumn(location.dbPath, "cutover_publications", "source_catalog_revision")).toBe(false);
     expect(receipts(location.dbPath)).toEqual([]);
 
     expect(statSync(location.dbPath).mode & 0o777).toBe(0o600);
@@ -1467,13 +1468,13 @@ async function bindLaneForLadder(context: StoreContext): Promise<void> {
   });
 }
 
-async function stageCatalogForLadder(context: StoreContext): Promise<void> {
+/** The upgrade needs an execution store beside the lane and a finalized binding on it; the catalog is gone. */
+async function bindLaneForUpgrade(context: StoreContext): Promise<void> {
   if (!existsSync(storeDbPath(context))) {
     const handle = await initializeStore(context);
     handle.close();
   }
   await bindLaneForLadder(context);
-  await relocateCatalogHome(context, { operator: "ops-engineer" });
 }
 
 function emptyLaneCatalog(context: StoreContext): void {
@@ -1883,7 +1884,7 @@ describe("collaboration remote schema ladder", () => {
     expect(ledgerVersions(location.dbPath)).toEqual(COLLABORATION_MIGRATIONS.slice(0, 3).map(({ version }) => version));
     expect(hasColumn(location.dbPath, "project_milestones", "target")).toBe(true);
     await expect(readCollaborationAuthority(context)).rejects.toMatchObject({ code: "collaboration.upgrade-required" });
-    await stageCatalogForLadder(context);
+    await bindLaneForUpgrade(context);
 
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
     expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 });
@@ -1909,7 +1910,7 @@ describe("collaboration remote schema ladder", () => {
     activate(location.dbPath);
     expect(ledgerVersions(location.dbPath)).toEqual(COLLABORATION_MIGRATIONS.slice(0, 4).map(({ version }) => version));
     await expect(readCollaborationAuthority(context)).rejects.toMatchObject({ code: "collaboration.upgrade-required" });
-    await stageCatalogForLadder(context);
+    await bindLaneForUpgrade(context);
 
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
     expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION });
@@ -1978,7 +1979,7 @@ describe("collaboration remote schema ladder", () => {
     activate(location.dbPath);
     expect(tableNames(location.dbPath)).toContain("project_roadmaps");
     await expect(readCollaborationAuthority(context)).rejects.toMatchObject({ code: "collaboration.upgrade-required" });
-    await stageCatalogForLadder(context);
+    await bindLaneForUpgrade(context);
 
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
     expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION });
@@ -2033,12 +2034,21 @@ describe("collaboration remote schema ladder", () => {
           "values ('project', 'p-v7', 'V7 Project', 'projects', 'projects/p-v7', 4, " +
           "'2026-09-01T00:00:00.000Z', '2026-11-21T00:00:00.000Z');" +
           "insert into project_bindings(project_id, provider, workspace, team, remote_project, revision, updated_at) " +
-          "values ('p-v7', 'linear', 'workspace-v7', 'team-v7', 'remote-v7', 1, '2026-11-21T00:00:00.000Z');",
+          "values ('p-v7', 'linear', 'workspace-v7', 'team-v7', 'remote-v7', 1, '2026-11-21T00:00:00.000Z');" +
+          // see packages/engine/src/collaboration-store.test.ts - // note: A v7 lane records both ledger rows with the
+          // catalog revisions v11 removes, so their survival is proven by the same upgrade.
+          "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, " +
+          "request_hash, result_json, collaboration_revision, catalog_revision, committed_at) values ('composite', " +
+          "'op-v7', 'exec-store', 1, 'hash-v7', '{}', 6, 5, '2026-11-21T00:00:00.000Z');" +
+          "insert into cutover_publications(manifest_id, phase, source_store_id, source_epoch, source_schema_version, " +
+          "source_revision, source_catalog_revision, manifest_digest, target_store_id, target_epoch, verified_at, " +
+          "fenced_at, activated_at) values ('manifest-v7', 'verified', 'source-store', 1, 7, 6, 5, 'digest-v7', " +
+          "'target-store', 1, '2026-11-21T00:00:00.000Z', NULL, NULL);",
       );
     });
     activate(location.dbPath);
     expect(ledgerVersions(location.dbPath)).toEqual(COLLABORATION_MIGRATIONS.slice(0, 7).map(({ version }) => version));
-    await stageCatalogForLadder(context);
+    await bindLaneForUpgrade(context);
 
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
     expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 });
@@ -2056,6 +2066,14 @@ describe("collaboration remote schema ladder", () => {
       const tables = tableNames(location.dbPath);
       expect(tables).toEqual(COLLABORATION_TABLES);
       expect(tables.filter((table) => table.startsWith("catalog_"))).toEqual([]);
+      expect(hasColumn(location.dbPath, "collaboration_operations", "catalog_revision")).toBe(false);
+      expect(hasColumn(location.dbPath, "cutover_publications", "source_catalog_revision")).toBe(false);
+      expect(
+        db.prepare("select operation_id, collaboration_revision, committed_at from collaboration_operations").get(),
+      ).toEqual({ operation_id: "op-v7", collaboration_revision: 6, committed_at: "2026-11-21T00:00:00.000Z" });
+      expect(
+        db.prepare("select manifest_id, phase, source_revision, manifest_digest from cutover_publications").get(),
+      ).toEqual({ manifest_id: "manifest-v7", phase: "verified", source_revision: 6, manifest_digest: "digest-v7" });
     } finally {
       db.close();
     }
@@ -2135,7 +2153,7 @@ describe("collaboration remote schema ladder", () => {
     // the verb below reaches the seam instead of answering `store.busy`.
     expect(laneIsFree(location.dbPath)).toBe(true);
     try {
-      await expect(relocateCatalogHome(context, { operator: "ops-engineer" })).rejects.toThrow(/crash-seam/);
+      await expect(upgradeCollaborationStore(context, "ops-engineer")).rejects.toThrow(/crash-seam/);
     } finally {
       setCollaborationRoadmapRemovalGapForTest(undefined);
     }
@@ -2191,7 +2209,7 @@ describe("collaboration remote schema ladder", () => {
       epoch: v6Meta.authority_epoch,
       binding: "active",
     });
-    await stageCatalogForLadder(replayContext);
+    await bindLaneForUpgrade(replayContext);
     const receipt = await upgradeCollaborationStore(replayContext, "ops-engineer");
     expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION });
     expect(tableNames(replayLocation.dbPath)).not.toContain("project_roadmaps");
@@ -12790,19 +12808,12 @@ function abandonRepo(name: string): string {
   return makeRepo(`https://github.com/composite-abandon/${name}-${sequence++}.git`);
 }
 
-function prepareLegacyExecutionStore(context: StoreContext): { storeId: string; epoch: number } {
-  const previous = MIGRATIONS.find((migration) => migration.name === "execution-issue-move-intent")!.version;
-  const db = historicalStore(context.harnessDir, previous);
+async function prepareExecutionStore(context: StoreContext): Promise<{ storeId: string; epoch: number }> {
+  const handle = await initializeStore(context);
   try {
-    const row = db.prepare("select store_id, authority_epoch from store_meta where id = 1").get() as
-      | { store_id?: unknown; authority_epoch?: unknown }
-      | undefined;
-    if (typeof row?.store_id !== "string" || typeof row.authority_epoch !== "number") {
-      throw new Error("the fixture store carries no identity");
-    }
-    return { storeId: row.store_id, epoch: row.authority_epoch };
+    return { storeId: handle.storeId, epoch: handle.epoch };
   } finally {
-    db.close();
+    handle.close();
   }
 }
 
@@ -12871,7 +12882,7 @@ function laneEffectRows(location: { dbPath: string }, operationId: string): Arra
   try {
     return db
       .prepare(
-        "select operation_id, request_hash, result_json, collaboration_revision, catalog_revision " +
+        "select operation_id, request_hash, result_json, collaboration_revision " +
           "from collaboration_operations where key_space = 'composite' and operation_id = ?",
       )
       .all(operationId) as Array<Record<string, unknown>>;
@@ -13004,14 +13015,14 @@ function reserveLocalIntent(
 }
 
 describe("store composite-abandon", () => {
-  test("a store with no collaboration lane releases a prepared legacy row and v24 archives it", async () => {
+  test("a store with no collaboration lane releases a prepared reservation and replays the decline", async () => {
     const context = contextAt(abandonRepo("absent-lane"));
-    const { storeId, epoch } = prepareLegacyExecutionStore(context);
+    const { storeId, epoch } = await prepareExecutionStore(context);
     insertLegacyIntent(context, {
       storeId,
       epoch,
       operationId: "legacy-register",
-      kind: "execution-register",
+      kind: "residual-add",
       phase: "prepared",
       workflowId: "wf-legacy",
       planId: "plan-legacy",
@@ -13021,7 +13032,7 @@ describe("store composite-abandon", () => {
       storeId,
       epoch,
       operationId: "legacy-import",
-      kind: "execution-import",
+      kind: "residual-close",
       phase: "confirmed",
       frozenPayload: '{"frozen":"import"}',
       receiptJson: '{"receipt":"import"}',
@@ -13034,7 +13045,7 @@ describe("store composite-abandon", () => {
     });
     expect(receipt).toMatchObject({
       operationId: "legacy-register",
-      kind: "execution-register",
+      kind: "residual-add",
       workflowId: "wf-legacy",
       planId: "plan-legacy",
       phase: "declined",
@@ -13059,81 +13070,28 @@ describe("store composite-abandon", () => {
     expect(replay.cause).toEqual(receipt.cause);
 
     expect(compositeLedgerRows(context, "execution_collaboration_intents")).toEqual([
-      expect.objectContaining({ operation_id: "legacy-import", kind: "execution-import", phase: "confirmed" }),
+      expect.objectContaining({ operation_id: "legacy-import", kind: "residual-close", phase: "confirmed" }),
       expect.objectContaining({
         operation_id: "legacy-register",
-        kind: "execution-register",
+        kind: "residual-add",
         phase: "declined",
         cause_code: "execution.composite-abandoned",
       }),
     ]);
-
-    expect(await upgradeStore({ harnessDir: context.harnessDir })).toEqual({ schemaVersion: MIGRATIONS.length });
-    expect(compositeLedgerRows(context, "execution_collaboration_intents")).toEqual([]);
-    const archived = compositeLedgerRows(context, "execution_collaboration_intents_legacy");
-    expect(archived.map((row) => row.operation_id)).toEqual(["legacy-import", "legacy-register"]);
-    expect(archived.find((row) => row.operation_id === "legacy-register")).toMatchObject({
-      kind: "execution-register",
-      phase: "declined",
-      cause_code: "execution.composite-abandoned",
-    });
-    expect(JSON.parse(String(archived.find((row) => row.operation_id === "legacy-register")!.cause_details_json))).toMatchObject({
-      reason: "the owning registration verb no longer exists",
-      operator: "ops-engineer",
-    });
-  }, 30_000);
-
-  test("a prepared reservation on a below-current lane is released, and the store upgrade then advances the lane", async () => {
-    const repo = abandonRepo("v7-lane-release");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    writeV7Lane(location);
-    activate(location.dbPath);
-    const { storeId, epoch } = prepareLegacyExecutionStore(context);
-    insertLegacyIntent(context, {
-      storeId,
-      epoch,
-      operationId: "legacy-register",
-      kind: "execution-register",
-      phase: "prepared",
-      workflowId: "wf-v7",
-      planId: "plan-v7",
-    });
-    const v7Ledger = COLLABORATION_MIGRATIONS.slice(0, 7).map(({ version }) => version);
-    expect(ledgerVersions(location.dbPath)).toEqual(v7Ledger);
-    const blocked = await refusalOf(() => relocateCatalogHome(context, { operator: "ops-engineer" }));
-    expect(blocked.code).toBe("store.upgrade-composite-open");
-
-    const receipt = await abandonCompositeReservation(context, {
-      operationId: "legacy-register",
-      operator: "ops-engineer",
-      reason: "the owning registration verb no longer exists",
-    });
-    expect(receipt).toMatchObject({
-      operationId: "legacy-register",
-      kind: "execution-register",
-      phase: "declined",
-      replayed: false,
-    });
-    expect(receipt.cause.details?.confirmed_components).toEqual([]);
-    expect(ledgerVersions(location.dbPath)).toEqual(v7Ledger);
-
-    expect(await relocateCatalogHome(context, { operator: "ops-engineer" })).toMatchObject({ phase: "done" });
-    expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
   }, 30_000);
 
   test("a present lane without a committed effect declines durably and leaves an admission fence", async () => {
     const repo = abandonRepo("lane-without-effect");
     const { context, location } = await publishedLocalLane(repo);
-    const { storeId, epoch } = prepareLegacyExecutionStore(context);
-    insertLegacyIntent(context, { storeId, epoch, operationId: "legacy-import", kind: "execution-import", phase: "prepared" });
+    const { storeId, epoch } = await prepareExecutionStore(context);
+    insertLegacyIntent(context, { storeId, epoch, operationId: "legacy-import", kind: "residual-close", phase: "prepared" });
 
     const receipt = await abandonCompositeReservation(context, {
       operationId: "legacy-import",
       operator: "ops-engineer",
       reason: "released before the import half was applied",
     });
-    expect(receipt).toMatchObject({ kind: "execution-import", phase: "declined", replayed: false });
+    expect(receipt).toMatchObject({ kind: "residual-close", phase: "declined", replayed: false });
     expect(receipt.cause.details?.confirmed_components).toEqual([]);
 
     const fence = laneEffectRows(location, "legacy-import");
@@ -13146,12 +13104,12 @@ describe("store composite-abandon", () => {
   test("a committed collaboration effect is recorded, kept, and a later admission refuses", async () => {
     const repo = abandonRepo("lane-with-effect");
     const { context, location } = await publishedLocalLane(repo);
-    const { storeId, epoch } = prepareLegacyExecutionStore(context);
+    const { storeId, epoch } = await prepareExecutionStore(context);
     insertLegacyIntent(context, {
       storeId,
       epoch,
       operationId: "legacy-register",
-      kind: "execution-register",
+      kind: "residual-add",
       phase: "prepared",
       workflowId: "wf-legacy",
       planId: "plan-legacy",
@@ -13162,7 +13120,6 @@ describe("store composite-abandon", () => {
         key: { executionStoreId: storeId, executionEpoch: epoch, operationId: "legacy-register" },
         requestHash: "legacy-register-hash",
         collaborationRevision: 7,
-        catalogRevision: 0,
         committedAt: "2026-11-01T00:00:00.000Z",
         facts: "{}",
       },
@@ -13172,7 +13129,7 @@ describe("store composite-abandon", () => {
     try {
       lane.prepare(
         "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, request_hash, " +
-          "result_json, collaboration_revision, catalog_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, 7, 0, ?)",
+          "result_json, collaboration_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, 7, ?)",
       ).run("legacy-register", storeId, epoch, "legacy-register-hash", committedRow, "2026-11-01T00:00:00.000Z");
     } finally {
       lane.close();
@@ -13184,7 +13141,7 @@ describe("store composite-abandon", () => {
       reason: "the execution half never finalized",
     });
     expect(receipt.cause.details?.confirmed_components).toEqual([
-      "collaboration:execution-register",
+      "collaboration:residual-add",
       "collaboration_revision:7",
     ]);
     expect(receipt.cause.details?.confirmed_records).toEqual([]);
@@ -13252,12 +13209,12 @@ describe("store composite-abandon", () => {
   test("a concurrently confirmed reservation refuses with the persisted receipt and rolls the lane back", async () => {
     const repo = abandonRepo("raced-finalize");
     const { context, location } = await publishedLocalLane(repo);
-    const { storeId, epoch } = prepareLegacyExecutionStore(context);
+    const { storeId, epoch } = await prepareExecutionStore(context);
     insertLegacyIntent(context, {
       storeId,
       epoch,
       operationId: "raced-register",
-      kind: "execution-register",
+      kind: "residual-add",
       phase: "prepared",
       workflowId: "wf-raced",
       planId: "plan-raced",
@@ -13290,8 +13247,8 @@ describe("store composite-abandon", () => {
   test("a concurrently declined reservation answers the persisted decline, keeps the lane writes, and re-runs", async () => {
     const repo = abandonRepo("raced-abandon");
     const { context, location } = await publishedLocalLane(repo);
-    const { storeId, epoch } = prepareLegacyExecutionStore(context);
-    insertLegacyIntent(context, { storeId, epoch, operationId: "raced-decline", kind: "execution-register", phase: "prepared" });
+    const { storeId, epoch } = await prepareExecutionStore(context);
+    insertLegacyIntent(context, { storeId, epoch, operationId: "raced-decline", kind: "residual-add", phase: "prepared" });
     const persistedDetails = JSON.stringify({ reason: "released by the other operator", operator: "ops-engineer" });
     try {
       setCompositeAbandonBeforeSettlementForTest(() => {

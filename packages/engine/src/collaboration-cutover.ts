@@ -52,7 +52,6 @@ export type CutoverSource = Readonly<{
   epoch: number;
   schemaVersion: number;
   revision: number;
-  catalogRevision: number;
 }>;
 
 /** One reviewed extraction plan: source identity, exact row evidence and blockers. */
@@ -394,21 +393,9 @@ function readRows(
   return rows.map((row) => columns.map((column) => (typeof row[column] === "bigint" ? String(row[column]) : row[column])));
 }
 
-function readCutoverRows(db: StoreDb, role: "source" | "target"): Record<string, unknown[][]> {
+function readCutoverRows(db: StoreDb): Record<string, unknown[][]> {
   const rows: Record<string, unknown[][]> = {};
   for (const table of COLLABORATION_CUTOVER_TABLES) {
-    if (table === "projects") {
-      if (role === "target") {
-        rows.projects = readRows(db, "projects", COLLABORATION_COLUMNS.projects!);
-      } else {
-        const table = tableExists(db, "catalog_project_identity_legacy")
-          ? "catalog_project_identity_legacy"
-          : "catalog_entities";
-        rows.projects = readRows(db, table, ["id", "title", "description", "relative_path", "lifecycle",
-          "revision", "registered_at", "updated_at", "source_hash"], table === "catalog_entities" ? "where kind = 'project'" : "");
-      }
-      continue;
-    }
     if (!tableExists(db, table)) {
       throw new StoreError(
         "collaboration.cutover-required",
@@ -453,8 +440,7 @@ function digestOfRows(rows: Record<string, unknown[][]>, ledger: unknown[][]): s
 
 function digestOfSource(source: CutoverSource, rows: Record<string, unknown[][]>, ledger: unknown[][]): string {
   return sha256(
-    `${source.storeId}|${source.epoch}|${source.schemaVersion}|${source.revision}|${source.catalogRevision}\n` +
-      digestOfRows(rows, ledger),
+    `${source.storeId}|${source.epoch}|${source.schemaVersion}|${source.revision}\n` + digestOfRows(rows, ledger),
   );
 }
 
@@ -695,8 +681,7 @@ function readSourceSnapshot(db: StoreDb): SourceSnapshot {
     authority.missing ||
     typeof authority.storeId !== "string" ||
     typeof authority.epoch !== "number" ||
-    typeof authority.revision !== "number" ||
-    typeof authority.catalogRevision !== "number"
+    typeof authority.revision !== "number"
   ) {
     throw new StoreError(
       "store.corrupt",
@@ -715,14 +700,13 @@ function readSourceSnapshot(db: StoreDb): SourceSnapshot {
   // suits a reviewed local database.
   // upgrade: stream the rows when a reviewed source can approach hundreds of
   // megabytes or the snapshot no longer fits the process budget.
-  const rows = readCutoverRows(db, "source");
+  const rows = readCutoverRows(db);
   const ledger = readSourceLedger(db);
   const source: CutoverSource = {
     storeId: authority.storeId,
     epoch: authority.epoch,
     schemaVersion,
     revision: authority.revision,
-    catalogRevision: authority.catalogRevision,
   };
   return { source, counts: countsOf(rows, ledger), rows, ledger, digest: digestOfSource(source, rows, ledger) };
 }
@@ -797,8 +781,7 @@ function assertManifest(manifest: CutoverManifest): string {
     source.storeId === "" ||
     !integer(source.epoch) ||
     !integer(source.schemaVersion) ||
-    !integer(source.revision) ||
-    !integer(source.catalogRevision)
+    !integer(source.revision)
   ) {
     throw conflict("The supplied manifest's source generation is malformed. Re-run `store collaboration plan` and review its output.");
   }
@@ -811,15 +794,6 @@ function assertManifest(manifest: CutoverManifest): string {
   }
   if (manifest.counts === null || typeof manifest.counts !== "object") {
     throw conflict("The supplied manifest carries no row counts. Re-run `store collaboration plan` and review its output.");
-  }
-  for (const retired of ["catalog_entities", "catalog_links", "catalog_operations"]) {
-    if (manifest.counts[retired] !== undefined) {
-      throw conflict(
-        `The supplied manifest was planned before the catalog home moved: it carries \`${retired}\` rows, which are ` +
-          `execution authority in this build and are never staged into the collaboration lane. Re-run ` +
-          "`store collaboration plan` with this build and review the new manifest; nothing was staged, fenced or activated.",
-      );
-    }
   }
   for (const table of [...COLLABORATION_CUTOVER_TABLES, "store_operations"]) {
     if (!integer(manifest.counts[table])) {
@@ -856,8 +830,7 @@ function sameSource(a: CutoverSource, b: CutoverSource): boolean {
     a.storeId === b.storeId &&
     a.epoch === b.epoch &&
     a.schemaVersion === b.schemaVersion &&
-    a.revision === b.revision &&
-    a.catalogRevision === b.catalogRevision
+    a.revision === b.revision
   );
 }
 
@@ -918,7 +891,6 @@ function publicationFromRow(row: Record<string, unknown>): PublicationRow {
       epoch: count(row.source_epoch),
       schemaVersion: count(row.source_schema_version),
       revision: count(row.source_revision),
-      catalogRevision: count(row.source_catalog_revision),
     },
     manifestDigest: text(row.manifest_digest),
     targetStoreId: text(row.target_store_id),
@@ -933,7 +905,7 @@ function readPublication(db: StoreDb, manifestId: string): PublicationRow | null
   const row = db
     .prepare(
       "select manifest_id, phase, source_store_id, source_epoch, source_schema_version, source_revision, " +
-        "source_catalog_revision, manifest_digest, target_store_id, target_epoch, verified_at, fenced_at, activated_at " +
+        "manifest_digest, target_store_id, target_epoch, verified_at, fenced_at, activated_at " +
         "from cutover_publications where manifest_id = ?",
     )
     .get(manifestId) as Record<string, unknown> | undefined;
@@ -944,7 +916,7 @@ function readPublications(db: StoreDb): PublicationRow[] {
   const rows = db
     .prepare(
       "select manifest_id, phase, source_store_id, source_epoch, source_schema_version, source_revision, " +
-        "source_catalog_revision, manifest_digest, target_store_id, target_epoch, verified_at, fenced_at, activated_at " +
+        "manifest_digest, target_store_id, target_epoch, verified_at, fenced_at, activated_at " +
         "from cutover_publications order by manifest_id",
     )
     .all() as Array<Record<string, unknown>>;
@@ -1034,7 +1006,7 @@ function verifyStagedEvidence(db: StoreDb, manifest: CutoverManifest): void {
         `${manifest.source.revision}. Restage from the reviewed manifest; nothing was fenced.`,
     );
   }
-  const rows = readCutoverRows(db, "target");
+  const rows = readCutoverRows(db);
   const ledger = readStagedLedger(db);
   if (
     !sameCounts(countsOf(rows, ledger), manifest.counts) ||
@@ -1356,20 +1328,19 @@ async function applyUnderCutoverLock(
         const verifiedAt = replayed ? publication!.verifiedAt : nowRfc3339();
         db.prepare(
           "insert into cutover_publications(manifest_id, phase, source_store_id, source_epoch, source_schema_version, " +
-            "source_revision, source_catalog_revision, manifest_digest, target_store_id, target_epoch, verified_at, " +
-            "fenced_at, activated_at) values (?, 'verified', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL) " +
+            "source_revision, manifest_digest, target_store_id, target_epoch, verified_at, fenced_at, activated_at) " +
+            "values (?, 'verified', ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL) " +
             "on conflict(manifest_id) do update set phase = 'verified', source_store_id = excluded.source_store_id, " +
             "source_epoch = excluded.source_epoch, source_schema_version = excluded.source_schema_version, " +
-            "source_revision = excluded.source_revision, source_catalog_revision = excluded.source_catalog_revision, " +
-            "manifest_digest = excluded.manifest_digest, target_store_id = excluded.target_store_id, " +
-            "target_epoch = excluded.target_epoch, verified_at = excluded.verified_at, fenced_at = NULL, activated_at = NULL",
+            "source_revision = excluded.source_revision, manifest_digest = excluded.manifest_digest, " +
+            "target_store_id = excluded.target_store_id, target_epoch = excluded.target_epoch, " +
+            "verified_at = excluded.verified_at, fenced_at = NULL, activated_at = NULL",
         ).run(
           manifest.manifestId,
           manifest.source.storeId,
           manifest.source.epoch,
           manifest.source.schemaVersion,
           manifest.source.revision,
-          manifest.source.catalogRevision,
           digest,
           authority.storeId,
           authority.epoch,
@@ -1574,7 +1545,7 @@ async function verifyBackupRows(path: string, manifest: CutoverManifest): Promis
         `The recovery point at ${path} was written at another schema than the reviewed ${manifest.source.schemaVersion}.`,
       );
     }
-    rows = readCutoverRows(db, "source");
+    rows = readCutoverRows(db);
     ledger = readSourceLedger(db);
   } finally {
     db.close();
@@ -1606,7 +1577,6 @@ async function takeOrVerifyFenceBackup(prepared: Prepared): Promise<string> {
       copy.storeId !== manifest.source.storeId ||
       copy.epoch !== manifest.source.epoch ||
       copy.revision !== manifest.source.revision ||
-      copy.catalogRevision !== manifest.source.catalogRevision ||
       copy.schemaVersion !== manifest.source.schemaVersion
     ) {
       throw backupIncomplete(
@@ -1676,8 +1646,8 @@ async function fenceSource(prepared: Prepared, backupPath: string): Promise<Coll
       handle.db
         .prepare(
           "insert into collaboration_cutover(id, manifest_id, manifest_digest, source_store_id, source_epoch, " +
-            "source_schema_version, source_revision, source_catalog_revision, target_store_id, target_epoch, " +
-            "backup_path, fenced_at) values (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "source_schema_version, source_revision, target_store_id, target_epoch, " +
+            "backup_path, fenced_at) values (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .run(
           manifest.manifestId,
@@ -1686,14 +1656,13 @@ async function fenceSource(prepared: Prepared, backupPath: string): Promise<Coll
           manifest.source.epoch,
           manifest.source.schemaVersion,
           manifest.source.revision,
-          manifest.source.catalogRevision,
           target.authority.storeId,
           target.authority.epoch,
           backupPath,
           at,
         );
-      // see packages/engine/src/collaboration-cutover.ts - // invariant: The fence drops the source-only set, child before parent: a populated
-      // `project_roadmaps` references `catalog_entities`, and reverse order removes it first.
+      // see packages/engine/src/collaboration-cutover.ts - // invariant: The fence drops the source-only set, child before parent, so a populated
+      // child never blocks its parent's drop.
       for (const table of [...COLLABORATION_SOURCE_DROP_TABLES].reverse()) handle.db.exec(`drop table ${table}`);
       const fence: CollaborationFence = {
         manifestId: manifest.manifestId,

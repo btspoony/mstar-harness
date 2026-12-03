@@ -159,72 +159,6 @@ const ROADMAP_CONTENT =
   "---\nproject_id: p-one\ntitle: Synthetic roadmap\nstatus: active\ncreated_at: 2026-09-25\n---\n\n" +
   "## Direction\n\nCutover fixture.\n\n## Goals\n\n- [ ] Parent goal\n";
 
-function seedSchemaPreFloorSource(repo: string): { context: StoreContext; storeId: string; pinColumns: string[] } {
-  const context = contextAt(repo);
-  const db = historicalStore(context.harnessDir, MIGRATIONS.length - 1);
-  try {
-    db.exec(`
-insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at)
-values ('project', 'p-one', 'Project One', 'projects', 'p-one/roadmap.md', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
-insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at)
-values ('plan', 'plan-one', 'Plan One', 'plans', 'plan-one.md', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
-insert into catalog_entities(kind, id, title, root_kind, relative_path, document_kind, registered_at, updated_at)
-values ('document', 'doc-one', 'Doc One', 'knowledge', 'notes/one.md', 'knowledge', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
-insert into catalog_links(from_kind, from_id, relation, to_kind, to_id)
-values ('plan', 'plan-one', 'belongs-to', 'project', 'p-one');
-insert into catalog_links(from_kind, from_id, relation, to_kind, to_id)
-values ('plan', 'plan-one', 'documents', 'document', 'doc-one');
-insert into project_milestones(milestone_id, project_id, name, ordinal, created_at, updated_at)
-values ('m-one', 'p-one', 'Milestone One', 0, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
-insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key, milestone_id)
-values ('I-000001', 'p-one', 'First finding', 'bug', 'high', 'open', 'It broke', 'It stays fixed', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'identity-one', 'm-one');
-insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key)
-values ('I-000002', 'p-one', 'Second finding', 'risk', 'medium', 'resolved', 'Risk', 'Mitigated', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'identity-two');
-insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, acceptance_key, location, observed_behavior, evidence_json, discovered_at, recorded_at)
-values ('I-000001', 'occ-one', 'test', 'suite/one', 'root-one', 'accept-one', 'packages/engine', 'observed', '{}', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
-insert into issue_transitions(issue_id, from_disposition, to_disposition, actor, occurred_at, recorded_at, reason, evidence_json, issue_revision)
-values ('I-000002', 'open', 'resolved', 'tester', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', 'fixed', '{}', 2);
-insert into provenance(issue_id, kind, target, source_hash, origin)
-values ('I-000001', 'plan', 'plan-one', 'hash-one', 'scoped');
-insert into relations(from_issue, relation, to_issue) values ('I-000001', 'related', 'I-000002');
-insert into project_bindings(project_id, provider, workspace, team, remote_project, revision, updated_at)
-values ('p-one', 'linear', 'acme', 'ENG', 'acme/eng', 1, '2026-11-21T00:00:00.000Z');
-insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, after_versions_json, created_at, updated_at)
-values ('op-one', 'op-hash', 'committed', '{}', '{}', '{}', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
-insert into catalog_execution_bindings(workflow_id, catalog_kind, catalog_id, workflow_root_kind, workflow_relative_path, catalog_revision, input_hash, pin_json, operation_id)
-values ('wf-one', 'plan', 'plan-one', 'plans', 'plan-one.md', 1, 'pin-hash', '{}', 'op-one');
-insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at)
-values ('wf-live', 1, 'session-one', '{}', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
-insert into execution_sessions(workflow_id, role, session_id, epoch, revision, state, bound_at)
-values ('wf-live', 'coordinator', 'session-one', 1, 1, 'active', '2026-11-21T00:00:00.000Z');
-insert into store_operations(operation_id, request_hash, result_json, committed_at)
-values ('issue-op-legacy', 'legacy-request-hash', '{"issueId":"I-000001","revision":1,"storeRevision":7,"created":true}', '2026-11-21T00:00:00.000Z');
-insert into store_operations(operation_id, request_hash, result_json, committed_at)
-values ('restore-attempt:abc', 'restore-hash', '{"recoveryVersion":1,"phase":"replaced","storeId":"restored-store","verified":{"integrity":"ok","foreignKeys":"ok","schemaVersion":19}}', '2026-11-21T00:00:02.000Z');
-update issue_counter set next_value = 3 where id = 1;
-update store_meta set revision = 7, catalog_revision = 3 where id = 1;
-`);
-    const storeId = (db.prepare("select store_id from store_meta where id = 1").get() as { store_id: string }).store_id;
-    return {
-      context,
-      storeId,
-      pinColumns: [
-        "workflow_id",
-        "catalog_kind",
-        "catalog_id",
-        "workflow_root_kind",
-        "workflow_relative_path",
-        "catalog_revision",
-        "input_hash",
-        "pin_json",
-        "operation_id",
-      ],
-    };
-  } finally {
-    db.close();
-  }
-}
-
 async function seedSource(repo: string): Promise<{ context: StoreContext; storeId: string }> {
   const context = contextAt(repo);
   const handle = await initializeStore(context);
@@ -232,16 +166,19 @@ async function seedSource(repo: string): Promise<{ context: StoreContext; storeI
   try {
     const db = handle.db;
     db.exec(`
-insert into catalog_project_identity_legacy(id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash)
+create table projects(
+  project_id text not null primary key,
+  title text not null,
+  description text,
+  relative_path text not null,
+  lifecycle text not null default 'active' check (lifecycle in ('active','archived','superseded')),
+  revision integer not null default 1 check (revision > 0),
+  registered_at text not null,
+  updated_at text not null,
+  source_hash text
+);
+insert into projects(project_id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash)
 values ('p-one', 'Project One', null, 'p-one/roadmap.md', 'active', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', null);
-insert into catalog_entities(kind, id, title, root_kind, relative_path, registered_at, updated_at)
-values ('plan', 'plan-one', 'Plan One', 'plans', 'plan-one.md', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
-insert into catalog_entities(kind, id, title, root_kind, relative_path, document_kind, registered_at, updated_at)
-values ('document', 'doc-one', 'Doc One', 'knowledge', 'notes/one.md', 'knowledge', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
-insert into catalog_links(from_kind, from_id, relation, to_kind, to_id)
-values ('plan', 'plan-one', 'belongs-to', 'project', 'p-one');
-insert into catalog_links(from_kind, from_id, relation, to_kind, to_id)
-values ('plan', 'plan-one', 'documents', 'document', 'doc-one');
 insert into project_milestones(milestone_id, project_id, name, ordinal, created_at, updated_at)
 values ('m-one', 'p-one', 'Milestone One', 0, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
 insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key, milestone_id)
@@ -257,10 +194,6 @@ values ('I-000001', 'plan', 'plan-one', 'hash-one', 'scoped');
 insert into relations(from_issue, relation, to_issue) values ('I-000001', 'related', 'I-000002');
 insert into project_bindings(project_id, provider, workspace, team, remote_project, revision, updated_at)
 values ('p-one', 'linear', 'acme', 'ENG', 'acme/eng', 1, '2026-11-21T00:00:00.000Z');
-insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, after_versions_json, created_at, updated_at)
-values ('op-one', 'op-hash', 'committed', '{}', '{}', '{}', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
-insert into catalog_execution_bindings(workflow_id, catalog_kind, catalog_id, workflow_root_kind, workflow_relative_path, catalog_revision, input_hash, pin_json, operation_id)
-values ('wf-one', 'plan', 'plan-one', 'plans', 'plan-one.md', 1, 'pin-hash', '{}', 'op-one');
 insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at)
 values ('wf-live', 1, 'session-one', '{}', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
 insert into execution_sessions(workflow_id, role, session_id, epoch, revision, state, bound_at)
@@ -306,7 +239,7 @@ update issue_counter set next_value = 3 where id = 1;
   }
   const counters = await openStore(context, "write");
   try {
-    counters.db.exec("update store_meta set revision = 7, catalog_revision = 3 where id = 1");
+    counters.db.exec("update store_meta set revision = 7 where id = 1");
   } finally {
     counters.close();
   }
@@ -394,15 +327,14 @@ function canonicalJson(value: unknown): string {
 }
 
 describe("collaboration cutover", () => {
-  test("a combined source below the cutover source floor is refused with the store-upgrade recovery", async () => {
-    const repo = makeRepo("https://github.com/acme/cutover-below-floor.git");
+  test("a combined source that carries no collaboration project identity is refused with its recovery", async () => {
+    const repo = makeRepo("https://github.com/acme/cutover-incomplete.git");
     const context = contextAt(repo);
-    const floor = MIGRATIONS.find((migration) => migration.name === "milestone-effort-sessions")!.version;
-    const db = historicalStore(context.harnessDir, floor - 1);
-    db.close();
+    const handle = await initializeStore(context);
+    handle.close();
     const refusal = await refusalOf(() => planCollaborationCutover(context));
     expect(refusal.code).toBe("collaboration.cutover-required");
-    expect(refusal.message).toContain("store upgrade");
+    expect(refusal.message).toContain("projects");
   });
 
   test("stage copies exact keys, history, foreign keys and revisions without activating", async () => {
@@ -412,7 +344,7 @@ describe("collaboration cutover", () => {
 
     const manifest = await planCollaborationCutover(source.context);
     expect(manifest.blockers).toEqual([]);
-    expect(manifest.source).toMatchObject({ storeId: source.storeId, epoch: 1, schemaVersion: MIGRATIONS.length, revision: 7, catalogRevision: 3 });
+    expect(manifest.source).toMatchObject({ storeId: source.storeId, epoch: 1, schemaVersion: MIGRATIONS.length, revision: 7 });
     expect(manifest.counts).toMatchObject({ issues: 2, occurrences: 1, relations: 1, provenance: 1, issue_counter: 1 });
 
     const receipt = await applyCollaborationCutover(source.context, manifest);
@@ -421,7 +353,7 @@ describe("collaboration cutover", () => {
     expect(receipt.target).toMatchObject({ repoKey: "github.com/acme/cutover-stage", mode: "local", epoch: 1 });
 
     const staged = await stagedRows(location);
-    expect(staged.authority).toMatchObject({ state: "staged", revision: 7, catalogRevision: 0 });
+    expect(staged.authority).toMatchObject({ state: "staged", revision: 7 });
     expect(ids(staged.rows.issues!, "id")).toEqual(["I-000001", "I-000002"]);
     expect(staged.rows.issues!.find((row) => row.id === "I-000001")?.milestone_id).toBe("m-one");
     expect(staged.rows.issues!.find((row) => row.id === "I-000002")?.disposition).toBe("resolved");
@@ -442,15 +374,13 @@ describe("collaboration cutover", () => {
     }
   });
 
-  test("the catalog stays in the combined source and the fence drops only collaboration tables", async () => {
+  test("the fence drops only the collaboration tables and keeps the execution rows", async () => {
     const repo = makeRepo("https://github.com/acme/cutover-roadmap-source.git");
     const source = await seedSource(repo);
     const location = locationAt(repo);
     const seeded = await openStore(source.context, "write");
     try {
       seeded.db.exec(`
-insert into catalog_entities(kind, id, title, root_kind, relative_path, document_kind, revision, registered_at, updated_at)
-values ('document', 'doc-roadmap', 'Roadmap', 'projects', 'p-one/roadmap.md', 'other', 5, '2026-09-02T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
 insert into project_roadmaps(project_id, content_markdown, content_hash, revision, updated_at)
 values ('p-one', '# Roadmap', 'roadmap-hash', 1, '2026-11-21T00:00:00.000Z');
 `);
@@ -472,10 +402,10 @@ values ('p-one', '# Roadmap', 'roadmap-hash', 1, '2026-11-21T00:00:00.000Z');
         (row) => row.name,
       );
       expect(tables).not.toContain("project_roadmaps");
-      expect(tables).toContain("catalog_entities");
-      expect(
-        fenced.db.prepare("select document_kind, revision from catalog_entities where id = 'doc-roadmap'").get(),
-      ).toEqual({ document_kind: "other", revision: 5 });
+      expect(tables).not.toContain("issues");
+      expect(tables).not.toContain("projects");
+      expect(tables).toContain("store_meta");
+      expect(tables).toContain("execution_workflows");
     } finally {
       fenced.close();
     }
@@ -489,8 +419,6 @@ values ('p-one', '# Roadmap', 'roadmap-hash', 1, '2026-11-21T00:00:00.000Z');
       seed.db.exec(`
 insert into sync_runs(binding_id, direction, run_id, holder_pid, holder_host, started_at, reason)
 values ('p-one:linear', 'pull', 'run-9', 42, 'host-a', '2026-11-21T00:00:00.000Z', 'pending');
-insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, after_versions_json, created_at, updated_at)
-values ('op-pending', 'op-hash', 'prepared', '{}', '{}', '{}', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
 `);
     } finally {
       seed.close();
@@ -500,7 +428,6 @@ values ('op-pending', 'op-hash', 'prepared', '{}', '{}', '{}', '2026-11-21T00:00
     const subjects = manifest.blockers.map((blocker) => blocker.subject);
     expect(manifest.blockers.every((blocker) => blocker.code === "collaboration.cutover-not-quiescent")).toBe(true);
     expect(subjects.some((subject) => subject.includes("mirror run"))).toBe(true);
-    expect(subjects.some((subject) => subject.includes("op-pending"))).toBe(false);
 
     await expect(applyCollaborationCutover(source.context, manifest)).rejects.toMatchObject({
       code: "collaboration.cutover-not-quiescent",
@@ -508,31 +435,11 @@ values ('op-pending', 'op-hash', 'prepared', '{}', '{}', '{}', '2026-11-21T00:00
     expect(existsSync(locationAt(repo).dbPath)).toBe(false);
   });
 
-  test("catalog journals never block the cutover", async () => {
-    const repo = makeRepo("https://github.com/acme/cutover-journal-settled.git");
-    const source = await seedSource(repo);
-    const seed = await openStore(source.context, "write");
-    try {
-      seed.db.exec(`
-insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, after_versions_json, created_at, updated_at)
-values ('op-aborted', 'aborted-hash', 'aborted', '{}', '{}', '{}', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
-insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, after_versions_json, created_at, updated_at)
-values ('op-prepared', 'prepared-hash', 'prepared', '{}', '{}', '{}', '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
-`);
-    } finally {
-      seed.close();
-    }
-
-    const manifest = await planCollaborationCutover(source.context);
-    expect(manifest.blockers).toEqual([]);
-    expect((await applyCollaborationCutover(source.context, manifest)).phase).toBe("verified");
-  });
-
-  test("a manifest planned before the catalog home is refused by evidence, never mis-applied", async () => {
+  test("a manifest whose counts name extra tables is refused by evidence, never mis-applied", async () => {
     const repo = makeRepo("https://github.com/acme/cutover-old-manifest.git");
     const source = await seedSource(repo);
     const plan = await planCollaborationCutover(source.context);
-    const counts = { ...plan.counts, catalog_entities: 3, catalog_links: 2, catalog_operations: 1 };
+    const counts = { ...plan.counts, retired: 3 };
     const body = {
       version: plan.version,
       source: plan.source,
@@ -547,8 +454,7 @@ values ('op-prepared', 'prepared-hash', 'prepared', '{}', '{}', '{}', '2026-11-2
 
     const refusal = await refusalOf(() => applyCollaborationCutover(source.context, stale));
     expect(refusal.code).toBe("collaboration.cutover-conflict");
-    expect(refusal.message).toContain("before the catalog home moved");
-    expect(refusal.message).toContain("store collaboration plan");
+    expect(refusal.message).toContain("Re-plan against the source's current state");
     expect(existsSync(locationAt(repo).dbPath)).toBe(false);
   });
 
@@ -648,7 +554,7 @@ values ('I-000003', 'p-one', 'Late finding', 'bug', 'low', 'open', 'late', 'stay
     expect(receipt.activatedAt).toBeDefined();
 
     const active = await readCollaborationAuthority(source.context);
-    expect(active).toMatchObject({ state: "active", storeId: receipt.target.storeId, revision: 7, catalogRevision: 0 });
+    expect(active).toMatchObject({ state: "active", storeId: receipt.target.storeId, revision: 7 });
   });
 
   test("an exact activation replay returns the recorded receipt", async () => {
@@ -680,7 +586,6 @@ values ('I-000003', 'p-one', 'Late finding', 'bug', 'low', 'open', 'late', 'stay
     const before = await openStore(source.context, "read");
     const authorityBefore = readStoreAuthority(before.db);
     const executionBefore = before.execution;
-    const bindingsBefore = before.db.prepare("select * from catalog_execution_bindings").all();
     const metaBefore = before.db.prepare("select * from store_meta").all();
     before.close();
 
@@ -690,7 +595,6 @@ values ('I-000003', 'p-one', 'Late finding', 'bug', 'low', 'open', 'late', 'stay
     try {
       expect(readStoreAuthority(after.db)).toEqual(authorityBefore);
       expect(after.execution).toEqual(executionBefore);
-      expect(after.db.prepare("select * from catalog_execution_bindings").all()).toEqual(bindingsBefore);
       expect(after.db.prepare("select * from store_meta").all()).toEqual(metaBefore);
     } finally {
       after.close();
@@ -726,7 +630,7 @@ values ('I-000003', 'p-one', 'Late finding', 'bug', 'low', 'open', 'late', 'stay
     const manifest = await planCollaborationCutover(source.context);
     await applyCollaborationCutover(source.context, manifest);
 
-    await initializeStore(contextAt(foreign));
+    await seedSource(foreign);
     const foreignManifest = await planCollaborationCutover(contextAt(foreign));
     await applyCollaborationCutover(contextAt(foreign), foreignManifest);
     rmSync(locationAt(repo).dbPath, { force: true });
@@ -773,7 +677,6 @@ values ('I-000003', 'p-one', 'Late finding', 'bug', 'low', 'open', 'late', 'stay
       storeId: activated.target.storeId,
       epoch: activated.target.epoch,
       revision: 7,
-      catalogRevision: 0,
     });
     await expect(openStore(cloneContext, "read")).rejects.toMatchObject({ code: "store.not-initialized" });
   });
@@ -1462,26 +1365,20 @@ values ('incomplete-op', 'incomplete-hash', '{"verdict":"upgraded","importedIds"
     expect(staged.authority.state).toBe("active");
   });
 
-  test("the fence advances a schema-20 source and preserves pins, history and execution rows", async () => {
+  test("the fence preserves history and execution rows while the collaboration tables leave", async () => {
     const repo = makeRepo("https://github.com/acme/cutover-schema19.git");
-    const source = seedSchemaPreFloorSource(repo);
-    expect(await upgradeStore(source.context)).toEqual({ schemaVersion: MIGRATIONS.length });
+    const source = await seedSource(repo);
     const location = locationAt(repo);
     const manifest = await planCollaborationCutover(source.context);
-    expect(manifest.source).toMatchObject({ storeId: source.storeId, epoch: 1, schemaVersion: MIGRATIONS.length, revision: 7, catalogRevision: 3 });
+    expect(manifest.source).toMatchObject({ storeId: source.storeId, epoch: 1, schemaVersion: MIGRATIONS.length, revision: 7 });
 
-    const pinQuery = `select ${source.pinColumns.join(", ")} from catalog_execution_bindings order by workflow_id`;
     const before = await openStore(source.context, "read");
-    const pinsBefore = before.db.prepare(pinQuery).all();
-    const pinsForeignKeysBefore = before.db.prepare("pragma foreign_key_list(catalog_execution_bindings)").all();
-    const authorityBefore = readStoreAuthority(before.db);
     const executionBefore = before.execution;
+    const storeAuthorityBefore = readStoreAuthority(before.db);
     const historyBefore = before.db
       .prepare("select id, disposition, revision from issues order by id")
       .all() as Array<{ id: string; disposition: string; revision: number }>;
     before.close();
-    expect(pinsBefore).toHaveLength(1);
-    expect(pinsForeignKeysBefore).toHaveLength(0);
 
     expect((await applyCollaborationCutover(source.context, manifest)).phase).toBe("verified");
     const receipt = await activateCollaborationCutover(
@@ -1494,38 +1391,38 @@ values ('incomplete-op', 'incomplete-hash', '{"verdict":"upgraded","importedIds"
 
     const after = await openStore(source.context, "read");
     try {
-      const schema = after.db.prepare("select max(version) as v from schema_version").get() as { v?: unknown };
-      expect(schema.v).toBe(MIGRATIONS.length);
       expect(readCollaborationFence(after.db)).toMatchObject({
         manifestId: manifest.manifestId,
         sourceSchemaVersion: MIGRATIONS.length,
         sourceRevision: 7,
-        sourceCatalogRevision: 3,
       });
-      expect(after.db.prepare(pinQuery).all()).toEqual(pinsBefore);
-      expect(after.db.prepare("pragma foreign_key_list(catalog_execution_bindings)").all()).toEqual([]);
       expect(after.db.prepare("pragma foreign_key_check").all()).toEqual([]);
-      expect(readStoreAuthority(after.db)).toEqual(authorityBefore);
+      expect(readStoreAuthority(after.db)).toEqual(storeAuthorityBefore);
       expect(after.execution).toEqual(executionBefore);
-      expect(() => after.db.prepare("select count(*) as n from issues").get()).toThrow();
+      for (const dropped of ["projects", "issues", "project_milestones", "project_bindings"]) {
+        expect(() => after.db.prepare(`select count(*) as n from ${dropped}`).get()).toThrow();
+      }
     } finally {
       after.close();
     }
 
     const staged = await stagedRows(location);
-    expect(staged.authority).toMatchObject({ state: "active", revision: 7, catalogRevision: 0 });
+    expect(staged.authority).toMatchObject({ state: "active", revision: 7 });
     expect(staged.rows.issues!.map((row) => ({ id: row.id, disposition: row.disposition, revision: row.revision }))).toEqual(
       historyBefore,
     );
     expect(staged.rows.issue_transitions).toHaveLength(1);
     expect(staged.rows.project_bindings![0]?.remote_project).toBe("acme/eng");
-    expect((await cutoverState(location)).receipts.map((row) => row.operation_id)).toEqual(["issue-op-legacy"]);
+    expect((await cutoverState(location)).receipts.map((row) => row.operation_id)).toEqual([
+      "issue-op-legacy",
+      "restore-attempt:customer-request",
+      "roadmap-op",
+    ]);
   });
 
   test("a fence commit failure is reported as unconfirmed, never as unchanged", async () => {
     const repo = makeRepo("https://github.com/acme/cutover-commit-unconfirmed.git");
-    const source = seedSchemaPreFloorSource(repo);
-    expect(await upgradeStore(source.context)).toEqual({ schemaVersion: MIGRATIONS.length });
+    const source = await seedSource(repo);
     const location = locationAt(repo);
     const manifest = await planCollaborationCutover(source.context);
     await applyCollaborationCutover(source.context, manifest);
@@ -1553,17 +1450,14 @@ values ('incomplete-op', 'incomplete-hash', '{"verdict":"upgraded","importedIds"
     expect((await cutoverState(location)).authority.state).toBe("staged");
   });
 
-  test("a failed fence rolls the schema-20 source back and publishes nothing", async () => {
+  test("a failed fence rolls the source back and publishes nothing", async () => {
     const repo = makeRepo("https://github.com/acme/cutover-schema19-rollback.git");
-    const source = seedSchemaPreFloorSource(repo);
-    expect(await upgradeStore(source.context)).toEqual({ schemaVersion: MIGRATIONS.length });
+    const source = await seedSource(repo);
     const location = locationAt(repo);
     const manifest = await planCollaborationCutover(source.context);
     await applyCollaborationCutover(source.context, manifest);
 
-    const pinQuery = `select ${source.pinColumns.join(", ")} from catalog_execution_bindings order by workflow_id`;
     const before = await openStore(source.context, "read");
-    const pinsBefore = before.db.prepare(pinQuery).all();
     const issuesBefore = before.db.prepare("select id, disposition from issues order by id").all() as Array<{
       id: string;
       disposition: string;
@@ -1586,11 +1480,7 @@ values ('incomplete-op', 'incomplete-hash', '{"verdict":"upgraded","importedIds"
 
     const restored = await openStore(source.context, "read");
     try {
-      const schema = restored.db.prepare("select max(version) as v from schema_version").get() as { v?: unknown };
-      expect(schema.v).toBe(MIGRATIONS.length);
       expect(readCollaborationFence(restored.db)).toBeNull();
-      expect(restored.db.prepare(pinQuery).all()).toEqual(pinsBefore);
-      expect(restored.db.prepare("pragma foreign_key_list(catalog_execution_bindings)").all()).toHaveLength(0);
       expect(restored.db.prepare("select id, disposition from issues order by id").all()).toEqual(issuesBefore);
     } finally {
       restored.close();
@@ -1608,44 +1498,5 @@ values ('incomplete-op', 'incomplete-hash', '{"verdict":"upgraded","importedIds"
     expect(
       (await activateCollaborationCutover(source.context, manifest, cutoverOptions(source.context, manifest.source))).phase,
     ).toBe("active");
-  });
-
-  test("a fenced combined store upgrades past the effort migration the fence's drop left behind", async () => {
-    const repo = makeRepo("https://github.com/acme/cutover-fenced-upgrade.git");
-    const context = contextAt(repo);
-    const fenced = historicalStore(context.harnessDir, MIGRATIONS.length - 1);
-    try {
-      fenced.exec(
-        "insert into collaboration_cutover(id, manifest_id, manifest_digest, source_store_id, source_epoch, " +
-          "source_schema_version, source_revision, source_catalog_revision, target_store_id, target_epoch, " +
-          "backup_path, fenced_at) values (1, 'manifest-one', 'digest-one', 'source-store', 1, 20, 7, 3, " +
-          "'target-store', 1, '/tmp/pre-fence.db', '2026-11-21T00:00:00.000Z')",
-      );
-      fenced.exec("drop table project_milestones");
-      fenced.exec("drop table project_roadmaps");
-    } finally {
-      fenced.close();
-    }
-
-    expect(await upgradeStore(context)).toMatchObject({ schemaVersion: MIGRATIONS.length });
-
-    const after = new DatabaseSync(join(context.harnessDir, "store.db"));
-    try {
-      expect(
-        after.prepare("select count(*) as n from sqlite_master where type='table' and name='project_milestones'").get(),
-      ).toEqual({ n: 0 });
-    } finally {
-      after.close();
-    }
-
-    const damaged = contextAt(makeRepo("https://github.com/acme/cutover-unfenced-damage.git"));
-    const unfenced = historicalStore(damaged.harnessDir, MIGRATIONS.length - 1);
-    try {
-      unfenced.exec("drop table project_milestones");
-      unfenced.exec("drop table project_roadmaps");
-    } finally {
-      unfenced.close();
-    }
-    await expect(upgradeStore(damaged)).rejects.toMatchObject({ code: "store.corrupt" });
   });
 });
