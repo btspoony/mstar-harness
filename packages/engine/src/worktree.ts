@@ -406,9 +406,9 @@ export function workflowEntryPreDispatchCheck(input: WorkflowEntryPreDispatchInp
   const deliveryPath = input.deliveryWorktreePath?.trim() ?? "";
   if (iteration) {
     if (deliveryPath === "") {
-      violations.push(violation("high", "worktree.entry.delivery-path-missing", `iteration "${input.workflowId}" has no recorded delivery_worktree_path`, `Create a dedicated detached checkout with \`git worktree add --detach <absolute-path>\`, then register it through \`mstar workflow integration-worktree --workflow ${shellQuote(input.workflowId)} --path <absolute-path>\`.`));
+      violations.push(violation("high", "worktree.entry.delivery-path-missing", `iteration "${input.workflowId}" has no recorded delivery_worktree_path`, `Create a dedicated detached checkout with \`git worktree add --detach <absolute-path>\`, then register it through \`mstar workflow delivery-worktree --workflow ${shellQuote(input.workflowId)} --path <absolute-path>\`.`));
     } else if (!existsSync(deliveryPath)) {
-      violations.push(violation("high", "worktree.entry.delivery-missing", `delivery worktree "${deliveryPath}" does not exist`, `Create the recorded checkout with \`git worktree add --detach ${shellQuote(deliveryPath)}\`, then register or verify it with \`mstar workflow integration-worktree --workflow ${shellQuote(input.workflowId)} --path ${shellQuote(deliveryPath)}\`.`));
+      violations.push(violation("high", "worktree.entry.delivery-missing", `delivery worktree "${deliveryPath}" does not exist`, `Create the recorded checkout with \`git worktree add --detach ${shellQuote(deliveryPath)}\`, then register or verify it with \`mstar workflow delivery-worktree --workflow ${shellQuote(input.workflowId)} --path ${shellQuote(deliveryPath)}\`.`));
     } else {
       const probe = probeBranch(deliveryPath, opts);
       if ("error" in probe) violations.push(violation("high", "worktree.entry.delivery-branch-probe-failed", `cannot probe the delivery worktree: ${probe.error}`, `Inspect \`git -C ${shellQuote(deliveryPath)} rev-parse --show-toplevel\` and \`git -C ${shellQuote(deliveryPath)} branch --show-current\`; restore the accessible recorded checkout before rerunning mstar worktree check --workflow ${shellQuote(input.workflowId)} --entry.`));

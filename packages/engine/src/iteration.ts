@@ -94,8 +94,6 @@ export type PhaseTransition = "phase-2-execute" | "phase-3-close";
  * to git; callers (CLI / host hooks) probe and pass values in.
  */
 export type PhaseGateOptions = {
-  /** `git branch --show-current` of the working checkout. */
-  currentBranch?: string;
   /** The delivery head ref the close runs at (§3.5 exit item 5): the layer ref the workflow records as `delivery.head_ref`. */
   deliveryHeadRef?: string;
   /** Resolved PR base branch for Phase 4 (§3.5 exit item 6). */
@@ -467,7 +465,7 @@ function exitPrBaseCheck(compassDoc: CompassDoc, opts: PhaseGateOptions): Valida
  * `findingsCleanupGate(register, planId)` — the snapshot carries no
  * residuals (residual close is a project-register state change).
  *
- * Pure function — git probes (`currentBranch`, `prBaseBranch`) come from the
+ * Pure function — git probes (`prBaseBranch`) come from the
  * caller via `opts`.
  */
 export function evaluatePhaseGate(

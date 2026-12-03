@@ -309,7 +309,6 @@ describe("evaluatePhaseGate — phase transitions on workflow snapshot input (ms
       { ...snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }), delivery: { head_ref: "iteration-stack/wf-1/s2" } },
       compass({ status: "completed", end_date: "2026-08-10" }),
       {
-        currentBranch: "iteration/v9.9.9",
         deliveryHeadRef: "iteration-stack/wf-1/s2",
         prBaseBranch: "main",
       },

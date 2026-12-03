@@ -887,7 +887,7 @@ export {
   remoteCompositeOperationId,
 } from "./collaboration-operations.js";
 // §3 the WORKFLOW-level surface: the closed `WorkflowExecutionOperation` union
-// (phase, lifecycle, execution-policy, integration-worktree, delivery) plus the
+// (phase, lifecycle, execution-policy, delivery-worktree, delivery) plus the
 // explicit coordinator recovery bootstrap — the one transition that replaces a
 // crashed/imported/revoked coordinator identity by named stop evidence instead
 // of an old credential. Both consume the §3.1 envelope (operation id, session

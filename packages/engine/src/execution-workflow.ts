@@ -219,7 +219,7 @@ export type WorkflowExecutionOperation =
   | { kind: "phase"; phase: NonNullable<WorkflowSnapshot["phase"]>; compassPath: string }
   | { kind: "lifecycle"; status: WorkflowSnapshot["status"]; reason: string }
   | { kind: "execution-policy"; policy: NonNullable<WorkflowSnapshot["execution_policy"]> }
-  | { kind: "integration-worktree"; path: string }
+  | { kind: "delivery-worktree"; path: string }
   | { kind: "delivery"; delivery: NonNullable<WorkflowSnapshot["delivery"]> }
   | { kind: "delivery-anchors"; branch: { base?: string; work?: string; target?: string }; reason: string }
   | { kind: "compass-ref"; compassPath: string; reason: string };
@@ -292,10 +292,10 @@ function assertWorkflowOperationShape(operation: unknown): asserts operation is 
       if (!isPlainObject(op.policy)) throw invalidWorkflowInput("Invalid execution-policy operation: provide a policy object; retry through mstar workflow execution-policy.");
       return;
     }
-    case "integration-worktree": {
-      assertExactKeys(op, ["kind", "path"], "an integration-worktree operation");
+    case "delivery-worktree": {
+      assertExactKeys(op, ["kind", "path"], "a delivery-worktree operation");
       if (!isNonEmptyString(op.path) || !isAbsolute(op.path)) {
-        throw invalidWorkflowInput("Invalid integration-worktree operation: provide an absolute checkout path; retry through mstar workflow integration-worktree.");
+        throw invalidWorkflowInput("Invalid delivery-worktree operation: provide an absolute checkout path; retry through mstar workflow delivery-worktree.");
       }
       return;
     }
@@ -393,7 +393,7 @@ function workflowOperationField(operation: WorkflowExecutionOperation): string {
       return "operation.status";
     case "execution-policy":
       return "operation.policy";
-    case "integration-worktree":
+    case "delivery-worktree":
       return "operation.path";
     case "delivery":
       return "operation.delivery";
@@ -413,7 +413,7 @@ function storedOperationValue(state: Record<string, unknown>, operation: Workflo
       return state.status;
     case "execution-policy":
       return state.execution_policy;
-    case "integration-worktree":
+    case "delivery-worktree":
       return state.delivery_worktree_path;
     case "delivery":
       return state.delivery;
@@ -435,7 +435,7 @@ function requestedOperationValue(operation: WorkflowExecutionOperation): unknown
       return operation.policy;
     // The transition records the checkout's CANONICAL path, so a repeat of the
     // same checkout is the same effect however the caller spelled the path.
-    case "integration-worktree":
+    case "delivery-worktree":
       return canonicalTarget(operation.path);
     case "delivery":
       return operation.delivery;
@@ -588,7 +588,7 @@ type WorkflowEvidence = {
   /** The checkout the Git probes were taken against (must still be the registered one). */
   checkout?: { path: string; branch: string | null };
   /**
-   * `integration-worktree`: the canonical candidate path, its null branch for
+   * `delivery-worktree`: the canonical candidate path, its null branch for
    * the detached delivery checkout, its HEAD commit, and — only when the
    * delivery base is initially pinned — the registered base anchor it resolved
    * to, so the write boundary can recheck that anchor.
@@ -647,8 +647,7 @@ async function readWorkflowHeaderBefore(context: ExecutionContext, workflowId: s
  * registered compass (never an arbitrary file), validated by the existing
  * compass-frontmatter rule, plus the one Git probe this authority can honestly
  * take — the branch actually checked out at the lifecycle's registered
- * delivery worktree, when that checkout is branch-attached (a detached delivery
- * worktree yields no `currentBranch`).
+ * delivery worktree, recorded as checkout evidence for the write boundary.
  *
  * `prBaseBranch` is the recorded PR identity's target (§4d) — the DB authority
  * holds no operator PR probe, and the engine never inspects the provider; the
@@ -709,7 +708,6 @@ async function readPhaseEvidence(
     // `HEAD` there, and a detached HEAD is no branch fact to re-read at the
     // commit boundary, so the checkout evidence records a null branch.
     const detached = branch === "HEAD";
-    probes.currentBranch = detached ? undefined : branch;
     evidence.checkout = { path: integrationPath, branch: branch === undefined || branch === "" || detached ? null : branch };
   }
   return evidence;
@@ -727,16 +725,16 @@ function resolveRegisteredBase(worktreePath: string, base: unknown): { ref: stri
 }
 
 /**
- * §4.1 the external evidence of one `integration-worktree` transition: an
+ * §4.1 the external evidence of one `delivery-worktree` transition: an
  * existing checkout, distinct from the main/control checkout, belonging to the
  * repository that owns the control harness root, DETACHED (never on a branch:
  * the delivery worktree has no branch identity, and the delivery head ref it
  * serves advances through completion, not anchor repair).
  */
-async function readIntegrationWorktreeEvidence(
+async function readDeliveryWorktreeEvidence(
   context: ExecutionContext,
   workflowId: string,
-  operation: Extract<WorkflowExecutionOperation, { kind: "integration-worktree" }>,
+  operation: Extract<WorkflowExecutionOperation, { kind: "delivery-worktree" }>,
 ): Promise<WorkflowEvidence> {
   const header = await readWorkflowHeaderBefore(context, workflowId);
   const path = canonicalTarget(operation.path);
@@ -753,12 +751,12 @@ async function readIntegrationWorktreeEvidence(
   const mainRoot = canonicalTarget(main.root);
   if (path === mainRoot || path === canonicalTarget(control)) {
     throw invalidWorkflowTransition(
-      "The delivery worktree is the control checkout; provide a dedicated worktree, then retry through mstar workflow integration-worktree.",
+      "The delivery worktree is the control checkout; provide a dedicated worktree, then retry through mstar workflow delivery-worktree.",
       { workflow_id: workflowId, path, expected: `a checkout distinct from ${mainRoot}` },
     );
   }
   if (!existsSync(path) || !statSync(path).isDirectory()) {
-    throw invalidWorkflowTransition("The delivery worktree does not exist; provide an existing checkout path, then retry through mstar workflow integration-worktree.", { workflow_id: workflowId, path });
+    throw invalidWorkflowTransition("The delivery worktree does not exist; provide an existing checkout path, then retry through mstar workflow delivery-worktree.", { workflow_id: workflowId, path });
   }
   // The repository a checkout belongs to is its MAIN worktree: a linked
   // worktree's own `--show-toplevel` is itself, so the main record is what
@@ -782,7 +780,7 @@ async function readIntegrationWorktreeEvidence(
   }
   if (!isDistinctCheckout(mainRoot, path)) {
     throw invalidWorkflowTransition(
-      "The delivery worktree resolves to the control checkout; provide a distinct worktree, then retry through mstar workflow integration-worktree.",
+      "The delivery worktree resolves to the control checkout; provide a distinct worktree, then retry through mstar workflow delivery-worktree.",
       {
         main_root: mainRoot,
         workflow_id: workflowId,
@@ -792,24 +790,27 @@ async function readIntegrationWorktreeEvidence(
   }
   const branch = gitRead(path, ["rev-parse", "--abbrev-ref", "HEAD"]);
   if (branch === undefined || branch === "") {
+    // reachability: manual — the message names the runtime checkout, its HEAD or a registered branch anchor, so no statically provable argv can live in it; the operator retries mstar workflow delivery-worktree on the checkout they must supply
     throw new CoordinationError(
       "coordination.delivery-unresolved",
-      `the delivery worktree ${path} has no readable HEAD; inspect it with \`git -C ${path} rev-parse --abbrev-ref HEAD\`, then rerun the transition.`,
+      `the delivery worktree ${path} has no readable HEAD; inspect it with \`git -C ${path} rev-parse --abbrev-ref HEAD\`, then retry through mstar workflow delivery-worktree.`,
       { workflow_id: workflowId, path },
     );
   }
   if (branch !== "HEAD") {
+    // reachability: manual — the message names the runtime checkout, its HEAD or a registered branch anchor, so no statically provable argv can live in it; the operator retries mstar workflow delivery-worktree on the checkout they must supply
     throw new CoordinationError(
       "coordination.delivery-diverged",
-      `the delivery worktree ${path} sits on branch "${branch}" \u2014 a delivery worktree is never branch-attached. Recreate it detached (\`git worktree add --detach <path>\`) and retry the transition.`,
+      `the delivery worktree ${path} sits on branch "${branch}" \u2014 a delivery worktree is never branch-attached. Recreate it detached (\`git worktree add --detach <path>\`) then retry through mstar workflow delivery-worktree.`,
       { workflow_id: workflowId, path, branch },
     );
   }
   const head = gitRead(path, ["rev-parse", "HEAD"]);
   if (head === undefined || head === "") {
+    // reachability: manual — the message names the runtime checkout, its HEAD or a registered branch anchor, so no statically provable argv can live in it; the operator retries mstar workflow delivery-worktree on the checkout they must supply
     throw new CoordinationError(
       "coordination.delivery-unresolved",
-      `the delivery worktree ${path} has no readable HEAD commit, so its delivery base cannot be pinned; repair the checkout and retry the transition.`,
+      `the delivery worktree ${path} has no readable HEAD commit, so its delivery base cannot be pinned; repair the checkout, then retry through mstar workflow delivery-worktree.`,
       { workflow_id: workflowId, path },
     );
   }
@@ -823,16 +824,18 @@ async function readIntegrationWorktreeEvidence(
   const branchAnchors = isPlainObject(header.branch) ? header.branch : {};
   const registered = resolveRegisteredBase(path, branchAnchors.base);
   if (registered === undefined) {
+    // reachability: manual — the message names the runtime checkout, its HEAD or a registered branch anchor, so no statically provable argv can live in it; the operator retries mstar workflow delivery-worktree on the checkout they must supply
     throw new CoordinationError(
       "coordination.delivery-unresolved",
-      `workflow ${workflowId} records no resolvable branch.base (${String(branchAnchors.base)}), so the delivery base cannot be pinned; correct the base anchor with mstar workflow delivery-anchors, then retry the selection.`,
+      `workflow ${workflowId} records no resolvable branch.base (${String(branchAnchors.base)}), so the delivery base cannot be pinned; correct the base anchor with mstar workflow delivery-anchors, then retry through mstar workflow delivery-worktree.`,
       { workflow_id: workflowId, branch_base: branchAnchors.base ?? null, path },
     );
   }
   if (head !== registered.commit) {
+    // reachability: manual — the message names the runtime checkout, its HEAD or a registered branch anchor, so no statically provable argv can live in it; the operator retries mstar workflow delivery-worktree on the checkout they must supply
     throw new CoordinationError(
       "coordination.delivery-diverged",
-      `the delivery worktree ${path} is detached at ${head}, not at the registered base ${registered.ref} (${registered.commit}); check the checkout out at the registered base before selecting it`,
+      `the delivery worktree ${path} is detached at ${head}, not at the registered base ${registered.ref} (${registered.commit}); check the checkout out at the registered base before selecting it, then retry through mstar workflow delivery-worktree`,
       { workflow_id: workflowId, path, head, expected: registered.commit, base_ref: registered.ref },
     );
   }
@@ -936,56 +939,63 @@ function assertDeliveryCloseProof(facts: DeliveryCloseFacts): void {
   assertDetachedDeliveryCheckout({ worktreePath }, "the close delta", resultSha);
   const layerCommit = localLayerRefCommit(worktreePath, layerRef);
   if (layerCommit === undefined) {
+    // reachability: manual — the message names the runtime layer ref, commit or checkout, so no statically provable argv can live in it; the operator retries mstar workflow evidence with the corrected close delta
     throw new CoordinationError(
       "coordination.delivery-diverged",
-      `the close-delta layer ref ${layerRef} does not exist as a local ref in ${worktreePath}; create or advance it before recording the close delivery`,
+      `the close-delta layer ref ${layerRef} does not exist as a local ref in ${worktreePath}; create or advance it before recording the close delivery, then retry through mstar workflow evidence`,
       { layer_ref: layerRef, path: worktreePath },
     );
   }
   if (layerCommit !== resultSha) {
+    // reachability: manual — the message names the runtime layer ref, commit or checkout, so no statically provable argv can live in it; the operator retries mstar workflow evidence with the corrected close delta
     throw new CoordinationError(
       "coordination.delivery-diverged",
-      `the close-delta layer ref ${layerRef} resolves to ${layerCommit}, not the recorded result ${resultSha}`,
+      `the close-delta layer ref ${layerRef} resolves to ${layerCommit}, not the recorded result ${resultSha}; retry through mstar workflow evidence with the layer ref that publishes that result`,
       { layer_ref: layerRef, layer_commit: layerCommit, result: resultSha, path: worktreePath },
     );
   }
   if (!gitObjectExists(worktreePath, previousHeadSha)) {
+    // reachability: manual — the message names the runtime layer ref, commit or checkout, so no statically provable argv can live in it; the operator retries mstar workflow evidence with the corrected close delta
     throw new CoordinationError(
       "coordination.delivery-unresolved",
-      `the previously accepted delivery result ${previousHeadSha} is not a commit of ${worktreePath}; restore or fetch the delivery line and retry`,
+      `the previously accepted delivery result ${previousHeadSha} is not a commit of ${worktreePath}; restore or fetch the delivery line, then retry through mstar workflow evidence`,
       { head_sha: previousHeadSha, path: worktreePath },
     );
   }
   const tip = localLayerRefCommit(worktreePath, previousHeadRef);
   if (tip === undefined || !gitIsAncestor(worktreePath, previousHeadSha, tip)) {
+    // reachability: manual — the message names the runtime layer ref, commit or checkout, so no statically provable argv can live in it; the operator retries mstar workflow evidence with the corrected close delta
     throw new CoordinationError(
       "coordination.delivery-diverged",
-      `the delivery head ref ${previousHeadRef} no longer contains the accepted result ${previousHeadSha}; a rewound head ref cannot publish a close delta`,
+      `the delivery head ref ${previousHeadRef} no longer contains the accepted result ${previousHeadSha}; a rewound head ref cannot publish a close delta; retry through mstar workflow evidence`,
       { head_ref: previousHeadRef, head_sha: previousHeadSha, tip: tip ?? null, path: worktreePath },
     );
   }
   // A close delta CONTINUES the line: its base is the line's current tip, never
   // a side descendant or an equal-base ref switch.
   if (baseSha !== tip) {
+    // reachability: manual — the message names the runtime layer ref, commit or checkout, so no statically provable argv can live in it; the operator retries mstar workflow evidence with the corrected close delta
     throw new CoordinationError(
       "coordination.delivery-diverged",
-      `the close-delta base ${baseSha} is not the current delivery tip ${tip}; a close delta continues the observed delivery line`,
+      `the close-delta base ${baseSha} is not the current delivery tip ${tip}; a close delta continues the observed delivery line; retry through mstar workflow evidence with a delta that continues it`,
       { base: baseSha, tip, head_ref: previousHeadRef, path: worktreePath },
     );
   }
   if (!gitIsAncestor(worktreePath, baseSha, resultSha)) {
+    // reachability: manual — the message names the runtime layer ref, commit or checkout, so no statically provable argv can live in it; the operator retries mstar workflow evidence with the corrected close delta
     throw new CoordinationError(
       "coordination.delivery-diverged",
-      `the close-delta result ${resultSha} does not contain its base ${baseSha}`,
+      `the close-delta result ${resultSha} does not contain its base ${baseSha}; retry through mstar workflow evidence`,
       { base: baseSha, result: resultSha, path: worktreePath },
     );
   }
   const baseTree = gitRead(worktreePath, ["rev-parse", `${baseSha}^{tree}`]);
   const resultTree = gitRead(worktreePath, ["rev-parse", `${resultSha}^{tree}`]);
   if (resultSha === baseSha || baseTree === undefined || resultTree === undefined || baseTree === resultTree) {
+    // reachability: manual — the message names the runtime layer ref, commit or checkout, so no statically provable argv can live in it; the operator retries mstar workflow evidence with the corrected close delta
     throw new CoordinationError(
       "coordination.delivery-diverged",
-      `the close-delta result ${resultSha} carries no delta over its base ${baseSha}; an equal-base ref switch publishes nothing`,
+      `the close-delta result ${resultSha} carries no delta over its base ${baseSha}; an equal-base ref switch publishes nothing; retry through mstar workflow evidence`,
       { base: baseSha, result: resultSha, base_tree: baseTree ?? null, result_tree: resultTree ?? null, path: worktreePath },
     );
   }
@@ -1008,6 +1018,7 @@ async function readDeliveryCloseEvidence(
   const state = await readExecutionState(context);
   const workflow = state.data.workflows.find((candidate) => candidate.state.id === workflowId);
   if (workflow === undefined) {
+    // reachability: manual — the message names the runtime layer ref, commit or checkout, so no statically provable argv can live in it; the operator retries mstar workflow evidence with the corrected close delta
     throw new CoordinationError(
       "coordination.workflow-not-found",
       `workflow ${workflowId} is not in the ACTIVE execution authority; inspect it with mstar status validate`,
@@ -1031,16 +1042,18 @@ async function readDeliveryCloseEvidence(
     .filter((row) => rowStatusOf(row) !== "Done")
     .map((row) => String(row.id ?? row.plan_id));
   if (notDone.length > 0) {
+    // reachability: manual — the message names the runtime layer ref, commit or checkout, so no statically provable argv can live in it; the operator retries mstar workflow evidence with the corrected close delta
     throw invalidWorkflowTransition(
-      `workflow ${workflowId} still has plans that are not Done, so no close-delta advance is accepted; finish every plan first`,
+      `workflow ${workflowId} still has plans that are not Done, so no close-delta advance is accepted; finish every plan, then retry through mstar workflow evidence`,
       { workflow_id: workflowId, not_done_plan_ids: notDone },
     );
   }
   const worktreePath = isNonEmptyString(header.delivery_worktree_path) ? header.delivery_worktree_path : undefined;
   if (worktreePath === undefined) {
+    // reachability: manual — the message names the runtime layer ref, commit or checkout, so no statically provable argv can live in it; the operator retries mstar workflow evidence with the corrected close delta
     throw new CoordinationError(
       "coordination.delivery-unresolved",
-      `workflow ${workflowId} records no delivery worktree, so the close delta has no workspace; select the delivery worktree and retry`,
+      `workflow ${workflowId} records no delivery worktree, so the close delta has no workspace; select the delivery worktree with mstar workflow delivery-worktree, then retry through mstar workflow evidence`,
       { workflow_id: workflowId },
     );
   }
@@ -1048,17 +1061,19 @@ async function readDeliveryCloseEvidence(
   const previousHeadRef = isNonEmptyString(stored.head_ref) ? stored.head_ref : undefined;
   const previousHeadSha = isNonEmptyString(stored.head_sha) ? stored.head_sha : undefined;
   if (previousHeadRef === undefined || previousHeadSha === undefined) {
+    // reachability: manual — the message names the runtime layer ref, commit or checkout, so no statically provable argv can live in it; the operator retries mstar workflow evidence with the corrected close delta
     throw new CoordinationError(
       "coordination.delivery-unresolved",
-      `workflow ${workflowId} records no accepted delivery head yet, so a close delta has no line to continue; complete the plan layers first`,
+      `workflow ${workflowId} records no accepted delivery head yet, so a close delta has no line to continue; complete the plan layers first, then retry through mstar workflow evidence`,
       { workflow_id: workflowId, head_ref: previousHeadRef ?? null, head_sha: previousHeadSha ?? null },
     );
   }
   const layerRef = canonicalLayerRef(workflowId, close.layer_ref);
   if (layerRef === undefined) {
+    // reachability: manual — the message names the runtime layer ref, commit or checkout, so no statically provable argv can live in it; the operator retries mstar workflow evidence with the corrected close delta
     throw new CoordinationError(
       "coordination.delivery-diverged",
-      `close-delta layer ref ${JSON.stringify(close.layer_ref)} is not this workflow's layer ref: name iteration-stack/${workflowId}/sNN, optionally with the refs/heads/ prefix, and nothing else`,
+      `close-delta layer ref ${JSON.stringify(close.layer_ref)} is not this workflow's layer ref: name iteration-stack/${workflowId}/sNN, optionally with the refs/heads/ prefix, and nothing else; retry through mstar workflow evidence`,
       { workflow_id: workflowId, layer_ref: close.layer_ref },
     );
   }
@@ -1084,8 +1099,8 @@ async function readWorkflowEvidence(
   switch (operation.kind) {
     case "phase":
       return readPhaseEvidence(context, workflowId, operation);
-    case "integration-worktree":
-      return readIntegrationWorktreeEvidence(context, workflowId, operation);
+    case "delivery-worktree":
+      return readDeliveryWorktreeEvidence(context, workflowId, operation);
     case "compass-ref":
       return readCompassRefEvidence(context, workflowId, operation);
     case "lifecycle":
@@ -1132,17 +1147,19 @@ function revalidateWorkflowEvidence(evidence: WorkflowEvidence): void {
   const worktree = evidence.worktree;
   if (worktree?.head !== undefined) {
     if (!existsSync(worktree.path) || !statSync(worktree.path).isDirectory()) {
+      // reachability: manual — the message names the runtime checkout, its HEAD or a registered branch anchor, so no statically provable argv can live in it; the operator retries mstar workflow delivery-worktree on the checkout they must supply
       throw new CoordinationError(
         "coordination.delivery-unresolved",
-        `the delivery worktree ${worktree.path} disappeared after it was validated; restore the checkout at the registered path and retry the workflow transition`,
+        `the delivery worktree ${worktree.path} disappeared after it was validated; restore the checkout at the registered path, then retry through mstar workflow delivery-worktree`,
         { path: worktree.path },
       );
     }
     const head = gitRead(worktree.path, ["rev-parse", "HEAD"]);
     if (head !== worktree.head) {
+      // reachability: manual — the message names the runtime checkout, its HEAD or a registered branch anchor, so no statically provable argv can live in it; the operator retries mstar workflow delivery-worktree on the checkout they must supply
       throw new CoordinationError(
         "coordination.delivery-diverged",
-        `the delivery worktree ${worktree.path} HEAD moved after its base commit was pinned (${worktree.head} -> ${String(head)}); reselect the delivery worktree so its base is pinned from the checkout it now is`,
+        `the delivery worktree ${worktree.path} HEAD moved after its base commit was pinned (${worktree.head} -> ${String(head)}); reselect the delivery worktree so its base is pinned from the checkout it now is, then retry through mstar workflow delivery-worktree`,
         { path: worktree.path, expected: worktree.head, actual: head ?? null },
       );
     }
@@ -1151,9 +1168,10 @@ function revalidateWorkflowEvidence(evidence: WorkflowEvidence): void {
         ? undefined
         : gitRead(worktree.path, ["show-ref", "--verify", "--hash", worktree.baseRef]);
       if (anchor !== worktree.baseAnchor) {
+        // reachability: manual — the message names the runtime checkout, its HEAD or a registered branch anchor, so no statically provable argv can live in it; the operator retries mstar workflow delivery-worktree on the checkout they must supply
         throw new CoordinationError(
           "coordination.delivery-diverged",
-          `the registered base anchor ${String(worktree.baseRef)} moved after the delivery base was resolved (${worktree.baseAnchor} -> ${String(anchor)}); the first layer must start at the base the workflow registers, so retry the selection`,
+          `the registered base anchor ${String(worktree.baseRef)} moved after the delivery base was resolved (${worktree.baseAnchor} -> ${String(anchor)}); the first layer must start at the base the workflow registers, so check the checkout out at that base, then retry through mstar workflow delivery-worktree`,
           { path: worktree.path, base_ref: worktree.baseRef ?? null, expected: worktree.baseAnchor, actual: anchor ?? null },
         );
       }
@@ -1245,14 +1263,14 @@ function prerequisiteCause(
     return withRecoveryDetails(error, { workflow_id: input.workflowId, stage: input.stage, commit_state: "none" });
   }
   // The evidence a transition reads depends on the transition: a phase /
-  // integration-worktree transition reads the registered compass and its Git
+  // delivery-worktree transition reads the registered compass and its Git
   // probes, a compass-ref repair reads only the compass DOCUMENT it names (no
   // Git evidence), and a terminal close reads its owned rows' recorded
   // completion evidence (and the Git proof a development/integration row's
   // completion needs). The report names what THIS transition actually reads
   // instead of a generic inventory.
   const prerequisiteRead =
-    input.operation.kind === "phase" || input.operation.kind === "integration-worktree"
+    input.operation.kind === "phase" || input.operation.kind === "delivery-worktree"
       ? "the lifecycle's registered compass and the Git probes its checkouts answer"
       : input.operation.kind === "compass-ref"
         ? "the reviewed delivery compass document this repair names"
@@ -1362,11 +1380,11 @@ export function setWorkflowWitnessGapForTest(callback: (() => void) | undefined)
 
 /**
  * §4.1/E08 the SHARED amendment-component identity of one transition: the
- * `execution-policy` and `integration-worktree` transitions are the two
+ * `execution-policy` and `delivery-worktree` transitions are the two
  * components of the compound Prepare amendment this route performs, so their
  * `recovery.applied` entry is the SAME identity the file route's
  * `amendPrepareWorkflow` emits for the same component value (`execution-policy
- * parallel`, `integration-worktree <checkout>`). A transport therefore consumes
+ * parallel`, `delivery-worktree <checkout>`). A transport therefore consumes
  * one component vocabulary without caring which authority committed the effect.
  *
  * `undefined` for the transitions the file route does not carry (phase,
@@ -1374,8 +1392,8 @@ export function setWorkflowWitnessGapForTest(callback: (() => void) | undefined)
  * they are not amendment components and have no counterpart to be identical to.
  */
 function amendmentComponentOf(operation: WorkflowExecutionOperation): string | undefined {
-  if (operation.kind === "integration-worktree") {
-    return prepareAmendmentComponent("integration-worktree", canonicalTarget(operation.path));
+  if (operation.kind === "delivery-worktree") {
+    return prepareAmendmentComponent("delivery-worktree", canonicalTarget(operation.path));
   }
   if (operation.kind === "execution-policy") {
     const parallelism = isPlainObject(operation.policy) ? operation.policy.plan_parallelism : undefined;
@@ -1732,7 +1750,7 @@ function applyWorkflowOperation(input: {
     case "execution-policy":
       header.execution_policy = applyExecutionPolicy(workflowId, operation.policy);
       break;
-    case "integration-worktree": {
+    case "delivery-worktree": {
       const { worktree } = requireWorktreeEvidence(evidence);
       header.delivery_worktree_path = worktree.path;
       // The first selection pins the REGISTERED base anchor; a path-only
@@ -1740,16 +1758,17 @@ function applyWorkflowOperation(input: {
       const storedDelivery = isPlainObject(header.delivery) ? header.delivery : {};
       if (!isNonEmptyString(storedDelivery.base_sha)) {
         if (worktree.baseAnchor === undefined || worktree.baseName === undefined) {
-          throw invalidWorkflowInput("The delivery worktree selection carried no registered base to pin; retry through mstar workflow integration-worktree.");
+          throw invalidWorkflowInput("The delivery worktree selection carried no registered base to pin; retry through mstar workflow delivery-worktree.");
         }
         // The pin belongs to the base anchor the anchored COMMIT came from: a
         // concurrent authorized base repair (A→B) with unchanged Git refs must
         // not silently pin A into header B.
         const witnessBranch = isPlainObject(header.branch) ? header.branch : {};
         if (witnessBranch.base !== worktree.baseName) {
+          // reachability: manual — the message names the runtime checkout, its HEAD or a registered branch anchor, so no statically provable argv can live in it; the operator retries mstar workflow delivery-worktree on the checkout they must supply
           throw new CoordinationError(
             "coordination.delivery-diverged",
-            "The workflow's registered branch.base changed between the delivery-worktree selection and its commit; retry the selection against the current base anchor so the first layer pins the registered base.",
+            "The workflow's registered branch.base changed between the delivery-worktree selection and its commit; the first layer pins the registered base, so retry through mstar workflow delivery-worktree.",
             {
               workflow_id: workflowId,
               proven_base: worktree.baseName,
@@ -1778,8 +1797,9 @@ function applyWorkflowOperation(input: {
         // accepted only once every row is Done.
         const unfinished = rows.filter((row) => rowStatusOf(row) !== "Done").map((row) => String(row.id ?? row.plan_id));
         if (unfinished.length > 0) {
+          // reachability: manual — the message names the runtime layer ref, commit or checkout, so no statically provable argv can live in it; the operator retries mstar workflow evidence with the corrected close delta
           throw invalidWorkflowTransition(
-            `workflow ${workflowId} still has plans that are not Done, so the close-delta advance is refused`,
+            `workflow ${workflowId} still has plans that are not Done, so the close-delta advance is refused; finish every plan, then retry through mstar workflow evidence`,
             { workflow_id: workflowId, not_done_plan_ids: unfinished },
           );
         }
@@ -1788,9 +1808,10 @@ function applyWorkflowOperation(input: {
         // witness must still hold that same line and checkout, otherwise another
         // accepted write moved the prerequisite under the proof.
         if (stored.head_ref !== close.previousHeadRef || stored.head_sha !== close.previousHeadSha) {
+          // reachability: manual — the message names the runtime layer ref, commit or checkout, so no statically provable argv can live in it; the operator retries mstar workflow evidence with the corrected close delta
           throw new CoordinationError(
             "coordination.delivery-diverged",
-            "The delivery line moved between the close-delta proof and its commit; retry the close-delta advance against the current recorded head.",
+            "The delivery line moved between the close-delta proof and its commit; the proof no longer addresses the current recorded head, so retry through mstar workflow evidence.",
             {
               workflow_id: workflowId,
               proven_head_ref: close.previousHeadRef,
@@ -1802,9 +1823,10 @@ function applyWorkflowOperation(input: {
         }
         const recordedWorktree = isNonEmptyString(header.delivery_worktree_path) ? canonicalTarget(header.delivery_worktree_path) : undefined;
         if (recordedWorktree !== canonicalTarget(close.worktreePath)) {
+          // reachability: manual — the message names the runtime layer ref, commit or checkout, so no statically provable argv can live in it; the operator retries mstar workflow evidence with the corrected close delta
           throw new CoordinationError(
             "coordination.delivery-diverged",
-            "The delivery worktree was reselected between the close-delta proof and its commit; retry the close-delta advance against the recorded checkout.",
+            "The delivery worktree was reselected between the close-delta proof and its commit; the proof no longer addresses the recorded checkout, so retry through mstar workflow evidence.",
             { workflow_id: workflowId, proven_worktree: close.worktreePath, current_worktree: recordedWorktree ?? null },
           );
         }
@@ -1888,7 +1910,7 @@ function requireWorktreeEvidence(evidence: WorkflowEvidence): {
   };
 } {
   if (evidence.worktree === undefined) {
-    throw invalidWorkflowInput("The integration-worktree transition ran without a validated checkout; retry through mstar workflow integration-worktree.");
+    throw invalidWorkflowInput("The delivery-worktree transition ran without a validated checkout; retry through mstar workflow delivery-worktree.");
   }
   return { worktree: evidence.worktree };
 }

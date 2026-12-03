@@ -669,7 +669,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     const detached = join(fixture.repoRoot, "wt-delivery");
     runGit(["worktree", "add", "-q", "--detach", detached], fixture.repoRoot);
     const receipt = await workflowMutation(fixture, "op-worktree-ok", {
-      kind: "integration-worktree",
+      kind: "delivery-worktree",
       path: detached,
     });
     const state = receipt.data.workflows[0]!.state as unknown as Record<string, unknown>;
@@ -680,7 +680,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     const fresh = join(fixture.repoRoot, "wt-delivery-2");
     runGit(["worktree", "add", "-q", "--detach", fresh], fixture.repoRoot);
     const moved = await workflowMutation(fixture, "op-worktree-moved", {
-      kind: "integration-worktree",
+      kind: "delivery-worktree",
       path: fresh,
     });
     expect((moved.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery_worktree_path).toBe(
@@ -689,7 +689,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
 
     // The main/control checkout itself is never the delivery worktree.
     const mainCheckout = await refusalOf(() =>
-      workflowMutation(fixture, "op-worktree-main", { kind: "integration-worktree", path: fixture.repoRoot }),
+      workflowMutation(fixture, "op-worktree-main", { kind: "delivery-worktree", path: fixture.repoRoot }),
     );
     expect(mainCheckout.code).toBe("coordination.invalid-transition");
 
@@ -697,14 +697,14 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     const subdirectory = join(fixture.repoRoot, "plain-directory");
     mkdirSync(subdirectory, { recursive: true });
     const notDistinct = await refusalOf(() =>
-      workflowMutation(fixture, "op-worktree-plain", { kind: "integration-worktree", path: subdirectory }),
+      workflowMutation(fixture, "op-worktree-plain", { kind: "delivery-worktree", path: subdirectory }),
     );
     expect(notDistinct.code).toBe("coordination.invalid-transition");
 
     // A directory that is not in any repository is not a checkout at all.
     const outside = mkdtempSync(join(ROOT, "not-a-repo-"));
     const notACheckout = await refusalOf(() =>
-      workflowMutation(fixture, "op-worktree-outside", { kind: "integration-worktree", path: outside }),
+      workflowMutation(fixture, "op-worktree-outside", { kind: "delivery-worktree", path: outside }),
     );
     expect(notACheckout.code).toBe("coordination.not-in-git");
 
@@ -713,7 +713,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     runGit(["init", "-q", "-b", "main"], otherRepo);
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], otherRepo);
     const foreign = await refusalOf(() =>
-      workflowMutation(fixture, "op-worktree-foreign", { kind: "integration-worktree", path: otherRepo }),
+      workflowMutation(fixture, "op-worktree-foreign", { kind: "delivery-worktree", path: otherRepo }),
     );
     expect(foreign.code).toBe("coordination.scope-mismatch");
 
@@ -722,7 +722,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     const attachedPath = join(fixture.repoRoot, "wt-attached");
     runGit(["worktree", "add", "-q", "-b", "feature/attached", attachedPath], fixture.repoRoot);
     const branchAttached = await refusalOf(() =>
-      workflowMutation(fixture, "op-worktree-branch", { kind: "integration-worktree", path: attachedPath }),
+      workflowMutation(fixture, "op-worktree-branch", { kind: "delivery-worktree", path: attachedPath }),
     );
     expect(branchAttached.code).toBe("coordination.delivery-diverged");
     expect(branchAttached.message).toContain("never branch-attached");
@@ -738,7 +738,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     runGit(["worktree", "add", "-q", "--detach", candidate, older], fixture.repoRoot);
     const before = await workflowFootprint(fixture.context);
     const refused = await refusalOf(() => workflowMutation(fixture, "op-worktree-older", {
-      kind: "integration-worktree",
+      kind: "delivery-worktree",
       path: candidate,
     }));
     expect(refused.code).toBe("coordination.delivery-diverged");
@@ -763,7 +763,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     let refused;
     try {
       refused = await refusalOf(() => workflowMutation(fixture, "op-worktree-base-repaired", {
-        kind: "integration-worktree",
+        kind: "delivery-worktree",
         path: candidate,
       }));
     } finally {
@@ -783,7 +783,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     const fixture = await workflowFixture("worktree-base-preserved");
     const registeredBase = headOf(fixture.integrationPath);
     const selected = await workflowMutation(fixture, "op-worktree-first", {
-      kind: "integration-worktree",
+      kind: "delivery-worktree",
       path: fixture.integrationPath,
     });
     const pinned = (selected.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery as Record<string, unknown>;
@@ -793,7 +793,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base advanced"], fixture.repoRoot);
     const fresh = join(fixture.repoRoot, "wt-base-moved");
     runGit(["worktree", "add", "-q", "--detach", fresh], fixture.repoRoot);
-    const moved = await workflowMutation(fixture, "op-worktree-second", { kind: "integration-worktree", path: fresh });
+    const moved = await workflowMutation(fixture, "op-worktree-second", { kind: "delivery-worktree", path: fresh });
     const state = moved.data.workflows[0]!.state as unknown as Record<string, unknown>;
     expect(state.delivery).toMatchObject({ base_sha: registeredBase });
     expect(state.delivery_worktree_path).toBe(realpathSync(fresh));
@@ -818,7 +818,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     let refused;
     try {
       refused = await refusalOf(() => workflowMutation(fixture, "op-worktree-same-branch", {
-        kind: "integration-worktree",
+        kind: "delivery-worktree",
         path: detached,
       }));
     } finally {
@@ -2437,7 +2437,7 @@ describe("execution-workflow: \u00A74.1/\u00A74.2 semantic replay and typed caus
     rmSync(join(fixture.repoRoot, ".git"), { recursive: true, force: true });
     const refused = await refusalOf(() =>
       workflowMutation(fixture, "op-git-unavailable", {
-        kind: "integration-worktree",
+        kind: "delivery-worktree",
         path: fixture.integrationPath,
       }),
     );
@@ -3648,7 +3648,7 @@ describe("execution-coordinator-recovery: \u00A74.2 a terminal workflow's held l
 /**
  * The compound Prepare amendment is the FILE route's patch surface
  * (`amendPrepareWorkflow`). Two of its components also exist as ACTIVE-route
- * operations - `execution-policy` and `integration-worktree` - and the contract
+ * operations - `execution-policy` and `delivery-worktree` - and the contract
  * the two authority routes share is what these cases pin: the ONE closed
  * `plan_parallelism` set (exported by `coordination.ts`, not mirrored here), the
  * ONE `recovery.applied` component vocabulary, one connected effect per accepted
@@ -3658,7 +3658,7 @@ describe("execution-coordinator-recovery: \u00A74.2 a terminal workflow's held l
  */
 describe("execution-workflow: the Prepare amendment's components on the ACTIVE route (E08)", () => {
   /** One amendment component identity, as the FILE route emits it. */
-  function fileRouteEntry(kind: "integration-worktree" | "execution-policy", value: string): string {
+  function fileRouteEntry(kind: "delivery-worktree" | "execution-policy", value: string): string {
     return prepareAmendmentComponent(kind, value);
   }
 
@@ -3693,10 +3693,10 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
     const fresh = join(fixture.repoRoot, "wt-amendment-shared");
     runGit(["worktree", "add", "-q", "--detach", fresh], fixture.repoRoot);
     const moved = await workflowMutation(fixture, "op-amendment-worktree", {
-      kind: "integration-worktree",
+      kind: "delivery-worktree",
       path: fresh,
     });
-    expect(moved.recovery?.applied).toEqual([fileRouteEntry("integration-worktree", realpathSync(fresh))]);
+    expect(moved.recovery?.applied).toEqual([fileRouteEntry("delivery-worktree", realpathSync(fresh))]);
     expect((moved.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery_worktree_path).toBe(
       realpathSync(fresh),
     );
@@ -3719,11 +3719,11 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
     const fresh = join(fixture.repoRoot, "wt-amendment-2");
     runGit(["worktree", "add", "-q", "--detach", fresh], fixture.repoRoot);
     const pathReceipt = await workflowMutation(fixture, "op-amendment-worktree", {
-      kind: "integration-worktree",
+      kind: "delivery-worktree",
       path: fresh,
     });
     expect(pathReceipt.replayed).toBe(false);
-    expect(pathReceipt.recovery?.applied).toEqual([fileRouteEntry("integration-worktree", realpathSync(fresh))]);
+    expect(pathReceipt.recovery?.applied).toEqual([fileRouteEntry("delivery-worktree", realpathSync(fresh))]);
     const afterBoth = await workflowFootprint(fixture.context);
     // Exactly ONE revision of the workflow and the store per applied component.
     expect(Number(afterBoth.workflow_revision)).toBe(Number(afterPolicy.workflow_revision) + 1);
@@ -3750,7 +3750,7 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
     runGit(["init", "-q", "-b", "main"], otherRepo);
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], otherRepo);
     const refused = await refusalOf(() =>
-      workflowMutation(fixture, "op-amendment-foreign", { kind: "integration-worktree", path: otherRepo }),
+      workflowMutation(fixture, "op-amendment-foreign", { kind: "delivery-worktree", path: otherRepo }),
     );
     expect(refused.code).toBe("coordination.scope-mismatch");
     const refusalRecovery = recoveryOf(refused.details);
@@ -3769,18 +3769,18 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
 
     // ONE checkout, spelled with a lexical ALIAS (`<path>/.`). The route
     // canonicalizes the requested path, so the receipt names the one
-    // `integration-worktree` component the FILE route's amendment emits for the
+    // `delivery-worktree` component the FILE route's amendment emits for the
     // recorded value - `prepareAmendmentComponent` over the canonical path, the
     // same rule `coordination.test.ts` pins on the file route. A transport
     // therefore consumes ONE component vocabulary across both authorities, and a
     // spelling never becomes a second component identity.
     const receipt = await workflowMutation(fixture, "op-amendment-alias", {
-      kind: "integration-worktree",
+      kind: "delivery-worktree",
       path: `${fresh}/.`,
     });
     expect(receipt.replayed).toBe(false);
     expect(receipt.recovery?.outcome).toBe("applied");
-    expect(receipt.recovery?.applied).toEqual([fileRouteEntry("integration-worktree", realpathSync(fresh))]);
+    expect(receipt.recovery?.applied).toEqual([fileRouteEntry("delivery-worktree", realpathSync(fresh))]);
     const state = (await readExecutionState(fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
     expect(state.delivery_worktree_path).toBe(realpathSync(fresh));
 
@@ -3790,11 +3790,11 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
     // receipt instead of being answered by an effect-held no-op.
     const afterAlias = await workflowFootprint(fixture.context);
     const repeat = await workflowMutation(fixture, "op-amendment-alias-repeat", {
-      kind: "integration-worktree",
+      kind: "delivery-worktree",
       path: fresh,
     });
     expect(repeat.replayed).toBe(false);
-    expect(repeat.recovery?.applied).toEqual([fileRouteEntry("integration-worktree", realpathSync(fresh))]);
+    expect(repeat.recovery?.applied).toEqual([fileRouteEntry("delivery-worktree", realpathSync(fresh))]);
     expect(repeat.recovery?.commitState).toBe("committed");
     expect(Number((await workflowFootprint(fixture.context)).workflow_revision)).toBe(
       Number(afterAlias.workflow_revision) + 1,

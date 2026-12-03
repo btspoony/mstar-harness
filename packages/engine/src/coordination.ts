@@ -1889,7 +1889,7 @@ export const PLAN_PARALLELISM_VALUES = ["serial", "parallel"] as const;
  * supported file route or on the ACTIVE DB route (E08).
  */
 export function prepareAmendmentComponent(
-  kind: "append" | "correct-plan-file" | "integration-worktree" | "execution-policy",
+  kind: "append" | "correct-plan-file" | "delivery-worktree" | "execution-policy",
   value: string,
 ): string {
   return kind === "append" ? `append plan ${value}` : kind === "correct-plan-file" ? `correct-plan-file ${value}` : `${kind} ${value}`;
