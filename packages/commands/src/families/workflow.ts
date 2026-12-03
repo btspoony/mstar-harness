@@ -23,7 +23,7 @@ import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../t
 
 const transitions = [
   { name: "phase", effect: "write" as const }, { name: "lifecycle", effect: "write" as const },
-  { name: "execution-policy", effect: "write" as const }, { name: "integration-worktree", effect: "write" as const },
+  { name: "execution-policy", effect: "write" as const }, { name: "delivery-worktree", effect: "write" as const },
 ];
 /** The registration request a title repair restates, and the resolved root its document is read from.
  * see packages/engine/src/workflow.ts (derivePlanRegistration) */
@@ -1180,7 +1180,10 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
   ];
   for (const transition of transitions) {
     const id = `workflow.${transition.name}`;
-    defs.push(makeDefinition(id, `Apply the existing active workflow ${transition.name} transition under coordinator scope.`, transition.effect, ["workflow", "sessionRef", "expect", "operation", "harness", "phase", "compass", "status", "reason", "file", "path"], async (input, context) => {
+    const description = transition.name === "delivery-worktree"
+      ? "Record the workflow's dedicated DETACHED delivery checkout as `delivery_worktree_path` and pin `delivery.base_sha` from its HEAD. The checkout must belong to this repository, be distinct from the control/main checkout, never branch-attached, and clean; the first selection of a workflow that has no pin yet also requires its HEAD to be the registered `branch.base` commit, and a later path-only reselection keeps the existing pin."
+      : `Apply the existing active workflow ${transition.name} transition under coordinator scope.`;
+    defs.push(makeDefinition(id, description, transition.effect, ["workflow", "sessionRef", "expect", "operation", "harness", "phase", "compass", "status", "reason", "file", "path"], async (input, context) => {
       try {
         if (context.sessionId === undefined) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `active workflow transition requires an acquired coordinator identity: ${IDENTITY_RECOVERY} (${IDENTITY_SUPPLIES}).` });
         const ref = input.sessionRef === undefined ? undefined : decodeExecutionSessionRef(input.sessionRef);
@@ -1203,7 +1206,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
               ? { kind: "execution-policy", policy: parseWorkflowExecutionPolicy(
                 readFileSync(absolute(input.file, "file"), "utf8"),
               ) }
-              : { kind: "integration-worktree", path: absolute(input.path, "path") };
+              : { kind: "delivery-worktree", path: absolute(input.path, "path") };
         const identity = withLeafSeat((acquired ?? { source: context.host === undefined ? "local" : "host", sessionId: context.sessionId, workflowId, role: "coordinator" }), context);
         setArtifactStore(createFsStore(root));
         const applied = await mutateExecutionWorkflow(executionContextFor({ harnessDir: root }, identity), {
@@ -1220,6 +1223,9 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
       sessionRef: `session transport: ${SESSION_REF_SUPPLIES}`,
       ...(transition.name === "execution-policy" ? {
         file: "Absolute path to a UTF-8 JSON execution-policy object; read its fields with mstar schema --command workflow.execution-policy",
+      } : {}),
+      ...(transition.name === "delivery-worktree" ? {
+        path: "Absolute path to the dedicated detached delivery checkout (`git worktree add --detach <path> <base-commit>`). The first selection pins delivery.base_sha from this checkout's HEAD; a later selection records the new path and keeps that pin.",
       } : {}),
     }, transition.name === "execution-policy" ? { policy: workflowExecutionPolicySchema } : {}));
   }

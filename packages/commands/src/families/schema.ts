@@ -111,7 +111,7 @@ const EXPECT_TOKEN_KINDS: Readonly<Record<string, CommandRequirement["tokenKind"
   "workflow.phase": "workflow",
   "workflow.lifecycle": "workflow",
   "workflow.execution-policy": "workflow",
-  "workflow.integration-worktree": "workflow",
+  "workflow.delivery-worktree": "workflow",
   "workflow.compass-ref": "workflow",
   "status.workflow-close": "workflow",
   "workflow.adopt-terminal": "revision",
@@ -167,7 +167,12 @@ function commandSchemaDescriptor(definition: CommandDefinition): CommandSchemaDe
   ];
   const required = [...new Set(requiredFields)];
   const requirements = commandRequirements(definition);
-  const input = { ...jsonSchema, required, "x-mstar-requirements": requirements };
+  const input = {
+    ...jsonSchema,
+    required,
+    ...(definition.inputDependencies === undefined ? {} : { dependentRequired: definition.inputDependencies }),
+    "x-mstar-requirements": requirements,
+  };
   const properties = jsonSchema.properties !== null && typeof jsonSchema.properties === "object"
     ? Object.entries(jsonSchema.properties)
     : [];
