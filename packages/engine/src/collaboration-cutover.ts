@@ -83,7 +83,7 @@ export type CutoverActivationOptions = Readonly<{
   attestation: ActivationAttestation;
 }>;
 
-const SOURCE_SCHEMA_FLOOR = MIGRATIONS.find((migration) => migration.name === "milestone-effort-sessions")!.version;
+const SOURCE_SCHEMA_FLOOR = MIGRATIONS[MIGRATIONS.length - 1]!.version;
 
 const CLAIM_KEY = "collaboration-cutover-claim";
 
@@ -1702,7 +1702,6 @@ async function fenceSource(prepared: Prepared, backupPath: string): Promise<Coll
         sourceEpoch: manifest.source.epoch,
         sourceSchemaVersion: manifest.source.schemaVersion,
         sourceRevision: manifest.source.revision,
-        sourceCatalogRevision: manifest.source.catalogRevision,
         targetStoreId: target.authority.storeId,
         targetEpoch: target.authority.epoch,
         backupPath,

@@ -26,7 +26,7 @@ import {
 } from "./store-db.js";
 
 /** see docs/specs/architecture/collaboration-authority.md — schema version that declares the execution catalog. */
-const CATALOG_RELOCATION_VERSION = MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version;
+const CATALOG_RELOCATION_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 1;
 
 export type CatalogRelocationReceipt = Readonly<{
   version: 1;

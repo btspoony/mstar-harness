@@ -807,7 +807,6 @@ export type { StoreContext, StoreErrorCode, StoreHandle, StoreRuntimeInfo, Store
 // `node:sqlite` — importing this index never loads the driver or opens a DB.
 //
 export {
-  MIGRATION_2_SQL,
   MIGRATIONS,
   SCHEMA_VERSION_TABLE_SQL,
   StoreError,
