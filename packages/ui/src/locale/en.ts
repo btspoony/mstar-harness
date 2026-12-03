@@ -394,6 +394,10 @@ export const en = {
     gateStep: (step: number, of: number) => `step ${step} of ${of}`,
     noCompass: "No compass",
     noExecution: "No execution",
+    /** Said in place of every execution fact when the execution overlay could not be read. */
+    executionUnavailable: "execution unavailable",
+    /** Plan membership is known without the overlay; the statuses are not. */
+    plansUnavailable: (total: number) => `${total} ${total === 1 ? "plan" : "plans"} · execution unavailable`,
     plansProgress: (done: number, total: number) => `${done}/${total} plans`,
   },
 
@@ -405,6 +409,7 @@ export const en = {
     plansCount: (n: number): string => `${n} ${n === 1 ? "plan" : "plans"}`,
     plansMeta: (n: number): string => `${n} ${n === 1 ? "plan" : "plans"}`,
     documentHeading: "Document",
+    executionUnavailable: "execution unavailable",
     activeRegistration: "active registration",
     executionHeading: "Execution",
   compassColumns: { milestone: "Milestone", target: "Target", status: "Status" },

@@ -46,6 +46,10 @@ export type IterationsCopy = {
   /** `step N of 5`, or the copy for an iteration that records no compass. */
   gateStep: (step: number, of: number) => string;
   noCompass: string;
+  /** Said in place of every execution fact when the execution overlay could not be read. */
+  executionUnavailable: string;
+  /** The plan fallback when the overlay is unread: membership is known, status is not. */
+  plansUnavailable: (total: number) => string;
   /** Said in the execution column when no workflow is registered. */
   noExecution: string;
   notStarted: string;
@@ -89,7 +93,9 @@ export function Iterations(props: IterationsProps) {
       header: copy.columns.lifecycle,
       width: "110px",
       secondary: true,
-      render: (row) => <span className={"mono t-12"}>{row.executionLifecycle}</span>,
+      render: (row) => (
+        <span className={"mono t-12"}>{row.executionUnavailable ? copy.executionUnavailable : row.executionLifecycle}</span>
+      ),
     },
     {
       key: "execution",
@@ -101,7 +107,9 @@ export function Iterations(props: IterationsProps) {
       // Terminal iterations carry a projected workflow row too (engine plan merge),
       // so a completed one answers instead of saying "No execution".
       render: (row) => (
-        <span className={"mono t-11"}>{row.execution ?? copy.noExecution}</span>
+        <span className={"mono t-11"}>
+          {row.executionUnavailable ? copy.executionUnavailable : (row.execution ?? copy.noExecution)}
+        </span>
       ),
     },
     {
@@ -114,7 +122,11 @@ export function Iterations(props: IterationsProps) {
       // tabular figures, mono, secondary tone.
       cellClass: "t-num",
       headerClass: "t-num",
-      render: (row) => <span>{copy.plansProgress(row.plansDone, row.plansTotal)}</span>,
+      render: (row) => (
+        <span>
+          {row.executionUnavailable ? copy.plansUnavailable(row.plansTotal) : copy.plansProgress(row.plansDone, row.plansTotal)}
+        </span>
+      ),
     },
   ];
 
@@ -122,10 +134,14 @@ export function Iterations(props: IterationsProps) {
   // then the compass and the numbers.
   const meta = (row: IterationRow) =>
     [
-      row.executionLifecycle,
+      row.executionUnavailable ? copy.executionUnavailable : row.executionLifecycle,
       row.compassStatus ?? copy.noCompass,
-      row.gatePosition === null ? copy.noCompass : copy.gateStep(row.gatePosition.step, row.gatePosition.of),
-      copy.plansProgress(row.plansDone, row.plansTotal),
+      row.gatePosition === null
+        ? row.executionUnavailable
+          ? copy.executionUnavailable
+          : copy.noCompass
+        : copy.gateStep(row.gatePosition.step, row.gatePosition.of),
+      row.executionUnavailable ? copy.plansUnavailable(row.plansTotal) : copy.plansProgress(row.plansDone, row.plansTotal),
       row.startedAt,
     ]
       .filter((part): part is string => part !== null && part !== "")
@@ -197,6 +213,11 @@ export function Iterations(props: IterationsProps) {
               {/* The prototype's footer explains where the two facts come from, so a
                   reader knows "active" is the execution lifecycle and the execution
                   column is a projection over the compass documents. */}
+              {model.executionUnavailable ? (
+                <span className="muted t-11" data-ms-execution-unavailable="">
+                  {copy.executionUnavailable}
+                </span>
+              ) : null}
               <span className="muted t-11" data-ms-iteration-note="">
                 {copy.membershipNote}
               </span>

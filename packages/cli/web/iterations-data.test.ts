@@ -47,7 +47,13 @@ const gate = 4 as IterationDTO["gateStep"];
 const iteration = (over: Partial<IterationDTO> = {}): IterationDTO =>
   ({
     iterationId: "iter-1",
-    document: null,
+    document: {
+      path: "iterations/iter-1/delivery-compass.md",
+      commit: null,
+      sha256: "a".repeat(64),
+      title: "Compass one",
+      documentKind: "compass",
+    },
     compass: null,
     workflow: null,
     // The engine DTO's own member (dashboard plan): the execution lifecycle.
@@ -130,11 +136,13 @@ describe("the list read", () => {
     expect(outcome.model.total).toBe(1);
   });
 
-  test("outcome 2 — no generation is unavailable, never 'nothing here'", () => {
-    const html = renderList([], 0, null);
-    expect(html).toContain('data-ms-absence="unavailable"');
-    expect(html).not.toContain('data-ms-absence="empty"');
-    expect(html).not.toContain('data-ms-absence="absent"');
+  test("outcome 2 — no generation still lists the documents, with execution unavailable", () => {
+    // The rows are discovered Git documents; the projection only adds execution.
+    const html = renderList([iteration()], 1, null);
+    expect(html).toContain("iter-1");
+    expect(html).toContain("Compass one");
+    expect(html).toContain("execution unavailable");
+    expect(html).not.toContain('data-ms-absence="unavailable"');
   });
 
   test("a store with no iterations has exactly one empty arm", () => {
@@ -190,14 +198,14 @@ describe("the detail read", () => {
     expect(html).not.toContain("step 5 of 5");
   });
 
-  test("a null payload WITH no generation is unavailable — not a 404", () => {
+  test("a null payload is absent, generation or not — the document is discovered, not projected", () => {
     const outcome = iterationDetailOutcome({
       status: "ready",
       envelope: { data: null, storeRevision: 1, projection: { ...projection, generation: null } },
     });
     expect(outcome.kind).toBe("ready");
     if (outcome.kind !== "ready") return;
-    expect(outcome.model.kind).toBe("unavailable");
+    expect(outcome.model.kind).toBe("absent");
   });
 
   test("a null payload WITH a published generation is absent", () => {

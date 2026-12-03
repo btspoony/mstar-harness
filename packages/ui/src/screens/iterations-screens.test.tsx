@@ -112,6 +112,8 @@ const iterationsCopy: IterationsCopy = {
   noExecution: "No execution",
   noCompass: "no compass",
   notStarted: "not started",
+  executionUnavailable: "execution unavailable",
+  plansUnavailable: (total) => `${total} plans · execution unavailable`,
   plansProgress: (done, total) => `${done}/${total} plans`,
   empty: { labelWord: "empty", heading: "No iterations", body: "this store has none", hint: "start one" },
   unavailable: { labelWord: "unavailable", heading: "Iterations", body: "the read failed" },
@@ -141,6 +143,7 @@ const detailCopy: IterationDetailCopy = {
   plansCount: (n) => `${n} ${n === 1 ? "plan" : "plans"}`,
   plansMeta: (n) => `${n} ${n === 1 ? "plan" : "plans"}`,
   documentHeading: "Document",
+  executionUnavailable: "execution unavailable",
   activeRegistration: "active registration",
   executionHeading: "Execution",
   fields: {
@@ -276,10 +279,17 @@ describe("Iterations list — the facts of §8.2", () => {
     expect(html).toContain("this store has none");
   });
 
-  test("no valid projection is unavailable, carrying the store's message", () => {
-    const html = renderList([], 0, null);
-    expect(html).toContain('data-ms-absence="unavailable"');
-    expect(html).toContain("no valid generation");
+  test("a missing projection generation still lists the discovered documents, with execution unavailable", () => {
+    // Iteration identity is a Git compass document; the projection only adds the
+    // execution overlay, so its absence must not hide the rows nor fabricate `none`.
+    const html = renderList([iteration()], 1, null);
+    expect(html).toContain("iter-20261025-frontend-unification");
+    expect(html).toContain("Frontend unification");
+    expect(html).toContain("execution unavailable");
+    expect(html).not.toContain("No execution");
+    expect(html).not.toContain('data-ms-absence="unavailable"');
+    // No execution vocabulary is offered or counted without the overlay.
+    expect(html).not.toContain(">step 2 of 5<");
   });
 });
 
@@ -425,9 +435,17 @@ describe("IterationDetail — the record read", () => {
     expect(html).toContain('data-ms-absence="absent"');
   });
 
-  test("no projection generation is unavailable even with a record", () => {
+  test("a missing projection generation still renders the document, marking execution unavailable", () => {
     const html = renderDetail(iteration(), null);
-    expect(html).toContain('data-ms-absence="unavailable"');
-    expect(html).toContain("could not be read");
+    expect(html).not.toContain('data-ms-absence="unavailable"');
+    // The Git identity is independent of the execution projection.
+    expect(html).toContain("iterations/iter-20261025-frontend-unification/delivery-compass.md");
+    expect(html).toContain("53f864593d793f9c94c348b5f1c1460accd94581");
+    // Every execution fact says unavailable; nothing claims "none" or "not started".
+    expect(html).toContain("execution unavailable");
+    expect(html).not.toContain("no workflow");
+    expect(html).not.toContain("not started");
+    expect(html).not.toContain("data-ms-gate-chip");
+    expect(html).not.toContain("data-ms-registration");
   });
 });

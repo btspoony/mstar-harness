@@ -364,6 +364,8 @@ export const zh: Copy = {
     gateStep: (step, of) => `第 ${step} / ${of} 步`,
     noCompass: "无罗盘",
     noExecution: "无执行",
+    executionUnavailable: "执行不可用",
+    plansUnavailable: (total) => `${total} 个计划 · 执行不可用`,
     plansProgress: (done, total) => `${done}/${total} 个计划`,
   },
 
@@ -375,6 +377,7 @@ export const zh: Copy = {
     plansCount: (n: number): string => `${n} 个计划`,
     plansMeta: (n: number): string => `${n} 个计划`,
     documentHeading: "文档",
+    executionUnavailable: "执行不可用",
     activeRegistration: "活跃注册",
     executionHeading: "执行",
   compassColumns: { milestone: "里程碑", target: "目标日期", status: "状态" },

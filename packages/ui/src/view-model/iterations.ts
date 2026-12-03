@@ -42,6 +42,12 @@ export type IterationRow = {
   iterationId: string;
   /** The compass document's title, or `null` when discovery found no compass. */
   title: string | null;
+  /**
+   * True when the execution overlay could not be read (no projection generation).
+   * The row's document facts are real; its execution facts are explicitly
+   * unavailable and must never be presented as `none`.
+   */
+  executionUnavailable: boolean;
   /** The execution lifecycle (plan Task 5): `active` / `completed` / `stopped` / `failed` / `none`. */
   executionLifecycle: string;
   compassStatus: string | null;
@@ -64,12 +70,13 @@ export type IterationRow = {
 };
 
 /** One list row from the DTO. */
-export function iterationRow(iteration: IterationDTO): IterationRow {
+export function iterationRow(iteration: IterationDTO, executionUnavailable = false): IterationRow {
   const tally = planTally(iteration);
   const step = iterationGateStep(iteration);
   return {
     iterationId: iteration.iterationId,
     title: iteration.document?.title ?? null,
+    executionUnavailable,
     executionLifecycle: iteration.executionLifecycle,
     compassStatus: iteration.compass?.status ?? null,
     compassTone: compassStatusTone(iteration.compass?.status ?? null),
@@ -79,8 +86,8 @@ export function iterationRow(iteration: IterationDTO): IterationRow {
         : iteration.workflow.phase === null
           ? iteration.workflow.status
           : `${iteration.workflow.status} · ${iteration.workflow.phase}`,
-    gateStep: step,
-    gatePosition: gateStepPosition(step),
+    gateStep: executionUnavailable ? null : step,
+    gatePosition: executionUnavailable ? null : gateStepPosition(step),
     plansDone: tally.done,
     plansTotal: tally.total,
     startedAt:
@@ -108,6 +115,8 @@ export type IterationListModel = {
   lifecycles: readonly string[];
   /** How many rows the filters leave. */
   filtered: number;
+  /** Whether the rows' execution overlay could not be read; the documents still list. */
+  executionUnavailable: boolean;
   /**
    * Iterations whose EXECUTION lifecycle is `active`, before the filters narrow them:
    * the head's count states the store, not the current filter result. The list's
@@ -121,14 +130,18 @@ export function iterationListModel(read: {
   projection: { generation: number | null };
   filters?: IterationFilters;
 }): IterationListModel {
+  // An iteration's identity is a discovered compass document, so a missing
+  // projection generation costs the execution overlay only — never the rows.
+  const executionUnavailable = read.projection.generation === null;
   const resolved = resolveRead(read, {
     whenNull: "empty",
     isEmpty: (list) => list.items.length === 0,
     whenEmpty: "empty",
-    // Iteration rows and their compass come from the execution projection.
-    requiresProjection: true,
   });
-  const mapped = resolved.kind === "populated" ? resolved.value.items.map(iterationRow) : [];
+  const mapped =
+    resolved.kind === "populated"
+      ? resolved.value.items.map((iteration) => iterationRow(iteration, executionUnavailable))
+      : [];
   const filters = read.filters ?? DEFAULT_ITERATION_FILTERS;
   const q = filters.q.trim().toLowerCase();
   const kept = mapped.filter(
@@ -141,9 +154,11 @@ export function iterationListModel(read: {
   return {
     rows,
     total: read.data.total,
-    lifecycles: [...new Set(mapped.map((row) => row.executionLifecycle))].sort(),
+    // Without the overlay there is no execution vocabulary to offer or count.
+    lifecycles: executionUnavailable ? [] : [...new Set(mapped.map((row) => row.executionLifecycle))].sort(),
     filtered: kept.length,
-    active: mapped.filter((row) => row.executionLifecycle === "active").length,
+    executionUnavailable,
+    active: executionUnavailable ? 0 : mapped.filter((row) => row.executionLifecycle === "active").length,
   };
 }
 
@@ -151,6 +166,8 @@ export function iterationListModel(read: {
 export type IterationPlanRow = {
   planId: string;
   title: string | null;
+  /** True when the execution overlay could not be read; status/progress say unavailable. */
+  executionUnavailable: boolean;
   status: string | null;
   statusTone: Tone;
   progress: string | null;
@@ -159,10 +176,11 @@ export type IterationPlanRow = {
 };
 
 /** One plan row; a plan with no execution row is `not started`, not an error. */
-export function iterationPlanRow(plan: IterationPlanDTO): IterationPlanRow {
+export function iterationPlanRow(plan: IterationPlanDTO, executionUnavailable = false): IterationPlanRow {
   return {
     planId: plan.planId,
     title: plan.document?.title ?? null,
+    executionUnavailable,
     status: plan.execution?.status ?? null,
     statusTone: planStatusTone(plan.execution?.status ?? ""),
     progress: plan.execution?.progress ?? null,
@@ -187,6 +205,11 @@ export type IterationDetailModel = {
   /** The compass document Git discovery found, or `null` when it found none. */
   document: IterationDocument | null;
   title: string | null;
+  /**
+   * True when the execution overlay could not be read (no projection generation).
+   * The document identity still renders; every execution row says unavailable.
+   */
+  executionUnavailable: boolean;
   /** The execution lifecycle (plan Task 5). */
   executionLifecycle: string;
   compassStatus: string | null;
@@ -223,9 +246,11 @@ export function iterationDetailModel(read: {
   data: IterationDTO | null;
   projection: { generation: number | null };
 }): Resolved<IterationDetailModel> {
+  // The record is a discovered compass document, not a projection row: a missing
+  // generation vs only the execution overlay, never the page.
+  const executionUnavailable = read.projection.generation === null;
   const arm = resolveRecord(read, {
     unavailableReason: "the execution projection for this iteration could not be read",
-    requiresProjection: true,
   });
   if (arm.kind !== "populated") return arm;
   const iteration = arm.value;
@@ -245,6 +270,7 @@ export function iterationDetailModel(read: {
               documentKind: iteration.document.documentKind,
             },
       title: iteration.document?.title ?? null,
+      executionUnavailable,
       executionLifecycle: iteration.executionLifecycle,
       compassStatus: iteration.compass?.status ?? null,
       compassTone: compassStatusTone(iteration.compass?.status ?? null),
@@ -254,16 +280,16 @@ export function iterationDetailModel(read: {
         target: milestone.target ?? "—",
         status: milestone.status ?? "—",
       })),
-      steps: gateSteps(step),
-      gateStep: step,
-      gatePosition: gateStepPosition(step),
+      steps: executionUnavailable ? [] : gateSteps(step),
+      gateStep: executionUnavailable ? null : step,
+      gatePosition: executionUnavailable ? null : gateStepPosition(step),
       startedAt: formatDate(iteration.compass?.startedAt ?? null),
       endedAt: iteration.compass?.endedAt ?? null,
-      workflowId: iteration.workflow?.id ?? null,
-      workflowStatus: iteration.workflow?.status ?? null,
-      workflowPhase: iteration.workflow?.phase ?? null,
-      activeRegistration: iteration.workflow?.activeRegistration ?? false,
-      plans: iteration.plans.map(iterationPlanRow),
+      workflowId: executionUnavailable ? null : (iteration.workflow?.id ?? null),
+      workflowStatus: executionUnavailable ? null : (iteration.workflow?.status ?? null),
+      workflowPhase: executionUnavailable ? null : (iteration.workflow?.phase ?? null),
+      activeRegistration: executionUnavailable ? false : (iteration.workflow?.activeRegistration ?? false),
+      plans: iteration.plans.map((plan) => iterationPlanRow(plan, executionUnavailable)),
     },
   };
 }

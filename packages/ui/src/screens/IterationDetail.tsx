@@ -39,6 +39,8 @@ export type IterationDetailCopy = {
   /** The head meta's last two segments: how much this iteration carries. */
   plansMeta: (n: number) => string;
   documentHeading: string;
+  /** Said in place of every execution fact when the execution overlay could not be read. */
+  executionUnavailable: string;
   /** The execution head's chip: the store still counts this as a registration. */
   activeRegistration: string;
   executionHeading: string;
@@ -104,7 +106,9 @@ function planColumns(copy: IterationDetailCopy): DataTableColumn<IterationPlanRo
       header: copy.planColumns.status,
       render: (plan) => (
         <span>
-          {plan.status === null ? (
+          {plan.executionUnavailable ? (
+            <span className={"muted"}>{copy.executionUnavailable}</span>
+          ) : plan.status === null ? (
             <span className={"muted"}>{copy.fields.notStarted}</span>
           ) : (
             <StatusDot label={plan.status} tone={plan.statusTone} mono />
@@ -118,7 +122,9 @@ function planColumns(copy: IterationDetailCopy): DataTableColumn<IterationPlanRo
       header: copy.planColumns.progress,
       secondary: true,
       render: (plan) =>
-        plan.progress === null ? (
+        plan.executionUnavailable ? (
+          <span className={"muted"}>{copy.executionUnavailable}</span>
+        ) : plan.progress === null ? (
           <span className={"muted"} data-ms-plan-progress-absent="">
             {copy.planProgressAbsent}
           </span>
@@ -223,6 +229,12 @@ function IterationDetailBody(props: {
             </div>
             <div className="panel-body">
               <dl className="fields">
+            {value.executionUnavailable ? (
+              <Field label={copy.fields.workflow} mono>
+                {copy.executionUnavailable}
+              </Field>
+            ) : (
+              <>
             <Field label={copy.fields.workflow} mono>
               {value.workflowId === null ? (
                 copy.fields.noWorkflow
@@ -251,6 +263,8 @@ function IterationDetailBody(props: {
                 <Field label={copy.fields.phase} mono>
                   {value.workflowPhase ?? "—"}
                 </Field>
+              </>
+            )}
               </>
             )}
               </dl>
