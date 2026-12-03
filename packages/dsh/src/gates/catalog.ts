@@ -719,12 +719,9 @@ function harnessStateSource(
       }
     }
     const { residuals, residualFindings } = facts
-    // v3 branch/policy anchors: the snapshot's first-class fields (migrate
-    // lifts the v1 root metadata into `branch` / `execution_policy` /
-    // `integration_worktree_path`); the SELECTED lifecycle's compass frontmatter
-    // stays the fallback for base/target.
     const branch = asRecord(snapshot.branch)
     const executionPolicy = asRecord(snapshot.execution_policy)
+    const delivery = asRecord(snapshot.delivery)
     return {
       selection,
       workflowType: str(snapshot.type),
@@ -735,10 +732,10 @@ function harnessStateSource(
       project: projectRollupSource(facts.milestones, facts.residuals),
       iterationBaseBranch: str(branch?.base) ?? str(compassFields?.iteration_base_branch) ?? null,
       targetBranch: str(branch?.target) ?? str(compassFields?.target_branch) ?? null,
-      specIntegrationBranch: str(branch?.integration),
+      deliveryHeadRef: str(delivery?.head_ref),
       pushPolicy: str(executionPolicy?.push_policy),
       worktreeMode: str(executionPolicy?.worktree_mode),
-      integrationWorktreePath: str(snapshot.integration_worktree_path),
+      deliveryWorktreePath: str(snapshot.delivery_worktree_path),
       rowScopes,
       knowledge: facts.knowledge,
       storeFacts: facts.source,
@@ -789,10 +786,10 @@ function selectionErrorState(
     project: projectRollupSource(facts.milestones, facts.residuals),
     iterationBaseBranch: null,
     targetBranch: null,
-    specIntegrationBranch: null,
+    deliveryHeadRef: null,
     pushPolicy: null,
     worktreeMode: null,
-    integrationWorktreePath: null,
+    deliveryWorktreePath: null,
     rowScopes: [],
     knowledge: facts.knowledge,
     storeFacts: facts.source,

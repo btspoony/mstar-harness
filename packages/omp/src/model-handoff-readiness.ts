@@ -355,7 +355,6 @@ export type Phase1RefusalCode =
   | "prepare-not-locked"
   | "worktree-invalid"
   | "branch-mismatch"
-  | "push-unverified"
   | "evidence-changed"
   | "execution.consumer-not-ready";
 
@@ -366,7 +365,6 @@ const CODE_ORDER: readonly Phase1RefusalCode[] = [
   "prepare-not-locked",
   "worktree-invalid",
   "branch-mismatch",
-  "push-unverified",
   "evidence-changed",
   "execution.consumer-not-ready",
 ];
@@ -377,7 +375,7 @@ export type Phase1IdentityDetail = "identity-missing" | "identity-mismatch" | "f
 /**
  * Safe plan-path and compass subreasons. The compass members are split so a
  * refusal names the ONE fact that disagreed: the registered pointer's form, or
- * one of the two authored frontmatter mirrors.
+ * the authored base-branch mirror.
  */
 export type Phase1PathDetail =
   | "plan-pointer-invalid"
@@ -385,9 +383,7 @@ export type Phase1PathDetail =
   | "prepare-unlocked"
   | "compass-pointer-invalid"
   | "compass-unregistered"
-  | "compass-base-branch-mirror"
-  | "compass-integration-branch-mirror"
-  | "compass-worktree-mirror";
+  | "compass-base-branch-mirror";
 
 /** Safe pointer-form classification; the stored path value is never projected. */
 export type Phase1PointerForm = "canonical-absolute" | "harness-relative" | "repository-relative";
@@ -436,7 +432,7 @@ const NEXT_AUTHOR_COMPASS_MIRRORS =
 
 
 export type Phase1Readiness =
-  | { ready: true; binding: HandoffBinding; integrationHead: string; receipt: Phase1Receipt }
+  | { ready: true; binding: HandoffBinding; deliveryHead: string; receipt: Phase1Receipt }
   | { ready: false; codes: readonly Phase1RefusalCode[]; diagnostics: readonly Phase1Diagnostic[] };
 
 /**
@@ -544,8 +540,8 @@ function orderedCodes(codes: Set<Phase1RefusalCode>): readonly Phase1RefusalCode
 }
 
 /**
- * The ACTIVE-only Phase 1 checkpoint. It returns a fresh receipt and live
- * integration HEAD only when the bound DB facts and current artifact witnesses
+ * The ACTIVE-only Phase 1 checkpoint. It returns a fresh receipt and the live
+ * delivery HEAD only when the bound DB facts and current artifact witnesses
  * satisfy the complete readiness conjunction.
  */
 export async function inspectPhase1Readiness(
@@ -671,8 +667,10 @@ export async function inspectPhase1Readiness(
   }
   const iterationArea = join(iterationDir, binding.workflowId);
   const expectedCompass = canonicalizeNearestExisting(join(iterationDir, binding.workflowId, COMPASS_FILE));
-  let anchors: Readonly<{ base: string; integration: string }> | null = null;
-  let integrationWorktree: string | null = null;
+  let baseBranch: string | null = null;
+  let deliveryWorktree: string | null = null;
+  let deliveryHeadRef: string | null = null;
+  let deliveryBaseSha: string | null = null;
   let rows: readonly unknown[] = [];
   let compassRef: string | null = null;
   // The bound paths were re-derived from the Git-derived control root above.
@@ -777,13 +775,13 @@ export async function inspectPhase1Readiness(
     }
 
     const stateAnchors = workflow.state.branch;
-    anchors =
-      isPlainObject(stateAnchors) && isNonEmptyString(stateAnchors.base) && isNonEmptyString(stateAnchors.integration)
-        ? { base: stateAnchors.base, integration: stateAnchors.integration }
-        : null;
-    integrationWorktree = isNonEmptyString(workflow.state.integration_worktree_path)
-      ? workflow.state.integration_worktree_path
+    baseBranch = isPlainObject(stateAnchors) && isNonEmptyString(stateAnchors.base) ? stateAnchors.base : null;
+    deliveryWorktree = isNonEmptyString(workflow.state.delivery_worktree_path)
+      ? workflow.state.delivery_worktree_path
       : null;
+    const delivery = workflow.state.delivery;
+    deliveryHeadRef = isPlainObject(delivery) && isNonEmptyString(delivery.head_ref) ? delivery.head_ref : null;
+    deliveryBaseSha = isPlainObject(delivery) && isNonEmptyString(delivery.base_sha) ? delivery.base_sha : null;
     rows = workflow.plans.map((view) => view.plan);
     compassRef = isNonEmptyString(workflow.state.compass_ref) ? workflow.state.compass_ref : null;
 
@@ -829,44 +827,14 @@ export async function inspectPhase1Readiness(
     });
   }
 
-  // Branch anchors: the lifecycle and the compass must describe the same
-  // iteration. The two authored mirrors are reported separately — an author who
-  // has to add BOTH must not learn about the second on a retry.
-  if (anchors === null || compass.iteration_base_branch !== anchors.base) {
+  if (baseBranch === null || compass.iteration_base_branch !== baseBranch) {
     fail("binding-invalid");
     diagnose({
       code: "binding-invalid",
       detail: "compass-base-branch-mirror",
       workflowId: binding.workflowId,
       source: "execution-authority",
-      ...(anchors === null ? {} : { expected: anchors.base }),
-      next: NEXT_AUTHOR_COMPASS_MIRRORS,
-    });
-  }
-  if (anchors === null || compass.spec_integration_branch !== anchors.integration) {
-    fail("binding-invalid");
-    diagnose({
-      code: "binding-invalid",
-      detail: "compass-integration-branch-mirror",
-      workflowId: binding.workflowId,
-      source: "execution-authority",
-      ...(anchors === null ? {} : { expected: anchors.integration }),
-      next: NEXT_AUTHOR_COMPASS_MIRRORS,
-    });
-  }
-  const compassWorktree = isNonEmptyString(compass.integration_worktree_path) ? compass.integration_worktree_path : null;
-  if (
-    integrationWorktree === null ||
-    compassWorktree === null ||
-    canonicalizeNearestExisting(integrationWorktree) !== canonicalizeNearestExisting(compassWorktree)
-  ) {
-    fail("binding-invalid");
-    diagnose({
-      code: "binding-invalid",
-      detail: "compass-worktree-mirror",
-      workflowId: binding.workflowId,
-      source: "execution-authority",
-      ...(integrationWorktree === null ? {} : { expected: integrationWorktree }),
+      ...(baseBranch === null ? {} : { expected: baseBranch }),
       next: NEXT_AUTHOR_COMPASS_MIRRORS,
     });
   }
@@ -1048,106 +1016,74 @@ export async function inspectPhase1Readiness(
   }
   if (codes.size > 0) return verdict();
 
-  // --- item 3: integration checkout, branch and main residency --------------
-  const integrationBranch = anchors!.integration as string;
   const mainBranch = record(() => readMainWorktree(controlRoot!)?.branch ?? null);
   if (mainBranch === null || mainBranch !== input.mainWorktreeBranch) fail("branch-mismatch");
 
-  let integrationPath: string | null = null;
-  if (integrationWorktree === null) {
+  let deliveryPath: string | null = null;
+  if (deliveryWorktree === null) {
     fail("worktree-invalid");
   } else {
     try {
-      integrationPath = realpathSync(integrationWorktree);
+      deliveryPath = realpathSync(deliveryWorktree);
     } catch {
-      integrationPath = null;
+      deliveryPath = null;
     }
-    if (integrationPath === null || !isDirectory(integrationPath)) {
+    if (deliveryPath === null || !isDirectory(deliveryPath)) {
       fail("worktree-invalid");
-      integrationPath = null;
+      deliveryPath = null;
     }
   }
 
   let head: string | null = null;
-  if (integrationPath !== null) {
+  if (deliveryPath !== null) {
     const controlCommon = gitCommonDir(controlRoot!);
-    const integrationCommon = record(() => gitCommonDir(integrationPath!));
+    const deliveryCommon = record(() => gitCommonDir(deliveryPath!));
     // Distinct, same-Git-common-repository: a different repository, the control
     // checkout itself and a symlink/plain-directory alias of it all refuse.
     if (
       controlCommon === null ||
-      integrationCommon === null ||
-      integrationCommon !== controlCommon ||
-      !isDistinctCheckout(controlRoot!, integrationPath)
+      deliveryCommon === null ||
+      deliveryCommon !== controlCommon ||
+      !isDistinctCheckout(controlRoot!, deliveryPath)
     ) {
       fail("worktree-invalid");
     }
-    const liveBranch = record(() => gitLine(["symbolic-ref", "--short", "-q", "HEAD"], integrationPath!));
-    if (liveBranch === null || liveBranch !== integrationBranch) fail("branch-mismatch");
+    const liveBranch = record(() => gitLine(["symbolic-ref", "--short", "-q", "HEAD"], deliveryPath!));
+    if (liveBranch !== null) fail("branch-mismatch");
 
-    const statusProbe = git(["status", "--porcelain"], integrationPath);
+    const statusProbe = git(["status", "--porcelain"], deliveryPath);
     if (!statusProbe.ok || statusProbe.stdout.trim() !== "") fail("worktree-invalid");
     for (const marker of IN_PROGRESS_FILES) {
-      const path = gitPath(integrationPath, marker);
+      const path = gitPath(deliveryPath, marker);
       if (path !== null && existsSync(path)) fail("worktree-invalid");
     }
     for (const marker of IN_PROGRESS_DIRS) {
-      const path = gitPath(integrationPath, marker);
+      const path = gitPath(deliveryPath, marker);
       if (path !== null && isDirectory(path)) fail("worktree-invalid");
     }
 
     head = record(() => {
-      const value = gitLine(["rev-parse", "HEAD"], integrationPath!);
+      const value = gitLine(["rev-parse", "HEAD"], deliveryPath!);
       return value !== null && SHA_RE.test(value) ? value : null;
     });
-    if (head === null) fail("worktree-invalid");
-  }
-
-  // --- item 4: the required push (remote tip equals the live HEAD) ----------
-  // A missing checkout or unreadable HEAD already refused as `worktree-invalid`.
-  // The remote query is kept as a re-probeable fact so the closing re-sample
-  // repeats it (item 5) — a remote advanced while the checkpoint runs must not
-  // report ready.
-  let remoteTip: (() => string | null) | null = null;
-  if (integrationPath !== null && head !== null) {
-    const upstream = gitLine(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], integrationPath);
-    const remote = gitLine(["config", "--get", `branch.${integrationBranch}.remote`], integrationPath);
-    const ref = gitLine(["config", "--get", `branch.${integrationBranch}.merge`], integrationPath);
-    if (upstream === null || remote === null || ref === null || !ref.startsWith("refs/heads/")) {
-      fail("push-unverified");
+    if (head === null) {
+      fail("worktree-invalid");
     } else {
-      remoteTip = () => {
-        const probe = git(["ls-remote", "--exit-code", remote, ref], integrationPath!);
-        if (!probe.ok) return null;
-        const line = probe.stdout
-          .split("\n")
-          .map((entry) => entry.trim())
-          .find((entry) => entry !== "");
-        return line === undefined ? null : (line.split(/\s+/)[0] ?? null);
-      };
-      const tip = record(remoteTip);
-      if (tip === null || tip !== head) fail("push-unverified");
+      const anchor = deliveryHeadRef ?? deliveryBaseSha ?? baseBranch;
+      const recordedHead = anchor === null ? null : record(() => {
+        const value = gitLine(["rev-parse", "--verify", `${anchor}^{commit}`], deliveryPath!);
+        return value !== null && SHA_RE.test(value) ? value : null;
+      });
+      if (recordedHead === null || recordedHead !== head) fail("branch-mismatch");
     }
   }
 
-  // --- item 5: re-sample the sampled identity, the Git facts and the remote --
-  // Every pinned artifact must still have the same logical identity (kind and
-  // raw link target), the same canonical target inside the same allowed roots
-  // and the same content hash; any difference refuses.
   for (const pin of samples.values()) {
     const drift = driftOf(pin);
     if (drift !== null) fail(drift);
   }
   for (const fact of facts) {
     if (fact.probe() !== fact.expected) fail("evidence-changed");
-  }
-  if (remoteTip !== null) {
-    // Same closing step as the artifact re-sample: query the remote again and
-    // require the tip to still equal the live HEAD (`head` was itself re-probed
-    // by the fact loop above, so a local move already refused as changed).
-    const tip = remoteTip();
-    const liveHead = gitLine(["rev-parse", "HEAD"], integrationPath!);
-    if (tip === null || liveHead === null || tip !== liveHead) fail("push-unverified");
   }
 
   if (codes.size > 0 || head === null) return verdict();
@@ -1160,7 +1096,7 @@ export async function inspectPhase1Readiness(
   return {
     ready: true,
     binding,
-    integrationHead: head,
+    deliveryHead: head,
     receipt: { input, binding, artifactVersions },
   };
 }

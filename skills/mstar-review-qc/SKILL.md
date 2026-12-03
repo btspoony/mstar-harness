@@ -55,7 +55,7 @@ description: "QC orchestration: SDD mandatory plan QC tri-review (`qc1`…`qc3` 
 
 ## PM consolidated 门禁（摘要）
 
-Leaf reviewers apply verdict per **`mstar-roles/references/qc-specialist/report-template.md`**. PM **`{SDD_DIR}/review/qc-consolidated.md`** synthesizes tri (or single-seat `qc.md`) into one gate decision for implement fix waves and PM Acceptance gate, then records the durable summary in the main plan / store.db-backed plan row through public plan verbs. The consolidated decision also discloses the open-findings situation — the issue list + each severity + tracking location (`N/A — none open` when none) — per the **`Findings cleanup`** duties (`mstar-artifacts`「Findings cleanup modes」); capture itself follows **`mstar-project-governance`「Issue capture」**.
+Leaf reviewers apply verdict per **`mstar-roles/references/qc-specialist/report-template.md`**. PM **`{SDD_DIR}/review/qc-consolidated.md`** synthesizes tri (or single-seat `qc.md`) into one gate decision for implement fix waves and PM Acceptance gate, then records the durable summary in the main plan / store.db-backed plan row through public plan verbs. The consolidated decision also discloses the open-findings situation — the issue list + each severity + tracking location (`N/A — none open` when none) — per the **`Findings cleanup`** duties (`mstar-artifacts`「Findings cleanup modes」); capture itself follows **`mstar-project-governance`「Issue capture」**. Findings are advisory until that triage: seat findings are evidence, PM decides accept / reject / defer, and a candidate the default bar excludes (`references/review-responsibility-boundaries.md` § Default finding bar) is rejected without a fix wave.
 
 ### 覆盖语义（未提及 = 未审查）
 

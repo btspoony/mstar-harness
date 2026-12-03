@@ -34,7 +34,7 @@ import {
   type PreparedCoordination,
   type PlanPrepareConfig,
   type CompletionEvidence,
-  type IntegrationResultInput,
+  type DeliveryResultInput,
   type RowCoordination,
   type CoordinatorBinding,
   type CoordinationIdentityRecovery,
@@ -58,15 +58,15 @@ import {
   allowedOperations,
   assertCompletionReviewDecision,
   assertGitObjectId,
-  assertNoIntegrationContamination,
+  assertNoDeliveryContamination,
   assertOperationRole,
   assertPlanAddress,
   assertPrepareAdmission,
   assertTrackBranches,
   gitProof,
-  integrationAnchors,
-  integrationDiverged,
-  integrationUnresolved,
+  deliveryAnchors,
+  deliveryDiverged,
+  deliveryUnresolved,
   missingDecision,
   projectBucketOf,
   readCompletionEvidence,
@@ -78,7 +78,7 @@ import {
   type CoordinationRole,
   type CoordinationSeat,
   type EvidencePathRef,
-  type IntegrationAnchors,
+  type DeliveryAnchors,
   type ValidatedCompletionEvidence,
 } from "./coordination-transitions.js";
 import {
@@ -168,7 +168,7 @@ export type PlanCoordinationOperation =
   | { kind: "progress"; progress: PlanProgress }
   | { kind: "residual-add"; entries: ResidualInput[] }
   | { kind: "residual-close"; issueId: string; disposition: TerminalDisposition; evidence: ClosureEvidence; expectedIssueRevision: number }
-  | { kind: "complete"; evidence: CompletionEvidence; integration?: IntegrationResultInput };
+  | { kind: "complete"; evidence: CompletionEvidence; delivery?: DeliveryResultInput };
 
 
 const SNAPSHOT_FILE = "snapshot.json";
@@ -921,7 +921,7 @@ function gitCheckout(path: string): GitCheckout | undefined {
 /** Current Git identity, not a seal of repository or document bytes. */
 export type GitProofWitness = Readonly<{
   repository: string;
-  refusal: "coordination.git-proof" | "coordination.integration-diverged";
+  refusal: "coordination.git-proof" | "coordination.delivery-diverged";
   gitDir: string;
   commonDir: string;
   gitIdentity: readonly [number, number];
@@ -1218,7 +1218,7 @@ type DeliveryProofWording = Readonly<{
 }>;
 
 /** see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a recorded `refs/heads/<name>` or `refs/remotes/origin/<name>` anchor names the same branch Git spells short. */
-function shortBranchName(branch: string): string {
+export function shortBranchName(branch: string): string {
   return branch.replace(/^refs\/(heads|remotes\/origin)\//, "");
 }
 
@@ -1315,9 +1315,10 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
 /**
  * see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f —
  * the iteration delivery proof: the chain TOP of the delivery line is on
- * the target. An iteration's delivery line is `branch.integration` — every
- * landed layer sits on it — so one ancestry read answers "did the whole chain
- * land" without the engine authoring a per-layer inventory it cannot derive.
+ * the target. An iteration's delivery line is `delivery.head_ref` — the latest
+ * layer ref, the serial integration point every landed layer sits below — so
+ * one ancestry read answers "did the whole chain land" without the engine
+ * authoring a per-layer inventory it cannot derive.
  *
  * Only a merge/fast-forward proves it. The plan branch's patch-equivalence and
  * recorded-commit proofs exist for provider squash/rebase, which no iteration
@@ -1329,18 +1330,19 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
 function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResult[] {
   const workflowId = isNonEmptyString(snapshot.id) ? snapshot.id : "<unknown>";
   const branch = isPlainObject(snapshot.branch) ? snapshot.branch : {};
-  const deliveryBranch = isNonEmptyString(branch.integration) ? shortBranchName(branch.integration) : undefined;
+  const delivery = isPlainObject(snapshot.delivery) ? snapshot.delivery : {};
+  const deliveryBranch = isNonEmptyString(delivery.head_ref) ? shortBranchName(delivery.head_ref) : undefined;
   const targetBranch = isNonEmptyString(branch.target) ? shortBranchName(branch.target) : undefined;
   const stopped = `record that outcome instead with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'`;
   if (deliveryBranch === undefined || targetBranch === undefined) {
-    const missing = deliveryBranch === undefined ? "branch.integration" : "branch.target";
+    const missing = deliveryBranch === undefined ? "delivery.head_ref" : "branch.target";
     return mergeUnproven(
       `Workflow '${workflowId}' cannot prove its delivery merge: the iteration records no ${missing}, so its delivery line has no tip to prove against a target`,
-      `A terminal close of an iteration proves its delivery line landed, which needs both branch anchors; if the close is genuinely unprovable, ${stopped}.`,
+      `A terminal close of an iteration proves its delivery line landed, which needs both the delivery head ref and the target anchor; if the close is genuinely unprovable, ${stopped}.`,
     );
   }
-  // The iteration's own checkout authority is its recorded integration
-  // checkout; plan-row worktrees are only the fallback once it is gone —
+  // The iteration's own checkout authority is its recorded delivery worktree;
+  // plan-row worktrees are only the fallback once it is gone —
   // routine post-Done cleanup removes them (see
   // skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f).
   const base = deliveryCheckoutOf(
@@ -1353,48 +1355,90 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
       checkout: "recorded checkout",
       targetTail: `; a terminal close proves the chain top itself, so ${stopped}.`,
     },
-    isNonEmptyString(snapshot.integration_worktree_path) ? [snapshot.integration_worktree_path] : [],
+    isNonEmptyString(snapshot.delivery_worktree_path) ? [snapshot.delivery_worktree_path] : [],
   );
   if ("violations" in base) return base.violations;
   const { checkout, target } = base;
-  const tip = deliveryRef(checkout, deliveryBranch, false);
-  if (tip !== undefined && gitIsAncestor(checkout, tip, target)) return [];
+  const accepted = isNonEmptyString(delivery.head_sha) ? delivery.head_sha : undefined;
+  if (accepted === undefined) {
+    return mergeUnproven(
+      `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} records no accepted delivery result (delivery.head_sha), so its landed chain cannot be measured`,
+      `An accepted layer records the result it published; if this store predates that fact, land the delivery line again through a verified advance or record the close as stopped with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'.`,
+    );
+  }
+  const tip = localLayerRefCommit(checkout, deliveryBranch);
+  if (tip === undefined) {
+    return mergeUnproven(
+      `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} has no local ref in ${checkout}, so its chain top cannot be shown to be on ${targetBranch} (${target})`,
+      `Restore the delivery head ref local to the recorded checkout, then retry the close.`,
+    );
+  }
+  if (!gitIsAncestor(checkout, accepted, tip)) {
+    return mergeUnproven(
+      `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} no longer contains the accepted delivery result ${accepted}, so the head ref was rewound past an accepted layer`,
+      `Advance ${deliveryBranch} to a commit that contains ${accepted}, or record the close as stopped with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'.`,
+    );
+  }
+  if (gitIsAncestor(checkout, tip, target)) return [];
   return mergeUnproven(
-    tip === undefined
-      ? `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} has no ref in ${checkout}, so its chain top cannot be shown to be on ${targetBranch} (${target})`
-      : `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} is not on ${targetBranch} (${target}), so the iteration's landed chain is unproven`,
+    `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} is not on ${targetBranch} (${target}), so the iteration's landed chain is unproven`,
     `Land ${deliveryBranch} on ${targetBranch} through the provider and fetch the target into the recorded checkout (the proof reads refs/remotes/origin/${targetBranch} first, then refs/heads/${targetBranch}; a fetched remote ref outranks a stale local head, while a local merge still proves the close where no remote ref exists), then retry the close; if the chain genuinely cannot land, ${stopped}.`,
   );
 }
 
 /**
- * The recorded integration checkout: readable, on its recorded target branch,
- * and free of uncommitted changes or half-finished Git operations (spec §E).
+ * The workflow-owned layer ref spelling: the short `iteration-stack/<workflow-id>/sNN`
+ * name, or its ONE permitted local qualified form `refs/heads/<same>`. Any other
+ * spelling — a revision expression, a remote ref, a foreign branch — names no
+ * layer this workflow owns and canonicalizes to `undefined`.
  */
-export function assertIntegrationCheckout(anchors: IntegrationAnchors, planId: string): GitCheckout {
+export function canonicalLayerRef(workflowId: string, value: string): string | undefined {
+  const prefix = "refs/heads/";
+  if (value.startsWith("refs/") && !value.startsWith(prefix)) return undefined;
+  const short = value.startsWith(prefix) ? value.slice(prefix.length) : value;
+  const escaped = workflowId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^iteration-stack/${escaped}/s\\d+$`).test(short) ? short : undefined;
+}
+
+/** The exact commit one local layer ref names: an exact ref lookup, never a revision expression. */
+export function localLayerRefCommit(path: string, layerRef: string): string | undefined {
+  const oid = gitRead(path, ["show-ref", "--verify", "--hash", `refs/heads/${layerRef}`]);
+  return oid === undefined || oid === "" ? undefined : oid;
+}
+
+/**
+ * The recorded delivery worktree: a readable linked checkout, detached (never
+ * on a branch), clean, and with HEAD exactly at the layer ref this completion
+ * publishes. A branch-attached checkout is refused because a delivery workspace
+ * carries no branch identity — the layer ref is the only ref that moves.
+ */
+export function assertDetachedDeliveryCheckout(anchors: DeliveryAnchors, subject: string, expectedHead: string): GitCheckout {
   const checkout = gitCheckout(anchors.worktreePath);
   if (checkout === undefined) {
-    throw integrationDiverged(
-      `plan ${planId} integration checkout ${anchors.worktreePath} is not a readable Git worktree`,
-      { plan_id: planId, worktree_path: anchors.worktreePath },
+    throw deliveryDiverged(
+      `${subject} delivery worktree ${anchors.worktreePath} is not a readable Git worktree`,
+      { subject, worktree_path: anchors.worktreePath },
     );
   }
-  const branch = gitRead(anchors.worktreePath, ["rev-parse", "--abbrev-ref", "HEAD"]);
-  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
-  // §4f — the delivery proofs accept the same anchor qualified, so the guard
-  // reads the short name too — `rev-parse --abbrev-ref HEAD` never reports one.
-  if (branch !== shortBranchName(anchors.targetBranch)) {
-    throw integrationDiverged(
-      `plan ${planId} integration checkout ${anchors.worktreePath} is on ${branch || "a detached HEAD"}, not the recorded target ${anchors.targetBranch}`,
-      { plan_id: planId, expected: anchors.targetBranch, actual: branch },
+  const attached = gitRead(anchors.worktreePath, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+  if (attached !== undefined) {
+    throw deliveryDiverged(
+      `${subject} delivery worktree ${anchors.worktreePath} is on branch ${attached} \u2014 a delivery worktree is never branch-attached. Recreate it detached at the delivery head ref and retry.`,
+      { subject, worktree_path: anchors.worktreePath, branch: attached },
+    );
+  }
+  if (checkout.head !== expectedHead) {
+    throw deliveryDiverged(
+      `${subject} delivery worktree ${anchors.worktreePath} HEAD ${checkout.head} is not the layer ref commit ${expectedHead} \u2014 the merge and the layer ref it publishes must be the same commit`,
+      { subject, worktree_path: anchors.worktreePath, head: checkout.head, expected: expectedHead },
     );
   }
   if (checkout.operation !== undefined || !checkout.clean) {
-    throw integrationUnresolved(
-      `plan ${planId} integration checkout ${anchors.worktreePath} ${
+    throw deliveryUnresolved(
+      `${subject} delivery worktree ${anchors.worktreePath} ${
         checkout.operation === undefined ? "has uncommitted changes" : `has an unfinished ${checkout.operation}`
       } \u2014 finish or abort it, then retry`,
-      { plan_id: planId, operation: checkout.operation, head: checkout.head },
+      { subject, operation: checkout.operation, head: checkout.head },
     );
   }
   return checkout;
@@ -1479,7 +1523,7 @@ export const PLAN_PARALLELISM_VALUES = ["serial", "parallel"] as const;
  * supported file route or on the ACTIVE DB route (E08).
  */
 export function prepareAmendmentComponent(
-  kind: "append" | "correct-plan-file" | "integration-worktree" | "execution-policy",
+  kind: "append" | "correct-plan-file" | "delivery-worktree" | "execution-policy",
   value: string,
 ): string {
   return kind === "append" ? `append plan ${value}` : kind === "correct-plan-file" ? `correct-plan-file ${value}` : `${kind} ${value}`;

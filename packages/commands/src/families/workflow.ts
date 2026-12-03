@@ -23,7 +23,7 @@ import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../t
 
 const transitions = [
   { name: "phase", effect: "write" as const }, { name: "lifecycle", effect: "write" as const },
-  { name: "execution-policy", effect: "write" as const }, { name: "integration-worktree", effect: "write" as const },
+  { name: "execution-policy", effect: "write" as const }, { name: "delivery-worktree", effect: "write" as const },
 ];
 /** The registration request a title repair restates, and the resolved root its document is read from.
  * see packages/engine/src/workflow.ts (derivePlanRegistration) */
@@ -591,7 +591,7 @@ function schema() {
     operationId: z.string().min(1).optional(), authorizationRef: z.string().min(1).optional(), input: z.unknown().optional(),
     phase: z.string().min(1).optional(), status: z.string().min(1).optional(), path: z.string().min(1).optional(),
     compass: z.string().min(1).optional(), policy: z.unknown().optional(), json: z.boolean().optional(),
-    row: z.array(z.unknown()).optional(), branchBase: z.string().min(1).optional(), branchIntegration: z.string().min(1).optional(),
+    row: z.array(z.unknown()).optional(), branchBase: z.string().min(1).optional(),
     branchTargetIteration: z.string().min(1).optional(), compassRef: z.string().min(1).optional(),
   });
 }
@@ -778,9 +778,15 @@ const deliveryEvidenceFields = {
   compound: compoundEvidenceSchema.optional(),
   merge: mergeEvidenceSchema.optional(),
 };
+const deliveryCloseSchema = z.object({
+  base_sha: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/),
+  result_sha: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/),
+  layer_ref: z.string().regex(/\S/),
+}).strict();
 const deliveryEvidenceSchema: z.ZodType<WorkflowDeliveryEvidence> = z.union([
   z.object({ ...deliveryEvidenceFields, compound: compoundEvidenceSchema }).strict(),
   z.object({ ...deliveryEvidenceFields, merge: mergeEvidenceSchema }).strict(),
+  z.object({ delivery_close: deliveryCloseSchema }).strict(),
 ]);
 
 /**
@@ -902,7 +908,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
       branchSource: "Deprecated alias of --branch-work: it records the same delivery branch (branch.work).",
       branchTarget: "The delivery target anchor recorded as branch.target: the branch the delivery merges into. A wrong value is repairable on a running workflow with mstar workflow delivery-anchors.",
     }),
-    makeDefinition("workflow.evidence", "Record delivery evidence through the ACTIVE coordinator operation. `--file` is a pathname (never inline JSON): it must be absolute and name a UTF-8 JSON file containing a non-empty object with at least one member. For `development`, members are any subset of compound {outcome: created|updated|skipped, reason?: non-empty string; reason is required for skipped} and merge {commit: full lowercase 40- or 64-hex provider merge/squash commit}. The merge member is OPTIONAL, but a supplied one must record its commit: omit it when the delivery's commits are already patch-equivalent upstream, because the close proves the merge from local Git. A `verification/report-only` workflow records no delivery evidence: its registered completion_policy is a registration-time declaration, so any member is refused. Omit untouched members; supplied members are complete blocks, not sub-field patches. The PR identity is the registered branch.work/branch.target pair and is never recorded here; a `completed` close proves the merge by local Git association in the plan worktree (delivery tip contained in the target, every delivery commit patch-equivalent upstream, or the recorded commit carrying the delivery's own diff) and refuses an unmerged delivery with the fetch/record recovery. The registered delivery kind selects permitted members. `--expect` and `--operation` optionally constrain this ACTIVE write.", "write", ["workflow", "file", "sessionRef", "expect", "operation", "harness"], async (input, context) => {
+    makeDefinition("workflow.evidence", "Record delivery evidence through the ACTIVE coordinator operation. `--file` is a pathname (never inline JSON): it must be absolute and name a UTF-8 JSON file containing a non-empty object with at least one member. For `development`, members are any subset of compound {outcome: created|updated|skipped, reason?: non-empty string; reason is required for skipped} and merge {commit: full lowercase 40- or 64-hex provider merge/squash commit}. The merge member is OPTIONAL, but a supplied one must record its commit: omit it when the delivery's commits are already patch-equivalent upstream, because the close proves the merge from local Git. A `verification/report-only` workflow records no delivery evidence: its registered completion_policy is a registration-time declaration, so any member is refused. Omit untouched members; supplied members are complete blocks, not sub-field patches. The PR identity is the registered branch.work/branch.target pair and is never recorded here; a `completed` close proves the merge by local Git association in the plan worktree (delivery tip contained in the target, every delivery commit patch-equivalent upstream, or the recorded commit carrying the delivery's own diff) and refuses an unmerged delivery with the fetch/record recovery. The registered delivery kind selects permitted members. An iteration advances its delivery line with ONE `delivery_close: {base_sha, result_sha, layer_ref}` member instead (accepted only after every plan is Done): base_sha is the delivery line's CURRENT tip — the accepted head ref's current commit, which may sit above the last accepted floor `delivery.head_sha` by later compound commits — result_sha is a forward commit on that tip, and layer_ref is the workflow's owned local layer ref (`iteration-stack/<workflow-id>/sNN`) that already publishes result_sha. A close delta publishes on a SUCCESSOR ref: keep the accepted head ref at its current pre-close tip and name a new workflow-owned layer ref above it; never advance the accepted head ref onto the result. `--expect` and `--operation` optionally constrain this ACTIVE write.", "write", ["workflow", "file", "sessionRef", "expect", "operation", "harness"], async (input, context) => {
       try {
         if (input.workflow === undefined) return refusalEnvelope({ command: "workflow.evidence", status: "usage", code: "command.invalid-input", exitCode: 2, message: "workflow is required" });
         if (input.file === undefined) return refusalEnvelope({ command: "workflow.evidence", status: "usage", code: "command.invalid-input", exitCode: 2, message: "file is required" });
@@ -1173,7 +1179,10 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
   ];
   for (const transition of transitions) {
     const id = `workflow.${transition.name}`;
-    defs.push(makeDefinition(id, `Apply the existing active workflow ${transition.name} transition under coordinator scope.`, transition.effect, ["workflow", "sessionRef", "expect", "operation", "harness", "phase", "compass", "status", "reason", "file", "path"], async (input, context) => {
+    const description = transition.name === "delivery-worktree"
+      ? "Record the workflow's dedicated DETACHED delivery checkout as `delivery_worktree_path` and pin `delivery.base_sha` from its HEAD. The checkout must belong to this repository, be distinct from the control/main checkout, and never be branch-attached. A first selection also requires its HEAD to be the registered `branch.base` commit; a later path-only reselection records the new path and keeps the existing pin. A delivery checkout must be clean before entry and use (`mstar worktree check --workflow <id> --entry` verifies that); this verb does not check cleanliness."
+      : `Apply the existing active workflow ${transition.name} transition under coordinator scope.`;
+    defs.push(makeDefinition(id, description, transition.effect, ["workflow", "sessionRef", "expect", "operation", "harness", "phase", "compass", "status", "reason", "file", "path"], async (input, context) => {
       try {
         if (context.sessionId === undefined) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `active workflow transition requires an acquired coordinator identity: ${IDENTITY_RECOVERY} (${IDENTITY_SUPPLIES}).` });
         const ref = input.sessionRef === undefined ? undefined : decodeExecutionSessionRef(input.sessionRef);
@@ -1196,7 +1205,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
               ? { kind: "execution-policy", policy: parseWorkflowExecutionPolicy(
                 readFileSync(absolute(input.file, "file"), "utf8"),
               ) }
-              : { kind: "integration-worktree", path: absolute(input.path, "path") };
+              : { kind: "delivery-worktree", path: absolute(input.path, "path") };
         const identity = withLeafSeat((acquired ?? { source: context.host === undefined ? "local" : "host", sessionId: context.sessionId, workflowId, role: "coordinator" }), context);
         setArtifactStore(createFsStore(root));
         const applied = await mutateExecutionWorkflow(executionContextFor({ harnessDir: root }, identity), {
@@ -1214,12 +1223,15 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
       ...(transition.name === "execution-policy" ? {
         file: "Absolute path to a UTF-8 JSON execution-policy object; read its fields with mstar schema --command workflow.execution-policy",
       } : {}),
+      ...(transition.name === "delivery-worktree" ? {
+        path: "Absolute path to the dedicated detached delivery checkout. Create it at the commit the recorded state names — the recorded delivery line (`delivery.head_ref`) if a layer has landed, else the pinned `delivery.base_sha`, else the registered branch.base commit — as ONE argument: `git worktree add --detach <fresh-path> '<commit>'`. Never add a worktree over an existing path: detach an existing clean checkout there instead (`git -C '<path>' checkout --detach '<commit>'`). The first selection pins delivery.base_sha from this checkout's HEAD; a later selection records the new path and keeps that pin. Cleanliness is a requirement for entry and use, not something this verb validates.",
+      } : {}),
     }, transition.name === "execution-policy" ? { policy: workflowExecutionPolicySchema } : {}));
   }
-  defs.push(makeDefinition("iteration.register", "Register a create-only iteration workflow with its branch anchors and Todo rows.", "write", ["workflow", "compassRef", "branchBase", "branchIntegration", "branchTargetIteration", "row", "project", "startedAt", "harness", "expect", "operation"], async (input, context) => {
+  defs.push(makeDefinition("iteration.register", "Register a create-only iteration workflow with its branch anchors and Todo rows.", "write", ["workflow", "compassRef", "branchBase", "branchTargetIteration", "row", "project", "startedAt", "harness", "expect", "operation"], async (input, context) => {
     try {
-      if (input.workflow === undefined || input.workflow.trim() === "" || input.compassRef === undefined || input.compassRef.trim() === "" || input.branchBase === undefined || input.branchBase.trim() === "" || input.branchIntegration === undefined || input.branchIntegration.trim() === "" || input.branchTargetIteration === undefined || input.branchTargetIteration.trim() === "" || input.row === undefined || input.row.length === 0) {
-        return refusalEnvelope({ command: "iteration.register", status: "usage", code: "command.invalid-input", exitCode: 2, message: "workflow, compassRef, all branch anchors and rows are required" });
+      if (input.workflow === undefined || input.workflow.trim() === "" || input.compassRef === undefined || input.compassRef.trim() === "" || input.branchBase === undefined || input.branchBase.trim() === "" || input.branchTargetIteration === undefined || input.branchTargetIteration.trim() === "" || input.row === undefined || input.row.length === 0) {
+        return refusalEnvelope({ command: "iteration.register", status: "usage", code: "command.invalid-input", exitCode: 2, message: "workflow, compassRef, both branch anchors (base, target) and rows are required" });
       }
       const rows = input.row.map((value) => {
         if (typeof value !== "string") return value;
@@ -1231,7 +1243,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
       const harnessDir = resolveProcessHarnessDir(context.cwd, input.harness);
       if (harnessDir === null) return refusalEnvelope({ command: "iteration.register", status: "usage", code: "command.invalid-input", exitCode: 2, message: "harness dir not found; supply harness" });
       const projects = input.project === undefined ? undefined : Array.isArray(input.project) ? input.project : [input.project];
-      const workflow: RegistrationWorkflow = { kind: "iteration", workflowId: input.workflow, options: { harnessDir, compassRef: input.compassRef, branch: { base: input.branchBase, integration: input.branchIntegration, target: input.branchTargetIteration }, rows: rows as never[], ...(projects === undefined ? {} : { projects }), ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }) } };
+      const workflow: RegistrationWorkflow = { kind: "iteration", workflowId: input.workflow, options: { harnessDir, compassRef: input.compassRef, branch: { base: input.branchBase, target: input.branchTargetIteration }, rows: rows as never[], ...(projects === undefined ? {} : { projects }), ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }) } };
       const identity = withLeafSeat(
         (context.executionIdentity ?? {
           source: context.host === undefined ? "local" : "host",

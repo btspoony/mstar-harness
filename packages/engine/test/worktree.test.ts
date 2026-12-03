@@ -240,17 +240,17 @@ describe("assertMainWorktreeResidency — recorded-branch equality primitive", (
   });
 });
 
-describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / feature)", () => {
-  test("passes for an iteration with distinct main/integration/feature checkouts and aligned branches (real git worktrees)", () => {
+describe("l1PreDispatchCheck — L1 cross-plan checklist (main / delivery / feature)", () => {
+  test("passes for an iteration with distinct main/delivery/feature checkouts and aligned branches (real git worktrees)", () => {
     const root = tmpRoot("worktree-l1-ok-");
     try {
       const wts = worktreeFixture(root, ["iteration/int", "feature/a"]);
       const repo = join(root, "repo");
+      git(["-C", wts.get("iteration/int")!, "checkout", "-q", "--detach"], repo);
       const main = mainInfo(repo);
       const result = l1PreDispatchCheck({
         workflowType: "iteration",
-        integrationWorktreePath: wts.get("iteration/int")!,
-        integrationBranch: "iteration/int",
+        deliveryWorktreePath: wts.get("iteration/int")!,
         mainWorktree: main,
         expectedMainBranch: main.branch,
         lifecycleBranches: ownerEntries("iteration/int", "feature/a"),
@@ -265,7 +265,39 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
     }
   });
 
-  test("passes for a standalone plan without integration (empty integration fields — main vs feature only)", () => {
+  test("delivery checkout detached off the recorded head ref → worktree.l1.delivery-head-mismatch", () => {
+    const root = tmpRoot("worktree-l1-head-");
+    try {
+      const wts = worktreeFixture(root, ["iteration/int", "feature/a"]);
+      const repo = join(root, "repo");
+      const delivery = wts.get("iteration/int")!;
+      git(["-C", delivery, "checkout", "-q", "--detach"], repo);
+      writeFileSync(join(repo, "layer.txt"), "layer\n");
+      git(["add", "-A"], repo);
+      git(["commit", "-q", "-m", "layer"], repo);
+      git(["branch", "iteration-stack/wf/s01"], repo);
+      const main = mainInfo(repo);
+      const input = {
+        workflowType: "iteration" as const,
+        deliveryWorktreePath: delivery,
+        deliveryHeadRef: "iteration-stack/wf/s01",
+        mainWorktree: main,
+        expectedMainBranch: main.branch,
+        lifecycleBranches: ownerEntries("feature/a"),
+        rowWorktreePath: wts.get("feature/a")!,
+        rowWorkingBranch: "feature/a",
+        planId: "p-1",
+      };
+      const mismatched = l1PreDispatchCheck(input);
+      expect(codesOf(mismatched)).toContain("worktree.l1.delivery-head-mismatch");
+      git(["-C", delivery, "checkout", "-q", "--detach", "iteration-stack/wf/s01"], repo);
+      expect(l1PreDispatchCheck(input).ok).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("passes for a standalone plan with an empty delivery path (main vs feature only)", () => {
     const root = tmpRoot("worktree-l1-standalone-");
     try {
       const wts = worktreeFixture(root, ["feature/a"]);
@@ -273,8 +305,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
       const main = mainInfo(repo);
       const result = l1PreDispatchCheck({
         workflowType: "plan",
-        integrationWorktreePath: "",
-        integrationBranch: "",
+        deliveryWorktreePath: "",
         mainWorktree: main,
         expectedMainBranch: main.branch,
         lifecycleBranches: ownerEntries("feature/a"),
@@ -289,27 +320,10 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
     }
   });
 
-  test("standalone plan with only one integration field supplied → worktree.l1.integration-missing", () => {
-    const result = l1PreDispatchCheck({
-      workflowType: "plan",
-      integrationWorktreePath: "",
-      integrationBranch: "iteration/int",
-      mainWorktree: { root: "/repo/main", branch: "main" },
-      expectedMainBranch: "main",
-      lifecycleBranches: [],
-      rowWorktreePath: "/tmp/feature",
-      rowWorkingBranch: "feature/a",
-      planId: "p-1",
-    });
-    expect(codesOf(result)).toContain("worktree.l1.integration-missing");
-    expect(result.ok).toBe(false);
-  });
-
-  test("iteration without integration fields → worktree.l1.integration-missing (both required)", () => {
+  test("iteration without a recorded delivery path → worktree.l1.delivery-path-missing", () => {
     const result = l1PreDispatchCheck({
       workflowType: "iteration",
-      integrationWorktreePath: "",
-      integrationBranch: "",
+      deliveryWorktreePath: "",
       mainWorktree: { root: "/repo/main", branch: "main" },
       expectedMainBranch: "main",
       lifecycleBranches: [],
@@ -317,18 +331,17 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
       rowWorkingBranch: "feature/a",
       planId: "p-1",
     });
-    expect(codesOf(result)).toContain("worktree.l1.integration-missing");
+    expect(codesOf(result)).toContain("worktree.l1.delivery-path-missing");
     expect(result.ok).toBe(false);
   });
 
-  test("nonexistent integration worktree → worktree.l1.integration-missing (absent or unusable)", () => {
+  test("nonexistent delivery worktree → worktree.l1.delivery-missing (absent or unusable)", () => {
     const root = tmpRoot("worktree-l1-intmissing-");
     try {
       const wts = worktreeFixture(root, ["feature/a"]);
       const result = l1PreDispatchCheck({
         workflowType: "iteration",
-        integrationWorktreePath: join(root, "no-such-integration"),
-        integrationBranch: "iteration/int",
+        deliveryWorktreePath: join(root, "no-such-integration"),
         mainWorktree: mainInfo(join(root, "repo")),
         expectedMainBranch: mainInfo(join(root, "repo")).branch,
         lifecycleBranches: ownerEntries("iteration/int", "feature/a"),
@@ -336,14 +349,14 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
         rowWorkingBranch: "feature/a",
         planId: "p-1",
       });
-      expect(codesOf(result)).toContain("worktree.l1.integration-missing");
+      expect(codesOf(result)).toContain("worktree.l1.delivery-missing");
       expect(result.ok).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  test("integration branch misalignment → worktree.branch-mismatch (real git worktrees)", () => {
+  test("branch-attached delivery worktree → worktree.branch-attached (real git worktrees)", () => {
     const root = tmpRoot("worktree-l1-intalign-");
     try {
       const wts = worktreeFixture(root, ["iteration/int", "feature/a"]);
@@ -351,8 +364,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
       const main = mainInfo(repo);
       const result = l1PreDispatchCheck({
         workflowType: "iteration",
-        integrationWorktreePath: wts.get("iteration/int")!,
-        integrationBranch: "iteration/other",
+        deliveryWorktreePath: wts.get("iteration/int")!,
         mainWorktree: main,
         expectedMainBranch: main.branch,
         lifecycleBranches: ownerEntries("iteration/int", "feature/a"),
@@ -361,8 +373,8 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
         planId: "p-1",
       });
       expect(result.ok).toBe(false);
-      expect(codesOf(result)).toContain("worktree.branch-mismatch");
-      expect(findViolation(result, "worktree.branch-mismatch")?.message).toContain("iteration/other");
+      expect(codesOf(result)).toContain("worktree.branch-attached");
+      expect(findViolation(result, "worktree.branch-attached")?.message).toContain("iteration/int");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -371,8 +383,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
   test("null main discovery → worktree.main.unresolved (a failure, never a skipped row)", () => {
     const result = l1PreDispatchCheck({
       workflowType: "plan",
-      integrationWorktreePath: "",
-      integrationBranch: "",
+      deliveryWorktreePath: "",
       mainWorktree: null,
       expectedMainBranch: "main",
       lifecycleBranches: [],
@@ -387,8 +398,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
   test("empty expectedMainBranch → worktree.main.expected-branch-missing (never the observed branch as its own expectation)", () => {
     const result = l1PreDispatchCheck({
       workflowType: "plan",
-      integrationWorktreePath: "",
-      integrationBranch: "",
+      deliveryWorktreePath: "",
       mainWorktree: { root: "/repo/main", branch: "main" },
       expectedMainBranch: "",
       lifecycleBranches: [],
@@ -408,8 +418,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
       const repo = join(root, "repo");
       const result = l1PreDispatchCheck({
         workflowType: "plan",
-        integrationWorktreePath: "",
-        integrationBranch: "",
+        deliveryWorktreePath: "",
         mainWorktree: { root: realpathSync(repo), branch: "release/other" },
         expectedMainBranch: "main",
         lifecycleBranches: ownerEntries("feature/a"),
@@ -430,7 +439,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
       const repo = join(root, "repo");
       const main = mainInfo(repo);
       const result = l1PreDispatchCheck({
-        workflowType: "plan", integrationWorktreePath: "", integrationBranch: "",
+        workflowType: "plan", deliveryWorktreePath: "",
         mainWorktree: main, expectedMainBranch: main.branch,
         lifecycleBranches: [{ branch: main.branch, workflowId: "wf-sibling", planId: "plan-main-row" }],
         rowWorktreePath: wts.get("feature/current")!, rowWorkingBranch: "feature/current", planId: "plan-current",
@@ -446,7 +455,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
       const wts = worktreeFixture(root, ["feature/current"]);
       const main = mainInfo(join(root, "repo"));
       const result = l1PreDispatchCheck({
-        workflowType: "plan", integrationWorktreePath: "", integrationBranch: "",
+        workflowType: "plan", deliveryWorktreePath: "",
         mainWorktree: { ...main, branch: "feature/x" }, expectedMainBranch: "main",
         lifecycleBranches: [{ branch: "feature/x", workflowId: "wf-owner", planId: "plan-owner" }],
         rowWorktreePath: wts.get("feature/current")!, rowWorkingBranch: "feature/current", planId: "plan-current",
@@ -464,7 +473,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
       const wts = worktreeFixture(root, ["feature/current"]);
       const main = mainInfo(join(root, "repo"));
       const result = l1PreDispatchCheck({
-        workflowType: "plan", integrationWorktreePath: "", integrationBranch: "",
+        workflowType: "plan", deliveryWorktreePath: "",
         mainWorktree: { ...main, branch: "feature/x" }, expectedMainBranch: "main",
         lifecycleBranches: [{ branch: "feature/x", workflowId: null, planId: "plan-owner" }],
         rowWorktreePath: wts.get("feature/current")!, rowWorkingBranch: "feature/current", planId: "plan-current",
@@ -481,7 +490,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
       const wts = worktreeFixture(root, ["feature/current"]);
       const main = mainInfo(join(root, "repo"));
       const result = l1PreDispatchCheck({
-        workflowType: "plan", integrationWorktreePath: "", integrationBranch: "",
+        workflowType: "plan", deliveryWorktreePath: "",
         mainWorktree: main, expectedMainBranch: "feature/other",
         lifecycleBranches: [{ branch: "main", workflowId: "wf-owner", planId: "plan-owner" }],
         rowWorktreePath: wts.get("feature/current")!, rowWorkingBranch: "feature/current", planId: "plan-current",
@@ -502,10 +511,10 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
         git(["worktree", "add", "-q", "-b", branch, path], repo);
         paths.set(branch, path);
       }
+      git(["-C", paths.get("iteration/int")!, "checkout", "-q", "--detach"], repo);
       const result = l1PreDispatchCheck({
         workflowType: "iteration",
-        integrationWorktreePath: paths.get("iteration/int")!,
-        integrationBranch: "iteration/int",
+        deliveryWorktreePath: paths.get("iteration/int")!,
         mainWorktree: { root: realpathSync(repo), branch: "iteration/owned" },
         expectedMainBranch: "iteration/owned",
         lifecycleBranches: [{ branch: "iteration/owned", workflowId: "wf-own", planId: "plan-own" }],
@@ -531,10 +540,10 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
         git(["worktree", "add", "-q", "-b", branch, path], repo);
         paths.set(branch, path);
       }
+      git(["-C", paths.get("iteration/int")!, "checkout", "-q", "--detach"], repo);
       const result = l1PreDispatchCheck({
         workflowType: "iteration",
-        integrationWorktreePath: paths.get("iteration/int")!,
-        integrationBranch: "iteration/int",
+        deliveryWorktreePath: paths.get("iteration/int")!,
         mainWorktree: { root: realpathSync(repo), branch: "develop" },
         expectedMainBranch: "develop",
         lifecycleBranches: ownerEntries("iteration/int", "feature/a"),
@@ -549,7 +558,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
     }
   });
 
-  test("integration checkout is the main worktree → worktree.l1.integration-equals-main (critical)", () => {
+  test("integration checkout is the main worktree → worktree.l1.delivery-equals-main (critical)", () => {
     const root = tmpRoot("worktree-l1-inteqmain-");
     try {
       const wts = worktreeFixture(root, ["feature/a"]);
@@ -557,8 +566,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
       const main = mainInfo(repo);
       const result = l1PreDispatchCheck({
         workflowType: "iteration",
-        integrationWorktreePath: repo,
-        integrationBranch: main.branch,
+        deliveryWorktreePath: repo,
         mainWorktree: main,
         expectedMainBranch: main.branch,
         lifecycleBranches: ownerEntries("feature/a"),
@@ -567,7 +575,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
         planId: "p-1",
       });
       expect(result.ok).toBe(false);
-      expect(codesOf(result)).toContain("worktree.l1.integration-equals-main");
+      expect(codesOf(result)).toContain("worktree.l1.delivery-equals-main");
       expect(severitiesOf(result)).toContain("critical");
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -581,8 +589,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
       const main = mainInfo(repo);
       const result = l1PreDispatchCheck({
         workflowType: "plan",
-        integrationWorktreePath: "",
-        integrationBranch: "",
+        deliveryWorktreePath: "",
         mainWorktree: main,
         expectedMainBranch: main.branch,
         lifecycleBranches: [],
@@ -598,7 +605,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
     }
   });
 
-  test("feature metadata worktree equals the integration checkout → worktree.l1.feature-equals-integration (critical)", () => {
+  test("feature metadata worktree equals the delivery checkout → worktree.l1.feature-equals-delivery (critical)", () => {
     const root = tmpRoot("worktree-l1-eqint-");
     try {
       const wts = worktreeFixture(root, ["iteration/int"]);
@@ -606,8 +613,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
       const main = mainInfo(repo);
       const result = l1PreDispatchCheck({
         workflowType: "iteration",
-        integrationWorktreePath: wts.get("iteration/int")!,
-        integrationBranch: "iteration/int",
+        deliveryWorktreePath: wts.get("iteration/int")!,
         mainWorktree: main,
         expectedMainBranch: main.branch,
         lifecycleBranches: ownerEntries("iteration/int"),
@@ -616,7 +622,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
         planId: "p-1",
       });
       expect(result.ok).toBe(false);
-      expect(codesOf(result)).toContain("worktree.l1.feature-equals-integration");
+      expect(codesOf(result)).toContain("worktree.l1.feature-equals-delivery");
       expect(severitiesOf(result)).toContain("critical");
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -632,8 +638,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
       const main = mainInfo(repo);
       const result = l1PreDispatchCheck({
         workflowType: "plan",
-        integrationWorktreePath: "",
-        integrationBranch: "",
+        deliveryWorktreePath: "",
         mainWorktree: main,
         expectedMainBranch: main.branch,
         lifecycleBranches: [],
@@ -649,7 +654,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
     }
   });
 
-  test("symlink alias of integration checkout as feature → worktree.l1.feature-equals-integration", () => {
+  test("symlink alias of delivery checkout as feature → worktree.l1.feature-equals-delivery", () => {
     const root = tmpRoot("worktree-l1-alias-");
     try {
       const wts = worktreeFixture(root, ["iteration/int"]);
@@ -659,8 +664,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
       const main = mainInfo(repo);
       const result = l1PreDispatchCheck({
         workflowType: "iteration",
-        integrationWorktreePath: wts.get("iteration/int")!,
-        integrationBranch: "iteration/int",
+        deliveryWorktreePath: wts.get("iteration/int")!,
         mainWorktree: main,
         expectedMainBranch: main.branch,
         lifecycleBranches: ownerEntries("iteration/int"),
@@ -669,7 +673,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
         planId: "p-1",
       });
       expect(result.ok).toBe(false);
-      expect(codesOf(result)).toContain("worktree.l1.feature-equals-integration");
+      expect(codesOf(result)).toContain("worktree.l1.feature-equals-delivery");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -679,8 +683,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
     for (const alias of ["/a/b/", "/a/b/../b"]) {
       const result = l1PreDispatchCheck({
         workflowType: "plan",
-        integrationWorktreePath: "",
-        integrationBranch: "",
+        deliveryWorktreePath: "",
         mainWorktree: { root: "/a/b", branch: "main" },
         expectedMainBranch: "main",
         lifecycleBranches: [],
@@ -695,8 +698,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
   test("missing row feature path → worktree.l1.feature-scope-missing", () => {
     const result = l1PreDispatchCheck({
       workflowType: "plan",
-      integrationWorktreePath: "",
-      integrationBranch: "",
+      deliveryWorktreePath: "",
       mainWorktree: { root: "/repo/main", branch: "main" },
       expectedMainBranch: "main",
       lifecycleBranches: [],
@@ -712,8 +714,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
   test("missing row working branch → worktree.l1.feature-branch-missing", () => {
     const result = l1PreDispatchCheck({
       workflowType: "plan",
-      integrationWorktreePath: "",
-      integrationBranch: "",
+      deliveryWorktreePath: "",
       mainWorktree: { root: "/repo/main", branch: "main" },
       expectedMainBranch: "main",
       lifecycleBranches: [],
@@ -729,8 +730,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
   test("missing feature worktree dir → worktree.l1.feature-missing", () => {
     const result = l1PreDispatchCheck({
       workflowType: "plan",
-      integrationWorktreePath: "",
-      integrationBranch: "",
+      deliveryWorktreePath: "",
       mainWorktree: { root: "/repo/main", branch: "main" },
       expectedMainBranch: "main",
       lifecycleBranches: [],
@@ -750,8 +750,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
       const main = mainInfo(repo);
       const result = l1PreDispatchCheck({
         workflowType: "plan",
-        integrationWorktreePath: "",
-        integrationBranch: "",
+        deliveryWorktreePath: "",
         mainWorktree: main,
         expectedMainBranch: main.branch,
         lifecycleBranches: ownerEntries("feature/a", "feature/b"),
@@ -775,8 +774,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
       const main = mainInfo(repo);
       const base = {
         workflowType: "plan" as const,
-        integrationWorktreePath: "",
-        integrationBranch: "",
+        deliveryWorktreePath: "",
         mainWorktree: main,
         expectedMainBranch: main.branch,
         lifecycleBranches: ownerEntries("feature/a"),
@@ -804,8 +802,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
       mkdirSync(control);
       const result = l1PreDispatchCheck({
         workflowType: "plan",
-        integrationWorktreePath: "",
-        integrationBranch: "",
+        deliveryWorktreePath: "",
         mainWorktree: { root: control, branch: "main" },
         expectedMainBranch: "main",
         lifecycleBranches: [],
@@ -828,8 +825,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
       const main = mainInfo(repo);
       const result = l1PreDispatchCheck({
         workflowType: "plan",
-        integrationWorktreePath: "",
-        integrationBranch: "",
+        deliveryWorktreePath: "",
         mainWorktree: main,
         expectedMainBranch: main.branch,
         lifecycleBranches: ownerEntries("feature/a"),
@@ -1025,7 +1021,7 @@ describe("l2PreDispatchCheck — within-plan parallel track checklist", () => {
     }
   });
 
-  test("detached track worktree fails closed → worktree.l2.branch-probe-failed", () => {
+  test("detached track worktree is not on its working branch → worktree.l2.branch-mismatch", () => {
     const root = tmpRoot("worktree-l2-detached-");
     try {
       const repo = join(root, "repo");
@@ -1038,7 +1034,7 @@ describe("l2PreDispatchCheck — within-plan parallel track checklist", () => {
       git(["commit", "-q", "-m", "initial"], repo);
       const path = detachedWorktree(repo, root);
       const result = l2PreDispatchCheck({ tracks: [{ worktreePath: path, workingBranch: "track/a" }] });
-      expect(codesOf(result)).toContain("worktree.l2.branch-probe-failed");
+      expect(codesOf(result)).toContain("worktree.l2.branch-mismatch");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -2327,7 +2323,7 @@ describe("assertBranchAlignment — git branch probe vs expected Working branch"
     }
   });
 
-  test("detached HEAD probe fails closed → worktree.branch-probe-failed", () => {
+  test("a detached HEAD is on no expected branch → worktree.branch-mismatch", () => {
     const root = tmpRoot("worktree-align-detached-");
     try {
       const repo = join(root, "repo");
@@ -2340,7 +2336,7 @@ describe("assertBranchAlignment — git branch probe vs expected Working branch"
       git(["commit", "-q", "-m", "initial"], repo);
       const path = detachedWorktree(repo, root);
       const result = assertBranchAlignment(path, "feature/x");
-      expect(codesOf(result)).toContain("worktree.branch-probe-failed");
+      expect(codesOf(result)).toContain("worktree.branch-mismatch");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -2484,8 +2480,7 @@ describe("git probe timeout — bounded probes fail closed ", () => {
       const result = l1PreDispatchCheck(
         {
           workflowType: "plan",
-          integrationWorktreePath: "",
-          integrationBranch: "",
+          deliveryWorktreePath: "",
           mainWorktree: { root: join(lease, "..", "control"), branch: "main" },
           expectedMainBranch: "main",
           lifecycleBranches: [],
@@ -2510,8 +2505,7 @@ describe("git probe timeout — bounded probes fail closed ", () => {
         const result = l1PreDispatchCheck(
           {
             workflowType: "plan",
-            integrationWorktreePath: "",
-            integrationBranch: "",
+            deliveryWorktreePath: "",
             mainWorktree: { root: join(lease, "..", "control"), branch: "main" },
             expectedMainBranch: "main",
             lifecycleBranches: [],
@@ -2542,8 +2536,7 @@ describe("git probe timeout — bounded probes fail closed ", () => {
         const main = mainInfo(repo);
         const result = l1PreDispatchCheck({
           workflowType: "plan",
-          integrationWorktreePath: "",
-          integrationBranch: "",
+          deliveryWorktreePath: "",
           mainWorktree: main,
           expectedMainBranch: main.branch,
           lifecycleBranches: ownerEntries("feature/x"),
@@ -2568,12 +2561,13 @@ test("L1 identity probes are once per checkout per invocation, never cached acro
   try {
     const wts = worktreeFixture(root, ["iteration/a", "feature/a"]);
     const repo = join(root, "repo");
+    git(["-C", wts.get("iteration/a")!, "checkout", "-q", "--detach"], repo);
     const main = mainInfo(repo);
     const log = join(root, "calls");
     const shim = join(root, "git-shim");
     const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
     writeFileSync(shim, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
-    const input = { workflowType: "iteration" as const, integrationWorktreePath: wts.get("iteration/a")!, integrationBranch: "iteration/a", mainWorktree: main, expectedMainBranch: main.branch, lifecycleBranches: ownerEntries("iteration/a", "feature/a"), rowWorktreePath: wts.get("feature/a")!, rowWorkingBranch: "feature/a", planId: "plan-a" };
+    const input = { workflowType: "iteration" as const, deliveryWorktreePath: wts.get("iteration/a")!, mainWorktree: main, expectedMainBranch: main.branch, lifecycleBranches: ownerEntries("iteration/a", "feature/a"), rowWorktreePath: wts.get("feature/a")!, rowWorkingBranch: "feature/a", planId: "plan-a" };
     expect(l1PreDispatchCheck(input, { gitPath: shim }).ok).toBe(true);
     expect(readFileSync(log, "utf8").split("\n").filter((line) => line.endsWith("rev-parse --git-dir"))).toHaveLength(3);
     expect(l1PreDispatchCheck(input, { gitPath: shim }).ok).toBe(true);
@@ -2586,12 +2580,13 @@ describe("workflowEntryPreDispatchCheck", () => {
     try {
       const checkouts = worktreeFixture(root, ["integration"]);
       const repo = join(root, "repo");
+      git(["-C", checkouts.get("integration")!, "checkout", "-q", "--detach"], repo);
       const main = mainInfo(repo);
       const result = workflowEntryPreDispatchCheck({
         workflowId: "wf",
         workflowType: "iteration",
-        branch: { base: main.branch, target: "release", integration: "integration" },
-        integrationWorktreePath: checkouts.get("integration")!,
+        branch: { base: main.branch, target: "release" },
+        deliveryWorktreePath: checkouts.get("integration")!,
         mainWorktree: main,
         lifecycleBranches: [],
       });
@@ -2601,26 +2596,26 @@ describe("workflowEntryPreDispatchCheck", () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
-  test("reports incomplete branch metadata, wrong integration branch, dirty checkout, and invalid lease", () => {
+  test("reports incomplete branch metadata, a branch-attached checkout, a dirty checkout, and an invalid lease", () => {
     const root = tmpRoot("wt-entry-invalid-");
     try {
       const checkouts = worktreeFixture(root, ["integration"]);
       const repo = join(root, "repo");
-      const integration = checkouts.get("integration")!;
-      writeFileSync(join(integration, "dirty.txt"), "dirty\n");
+      const delivery = checkouts.get("integration")!;
+      writeFileSync(join(delivery, "dirty.txt"), "dirty\n");
       const result = workflowEntryPreDispatchCheck({
         workflowId: "wf",
         workflowType: "iteration",
-        branch: { base: "main", target: "", integration: "wrong" },
-        integrationWorktreePath: integration,
+        branch: { base: "main", target: "" },
+        deliveryWorktreePath: delivery,
         mainWorktree: mainInfo(repo),
         lifecycleBranches: [],
         integrationLease: {},
       });
       const codes = result.violations.map((entry) => entry.code);
       expect(codes).toContain("worktree.entry.branch-target-missing");
-      expect(codes).toContain("worktree.entry.integration-branch-mismatch");
-      expect(codes).toContain("worktree.entry.integration-dirty");
+      expect(codes).toContain("worktree.entry.delivery-branch-attached");
+      expect(codes).toContain("worktree.entry.delivery-dirty");
       expect(codes).toContain("lease.merge-lease.missing-holder");
       expect(result.lease).toEqual({ claimed: true, lease: {} });
       // An iteration's `target` is repairable on the running workflow, so this
@@ -2631,27 +2626,133 @@ describe("workflowEntryPreDispatchCheck", () => {
       expect(branchRecovery).toContain("rerun mstar worktree check --workflow wf --entry");
       expect(branchRecovery).not.toContain("replacement");
       expect(branchRecovery).not.toContain("new-id");
-      expect(result.violations.find((entry) => entry.code === "worktree.entry.integration-branch-mismatch")?.fix).toContain(`git -C '${integration}' checkout 'wrong'`);
-      const dirtyFix = result.violations.find((entry) => entry.code === "worktree.entry.integration-dirty")?.fix ?? "";
-      expect(dirtyFix).toContain(`git -C '${integration}' status --short`);
+      const attached = result.violations.find((entry) => entry.code === "worktree.entry.delivery-branch-attached");
+      expect(attached?.fix).toContain(`git -C '${delivery}' checkout --detach <delivery-start-commit>`);
+      expect(attached?.fix).not.toContain(`git worktree add --detach '${delivery}'`);
+      expect(attached?.fix).toContain("never add a worktree over the existing path");
+      expect(attached?.fix).toContain("advances through completion, not anchor repair");
+      const dirtyFix = result.violations.find((entry) => entry.code === "worktree.entry.delivery-dirty")?.fix ?? "";
+      expect(dirtyFix).toContain(`git -C '${delivery}' status --short`);
       expect(dirtyFix).toContain("Do not use git clean or reset");
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
-  test("reports a missing recorded integration checkout", () => {
+  test("reports a missing recorded delivery worktree", () => {
     const result = workflowEntryPreDispatchCheck({
       workflowId: "wf",
       workflowType: "iteration",
-      branch: { base: "main", target: "release", integration: "integration" },
-      integrationWorktreePath: "/missing/integration",
+      branch: { base: "main", target: "release" },
+      deliveryWorktreePath: "/missing/delivery",
       mainWorktree: null,
       lifecycleBranches: [],
     });
-    expect(result.violations.map((entry) => entry.code)).toContain("worktree.entry.integration-missing");
+    expect(result.violations.map((entry) => entry.code)).toContain("worktree.entry.delivery-missing");
     expect(result.violations.map((entry) => entry.code)).toContain("worktree.main.unresolved");
-    expect(result.violations.find((entry) => entry.code === "worktree.entry.integration-missing")?.fix).toContain("git worktree add '/missing/integration' 'integration'");
+    const missingFix = result.violations.find((entry) => entry.code === "worktree.entry.delivery-missing")?.fix ?? "";
+    expect(missingFix).toContain("git worktree add --detach '/missing/delivery' <delivery-start-commit>");
+    expect(missingFix).toContain("<delivery-start-commit> is the pinned delivery.base_sha");
     expect(result.violations.find((entry) => entry.code === "worktree.main.unresolved")?.fix).toContain("git worktree list --porcelain");
+    const withHead = workflowEntryPreDispatchCheck({
+      workflowId: "wf",
+      workflowType: "iteration",
+      branch: { base: "main", target: "release" },
+      deliveryWorktreePath: "/missing/delivery",
+      deliveryHeadRef: "iteration-stack/wf/s1",
+      mainWorktree: null,
+      lifecycleBranches: [],
+    });
+    expect(withHead.violations.find((entry) => entry.code === "worktree.entry.delivery-missing")?.fix)
+      .toContain(`git worktree add --detach '/missing/delivery' "iteration-stack/wf/s1"`);
   });
+
+  test("refuses a detached delivery checkout that is not on the recorded head ref", () => {
+    const root = tmpRoot("wt-entry-head-");
+    try {
+      const checkouts = worktreeFixture(root, ["integration"]);
+      const repo = join(root, "repo");
+      const delivery = checkouts.get("integration")!;
+      git(["-C", delivery, "checkout", "-q", "--detach"], repo);
+      writeFileSync(join(repo, "layer.txt"), "layer\n");
+      git(["add", "-A"], repo);
+      git(["commit", "-q", "-m", "layer"], repo);
+      git(["branch", "iteration-stack/wf/s01"], repo);
+      const input = {
+        workflowId: "wf",
+        workflowType: "iteration" as const,
+        branch: { base: mainInfo(repo).branch, target: "release" },
+        deliveryWorktreePath: delivery,
+        deliveryHeadRef: "iteration-stack/wf/s01",
+        mainWorktree: mainInfo(repo),
+        lifecycleBranches: [],
+      };
+      const mismatched = workflowEntryPreDispatchCheck(input);
+      expect(mismatched.violations.map((entry) => entry.code)).toContain("worktree.entry.delivery-head-mismatch");
+      git(["-C", delivery, "checkout", "-q", "--detach", "iteration-stack/wf/s01"], repo);
+      expect(workflowEntryPreDispatchCheck(input).ok).toBe(true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("fails closed when the recorded delivery head ref does not resolve", () => {
+    const root = tmpRoot("wt-entry-head-unresolved-");
+    try {
+      const checkouts = worktreeFixture(root, ["integration"]);
+      const repo = join(root, "repo");
+      git(["-C", checkouts.get("integration")!, "checkout", "-q", "--detach"], repo);
+      const result = workflowEntryPreDispatchCheck({
+        workflowId: "wf",
+        workflowType: "iteration",
+        branch: { base: mainInfo(repo).branch, target: "release" },
+        deliveryWorktreePath: checkouts.get("integration")!,
+        deliveryHeadRef: "iteration-stack/wf/s99",
+        mainWorktree: mainInfo(repo),
+        lifecycleBranches: [],
+      });
+      expect(result.violations.map((entry) => entry.code)).toContain("worktree.entry.delivery-head-unverified");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("reports an untracked file even when the checkout hides untracked files", () => {
+    const root = tmpRoot("wt-entry-untracked-");
+    try {
+      const checkouts = worktreeFixture(root, ["integration"]);
+      const repo = join(root, "repo");
+      const delivery = checkouts.get("integration")!;
+      git(["-C", delivery, "checkout", "-q", "--detach"], repo);
+      git(["branch", "iteration-stack/wf/s01"], repo);
+      git(["-C", delivery, "config", "status.showUntrackedFiles", "no"], repo);
+      writeFileSync(join(delivery, "untracked.txt"), "new file\n");
+      const result = workflowEntryPreDispatchCheck({
+        workflowId: "wf",
+        workflowType: "iteration",
+        branch: { base: mainInfo(repo).branch, target: "release" },
+        deliveryWorktreePath: delivery,
+        deliveryHeadRef: "iteration-stack/wf/s01",
+        mainWorktree: mainInfo(repo),
+        lifecycleBranches: [],
+      });
+      expect(result.violations.map((entry) => entry.code)).toContain("worktree.entry.delivery-dirty");
+      expect(result.ok).toBe(false);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("refuses a delivery worktree that is the main checkout", () => {
+    const root = tmpRoot("wt-entry-equals-main-");
+    try {
+      const repo = gitRepo(root);
+      const main = mainInfo(repo);
+      const result = workflowEntryPreDispatchCheck({
+        workflowId: "wf",
+        workflowType: "iteration",
+        branch: { base: main.branch, target: "release" },
+        deliveryWorktreePath: repo,
+        mainWorktree: main,
+        lifecycleBranches: [],
+      });
+      expect(result.violations.map((entry) => entry.code)).toContain("worktree.entry.delivery-equals-main");
+      expect(result.violations.find((entry) => entry.code === "worktree.entry.delivery-equals-main")?.severity).toBe("critical");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   test("passes a normally registered standalone plan using source/target anchors without integration", () => {
     const root = tmpRoot("wt-entry-standalone-");
     try {
@@ -2703,52 +2804,6 @@ describe("workflowEntryPreDispatchCheck", () => {
     expect(missing?.fix).not.toContain("replacement");
   });
 
-  // Issue #499 review F1: a standalone plan's `work` and `target` are writable
-  // through the guarded anchor member, so a plan missing either is repaired in
-  // place. Only an iteration's `integration` anchor keeps the replacement route.
-  test("points a standalone plan missing both delivery anchors at the repair, never at a replacement", () => {
-    const result = workflowEntryPreDispatchCheck({
-      workflowId: "wf-plan",
-      workflowType: "plan",
-      branch: {},
-      mainWorktree: { root: "/repo/main", branch: "main" },
-      lifecycleBranches: [],
-    });
-    expect(result.violations.map((entry) => entry.code)).toEqual([
-      "worktree.entry.branch-work-missing",
-      "worktree.entry.branch-target-missing",
-      "worktree.main.expected-branch-missing",
-    ]);
-    const fixOf = (code: string): string => result.violations.find((entry) => entry.code === code)?.fix ?? "";
-    expect(fixOf("worktree.entry.branch-work-missing")).toContain("mstar workflow delivery-anchors --workflow wf-plan --branch-work <branch> --reason");
-    expect(fixOf("worktree.entry.branch-target-missing")).toContain("mstar workflow delivery-anchors --workflow wf-plan --branch-target <branch> --reason");
-    expect(fixOf("worktree.main.expected-branch-missing")).toContain("mstar workflow delivery-anchors --workflow wf-plan --branch-target <branch> --reason");
-    for (const code of ["worktree.entry.branch-work-missing", "worktree.entry.branch-target-missing", "worktree.main.expected-branch-missing"]) {
-      expect(fixOf(code)).toContain("rerun mstar worktree check --workflow wf-plan --entry");
-      expect(fixOf(code)).not.toContain("replacement");
-      expect(fixOf(code)).not.toContain("new-id");
-      expect(fixOf(code)).not.toContain("workflow lifecycle");
-    }
-  });
-
-  test("iteration missing integration anchor refuses with achievable iteration recovery", () => {
-    const result = workflowEntryPreDispatchCheck({
-      workflowId: "wf-iteration",
-      workflowType: "iteration",
-      branch: { base: "main", target: "release" },
-      mainWorktree: { root: "/repo/main", branch: "main" },
-      lifecycleBranches: [],
-    });
-    const missing = result.violations.find((entry) => entry.code === "worktree.entry.branch-integration-missing");
-    expect(result.ok).toBe(false);
-    expect(missing?.fix).toContain("replacement iteration");
-    expect(missing?.fix).toContain("branch source, target, and integration options");
-    expect(missing?.fix).toContain("mstar workflow lifecycle --workflow wf-iteration --status failed");
-    // `branch.integration` is set only at `iteration register`: no running-workflow
-    // repair admits it, so this anchor — and only this anchor — keeps the
-    // replacement route (issue #499 review F1).
-    expect(missing?.fix).not.toContain("delivery-anchors");
-  });
 
   // Issue #499 review F1, iteration side: the `base` anchor is repairable, so
   // neither the anchor refusal nor the derived main-branch expectation sends the
@@ -2757,8 +2812,8 @@ describe("workflowEntryPreDispatchCheck", () => {
     const result = workflowEntryPreDispatchCheck({
       workflowId: "wf-iteration",
       workflowType: "iteration",
-      branch: { target: "release", integration: "integration/iter" },
-      integrationWorktreePath: "/missing/integration",
+      branch: { target: "release" },
+      deliveryWorktreePath: "/missing/delivery",
       mainWorktree: { root: "/repo/main", branch: "main" },
       lifecycleBranches: [],
     });
@@ -2766,7 +2821,7 @@ describe("workflowEntryPreDispatchCheck", () => {
     expect(result.violations.map((entry) => entry.code)).toEqual([
       "worktree.entry.branch-base-missing",
       "worktree.main.expected-branch-missing",
-      "worktree.entry.integration-missing",
+      "worktree.entry.delivery-missing",
     ]);
     expect(fixOf("worktree.entry.branch-base-missing")).toContain("mstar workflow delivery-anchors --workflow wf-iteration --branch-base <branch> --reason");
     expect(fixOf("worktree.main.expected-branch-missing")).toContain("mstar workflow delivery-anchors --workflow wf-iteration --branch-base <branch> --reason");
@@ -2778,8 +2833,8 @@ test("workflow entry recovery identifies the owner before switching main", () =>
   const result = workflowEntryPreDispatchCheck({
     workflowId: "wf-current",
     workflowType: "iteration",
-    branch: { base: "main", target: "release", integration: "integration" },
-    integrationWorktreePath: "/missing/integration",
+    branch: { base: "main", target: "release" },
+    deliveryWorktreePath: "/missing/delivery",
     mainWorktree: { root: "/repo/main", branch: "integration/wf-owner" },
     lifecycleBranches: [{ branch: "integration/wf-owner", workflowId: "wf-owner", planId: "plan-owner" }],
   });

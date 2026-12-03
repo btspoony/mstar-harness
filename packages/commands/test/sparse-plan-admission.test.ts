@@ -128,8 +128,8 @@ async function buildFixture(label: string): Promise<{
     project: "harness",
     compass_ref: COMPASS_REF,
     delivery_kind: "development",
-    branch: { base: "main", source: SOURCE_BRANCH, target: "main", integration: INTEGRATION_BRANCH },
-    integration_worktree_path: integrationPath,
+    branch: { base: "main", source: SOURCE_BRANCH, target: "main" },
+    delivery_worktree_path: integrationPath,
     execution_policy: { plan_parallelism: "serial", worktree_mode: "required" },
     plans: [
       { id: PLAN_ID, title: `${PLAN_ID} title`, file: `plans/${PLAN_ID}.md`, status: "Todo" },

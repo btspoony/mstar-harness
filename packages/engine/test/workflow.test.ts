@@ -10,9 +10,9 @@
  *   `updated_at`, `phase?`, `plans[]` (legacy PlanRow verbatim — unknown row
  *   fields preserved, never re-bucketed), `execution_policy?` (first-class,
  *   accepted-but-opaque keys), `integration_merge_lease?` (top-level),
- *   `branch?`/`integration_worktree_path?`, `legacy_metadata?`, `compass_ref?`.
+ *   `branch?`/`delivery_worktree_path?`, `legacy_metadata?`, `compass_ref?`.
  * - Integration worktree path — the canonical snapshot member is
- *   `integration_worktree_path`; the v1 `control_worktree_path` key is a
+ *   `delivery_worktree_path`; the v1 `control_worktree_path` key is a
  *   READ-ONLY alias: the canonical reader (`readWorkflowSnapshot`) normalizes
  *   legacy-only documents in memory, returns the medium
  *   `workflow.snapshot.legacy-control-worktree-path` diagnostic separately
@@ -102,8 +102,8 @@ function validSnapshot(overrides: Record<string, unknown> = {}): Record<string, 
     phase: "iteration-close",
     plans: [legacyRow()],
     execution_policy: { plan_parallelism: "serial", worktree_mode: "feature-worktree", push_policy: "manual" },
-    branch: { base: "main", integration: "spec_integration_branch", target: "main" },
-    integration_worktree_path: "/tmp/mstar-fixture/harness",
+    branch: { base: "main", target: "main" },
+    delivery_worktree_path: "/tmp/mstar-fixture/harness",
     legacy_metadata: { program_roadmap: "roadmap.md" },
     compass_ref: "iterations/00000819-workflow-engine-core/delivery-compass.md",
     ...overrides,
@@ -244,6 +244,21 @@ describe("validateWorkflowSnapshot — schema basics", () => {
     );
   });
 
+  test("an ACTIVE snapshot refuses ANY branch.integration property; terminal history stays unvalidated", () => {
+    const active = (branch: Record<string, unknown>): Record<string, unknown> => {
+      const { ended_at: _ended, ...rest } = validSnapshot({ status: "running", branch });
+      return rest;
+    };
+    for (const integration of ["iteration/legacy", "", 42, null]) {
+      expectViolations(
+        validateWorkflowSnapshot(active({ base: "main", integration, target: "main" })),
+        "workflow.snapshot.retired-integration-anchor",
+      );
+    }
+    expect(validateWorkflowSnapshot(validSnapshot({ branch: { base: "main", integration: "", target: "main" } })).ok).toBe(true);
+    expect(validateWorkflowSnapshot(validSnapshot({ branch: { base: "main", integration: 42, target: "main" } })).ok).toBe(true);
+  });
+
   test("legacy_metadata / compass_ref are optional with shape checks", () => {
     expectViolations(
       validateWorkflowSnapshot(validSnapshot({ legacy_metadata: "nope" })),
@@ -256,22 +271,22 @@ describe("validateWorkflowSnapshot — schema basics", () => {
   });
 });
 
-describe("validateWorkflowSnapshot — integration worktree path (canonical member, v1 read alias, conflict)", () => {
-  test("canonical integration_worktree_path is accepted when non-empty and absolute", () => {
-    expect(validateWorkflowSnapshot(validSnapshot({ integration_worktree_path: undefined })).ok).toBe(true);
+describe("validateWorkflowSnapshot — delivery worktree path (canonical member, v1 read alias, conflict)", () => {
+  test("canonical delivery_worktree_path is accepted when non-empty and absolute", () => {
+    expect(validateWorkflowSnapshot(validSnapshot({ delivery_worktree_path: undefined })).ok).toBe(true);
     expect(validateWorkflowSnapshot(validSnapshot()).ok).toBe(true);
   });
 
-  test("empty / relative / non-string canonical path → workflow.snapshot.invalid-integration-worktree-path (high)", () => {
+  test("empty / relative / non-string canonical path → workflow.snapshot.invalid-delivery-worktree-path (high)", () => {
     for (const bad of ["", "relative/path", "./rel", 42]) {
-      const result = validateWorkflowSnapshot(validSnapshot({ integration_worktree_path: bad }));
-      expectViolations(result, "workflow.snapshot.invalid-integration-worktree-path");
-      expect(result.violations.find((v) => v.code === "workflow.snapshot.invalid-integration-worktree-path")?.severity).toBe("high");
+      const result = validateWorkflowSnapshot(validSnapshot({ delivery_worktree_path: bad }));
+      expectViolations(result, "workflow.snapshot.invalid-delivery-worktree-path");
+      expect(result.violations.find((v) => v.code === "workflow.snapshot.invalid-delivery-worktree-path")?.severity).toBe("high");
     }
   });
 
   test("legacy-only control_worktree_path is a failing gate carrying the medium migration diagnostic", () => {
-    const { integration_worktree_path: _canonical, ...legacyOnly } = validSnapshot();
+    const { delivery_worktree_path: _canonical, ...legacyOnly } = validSnapshot();
     const legacy = { ...legacyOnly, control_worktree_path: "/tmp/mstar-fixture/harness" };
     const result = validateWorkflowSnapshot(legacy);
     expect(result.ok).toBe(false);
@@ -280,12 +295,12 @@ describe("validateWorkflowSnapshot — integration worktree path (canonical memb
   });
 
   test("legacy-only document with an invalid path value also reports the invalid-path violation", () => {
-    const { integration_worktree_path: _canonical, ...legacyOnly } = validSnapshot();
+    const { delivery_worktree_path: _canonical, ...legacyOnly } = validSnapshot();
     const legacy = { ...legacyOnly, control_worktree_path: "relative/path" };
     const result = validateWorkflowSnapshot(legacy);
     expect(result.ok).toBe(false);
     expect(violationsOf(result)).toContain("workflow.snapshot.legacy-control-worktree-path");
-    expectViolations(result, "workflow.snapshot.invalid-integration-worktree-path");
+    expectViolations(result, "workflow.snapshot.invalid-delivery-worktree-path");
   });
 
   test("both fields present is refused as conflicting — even when the values are equal", () => {
@@ -317,14 +332,14 @@ describe("readWorkflowSnapshot — canonical reader with the v1 read alias (no m
     const dir = join(root, "workflows", "peer-lifecycle");
     mkdirSync(dir, { recursive: true });
     const legacy = validSnapshot();
-    delete (legacy as Record<string, unknown>).integration_worktree_path;
+    delete (legacy as Record<string, unknown>).delivery_worktree_path;
     (legacy as Record<string, unknown>).control_worktree_path = "/tmp/mstar-fixture/harness";
     const raw = `${JSON.stringify(legacy, null, 2)}\n`;
     const snapshotPath = join(dir, WORKFLOW_SNAPSHOT_FILE);
     writeFileSync(snapshotPath, raw, "utf8");
 
     const read = readWorkflowSnapshot(dir);
-    expect(read.snapshot.integration_worktree_path).toBe("/tmp/mstar-fixture/harness");
+    expect(read.snapshot.delivery_worktree_path).toBe("/tmp/mstar-fixture/harness");
     expect("control_worktree_path" in read.snapshot).toBe(false);
     expect(read.diagnostics).toHaveLength(1);
     expect(read.diagnostics[0]!.code).toBe("workflow.snapshot.legacy-control-worktree-path");
@@ -717,7 +732,7 @@ describe("workflow snapshot — missing phase derivation (R3/#293)", () => {
         started_at: "2026-09-28T00:00:00.000Z",
         updated_at: "2026-09-28",
         compass_ref: "iterations/iter-20260928-fixture/delivery-compass.md",
-        branch: { base: "main", integration: "feature/20260928-fixture", target: "main" },
+        branch: { base: "main", target: "main" },
         plans: [
           { id: "20260928-plan-a", title: "Plan A", file: "plans/20260928-plan-a.md", status: "Todo" },
           { id: "20260928-plan-b", title: "Plan B", file: "plans/20260928-plan-b.md", status: "Todo" },

@@ -180,7 +180,7 @@ async function seedIterationWorkflow(
       snapshot: {
         schema_version: 1, id: workflowId, type: "iteration", status: "running", started_at: STARTED_AT,
         updated_at: STARTED_AT, phase: "phase-2-execute",
-        branch: { base: "main", integration: `int/${workflowId}`, target: "main" },
+        branch: { base: "main", target: "main" },
         plans: [], compass_ref: options.compassRef ?? "delivery-compass.md",
       } as unknown as WorkflowSnapshot,
       expected: initialized.token,
@@ -360,7 +360,7 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
         schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: STARTED_AT,
         updated_at: STARTED_AT, phase: "phase-2-execute",
         plans: [{ id: planId, title: "Active plan", file: `${planId}.md`, status: "InProgress" }],
-        delivery_kind: "development", branch: { base: "main", source: "feature/active", integration: "integration/active", target: "main" },
+        delivery_kind: "development", branch: { base: "main", source: "feature/active", target: "main" },
       } as unknown as WorkflowSnapshot,
       expected: initialized.token,
       operationId: "active-create",
@@ -381,7 +381,7 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
       items: [expect.objectContaining({
         id: workflowId,
         phase: "phase-2-execute",
-        branch: { base: "main", source: "feature/active", integration: "integration/active", target: "main" },
+        branch: { base: "main", source: "feature/active", target: "main" },
         plans: [expect.objectContaining({ planId, progress: "active progress", phase: "phase-2-execute" })],
       })],
     });
@@ -407,7 +407,7 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
           snapshot: {
             schema_version: 1, id: workflowId, type, status: "running", started_at: STARTED_AT,
             updated_at: STARTED_AT, phase: "phase-3-close",
-            branch: { base: "main", integration: `int/${workflowId}`, target: "main" },
+            branch: { base: "main", target: "main" },
             ...(type === "plan" ? { plans: [], delivery_kind: "development" } : { plans: [], compass_ref: "delivery-compass.md" }),
           } as unknown as WorkflowSnapshot,
           expected: initialized.token,

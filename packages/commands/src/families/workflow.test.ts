@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { executeCommand } from "../definitions.js";
+import { getWorkflowCommandDefinitions } from "./workflow.js";
 import { refusalMessageBody } from "../envelope.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 import { planFrontMatter } from "../../../engine/src/plan-frontmatter.test-support.js";
@@ -561,7 +562,7 @@ describe("workflow envelopes carry next", () => {
     if (reviewed.status !== "ok") throw new Error(`plan show failed: ${JSON.stringify(reviewed)}`);
     // see packages/engine/src/execution-coordination.ts (deliveryRouteOf)
     expect(reviewed.next?.[0]).toEqual(expect.arrayContaining(["mstar", "plan", "complete"]));
-    expect(reviewed.next?.[0]).not.toContain("--integration-base-sha");
+    expect(reviewed.next?.[0]).not.toContain("--delivery-base-sha");
     const files = writeEvidenceFiles(harnessDir);
     expect(await executeCommand("plan.complete", {
       workflow: WORKFLOW, plan: PLAN, harness: harnessDir, operation: "dev-complete",
@@ -772,5 +773,18 @@ describe("workflow envelopes carry next", () => {
     expect(refused.next?.[0]).toEqual([
       "mstar", "workflow", "delivery-anchors", "--workflow", WORKFLOW, "--branch-target", "<branch>", "--reason", "<text>", "--harness", harnessDir,
     ]);
+  });
+});
+
+describe("workflow.evidence — the published iteration close-delta payload", () => {
+  test("accepts the verified delivery_close block and refuses a non-commit base", () => {
+    const payload = getWorkflowCommandDefinitions()
+      .find(({ id }) => id === "workflow.evidence")
+      ?.payloads?.delivery?.schema;
+    if (payload === undefined) throw new Error("workflow.evidence publishes no delivery payload schema");
+    expect(payload.safeParse({
+      delivery_close: { base_sha: "a".repeat(40), result_sha: "b".repeat(40), layer_ref: `iteration-stack/${WORKFLOW}/s2` },
+    }).success).toBe(true);
+    expect(payload.safeParse({ delivery_close: { base_sha: "a", result_sha: "b".repeat(40), layer_ref: "x" } }).success).toBe(false);
   });
 });

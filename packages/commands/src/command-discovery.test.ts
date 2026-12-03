@@ -231,6 +231,22 @@ describe("command discovery", () => {
     ]));
   });
 
+  test("plan.complete publishes the delivery group as JSON Schema dependentRequired", async () => {
+    const envelope = await executeCommand("schema", { command: "plan.complete" }, context());
+    if (envelope.status !== "ok") throw new Error(`expected schema result, got ${envelope.status}`);
+    const { descriptor } = (envelope.data as { kind: "command"; descriptor: {
+      input: Record<string, unknown>;
+      cli: { options: readonly { key: string; help?: string }[] };
+    } });
+    expect(descriptor.input.dependentRequired).toEqual({
+      deliveryBaseSha: ["deliveryResultSha", "deliveryLayerRef"],
+      deliveryResultSha: ["deliveryBaseSha", "deliveryLayerRef"],
+      deliveryLayerRef: ["deliveryBaseSha", "deliveryResultSha"],
+    });
+    const help = descriptor.cli.options.find((option) => option.key === "deliveryBaseSha")?.help ?? "";
+    expect(help).toContain("omitting all three is valid only on a non-iteration route");
+  });
+
   test("payload selector stays a distinct supported selector", async () => {
     const payload = await executeCommand("schema", { type: "CaptureInput" }, context());
     const payloadData = (await okData(payload)) as { type: string; fields: readonly { name: string }[] };

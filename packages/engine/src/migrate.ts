@@ -1,4 +1,4 @@
-/** see packages/engine/src/migrate.ts - Engine migrate module — the PURE legacy v1 conversion the direct store-upgrade importer consumes. `convertLegacyV1Tree(root)` reads a v1 root `status.json` tree and returns the in-memory v2 workflow snapshots plus the registration identities they imply. It writes nothing, and it is the only code that still reads the v1 root shape (`version: 1`, root `plans[]`, root `metadata`). The former executable v1-to-v2 file-staging writer is retired: the archive copy, the snapshot/notes/register/root-v2 write phases and the root `withStatusWriteLock` they ran under are gone with the pre-activation file route. The supported route for a workspace that still holds legacy files is `mstar store upgrade --operator <name>`, which imports recognizable v1/v2 sources straight into the native execution authority and leaves every legacy source byte untouched (retry is the same public operation). Frozen conversion semantics (architect, writing-specialist-corrected, observed live tree 2026-08-19): - **Grouping:** every plan row lifts into exactly one snapshot — the iteration whose `{ITERATION_DIR}` compass frontmatter registers its id (`iterations/<id>/delivery-compass.md` files only; the `delivery-compass.<role>.md` review-chain variants are NOT grouping sources). Row id is read from `id` OR the legacy `plan_id` key. A registered id with NO status row (compacted away — 23 observed at fixture freeze 2026-08-19; the canonical frozen count lives in `test/fixtures/migrate-real/status.json`) is recorded on the owning snapshot's `legacy_metadata.compact_missing[]` — never fabricated as a row. Unregistered rows become standalone plan-type snapshots. - **Snapshot status mapping:** iteration snapshot status = compass frontmatter (`active|locked` -> `running`; `completed` -> `completed`); standalone rows `Done` -> `completed`, `InProgress|InReview` -> `running`, `Blocked` -> `paused`, `Todo` -> `paused`; nothing maps to `failed|stopped` from v1 data (those states are born in the v3 runtime). Row-level plan statuses stay VERBATIM inside `plans[]`. - **Field lift:** root `metadata` execution-policy keys (`plan_parallelism`/`worktree_mode`/`push_policy`) -> snapshot `execution_policy` (first-class); `iteration_base_branch`/ `target_branch`/`spec_integration_branch` -> `branch`; `control_worktree_path` -> `integration_worktree_path` (the v1 root metadata key is consumed under its historical name; the canonical snapshot field is the integration checkout); `integration_merge_lease` -> top-level `integration_merge_lease`; all of these land on the ACTIVE iteration snapshot (status `running`; v3.0.0 today). `harness_root` is dropped as redundant with a `legacy_metadata` note; `metadata.updated_at` becomes the root `updated_at`; ALL other/ unknown root-metadata keys land in the active snapshot `legacy_metadata` — nothing dropped silently. - **Nothing else lifts.** Residual registers, roadmap text and note ledgers have their own supported routes (`mstar store migrate` / the append log; roadmap prose is history after 4.x and its remaining facts are captured as issues, milestones or `STRATEGY.md`); this conversion only produces execution authority, and the source bytes for every one of them stay on disk untouched. No fs writes happen anywhere in this module: every returned path is harness-relative and derived, and each lifecycle id that becomes a path segment (v1 row `id`/`plan_id`, compass `iteration_id`) must pass `assertSafePathComponent` or the conversion is refused BEFORE any result is produced. Duplicate v1 plan ids never abort the conversion: the first row in the documented stable order (plan id, then owning lifecycle id, then row ordinal) survives and every later duplicate is reported in `duplicatePlanIds`, so the caller can refuse it as its own skippable source instead of one duplicated agent-authored row blocking every healthy sibling. All timestamps derive from legacy data (deterministic, no clock reads). */
+/** see packages/engine/src/migrate.ts - Engine migrate module — the PURE legacy v1 conversion the direct store-upgrade importer consumes. `convertLegacyV1Tree(root)` reads a v1 root `status.json` tree and returns the in-memory v2 workflow snapshots plus the registration identities they imply. It writes nothing, and it is the only code that still reads the v1 root shape (`version: 1`, root `plans[]`, root `metadata`). The former executable v1-to-v2 file-staging writer is retired: the archive copy, the snapshot/notes/register/root-v2 write phases and the root `withStatusWriteLock` they ran under are gone with the pre-activation file route. The supported route for a workspace that still holds legacy files is `mstar store upgrade --operator <name>`, which imports recognizable v1/v2 sources straight into the native execution authority and leaves every legacy source byte untouched (retry is the same public operation). Frozen conversion semantics (architect, writing-specialist-corrected, observed live tree 2026-08-19): - **Grouping:** every plan row lifts into exactly one snapshot — the iteration whose `{ITERATION_DIR}` compass frontmatter registers its id (`iterations/<id>/delivery-compass.md` files only; the `delivery-compass.<role>.md` review-chain variants are NOT grouping sources). Row id is read from `id` OR the legacy `plan_id` key. A registered id with NO status row (compacted away — 23 observed at fixture freeze 2026-08-19; the canonical frozen count lives in `test/fixtures/migrate-real/status.json`) is recorded on the owning snapshot's `legacy_metadata.compact_missing[]` — never fabricated as a row. Unregistered rows become standalone plan-type snapshots. - **Snapshot status mapping:** iteration snapshot status = compass frontmatter (`active|locked` -> `running`; `completed` -> `completed`); standalone rows `Done` -> `completed`, `InProgress|InReview` -> `running`, `Blocked` -> `paused`, `Todo` -> `paused`; nothing maps to `failed|stopped` from v1 data (those states are born in the v3 runtime). Row-level plan statuses stay VERBATIM inside `plans[]`. - **Field lift:** root `metadata` execution-policy keys (`plan_parallelism`/`worktree_mode`/`push_policy`) -> snapshot `execution_policy` (first-class); `iteration_base_branch`/ `target_branch`/`spec_integration_branch` -> `branch`; `control_worktree_path` -> `delivery_worktree_path` (the v1 root metadata key is consumed under its historical name; the canonical snapshot field is the delivery worktree); `integration_merge_lease` -> top-level `integration_merge_lease`; all of these land on the ACTIVE iteration snapshot (status `running`; v3.0.0 today). `harness_root` is dropped as redundant with a `legacy_metadata` note; `metadata.updated_at` becomes the root `updated_at`; ALL other/ unknown root-metadata keys land in the active snapshot `legacy_metadata` — nothing dropped silently. - **Nothing else lifts.** Residual registers, roadmap text and note ledgers have their own supported routes (`mstar store migrate` / the append log; roadmap prose is history after 4.x and its remaining facts are captured as issues, milestones or `STRATEGY.md`); this conversion only produces execution authority, and the source bytes for every one of them stay on disk untouched. No fs writes happen anywhere in this module: every returned path is harness-relative and derived, and each lifecycle id that becomes a path segment (v1 row `id`/`plan_id`, compass `iteration_id`) must pass `assertSafePathComponent` or the conversion is refused BEFORE any result is produced. Duplicate v1 plan ids never abort the conversion: the first row in the documented stable order (plan id, then owning lifecycle id, then row ordinal) survives and every later duplicate is reported in `duplicatePlanIds`, so the caller can refuse it as its own skippable source instead of one duplicated agent-authored row blocking every healthy sibling. All timestamps derive from legacy data (deterministic, no clock reads). */
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -146,19 +146,12 @@ type CompassInfo = {
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-/**
- * Root-metadata keys lifted to FIRST-CLASS fields on the active iteration
- * snapshot. `harness_root` is deliberately NOT here: it is note-only
- * (`legacy_metadata.harness_root_note`, value dropped as redundant) — see
- * `applyRootMetadataLift`.
- */
 const ROOT_METADATA_LIFT_KEYS: Record<string, true> = {
   plan_parallelism: true,
   worktree_mode: true,
   push_policy: true,
   iteration_base_branch: true,
   target_branch: true,
-  spec_integration_branch: true,
   control_worktree_path: true,
   updated_at: true,
 };
@@ -228,12 +221,9 @@ function scanCompasses(harnessDir: string, acknowledgedCompassSkips: ReadonlySet
     // treatment.
     let info;
     try { info = lstatSync(compassPath); } catch { continue; } // missing: not an iteration
-    // One refusal text for every non-regular shape (static or raced), naming all
-    // supported continuations plus the route that skips legacy imports entirely.
     const refusalPath = JSON.stringify(compassPath);
-    const notRegular = (): Error => new Error(
-      `refusing to convert: compass ${refusalPath} is not a regular in-root file (a linked or special path is never read); replace it with a regular file to keep this iteration's grouping, rerun store upgrade with \`--ack-skip-compass ${entry.name}\` to leave the compass unread and convert the plans it registered as standalone rows (the loss is reported in the receipt), or remove it to convert those plans as standalone rows; to explicitly start WITHOUT any legacy imports, use \`store init --harness <new-empty-control-root>\`; existing stores and all legacy bytes remain untouched.`,
-    );
+    const notRegularMessage =
+      `refusing to convert: compass ${refusalPath} is not a regular in-root file (a linked or special path is never read); replace it with a regular file to keep this iteration's grouping, rerun store upgrade with \`--ack-skip-compass ${entry.name}\` to leave the compass unread and convert the plans it registered as standalone rows (the loss is reported in the receipt), or remove it to convert those plans as standalone rows; to explicitly start WITHOUT any legacy imports, use \`store init --harness <new-empty-control-root>\`; existing stores and all legacy bytes remain untouched.`;
     if (info.isSymbolicLink() || !info.isFile()) {
       if (acknowledgedCompassSkips.has(entry.name)) {
         consumed.add(entry.name);
@@ -243,27 +233,23 @@ function scanCompasses(harnessDir: string, acknowledgedCompassSkips: ReadonlySet
       // Collected, not thrown: an acknowledgement that names nothing this
       // conversion refuses is caller input and must win over this source
       // refusal, exactly like the importer's other acknowledgement guards.
-      refusals.push(notRegular());
+      refusals.push(new Error(notRegularMessage));
       continue;
     }
     let fd: number | undefined;
     try {
       fd = openSync(compassPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
       const opened = fstatSync(fd);
-      if (!opened.isFile()) throw notRegular();
-      // Same-descriptor identity: the descriptor must be the file the probe saw,
-      // so a leaf swapped for another regular file cannot contribute its bytes.
-      if (opened.dev !== info.dev || opened.ino !== info.ino) throw notRegular();
+      if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino) {
+        throw new CompassContentRaceError(notRegularMessage);
+      }
       bytes = readFileSync(fd);
     } catch (error) {
-      if (error instanceof Error && error.message.startsWith("refusing to convert")) throw error;
+      if (error instanceof CompassContentRaceError) throw error;
       const code = (error as NodeJS.ErrnoException).code;
-      // A link raced into the open window refuses exactly like a static one; a
-      // leaf that vanished after the probe is a changed source, not an absent
-      // one. Other read errors keep the established "not an iteration" treatment.
-      if (code === "ELOOP") throw notRegular();
+      if (code === "ELOOP") throw new CompassContentRaceError(notRegularMessage);
       if (code === "ENOENT") {
-        throw new Error(
+        throw new CompassContentRaceError(
           `refusing to convert: compass ${refusalPath} changed between the probe and its read (ENOENT); rerun store upgrade once the legacy tree is stable`,
         );
       }
@@ -396,6 +382,21 @@ function applyDeliveryLiftDeclaration(snapshot: WorkflowSnapshot, declaration: D
     };
   }
   if (declaration.completionPolicy !== undefined) snapshot.completion_policy = declaration.completionPolicy;
+}
+
+/**
+ * A canonical compass whose bytes CHANGED between the probe and its read: the
+ * losing open/fstat/descriptor-identity comparison in `scanCompasses` saw a
+ * leaf that vanished or swapped after the probe classified it regular. Carried
+ * as a distinct type so the upgrade entry can catch exactly this changed-source
+ * race pre-schema; a STATIC non-regular compass shares the refusal prose but is
+ * a stable source fact and keeps the ordinary post-schema envelope.
+ */
+export class CompassContentRaceError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CompassContentRaceError";
+  }
 }
 
 /**
@@ -537,7 +538,6 @@ function applyRootMetadataLift(
   const branch: Record<string, unknown> = {};
   const branchKeys: Array<[string, string]> = [
     ["base", "iteration_base_branch"],
-    ["integration", "spec_integration_branch"],
     ["target", "target_branch"],
   ];
   for (const [target, source] of branchKeys) {
@@ -549,7 +549,7 @@ function applyRootMetadataLift(
   // v1 root metadata key keeps its historical name; the lift target is the
   // CANONICAL snapshot member (writers emit only the new shape).
   if (typeof metadata.control_worktree_path === "string" && metadata.control_worktree_path !== "") {
-    data.integration_worktree_path = metadata.control_worktree_path;
+    data.delivery_worktree_path = metadata.control_worktree_path;
   }
 
   const legacyMetadata: Record<string, unknown> = isPlainObject(data.legacy_metadata)

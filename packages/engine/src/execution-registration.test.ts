@@ -186,7 +186,7 @@ function iterationRequest(fixture: Fixture, iterationId: string, operationId: st
       options: {
         harnessDir: fixture.context.harnessDir,
         compassRef: "delivery-compass.md",
-        branch: { base: "main", integration: `iteration/${iterationId}`, target: "main" },
+        branch: { base: "main", target: "main" },
         rows: [row],
       },
     },
@@ -557,7 +557,7 @@ describe("execution-registration", () => {
           options: {
             harnessDir: fixture.context.harnessDir,
             compassRef: aliasPath,
-            branch: { base: "main", integration: `iteration/${iterationId}`, target: "main" },
+            branch: { base: "main", target: "main" },
             rows: [row],
           },
         },
@@ -593,7 +593,7 @@ describe("execution-registration", () => {
         options: {
           harnessDir: fixture.context.harnessDir,
           compassRef: aliasRef,
-          branch: { base: "main", integration: `iteration/${iterationId}`, target: "main" },
+          branch: { base: "main", target: "main" },
           rows: [row],
         },
       },

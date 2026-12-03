@@ -891,7 +891,6 @@ const V1_STANDALONE_DECLARATION: DeliveryLiftDeclaration[] = [
   { workflow: "v1-standalone", deliveryKind: "development", branchSource: "feature/v1-standalone", branchTarget: "main" },
 ];
 
-/** Write a recognizable v1 root tree (version 1 + one standalone Done plan). */
 function legacyV1Workspace(name: string): { context: StoreContext; statusBytes: Buffer } {
   const harnessDir = join(ROOT, name, ".mstar");
   const workflowId = `wf-${name}`;
@@ -900,7 +899,8 @@ function legacyV1Workspace(name: string): { context: StoreContext; statusBytes: 
     "---",
     "iteration_id: iter-v1",
     "start_date: 2026-10-01",
-    "status: active",
+    "status: completed",
+    "end_date: 2026-10-03",
     "plans:",
     `  - ${workflowId}`,
     "---",
@@ -930,6 +930,144 @@ function legacyV1Workspace(name: string): { context: StoreContext; statusBytes: 
   writeFileSync(join(harnessDir, "plain-doc.md"), "# unrelated document\n");
   return { context: { harnessDir }, statusBytes };
 }
+
+test("a v1 root with an ACTIVE iteration refuses the upgrade naming the workflow and both recoveries", async () => {
+  const { context, statusBytes } = legacyV1Workspace("v1-active-iteration-refused");
+  const compassPath = join(context.harnessDir, "iterations", "iter-v1", "delivery-compass.md");
+  const activeCompass = [
+    "---",
+    "iteration_id: iter-v1",
+    "start_date: 2026-10-01",
+    "status: active",
+    "plans:",
+    "  - wf-v1-active-iteration-refused",
+    "---",
+    "",
+  ].join("\n");
+  writeFileSync(compassPath, activeCompass);
+
+  const refusal = await upgradeStoreMinimal({
+    context, operator: "operator", operationId: "op-v1-active-iteration",
+    deliveryDeclarations: V1_STANDALONE_DECLARATION,
+  }).then(() => { throw new Error("an ACTIVE v1 iteration unexpectedly imported"); }, (error: Error & { code?: string; details?: Record<string, unknown>; recovery?: string }) => error);
+  expect(refusal.code).toBe("store.upgrade-active-integration-workflow");
+  expect(refusal.message).toContain("'iter-v1'");
+  const recovery = String(refusal.details?.recovery ?? "");
+  expect(recovery).toContain("finish each workflow on the PREVIOUS release");
+  expect(recovery).toContain("`mstar workflow lifecycle --workflow <id> --status stopped --reason <why>`");
+  expect(Array.isArray(refusal.details?.workflows) && (refusal.details!.workflows as string[]).includes("iter-v1")).toBe(true);
+  expect(existsSync(storeDbPath(context))).toBe(false);
+  expect(readFileSync(compassPath, "utf8")).toBe(activeCompass);
+  expect([...readFileSync(join(context.harnessDir, "status.json"))]).toEqual([...statusBytes]);
+
+  const acked = await upgradeStoreMinimal({
+    context, operator: "operator", operationId: "op-v1-active-iteration-acked",
+    deliveryDeclarations: V1_STANDALONE_DECLARATION,
+    acknowledgedWorkflowSkips: ["iter-v1"],
+  });
+  expect(acked.verdict).toBe("upgraded");
+  expect(acked.importedIds).toEqual(["v1-standalone"]);
+  expect(acked.dispositions.join("\n")).toContain("iter-v1: skipped by --ack-skip-workflow; the workflow is registered under the retired integration model");
+  expect(acked.skipped).toContainEqual(expect.objectContaining({ path: "iterations/iter-v1/delivery-compass.md" }));
+  expect(acked.dispositions.join("\n")).toContain("its legacy bytes remain in place at iterations/iter-v1/delivery-compass.md");
+  const afterAck = await openStore(context, "read");
+  try {
+    expect(afterAck.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 1 });
+  } finally {
+    afterAck.close();
+  }
+});
+
+test("a v2 ACTIVE iteration still carrying branch.integration refuses the upgrade, then the admitted row imports with the canonical rename", async () => {
+  const { context } = legacyWorkspace("v2-active-integration-refused");
+  const workflowDir = join(context.harnessDir, "workflows", "wf-v2-active-integration-refused");
+  const iterationId = "iter-v2-active";
+  const iterationDir = join(context.harnessDir, "workflows", iterationId);
+  mkdirSync(iterationDir, { recursive: true });
+  const seeded = historicalStore(context.harnessDir, MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version);
+  seeded.close();
+  const register = JSON.parse(readFileSync(join(context.harnessDir, "status.json"), "utf8")) as {
+    workflows: Array<{ id: string; type: string; started_at: string; dir: string }>;
+  };
+  register.workflows.push({ id: iterationId, type: "iteration", started_at: "2026-10-04", dir: `workflows/${iterationId}` });
+  writeFileSync(join(context.harnessDir, "status.json"), JSON.stringify(register));
+  writeFileSync(join(iterationDir, WORKFLOW_SNAPSHOT_FILE), JSON.stringify({
+    schema_version: 1,
+    id: iterationId,
+    type: "iteration",
+    status: "running",
+    started_at: "2026-10-04",
+    updated_at: "2026-10-04",
+    compass_ref: `iterations/${iterationId}/delivery-compass.md`,
+    branch: { base: "main", integration: "iteration/legacy", target: "main" },
+    plans: [],
+  }));
+
+  await expect(upgradeStoreMinimal({
+    context, operator: "operator", operationId: "op-v2-active-integration",
+  })).rejects.toMatchObject({
+    code: "store.upgrade-active-integration-workflow",
+    message: expect.stringContaining(`'${iterationId}'`),
+  });
+  const untouched = await openStore(context, "read");
+  try {
+    expect(untouched.db.prepare("select max(version) as v from schema_version").get()).toEqual({ v: 24 });
+    expect(untouched.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 0 });
+  } finally {
+    untouched.close();
+  }
+
+  const snapshotPath = join(iterationDir, WORKFLOW_SNAPSHOT_FILE);
+  const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8")) as Record<string, unknown>;
+  snapshot.branch = { base: "main", target: "main" };
+  snapshot.integration_worktree_path = "/repo/wt-delivery";
+  writeFileSync(snapshotPath, JSON.stringify(snapshot));
+  const result = await upgradeStoreMinimal({
+    context, operator: "operator", operationId: "op-v2-active-integration-stopped",
+  });
+  expect(result.verdict).toBe("upgraded");
+  expect(result.importedIds).toContain(iterationId);
+  const graph = (await readExecutionState(context)).data;
+  const imported = graph.workflows.find((workflow) => workflow.state.id === iterationId)!;
+  expect(imported.state).toMatchObject({ type: "iteration", status: "running", delivery_worktree_path: "/repo/wt-delivery" });
+  expect((imported.state as unknown as Record<string, unknown>).integration_worktree_path).toBeUndefined();
+  expect(typeof imported.workflowToken).toBe("string");
+  const store = await openStore(context, "read");
+  try {
+    const row = store.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(iterationId) as { state_json: string };
+    const state = JSON.parse(row.state_json) as Record<string, unknown>;
+    expect(state.status).toBe("running");
+    expect(state.delivery_worktree_path).toBe("/repo/wt-delivery");
+  } finally {
+    store.close();
+  }
+  const replay = await upgradeStoreMinimal({
+    context, operator: "operator", operationId: "op-v2-active-integration-replay",
+  });
+  expect(replay).toMatchObject({ verdict: "nothing-to-import", imported: 0 });
+  writeFileSync(snapshotPath, JSON.stringify({
+    ...(JSON.parse(readFileSync(snapshotPath, "utf8")) as Record<string, unknown>),
+    branch: { base: "main", integration: "iteration/legacy", target: "main" },
+  }));
+  await expect(upgradeStoreMinimal({
+    context, operator: "operator", operationId: "op-v2-active-integration-retired-collision",
+  })).rejects.toMatchObject({ code: "execution.migration-conflict" });
+  const acked = await upgradeStoreMinimal({
+    context, operator: "operator", operationId: "op-v2-active-integration-retired-acked",
+    acknowledgedWorkflowSkips: [iterationId, "wf-v2-active-integration-refused"],
+  });
+  expect(acked.verdict).toBe("upgraded");
+  expect(acked.importedIds).not.toContain(iterationId);
+  const storeAfterAck = await openStore(context, "read");
+  try {
+    const row = storeAfterAck.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(iterationId) as { state_json: string };
+    const state = JSON.parse(row.state_json) as Record<string, unknown>;
+    expect(state.status).toBe("running");
+    expect(state.delivery_worktree_path).toBe("/repo/wt-delivery");
+  } finally {
+    storeAfterAck.close();
+  }
+});
 
 test("a v1 public upgrade refuses a symlinked workflows tree instead of silently skipping it", async () => {
   const { context } = legacyV1Workspace("v1-unsafe-workflows");
@@ -1758,19 +1896,15 @@ test("a recognizable v1 root imports through the ordinary store upgrade and pres
 
   const store = await openStore(context, "read");
   try {
-    // Both lifecycles land in the native tables, with the v1 metadata lift.
     const header = store.db.prepare("select state_json from execution_workflows where workflow_id = ?").get("iter-v1") as { state_json: string };
     const iteration = JSON.parse(header.state_json) as Record<string, unknown>;
     expect(iteration).toMatchObject({
       type: "iteration",
-      status: "running",
-      branch: { base: "integration/v1", target: "main" },
-      legacy_metadata: { program_roadmap: { title: "Retained program roadmap", milestones: [{ id: "m1", title: "Keep this fact" }] } },
+      status: "completed",
     });
+    expect(result.dispositions.join("\n")).toContain("root metadata program_roadmap was not imported");
+    expect(iteration.branch).toBeUndefined();
     expect(iteration.integration_merge_lease).toBeUndefined();
-    expect(result.dispositions).toContain(
-      "workflow iter-v1: historical v1 integration merge lease for legacy-coordinator was not imported as a live lease; operator \"operator\" requested store upgrade, which retires the historical claim, and future integration ownership uses the ordinary serial lease operation",
-    );
     // The standalone Todo row imports paused, declared, and continuable: the
     // declared kind and its anchors are registered, so a later close can
     // consult them instead of dead-ending on an unregistered kind.
@@ -1785,10 +1919,7 @@ test("a recognizable v1 root imports through the ordinary store upgrade and pres
     expect(JSON.parse(standaloneRow.state_json)).toMatchObject({ id: "v1-standalone", status: "Todo" });
     const row = store.db.prepare("select state_json from execution_plans where workflow_id = ? and plan_id = ?").get("iter-v1", "wf-v1-direct") as { state_json: string };
     expect(JSON.parse(row.state_json)).toMatchObject({ id: "wf-v1-direct", status: "Done" });
-    // Registry membership is ACTIVE-lifecycle membership: the running
-    // iteration and the paused (non-terminal) standalone plan are both listed;
-    // a terminal lift would import unregistered.
-    expect(store.db.prepare("select count(*) as n from execution_registry").get()).toEqual({ n: 2 });
+    expect(store.db.prepare("select count(*) as n from execution_registry").get()).toEqual({ n: 1 });
   } finally {
     store.close();
   }
@@ -2005,7 +2136,7 @@ test.each([
   expect(retried.verdict).toBe("upgraded");
 });
 
-test("malformed v1 lease metadata is retired with an explicit operator disposition", async () => {
+test("malformed v1 lease metadata is disclosed, never imported, and does not block import", async () => {
   const { context } = legacyV1Workspace("v1-malformed-historical-lease");
   const statusPath = join(context.harnessDir, "status.json");
   const status = JSON.parse(readFileSync(statusPath, "utf8")) as { metadata: Record<string, unknown> };
@@ -2016,7 +2147,7 @@ test("malformed v1 lease metadata is retired with an explicit operator dispositi
   const result = await upgradeStoreMinimal({ context, operator: "operator", operationId: "op-v1-malformed-lease", deliveryDeclarations: V1_STANDALONE_DECLARATION });
   expect(result.imported).toBe(2);
   expect(result.dispositions).toContain(
-    "workflow iter-v1: historical v1 integration merge lease for legacy-coordinator was not imported as a live lease; operator \"operator\" requested store upgrade, which retires the historical claim, and future integration ownership uses the ordinary serial lease operation",
+    "root metadata integration_merge_lease is historical data only and is not converted to a live store lease; the direct store-upgrade import leaves status.json unchanged, and future integration ownership uses the native serial lease operation",
   );
   expect(readFileSync(statusPath)).toEqual(sourceBytes);
   const store = await openStore(context, "read");
@@ -2558,6 +2689,109 @@ test("a v1 compass that vanishes between the probe and its read refuses instead 
     .finally(() => { spy.mockRestore(); });
   expect(error).toMatchObject({ code: "execution.migration-conflict", message: expect.stringContaining("changed between the probe and its read") });
   expect(removed).toBe(true);
+});
+
+test("a STATIC non-regular v1 compass is not classified as a race and keeps the committed-schema envelope", async () => {
+  const { context } = legacyV1Workspace("v1-compass-static-link");
+  const compass = join(context.harnessDir, "iterations", "iter-v1", "delivery-compass.md");
+  const target = join(ROOT, "v1-compass-static-link-target.md");
+  writeFileSync(target, ["---", "iteration_id: iter-v1", "status: active", "---", ""].join("\n"));
+  rmSync(compass);
+  symlinkSync(target, compass);
+  const before = readFileSync(join(context.harnessDir, "status.json"));
+  const refusal = await upgradeStoreMinimal({
+    context, operator: "operator", operationId: "op-v1-compass-static-link",
+    deliveryDeclarations: V1_STANDALONE_DECLARATION,
+  }).then(() => { throw new Error("a static non-regular compass unexpectedly imported"); }, (error: Error & { code?: string }) => error);
+  expect(refusal.code).toBe("execution.migration-conflict");
+  expect(refusal.message).toContain("is not a regular in-root file");
+  expect(refusal.message).toContain("Schema version");
+  expect(refusal.message).toContain("The failed import transaction committed no rows, and existing execution rows remain unchanged");
+  expect(refusal.message).not.toContain("The store schema was not advanced");
+  const store = await openStore(context, "read");
+  try {
+    expect(store.db.prepare("select max(version) as v from schema_version").get()).toEqual({ v: MIGRATIONS.length });
+  } finally {
+    store.close();
+  }
+  expect(readFileSync(join(context.harnessDir, "status.json"))).toEqual(before);
+  expect(lstatSync(compass).isSymbolicLink()).toBe(true);
+});
+
+test("a terminal legacy control-path snapshot is skipped like unconvertible history while its sibling imports", async () => {
+  const { context } = legacyWorkspace("terminal-legacy-control-path");
+  const harnessDir = context.harnessDir;
+  const blockedId = "wf-terminal-legacy";
+  const blockedDir = join(harnessDir, "workflows", blockedId);
+  mkdirSync(blockedDir, { recursive: true });
+  const blockedSnapshot = {
+    schema_version: 1,
+    id: blockedId,
+    type: "plan",
+    status: "completed",
+    started_at: "2026-10-04",
+    ended_at: "2026-10-05",
+    updated_at: "2026-10-05",
+    control_worktree_path: "/repo/wt-legacy",
+    plans: [],
+  };
+  writeFileSync(join(blockedDir, WORKFLOW_SNAPSHOT_FILE), JSON.stringify(blockedSnapshot));
+  const unregisteredId = "wf-unregistered-legacy";
+  mkdirSync(join(harnessDir, "workflows", unregisteredId), { recursive: true });
+  writeFileSync(join(harnessDir, "workflows", unregisteredId, WORKFLOW_SNAPSHOT_FILE), JSON.stringify({ ...blockedSnapshot, id: unregisteredId, started_at: "2026-10-04" }));
+  const register = JSON.parse(readFileSync(join(harnessDir, "status.json"), "utf8")) as {
+    workflows: Array<{ id: string; type: string; started_at: string; dir: string }>;
+  };
+  register.workflows.push({ id: blockedId, type: "plan", started_at: "2026-10-04", dir: `workflows/${blockedId}` });
+  writeFileSync(join(harnessDir, "status.json"), JSON.stringify(register));
+
+  const result = await upgradeStoreMinimal({ context, operator: "operator", operationId: "op-terminal-legacy" });
+  expect(result).toMatchObject({ verdict: "upgraded", imported: 1, importedIds: ["wf-terminal-legacy-control-path"] });
+  expect(result.skipped).toContainEqual(expect.objectContaining({
+    path: `workflows/${blockedId}/${WORKFLOW_SNAPSHOT_FILE}`,
+    reason: expect.stringContaining("workflow.snapshot.legacy-control-worktree-path"),
+  }));
+  expect(result.skipped).toContainEqual(expect.objectContaining({
+    path: `workflows/${unregisteredId}/${WORKFLOW_SNAPSHOT_FILE}`,
+    reason: expect.stringContaining("unrecognizable"),
+  }));
+  const graph = (await readExecutionState(context)).data;
+  expect(graph.workflows.map((workflow) => workflow.state.id)).toEqual(["wf-terminal-legacy-control-path"]);
+  expect(JSON.parse(readFileSync(join(blockedDir, WORKFLOW_SNAPSHOT_FILE), "utf8"))).toEqual(blockedSnapshot);
+});
+
+test("a running standalone snapshot carrying the retired anchor is skipped while its sibling imports", async () => {
+  const { context } = legacyWorkspace("standalone-retired-anchor");
+  const harnessDir = context.harnessDir;
+  const blockedId = "wf-standalone-retired";
+  const blockedDir = join(harnessDir, "workflows", blockedId);
+  mkdirSync(blockedDir, { recursive: true });
+  const blockedSnapshot = {
+    schema_version: 1,
+    id: blockedId,
+    type: "plan",
+    status: "running",
+    started_at: "2026-10-04",
+    updated_at: "2026-10-04",
+    branch: { base: "main", integration: "", target: "main" },
+    plans: [],
+  };
+  writeFileSync(join(blockedDir, WORKFLOW_SNAPSHOT_FILE), JSON.stringify(blockedSnapshot));
+  const register = JSON.parse(readFileSync(join(harnessDir, "status.json"), "utf8")) as {
+    workflows: Array<{ id: string; type: string; started_at: string; dir: string }>;
+  };
+  register.workflows.push({ id: blockedId, type: "plan", started_at: "2026-10-04", dir: `workflows/${blockedId}` });
+  writeFileSync(join(harnessDir, "status.json"), JSON.stringify(register));
+
+  const result = await upgradeStoreMinimal({ context, operator: "operator", operationId: "op-standalone-retired" });
+  expect(result).toMatchObject({ verdict: "upgraded", imported: 1, importedIds: ["wf-standalone-retired-anchor"] });
+  expect(result.skipped).toContainEqual(expect.objectContaining({
+    path: `workflows/${blockedId}/${WORKFLOW_SNAPSHOT_FILE}`,
+    reason: expect.stringContaining("workflow.snapshot.retired-integration-anchor"),
+  }));
+  const graph = (await readExecutionState(context)).data;
+  expect(graph.workflows.map((workflow) => workflow.state.id)).toEqual(["wf-standalone-retired-anchor"]);
+  expect(JSON.parse(readFileSync(join(blockedDir, WORKFLOW_SNAPSHOT_FILE), "utf8"))).toEqual(blockedSnapshot);
 });
 
 test("a v1 root's residual_findings are reported as not imported with their supported route", async () => {

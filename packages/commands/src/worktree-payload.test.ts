@@ -269,9 +269,7 @@ describe("worktree commit boundary payload", () => {
       ["the <plan-id> argument", { planId: "plan-a" }],
       ["--plan", { plan: "plan-a" }],
       ["--workflow", { planId: "plan-a", workflow: "wf-1" }],
-      ["--integration", { planId: "plan-a", integration: "/tmp/integration" }],
       ["--main-branch", { planId: "plan-a", mainBranch: "main" }],
-      ["--control", { planId: "plan-a", control: "/tmp/control" }],
       ["--entry", { planId: "plan-a", entry: true }],
     ] as const;
     for (const [label, extra] of conflicts) {

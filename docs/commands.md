@@ -95,9 +95,9 @@ iteration-start locks interactively, iteration-drive resumes an already locked i
 /iteration-start [direction] [pause]
 ```
 
-**Purpose** — Phase 1 of an iteration: research, interactive direction lock with `grill-me`, compass and plans, the Review & Edit chain, PM lock, integration branch — then auto-continue into execute, close and the delivery chain.
+**Purpose** — Phase 1 of an iteration: research, interactive direction lock with `grill-me`, compass and plans, the Review & Edit chain, PM lock, registration (`branch.base` / `branch.target`) and its detached delivery worktree — then auto-continue into execute, close and the delivery chain.
 
-**When** — you are starting a new iteration and want to converge on its direction with the PM. `pause` stops after Phase 1 (lock + integration worktree) so you can inspect the artifacts and continue later with `/iteration-drive`; `/iteration-loop` is the same lifecycle with an autonomous lock instead.
+**When** — you are starting a new iteration and want to converge on its direction with the PM. `pause` stops after Phase 1 (lock + recorded detached delivery worktree) so you can inspect the artifacts and continue later with `/iteration-drive`; `/iteration-loop` is the same lifecycle with an autonomous lock instead.
 
 **Args** — `direction` is a free-text hint that narrows the candidate scope and seeds `grill-me`; it is not a lock, and the lock stays interactive. A token that is exactly `pause` (case-insensitive) is the flag; the remaining tokens join into `direction`, so `/iteration-start pause` is a pause with an empty hint.
 
@@ -125,11 +125,11 @@ All rows use the same workflow coordinator, transaction/CAS/receipt discipline a
 
 | Route | Direct completion proof | Outer obligation |
 |---|---|---|
-| Iteration/non-standalone | Reviewed source, independent QC, PM Acceptance and the real serial two-parent integration merge in recorded target checkout, with actual base/result SHAs | Row then runs its own compound; parent specs/ADR promotion/PR/verified merge/terminal close; no child PR |
-| Standalone development | Reviewed source, independent QC, PM Acceptance and clean registered source checkout/ref, without iteration integration inputs | Own compound/PR/verified merge/terminal close |
-| Standalone report-only | QC/PM Acceptance under the registered completion policy, without a fulfilment payload or invented Git/integration | Evidence-backed terminal close; no compound/PR/merge |
+| Iteration/non-standalone | Reviewed source, independent QC, PM Acceptance and the real serial two-parent delivery merge into the delivery head ref in the recorded detached delivery worktree, with the actual delivery base/result SHAs and layer ref | Row then runs its own compound; parent specs/ADR promotion/PR/verified merge/terminal close; no child PR |
+| Standalone development | Reviewed source, independent QC, PM Acceptance and clean registered source checkout/ref, without the iteration delivery group | Own compound/PR/verified merge/terminal close |
+| Standalone report-only | QC/PM Acceptance under the registered completion policy, without a fulfilment payload or invented Git delivery proof | Evidence-backed terminal close; no compound/PR/merge |
 
-Completion never performs Git merge or an ownership transfer. The coordinator explicitly merges once in the recorded integration checkout and then complete verifies the actual result. Lost output means retry complete against actual facts, not a second merge. Resolve/abort a real conflict in Git. Exact replay preserves completion timestamps. Recovery replaces only the explicitly stopped workflow coordinator; row-specific sessions/launches are removed.
+Completion never performs Git merge or an ownership transfer. The coordinator explicitly merges once in the recorded detached delivery worktree and then complete verifies the actual result. Lost output means retry complete against actual facts, not a second merge. Resolve/abort a real conflict in Git. Exact replay preserves completion timestamps. Recovery replaces only the explicitly stopped workflow coordinator; row-specific sessions/launches are removed.
 
 Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fields/lifecycle → `mstar-artifacts`; exact flags/JSON/exit codes → `mstar-use-cli/references/plan-and-workflow.md`.
 

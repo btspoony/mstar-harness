@@ -145,9 +145,9 @@ async function seedRowDoc(harnessDir: string, plan: Record<string, unknown>): Pr
   const root = booted!.root
   execFileSync('git', ['init', '-q', '-b', 'main', root])
   execFileSync('git', ['-C', root, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'init'])
-  const integrationPath = join(root, 'integration-checkout')
+  const deliveryPath = join(root, 'delivery-checkout')
   const featurePath = join(root, 'feature-checkout')
-  execFileSync('git', ['-C', root, 'worktree', 'add', '-q', '-b', 'integration/fixture', integrationPath])
+  execFileSync('git', ['-C', root, 'worktree', 'add', '-q', '--detach', deliveryPath, 'main'])
   execFileSync('git', ['-C', root, 'worktree', 'add', '-q', '-b', BRANCH, featurePath])
   const activePlan = {
     ...plan,
@@ -160,8 +160,8 @@ async function seedRowDoc(harnessDir: string, plan: Record<string, unknown>): Pr
     [activePlan],
     {
       type: 'iteration',
-      branch: { base: 'main', integration: 'integration/fixture' },
-      integration_worktree_path: integrationPath,
+      branch: { base: 'main', target: 'main' },
+      delivery_worktree_path: deliveryPath,
     },
     'seed-wf-1',
     root,

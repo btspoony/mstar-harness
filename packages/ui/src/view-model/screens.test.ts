@@ -30,7 +30,7 @@ const workflow = (over: Partial<WorkflowDTO> = {}): WorkflowDTO => ({
   startedAt: "2026-10-25T01:00:00.000Z",
   endedAt: null,
   updatedAt: "2026-10-25T05:00:00.000Z",
-  branch: { base: "main", source: "issue-project-move", integration: "issue-project-move", target: "main" },
+  branch: { base: "main", source: "issue-project-move", target: "main" },
   activeRegistration: true,
   catalog: null,
   plans: [
@@ -140,7 +140,6 @@ describe("Overview — the fact set of §8.2", () => {
       branch: {
         base: "main",
         source: "issue-project-move",
-        integration: "issue-project-move",
         target: "main",
       },
       plans: [

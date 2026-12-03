@@ -306,7 +306,6 @@ export type WorkflowDTO = {
   branch: {
     base: string | null;
     source: string | null;
-    integration: string | null;
     target: string | null;
   };
   activeRegistration: boolean;
@@ -1745,7 +1744,6 @@ type ProjectedWorkflowRow = {
   updated_at: string | null;
   branch_base: string | null;
   branch_source: string | null;
-  branch_integration: string | null;
   branch_target: string | null;
   active_registration: number;
 };
@@ -1861,7 +1859,7 @@ function readGeneratedRows(db: StoreDb): GeneratedRows {
     generation,
     workflows: db
       .prepare(
-        "select id, type, status, phase, started_at, ended_at, updated_at, branch_base, branch_source, branch_integration, branch_target, active_registration " +
+        "select id, type, status, phase, started_at, ended_at, updated_at, branch_base, branch_source, branch_target, active_registration " +
           "from projection_workflows where generation = ? order by id asc",
       )
       .all(generation) as ProjectedWorkflowRow[],
@@ -1918,7 +1916,6 @@ function toWorkflowDTO(
     branch: {
       base: row.branch_base,
       source: row.branch_source,
-      integration: row.branch_integration,
       target: row.branch_target,
     },
     activeRegistration: row.active_registration === 1,

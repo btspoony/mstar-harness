@@ -1234,12 +1234,11 @@ function mergeInto(integration: string, sourceSha: string, message: string): str
   return execFileSync("git", ["-C", integration, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 }
 
-/**
- * A real iteration fixture: one workflow with two rows, a real source checkout
- * per row on its own branch, and a real integration checkout on the registered
- * target branch. The store's snapshot names the integration worktree.
- */
-async function realIterationFixture(label: string): Promise<Fixture & { integrationPath: string; sourceSha: string; baseSha: string }> {
+function publishLayerRef(repo: string, ref: string, sha: string): void {
+  execFileSync("git", ["-C", repo, "update-ref", `refs/heads/${ref}`, sha], { stdio: ["ignore", "ignore", "ignore"] });
+}
+
+async function realIterationFixture(label: string): Promise<Fixture & { integrationPath: string; sourceSha: string; baseSha: string; deliveryRef: string }> {
   const fixture = await seededWorkflow(label, { plans: [OWN_PLAN, PEER_PLAN] });
   const { context } = fixture;
   // The harness root IS the control root; the Git repository is its parent
@@ -1250,7 +1249,9 @@ async function realIterationFixture(label: string): Promise<Fixture & { integrat
   mkdirSync(worktree, { recursive: true });
   execFileSync("git", ["-C", repo, "worktree", "add", "-q", "-b", `feature/${OWN_PLAN}`, worktree], { stdio: ["ignore", "ignore", "ignore"] });
   mkdirSync(integrationPath, { recursive: true });
-  execFileSync("git", ["-C", repo, "worktree", "add", "-q", "-b", `integration/${WORKFLOW_ID}`, integrationPath], { stdio: ["ignore", "ignore", "ignore"] });
+  execFileSync("git", ["-C", repo, "worktree", "add", "-q", "--detach", integrationPath], { stdio: ["ignore", "ignore", "ignore"] });
+  const deliveryRef = `iteration-stack/${WORKFLOW_ID}/s1`;
+  execFileSync("git", ["-C", repo, "branch", deliveryRef, "main"], { stdio: ["ignore", "ignore", "ignore"] });
   const baseSha = execFileSync("git", ["-C", integrationPath, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   const sourceSha = commit(join(context.harnessDir, "worktrees", OWN_PLAN), "slice.txt", "slice\n", "feat: slice");
   // Record the integration anchors on the snapshot the store holds.
@@ -1260,13 +1261,14 @@ async function realIterationFixture(label: string): Promise<Fixture & { integrat
       .prepare("select state_json from execution_workflows where workflow_id = ?")
       .get(WORKFLOW_ID) as { state_json?: unknown };
     const state = JSON.parse(String(row.state_json)) as Record<string, unknown>;
-    state.integration_worktree_path = integrationPath;
-    state.branch = { source: `feature/${OWN_PLAN}`, target: `integration/${WORKFLOW_ID}`, integration: `integration/${WORKFLOW_ID}` };
+    state.delivery_worktree_path = integrationPath;
+    state.branch = { base: "main", target: "main" };
+    state.delivery = { base_sha: baseSha };
     handle.db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
   } finally {
     handle.close();
   }
-  return { ...fixture, integrationPath, sourceSha, baseSha };
+  return { ...fixture, integrationPath, sourceSha, baseSha, deliveryRef };
 }
 
 /**
@@ -1485,7 +1487,7 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     expect(completed.data.coordination?.completion?.completed_at).toBeTypeOf("string");
   }, 30000);
 
-  test("an iteration row requires the integration result and names the missing fact", async () => {
+  test("an iteration row requires the delivery result and names the missing fact", async () => {
     const fixture = await realIterationFixture("complete-integration-required");
     const { context, sourceSha } = fixture;
     await preparePlan(fixture, OWN_PLAN, "prepare-complete", {
@@ -1507,20 +1509,20 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
       } as CoordinationOperation),
     );
     expect(missing.code).toBe("coordination.invalid-input");
-    expect(missing.details?.missing).toBe("integration");
+    expect(missing.details?.missing).toBe("delivery");
     expect(footprint(context)).toEqual(before);
   });
 
   test("the iteration route completes on the real serial merge, releases an owned claim, and replays byte-stably", async () => {
     const fixture = await realIterationFixture("complete-integration-success");
-    const { context, sourceSha, baseSha } = fixture;
+    const { context, sourceSha, baseSha, deliveryRef } = fixture;
     await preparePlan(fixture, OWN_PLAN, "prepare-int", {
       worktreePath: join(context.harnessDir, "worktrees", OWN_PLAN),
       workingBranch: `feature/${OWN_PLAN}`,
     });
     await progressPlan(fixture, OWN_PLAN, "progress-int-start", "InProgress");
-    // The operator performs the real serial merge.
     const resultSha = mergeInto(fixture.integrationPath, sourceSha, "Merge plan-a");
+    publishLayerRef(dirname(context.harnessDir), deliveryRef, resultSha);
     // Insert THIS attempt's own merge claim directly (the DB route has no
     // claim verb): completing must release it with the completion write.
     withRaw(context, (db) => {
@@ -1534,7 +1536,7 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
           claimed_at: TS,
           plan_id: OWN_PLAN,
           source_branch: `feature/${OWN_PLAN}`,
-          target_branch: `integration/${WORKFLOW_ID}`,
+          target_branch: "main",
           status: "held",
         }),
       );
@@ -1545,13 +1547,13 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     const receipt = await planCall(fixture, OWN_PLAN, "complete-int", completeToken, {
       kind: "complete",
       evidence,
-      integration: { base_sha: baseSha, result_sha: resultSha },
+      delivery: { base_sha: baseSha, result_sha: resultSha, layer_ref: deliveryRef },
     } as CoordinationOperation);
     expect(receipt.replayed).toBe(false);
     expect(receipt.data.plan.status).toBe("Done");
     const completion = receipt.data.coordination?.completion;
     expect(completion).toMatchObject({ source_branch: `feature/${OWN_PLAN}`, source_sha: sourceSha });
-    expect(completion?.integration).toMatchObject({ base_sha: baseSha, result_sha: resultSha });
+    expect(completion?.delivery).toEqual({ base_sha: baseSha, result_sha: resultSha, layer_ref: deliveryRef });
     expect(completion?.completed_by).toBe(COORDINATOR_ID);
     // The attempt's own claim is released by the same write.
     const [leaseRow] = rows(context, `select lease_json from execution_integration_leases where workflow_id = '${WORKFLOW_ID}'`);
@@ -1563,6 +1565,14 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
       operations: (before.operations as number) + 1,
     });
 
+    const conflictingToken = await planTokenOf(fixture, OWN_PLAN);
+    const conflicting = await refusalOf(() => planCall(fixture, OWN_PLAN, "complete-int", conflictingToken, {
+      kind: "complete",
+      evidence,
+      delivery: { base_sha: baseSha, result_sha: resultSha, layer_ref: `iteration-stack/${WORKFLOW_ID}/s2` },
+    } as CoordinationOperation));
+    expect(conflicting.code).toBe("execution.operation-conflict");
+
     // Replay: identical request, Git/evidence left intact on the first attempt
     // then made UNAVAILABLE. The recorded receipt is served byte-stably.
     rmSync(fixture.integrationPath, { recursive: true, force: true });
@@ -1572,7 +1582,7 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     const replay = await planCall(fixture, OWN_PLAN, "complete-int", replayToken, {
       kind: "complete",
       evidence,
-      integration: { base_sha: baseSha, result_sha: resultSha },
+      delivery: { base_sha: baseSha, result_sha: resultSha, layer_ref: deliveryRef },
     } as CoordinationOperation);
     expect(replay.replayed).toBe(true);
     // Byte-stable across the whole storage surface: plan state, coordination,
@@ -1582,6 +1592,174 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     // the only documented difference).
     expect({ ...replay, replayed: false }).toEqual(receipt);
     expect(footprint(context)).toEqual(afterFirst);
+  }, 30000);
+
+  test("the delivery proof refuses a missing/beside layer ref, reversed parents and a branch-attached worktree, and accepts the exact published merge", async () => {
+    const fixture = await realIterationFixture("complete-delivery-refusals");
+    const { context, sourceSha, baseSha, deliveryRef } = fixture;
+    const repo = dirname(context.harnessDir);
+    await preparePlan(fixture, OWN_PLAN, "prepare-delivery-refusals", {
+      worktreePath: join(context.harnessDir, "worktrees", OWN_PLAN),
+      workingBranch: `feature/${OWN_PLAN}`,
+    });
+    await progressPlan(fixture, OWN_PLAN, "progress-delivery-refusals", "InProgress");
+    const resultSha = mergeInto(fixture.integrationPath, sourceSha, "Merge plan-a");
+    const evidence = completionEvidence(context, sourceSha);
+    const attempt = (operationId: string, delivery: { base_sha: string; result_sha: string; layer_ref: string }) =>
+      refusalOf(async () => planCall(fixture, OWN_PLAN, operationId, await planTokenOf(fixture, OWN_PLAN), {
+        kind: "complete", evidence, delivery,
+      } as CoordinationOperation));
+    const deliveredState = () => withRaw(context, (db) => ({
+      workflow: db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string },
+      plans: db.prepare("select plan_id, revision, state_json from execution_plans where workflow_id = ? order by plan_id").all(WORKFLOW_ID),
+      leases: db.prepare("select * from execution_integration_leases where workflow_id = ?").all(WORKFLOW_ID),
+    }));
+    const before = footprint(context);
+    const beforeDelivery = deliveredState();
+
+    execFileSync("git", ["-C", repo, "update-ref", "-d", `refs/heads/${deliveryRef}`], { stdio: ["ignore", "ignore", "ignore"] });
+    const missing = await attempt("complete-delivery-missing", { base_sha: baseSha, result_sha: resultSha, layer_ref: deliveryRef });
+    expect(missing.code).toBe("coordination.delivery-diverged");
+    expect(missing.message).toContain("does not exist as a local ref");
+
+    execFileSync("git", ["-C", repo, "update-ref", `refs/tags/${deliveryRef}`, resultSha], { stdio: ["ignore", "ignore", "ignore"] });
+    const tagOnly = await attempt("complete-delivery-tag-only", { base_sha: baseSha, result_sha: resultSha, layer_ref: deliveryRef });
+    expect(tagOnly.code).toBe("coordination.delivery-diverged");
+    expect(tagOnly.message).toContain("does not exist as a local ref");
+    execFileSync("git", ["-C", repo, "update-ref", "-d", `refs/tags/${deliveryRef}`], { stdio: ["ignore", "ignore", "ignore"] });
+
+    publishLayerRef(repo, deliveryRef, baseSha);
+    const beside = await attempt("complete-delivery-beside", { base_sha: baseSha, result_sha: resultSha, layer_ref: deliveryRef });
+    expect(beside.code).toBe("coordination.delivery-diverged");
+    expect(beside.message).toContain("resolves to");
+
+    const reversed = execFileSync("git", ["-C", fixture.integrationPath, "-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", `${resultSha}^{tree}`, "-p", sourceSha, "-p", baseSha, "-m", "reversed parents"], { encoding: "utf8" }).trim();
+    publishLayerRef(repo, deliveryRef, reversed);
+    execFileSync("git", ["-C", fixture.integrationPath, "checkout", "-q", "--detach", reversed], { stdio: ["ignore", "ignore", "ignore"] });
+    const reversedRefusal = await attempt("complete-delivery-reversed", { base_sha: baseSha, result_sha: reversed, layer_ref: deliveryRef });
+    expect(reversedRefusal.code).toBe("coordination.delivery-diverged");
+    expect(reversedRefusal.message).toContain("exact two-parent merge");
+
+    publishLayerRef(repo, deliveryRef, resultSha);
+    execFileSync("git", ["-C", fixture.integrationPath, "checkout", "-q", "--detach", resultSha], { stdio: ["ignore", "ignore", "ignore"] });
+    execFileSync("git", ["-C", fixture.integrationPath, "checkout", "-q", "-b", "feature/attached"], { stdio: ["ignore", "ignore", "ignore"] });
+    const attached = await attempt("complete-delivery-attached", { base_sha: baseSha, result_sha: resultSha, layer_ref: deliveryRef });
+    expect(attached.code).toBe("coordination.delivery-diverged");
+    expect(attached.message).toContain("never branch-attached");
+    execFileSync("git", ["-C", fixture.integrationPath, "checkout", "-q", "--detach", resultSha], { stdio: ["ignore", "ignore", "ignore"] });
+
+    expect(footprint(context)).toEqual(before);
+    expect(deliveredState()).toEqual(beforeDelivery);
+
+    const completed = await planCall(fixture, OWN_PLAN, "complete-delivery-exact", await planTokenOf(fixture, OWN_PLAN), {
+      kind: "complete", evidence,
+      delivery: { base_sha: baseSha, result_sha: resultSha, layer_ref: `refs/heads/${deliveryRef}` },
+    } as CoordinationOperation);
+    expect(completed.data.coordination?.completion?.delivery).toEqual({
+      base_sha: baseSha, result_sha: resultSha, layer_ref: deliveryRef,
+    });
+    const state = await readExecutionState(context);
+    expect(state.data.workflows[0]!.state.delivery).toEqual({ base_sha: baseSha, head_ref: deliveryRef, head_sha: resultSha });
+  }, 30000);
+
+  test("a later layer must build on the accepted delivery result, and a head ref moved in the gap refuses", async () => {
+    const fixture = await realIterationFixture("complete-delivery-line");
+    const { context, sourceSha, baseSha, deliveryRef } = fixture;
+    const repo = dirname(context.harnessDir);
+    await preparePlan(fixture, OWN_PLAN, "prepare-delivery-line", {
+      worktreePath: join(context.harnessDir, "worktrees", OWN_PLAN),
+      workingBranch: `feature/${OWN_PLAN}`,
+    });
+    await progressPlan(fixture, OWN_PLAN, "progress-delivery-line", "InProgress");
+    execFileSync("git", ["-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "line moved"], { stdio: ["ignore", "ignore", "ignore"] });
+    const accepted = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const previousRef = `iteration-stack/${WORKFLOW_ID}/previous`;
+    publishLayerRef(repo, previousRef, accepted);
+    withRaw(context, (db) => {
+      db.prepare("update execution_workflows set state_json = json_set(state_json, '$.delivery', json_object('head_ref', ?, 'head_sha', ?)) where workflow_id = ?")
+        .run(previousRef, accepted, WORKFLOW_ID);
+    });
+    const resultSha = mergeInto(fixture.integrationPath, sourceSha, "Merge plan-a");
+    publishLayerRef(repo, deliveryRef, resultSha);
+    const evidence = completionEvidence(context, sourceSha);
+    const operation = (operationId: string) => ({
+      kind: "complete" as const, evidence,
+      delivery: { base_sha: baseSha, result_sha: resultSha, layer_ref: deliveryRef },
+    });
+    const before = footprint(context);
+    const sideTree = execFileSync("git", ["-C", repo, "rev-parse", `${accepted}^{tree}`], { encoding: "utf8" }).trim();
+    const sideBase = execFileSync("git", ["-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", sideTree, "-p", accepted, "-m", "side work"], { encoding: "utf8" }).trim();
+    execFileSync("git", ["-C", fixture.integrationPath, "checkout", "-q", "--detach", sideBase], { stdio: ["ignore", "ignore", "ignore"] });
+    const sideResult = mergeInto(fixture.integrationPath, sourceSha, "Merge plan-a beside the line");
+    publishLayerRef(repo, deliveryRef, sideResult);
+    const besideToken = await planTokenOf(fixture, OWN_PLAN);
+    const beside = await refusalOf(() => planCall(fixture, OWN_PLAN, "complete-delivery-beside-line", besideToken, {
+      kind: "complete", evidence,
+      delivery: { base_sha: sideBase, result_sha: sideResult, layer_ref: deliveryRef },
+    } as CoordinationOperation));
+    expect(beside.code).toBe("coordination.delivery-diverged");
+    expect(beside.message).toContain("is not the current delivery tip");
+    expect(footprint(context)).toEqual(before);
+
+    withRaw(context, (db) => {
+      db.prepare("update execution_workflows set state_json = json_set(state_json, '$.delivery.base_sha', ?) where workflow_id = ?")
+        .run(accepted, WORKFLOW_ID);
+    });
+    execFileSync("git", ["-C", fixture.integrationPath, "checkout", "-q", "--detach", accepted], { stdio: ["ignore", "ignore", "ignore"] });
+    const basedResult = mergeInto(fixture.integrationPath, sourceSha, "Merge plan-a onto the line");
+    publishLayerRef(repo, deliveryRef, basedResult);
+    const orphanTree = execFileSync("git", ["-C", repo, "rev-parse", "HEAD^{tree}"], { encoding: "utf8" }).trim();
+    const orphan = execFileSync("git", ["-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", orphanTree, "-m", "unrelated root"], { encoding: "utf8" }).trim();
+    setCompleteWitnessGapForTest(() => {
+      publishLayerRef(repo, previousRef, orphan);
+    });
+    try {
+      const movedToken = await planTokenOf(fixture, OWN_PLAN);
+      const moved = await refusalOf(() => planCall(fixture, OWN_PLAN, "complete-delivery-moved", movedToken, {
+        kind: "complete", evidence,
+        delivery: { base_sha: accepted, result_sha: basedResult, layer_ref: deliveryRef },
+      } as CoordinationOperation));
+      expect(moved.code).toBe("coordination.delivery-diverged");
+      expect(moved.message).toContain("no longer contains the accepted result");
+    } finally {
+      setCompleteWitnessGapForTest(undefined);
+    }
+    expect(footprint(context)).toEqual(before);
+  }, 30000);
+
+  test("a later layer starting at the forward compound tip preserves that work", async () => {
+    const fixture = await realIterationFixture("complete-delivery-forward");
+    const { context, sourceSha, baseSha, deliveryRef } = fixture;
+    const repo = dirname(context.harnessDir);
+    await preparePlan(fixture, OWN_PLAN, "prepare-delivery-forward", {
+      worktreePath: join(context.harnessDir, "worktrees", OWN_PLAN),
+      workingBranch: `feature/${OWN_PLAN}`,
+    });
+    await progressPlan(fixture, OWN_PLAN, "progress-delivery-forward", "InProgress");
+    const previousRef = `iteration-stack/${WORKFLOW_ID}/previous`;
+    publishLayerRef(repo, previousRef, baseSha);
+    withRaw(context, (db) => {
+      db.prepare("update execution_workflows set state_json = json_set(state_json, '$.delivery', json_object('head_ref', ?, 'head_sha', ?)) where workflow_id = ?")
+        .run(previousRef, baseSha, WORKFLOW_ID);
+    });
+    writeFileSync(join(fixture.integrationPath, "compound.txt"), "compound work\n");
+    execFileSync("git", ["-C", fixture.integrationPath, "add", "-A"], { stdio: ["ignore", "ignore", "ignore"] });
+    execFileSync("git", ["-C", fixture.integrationPath, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "compound"], { stdio: ["ignore", "ignore", "ignore"] });
+    const compound = execFileSync("git", ["-C", fixture.integrationPath, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    publishLayerRef(repo, previousRef, compound);
+    const resultSha = mergeInto(fixture.integrationPath, sourceSha, "Merge plan-a at the compound tip");
+    publishLayerRef(repo, deliveryRef, resultSha);
+
+    const completed = await planCall(fixture, OWN_PLAN, "complete-delivery-forward", await planTokenOf(fixture, OWN_PLAN), {
+      kind: "complete",
+      evidence: completionEvidence(context, sourceSha),
+      delivery: { base_sha: compound, result_sha: resultSha, layer_ref: deliveryRef },
+    } as CoordinationOperation);
+    expect(completed.data.coordination?.completion?.delivery).toEqual({
+      base_sha: compound, result_sha: resultSha, layer_ref: deliveryRef,
+    });
+    const state = await readExecutionState(context);
+    expect(state.data.workflows[0]!.state.delivery).toMatchObject({ head_ref: deliveryRef, head_sha: resultSha });
   }, 30000);
 
   test("the standalone development route completes on the real source checkout, refuses an integration input and replays after the checkout is gone", async () => {
@@ -1599,7 +1777,7 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
       planCall(fixture, OWN_PLAN, "complete-sa-contaminated", contaminatedToken, {
         kind: "complete",
         evidence,
-        integration: { base_sha: sourceSha, result_sha: sourceSha },
+        delivery: { base_sha: sourceSha, result_sha: sourceSha, layer_ref: `iteration-stack/${WORKFLOW_ID}/s1` },
       } as CoordinationOperation),
     );
     expect(contaminated.code).toBe("coordination.invalid-transition");
@@ -1643,7 +1821,7 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
       planCall(fixture, OWN_PLAN, "complete-ro-contaminated", contaminatedToken, {
         kind: "complete",
         evidence,
-        integration: { base_sha: "a".repeat(40), result_sha: "b".repeat(40) },
+        delivery: { base_sha: "a".repeat(40), result_sha: "b".repeat(40), layer_ref: `iteration-stack/${WORKFLOW_ID}/s1` },
       } as CoordinationOperation),
     );
     expect(contaminated.code).toBe("coordination.invalid-transition");

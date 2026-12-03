@@ -86,8 +86,9 @@ const inputSchema = z.object({
   issue: z.string().min(1).optional(),
   disposition: z.enum(TERMINAL_DISPOSITIONS).optional(),
   evidence: evidencePayloadSchema.optional(),
-  integrationBaseSha: z.string().min(1).optional(),
-  integrationResultSha: z.string().min(1).optional(),
+  deliveryBaseSha: z.string().min(1).optional(),
+  deliveryResultSha: z.string().min(1).optional(),
+  deliveryLayerRef: z.string().min(1).optional(),
   expectIssue: z.number().int().nonnegative().optional(),
 });
 const bindInputSchema = inputSchema.omit({ plan: true }).passthrough();
@@ -99,14 +100,14 @@ class PlanInputError extends Error {}
 
 // The row statuses a plan admits are the engine's own progress set.
 // see packages/engine/src/coordination-write.ts
-function rowNext(workflowId: string, planId: string, status: unknown, integration: boolean, call: Call): string[][] | undefined {
+function rowNext(workflowId: string, planId: string, status: unknown, delivery: boolean, call: Call): string[][] | undefined {
   const address = ["mstar", "plan"];
   switch (status) {
     case "InReview":
-      // The integration route's completion also states the performed serial merge.
+      // The integration route's completion also states the performed serial merge and its layer ref.
       // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
       return [[...address, "complete", "--workflow", workflowId, "--plan", planId, "--file", "<absolute-evidence.json>",
-        ...(integration ? ["--integration-base-sha", "<integration-base-sha>", "--integration-result-sha", "<integration-result-sha>"] : [])]];
+        ...(delivery ? ["--delivery-base-sha", "<delivery-base-sha>", "--delivery-result-sha", "<delivery-result-sha>", "--delivery-layer-ref", "<delivery-layer-ref>"] : [])]];
     case "Done":
       return undefined;
     default:
@@ -119,11 +120,11 @@ function showNext(workflowId: unknown): string[][] {
   return [["mstar", "plan", "show", "--workflow", workflow, "--plan", "<plan-id>"]];
 }
 
-/** `integration` is the route a receipt-less plan.complete refusal could not read itself;
+/** `delivery` is the route a receipt-less plan.complete refusal could not read itself;
  * `workflowId` is the workflow this call resolved from its reference, its minted
  * identity or --workflow, so a continuation never has to re-derive it.
  * see packages/engine/src/execution-coordination.ts (deliveryRouteOf) */
-type Call = { context: InvocationContext; input: PlanInput; integration?: boolean; workflowId?: string };
+type Call = { context: InvocationContext; input: PlanInput; delivery?: boolean; workflowId?: string };
 
 // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity): a flag-supplied identity does not survive into the next process.
 function scoped(argv: string[], call: Call): string[] {
@@ -173,7 +174,7 @@ function planOkNext(id: string, data: unknown, call: Call): string[][] | undefin
  * restated by any retry, and the caller's own request is not the authority.
  * see packages/engine/src/execution-coordination.ts (deliveryRouteOf)
  */
-async function completionIsIntegration(call: Call): Promise<boolean> {
+async function completionIsDeliveryRoute(call: Call): Promise<boolean> {
   const root = resolveProcessHarnessDir(call.context.cwd, call.input.harness);
   const workflowId = call.workflowId ?? call.input.workflow;
   if (root === null || workflowId === undefined) return false;
@@ -284,9 +285,11 @@ function planRefusedNext(
     // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
     const pair = id !== "plan.complete"
       ? []
-      : call.input.integrationBaseSha === undefined || call.input.integrationResultSha === undefined
-        ? call.integration === true ? ["--integration-base-sha", "<integration-base-sha>", "--integration-result-sha", "<integration-result-sha>"] : []
-        : integrationArgs(call.input);
+      : deliveryArgs(call.input).length > 0
+        ? deliveryArgs(call.input)
+        : call.delivery === true
+          ? ["--delivery-base-sha", "<delivery-base-sha>", "--delivery-result-sha", "<delivery-result-sha>", "--delivery-layer-ref", "<delivery-layer-ref>"]
+          : [];
     const retry = retryArgv(id, call, ["--operation", "<new-operation-id>", ...pair]);
     return retry === undefined ? undefined : scopedNext([retry], call);
   }
@@ -300,8 +303,8 @@ function planRefusedNext(
   }
   // The integration route refuses a completion that does not state the merge it performed.
   // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
-  if (id === "plan.complete" && code === "coordination.invalid-input" && details?.missing === "integration") {
-    const complete = retryArgv(id, call, ["--integration-base-sha", "<integration-base-sha>", "--integration-result-sha", "<integration-result-sha>"]);
+  if (id === "plan.complete" && code === "coordination.invalid-input" && details?.missing === "delivery") {
+    const complete = retryArgv(id, call, ["--delivery-base-sha", "<delivery-base-sha>", "--delivery-result-sha", "<delivery-result-sha>", "--delivery-layer-ref", "<delivery-layer-ref>"]);
     return complete === undefined ? undefined : scopedNext([complete], call);
   }
   // The delivery-evidence consultation gates the workflow close, never a plan
@@ -394,12 +397,12 @@ async function failure(id: string, error: unknown, call: Call): Promise<CommandE
       // The refusal proves a RECORD is missing, not that a PR is: the repair is
       // the compass row, and the same completion then succeeds.
       // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-      ? "Record the layer row for each plan named by the refusal in the compass `## PR stack` table: a real layer PR, `\u2014` for an empty integration range, or the iteration's already-open aggregate PR reused per plan. Then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> with the same --operation id, reusing the --integration-base-sha and --integration-result-sha pair you already supplied; this is the same completion, never a bare retry that re-triggers the SHA validation."
+      ? "Record the layer row for each plan named by the refusal in the compass `## PR stack` table: a real layer PR, `\u2014` for an empty integration range, or the iteration's already-open aggregate PR reused per plan. Then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> with the same --operation id, reusing the --delivery-base-sha, --delivery-result-sha and --delivery-layer-ref values you already supplied; this is the same completion, never a bare retry that re-triggers the SHA validation."
       : id === "plan.complete" && code === "coordination.layer-build-unproven"
         // The row exists but its build is unproven, so the repair is that cell;
         // the same completion then succeeds.
         // see docs/adr/implemented/process/2026-12-01-layer-build-and-landing-gates.md
-        ? "Fill the `Build` cell of each plan named by the refusal in the compass `## PR stack` table with `pass (<command>)` after that layer's build succeeds. Then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> with the same --operation id, reusing the --integration-base-sha and --integration-result-sha pair you already supplied; this is the same completion, never a bare retry that re-triggers the SHA validation."
+        ? "Fill the `Build` cell of each plan named by the refusal in the compass `## PR stack` table with `pass (<command>)` after that layer's build succeeds. Then retry mstar plan complete --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> with the same --operation id, reusing the --delivery-base-sha, --delivery-result-sha and --delivery-layer-ref values you already supplied; this is the same completion, never a bare retry that re-triggers the SHA validation."
       : id === "plan.complete" && code === "coordination.invalid-transition" && details?.code === "PHASE6_DELIVERY_KIND_UNREGISTERED"
         ? "The workflow declares no delivery kind, and the kind is fixed at registration. Close it honestly with mstar workflow lifecycle --workflow <workflow-id> --status failed --reason <text>, then register a replacement workflow with the correct declared delivery kind."
         : id === "plan.complete" && code === "coordination.invalid-transition" && details?.code === "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE"
@@ -519,26 +522,24 @@ function prepareConfig(input: PlanInput): PlanCoordinationOperation {
   if (input.findingsCleanup !== undefined) config.findingsCleanup = input.findingsCleanup;
   return Object.keys(config).length === 0 ? { kind: "prepare" } : { kind: "prepare", config };
 }
-function integrationArgs(input: PlanInput): string[] {
-  return input.integrationBaseSha === undefined || input.integrationResultSha === undefined
+function deliveryArgs(input: PlanInput): string[] {
+  return input.deliveryBaseSha === undefined || input.deliveryResultSha === undefined || input.deliveryLayerRef === undefined
     ? []
-    : ["--integration-base-sha", input.integrationBaseSha, "--integration-result-sha", input.integrationResultSha];
+    : ["--delivery-base-sha", input.deliveryBaseSha, "--delivery-result-sha", input.deliveryResultSha, "--delivery-layer-ref", input.deliveryLayerRef];
 }
-/**
- * The direct completion the coordinator records after QC and PM acceptance, and the real Git
- * integration: the evidence payload (JSON file or inline), plus the optional
- * already-performed serial merge pair an iteration row names. Both are the
- * engine's own `CompletionEvidence` / `IntegrationResultInput`; a partial pair
- * is a caller-input refusal rather than a silently half-stated merge.
- */
 function completeOperation(input: PlanInput): PlanCoordinationOperation {
   const evidence = jsonObject(input.evidence ?? payloadFromFile(input.file, "file"), "evidence");
-  if ((input.integrationBaseSha === undefined) !== (input.integrationResultSha === undefined)) {
-    throw new PlanInputError("integrationBaseSha and integrationResultSha must be supplied together");
+  const supplied = [input.deliveryBaseSha, input.deliveryResultSha, input.deliveryLayerRef].filter((value) => value !== undefined);
+  if (supplied.length !== 0 && supplied.length !== 3) {
+    throw new PlanInputError("--delivery-base-sha, --delivery-result-sha and --delivery-layer-ref are one group: supply all three, or none");
   }
-  return input.integrationBaseSha === undefined
+  return supplied.length === 0
     ? { kind: "complete", evidence: evidence as never }
-    : { kind: "complete", evidence: evidence as never, integration: { base_sha: input.integrationBaseSha, result_sha: input.integrationResultSha! } };
+    : {
+        kind: "complete",
+        evidence: evidence as never,
+        delivery: { base_sha: input.deliveryBaseSha!, result_sha: input.deliveryResultSha!, layer_ref: input.deliveryLayerRef! },
+      };
 }
 function fileOperation(id: string, input: PlanInput): PlanCoordinationOperation {
   switch (id) {
@@ -732,7 +733,7 @@ async function execute(id: string, input: PlanInput, context: InvocationContext)
   } catch (error) {
     const routeLess = id === "plan.complete"
       && error !== null && typeof error === "object" && "code" in error && error.code === "execution.operation-conflict";
-    return await failure(id, error, routeLess ? { ...call, integration: await completionIsIntegration(call) } : call);
+    return await failure(id, error, routeLess ? { ...call, delivery: await completionIsDeliveryRoute(call) } : call);
   }
 }
 
@@ -793,6 +794,9 @@ function optionHelpFor(verb: (typeof commandNames)[number]): Partial<Record<stri
     // one a file payload and an inline --evidence value meet.
     evidence: `Completion evidence JSON object (--file <absolute-json> or inline). New completions require acceptance.gate pm-acceptance; mandatory is accepted only for an exact historical receipt replay. ${EVIDENCE_PATH_DESCRIPTION}`,
     file: `Completion evidence JSON file (absolute path); its qc.reports[], qc.consolidated, acceptance.report and evidence_paths[] values are evidence paths. ${EVIDENCE_PATH_DESCRIPTION}`,
+    deliveryBaseSha: "Delivery group member: the serial merge's base commit. Supply all three of --delivery-base-sha, --delivery-result-sha and --delivery-layer-ref; omitting all three is valid only on a non-iteration route (a standalone plan workflow), because an iteration completion requires the group.",
+    deliveryResultSha: "Delivery group member: the exact two-parent merge commit. Supply all three of --delivery-base-sha, --delivery-result-sha and --delivery-layer-ref; omitting all three is valid only on a non-iteration route (a standalone plan workflow), because an iteration completion requires the group.",
+    deliveryLayerRef: "Delivery group member: the workflow-owned layer ref iteration-stack/<workflow-id>/sNN publishing that merge. Supply all three of --delivery-base-sha, --delivery-result-sha and --delivery-layer-ref; omitting all three is valid only on a non-iteration route (a standalone plan workflow), because an iteration completion requires the group.",
     expect: PLAN_EXPECT_HELP,
     sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}`,
   };
@@ -832,6 +836,12 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
         : verb === "complete"
           ? inputSchema.extend({ evidence: completionEvidenceSchema.optional() })
           : inputSchema,
+      ...(verb === "complete" ? {
+        inputDependencies: {
+          members: ["deliveryBaseSha", "deliveryResultSha", "deliveryLayerRef"],
+          when: "delivery group deliveryBaseSha+deliveryResultSha+deliveryLayerRef: all three on the iteration route, or all three omitted on a non-iteration route",
+        },
+      } : {}),
       payloads: Object.fromEntries(
         (payloadByVerb[verb] ?? []).map((field) => [field, {
           schema: payloadSchemaFor(verb, field),

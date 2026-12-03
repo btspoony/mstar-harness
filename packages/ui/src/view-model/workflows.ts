@@ -1,16 +1,3 @@
-/**
- * see packages/ui/src/view-model/workflows.ts - Workflows list + detail transforms.
- *
- * IA §8.2: the list carries id, the Git document title, type, status, phase, the
- * document's path, plan `done/total`, started and the branch anchors the row has;
- * the detail carries the four anchors, the dates, the plan table and the Git
- * document identity. Leases and adoption rows stay out — no screen has a place
- * for them.
- *
- * The one badge that exists is `execution-unavailable`, because it is the
- * *reason* a state reads `unavailable`, not a log line. It travels as a reason
- * string, never as a decorative chip.
- */
 import type { WorkflowDTO, WorkflowListDTO, WorkflowPlanDTO } from "@mstar-harness/engine";
 
 import type { Resolved } from "./state.ts";
@@ -18,11 +5,10 @@ import { resolveRead, resolveRecord } from "./state.ts";
 import { planStatusTone, type Tone } from "./status.ts";
 import { formatDate, type ProjectionState } from "./format.ts";
 
-/** The four branch anchors, in delivery order. */
+/** The branch anchors, in delivery order. */
 export type BranchAnchors = {
   base: string | null;
   source: string | null;
-  integration: string | null;
   target: string | null;
 };
 
@@ -76,14 +62,13 @@ export function workflowStatusTone(status: string): Tone {
   }
 }
 
-/** The four anchors as the DTO carries them (no second naming system). */
+/** The anchors as the DTO carries them (no second naming system). */
 export function branchAnchors(branch: WorkflowDTO["branch"]): BranchAnchors {
   return {
     base: branch.base,
     // The DTO's `branch.source` is the delivery branch; it is labelled by what
     // the value means at the call site, not renamed here.
     source: branch.source,
-    integration: branch.integration,
     target: branch.target,
   };
 }

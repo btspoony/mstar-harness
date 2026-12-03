@@ -79,8 +79,6 @@ function registerArgs(harness: string, extra: string[] = [], compassRef = COMPAS
     compassRef,
     "--branch-base",
     "main",
-    "--branch-integration",
-    "feature/20260918-iteration-register-cli-integrate",
     "--branch-target-iteration",
     "main",
     "--row",
@@ -188,7 +186,6 @@ describe("mstar iteration register", () => {
       });
       expect(view.state.branch).toEqual({
         base: "main",
-        integration: "feature/20260918-iteration-register-cli-integrate",
         target: "main",
       });
       expect(view.plans.map((item) => item.plan)).toEqual([
@@ -199,8 +196,6 @@ describe("mstar iteration register", () => {
           status: "Todo",
           metadata: {
             iteration_refs: [COMPASS_REF],
-            spec_integration_branch: "feature/20260918-iteration-register-cli-integrate",
-            merge_target: "feature/20260918-iteration-register-cli-integrate",
           },
         },
         {
@@ -210,8 +205,6 @@ describe("mstar iteration register", () => {
           status: "Todo",
           metadata: {
             iteration_refs: [COMPASS_REF],
-            spec_integration_branch: "feature/20260918-iteration-register-cli-integrate",
-            merge_target: "feature/20260918-iteration-register-cli-integrate",
           },
         },
       ]);
@@ -386,7 +379,6 @@ describe("mstar iteration register", () => {
         ["--workflow", WORKFLOW_ID],
         ["--compass-ref", COMPASS_REF],
         ["--branch-base", "main"],
-        ["--branch-integration", "feature/integrate"],
         ["--branch-target-iteration", "main"],
         ["--row", row("p1")],
       ] as const) {
@@ -422,6 +414,9 @@ describe("mstar iteration register", () => {
         const result = runCli(args);
         if (result.exitCode !== 2) throw new Error(`expected usage for ${args.join(" ")}, got: ${result.stdout}`);
       }
+      const retired = runCli([...base, "--branch-integration", "feature/integrate"]);
+      expect(retired.exitCode).toBe(2);
+      expect(message(retired)).toContain("unknown option '--branch-integration'");
       expect(existsSync(root)).toBe(false);
       expect(existsSync(snapshot)).toBe(false);
 

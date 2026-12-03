@@ -1079,26 +1079,18 @@ const sessionAgent = (sessionId: string, cwd: string): unknown =>
   ({ id: sessionId, session: { header: { id: sessionId, cwd } } })
 
 describe('dispatch gate — D4 session-bound row-scope attribution (explicit selection never bypasses the re-verify)', () => {
-  /**
-   * Seed two actives through the public producers: `wf-a` records the plan row
-   * and its source scope, `wf-b` records none. The scope-bearing row needs a
-   * real checkout, not an absolute-looking placeholder, so the fixture builds
-   * the L1 topology the same dispatch proves: the app root is a git repo on
-   * `main`, plus a dedicated integration checkout and the plan's feature
-   * worktree. Returns the feature path the row records.
-   */
   async function seedTwoActives(app: BootResult): Promise<string> {
     const root = app.root
     execFileSync('git', ['init', '-q', '-b', 'main', root])
     // Both checkouts live INSIDE the fixture root; ignoring them keeps the
     // main worktree clean (a dispatch gates the checkout its session runs in).
     // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-    writeFileSync(join(root, '.gitignore'), '.mstar/\nintegration-checkout/\nfeature-checkout/\n')
+    writeFileSync(join(root, '.gitignore'), '.mstar/\ndelivery-checkout/\nfeature-checkout/\n')
     execFileSync('git', ['-C', root, 'add', '.gitignore'])
     execFileSync('git', ['-C', root, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '-m', 'init'])
-    const integrationPath = join(root, 'integration-checkout')
+    const deliveryPath = join(root, 'delivery-checkout')
     const featurePath = join(root, 'feature-checkout')
-    execFileSync('git', ['-C', root, 'worktree', 'add', '-q', '-b', 'integration/fixture', integrationPath])
+    execFileSync('git', ['-C', root, 'worktree', 'add', '-q', '--detach', deliveryPath, 'main'])
     execFileSync('git', ['-C', root, 'worktree', 'add', '-q', '-b', ROW_BRANCH, featurePath])
     await seedActiveWorkflow(app.harnessDir, 'wf-a', [{
       id: LEASE_PLAN_ID,
@@ -1108,8 +1100,8 @@ describe('dispatch gate — D4 session-bound row-scope attribution (explicit sel
       metadata: { worktree_path: featurePath, working_branch: ROW_BRANCH },
     }], {
       type: 'iteration',
-      branch: { base: 'main', integration: 'integration/fixture' },
-      integration_worktree_path: integrationPath,
+      branch: { base: 'main', target: 'main' },
+      delivery_worktree_path: deliveryPath,
     }, 'seed-wf-a', root, 'wf-a')
     await seedActiveWorkflow(app.harnessDir, 'wf-b', [], {}, 'seed-wf-b', root, 'wf-b')
     return featurePath

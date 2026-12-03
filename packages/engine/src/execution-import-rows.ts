@@ -181,6 +181,16 @@ export function projectLegacySnapshot(raw: unknown): WorkflowSnapshot {
     delete coordination.self_amendments;
     snapshot.coordination = coordination;
   }
+  const terminalStatus = snapshot.status === "completed" || snapshot.status === "failed" || snapshot.status === "stopped";
+  if (!terminalStatus && typeof snapshot.integration_worktree_path === "string" && snapshot.integration_worktree_path !== "") {
+    snapshot.delivery_worktree_path = snapshot.integration_worktree_path;
+    delete snapshot.integration_worktree_path;
+  }
+  if (!terminalStatus && snapshot.delivery_worktree_path === undefined &&
+      typeof snapshot.control_worktree_path === "string" && snapshot.control_worktree_path !== "") {
+    snapshot.delivery_worktree_path = snapshot.control_worktree_path;
+    delete snapshot.control_worktree_path;
+  }
   const plans = Array.isArray(snapshot.plans) ? snapshot.plans : [];
   snapshot.plans = plans.map((plan) => {
     if (!isPlainObject(plan)) return plan;
@@ -201,6 +211,13 @@ export function projectLegacySnapshot(raw: unknown): WorkflowSnapshot {
     if (Object.keys(scope).length > 0) {
       const metadata = isPlainObject(row.metadata) ? row.metadata : {};
       row.metadata = { ...metadata, ...scope };
+    }
+    const metadata = isPlainObject(row.metadata) ? row.metadata : undefined;
+    if (metadata !== undefined && ("spec_integration_branch" in metadata || "merge_target" in metadata)) {
+      const next: Record<string, unknown> = { ...metadata };
+      delete next.spec_integration_branch;
+      delete next.merge_target;
+      row.metadata = next;
     }
     delete row.execution_lease;
     return row;

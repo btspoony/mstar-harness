@@ -322,14 +322,12 @@ export interface MstarHarnessState {
   readonly iterationBaseBranch: string | null
   /** `metadata.target_branch` (compass frontmatter fallback), null when absent. */
   readonly targetBranch: string | null
-  /** `metadata.spec_integration_branch`, null when absent. */
-  readonly specIntegrationBranch: string | null
+  readonly deliveryHeadRef: string | null
   /** `metadata.push_policy`, null when absent. */
   readonly pushPolicy: string | null
   /** `metadata.worktree_mode`, null when absent. */
   readonly worktreeMode: string | null
-  /** `integration_worktree_path`, null when absent. */
-  readonly integrationWorktreePath: string | null
+  readonly deliveryWorktreePath: string | null
   /** Plan rows' own recorded writable scope (worktree + branch). */
   readonly rowScopes: readonly HarnessRowScopeView[]
   readonly knowledge: { readonly docCount: number; readonly categories: readonly string[] } | null

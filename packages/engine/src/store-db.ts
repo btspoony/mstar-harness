@@ -59,6 +59,7 @@ export type StoreErrorCode =
   | "store.corrupt"
   | "store.busy"
   | "store.upgrade-attestation-missing"
+  | "store.upgrade-active-integration-workflow"
   | "store.upgrade-sync-run-open"
   | "store.upgrade-composite-open"
   | "store.upgrade-state-changed"

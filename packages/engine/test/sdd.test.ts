@@ -1589,6 +1589,54 @@ describe("resolveSddExecutionContext — A3 declared-context resolution", () => 
     }
   });
 
+  test("an unprepared registered iteration row still enters the shared L1 gate", async () => {
+    const root = tmpRoot("sdd-ctx-iteration-unprepared-");
+    try {
+      const f = executionFixture(root);
+      await seedWorkflow(f, "wf-iter", [todoRow()], { type: "iteration", branch: { base: "main", target: "main" } });
+      const err = await errOfAsync(() => resolveSddExecutionContext(contextOf(f)));
+      expect(err.exitCode).toBe(1);
+      expect(err.message).toContain("worktree.l1.delivery-path-missing");
+      expect(err.message).toContain("worktree.l1.feature-scope-missing");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a registered iteration row whose delivery checkout sits behind the recorded head ref is refused", async () => {
+    const root = tmpRoot("sdd-ctx-iteration-head-");
+    try {
+      const f = executionFixture(root);
+      const delivery = join(root, "delivery");
+      git(["worktree", "add", "-q", "--detach", delivery], f.primary);
+      await seedWorkflow(f, "wf-iter", [scopedRow(f)], {
+        type: "iteration",
+        branch: { base: "main", target: "main" },
+        delivery_worktree_path: delivery,
+      });
+      writeFileSync(join(f.primary, "layer.txt"), "layer\n");
+      git(["add", "-A"], f.primary);
+      git(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer"], f.primary);
+      git(["branch", "iteration-stack/wf-iter/s01"], f.primary);
+      const db = new DatabaseSync(join(f.harnessDir, "store.db"));
+      try {
+        const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get("wf-iter") as { state_json?: unknown };
+        const state = JSON.parse(String(row.state_json)) as Record<string, unknown>;
+        db.prepare("update execution_workflows set state_json = ? where workflow_id = ?")
+          .run(JSON.stringify({ ...state, delivery: { head_ref: "iteration-stack/wf-iter/s01" } }), "wf-iter");
+      } finally {
+        db.close();
+      }
+      const err = await errOfAsync(() => resolveSddExecutionContext(contextOf(f)));
+      expect(err.exitCode).toBe(1);
+      expect(err.message).toContain("worktree.l1.delivery-head-mismatch");
+      git(["-C", delivery, "checkout", "-q", "--detach", "iteration-stack/wf-iter/s01"], f.primary);
+      expect((await resolveSddExecutionContext(contextOf(f))).planId).toBe(PLAN_ID);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("InProgress row without recorded worktree metadata refuses with the supported scope requirement", async () => {
     const root = tmpRoot("sdd-ctx-row-scope-missing-");
     try {
@@ -1881,50 +1929,48 @@ describe("resolveSddExecutionContext — A3 declared-context resolution", () => 
     }
   });
 
-  test("an iteration workflow's integration worktree drives the full L1 checks", async () => {
-    // Aligned, distinct integration checkout (the control worktree is on the
-    // integration branch in this fixture) — full checks pass.
+  test("an iteration workflow's delivery worktree drives the full L1 checks", async () => {
     const rootOk = tmpRoot("sdd-ctx-iteration-ok-");
     try {
       const f = executionFixture(rootOk);
       await seedWorkflow(f, "wf-iter", [scopedRow(f)], {
         type: "iteration",
-        integration_worktree_path: f.control,
-        branch: { integration: "codex/iter-integration" },
+        delivery_worktree_path: f.control,
+        branch: { base: "main", target: "main" },
       });
+      execFileSync("git", ["-C", f.control, "checkout", "-q", "--detach"], { cwd: f.primary });
       expect((await resolveSddExecutionContext(contextOf(f))).planId).toBe(PLAN_ID);
     } finally {
       rmSync(rootOk, { recursive: true, force: true });
     }
 
-    // Integration checkout IS the main worktree → integration-equals-main.
     const rootMain = tmpRoot("sdd-ctx-iteration-main-");
     try {
       const f = executionFixture(rootMain);
       await seedWorkflow(f, "wf-iter", [scopedRow(f)], {
         type: "iteration",
-        integration_worktree_path: f.primary,
-        branch: { integration: "main" },
+        delivery_worktree_path: f.primary,
+        branch: { base: "main", target: "main" },
       });
       const err = await errOfAsync(() => resolveSddExecutionContext(contextOf(f)));
       expect(err.exitCode).toBe(1);
-      expect(err.message).toContain("worktree.l1.integration-equals-main");
+      expect(err.message).toContain("worktree.l1.delivery-equals-main");
     } finally {
       rmSync(rootMain, { recursive: true, force: true });
     }
 
-    // Feature worktree equals the integration checkout → feature-equals-integration.
     const rootLease = tmpRoot("sdd-ctx-iteration-lease-");
     try {
       const f = executionFixture(rootLease);
       await seedWorkflow(f, "wf-iter", [scopedRow(f)], {
         type: "iteration",
-        integration_worktree_path: f.feature,
-        branch: { integration: f.workingBranch },
+        delivery_worktree_path: f.feature,
+        branch: { base: "main", target: "main" },
       });
+      execFileSync("git", ["-C", f.feature, "checkout", "-q", "--detach"], { cwd: f.primary });
       const err = await errOfAsync(() => resolveSddExecutionContext(contextOf(f)));
       expect(err.exitCode).toBe(1);
-      expect(err.message).toContain("worktree.l1.feature-equals-integration");
+      expect(err.message).toContain("worktree.l1.feature-equals-delivery");
     } finally {
       rmSync(rootLease, { recursive: true, force: true });
     }

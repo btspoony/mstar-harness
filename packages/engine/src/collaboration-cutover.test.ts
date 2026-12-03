@@ -50,6 +50,10 @@ import {
   type StoreContext,
 } from "./store-db.js";
 
+const PRE_FLOOR_SCHEMA = MIGRATIONS.find((migration) => migration.name === "milestone-effort-sessions")!.version - 1;
+
+const PRE_RELOCATION_SCHEMA = MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version - 1;
+
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "mstar-collab-cutover-")));
 const HOME = join(ROOT, "home");
 mkdirSync(HOME);

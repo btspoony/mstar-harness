@@ -1847,6 +1847,27 @@ describe("execution-domain: \u00A73 workflow creation, sealed input and authorit
     expect(executionFootprint(context)).toEqual(footprint);
   });
 
+  test("refuses a creation whose plan row carries the retired integration metadata, writing nothing", async () => {
+    const { context } = await freshStore("domain-retired-metadata");
+    const initialized = await readExecutionState(context);
+    await registerPlan(context, "p-1");
+    const before = executionFootprint(context);
+    const attempt = createExecutionWorkflow(domainContext(context, domainCaller("wf-1")), {
+      ...creationInput("wf-1", [planRow("p-1", { metadata: { spec_integration_branch: "iteration/legacy", merge_target: "iteration/legacy" } })]),
+      expected: initialized.token,
+      operationId: "create-retired-metadata",
+    });
+    await expect(attempt).rejects.toMatchObject({
+      code: "execution.canonical-value",
+      message: expect.stringContaining("retired integration metadata"),
+    });
+    const after = executionFootprint(context);
+    expect(after).toEqual(before);
+    expect(after.registry).toBe(0);
+    expect(after.plans).toBe(0);
+    expect(after.workflows).toBe(0);
+  });
+
   test("refuses a stale root token, a foreign store token, a wrong kind and a foreign caller without writing", async () => {
     const { context, epoch } = await freshStore("domain-refusals");
     const initialized = await readExecutionState(context);

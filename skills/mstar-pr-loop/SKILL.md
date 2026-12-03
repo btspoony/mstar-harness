@@ -9,7 +9,7 @@ description: "Use only when the user explicitly starts a review→fix loop on an
 
 1. `mstar-harness-core` — lifecycle and authorization authority.
 2. `mstar-audit`, `pr` variant → `mstar-audit/references/pr-review.md` — review execution, re-review, verdict synthesis, posting and archival contracts.
-3. `mstar-roles` → `mstar-roles/references/project-manager/pr-delivery.md`「Fix boundary」/「Push cadence」 — iteration fix-worktree discipline and push cadence; its integration merge-back rules apply only to an iteration PR.
+3. `mstar-roles` → `mstar-roles/references/project-manager/pr-delivery.md`「Fix boundary」/「Push cadence」 — iteration fix-worktree discipline and push cadence; its delivery merge-back rules apply only to an iteration PR.
 4. `mstar-branch-worktree` — checkout authorization and the three-domain write table.
 5. `mstar-dispatch-gates` — Assignment fields, writable dispatch and leaf boundaries.
 
@@ -37,7 +37,7 @@ One round is a review and its tally-derived transition, followed by a qualifying
    - When the external review-seat channel is available, steps 2–3 (review, tally, synthesis and posting) run inside it: this session dispatches the round to that channel's independent host session, reads the archived report, and coordinates fixes for step 1, step 4 and the round loop.
 2. Run the `mstar-audit` `pr` variant against the resolved PR head. Round 1 is a full review. Round 2 onward follows § Re-review (same target, later head): a settled ancestor report permits the covering path, revalidation of prior findings and the increment pack; otherwise review the full diff and state why. Use § Local report archive for `report.md` / `report-rN.md` and immutable evidence paths; do not overwrite prior reports.
 3. Synthesize the current tally and verdict through § Verdict synthesis. Post a new `COMMENT` review, run the thread lifecycle (resolve `fixed` threads, fold superseded review bodies — `mstar-audit` → `mstar-audit/references/pr-review.md` § Comment posting — Thread lifecycle), and save the report under § Comment posting / § Local report archive; inline comments of still-open findings are never edited. Posting failure retains the local report and error, not a success claim.
-4. Apply the verdict transition table. For dispatchable findings, follow `mstar-dispatch-gates` § PR feedback ownership (PM only), naming the finding, fix sketch, authorized branch, absolute fix-worktree path and scoped verification. Implementers commit locally at the fix site below; the PM performs any iteration integration merge serially. After the push gate is idle, batch the local fixes into one push, wait for the new head's waves, and begin the next review round.
+4. Apply the verdict transition table. For dispatchable findings, follow `mstar-dispatch-gates` § PR feedback ownership (PM only), naming the finding, fix sketch, authorized branch, absolute fix-worktree path and scoped verification. Implementers commit locally at the fix site below; the PM performs any iteration delivery merge serially. After the push gate is idle, batch the local fixes into one push, wait for the new head's waves, and begin the next review round.
 
 > **Engine check:** use `mstar pr-review report-path`, `mstar pr-review tally`, `mstar pr-review validate-report`, `mstar pr-review worktree-setup`, `mstar pr-review seat-prompt`, `mstar pr-review post`, `mstar pr-review budget`, and `mstar iteration push-cadence` for the corresponding existing review and push checks. Read current verb help for arguments; a failed check requires repairing its cause and rerunning it, not bypassing the contract. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
@@ -65,8 +65,7 @@ Leftover `unmet` acceptance criteria are separate tally increments, not findings
 
 | PR context | Head and fix site |
 | --- | --- |
-| Iteration PR | PR head = that PR's layer ref `iteration-stack/<iteration-id>/sNN`; edit and commit in a fix feature worktree, then that PR's single pusher merges the fix into its layer ref and the coordinator propagates the integration update to affected upper layers per `mstar-iteration/references/pr-stack.md`「Propagation」. Follow `mstar-roles/references/project-manager/pr-delivery.md`「Fix boundary」. |
-| Iteration aggregate PR (Rollout) | PR head = `branch.integration`; there is no layer ref. An ordinary fix is edited and reviewed in a fix feature worktree based on `branch.integration`, then merged serially by the coordinator in the integration worktree; conflict repair is the only work done in that checkout. No layer ref is created and the PR is never reinterpreted as a stack; follow `mstar-iteration/references/pr-stack.md`「Rollout」. |
+| Iteration PR | PR head = that PR's layer ref `iteration-stack/<workflow-id>/sNN`; edit and commit in a fix feature worktree, then that PR's single pusher merges the fix into its layer ref and the coordinator propagates the delivery-line update to affected upper layers per `mstar-iteration/references/pr-stack.md`「Propagation」. Follow `mstar-roles/references/project-manager/pr-delivery.md`「Fix boundary」. |
 | Standalone `development` plan | PR head = registered `branch.work`; commits land in a dedicated worktree checked out on that branch, never the primary checkout. |
 
 The iteration merge ritual is not generalized to standalone plans.
@@ -90,6 +89,6 @@ Return the PR identity and current head, latest report path and review URL, tall
 ## References
 
 - open when running a review seat or synthesizing its verdict — Review, tier inference, revalidation, settlement, tally, new COMMENT posting and report archival → `mstar-audit` → `mstar-audit/references/pr-review.md` §§ Re-review (same target, later head), Verdict synthesis, Review depth (tiers), Comment posting, Local report archive.
-- open when a verdict turns into an iteration fix batch — Iteration-only fix integration and shared push timing → `mstar-roles` → `mstar-roles/references/project-manager/pr-delivery.md`「Fix boundary」/「Push cadence」; legal STOP semantics → `mstar-iteration/references/command-shared-invariants.md`.
+- open when a verdict turns into an iteration fix batch — Iteration-only delivery fix and shared push timing → `mstar-roles` → `mstar-roles/references/project-manager/pr-delivery.md`「Fix boundary」/「Push cadence」; legal STOP semantics → `mstar-iteration/references/command-shared-invariants.md`.
 - Checkout/write-domain ownership → `mstar-branch-worktree`; Assignment and dispatch shape → `mstar-dispatch-gates`.
 - open when the review runs on a separate live seat (`herdr-core` / `herdr`) — External review-seat channel → `references/terminal-agent-channel.md`.

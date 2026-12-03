@@ -95,7 +95,7 @@ describe('P2 — an unreadable workflow is not a missing one', () => {
         selection: null,
         iteration: { state: 'not-applicable', reason: 'standalone' },
       },
-      workflow: { state: 'read', data: { id: 'wf-1', type: 'plan', status: 'running', phase: null, branch: { base: null, source: null, integration: null, target: null }, plans: [] } },
+      workflow: { state: 'read', data: { id: 'wf-1', type: 'plan', status: 'running', phase: null, branch: { base: null, source: null, target: null }, plans: [] } },
       destination: 'workflows',
       locale: 'en',
       navLabel: 'Morning Star Workflow',
@@ -114,7 +114,7 @@ describe('P2 — an unreadable workflow is not a missing one', () => {
     const renderIteration = (generation: number | null): string =>
       renderToStaticMarkup(createElement(PanelShell, {
         snapshot: { enforcement: { hard: false, source: 'compass' }, knowledge: null, selection: null, iteration: { state: 'not-applicable', reason: 'standalone' } },
-        workflow: { state: 'read', data: { id: 'wf-1', type: 'plan', status: 'running', phase: null, branch: { base: null, source: null, integration: null, target: null }, plans: [] } },
+        workflow: { state: 'read', data: { id: 'wf-1', type: 'plan', status: 'running', phase: null, branch: { base: null, source: null, target: null }, plans: [] } },
         destination: 'iterations',
         locale: 'en',
         navLabel: 'Morning Star Workflow',

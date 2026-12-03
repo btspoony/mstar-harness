@@ -50,7 +50,7 @@ Before **SwitchMode → Agent for ordinary per-plan implementation**: mirror pla
 
 After **Build**: reload `mstar-harness-core` + this reference and resume as PM orchestration on the same carrier. Finish any pending Phase 1 design checkpoint before drafting; dispatch implementation only after its own gates, never from Build alone.
 
-**`mstar-iteration` Phase 1 in Plan mode**: CreatePlan once as a blank session carrier; persist/show §1.2.5 package HTML when permitted; feedback → same-prototype revision → re-presentation until current-design approval, then formal drafts. Select product/architect by remaining gaps and reuse, with mandatory writer last. Formal Review / integration still wait for **Build**. Restricted writes/invoke use the bridge's normal Build / SwitchMode recovery for **prototype preparation only**; no second plan or permission bypass. Details → **`cursor-plan-mode-bridge.md`** § `mstar-iteration` Phase 1 in Plan mode.
+**`mstar-iteration` Phase 1 in Plan mode**: CreatePlan once as a blank session carrier; persist/show §1.2.5 package HTML when permitted; feedback → same-prototype revision → re-presentation until current-design approval, then formal drafts. Select product/architect by remaining gaps and reuse, with mandatory writer last. Formal Review and the delivery-worktree step still wait for **Build**. Restricted writes/invoke use the bridge's normal Build / SwitchMode recovery for **prototype preparation only**; no second plan or permission bypass. Details → **`cursor-plan-mode-bridge.md`** § `mstar-iteration` Phase 1 in Plan mode.
 
 Enforcement: `rules/mstar-cursor-plan-mode.mdc` when plugin active.
 

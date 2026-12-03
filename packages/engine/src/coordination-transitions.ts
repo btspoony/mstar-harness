@@ -7,7 +7,7 @@ import {
   isPlainObject,
   validateRowCoordination,
   type CoordinationErrorCode,
-  type IntegrationResultInput,
+  type DeliveryResultInput,
   type PlanProgress,
   type RowCoordination,
   type RowValidationRoute,
@@ -244,19 +244,19 @@ export function assertCompletionReviewDecision(
   }
 }
 
-export function assertNoIntegrationContamination(input: {
+export function assertNoDeliveryContamination(input: {
   snapshot: WorkflowSnapshot;
   planId: string;
-  integration?: IntegrationResultInput;
+  delivery?: DeliveryResultInput;
   what: string;
   code?: CoordinationErrorCode;
 }): void {
   if (!isStandaloneDevelopmentWorkflow(input.snapshot) && !isStandaloneReportOnlyWorkflow(input.snapshot)) return;
-  if (input.integration !== undefined || input.snapshot.integration_merge_lease !== undefined) {
+  if (input.delivery !== undefined || input.snapshot.integration_merge_lease !== undefined) {
     throw new CoordinationError(
       input.code ?? "coordination.invalid-transition",
       "Standalone operation does not consume an integration lane; omit integration input and follow its own source or report-policy completion route. Inspect workflow state with mstar status validate.",
-      { plan_id: input.planId, operation: input.what, integration: input.integration, integration_merge_lease: input.snapshot.integration_merge_lease },
+      { plan_id: input.planId, operation: input.what, delivery: input.delivery, integration_merge_lease: input.snapshot.integration_merge_lease },
     );
   }
 }
@@ -295,27 +295,41 @@ export function missingDecision(input: {
   });
 }
 
-export function integrationDiverged(message: string, details?: Record<string, unknown>): CoordinationError {
-  return new CoordinationError("coordination.integration-diverged", message, details);
+export function deliveryDiverged(message: string, details?: Record<string, unknown>): CoordinationError {
+  return new CoordinationError("coordination.delivery-diverged", message, details);
 }
 
-export function integrationUnresolved(message: string, details?: Record<string, unknown>): CoordinationError {
-  return new CoordinationError("coordination.integration-unresolved", message, details);
+export function deliveryUnresolved(message: string, details?: Record<string, unknown>): CoordinationError {
+  return new CoordinationError("coordination.delivery-unresolved", message, details);
 }
 
 export function gitProof(message: string, details?: Record<string, unknown>): CoordinationError {
   return new CoordinationError("coordination.git-proof", message, details);
 }
 
-export type IntegrationAnchors = { targetBranch: string; worktreePath: string };
+/** The detached delivery workspace a serial merge reads: its head ref (absent until the first layer lands) and its checkout. */
+export type DeliveryAnchors = { headRef?: string; worktreePath: string };
 
-export function integrationAnchors(snapshot: WorkflowSnapshot, planId: string): IntegrationAnchors {
-  const branch = snapshot.branch?.integration;
-  const worktreePath = snapshot.integration_worktree_path;
-  if (!isNonEmptyString(branch) || !isNonEmptyString(worktreePath)) {
-    throw integrationUnresolved("The workflow integration branch and worktree anchors are required before merging. Inspect workflow state with mstar status validate.", { plan_id: planId, integration_branch: branch, integration_worktree: worktreePath });
+export function deliveryAnchors(snapshot: WorkflowSnapshot, planId: string): DeliveryAnchors {
+  const headRef = snapshot.delivery?.head_ref;
+  const worktreePath = snapshot.delivery_worktree_path;
+  if (!isNonEmptyString(worktreePath)) {
+    throw deliveryUnresolved("The workflow records no delivery worktree, so the serial merge has no workspace. Record it with `mstar workflow delivery-worktree --workflow <workflow-id> --path <absolute-path>`, then retry the completion.", { plan_id: planId, delivery_worktree: worktreePath });
   }
-  return { targetBranch: branch, worktreePath };
+  return isNonEmptyString(headRef) ? { headRef, worktreePath } : { worktreePath };
+}
+
+/**
+ * The ref the delivery line currently points at: the recorded head ref once a
+ * layer landed, and the registered base before that. The merge lease and the
+ * serial merge base read this ONE value, so the first layer and every later
+ * layer describe the same line.
+ */
+export function deliveryLineTarget(snapshot: WorkflowSnapshot): string | undefined {
+  const headRef = snapshot.delivery?.head_ref;
+  if (isNonEmptyString(headRef)) return headRef;
+  const base = snapshot.branch?.base;
+  return isNonEmptyString(base) ? base : undefined;
 }
 
 export type StandaloneDeliveryAnchors = { sourceBranch: string; targetBranch: string; worktreePath: string };

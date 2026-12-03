@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, fstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, fstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { getCommandDefinitions, spawnProcess } from "../src/index.js";
@@ -11,6 +11,7 @@ import {
   executionContextFor,
   initializeStore,
   mutateExecutionWorkflow,
+  openStore,
   readExecutionState,
   type ExecutionToken,
   type StoreContext,
@@ -40,7 +41,7 @@ function git(args: string[], cwd: string): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: boolean; integrationWorktree?: boolean } = {}) {
+async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: boolean; delivery?: boolean } = {}) {
   const ctx = context();
   git(["init", "-q", "-b", "main"], ctx.cwd);
   git(["config", "user.name", "Process Test"], ctx.cwd);
@@ -61,6 +62,8 @@ async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: bo
   // skills/mstar-branch-worktree/references/worktree-cleanup.md).
   if (opts.origin) git(["remote", "add", "origin", "https://github.com/acme/tools.git"], ctx.cwd);
   if (opts.layer) git(["branch", "iteration-stack/wf-smoke/s01"], ctx.cwd);
+  const delivery = opts.delivery && opts.layer ? path.join(ctx.cwd, "worktrees", "delivery") : undefined;
+  if (delivery !== undefined) git(["worktree", "add", "-q", "--detach", delivery, "iteration-stack/wf-smoke/s01"], ctx.cwd);
   const harness = path.join(ctx.cwd, ".mstar");
   mkdirSync(harness, { recursive: true });
   // Issue #428: worktree cleanup reads the ACTIVE execution store; create the
@@ -77,7 +80,8 @@ async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: bo
     snapshot: {
       schema_version: 1, id: workflowId, type: "plan", status: "running",
       started_at: "2026-09-27T00:00:00.000Z", updated_at: "2026-09-27T00:00:00.000Z",
-      branch: { target: "main", ...(opts.integrationWorktree ? { integration: branch } : {}) },
+      branch: { base: "main", target: "main" },
+      ...(delivery === undefined ? {} : { delivery_worktree_path: delivery }),
       plans: [{ id: "plan-smoke", title: "Smoke plan", file: "plans/plan-smoke.md", status: "Done", metadata: { working_branch: branch, worktree_path: worktree } }],
     } as never,
     expected: (await readExecutionState(storeContext)).token,
@@ -97,6 +101,191 @@ async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: bo
     operation: { kind: "lifecycle", status: "stopped", reason: "fixture terminal close" },
   });
   return { ctx, worktree, branch };
+}
+
+async function iterationCleanupFixture(opts: { unreferenced?: boolean; onlyDelivery?: boolean } = {}) {
+  const ctx = context();
+  git(["init", "-q", "-b", "main"], ctx.cwd);
+  git(["config", "user.name", "Process Test"], ctx.cwd);
+  git(["config", "user.email", "process@example.invalid"], ctx.cwd);
+  writeFileSync(path.join(ctx.cwd, "base.txt"), "base\n");
+  git(["add", "-A"], ctx.cwd);
+  git(["commit", "-q", "-m", "base"], ctx.cwd);
+  const worktree = path.join(ctx.cwd, "worktrees", "done");
+  const branch = "feature/done";
+  const layer = "iteration-stack/wf-smoke/s01";
+  if (opts.onlyDelivery) {
+    git(["checkout", "-q", "-b", layer], ctx.cwd);
+    writeFileSync(path.join(ctx.cwd, "layer.txt"), "layer\n");
+    git(["add", "-A"], ctx.cwd);
+    git(["commit", "-q", "-m", "layer"], ctx.cwd);
+    git(["checkout", "-q", "main"], ctx.cwd);
+  } else {
+    git(["branch", layer, "main"], ctx.cwd);
+    if (!opts.unreferenced) {
+      mkdirSync(path.dirname(worktree), { recursive: true });
+      git(["worktree", "add", "-q", "-b", branch, worktree], ctx.cwd);
+      writeFileSync(path.join(worktree, "done.txt"), "done\n");
+      git(["add", "-A"], worktree);
+      git(["commit", "-q", "-m", "done"], worktree);
+      const layerCheckout = path.join(ctx.cwd, "worktrees", "layer");
+      git(["worktree", "add", "-q", layerCheckout, layer], ctx.cwd);
+      git(["-c", "user.email=process@example.invalid", "-c", "user.name=Process Test", "merge", "-q", "--no-ff", branch, "-m", "merge feature"], layerCheckout);
+      git(["worktree", "remove", layerCheckout], ctx.cwd);
+    }
+  }
+  const delivery = path.join(ctx.cwd, "worktrees", "delivery");
+  git(["worktree", "add", "-q", "--detach", delivery, layer], ctx.cwd);
+  if (opts.unreferenced) git(["-c", "user.email=process@example.invalid", "-c", "user.name=Process Test", "commit", "-q", "--allow-empty", "-m", "unpublished"], delivery);
+  const harness = path.join(ctx.cwd, ".mstar");
+  mkdirSync(harness, { recursive: true });
+  const storeContext: StoreContext = { harnessDir: harness };
+  (await initializeStore(storeContext)).close();
+  const workflowId = "wf-smoke";
+  const execution = executionContextFor(storeContext, { source: "local", sessionId: "coordinator-smoke", role: "coordinator", workflowId });
+  const created = await createExecutionWorkflow(execution, {
+    entry: { id: workflowId, type: "iteration", started_at: "2026-09-27T00:00:00.000Z", dir: `workflows/${workflowId}` } as never,
+    snapshot: {
+      schema_version: 1, id: workflowId, type: "iteration", status: "running",
+      started_at: "2026-09-27T00:00:00.000Z", updated_at: "2026-09-27T00:00:00.000Z",
+      delivery_kind: "development",
+      branch: { base: "main", target: "main" },
+      delivery_worktree_path: delivery,
+      plans: opts.unreferenced || opts.onlyDelivery ? [] : [{ id: "plan-smoke", title: "Smoke plan", file: "plans/plan-smoke.md", status: "Done", metadata: { working_branch: branch, worktree_path: worktree } }],
+    } as never,
+    expected: (await readExecutionState(storeContext)).token,
+    operationId: "create-wf-smoke",
+  });
+  const createdData: unknown = created.data;
+  if (createdData === null || typeof createdData !== "object" || !("workflows" in createdData) || !Array.isArray(createdData.workflows)) {
+    throw new Error("createExecutionWorkflow returned no workflows array");
+  }
+  const workflowToken = (createdData.workflows[0] as { workflowToken: ExecutionToken }).workflowToken;
+  const handle = await openStore(storeContext, "write");
+  try {
+    const row = handle.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(workflowId);
+    if (row === null || typeof row !== "object" || !("state_json" in row)) throw new Error("workflow row missing state_json");
+    const state = JSON.parse(String(row.state_json)) as Record<string, unknown>;
+    handle.db.prepare("update execution_workflows set state_json = ? where workflow_id = ?")
+      .run(JSON.stringify({ ...state, delivery: { head_ref: layer } }), workflowId);
+  } finally {
+    handle.close();
+  }
+  const bound = await bindExecutionSession(execution, { workflowId, planId: null, role: "coordinator", expected: workflowToken, operationId: "bind-wf-smoke" });
+  await mutateExecutionWorkflow(execution, {
+    operationId: "stop-wf-smoke",
+    session: bound.data,
+    expected: workflowToken,
+    workflowId,
+    operation: { kind: "lifecycle", status: "stopped", reason: "fixture terminal close" },
+  });
+  return { ctx, worktree, delivery, layer, branch };
+}
+
+async function seedTerminalWorkflow(storeContext: StoreContext, workflowId: string, type: "plan" | "iteration", snapshotExtra: Record<string, unknown>) {
+  const execution = executionContextFor(storeContext, { source: "local", sessionId: `coordinator-${workflowId}`, role: "coordinator", workflowId });
+  const created = await createExecutionWorkflow(execution, {
+    entry: { id: workflowId, type, started_at: "2026-09-27T00:00:00.000Z", dir: `workflows/${workflowId}` } as never,
+    snapshot: {
+      schema_version: 1, id: workflowId, type, status: "running",
+      started_at: "2026-09-27T00:00:00.000Z", updated_at: "2026-09-27T00:00:00.000Z",
+      ...snapshotExtra,
+    } as never,
+    expected: (await readExecutionState(storeContext)).token,
+    operationId: `create-${workflowId}`,
+  });
+  const data: unknown = created.data;
+  if (data === null || typeof data !== "object" || !("workflows" in data) || !Array.isArray(data.workflows)) {
+    throw new Error("createExecutionWorkflow returned no workflows array");
+  }
+  const entry = (data.workflows as Array<{ state?: { id?: string }; workflowToken?: ExecutionToken }>).find((candidate) => candidate.state?.id === workflowId);
+  if (entry?.workflowToken === undefined) throw new Error(`createExecutionWorkflow returned no token for ${workflowId}`);
+  const bound = await bindExecutionSession(execution, { workflowId, planId: null, role: "coordinator", expected: entry.workflowToken, operationId: `bind-${workflowId}` });
+  await mutateExecutionWorkflow(execution, {
+    operationId: `stop-${workflowId}`,
+    session: bound.data,
+    expected: entry.workflowToken,
+    workflowId,
+    operation: { kind: "lifecycle", status: "stopped", reason: "fixture terminal close" },
+  });
+}
+
+async function orderingFixture(opts: { lateRemote?: boolean } = {}) {
+  const ctx = context();
+  const origin = path.join(ctx.cwd, "origin-repo");
+  git(["init", "-q", "-b", "main", origin], ctx.cwd);
+  git(["config", "user.name", "Process Test"], origin);
+  git(["config", "user.email", "process@example.invalid"], origin);
+  writeFileSync(path.join(origin, "base.txt"), "base\n");
+  git(["add", "-A"], origin);
+  git(["commit", "-q", "-m", "base"], origin);
+  const repo = path.join(ctx.cwd, "repo");
+  git(["clone", "-q", origin, repo], ctx.cwd);
+  git(["config", "user.name", "Process Test"], repo);
+  git(["config", "user.email", "process@example.invalid"], repo);
+  git(["checkout", "-q", "-b", "feature/a"], repo);
+  writeFileSync(path.join(repo, "a.txt"), "a\n");
+  git(["add", "-A"], repo);
+  git(["commit", "-q", "-m", "feature a"], repo);
+  git(["push", "-q", "-u", "origin", "feature/a"], repo);
+  git(["checkout", "-q", "main"], repo);
+  const attached = path.join(ctx.cwd, "worktrees", "attached");
+  mkdirSync(path.dirname(attached), { recursive: true });
+  git(["worktree", "add", "-q", attached, "feature/a"], repo);
+  const delivery = path.join(ctx.cwd, "worktrees", "delivery");
+  git(["worktree", "add", "-q", "--detach", delivery, "feature/a"], repo);
+  const harness = path.join(repo, ".mstar");
+  mkdirSync(harness, { recursive: true });
+  const storeContext: StoreContext = { harnessDir: harness };
+  (await initializeStore(storeContext)).close();
+  await seedTerminalWorkflow(storeContext, "wf-a", "plan", {
+    branch: { base: "main", target: "refs/remotes/origin/feature/a" },
+    plans: [
+      { id: "plan-a", title: "Plan A", file: "plans/plan-a.md", status: "Done", metadata: { working_branch: "feature/a", worktree_path: attached } },
+      ...(opts.lateRemote
+        ? [{ id: "plan-late", title: "Plan late", file: "plans/plan-late.md", status: "Done", metadata: { working_branch: "feature/late" } }]
+        : []),
+    ],
+  });
+  await seedTerminalWorkflow(storeContext, "wf-b", "iteration", {
+    delivery_kind: "development",
+    branch: { base: "main", target: "main" },
+    delivery_worktree_path: delivery,
+    plans: [],
+  });
+  return { ctx, repo, origin, attached, delivery, harness };
+}
+
+async function attachedDeliveryFixture() {
+  const ctx = context();
+  git(["init", "-q", "-b", "main"], ctx.cwd);
+  git(["config", "user.name", "Process Test"], ctx.cwd);
+  git(["config", "user.email", "process@example.invalid"], ctx.cwd);
+  writeFileSync(path.join(ctx.cwd, "base.txt"), "base\n");
+  git(["add", "-A"], ctx.cwd);
+  git(["commit", "-q", "-m", "base"], ctx.cwd);
+  const layer = "iteration-stack/wf-smoke/s01";
+  git(["checkout", "-q", "-b", layer], ctx.cwd);
+  writeFileSync(path.join(ctx.cwd, "layer.txt"), "layer\n");
+  git(["add", "-A"], ctx.cwd);
+  git(["commit", "-q", "-m", "layer"], ctx.cwd);
+  git(["checkout", "-q", "main"], ctx.cwd);
+  git(["merge", "-q", "--ff-only", layer], ctx.cwd);
+  const delivery = path.join(ctx.cwd, "worktrees", "delivery");
+  mkdirSync(path.dirname(delivery), { recursive: true });
+  git(["worktree", "add", "-q", delivery, layer], ctx.cwd);
+  git(["remote", "add", "origin", "https://github.com/acme/tools.git"], ctx.cwd);
+  const harness = path.join(ctx.cwd, ".mstar");
+  mkdirSync(harness, { recursive: true });
+  const storeContext: StoreContext = { harnessDir: harness };
+  (await initializeStore(storeContext)).close();
+  await seedTerminalWorkflow(storeContext, "wf-smoke", "iteration", {
+    delivery_kind: "development",
+    branch: { base: "main", target: "main" },
+    delivery_worktree_path: delivery,
+    plans: [],
+  });
+  return { ctx, delivery, layer, harness };
 }
 
 function setupRepo() {
@@ -300,10 +489,11 @@ describe("process command family", () => {
 
   test("a missing gh in a late pass with no layer refs reports an unverified probe, not a refusal", async () => {
     // see skills/mstar-branch-worktree/references/worktree-cleanup.md — the
-    // post-deferred-worktree re-plan keeps the probe live while its probed-ref
-    // set is empty; an unverified probe there holds nothing back, so the note
-    // must not claim a layer-ref refusal that never happened.
-    const { ctx } = await cleanupFixture(true, { origin: true, layer: true, integrationWorktree: true });
+    // deferred delivery worktree is removed after the branch waves, so the
+    // post-removal re-plan keeps the probe live while its probed-ref set is
+    // empty; an unverified probe there holds nothing back, so the note must
+    // not claim a layer-ref refusal that never happened.
+    const { ctx } = await cleanupFixture(true, { origin: true, layer: true, delivery: true });
     ctx.effects.spawn = async (request) => {
       if (request.argv[0] === "gh") {
         let layerGone = false;
@@ -322,6 +512,153 @@ describe("process command family", () => {
     const notes = (probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
     expect(notes.some((note) => note.includes("refused"))).toBe(false);
     expect(notes.join(" || ")).toContain("`gh` was not found on PATH");
+    expect(existsSync(path.join(ctx.cwd, "worktrees", "delivery"))).toBe(false);
+  });
+
+  test("cleanup deletes an iteration plan branch from the recorded delivery checkout", async () => {
+    const { ctx, worktree, delivery, layer } = await iterationCleanupFixture();
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
+    expect(result.status, JSON.stringify(result)).toBe("ok");
+    expect(existsSync(worktree)).toBe(false);
+    expect(() => git(["cat-file", "-e", "main:done.txt"], ctx.cwd)).toThrow();
+    expect(() => git(["show-ref", "--verify", "refs/heads/feature/done"], ctx.cwd)).toThrow();
+    expect(git(["show-ref", "--verify", `refs/heads/${layer}`], ctx.cwd)).toBeTruthy();
+    expect(existsSync(delivery)).toBe(false);
+  });
+
+  test("cleanup retains a detached delivery checkout whose commit no ref contains", async () => {
+    const { ctx, delivery } = await iterationCleanupFixture({ unreferenced: true });
+    const deliveryRef = realpathSync(delivery);
+    const harness = path.join(ctx.cwd, ".mstar");
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness }, ctx);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    const dryRows = (dry.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
+    expect(dryRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: deliveryRef, verdict: "refuse", reason: "cleanup.refuse.unreferenced-commit" }));
+    const dryNotes = ((dry.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
+    expect(dryNotes.some((note) => note.includes("no surviving ref contains"))).toBe(true);
+    expect(existsSync(delivery)).toBe(true);
+
+    const applied = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness, apply: true }, ctx);
+    expect(applied.status, JSON.stringify(applied)).toBe("ok");
+    expect(existsSync(delivery)).toBe(true);
+    const appliedRows = (applied.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
+    expect(appliedRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: deliveryRef, verdict: "refuse", reason: "cleanup.refuse.unreferenced-commit" }));
+    const appliedNotes = ((applied.data as { probeNotes?: unknown }).probeNotes as unknown[]).filter((note): note is string => typeof note === "string");
+    expect(appliedNotes.some((note) => note.includes("no surviving ref contains"))).toBe(true);
+  });
+
+  test("cleanup proves a detached delivery tip only after the branch waves its attached deferred checkout unlocks", async () => {
+    const { ctx, repo, origin, attached, delivery, harness } = await orderingFixture();
+    const invocation = { ...ctx, cwd: repo };
+    const dry = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true }, invocation);
+    expect(dry.status, JSON.stringify(dry)).toBe("ok");
+    const dryRows = (dry.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
+    expect(dryRows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: realpathSync(delivery), verdict: "remove", reason: "cleanup.remove.merged" }));
+    expect(existsSync(delivery)).toBe(true);
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true, apply: true }, invocation);
+    expect(result.status, JSON.stringify(result)).toBe("ok");
+    expect(existsSync(attached)).toBe(false);
+    expect(existsSync(delivery)).toBe(true);
+    const rows = (result.data as { decisions: { kind: string; verdict: string; ref: string; reason: string }[] }).decisions;
+    expect(rows).toContainEqual(expect.objectContaining({ kind: "worktree", ref: realpathSync(delivery), verdict: "refuse", reason: "cleanup.refuse.unreferenced-commit" }));
+    expect(() => git(["show-ref", "--verify", "refs/heads/feature/a"], repo)).toThrow();
+    expect(() => git(["rev-parse", "--verify", "refs/remotes/origin/feature/a"], repo)).toThrow();
+    expect(() => git(["-C", origin, "show-ref", "--verify", "refs/heads/feature/a"], repo)).toThrow();
+  });
+
+  test("cleanup refuses branch deletion from a clone replacing the recorded delivery checkout", async () => {
+    const { ctx, delivery, layer, branch } = await iterationCleanupFixture();
+    const repo = ctx.cwd;
+    git(["worktree", "remove", delivery], repo);
+    git(["clone", "-q", repo, delivery], ctx.cwd);
+    git(["fetch", "-q", "origin", `refs/heads/${layer}`], delivery);
+    const layerOid = git(["rev-parse", "FETCH_HEAD"], delivery);
+    git(["checkout", "-q", "--detach", layerOid], delivery);
+    git(["branch", branch], delivery);
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(repo, ".mstar"), apply: true }, ctx);
+    expect(result.status, JSON.stringify(result)).toBe("refused");
+    expect(result.message).toContain("linked worktree");
+    expect(git(["show-ref", "--verify", `refs/heads/${branch}`], repo)).toBeTruthy();
+    expect(git(["show-ref", "--verify", `refs/heads/${layer}`], repo)).toBeTruthy();
+    expect(git(["show-ref", "--verify", `refs/heads/${branch}`], delivery)).toBeTruthy();
+  });
+
+  test("cleanup refuses when the live worktree inventory fails at partition time", async () => {
+    const { ctx, repo, attached, delivery, harness } = await orderingFixture();
+    let lists = 0;
+    let failed = false;
+    ctx.effects.spawn = async (request) => {
+      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "list" && request.argv[3] === "--porcelain") {
+        lists += 1;
+        if (lists === 5) {
+          failed = true;
+          return { exitCode: 128, signal: null, stdout: "", stderr: "worktree list failed" };
+        }
+      }
+      return spawnProcess(request);
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true, apply: true }, { ...ctx, cwd: repo });
+    expect(failed).toBe(true);
+    expect(result.status, JSON.stringify(result)).toBe("refused");
+    expect(result.message).toContain("live worktree inventory");
+    expect(existsSync(attached)).toBe(true);
+    expect(existsSync(delivery)).toBe(true);
+    expect(git(["show-ref", "--verify", "refs/heads/feature/a"], repo)).toBeTruthy();
+    expect(git(["rev-parse", "--verify", "refs/remotes/origin/feature/a"], repo)).toBeTruthy();
+  });
+
+  test("cleanup refuses a detached delivery checkout that advanced after its proof", async () => {
+    const { ctx, delivery, layer } = await iterationCleanupFixture({ onlyDelivery: true });
+    let lists = 0;
+    let advanced = false;
+    ctx.effects.spawn = async (request) => {
+      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "list" && request.argv[3] === "--porcelain") {
+        lists += 1;
+        if (lists === 7) {
+          git(["-c", "user.email=process@example.invalid", "-c", "user.name=Process Test", "commit", "-q", "--allow-empty", "-m", "advance"], delivery);
+          advanced = true;
+        }
+      }
+      return spawnProcess(request);
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
+    expect(advanced).toBe(true);
+    expect(result.status, JSON.stringify(result)).toBe("refused");
+    expect(result.message).toContain("no longer reachable");
+    expect(existsSync(delivery)).toBe(true);
+    expect(git(["log", "-1", "--format=%s"], delivery)).toBe("advance");
+    expect(git(["show-ref", "--verify", `refs/heads/${layer}`], ctx.cwd)).toBeTruthy();
+  });
+
+  test("cleanup refuses a remote ref discovered after the candidate inventory instead of looping", async () => {
+    const { ctx, repo, attached, harness } = await orderingFixture({ lateRemote: true });
+    const attachedRef = realpathSync(attached);
+    let injected = false;
+    ctx.effects.spawn = async (request) => {
+      const reply = await spawnProcess(request);
+      if (!injected && request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "remove" && request.argv.includes(attachedRef)) {
+        injected = true;
+        git(["update-ref", "refs/remotes/origin/feature/late", "refs/remotes/origin/feature/a"], repo);
+      }
+      return reply;
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true, apply: true }, { ...ctx, cwd: repo });
+    expect(injected).toBe(true);
+    expect(result.status, JSON.stringify(result)).toBe("refused");
+    expect(result.message).toContain("origin/feature/late");
+    expect(result.message).toContain("fresh facts");
+    expect(git(["rev-parse", "--verify", "refs/remotes/origin/feature/late"], repo)).toBeTruthy();
+  });
+
+  test("cleanup removes an attached recorded delivery checkout, then its unlocked layer ref", async () => {
+    const { ctx, delivery, layer, harness } = await attachedDeliveryFixture();
+    ctx.effects.spawn = async (request) => request.argv[0] === "gh"
+      ? { exitCode: 0, signal: null, stdout: "[]", stderr: "" }
+      : spawnProcess(request);
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness, apply: true }, ctx);
+    expect(result.status, JSON.stringify(result)).toBe("ok");
+    expect(existsSync(delivery)).toBe(false);
+    expect(() => git(["show-ref", "--verify", `refs/heads/${layer}`], ctx.cwd)).toThrow();
   });
 
   test("a cancelled probe aborts the cleanup instead of deciding", async () => {

@@ -202,7 +202,6 @@ describe("projection source capture (contract \u00a75)", () => {
         "updated_at",
         "branch_base",
         "branch_source",
-        "branch_integration",
         "branch_target",
         "active_registration",
       ]);

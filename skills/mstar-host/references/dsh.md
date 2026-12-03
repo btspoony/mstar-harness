@@ -275,7 +275,7 @@ the correct action for work a running child already owns — never open another
 unit of work **against the same worktree**. Procedure (and its frozen reason
 vocabulary) → `mstar-iteration/references/phase-2-worktree-lease.md` §2.4.
 
-No-argument iteration-drive resumes the primary coordinator's workflow; nonempty arguments refuse. It still never arms a goal here. The coordinator advances rows directly through ordinary prepare/progress/complete, with native leaf scheduling and real serial integration.
+No-argument iteration-drive resumes the primary coordinator's workflow; nonempty arguments refuse. It still never arms a goal here. The coordinator advances rows directly through ordinary prepare/progress/complete, with native leaf scheduling and real serial delivery merges.
 
 ### QC default
 

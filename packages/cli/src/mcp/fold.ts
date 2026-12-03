@@ -235,7 +235,9 @@ function familyDescription(
     const requirement = alternatives.length > 0
       ? `exactly one of ${alternatives.join(", ")}`
       : required.length === 0 ? "no required fields" : required.join(", ");
-    lines.push(`- ${actions[index]}: ${requirement}${payload}`);
+    const group = member.definition.inputDependencies;
+    const groupNote = group === undefined ? "" : `; ${group.when}`;
+    lines.push(`- ${actions[index]}: ${requirement}${payload}${groupNote}`);
   });
   // A field the family cannot publish without contradicting one of its actions
   // is named here instead: the caller still learns it exists, and the per-action

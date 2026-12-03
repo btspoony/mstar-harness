@@ -24,8 +24,8 @@
  * declared branch; duplicate/relative paths → `worktree.l2.*` violations);
  * with an ACTIVE workflow snapshot + a plan's recorded row scope present,
  * the gate assembles the FULL engine `l1PreDispatchInput` — Git-derived main
- * worktree, the snapshot's canonical `integration_worktree_path` +
- * `branch.integration`, the recorded residency expectation (Assignment
+ * worktree, the snapshot's canonical `delivery_worktree_path` +
+ * `delivery.head_ref`, the recorded residency expectation (Assignment
  * `main_worktree_branch` else `branch.base`), and lifecycle-owned
  * branches collected from all active workflow snapshots (CLI parity,
  * fail-closed on unreadable sibling state) — and verifies the topology.
@@ -279,10 +279,8 @@ describe('pre-step iteration gate — catalog composition (REAL-composition boot
       violations: [],
     })
     expect(payload.iteration!.gate.entry.violations.map((v) => v.code)).toContain('PLAN_NOT_DONE')
-    // Boot-time evaluation passes NO git probes (documented in
-    // iterationGateSource): the exit branch/base items are unverifiable.
     const exitCodes = payload.iteration!.gate.exit.violations.map((v) => v.code)
-    expect(exitCodes).toContain('EXIT_BRANCH_UNVERIFIABLE')
+    expect(exitCodes).toContain('EXIT_DELIVERY_HEAD_UNVERIFIABLE')
     expect(exitCodes).toContain('EXIT_PR_BASE_UNVERIFIABLE')
     // The composed session log carries the model-facing compact delta line:
     // the workflow id, its pending plans, the branch anchors, and the gate
@@ -619,7 +617,7 @@ describe('dispatch gate — worktree L2 hard mode', () => {
   })
 })
 
-describe('dispatch gate — worktree L1 integration topology (canonical reader + full engine input)', () => {
+describe('dispatch gate — worktree L1 delivery topology (canonical reader + full engine input)', () => {
   /** InProgress plan row with ordinary source-scope metadata. */
   const planWithScope = (worktree: string, branch: string, metadata?: Record<string, unknown>): Record<string, unknown> => ({
     id: 'l1-plan',
@@ -629,27 +627,18 @@ describe('dispatch gate — worktree L1 integration topology (canonical reader +
     metadata: { ...metadata, worktree_path: worktree, working_branch: branch },
   })
 
-  /**
-   * Real git topology for the full L1 input (the worktree-write model):
-   * the temp repo IS the main worktree on the recorded base branch `main`,
-   * plus a dedicated integration checkout on branch.integration and a
-   * feature worktree for the row. The engine's residency / pairwise
-   * Git-checkout-identity / branch probes run REAL git against these paths
-   * (plain directories would fail the probes — the old fixtures could not
-   * observe topology at all).
-   */
-  function seedL1Topology(root: string): { integration: string; feature: string } {
+  function seedL1Topology(root: string): { delivery: string; feature: string } {
     git(['init', '-q', '-b', 'main'], root)
     git(['config', 'user.email', 'l1-fixture@example.com'], root)
     git(['config', 'user.name', 'L1 Fixture'], root)
     writeFileSync(join(root, 'base.txt'), 'base\n')
     git(['add', '-A'], root)
     git(['commit', '-q', '-m', 'base'], root)
-    const integration = join(root, 'integration')
-    git(['worktree', 'add', '-q', integration, '-b', 'iteration/wf-1'], root)
+    const delivery = join(root, 'delivery')
+    git(['worktree', 'add', '-q', '--detach', delivery, 'main'], root)
     const feature = join(root, 'wt-a')
     git(['worktree', 'add', '-q', feature, '-b', 'feature/a'], root)
-    return { integration, feature }
+    return { delivery, feature }
   }
 
   /** Public ACTIVE producer persists the workflow and its ordinary row source facts. */
@@ -658,10 +647,10 @@ describe('dispatch gate — worktree L1 integration topology (canonical reader +
   }
 
   /** Iteration snapshot overrides wiring the seeded topology (canonical field + branch anchors). */
-  const iterationSnapshot = (integration: string): Record<string, unknown> => ({
+  const iterationSnapshot = (delivery: string): Record<string, unknown> => ({
     type: 'iteration',
-    branch: { base: 'main', integration: 'iteration/wf-1' },
-    integration_worktree_path: integration,
+    branch: { base: 'main', target: 'main' },
+    delivery_worktree_path: delivery,
   })
 
   const l1Assignment = (worktree: string): string => `---
@@ -678,44 +667,40 @@ task_budget: S — one focused implementer round
 Do the thing, evidence-first.
 `
 
-  it('row metadata worktree_path equals the integration checkout → advisory worktree.l1.feature-equals-integration (critical)', async () => {
+  it('row metadata worktree_path equals the delivery checkout → advisory worktree.l1.feature-equals-delivery (critical)', async () => {
     const root = tmpRoot('dsh-wt-l1-eq-')
-    const { integration } = seedL1Topology(root)
+    const { delivery } = seedL1Topology(root)
     const app = booted = await bootApp({ root, dispatchBinding: 'qc-specialist' }) // boot INSIDE the git repo — the harness dir is the main-discovery anchor
     const advisories = captureAdvisories(app.ctx)
-    await seedL1Snapshot(app.harnessDir, iterationSnapshot(integration), planWithScope(integration, 'feature/a'))
+    await seedL1Snapshot(app.harnessDir, iterationSnapshot(delivery), planWithScope(delivery, 'feature/a'))
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(l1Assignment(integration)), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(l1Assignment(delivery)), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(1)
     const codes = violationCodes(advisories[0])
-    expect(codes).toContain('worktree.l1.feature-equals-integration')
-    const violation = advisories[0]!.result.violations.find((v) => v.code === 'worktree.l1.feature-equals-integration')
+    expect(codes).toContain('worktree.l1.feature-equals-delivery')
+    const violation = advisories[0]!.result.violations.find((v) => v.code === 'worktree.l1.feature-equals-delivery')
     expect(violation?.severity).toBe('critical')
   })
 
-  it('row worktree equals integration under hard → deny with the critical code', async () => {
+  it('row worktree equals delivery under hard → deny with the critical code', async () => {
     const root = tmpRoot('dsh-wt-l1-hard-')
-    const { integration } = seedL1Topology(root)
+    const { delivery } = seedL1Topology(root)
     const app = booted = await bootApp({ root, enforcement: 'hard', dispatchBinding: 'qc-specialist' })
-    await seedL1Snapshot(app.harnessDir, iterationSnapshot(integration), planWithScope(integration, 'feature/a'))
+    await seedL1Snapshot(app.harnessDir, iterationSnapshot(delivery), planWithScope(delivery, 'feature/a'))
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(l1Assignment(integration)), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(l1Assignment(delivery)), defaultAllow)
 
     expect(decision.kind).toBe('deny')
-    expect(decision.kind === 'deny' && decision.reason).toContain('worktree.l1.feature-equals-integration')
+    expect(decision.kind === 'deny' && decision.reason).toContain('worktree.l1.feature-equals-delivery')
   })
 
-  it('standalone plan without integration fields → main-vs-feature L1 only; valid topology stays silent', async () => {
+  it('standalone plan without delivery fields → main-vs-feature L1 only; valid topology stays silent', async () => {
     const root = tmpRoot('dsh-wt-l1-standalone-')
     const { feature } = seedL1Topology(root)
     const app = booted = await bootApp({ root, dispatchBinding: 'qc-specialist' })
     const advisories = captureAdvisories(app.ctx)
-    // `type: 'plan'` with no integration fields: the engine checks main
-    // residency vs feature only; base anchor `main` matches the main
-    // worktree, the row scope matches the assignment — no worktree codes
-    // and no row-scope violations.
     await seedL1Snapshot(app.harnessDir, { branch: { base: 'main' } }, planWithScope(feature, 'feature/a'))
 
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(l1Assignment(feature)), defaultAllow)

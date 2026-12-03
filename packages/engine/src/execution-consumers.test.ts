@@ -942,7 +942,7 @@ describe("retained evidence at the completion consumer", () => {
         acceptance: { gate: "pm-acceptance", decision: "pass", report: { path: bodies.acceptance } },
       });
       expect(completion.qc.reports.map((ref) => ref.path)).toEqual([bodies.qc]);
-      expect(completion.integration).toBeUndefined();
+      expect(completion.delivery).toBeUndefined();
       const receiptStore = await openStore(fixture.context, "read");
       try {
         const selected = receiptStore.db.prepare(

@@ -55,9 +55,7 @@ written.
 
 ### Derived rows, never accepted
 
-- **Row `metadata` is derived.** `iterationWorkflowSnapshot` fills `iteration_refs` /
-  `spec_integration_branch` / `merge_target` from `compassRef` + `branch.integration`, and every row
-  is written `Todo` — registration never authorizes execution.
+- **Row `metadata` is derived.** `iterationWorkflowSnapshot` fills `iteration_refs` from `compassRef`, and every row is written `Todo` — registration never authorizes execution. There is no integration-branch anchor in that metadata: an iteration registers `branch.base` / `branch.target` only, and its serial integration point is `delivery.head_ref`, which advances through plan completion rather than registration.
 - **`compass_ref` is normalized to the canonical existing pointer** (`normalizeIterationCompassRef`);
   a pointer naming no file, or one resolving outside the root, refuses before any row is published.
 - **Out of scope.** Delivery kind, execution policy, coordination/leases and worktree evidence keep

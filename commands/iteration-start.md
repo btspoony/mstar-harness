@@ -1,6 +1,6 @@
 ---
 name: iteration-start
-description: "Start a new harness iteration — research, interactive direction lock, retained design prototype and confirmation, compass/plans, selected specialist Review & Edit, PM lock, integration branch — then auto-continue through execute, iteration-close, whole-chain proof and Workflow Close Out unless `pause` is given."
+description: "Start a new harness iteration — research, interactive direction lock, retained design prototype and confirmation, compass/plans, selected specialist Review & Edit, PM lock, detached delivery worktree — then auto-continue through execute, iteration-close, whole-chain proof and Workflow Close Out unless `pause` is given."
 input: "[direction] [pause]"
 ---
 
@@ -17,15 +17,15 @@ Phase 1 of a new iteration. **Phase 1 is complete only when the current prototyp
 
 ## Args
 
-`/iteration-start [direction] [pause]` — a token exactly `pause` (case-insensitive) stops after Phase 1 (lock + integration worktree) so `/iteration-drive` can resume later; the remaining tokens join into `direction`, a free-text hint that narrows the candidates and seeds `grill-me` **without** locking the direction. Without `pause`, auto-continue through execute, iteration-close, whole-chain proof and Workflow Close Out.
+`/iteration-start [direction] [pause]` — a token exactly `pause` (case-insensitive) stops after Phase 1 (lock + delivery worktree) so `/iteration-drive` can resume later; the remaining tokens join into `direction`, a free-text hint that narrows the candidates and seeds `grill-me` **without** locking the direction. Without `pause`, auto-continue through execute, iteration-close, whole-chain proof and Workflow Close Out.
 
 ## Execute
 
 1. **Plan-mode session?** Execute the active host reference's plan-mode bridge for `mstar-iteration` Phase 1 **instead of step 2**, then continue with steps 3–6. A session-plan carrier is UX, not a formal draft, and design approval is not Build authorization.
 2. **Phase 1 (non-Plan path)** — execute **`mstar-iteration/references/phase-1-prepare.md`** §1.1–§1.6 end to end: research → 2–4 candidates → **interactive** direction lock through the bundled `skills/grill-me/SKILL.md` (seed it with `direction`; never auto-lock; never default the branch policy to `main`/`master`; confirm `pr_merge_policy` — `reviewed-auto` (local `mstar-pr-loop`) / `reviewed-bot` (attached bot reviews per its trigger mode) / `owner-gated`, never defaulted, recorded in compass frontmatter and `## Decisions` with `source`) → retained prototype approved at its current revision → formal compass/plans → workflow registration + coordinator seat → `direction-lock` host action → selected Review & Edit (product-manager → architect → writing-specialist last) → PM lock.
-3. **Phase 1 completion checklist** — print the §1.6 checklist in full; clear its pre-integration items before step 5, then mark the integration item once the branch push in step 5 has happened.
+3. **Phase 1 completion checklist** — print the §1.6 checklist in full; clear its pre-delivery-worktree items before step 5, then mark the delivery item once the detached delivery checkout is recorded in step 5.
 4. **Assignment preflight** before every role invoke → **`mstar-iteration/references/command-shared-invariants.md`**.
-5. **Integration branch** → **`mstar-iteration/references/phase-2-worktree-lease.md`** §2.3 checklist steps 1–7; branch anchors live in the compass frontmatter and the ACTIVE workflow, and the plan header records the actual `Main worktree branch`.
+5. **Delivery worktree** → **`mstar-iteration/references/phase-2-worktree-lease.md`** §2.3 checklist steps 1–6 plus the `phase-1-lock` anchor at its tail; branch anchors live in the compass frontmatter and the ACTIVE workflow, the plan header records the actual `Main worktree branch`, and nothing is pushed (the delivery line advances only through completion).
 6. **Continue**: no `pause` → execute **`iteration-drive`** for the lifecycle: execute (including layer publication) → iteration-close → whole-chain proof → Workflow Close Out. With `pause` → stop here and say `/iteration-drive` resumes.
 
 ## Report

@@ -568,7 +568,7 @@ describe('beforeMerge — integration merge lease', () => {
       claimed_at: '2026-08-08T04:00:00Z',
       plan_id: '00000808-dsh-host-adapter',
       source_branch: 'feature/dsh-host-adapter',
-      target_branch: 'spec_integration_branch',
+      target_branch: 'iteration-stack/wf-1/s01',
     })
     expect(result.ok).toBe(true)
     expect(result.violations).toHaveLength(0)

@@ -772,7 +772,7 @@ describe("plan command family", () => {
     ]);
   });
 
-  test("a complete invoked through --session-ref still restates both integration anchors", async () => {
+  test("a complete invoked through --session-ref still restates the delivery values", async () => {
     // A public call may address the workflow only through its session reference;
     // the operation-conflict retry still has to name the workflow it retries.
     // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
@@ -792,11 +792,11 @@ describe("plan command family", () => {
     // see packages/commands/src/families/plan.ts (retryArgv restates the resolved workflow)
     expect(retry).toEqual(expect.arrayContaining(["--workflow", data.workflow, "--plan", data.plan]));
     expect(retry).toEqual(expect.arrayContaining([
-      "--integration-base-sha", "<integration-base-sha>", "--integration-result-sha", "<integration-result-sha>",
+      "--delivery-base-sha", "<delivery-base-sha>", "--delivery-result-sha", "<delivery-result-sha>", "--delivery-layer-ref", "<delivery-layer-ref>",
     ]));
   });
 
-  test("a completion conflict on the integration route restates the merge pair it omitted", async () => {
+  test("a completion conflict on the integration route restates the delivery values it omitted", async () => {
     // The route is read from the authority, not from the refused request: a
     // receipt-first conflict returns before the missing-pair refusal, and the
     // retry must still state the performed merge.
@@ -811,7 +811,7 @@ describe("plan command family", () => {
     } as never, data.ctx);
     expect(conflicted).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
     expect(conflicted.next?.[0]).toEqual(expect.arrayContaining([
-      "--integration-base-sha", "<integration-base-sha>", "--integration-result-sha", "<integration-result-sha>",
+      "--delivery-base-sha", "<delivery-base-sha>", "--delivery-result-sha", "<delivery-result-sha>", "--delivery-layer-ref", "<delivery-layer-ref>",
     ]));
   });
 
@@ -905,7 +905,7 @@ describe("plan command family", () => {
     expect(reviewed.next?.[0]).toEqual(expect.arrayContaining(["--workflow", data.workflow, "--plan", data.plan]));
     // see packages/engine/src/execution-coordination.ts (deliveryRouteOf: an iteration completes on the integration route)
     expect(reviewed.next?.[0]).toEqual(expect.arrayContaining([
-      "--integration-base-sha", "<integration-base-sha>", "--integration-result-sha", "<integration-result-sha>",
+      "--delivery-base-sha", "<delivery-base-sha>", "--delivery-result-sha", "<delivery-result-sha>", "--delivery-layer-ref", "<delivery-layer-ref>",
     ]));
   });
 
@@ -1128,8 +1128,9 @@ describe("plan residual-add / residual-close composite commands", () => {
       plan: data.plan,
       harness: data.harness,
       operation: "layer-unpublished-1",
-      integrationBaseSha: "a".repeat(40),
-      integrationResultSha: "b".repeat(40),
+      deliveryBaseSha: "a".repeat(40),
+      deliveryResultSha: "b".repeat(40),
+      deliveryLayerRef: "iteration-stack/wf-test/s1",
       evidence: {
         qc: { decision: "Approve", reports: ["/tmp/qc.md"], consolidated: "/tmp/qc-consolidated.md" },
         acceptance: { gate: "pm-acceptance", decision: "pass", report: "/tmp/qa.md" },
@@ -1147,12 +1148,13 @@ describe("plan residual-add / residual-close composite commands", () => {
     expect(recovery).not.toContain("Delivery-route evidence");
     expect(recovery).not.toContain("mstar workflow evidence");
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-    expect(recovery).toContain("--integration-base-sha");
-    expect(recovery).toContain("--integration-result-sha");
+    expect(recovery).toContain("--delivery-base-sha");
+    expect(recovery).toContain("--delivery-result-sha");
+    expect(recovery).toContain("--delivery-layer-ref");
     expect(recovery).toContain("same --operation id");
   });
 
-  test("a complete on the integration route states the performed merge pair, and no unknown cause retries the same write", async () => {
+  test("a complete on the integration route states the performed delivery values, and no unknown cause retries the same write", async () => {
     // An unrecognized cause's repair is whatever its refusal states; the old
     // default repeated the refused write, which only recreated the refusal.
     // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
@@ -1167,12 +1169,33 @@ describe("plan residual-add / residual-close composite commands", () => {
         acceptance: { gate: "pm-acceptance", decision: "pass", report: "/tmp/qa.md" },
       },
     } as never, data.ctx);
-    expect(refused).toMatchObject({ status: "refused", code: "coordination.invalid-input", details: { missing: "integration" } });
+    expect(refused).toMatchObject({ status: "refused", code: "coordination.invalid-input", details: { missing: "delivery" } });
     // see packages/engine/src/execution-coordination.ts (captureCompletionWitnesses)
     expect(refused.next?.[0]).toEqual(expect.arrayContaining([
       "mstar", "plan", "complete", "--workflow", data.workflow, "--plan", data.plan,
-      "--integration-base-sha", "<integration-base-sha>", "--integration-result-sha", "<integration-result-sha>",
+      "--delivery-base-sha", "<delivery-base-sha>", "--delivery-result-sha", "<delivery-result-sha>", "--delivery-layer-ref", "<delivery-layer-ref>",
     ]));
+  });
+
+  test("the delivery group is all-or-none: a partial triple is a usage refusal naming every member", async () => {
+    const data = await residualFixture("delivery-group-partial");
+    const refused = await definition("plan.complete").execute({
+      workflow: data.workflow,
+      plan: data.plan,
+      harness: data.harness,
+      operation: "delivery-group-partial-1",
+      deliveryBaseSha: "a".repeat(40),
+      deliveryResultSha: "b".repeat(40),
+      evidence: {
+        qc: { decision: "Approve", reports: ["/tmp/qc.md"], consolidated: "/tmp/qc-consolidated.md" },
+        acceptance: { gate: "pm-acceptance", decision: "pass", report: "/tmp/qa.md" },
+      },
+    } as never, data.ctx);
+    expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    expect(refused.message).toContain("--delivery-base-sha");
+    expect(refused.message).toContain("--delivery-result-sha");
+    expect(refused.message).toContain("--delivery-layer-ref");
+    expect(refused.message).toContain("supply all three, or none");
   });
 
   test("a coordination.layer-build-unproven refusal maps to the Build-cell repair", async () => {
@@ -1210,8 +1233,9 @@ describe("plan residual-add / residual-close composite commands", () => {
       plan: data.plan,
       harness: data.harness,
       operation: "layer-build-unproven-1",
-      integrationBaseSha: "a".repeat(40),
-      integrationResultSha: "b".repeat(40),
+      deliveryBaseSha: "a".repeat(40),
+      deliveryResultSha: "b".repeat(40),
+      deliveryLayerRef: "iteration-stack/wf-test/s1",
       evidence: {
         qc: { decision: "Approve", reports: ["/tmp/qc.md"], consolidated: "/tmp/qc-consolidated.md" },
         acceptance: { gate: "pm-acceptance", decision: "pass", report: "/tmp/qa.md" },
@@ -1223,8 +1247,9 @@ describe("plan residual-add / residual-close composite commands", () => {
     expect(recovery).toContain("`Build` cell");
     expect(recovery).toContain("pass (<command>)");
     expect(recovery).toContain("retry mstar plan complete");
-    expect(recovery).toContain("--integration-base-sha");
-    expect(recovery).toContain("--integration-result-sha");
+    expect(recovery).toContain("--delivery-base-sha");
+    expect(recovery).toContain("--delivery-result-sha");
+    expect(recovery).toContain("--delivery-layer-ref");
     expect(recovery).toContain("same --operation id");
     expect(recovery).not.toContain("Delivery-route evidence");
   });

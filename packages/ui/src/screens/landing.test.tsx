@@ -41,7 +41,7 @@ const workflow = (over: Partial<WorkflowDTO> = {}): WorkflowDTO => ({
   startedAt: "2026-10-25T01:00:00.000Z",
   endedAt: null,
   updatedAt: "2026-10-25T05:00:00.000Z",
-  branch: { base: "main", source: "issue-project-move", integration: "issue-project-move", target: "main" },
+  branch: { base: "main", source: "issue-project-move", target: "main" },
   activeRegistration: true,
   catalog: null,
   plans: [
@@ -162,7 +162,6 @@ const overviewCopy: OverviewCopy = {
   openWorkflow: "Open workflow",
   branchBase: "Base",
   branchSource: "Source",
-  branchIntegration: "Integration",
   branchTarget: "Target",
   dash: "\u2014",
   trendHeading: "Issue flow trend",
@@ -218,7 +217,6 @@ const focusCopy: FocusCopy = {
   pageTitle: "Focus",
   branchBase: "Base",
   branchSource: "Source",
-  branchIntegration: "Integration",
   branchTarget: "Target",
   bindingBound: (id) => `bound to ${id}`,
   bindingTerminal: (id) => `${id} is terminal`,
@@ -325,12 +323,12 @@ describe("Overview — what it shows, in the IA §3.1 order", () => {
   });
 
   test("the branch chain is drawn when the workflow records one", () => {
-    for (const anchor of ["Base", "Source", "Integration", "Target"]) expect(html).toContain(`<span>${anchor}</span>`);
+    for (const anchor of ["Base", "Source", "Target"]) expect(html).toContain(`<span>${anchor}</span>`);
     expect(html).toContain("<b>main</b>");
     // Exactly one arrow between each adjacent pair; the trend's head states its own
     // range with the same glyph, so the count is taken on the chain's own arrows.
     expect(html).toContain("data-ms-branch");
-    expect((html.match(/class="branch-arrow" aria-hidden="true">\u2192</g) ?? []).length).toBe(3);
+    expect((html.match(/class="branch-arrow" aria-hidden="true">\u2192</g) ?? []).length).toBe(2);
   });
 
   test("the plan table: five columns, one row per plan, the prototype's cells", () => {
@@ -727,7 +725,7 @@ describe("Focus — what it shows, in the IA §3.2 order", () => {
     // between them, not one joined string.
     expect(html).toContain('<span class="branch-anchor"><span>Base</span> <b>main</b></span>');
     expect(html).toContain('<span class="branch-anchor"><span>Source</span> <b>issue-project-move</b></span>');
-    expect((html.match(/class="branch-arrow"/g) ?? []).length).toBe(3);
+    expect((html.match(/class="branch-arrow"/g) ?? []).length).toBe(2);
   });
 
   test("the plan board is grouped by status, five groups, counts included", () => {
