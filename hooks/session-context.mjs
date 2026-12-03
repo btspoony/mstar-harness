@@ -4089,7 +4089,7 @@ function validateWorkflowSnapshot(doc) {
   const terminalHeader = typeof doc.status === "string" && WORKFLOW_TERMINAL_STATUSES.includes(doc.status);
   if (!terminalHeader) {
     const activeBranch = isPlainObject(doc.branch) ? doc.branch : {};
-    if (typeof activeBranch.integration === "string" && activeBranch.integration.trim() !== "") {
+    if (activeBranch.integration !== undefined) {
       violations.push(violation7("high", "workflow.snapshot.retired-integration-anchor", `branch.integration is the retired integration anchor and is refused on an ACTIVE workflow — the delivery head ref advances through completion, never through a registered branch`, "register a replacement workflow under the new shape (branch base + target) instead; a terminal workflow keeps its stored anchor as inert history"));
     }
     if (doc.integration_worktree_path !== undefined) {
@@ -4598,7 +4598,7 @@ function normalizeDeliveryHeadAnchors(db) {
   if (active.length > 0) {
     const named = active.map((id) => `'${id}'`).join(", ");
     throw Object.assign(new StoreError("store.upgrade-active-integration-workflow", `The upgrade refuses ACTIVE iteration workflow(s) ${named}: each is registered under the retired integration model (branch.integration), and no automatic conversion exists - converting mid-flight would change what its recorded completion evidence means. The store was left unchanged.`, { workflows: [...active] }), {
-      recovery: `finish each workflow on the previous release, or record \`mstar workflow lifecycle --workflow <id> --status stopped --reason <why>\` and re-register it under the new registration shape (branch base + target), then rerun the upgrade. An open aggregate PR whose head is the old integration branch merges or closes on the previous release first - it never completes under the new schema.`
+      recovery: `finish each workflow on the previous release, or record \`mstar workflow lifecycle --workflow <id> --status stopped --reason <why>\`, then rerun the upgrade and register a replacement under the new registration shape (branch base + target). An open aggregate PR whose head is the old integration branch merges or closes on the previous release first - it never completes under the new schema.`
     });
   }
   const update = db.prepare("update execution_workflows set state_json = ? where workflow_id = ?");
