@@ -22,11 +22,11 @@ export type ProjectRow = {
 export function projectRow(item: ProjectListDTO["items"][number]): ProjectRow {
   const project = item.project;
   return {
-    projectId: project.id,
-    title: project.title,
-    description: project.description,
-    lifecycle: project.lifecycle ?? "",
-    lifecycleTone: lifecycleTone(project.lifecycle ?? ""),
+    projectId: item.projectId,
+    title: project?.title ?? item.projectId,
+    description: project?.description ?? null,
+    lifecycle: project?.lifecycle ?? "",
+    lifecycleTone: lifecycleTone(project?.lifecycle ?? ""),
     openIssues: item.openIssues,
     openIssuesText: countText(item.openIssues, "open issue"),
   };

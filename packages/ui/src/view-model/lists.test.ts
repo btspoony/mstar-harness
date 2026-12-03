@@ -224,6 +224,7 @@ describe("iterations", () => {
 
 describe("projects", () => {
   const listItem = (id: string, openIssues: number, description: string | null): ProjectListDTO["items"][number] => ({
+    projectId: id,
     project: { id, title: id, lifecycle: "active", description },
     openIssues,
   });
@@ -246,8 +247,9 @@ describe("projects", () => {
   });
 
   test("an issue-only project has a count but no claimed project lifecycle", () => {
-    const row = projectRow({ project: { id: "default", title: "default", description: null, lifecycle: null }, openIssues: 2 });
+    const row = projectRow({ projectId: "default", project: null, openIssues: 2 });
     expect(row.projectId).toBe("default");
+    expect(row.title).toBe("default");
     expect(row.openIssues).toBe(2);
     expect(row.lifecycle).toBe("");
     expect(row.lifecycleTone).toBe("neutral");
