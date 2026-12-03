@@ -47,7 +47,6 @@ async function expectAuthorityRefusal(promise: Promise<unknown>, code: string) {
   expect((error as Tool.Error).message).toContain("mstar plan prepare|progress|complete");
   expect((error as Tool.Error).message).toContain("mstar workflow phase|lifecycle|execution-policy|integration-worktree");
   expect((error as Tool.Error).message).toContain("mstar status workflow-close");
-  expect((error as Tool.Error).message).toContain("mstar catalog");
   expect((error as Tool.Error).message).toContain("mstar store upgrade/migrate");
   expect((error as Tool.Error).message).toContain("project maintainer");
 }

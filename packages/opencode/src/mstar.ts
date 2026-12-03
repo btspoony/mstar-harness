@@ -168,7 +168,7 @@ const defaultStatusLogger: StatusLogger = (level, message) => {
 };
 
 /**
- * Issue/catalog authority paths (G4b) — the store database plus the retired
+ * Collaboration authority paths (G4b) — the store database plus the retired
  * register route. Mirrors the omp write gate
  * (`packages/omp/src/hooks/pre/mstar-gates.ts` `readAuthorityRoute`) and the
  * ZCode gate (`hooks/src/mstar-write-gate.ts`) in this host's GateResult
@@ -188,7 +188,7 @@ const EXECUTION_DIRECT_WRITE_CODE = "execution.direct-write-refused";
  * (legacy register authority in force, issue contract §7): missing
  * (`store.not-initialized`) or staged (`store.not-active`). Every other
  * refusal leaves the authority state UNKNOWN and is refused (dsh G4a
- * `catalogRegistrationRefusal` exclusion list, mirrored). */
+ * exclusion list, mirrored). */
 const PRE_ACTIVATION_CODES: readonly string[] = ["store.not-initialized", "store.not-active"];
 
 /** Stable code + message of a thrown refusal. */
@@ -251,10 +251,9 @@ function authorityRefusal(code: string, message: string, log: StatusLogger): Gat
 function storeDirectWriteRefusal(targetPath: string, log: StatusLogger): GateResult {
   return authorityRefusal(
     STORE_DIRECT_WRITE_CODE,
-    `${targetPath} is the issue/catalog authority database and is owned by the runtime — a direct hand write ` +
-      "is refused (the schema and its WAL are managed in-process). Schema changes go through `mstar store " +
-      "init|upgrade|migrate`, findings through `mstar issue add|close`, catalog rows through `mstar catalog " +
-      "register|update`",
+    `${targetPath} is the collaboration/execution authority database and is owned by the runtime — a direct hand ` +
+      "write is refused (the schema and its WAL are managed in-process). Schema changes go through `mstar store " +
+      "init|upgrade|migrate`, findings through `mstar issue add|close`",
     log,
   );
 }
