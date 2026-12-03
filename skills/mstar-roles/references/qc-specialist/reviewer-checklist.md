@@ -10,6 +10,7 @@ Apply only affected items by **reading the assigned changed diff and directly re
 - [ ] Responsibilities are not overly mixed.
 - [ ] Error handling is explicit and actionable.
 - [ ] Comments explain intent, not trivial implementation noise.
+- [ ] Findings clear the default bar (`mstar-review-qc/references/review-responsibility-boundaries.md` § Default finding bar): a reachable normal-path trigger plus observable wrong outcome; rare-edge/theoretical candidates are advisory or omitted.
 
 ## Security and correctness
 
@@ -29,8 +30,7 @@ Apply only affected items by **reading the assigned changed diff and directly re
 ## Maintainability
 
 - [ ] Contracts and interfaces remain understandable.
-- [ ] New dependencies are justified.
-- [ ] Breaking changes include migration guidance.
+- [ ] New dependencies are justified; breaking changes include migration guidance.
 - [ ] Reuse preferred over duplicate logic.
 
 ## Evidence and planning attribution (affected changes only)
