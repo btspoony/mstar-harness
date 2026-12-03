@@ -182,19 +182,18 @@ describe("freezeGitInputs", () => {
     expect(pin).toEqual(freezeHead(root, ["docs/spec.md", "other/spec.md"]));
   });
 
-  test("freezes the supplied commit when HEAD has advanced past it", () => {
+  test("freezes the admitted commit after HEAD drops its input", () => {
     const root = repository("admitted-commit");
     write(root, "docs/spec.md", "admitted\n");
     const admitted = commitAll(root);
-    write(root, "docs/spec.md", "advanced\n");
-    const advanced = commitAll(root, "advanced");
-    expect(admitted).not.toBe(advanced);
+    git(root, "rm", "-q", "docs/spec.md");
+    const advanced = commitAll(root, "drop");
 
     const pin = freezeGitInputs(root, ["docs/spec.md"], admitted);
-    const atAdvanced = freezeHead(root, ["docs/spec.md"]);
-    expect(pin.commit).toBe(admitted);
-    expect(pin.inputs[0]?.sha256).not.toBe(atAdvanced.inputs[0]?.sha256);
     expect(verifyGitInputPin(root, pin)).toEqual({ state: "ok" });
+    expect(refusalCode(() => freezeGitInputs(root, ["docs/spec.md"], advanced))).toBe(
+      "git-input-pin.input-missing",
+    );
   });
 
   test("refuses a commit this checkout does not hold", () => {
