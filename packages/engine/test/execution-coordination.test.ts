@@ -19,7 +19,6 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -36,6 +35,7 @@ import {
   deliveryRouteOf,
   type ExecutionPlanCall,
 } from "../src/execution-coordination.js";
+import { verifyGitInputPin } from "../src/git-input-pin.js";
 import { captureIssue, getIssue, type CaptureInput } from "../src/issue.js";
 import {
   bindExecutionSession,
@@ -751,30 +751,24 @@ function setPlanMetadata(fixture: Fixture, planId: string, metadata: Record<stri
   });
 }
 
-function sha256Text(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
-}
-
 describe("execution-input-pin: prepare freezes Git facts", () => {
-  test("freezes a committed spec and keeps that pin while the document is edited", async () => {
+  test("freezes a committed spec, and the pin survives a working-tree edit", async () => {
     const fixture = await seededWorkflow("pin-freeze");
     const commit = commitSpec(fixture, "frozen-spec.md", "# Frozen spec\n");
     setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/frozen-spec.md" });
-    const config = prepareCheckout(fixture, OWN_PLAN);
 
-    const first = await preparePlan(fixture, OWN_PLAN, "pin-freeze-1", config);
-    const pin = first.data.frozenInput;
-    expect(pin?.commit).toBe(commit);
-    expect(pin?.inputs.map((input) => input.path)).toEqual(["docs/specs/frozen-spec.md"]);
-    expect(pin?.inputs[0]?.sha256).toBe(sha256Text("# Frozen spec\n"));
+    const first = await preparePlan(fixture, OWN_PLAN, "pin-freeze-1", undefined);
+    const pin = first.data.frozenInput!;
+    expect(pin.commit).toBe(commit);
+    expect(pin.inputs.map((input) => input.path)).toEqual(["docs/specs/frozen-spec.md"]);
+    expect(verifyGitInputPin(workspaceOf(fixture), pin)).toEqual({ state: "ok" });
 
-    writeFileSync(join(workspaceOf(fixture), "docs", "specs", "frozen-spec.md"), "# Edited\n");
-    const replay = await preparePlan(fixture, OWN_PLAN, "pin-freeze-1", config);
+    const replay = await preparePlan(fixture, OWN_PLAN, "pin-freeze-1", undefined);
     expect(replay.replayed).toBe(true);
     expect(replay.data.frozenInput).toEqual(pin);
-    const again = await preparePlan(fixture, OWN_PLAN, "pin-freeze-2", config);
-    expect(again.replayed).toBe(false);
-    expect(again.data.frozenInput).toEqual(pin);
+
+    writeFileSync(join(workspaceOf(fixture), "docs", "specs", "frozen-spec.md"), "# Edited\n");
+    expect(verifyGitInputPin(workspaceOf(fixture), pin)).toEqual({ state: "ok" });
   });
 
   test("freezes the supplied feature checkout, not the control checkout", async () => {
@@ -785,14 +779,14 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
     setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/dual-spec.md" });
 
     const receipt = await preparePlan(fixture, OWN_PLAN, "pin-two-worktrees-1", config);
-    const pin = receipt.data.frozenInput;
-    expect(pin?.commit).toBe(featureCommit);
-    expect(pin?.commit).not.toBe(controlCommit);
-    expect(pin?.inputs[0]?.sha256).toBe(sha256Text("# feature bytes\n"));
-    expect(pin?.inputs[0]?.sha256).not.toBe(sha256Text("# control bytes\n"));
+    const pin = receipt.data.frozenInput!;
+    expect(pin.commit).toBe(featureCommit);
+    expect(pin.commit).not.toBe(controlCommit);
+    expect(verifyGitInputPin(config.worktreePath, pin)).toEqual({ state: "ok" });
+    expect(pin.inputs.map((input) => input.path)).toEqual(["docs/specs/dual-spec.md"]);
   });
 
-  test("freezes the plan document itself when the checkout tracks it", async () => {
+  test("leaves a process-local plan file unpinned even when the checkout tracks it", async () => {
     const fixture = await seededWorkflow("pin-plan-file");
     const workspace = workspaceOf(fixture);
     const planFile = join(fixture.context.harnessDir, "plans", `${OWN_PLAN}.md`);
@@ -804,24 +798,32 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
     });
 
     const receipt = await preparePlan(fixture, OWN_PLAN, "pin-plan-file-1", prepareCheckout(fixture, OWN_PLAN));
-    expect(receipt.data.frozenInput?.inputs.map((input) => input.path)).toEqual([`.mstar/plans/${OWN_PLAN}.md`]);
-  });
-
-  test("pins only Git-backed references: a missing or uncommitted document contributes nothing", async () => {
-    const fixture = await seededWorkflow("pin-unprovable");
-    const workspace = workspaceOf(fixture);
-    mkdirSync(join(workspace, "docs", "specs"), { recursive: true });
-    writeFileSync(join(workspace, "docs", "specs", "untracked.md"), "# Untracked\n");
-    setPlanMetadata(fixture, OWN_PLAN, {
-      primary_spec: "docs/specs/absent.md",
-      spec_refs: ["docs/specs/untracked.md"],
-    });
-
-    const receipt = await preparePlan(fixture, OWN_PLAN, "pin-unprovable-1", prepareCheckout(fixture, OWN_PLAN));
+    expect(receipt.data.coordination?.prepared).toBeDefined();
     expect(receipt.data.frozenInput).toBeNull();
   });
 
-  test("does not pin a document from a configured external root", async () => {
+  test("prepares with no pin when only process-local plan and compass inputs are declared", async () => {
+    const fixture = await seededWorkflow("pin-process-local");
+    setPlanMetadata(fixture, OWN_PLAN, { iteration_compass: ".mstar/iterations/it-1/delivery-compass.md" });
+
+    const receipt = await preparePlan(fixture, OWN_PLAN, "pin-process-local-1", undefined);
+    expect(receipt.data.coordination?.prepared).toBeDefined();
+    expect(receipt.data.frozenInput).toBeNull();
+  });
+
+  test("refuses a declared spec that is not committed instead of dropping it from the pin", async () => {
+    const fixture = await seededWorkflow("pin-uncommitted");
+    const workspace = workspaceOf(fixture);
+    mkdirSync(join(workspace, "docs", "specs"), { recursive: true });
+    writeFileSync(join(workspace, "docs", "specs", "untracked.md"), "# Untracked\n");
+    setPlanMetadata(fixture, OWN_PLAN, { spec_refs: ["docs/specs/untracked.md"] });
+
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-uncommitted-1", undefined));
+    expect(refusal).toMatchObject({ code: "coordination.invalid-input" });
+    expect(refusal.details).toMatchObject({ path: "docs/specs/untracked.md", root_kind: "specs" });
+  });
+
+  test("refuses a declared spec under an external non-Git root", async () => {
     const fixture = await seededWorkflow("pin-external-root");
     const external = join(ROOT, "external-specs");
     mkdirSync(external, { recursive: true });
@@ -830,8 +832,30 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
     writeFileSync(mstarc, `${readFileSync(mstarc, "utf8")}\n[config]\nspecs_dir=${external}\n`);
     setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "spec.md" });
 
-    const receipt = await preparePlan(fixture, OWN_PLAN, "pin-external-root-1", undefined);
-    expect(receipt.data.frozenInput).toBeNull();
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-external-root-1", undefined));
+    expect(refusal).toMatchObject({ code: "coordination.invalid-input" });
+    expect(refusal.details).toMatchObject({ path: "spec.md", root_kind: "specs" });
+  });
+
+  test("refuses a declared spec owned by another Git checkout at the same relative path", async () => {
+    const fixture = await seededWorkflow("pin-external-checkout");
+    const workspace = workspaceOf(fixture);
+    commitSpec(fixture, "shared.md", "# execution bytes\n");
+    const external = realpathSync(mkdtempSync(join(ROOT, "pin-external-repo-")));
+    execFileSync("git", ["init", "-q", "-b", "main", external], { stdio: ["ignore", "ignore", "ignore"] });
+    mkdirSync(join(external, "docs", "specs"), { recursive: true });
+    writeFileSync(join(external, "docs", "specs", "shared.md"), "# external bytes\n");
+    execFileSync("git", ["-C", external, "add", "-A"], { stdio: ["ignore", "ignore", "ignore"] });
+    execFileSync("git", ["-C", external, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "external"], {
+      stdio: ["ignore", "ignore", "ignore"],
+    });
+    const mstarc = join(workspace, ".mstarc");
+    writeFileSync(mstarc, `${readFileSync(mstarc, "utf8")}\n[config]\nspecs_dir=${external}\n`);
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/shared.md" });
+
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-external-checkout-1", undefined));
+    expect(refusal).toMatchObject({ code: "coordination.invalid-input" });
+    expect(refusal.details).toMatchObject({ path: "docs/specs/shared.md", root_kind: "specs" });
   });
 
   test("refuses a declared reference that escapes its corpus root", async () => {
@@ -853,12 +877,12 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
     expect(refusal.code).toBe("document.path-refused");
   });
 
-  test("skips an absent in-root document when its corpus root is absent", async () => {
+  test("refuses a missing declared spec instead of preparing without it", async () => {
     const fixture = await seededWorkflow("pin-missing-root");
     setPlanMetadata(fixture, OWN_PLAN, { primary_spec: ".agents/specs/absent.md" });
 
-    const receipt = await preparePlan(fixture, OWN_PLAN, "pin-missing-root-1", undefined);
-    expect(receipt.data.frozenInput).toBeNull();
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-missing-root-1", undefined));
+    expect(refusal.code).toBe("document.missing");
   });
 
   test("refuses repository-relative traversal out of an absent corpus root", async () => {

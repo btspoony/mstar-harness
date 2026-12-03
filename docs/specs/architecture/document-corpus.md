@@ -67,7 +67,9 @@ Discovery reads working-tree bytes, so uncommitted edits are visible. `commit` i
 
 A prepared plan, workflow or iteration freezes its input documents as a Git pin rather than a catalog revision. `GitInputPin` is `{ commit, inputs: [{ path, sha256 }] }`; `freezeGitInputs` resolves the checkout root, pins `HEAD^{commit}` and hashes each input with the exact `<commit>:<path>` blob bytes. Paths are canonicalized inside the checkout, deduplicated, sorted and must exist at the frozen commit; a root without a commit refuses `git-input-pin.commit-unavailable`.
 
-The pin is stored as `execution_inputs.input_pin_json`. `verifyGitInputPin` re-hashes every pinned path at the frozen commit and returns `ok`, `commit-unavailable` or `changed` with the changed and missing paths; it never reads HEAD or the working tree and never auto-corrects drift. A dirty working tree can still be pinned to HEAD by design.
+A pin has one commit root, so prepare freezes a declared input only while the resolved document's own `commit` equals the pin checkout's HEAD: a document owned by another Git checkout is never relativized into the prepared tree. A declared knowledge, specs or ADR input that is missing, untracked, edited or owned by another checkout refuses prepare (`document.missing` or `coordination.invalid-input`) instead of silently leaving the pin. `{PLAN_DIR}` and `{ITERATION_DIR}` documents are process-local, so they may stay unpinned by that policy.
+
+The pin is stored as `execution_inputs.input_pin_json`. `verifyGitInputPin` re-hashes every pinned path at the frozen commit and returns `ok`, `commit-unavailable` or `changed` with the changed and missing paths; it never reads HEAD or the working tree and never auto-corrects drift. A dirty working tree can still be pinned to HEAD by design; the declared Git inputs themselves must be tracked and clean to be frozen.
 
 ### README files are navigation
 
