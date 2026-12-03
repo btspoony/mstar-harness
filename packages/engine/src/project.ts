@@ -540,7 +540,7 @@ export async function readProjectBinding(
 /**
  * Record (or re-confirm) the external project a store project mirrors.
  *
- * - an unregistered catalog project → `linear.project-unregistered`
+ * - an unregistered project → `linear.project-unregistered`
  * - a project already mirroring a DIFFERENT remote project → `linear.rebind-refused`
  * - the identical pair → a no-op success (`changed: false`), never a refusal
  *
@@ -816,8 +816,7 @@ export async function readProjectIdentity(context: StoreContext, projectId: stri
 }
 
 /**
- * Read-only existence proof consumed by `catalog link`: a project endpoint is a
- * logical id in the execution catalog, so its authority is the collaboration
+ * Read-only existence proof: a project endpoint's authority is the collaboration
  * `projects` table (or the remote selection). An absent lane refuses; an
  * unregistered project answers `false`.
  */
@@ -939,9 +938,8 @@ function expectProjectStoreRevision(actual: number, expected: number | undefined
 }
 
 /**
- * Register one project identity row in the collaboration `projects` table. This
- * is the project authority `catalog register --kind project` names; the execution
- * catalog holds no project rows.
+ * Register one project identity row in the collaboration `projects` table: that
+ * table is the only project authority, and no execution row carries a project.
  */
 export async function registerProject(
   context: StoreContext,

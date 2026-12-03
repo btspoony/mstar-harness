@@ -784,6 +784,7 @@ create table projection_plans(
   progress text,
   phase text,
   done_at text,
+  input_pin_commit text,
   primary key (generation, workflow_id, plan_id)
 );
 create table projection_leases(

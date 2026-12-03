@@ -47,6 +47,7 @@ import {
   type RemoteReadView,
 } from "./collaboration-remote-read.js";
 import { resolveCollaborationLocation, type CollaborationLocation } from "./collaboration-identity.js";
+import { listDocuments, type DocumentSummary } from "./documents.js";
 import { ProjectionError, refreshProjections, type ProjectionFreshness, type SourceDiagnostic } from "./projection.js";
 import { SddScriptError } from "./sdd.js";
 import { openStore, readStoreAuthority, StoreError, type StoreContext, type StoreDb, type StoreHandle } from "./store-db.js";
@@ -54,13 +55,6 @@ import { ExecutionError } from "./execution-store.js";
 import type { AuthorityVerdict } from "./recovery-intent.js";
 import { SWITCHED_NOT_PRESENTED_SQL, assertPresented } from "./cross-authority-move.js";
 import { WORKFLOW_TERMINAL_STATUSES } from "./workflow.js";
-
-/** The identity vocabulary a dashboard DTO discloses: `(kind, id)` pairs. */
-type CatalogEntityKind = "project" | "iteration" | "plan" | "document";
-type CatalogKey = { kind: CatalogEntityKind; id: string };
-type CatalogDocumentKind = DocumentKind;
-type CatalogLifecycle = DocumentLifecycle;
-type CatalogRootKind = StoreRootKind;
 
 /** Refusal codes the read boundary itself raises (both already frozen). */
 export type StoreReadErrorCode = "store.not-active";
@@ -105,21 +99,20 @@ export type ExecutionObservation =
 /**
  * Contract §Read/Completeness: the view DTO plus the source evidence it was
  * read at. `storeRevision` names the collaboration lane and is `null` when it
- * was not observed; `catalogRevision` names the store's catalog counter — the
- * execution store's catalog is authority in every mode — and is `null` when
- * no execution store was observed.
+ * was not observed.
  */
 export type ReadEnvelope<T> = {
   data: T;
   projection: ReadProjection;
   storeRevision: number | null;
-  catalogRevision: number | null;
   collaboration: CollaborationObservation | null;
   execution: ExecutionObservation | null;
 };
 
 /** The handles one view's synchronous work is composed from. */
 export type StoreReadSources = {
+  /** The read's own context: Git documents are read directly, never through a store row. */
+  context: StoreContext;
   collaboration: CollaborationStoreHandle | null;
   remote: RemoteReadView | null;
   execution: StoreHandle | null;
@@ -172,35 +165,24 @@ export type DashboardFilters = {
 // ---------------------------------------------------------------------------
 
 /**
- * Catalog identity as disclosed on a dashboard DTO. Deliberately NOT the
- * catalog domain's `CatalogEntity`: that DTO carries a resolved absolute path
- * and an `existsSync` result, and source I/O belongs to the projection refresh,
- * not to a view read.
+ * Git document identity as disclosed on a dashboard DTO: the content-addressed
+ * facts discovery derives, never a registry row.
  */
-export type CatalogIdentityDTO = {
-  kind: CatalogEntityKind;
-  id: string;
+export type DocumentIdentityDTO = {
+  /** Repository-relative path, absolute when no Git repository owns the root. */
+  path: string;
+  /** HEAD the bytes belong to; null while the document is dirty, untracked or process-root. */
+  commit: string | null;
+  sha256: string;
   title: string;
-  description: string | null;
-  rootKind: StoreRootKind | null;
-  relativePath: string | null;
-  documentKind: CatalogDocumentKind | null;
-  lifecycle: DocumentLifecycle;
-  revision: number;
-  registeredAt: string | null;
-  updatedAt: string | null;
-  source?: "remote";
+  documentKind: DocumentKind;
 };
 
 /**
- * Explicit join disclosure (contract §6: "missing catalog links/execution pins
- * are explicit unavailable/conflict badges, not guessed joins").
+ * Explicit join disclosure (contract §6): a projection that never published is
+ * an explicit unavailable badge, not a guessed set of rows.
  */
-export type DashboardBadge =
-  | "catalog-missing"
-  | "catalog-pin-missing"
-  | "catalog-pin-conflict"
-  | "execution-unavailable";
+export type DashboardBadge = "execution-unavailable";
 
 export type MilestoneDTO = { milestone: string; target: string | null; status: string | null };
 
@@ -229,13 +211,14 @@ export type WorkflowPlanDTO = {
   progress: string | null;
   phase: string | null;
   doneAt: string | null;
-  catalogPinRevision: number | null;
-  catalog: CatalogIdentityDTO | null;
+  /** Git commit the row's frozen inputs were pinned to, when the plan was prepared. */
+  inputPinCommit: string | null;
+  document: DocumentIdentityDTO | null;
   leases: LeaseDTO[];
   badges: DashboardBadge[];
 };
 
-/** One workflow: the execution projection joined to its catalog identity by id. */
+/** One workflow: the execution projection joined to the Git document that carries it. */
 export type WorkflowDTO = {
   id: string;
   type: string;
@@ -251,7 +234,7 @@ export type WorkflowDTO = {
     target: string | null;
   };
   activeRegistration: boolean;
-  catalog: CatalogIdentityDTO | null;
+  document: DocumentIdentityDTO | null;
   plans: WorkflowPlanDTO[];
   badges: DashboardBadge[];
 };
@@ -265,7 +248,7 @@ export type WorkflowListDTO = { items: WorkflowDTO[]; total: number; terminalUnr
 
 export type IterationPlanDTO = {
   planId: string;
-  catalog: CatalogIdentityDTO | null;
+  document: DocumentIdentityDTO | null;
   /** The projection's plan row, when a workflow carries one for this plan. */
   execution: {
     workflowId: string;
@@ -274,7 +257,7 @@ export type IterationPlanDTO = {
     phase: string | null;
     doneAt: string | null;
   } | null;
-  catalogPinRevision: number | null;
+  inputPinCommit: string | null;
   badges: DashboardBadge[];
 };
 
@@ -289,27 +272,23 @@ export type IterationGateStep = 1 | 2 | 3 | 4;
  * The iteration's EXECUTION lifecycle, derived from its iteration workflow
  * (contract C1): `active` while the workflow is active-registered, the
  * projected terminal status otherwise, and the literal `"none"` when the
- * iteration has no projected workflow row at all. Catalog lifecycle stays a
- * separate fact on `catalog.lifecycle`.
+ * iteration has no projected workflow row at all.
  */
 export type IterationExecutionLifecycle = "active" | "completed" | "stopped" | "failed" | "none";
 
 /**
- * One iteration. Membership comes from the catalog -- plan and document
- * membership is disclosed even before any workflow starts -- and the execution
- * projection only adds the compass and the plan execution overlay.
+ * One iteration. Its identity is the compass document Git discovery finds under
+ * `{ITERATION_DIR}`; plan membership is the compass frontmatter's own record,
+ * and the execution projection only adds the execution overlay.
  */
 export type IterationDTO = {
   iterationId: string;
-  catalog: CatalogIdentityDTO | null;
+  document: DocumentIdentityDTO | null;
   compass: CompassDTO | null;
   workflow: { id: string; status: string; phase: string | null; activeRegistration: boolean } | null;
   /** Execution lifecycle from the workflow (C1): `"none"` when there is no workflow row. */
   executionLifecycle: IterationExecutionLifecycle;
-  /** Catalog project ids the iteration is linked `belongs-to`, sorted (C4). */
-  projects: string[];
   plans: IterationPlanDTO[];
-  documents: CatalogIdentityDTO[];
   /**
    * The furthest step the store proves, or null for two causes: the iteration
    * records no compass, or no execution projection has been published. The
@@ -319,21 +298,17 @@ export type IterationDTO = {
   badges: DashboardBadge[];
 };
 
-/**
- * `attribution` discloses whether a project's iteration scoping has a source
- * at all: `absent` + zero scoped rows is "this store attributes no iteration to
- * a project", `present` + zero scoped rows is "nothing here yet".
- */
-export type IterationListDTO = { items: IterationDTO[]; total: number; attribution: "present" | "absent" };
+export type IterationListDTO = { items: IterationDTO[]; total: number };
 
 /** One project and its current open-issue count. A registered project row carries its identity; an issue-only fallback row does not invent one. */
 export type ProjectListItem = {
-  project: Pick<CatalogIdentityDTO, "id" | "title" | "description"> & {
+  project: {
+    id: string;
+    title: string;
+    description: string | null;
     lifecycle: DocumentLifecycle | null;
     kind?: "project";
-    rootKind?: StoreRootKind;
     relativePath?: string | null;
-    documentKind?: CatalogDocumentKind | null;
     revision?: number;
     registeredAt?: string | null;
     updatedAt?: string | null;
@@ -403,8 +378,6 @@ export type OverviewDTO = {
   residuals: OverviewMember<{ open: number; bySeverity: ResidualCounts }>;
   /** The resolved project's milestone grouping. */
   milestones: OverviewMember<MilestoneRead>;
-  /** The resolved project's latest iteration, carrying `gateStep`. */
-  latestIteration: OverviewMember<IterationDTO | null>;
   /** The dated issue flow with its own incomplete-history disclosure. */
   issueFlow: OverviewMember<IssueFlow>;
 };
@@ -659,23 +632,12 @@ export async function withStoreRead<T>(context: StoreContext, query: StoreReadQu
             : { asOf: null, code: executionCode };
       const projection = executionHandle === null ? unobservedProjection() : readProjectionFor(executionHandle);
 
-      const result = query.run({ collaboration: collaborationHandle, remote: remoteView, execution: executionHandle });
+      const result = query.run({ context, collaboration: collaborationHandle, remote: remoteView, execution: executionHandle });
       const withGap: CollaborationObservation | null =
         collaboration !== null && result.collaborationGap !== undefined && collaboration.completeness !== "unavailable"
           ? { ...collaboration, completeness: "partial", code: result.collaborationGap }
           : collaboration;
       const storeRevision = withGap !== null && withGap.completeness !== "unavailable" ? withGap.revision : null;
-      const catalogRow =
-        executionHandle === null
-          ? undefined
-          : (executionHandle.db.prepare("select catalog_revision from store_meta where id = 1").get() as
-              | { catalog_revision?: unknown }
-              | undefined);
-      const catalogRevision = executionHandle !== null
-        ? integer(catalogRow?.catalog_revision)
-        : withGap !== null && withGap.completeness !== "unavailable"
-          ? withGap.catalogRevision
-          : null;
 
       if (collaborationHandle !== null) collaborationHandle.db.exec("commit");
       if (executionHandle !== null) executionHandle.db.exec("commit");
@@ -683,7 +645,6 @@ export async function withStoreRead<T>(context: StoreContext, query: StoreReadQu
         data: result.data,
         projection,
         storeRevision,
-        catalogRevision,
         collaboration:
           withGap ??
           (scope === null
@@ -1478,56 +1439,44 @@ function readIssueFlow(db: StoreDb, projectId: string | undefined): IssueFlow {
 }
 
 // ---------------------------------------------------------------------------
-// Catalog joins (read-only, no filesystem probe)
+// Git document identity (discovery reads the corpus directly)
 // ---------------------------------------------------------------------------
 
-const IDENTITY_COLUMNS =
-  "kind, id, title, description, root_kind, relative_path, document_kind, lifecycle, revision, registered_at, updated_at";
-
-type IdentityRow = {
-  kind: CatalogEntityKind;
-  id: string;
-  title: string;
-  description: string | null;
-  root_kind: StoreRootKind;
-  relative_path: string;
-  document_kind: CatalogDocumentKind | null;
-  lifecycle: DocumentLifecycle;
-  revision: number;
-  registered_at: string;
-  updated_at: string;
-};
-
-function toIdentity(row: IdentityRow): CatalogIdentityDTO {
+function toDocumentIdentity(summary: DocumentSummary): DocumentIdentityDTO {
   return {
-    kind: row.kind,
-    id: row.id,
-    title: row.title,
-    description: row.description,
-    rootKind: row.root_kind,
-    relativePath: row.relative_path,
-    documentKind: row.document_kind,
-    lifecycle: row.lifecycle,
-    revision: row.revision,
-    registeredAt: row.registered_at,
-    updatedAt: row.updated_at,
+    path: summary.path,
+    commit: summary.commit,
+    sha256: summary.sha256,
+    title: summary.title,
+    documentKind: summary.documentKind,
   };
 }
 
-function identityToken(kind: string, id: string): string {
-  return `${kind}\u0000${id}`;
+/** The iteration id a compass belongs to: the directory that holds it. */
+function iterationOfCompass(path: string): string {
+  const parts = path.split("/");
+  return parts[parts.length - 2] ?? path;
 }
 
-function catalogIdentities(db: StoreDb | null, keys: readonly CatalogKey[]): Map<string, CatalogIdentityDTO> {
-  const found = new Map<string, CatalogIdentityDTO>();
-  if (db === null || keys.length === 0) return found;
-  const tuples = keys.map(() => "(?, ?)").join(", ");
-  const params = keys.flatMap((key) => [key.kind, key.id]);
-  const rows = db
-    .prepare(`select ${IDENTITY_COLUMNS} from catalog_entities where (kind, id) in (values ${tuples})`)
-    .all(...params) as IdentityRow[];
-  for (const row of rows) found.set(identityToken(row.kind, row.id), toIdentity(row));
-  return found;
+/** Compass documents keyed by the iteration directory that holds them. */
+function iterationDocuments(context: StoreContext): Map<string, DocumentIdentityDTO> {
+  const byId = new Map<string, DocumentIdentityDTO>();
+  for (const summary of listDocuments(context, { rootKinds: ["iterations"] })) {
+    if (summary.documentKind !== "compass") continue;
+    const iterationId = iterationOfCompass(summary.path);
+    if (!byId.has(iterationId)) byId.set(iterationId, toDocumentIdentity(summary));
+  }
+  return byId;
+}
+
+/** Plan documents keyed by plan id (the file name without its extension). */
+function planDocuments(context: StoreContext): Map<string, DocumentIdentityDTO> {
+  const byId = new Map<string, DocumentIdentityDTO>();
+  for (const summary of listDocuments(context, { rootKinds: ["plans"] })) {
+    const planId = (summary.path.split("/").pop() ?? summary.path).replace(/\.md$/i, "");
+    if (!byId.has(planId)) byId.set(planId, toDocumentIdentity(summary));
+  }
+  return byId;
 }
 
 function readProjectListOn(db: StoreDb): ProjectListDTO {
@@ -1567,9 +1516,7 @@ function readProjectListOn(db: StoreDb): ProjectListDTO {
             id: row.id,
             title: row.title,
             description: row.description,
-            rootKind: "projects" as const,
             relativePath: row.relative_path,
-            documentKind: null,
             lifecycle: row.lifecycle ?? "active",
             revision: row.revision ?? 1,
             registeredAt: row.registered_at,
@@ -1585,12 +1532,12 @@ function readProjectList(sources: StoreReadSources): ProjectListDTO {
 }
 
 /**
- * One project's catalog row, or `null` when no catalog row backs that id.
+ * One project row, or `null` when no project backs that id.
  *
  * Scoped to the requested id by construction: an unreadable SIBLING project cannot turn
  * this answer into a refusal, which is what a whole-list lookup would do in remote mode.
  */
-export async function readProjectCatalogRow(
+export async function readProjectRow(
   context: StoreContext,
   projectId: string,
 ): Promise<ProjectListDTO["items"][number] | null> {
@@ -1598,7 +1545,7 @@ export async function readProjectCatalogRow(
   return envelope.data;
 }
 
-/** see packages/engine/src/store-read.ts - a single-project catalog read: collaboration only. */
+/** see packages/engine/src/store-read.ts - a single-project read: collaboration only. */
 function queryProjectRow(projectId: string): StoreReadQuery<ProjectListDTO["items"][number] | null> {
   return {
     view: "projects",
@@ -1614,7 +1561,7 @@ function queryProjectRow(projectId: string): StoreReadQuery<ProjectListDTO["item
   };
 }
 
-/** see packages/engine/src/store-read.ts - `null` when no catalog row backs the id. */
+/** see packages/engine/src/store-read.ts - `null` when no project row backs the id. */
 function projectRowOn(db: StoreDb, projectId: string): ProjectListDTO["items"][number] | null {
   const row = db
     .prepare(
@@ -1644,9 +1591,7 @@ function projectRowOn(db: StoreDb, projectId: string): ProjectListDTO["items"][n
       id: row.id,
       title: row.title,
       description: row.description,
-      rootKind: "projects",
       relativePath: row.relative_path,
-      documentKind: null,
       lifecycle: row.lifecycle,
       revision: row.revision,
       registeredAt: row.registered_at,
@@ -1661,42 +1606,6 @@ function remoteProjectRow(view: RemoteReadView, projectId: string): ProjectListD
   return remoteProjectListItem(view, projectId);
 }
 
-
-/** Project membership per catalog entity (`belongs-to` → project). */
-function projectMembership(db: StoreDb | null): Map<string, Set<string>> {
-  const membership = new Map<string, Set<string>>();
-  if (db === null) return membership;
-  const rows = db
-    .prepare("select from_kind, from_id, to_id from catalog_links where relation = 'belongs-to' and to_kind = 'project'")
-    .all() as Array<{ from_kind: string; from_id: string; to_id: string }>;
-  for (const row of rows) {
-    const token = identityToken(row.from_kind, row.from_id);
-    const projects = membership.get(token) ?? new Set<string>();
-    projects.add(row.to_id);
-    membership.set(token, projects);
-  }
-  return membership;
-}
-
-/** Whether ANY iteration is linked `belongs-to` a project (IA §5 empty vs absent). */
-function iterationAttribution(db: StoreDb | null): IterationListDTO["attribution"] {
-  if (db === null) return "absent";
-  const linked = db
-    .prepare(
-      "select 1 as linked from catalog_links where relation = 'belongs-to' and from_kind = 'iteration' and to_kind = 'project' limit 1",
-    )
-    .get();
-  return linked === undefined ? "absent" : "present";
-}
-
-function belongsTo(
-  membership: ReadonlyMap<string, ReadonlySet<string>>,
-  kind: string,
-  id: string,
-  projectId: string,
-): boolean {
-  return membership.get(identityToken(kind, id))?.has(projectId) ?? false;
-}
 
 // ---------------------------------------------------------------------------
 // Projection rows (current generation)
@@ -1724,7 +1633,7 @@ type ProjectedPlanRow = {
   progress: string | null;
   phase: string | null;
   done_at: string | null;
-  catalog_pin_revision: number | null;
+  input_pin_commit: string | null;
 };
 
 type ProjectedLeaseRow = {
@@ -1776,7 +1685,7 @@ function readGeneratedRows(db: StoreDb): GeneratedRows {
       .all(generation) as ProjectedWorkflowRow[],
     plans: db
       .prepare(
-        "select workflow_id, plan_id, status, progress, phase, done_at, catalog_pin_revision from projection_plans where generation = ? " +
+        "select workflow_id, plan_id, status, progress, phase, done_at, input_pin_commit from projection_plans where generation = ? " +
           "order by workflow_id asc, plan_id asc",
       )
       .all(generation) as ProjectedPlanRow[],
@@ -1795,27 +1704,22 @@ function readGeneratedRows(db: StoreDb): GeneratedRows {
   };
 }
 
-/** Catalog kind of a workflow's own identity: an iteration registers as one. */
-function workflowCatalogKey(workflow: { id: string; type: string }): CatalogKey {
-  return { kind: workflow.type === "iteration" ? "iteration" : "plan", id: workflow.id };
-}
-
-function planBadges(plan: ProjectedPlanRow, catalog: CatalogIdentityDTO | null): DashboardBadge[] {
-  const badges: DashboardBadge[] = [];
-  if (catalog === null) badges.push("catalog-missing");
-  if (plan.catalog_pin_revision === null) badges.push("catalog-pin-missing");
-  else if (catalog !== null && catalog.revision !== plan.catalog_pin_revision) badges.push("catalog-pin-conflict");
-  return badges;
+/** The Git document that carries a workflow: its compass for an iteration, its plan file otherwise. */
+function workflowDocument(
+  workflow: { id: string; type: string },
+  compasses: Map<string, DocumentIdentityDTO>,
+  plans: Map<string, DocumentIdentityDTO>,
+): DocumentIdentityDTO | null {
+  return (workflow.type === "iteration" ? compasses.get(workflow.id) : plans.get(workflow.id)) ?? null;
 }
 
 function toWorkflowDTO(
   row: ProjectedWorkflowRow,
-  plans: ProjectedPlanRow[],
+  planRows: ProjectedPlanRow[],
   leases: ProjectedLeaseRow[],
-  identities: Map<string, CatalogIdentityDTO>,
+  compasses: Map<string, DocumentIdentityDTO>,
+  plans: Map<string, DocumentIdentityDTO>,
 ): WorkflowDTO {
-  const catalog = identities.get(identityToken(workflowCatalogKey(row).kind, row.id)) ?? null;
-  const badges: DashboardBadge[] = catalog === null ? ["catalog-missing"] : [];
   return {
     id: row.id,
     type: row.type,
@@ -1831,35 +1735,32 @@ function toWorkflowDTO(
       target: row.branch_target,
     },
     activeRegistration: row.active_registration === 1,
-    catalog,
-    plans: plans.map((plan) => {
-      const planCatalog = identities.get(identityToken("plan", plan.plan_id)) ?? null;
-      return {
-        workflowId: plan.workflow_id,
-        planId: plan.plan_id,
-        status: plan.status,
-        progress: plan.progress,
-        phase: plan.phase,
-        doneAt: plan.done_at,
-        catalogPinRevision: plan.catalog_pin_revision,
-        catalog: planCatalog,
-        leases: leases
-          // Scope by the projection's own (workflow_id, plan_id) key: the same
-          // plan id can execute under two workflows, and a plan row must only
-          // ever attach its own workflow's leases.
-          .filter((lease) => lease.workflow_id === row.id && lease.plan_id === plan.plan_id)
-          .map((lease) => ({
-            workflowId: lease.workflow_id,
-            planId: lease.plan_id,
-            kind: lease.kind === "integration-merge" ? ("integration-merge" as const) : ("execution" as const),
-            holder: lease.holder,
-            worktreePath: lease.worktree_path,
-            expiresAt: lease.expires_at,
-          })),
-        badges: planBadges(plan, planCatalog),
-      };
-    }),
-    badges,
+    document: workflowDocument(row, compasses, plans),
+    plans: planRows.map((plan) => ({
+      workflowId: plan.workflow_id,
+      planId: plan.plan_id,
+      status: plan.status,
+      progress: plan.progress,
+      phase: plan.phase,
+      doneAt: plan.done_at,
+      inputPinCommit: plan.input_pin_commit,
+      document: plans.get(plan.plan_id) ?? null,
+      leases: leases
+        // Scope by the projection's own (workflow_id, plan_id) key: the same
+        // plan id can execute under two workflows, and a plan row must only
+        // ever attach its own workflow's leases.
+        .filter((lease) => lease.workflow_id === row.id && lease.plan_id === plan.plan_id)
+        .map((lease) => ({
+          workflowId: lease.workflow_id,
+          planId: lease.plan_id,
+          kind: lease.kind === "integration-merge" ? ("integration-merge" as const) : ("execution" as const),
+          holder: lease.holder,
+          worktreePath: lease.worktree_path,
+          expiresAt: lease.expires_at,
+        })),
+      badges: [],
+    })),
+    badges: [],
   };
 }
 
@@ -1897,8 +1798,6 @@ function readWorkflowList(
   filters: DashboardFilters,
 ): WorkflowListDTO {
   const db = executionSource(sources);
-  const projectId = text(filters.projectId);
-  const membership = projectMembership(db);
   const terminal = readTerminalState(db);
   const { limit, offset } = paging(filters.limit, filters.offset);
   const generated = readGeneratedRows(db);
@@ -1916,26 +1815,16 @@ function readWorkflowList(
     plansByWorkflow.set(plan.workflow_id, list);
   }
 
-  // The projection has no project column: membership is the catalog's own
-  // `belongs-to` relation, on the workflow row or on one of its plan rows.
-  // The list's rows stay ACTIVE-REGISTERED only (C3): the projection now also
-  // carries terminal iteration workflows for the iteration views, and the
+  // The list's rows stay ACTIVE-REGISTERED only (C3): the projection also
+  // carries terminal iteration workflows for the iteration views, so the
   // membership rule is stated here rather than inherited from the row set.
-  const scoped = generated.workflows.filter((workflow) => {
-    if (!workflow.active_registration) return false;
-    if (projectId === null) return true;
-    if (belongsTo(membership, workflowCatalogKey(workflow).kind, workflow.id, projectId)) return true;
-    return (plansByWorkflow.get(workflow.id) ?? []).some((plan) => belongsTo(membership, "plan", plan.plan_id, projectId));
-  });
-
+  const scoped = generated.workflows.filter((workflow) => workflow.active_registration);
   const page = scoped.slice(offset, offset + limit);
-  const identities = catalogIdentities(db, [
-    ...page.map(workflowCatalogKey),
-    ...page.flatMap((workflow) => (plansByWorkflow.get(workflow.id) ?? []).map((plan) => ({ kind: "plan" as const, id: plan.plan_id }))),
-  ]);
+  const compasses = iterationDocuments(sources.context);
+  const plans = planDocuments(sources.context);
   return {
     items: page.map((workflow) =>
-      toWorkflowDTO(workflow, plansByWorkflow.get(workflow.id) ?? [], generated.leases, identities),
+      toWorkflowDTO(workflow, plansByWorkflow.get(workflow.id) ?? [], generated.leases, compasses, plans),
     ),
     total: scoped.length,
     ...(terminal.unregistered.length === 0 ? {} : { terminalUnregistered: terminal.unregistered }),
@@ -1950,54 +1839,12 @@ function readWorkflowDetail(sources: StoreReadSources, filters: DashboardFilters
   const workflow = generated.workflows.find((row) => row.id === id);
   if (workflow === undefined) return null;
   const plans = generated.plans.filter((plan) => plan.workflow_id === id);
-  const identities = catalogIdentities(db, [
-    workflowCatalogKey(workflow),
-    ...plans.map((plan) => ({ kind: "plan" as const, id: plan.plan_id })),
-  ]);
-  return toWorkflowDTO(workflow, plans, generated.leases, identities);
+  return toWorkflowDTO(workflow, plans, generated.leases, iterationDocuments(sources.context), planDocuments(sources.context));
 }
 
 // ---------------------------------------------------------------------------
 // Iteration views
 // ---------------------------------------------------------------------------
-
-/** Catalog plan rows that belong to an iteration, keyed by iteration id. */
-function iterationPlanIds(db: StoreDb | null): Map<string, string[]> {
-  const byIteration = new Map<string, string[]>();
-  if (db === null) return byIteration;
-  const rows = db
-    .prepare(
-      "select from_id as planId, to_id as iterationId from catalog_links " +
-        "where relation = 'belongs-to' and from_kind = 'plan' and to_kind = 'iteration'",
-    )
-    .all() as Array<{ planId: string; iterationId: string }>;
-  for (const row of rows) {
-    const list = byIteration.get(row.iterationId) ?? [];
-    list.push(row.planId);
-    byIteration.set(row.iterationId, list);
-  }
-  for (const list of byIteration.values()) list.sort();
-  return byIteration;
-}
-
-/** Catalog document rows linked `documents` from an iteration, keyed by iterator id. */
-function iterationDocumentIds(db: StoreDb | null): Map<string, string[]> {
-  const byIteration = new Map<string, string[]>();
-  if (db === null) return byIteration;
-  const rows = db
-    .prepare(
-      "select from_id as iterationId, to_id as documentId from catalog_links " +
-        "where relation = 'documents' and from_kind = 'iteration' and to_kind = 'document'",
-    )
-    .all() as Array<{ iterationId: string; documentId: string }>;
-  for (const row of rows) {
-    const list = byIteration.get(row.iterationId) ?? [];
-    list.push(row.documentId);
-    byIteration.set(row.iterationId, list);
-  }
-  for (const list of byIteration.values()) list.sort();
-  return byIteration;
-}
 
 /** The one compass row per iteration; first row wins, so a duplicated compass row keeps first-match semantics. */
 function compassesByIteration(generated: GeneratedRows): Map<string, ProjectedCompassRow> {
@@ -2009,21 +1856,18 @@ function compassesByIteration(generated: GeneratedRows): Map<string, ProjectedCo
 }
 
 /**
- * The iteration's plan membership (C2): the de-duplicated, sorted union of the
- * compass frontmatter `plans:` ids and the catalog `plan belongs-to iteration`
- * links. The compass is the authored membership record; the link is its
- * registration projection — neither side alone is the answer.
+ * The iteration's plan membership (C2): the de-duplicated, sorted ids of the
+ * compass frontmatter `plans:` list. The compass is the authored membership
+ * record, and Git owns both sides, so no second registration exists.
  */
 function iterationMembershipPlanIds(
   compassByIteration: Map<string, ProjectedCompassRow>,
-  linkIds: ReadonlyMap<string, readonly string[]>,
   iterationIds: readonly string[],
 ): Map<string, string[]> {
   const merged = new Map<string, string[]>();
   for (const iterationId of iterationIds) {
     const compassRow = compassByIteration.get(iterationId);
-    const mergedIds = new Set([...(linkIds.get(iterationId) ?? []), ...parseJsonArray<string>(compassRow?.plans_json)]);
-    merged.set(iterationId, [...mergedIds].sort());
+    merged.set(iterationId, [...new Set(parseJsonArray<string>(compassRow?.plans_json))].sort());
   }
   return merged;
 }
@@ -2048,21 +1892,17 @@ function executionLifecycleOf(workflowRow: ProjectedWorkflowRow | undefined): It
 
 function composeIteration(
   iterationId: string,
-  catalog: CatalogIdentityDTO | null,
+  document: DocumentIdentityDTO | null,
   generated: GeneratedRows,
   compassRow: ProjectedCompassRow | undefined,
   planIds: readonly string[],
-  documentIds: readonly string[],
-  identities: Map<string, CatalogIdentityDTO>,
-  projects: readonly string[],
+  planDocs: Map<string, DocumentIdentityDTO>,
 ): IterationDTO {
   const badges: DashboardBadge[] = [];
-  if (catalog === null) badges.push("catalog-missing");
   if (generated.generation === null) badges.push("execution-unavailable");
   const workflowRow = generated.workflows.find((row) => row.id === iterationId && row.type === "iteration");
 
   const plans: IterationPlanDTO[] = planIds.map((planId) => {
-    const planCatalog = identities.get(identityToken("plan", planId)) ?? null;
     // Scope by the projection's own (workflow_id, plan_id) key: the
     // iteration's own row wins, and a plan not yet executing under the
     // iteration may still surface its dedicated plan-workflow row
@@ -2071,19 +1911,12 @@ function composeIteration(
     const executionRow =
       generated.plans.find((plan) => plan.plan_id === planId && plan.workflow_id === iterationId) ??
       generated.plans.find((plan) => plan.plan_id === planId && plan.workflow_id === planId);
-    const planBadges: DashboardBadge[] = [];
-    if (planCatalog === null) planBadges.push("catalog-missing");
     if (executionRow === undefined) {
-      planBadges.push("execution-unavailable");
-      return { planId, catalog: planCatalog, execution: null, catalogPinRevision: null, badges: planBadges };
-    }
-    if (executionRow.catalog_pin_revision === null) planBadges.push("catalog-pin-missing");
-    else if (planCatalog !== null && planCatalog.revision !== executionRow.catalog_pin_revision) {
-      planBadges.push("catalog-pin-conflict");
+      return { planId, document: planDocs.get(planId) ?? null, execution: null, inputPinCommit: null, badges: ["execution-unavailable"] };
     }
     return {
       planId,
-      catalog: planCatalog,
+      document: planDocs.get(planId) ?? null,
       execution: {
         workflowId: executionRow.workflow_id,
         status: executionRow.status,
@@ -2091,14 +1924,14 @@ function composeIteration(
         phase: executionRow.phase,
         doneAt: executionRow.done_at,
       },
-      catalogPinRevision: executionRow.catalog_pin_revision,
-      badges: planBadges,
+      inputPinCommit: executionRow.input_pin_commit,
+      badges: [],
     };
   });
 
   return {
     iterationId,
-    catalog,
+    document,
     compass:
       compassRow === undefined
         ? null
@@ -2121,12 +1954,7 @@ function composeIteration(
           },
     // C1: the execution lifecycle derives here and nowhere else.
     executionLifecycle: executionLifecycleOf(workflowRow),
-    projects: [...projects],
     plans,
-    documents: documentIds.flatMap((documentId) => {
-      const document = identities.get(identityToken("document", documentId));
-      return document === undefined ? [] : [document];
-    }),
     gateStep: gateStepOf(compassRow?.status, plans),
     badges,
   };
@@ -2165,50 +1993,28 @@ function gateStepOf(
   return plans.length > 0 && plans.every((plan) => plan.execution?.status === "Done") ? 3 : 2;
 }
 
-function iterationCatalogRows(db: StoreDb): CatalogIdentityDTO[] {
-  return (db
-    .prepare(`select ${IDENTITY_COLUMNS} from catalog_entities where kind = 'iteration' order by title asc, id asc`)
-    .all() as IdentityRow[]).map(toIdentity);
+/** Discovered compasses, ordered by title and then by iteration id. */
+function orderedIterations(context: StoreContext): Array<[string, DocumentIdentityDTO]> {
+  return [...iterationDocuments(context).entries()].sort((left, right) => {
+    if (left[1].title !== right[1].title) return left[1].title < right[1].title ? -1 : 1;
+    return left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0;
+  });
 }
 
 function readIterationList(sources: StoreReadSources, filters: DashboardFilters): IterationListDTO {
   const db = executionSource(sources);
   const { limit, offset } = paging(filters.limit, filters.offset);
   const generated = readGeneratedRows(db);
-  const projectId = text(filters.projectId);
-  const membership = projectMembership(db);
-  const catalogRows = iterationCatalogRows(db).filter(
-    (row) => projectId === null || belongsTo(membership, "iteration", row.id, projectId),
-  );
-
+  const all = orderedIterations(sources.context);
   const compassByIteration = compassesByIteration(generated);
-  const planIds = iterationMembershipPlanIds(compassByIteration, iterationPlanIds(db), catalogRows.map((row) => row.id));
-  const documentIds = iterationDocumentIds(db);
-  const page = catalogRows.slice(offset, offset + limit);
-  const identities = catalogIdentities(db, [
-    ...page.map((row) => ({ kind: "iteration" as const, id: row.id })),
-    ...page.flatMap((row) => (planIds.get(row.id) ?? []).map((planId) => ({ kind: "plan" as const, id: planId }))),
-    ...page.flatMap((row) => (documentIds.get(row.id) ?? []).map((documentId) => ({ kind: "document" as const, id: documentId }))),
-  ]);
+  const planIds = iterationMembershipPlanIds(compassByIteration, all.map(([iterationId]) => iterationId));
+  const planDocs = planDocuments(sources.context);
+  const page = all.slice(offset, offset + limit);
   return {
-    items: page.map((row) =>
-      composeIteration(
-        row.id,
-        identities.get(identityToken("iteration", row.id)) ?? null,
-        generated,
-        compassByIteration.get(row.id),
-        planIds.get(row.id) ?? [],
-        documentIds.get(row.id) ?? [],
-        identities,
-        // The list filter already matches ANY linked project (C4): the same
-        // belongs-to membership is disclosed per row, sorted.
-        [...(membership.get(identityToken("iteration", row.id)) ?? [])].sort(),
-      ),
+    items: page.map(([iterationId, document]) =>
+      composeIteration(iterationId, document, generated, compassByIteration.get(iterationId), planIds.get(iterationId) ?? [], planDocs),
     ),
-    total: catalogRows.length,
-    // One list-level disclosure: whether ANY iteration is attributed to a
-    // project, so a project's empty Iterations feature can tell a fact from a gap.
-    attribution: iterationAttribution(db),
+    total: all.length,
   };
 }
 
@@ -2217,18 +2023,11 @@ function readIterationDetail(sources: StoreReadSources, filters: DashboardFilter
   const iterationId = requireId(filters, "iteration-detail");
   const generated = readGeneratedRows(db);
   const compassByIteration = compassesByIteration(generated);
-  const planIds = iterationMembershipPlanIds(compassByIteration, iterationPlanIds(db), [iterationId]).get(iterationId) ?? [];
-  const documentIds = iterationDocumentIds(db).get(iterationId) ?? [];
+  const document = iterationDocuments(sources.context).get(iterationId) ?? null;
   const compassRow = compassByIteration.get(iterationId);
-  const identities = catalogIdentities(db, [
-    { kind: "iteration", id: iterationId },
-    ...planIds.map((planId) => ({ kind: "plan" as const, id: planId })),
-    ...documentIds.map((documentId) => ({ kind: "document" as const, id: documentId })),
-  ]);
-  const catalog = identities.get(identityToken("iteration", iterationId)) ?? null;
-  if (catalog === null && compassRow === undefined) return null;
-  const projects = [...(projectMembership(db).get(identityToken("iteration", iterationId)) ?? [])].sort();
-  return composeIteration(iterationId, catalog, generated, compassRow, planIds, documentIds, identities, projects);
+  if (document === null && compassRow === undefined) return null;
+  const planIds = iterationMembershipPlanIds(compassByIteration, [iterationId]).get(iterationId) ?? [];
+  return composeIteration(iterationId, document, generated, compassRow, planIds, planDocuments(sources.context));
 }
 
 // ---------------------------------------------------------------------------
@@ -2273,10 +2072,6 @@ function readOverview(sources: StoreReadSources, filters: DashboardFilters): Ove
         : remote === null
           ? member(() => readMilestonesOn(collaborationDb as StoreDb, projectId))
           : member(() => remoteMilestones(remote, projectId)),
-    latestIteration:
-      projectId === null
-        ? { state: "not-applicable", reason: "no project resolves for this read" }
-        : projected(() => readLatestIteration(sources, projectId)),
     issueFlow:
       remote === null
         ? member(() => readIssueFlow(collaborationDb as StoreDb, projectId ?? undefined))
@@ -2323,24 +2118,4 @@ function readResidualCounts(db: StoreDb): { open: number; bySeverity: ResidualCo
   }
   const open = bySeverity.critical + bySeverity.high + bySeverity.medium + bySeverity.low + bySeverity.nit;
   return { open, bySeverity };
-}
-
-/**
- * The project's latest iteration: newest compass start date, falling back to
- * the catalog's own update, with the id ascending on a tie.
- */
-function readLatestIteration(sources: StoreReadSources, projectId: string): IterationDTO | null {
-  // shortcut: the winner is picked from the 200-row page. upgrade: read the
-  // whole iteration list, if a project ever exceeds that.
-  const list = readIterationList(sources, { projectId, limit: 200 });
-  let latest: IterationDTO | null = null;
-  let latestKey = "";
-  for (const item of list.items) {
-    const key = item.compass?.startedAt ?? item.catalog?.updatedAt ?? "";
-    if (latest === null || key > latestKey || (key === latestKey && item.iterationId < latest.iterationId)) {
-      latest = item;
-      latestKey = key;
-    }
-  }
-  return latest;
 }

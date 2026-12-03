@@ -9,7 +9,6 @@ import {
 import { resolveCollaborationLocation, assertSelectionUnchanged, type CollaborationLocation } from "./collaboration-identity.js";
 import {
   conflictMerged,
-  normalizeRetiredDocumentKind,
   REMOTE_SCOPE_TTL_MS,
   type ProviderProjectScope,
   type RemoteIssue,
@@ -26,7 +25,6 @@ import {
   type ProviderOnlyIssue,
   type Severity,
 } from "./issue.js";
-import type { DocumentKind } from "./documents.js";
 import { MilestoneError, type MilestoneNamesRead, type MilestoneRead, type ProjectMilestoneDTO } from "./milestone-store.js";
 import { StoreError, type StoreContext } from "./store-db.js";
 
@@ -63,8 +61,9 @@ export type RemoteReadView = Readonly<{
   phase: "active" | "draining";
   projectIds: readonly string[];
   projects: ReadonlyMap<string, RemoteProjectEvidence>;
+  /** Collaboration `projects` rows this lane holds; a selected project without one answers its own id. */
+  projectRows: ReadonlyMap<string, RemoteProjectIdentity>;
   revision: number;
-  catalogRevision: number;
 }>;
 
 type StoredEvidenceRow = {
@@ -166,6 +165,27 @@ export async function openRemoteReadView(
       state?: unknown;
       resolved_by?: unknown;
     }>;
+    // Project identity is collaboration `projects` authority, not snapshot content: a cache
+    // admitted at the pre-projects inventory holds no table and answers the selector's ids.
+    const projectRows = new Map<string, RemoteProjectIdentity>();
+    const projectTable = handle.db
+      .prepare("select count(*) as n from sqlite_master where type = 'table' and name = 'projects'")
+      .get() as { n?: number } | undefined;
+    if (projectTable?.n) {
+      const stored = handle.db
+        .prepare("select project_id, title, description, lifecycle, revision from projects")
+        .all() as Array<Record<string, unknown>>;
+      for (const row of stored) {
+        if (typeof row.project_id !== "string" || row.project_id === "") continue;
+        projectRows.set(row.project_id, {
+          id: row.project_id,
+          title: typeof row.title === "string" && row.title !== "" ? row.title : row.project_id,
+          description: typeof row.description === "string" ? row.description : null,
+          lifecycle: row.lifecycle === "archived" || row.lifecycle === "superseded" ? row.lifecycle : "active",
+          revision: typeof row.revision === "number" ? row.revision : 1,
+        });
+      }
+    }
     handle.db.exec("commit");
     assertSelectionUnchanged(context, location);
     const byProject = new Map(rows.map((row) => [row.project_key, row]));
@@ -241,8 +261,8 @@ export async function openRemoteReadView(
       phase: selection.phase,
       projectIds: requested,
       projects,
+      projectRows,
       revision: evidence.reduce((sum, entry) => sum + entry.revision, 0),
-      catalogRevision: evidence.reduce((sum, entry) => sum + entry.revision, 0),
     };
   } finally {
     handle.close();
@@ -306,11 +326,7 @@ function snapshotOf(raw: string | null, projectId: string): RemoteSnapshot | nul
       `The stored observation for project ${projectId} is not a complete project snapshot; this cache cannot serve it. Nothing was read.`,
     );
   }
-  // see packages/engine/src/collaboration-remote-read.ts - // invariant: A cache admitted BEFORE the retirement can still hold `documentKind: "roadmap"`. The read
-  // normalizes it to `other` at the same identity - id, revision and registration are untouched - so no
-  // surface serves the retired value, and the read is not refused over history the store cannot rewrite
-  // (a remote cache is derived observation state, re-bootstrapped rather than migrated in place).
-  return normalizeRetiredDocumentKind(parsed as RemoteSnapshot);
+  return parsed as RemoteSnapshot;
 }
 
 /** The exact project set one scope needs; a repository/plan scope needs every selected project. */
@@ -436,7 +452,6 @@ export function remoteCollaborationObservation(
       asOf,
       authority: { repoKey: view.repoKey, mode: "remote", storeId: view.storeId, epoch: view.epoch },
       revision,
-      catalogRevision: revision,
       code: gap.code ?? "collaboration.observation-incomplete",
     };
   }
@@ -446,7 +461,6 @@ export function remoteCollaborationObservation(
     asOf,
     authority: { repoKey: view.repoKey, mode: "remote", storeId: view.storeId, epoch: view.epoch },
     revision,
-    catalogRevision: revision,
   };
 }
 
@@ -933,10 +947,10 @@ export function remoteIssueFlow(view: RemoteReadView, projectId?: string) {
 }
 
 // see packages/engine/src/collaboration-remote-read.ts - // ---------------------------------------------------------------------------
-// note: Catalog, projects and milestones
+// note: Projects and milestones
 // ---------------------------------------------------------------------------
 
-/** note: The project identity a snapshot carries; the document catalog is execution authority in every mode. */
+/** note: Project identity as collaboration `projects` records it. */
 export type RemoteProjectIdentity = Readonly<{
   id: string;
   title: string;
@@ -946,19 +960,17 @@ export type RemoteProjectIdentity = Readonly<{
 }>;
 
 /**
- * The project identities among the admitted project snapshots. Project rows are the ONE document
- * kind a remote read needs: issue, iteration, plan and document rows are execution authority.
- * A duplicate project id keeps the first observation; a conflict was already refused by ingest.
+ * The project identities of the requested selected projects: a stored `projects` row when the
+ * lane holds one, its own id when the selector names a project the lane never registered.
+ * An id outside the selected projects is not an identity this checkout can answer.
  */
 export function remoteProjectIdentities(view: RemoteReadView, projectIds: readonly string[]): RemoteProjectIdentity[] {
-  const byId = new Map<string, RemoteProjectIdentity>();
-  for (const entry of requireRemoteProjects(view, projectIds)) {
-    for (const row of entry.snapshot?.project.catalogEntities ?? []) {
-      if (row.kind !== "project" || byId.has(row.id)) continue;
-      byId.set(row.id, { id: row.id, title: row.title, description: row.description, lifecycle: row.lifecycle, revision: row.revision });
-    }
-  }
-  return [...byId.values()];
+  const selected = new Set(view.projectIds);
+  return projectIds
+    .filter((projectId) => selected.has(projectId))
+    .map((projectId) =>
+      view.projectRows.get(projectId) ?? { id: projectId, title: projectId, description: null, lifecycle: "active" as const, revision: 1 },
+    );
 }
 
 /** note: The project roll-up over MStar subjects; an unmarked issue never counts as an open finding. */
@@ -967,9 +979,9 @@ export function remoteProjectList(view: RemoteReadView): {
   total: number;
 } {
   const evidence = requireRemoteProjects(view);
-  const catalog = remoteProjectIdentities(view, view.projectIds);
+  const identities = remoteProjectIdentities(view, view.projectIds);
   const items = evidence.map((entry) => {
-    const identity = catalog.find((row) => row.id === entry.projectId);
+    const identity = identities.find((row) => row.id === entry.projectId);
     const openIssues = (entry.snapshot?.issues ?? []).filter(
       (issue) => issue.mstar !== null && dispositionOf(entry.projectId, issue) === "open",
     ).length;
@@ -987,11 +999,13 @@ export function remoteProjectList(view: RemoteReadView): {
   return { items, total: items.length };
 }
 
-/** see docs/specs/architecture/collaboration-authority.md — portable catalog identity, else the bound project id fallback. */
+/** see docs/specs/architecture/collaboration-authority.md — the stored project row, else the selected project id. */
 export function remoteProjectListItem(
   view: RemoteReadView,
   projectId: string,
 ): { project: { id: string; title: string; description: string | null; lifecycle: "active" | "archived" | "superseded" | null }; openIssues: number } {
+  // The selector gate: an id outside the selected projects has no evidence, so no row either.
+  requireRemoteProjects(view, [projectId]);
   const identity = remoteProjectIdentities(view, [projectId]).find((row) => row.id === projectId);
   const evidence = view.projects.get(projectId);
   const openIssues =

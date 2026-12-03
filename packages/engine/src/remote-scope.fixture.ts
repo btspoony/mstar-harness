@@ -224,7 +224,7 @@ function mstarIssue(check: ScopeCheck, overrides: Record<string, unknown> = {}):
   };
 }
 
-/** note: A complete fixture scope: project binding, milestone, roadmap, portable catalog and both issues. */
+/** note: A complete fixture scope: project binding, milestone and both issues. */
 export function completeSnapshot(check: ScopeCheck = positiveCheck()): RemoteSnapshot {
   return {
     asOf: new Date(Date.parse(check.checkedAt) - 5_000).toISOString(),
@@ -244,13 +244,6 @@ export function completeSnapshot(check: ScopeCheck = positiveCheck()): RemoteSna
           createdAt: FIXTURE_AT,
           updatedAt: FIXTURE_AT,
         },
-      ],
-      catalogEntities: [
-        { kind: "project", id: REMOTE_IDS.projectId, title: "Fixture project", description: null, documentKind: null, lifecycle: "active", revision: 1 },
-        { kind: "plan", id: "plan-1", title: "Plan one", description: "d", documentKind: null, lifecycle: "active", revision: 1 },
-      ],
-      catalogLinks: [
-        { fromKind: "plan", fromId: "plan-1", relation: "belongs-to", toKind: "project", toId: REMOTE_IDS.projectId, ordinal: 0 },
       ],
     },
     issues: [
@@ -304,10 +297,6 @@ export function secondSnapshot(check: ScopeCheck, coverage: "complete" | "partia
     project: {
       ...base.project,
       milestones: [],
-      catalogEntities: [
-        { kind: "project", id: check.projectId, title: "Fixture project two", description: null, documentKind: null, lifecycle: "active", revision: 1 },
-      ],
-      catalogLinks: [],
     },
     issues: [
       {

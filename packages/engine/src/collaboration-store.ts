@@ -1513,7 +1513,6 @@ export type CollaborationObservation = Readonly<{ scope: CollaborationScope }> &
         asOf: string;
         authority: CollaborationStamp;
         revision: number;
-        catalogRevision: number;
         source?: "local" | "remote";
         selectorCommit?: string;
         generation?: number;
@@ -1524,7 +1523,6 @@ export type CollaborationObservation = Readonly<{ scope: CollaborationScope }> &
         asOf: string;
         authority: CollaborationStamp;
         revision: number;
-        catalogRevision: number;
         code: string;
         source?: "local" | "remote";
         selectorCommit?: string;
@@ -4286,20 +4284,18 @@ export function readCollaborationObservation(
   scope: CollaborationScope,
 ): CompleteCollaborationObservation {
   const asOf = new Date().toISOString();
-  const withCatalog = hasCatalogRevision(handle.db);
-  const row = handle.db
-    .prepare("select revision" + (withCatalog ? ", catalog_revision" : "") + " from collaboration_meta where id = 1")
-    .get() as { revision?: unknown; catalog_revision?: unknown } | undefined;
+  const row = handle.db.prepare("select revision from collaboration_meta where id = 1").get() as
+    | { revision?: unknown }
+    | undefined;
   const revision = row?.revision;
-  const catalogRevision = withCatalog ? row?.catalog_revision : 0;
-  if (typeof revision !== "number" || !Number.isInteger(revision) || typeof catalogRevision !== "number" || !Number.isInteger(catalogRevision)) {
+  if (typeof revision !== "number" || !Number.isInteger(revision)) {
     throw new StoreError(
       "collaboration.unreadable",
       "The collaboration authority has no readable revision counters; this read cannot state the snapshot it answered at.",
     );
   }
   const { repoKey, mode, storeId, epoch } = handle.authority;
-  return { scope, completeness: "complete", asOf, authority: { repoKey, mode, storeId, epoch }, revision, catalogRevision };
+  return { scope, completeness: "complete", asOf, authority: { repoKey, mode, storeId, epoch }, revision };
 }
 
 /**

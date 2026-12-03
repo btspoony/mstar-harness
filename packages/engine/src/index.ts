@@ -113,8 +113,6 @@ export type {
   ProviderProjectScope,
   RemoteAvailability,
   RemoteBindResult,
-  RemoteCatalogEntity,
-  RemoteCatalogLink,
   RemoteConfirmedEffect,
   RemoteMilestone,
   RemoteMstarIssue,
@@ -425,9 +423,6 @@ export {
   taskReportExists,
 } from "./sdd.js";
 export type {
-  CatalogCompletenessGap,
-  CatalogCompletenessReport,
-  CatalogCompletenessRoot,
   CompassDoc,
   PhaseGateOptions,
   PhaseGateResult,
@@ -435,14 +430,12 @@ export type {
   SnapshotDoc,
 } from "./iteration.js";
 export {
-  assertCatalogCompleteness,
   evaluatePhaseGate,
   evaluatePostMergeCloseFromExecutionAuthority,
   readRegisteredWorkflowFromExecutionAuthority,
   parseCompassFrontmatter,
   parseCompassFrontmatterText,
   pushCadenceProbe,
-  readCatalogCompleteness,
   validateCompassFrontmatter,
 } from "./iteration.js";
 export type {
@@ -603,10 +596,11 @@ export {
   KNOWLEDGE_REQUIRED_FIELDS,
   KNOWLEDGE_RESOLUTION_TYPES,
   KNOWLEDGE_SEVERITIES,
-  assertKnowledgeCatalogCompleteness,
+  assertKnowledgeDocumentCompleteness,
   compoundRefreshScope,
   referenceExists,
   scopeGuard,
+  validateSchemaFields,
   validateSchemaYaml,
 } from "./compound.js";
 export type { ReferenceCheckResult } from "./compound.js";
@@ -1159,8 +1153,8 @@ export {
 // (`packages/cli/src/store-read.ts`) and for the dashboard consumers; no
 // producer surface is changed.
 export type {
-  CatalogIdentityDTO,
   CompassDTO,
+  DocumentIdentityDTO,
   DashboardBadge,
   DashboardFilters,
   DashboardView,
@@ -1198,7 +1192,7 @@ export {
   queryIssueFlow,
   queryOpenIssueRollup,
   readExecutionSource,
-  readProjectCatalogRow,
+  readProjectRow,
   resolveCurrentAuthority,
   resolveExecutionReadRoute,
   withStoreRead,

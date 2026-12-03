@@ -65,6 +65,8 @@ export type DocumentSummary = {
 };
 
 export type DocumentDetail = DocumentSummary & {
+  /** The fenced frontmatter text as written; empty when the document has no fence. */
+  frontmatterText: string;
   frontmatter: JsonObject;
   body: string;
 };
@@ -188,8 +190,8 @@ export function getDocument(context: StoreContext, ref: DocumentRef): DocumentDe
   if (read === null) {
     throw new DocumentError("document.unreadable", `${ref.rootKind}:${ref.path} is not a readable regular file; fix filesystem access and retry`);
   }
-  const { summary, frontmatter, body } = describe(ref.rootKind, target, read, git);
-  return { ...summary, frontmatter, body };
+  const { summary, frontmatterText, frontmatter, body } = describe(ref.rootKind, target, read, git);
+  return { ...summary, frontmatterText, frontmatter, body };
 }
 
 /** The already-resolved absolute root of one document corpus. */
@@ -324,9 +326,9 @@ function describe(
   absolute: string,
   read: DocumentRead,
   git: RootGit | null,
-): { summary: DocumentSummary; frontmatter: JsonObject; body: string } {
+): { summary: DocumentSummary; frontmatterText: string; frontmatter: JsonObject; body: string } {
   const path = documentPath(absolute, git);
-  const { frontmatter, body } = parseDocument(read.text, path);
+  const { frontmatterText, frontmatter, body } = parseDocument(read.text, path);
   const name = basename(absolute);
   const commit = git !== null && git.commit !== null && git.tracked.has(path) && !git.changed.has(path) ? git.commit : null;
   const summary: DocumentSummary = {
@@ -341,7 +343,7 @@ function describe(
   if (description !== null) summary.description = description;
   const lifecycle = lifecycleOf(frontmatter);
   if (lifecycle !== undefined) summary.lifecycle = lifecycle;
-  return { summary, frontmatter, body };
+  return { summary, frontmatterText, frontmatter, body };
 }
 
 function documentPath(absolute: string, git: RootGit | null): string {
@@ -351,14 +353,14 @@ function documentPath(absolute: string, git: RootGit | null): string {
   return rel === "" || rel.startsWith("..") || isAbsolute(rel) ? posix : rel.split(sep).join("/");
 }
 
-function parseDocument(text: string, label: string): { frontmatter: JsonObject; body: string } {
+function parseDocument(text: string, label: string): { frontmatterText: string; frontmatter: JsonObject; body: string } {
   const { frontmatter, body, fenced } = extractFrontmatterAndBody(text);
-  if (!fenced) return { frontmatter: {}, body };
+  if (!fenced) return { frontmatterText: "", frontmatter: {}, body };
   try {
-    return { frontmatter: parseDocumentFrontmatter(frontmatter, label), body };
+    return { frontmatterText: frontmatter, frontmatter: parseDocumentFrontmatter(frontmatter, label), body };
   } catch {
     // A malformed block must not hide the document: its path and body still derive it.
-    return { frontmatter: {}, body };
+    return { frontmatterText: frontmatter, frontmatter: {}, body };
   }
 }
 
