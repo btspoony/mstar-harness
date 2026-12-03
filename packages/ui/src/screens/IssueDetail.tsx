@@ -138,7 +138,7 @@ export function IssueDetail(props: IssueDetailProps) {
             </h1>
             <div className={"detail-meta"}>
               {/* The prototype's six segments: the store id, the project that owns it, the
-                  severity, the kind, the disposition, then the catalog revision. Dot +
+                  severity, the kind, the disposition, then the issue revision. Dot +
                   literal enum + weight: never colour alone. */}
               <span className={"mono"}>{record.value.id}</span>
               <span aria-hidden="true">·</span>

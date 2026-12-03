@@ -77,10 +77,10 @@ function screens(copy: Copy) {
   const workflowDetail: WorkflowDetailCopy = {
     ...copy.workflowDetail,
     absence: {
-      "not-applicable": { ...copy.state["not-applicable"], heading: copy.workflowDetail.catalogHeading },
-      absent: { ...copy.state.absent, heading: copy.workflowDetail.catalogHeading },
-      empty: { ...copy.state.empty, heading: copy.workflowDetail.catalogHeading },
-      unavailable: { ...copy.state.unavailable, heading: copy.workflowDetail.catalogHeading },
+      "not-applicable": { ...copy.state["not-applicable"], heading: copy.workflowDetail.documentHeading },
+      absent: { ...copy.state.absent, heading: copy.workflowDetail.documentHeading },
+      empty: { ...copy.state.empty, heading: copy.workflowDetail.documentHeading },
+      unavailable: { ...copy.state.unavailable, heading: copy.workflowDetail.documentHeading },
     },
   };
   const iterations: IterationsCopy = {
@@ -92,8 +92,8 @@ function screens(copy: Copy) {
   };
   const iterationDetail: IterationDetailCopy = {
     ...copy.iterationDetail,
-    unavailable: { ...copy.state.unavailable, heading: copy.iterationDetail.catalogHeading },
-    absent: { ...copy.state.absent, heading: copy.iterationDetail.catalogHeading },
+    unavailable: { ...copy.state.unavailable, heading: copy.iterationDetail.documentHeading },
+    absent: { ...copy.state.absent, heading: copy.iterationDetail.documentHeading },
   };
   const projects: ProjectsCopy = {
     ...copy.projects,

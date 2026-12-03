@@ -48,7 +48,6 @@ import {
   initializeStore,
   openStore,
   readExecutionState,
-  registerCatalogEntity,
   registerProject,
 } from '@mstar-harness/engine'
 import type { ExecutionCaller, ExecutionContext } from '@mstar-harness/engine'
@@ -116,17 +115,6 @@ async function seedExecutionAuthority(
   handle.close()
   let token = (await readExecutionState({ harnessDir })).token
   for (const workflow of workflows) {
-    await registerCatalogEntity(
-      { harnessDir },
-      {
-        kind: 'plan',
-        id: workflow.planId,
-        title: `${workflow.planId} title`,
-        rootKind: 'plans',
-        relativePath: `plans/${workflow.planId}.md`,
-      },
-      { operationId: `register-${workflow.planId}`, actor: 'catalog.spec' },
-    )
     const receipt = await createExecutionWorkflow(
       {
         harnessDir,

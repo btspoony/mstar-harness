@@ -23,7 +23,7 @@ type Move = "none" | "always" | "store" | "catalog" | "projection";
  */
 function server(move: Move) {
   let requests = 0;
-  const versions = { store: 1, catalog: 1, projection: 1 };
+  const versions = { store: 1, projection: 1 };
   const fetchImpl = (async (url: string) => {
     requests += 1;
     if (move === "always" ? requests > 1 : move !== "none" && requests === 2) {
@@ -35,7 +35,6 @@ function server(move: Move) {
     const envelope = {
       data: { items, total: COUNT },
       storeRevision: versions.store,
-      catalogRevision: versions.catalog,
       projection: { generation: versions.projection, freshness: "fresh" },
     };
     return new Response(JSON.stringify(envelope), { status: 200, headers: { "content-type": "application/json" } });
@@ -55,7 +54,7 @@ describe("a list read is one snapshot", () => {
     expect(requests()).toBe(3);
   });
 
-  for (const move of ["store", "catalog", "projection"] as const) {
+  for (const move of ["store", "projection"] as const) {
     test(`a \`${move}\` change between pages restarts the read`, async () => {
       const { fetchImpl, requests } = server(move);
       const result = await readAllListPages(fetchImpl, path);
@@ -84,7 +83,6 @@ describe("a list read is one snapshot", () => {
       const envelope = {
         data: { items, total: COUNT },
         storeRevision: 1,
-        catalogRevision: 1,
         projection: { observed: true, generation: 1, freshness: "current" },
         collaboration: {
           scope: { kind: "query", key: `issues:*:open:*:*:${PAGE}:${offset}` },
@@ -92,7 +90,6 @@ describe("a list read is one snapshot", () => {
           asOf: "2026-11-21T00:00:00.000Z",
           authority: { repoKey: "github.com/acme/repo", mode: "local", storeId: requests === 1 ? "store-a" : "store-b", epoch: 1 },
           revision: 1,
-          catalogRevision: 1,
         },
         execution: null,
       };
@@ -113,7 +110,6 @@ describe("a list read is one snapshot", () => {
       const envelope = {
         data: { items, total: COUNT },
         storeRevision: 4,
-        catalogRevision: 2,
         projection: { observed: false, generation: null, freshness: "unavailable" },
         collaboration: {
           scope: { kind: "query", key: `issues:*:open:*:*:${PAGE}:${offset}` },
@@ -121,7 +117,6 @@ describe("a list read is one snapshot", () => {
           asOf: "2026-11-21T00:00:00.000Z",
           authority: { repoKey: "github.com/acme/repo", mode: "local", storeId: "store-a", epoch: 1 },
           revision: 4,
-          catalogRevision: 2,
         },
         execution: null,
       };
@@ -147,7 +142,6 @@ describe("a list read is one snapshot", () => {
       const envelope = {
         data: { items, total: COUNT },
         storeRevision: 1,
-        catalogRevision: 1,
         projection: { observed: false, generation: null, freshness: "unavailable" },
         collaboration: {
           scope: { kind: "query", key: "issues:*:open:*:*:2:0" },
@@ -155,7 +149,6 @@ describe("a list read is one snapshot", () => {
           asOf: "2026-11-21T00:00:00.000Z",
           authority: { repoKey: "github.com/acme/repo", mode: "local", storeId: "store-a", epoch: 1 },
           revision: 1,
-          catalogRevision: 1,
           code: "catalog.discovery.missing-plan",
         },
         execution: null,
@@ -175,7 +168,6 @@ describe("a list read is one snapshot", () => {
       const envelope = {
         data: { items, total: COUNT },
         storeRevision: 1,
-        catalogRevision: 1,
         projection: { observed: false, generation: null, freshness: "unavailable" },
         collaboration: {
           scope: { kind: "query", key: `issues:*:open:*:*:${PAGE}:${offset}` },
@@ -183,7 +175,6 @@ describe("a list read is one snapshot", () => {
           asOf: "2026-11-21T00:00:00.000Z",
           authority: { repoKey: "github.com/acme/repo", mode: "local", storeId: "store-a", epoch: 1 },
           revision: 1,
-          catalogRevision: 1,
         },
         execution: null,
       };
@@ -210,7 +201,6 @@ describe("pagination source stamp", () => {
       const envelope = {
         data: { items, total: COUNT },
         storeRevision: 3,
-        catalogRevision: 2,
         projection: {
           observed: false,
           generation: null,
@@ -227,7 +217,6 @@ describe("pagination source stamp", () => {
             epoch: move === "epoch" && moved ? 2 : 1,
           },
           revision: 3,
-          catalogRevision: 2,
         },
         execution: null,
       };

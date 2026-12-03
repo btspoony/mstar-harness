@@ -47,15 +47,12 @@ const gate = 4 as IterationDTO["gateStep"];
 const iteration = (over: Partial<IterationDTO> = {}): IterationDTO =>
   ({
     iterationId: "iter-1",
-    catalog: null,
+    document: null,
     compass: null,
     workflow: null,
-    // The engine DTO's own members (dashboard plan): the execution lifecycle and
-    // the catalog projects the iteration belongs to.
+    // The engine DTO's own member (dashboard plan): the execution lifecycle.
     executionLifecycle: "active",
-    projects: ["engine"],
     plans: [],
-    documents: [],
     badges: [],
     gateStep: gate,
     ...over,
@@ -64,12 +61,10 @@ const iteration = (over: Partial<IterationDTO> = {}): IterationDTO =>
 const listEnvelope = (
   items: IterationDTO[],
   total: number,
-  attribution: IterationListDTO["attribution"] = "present",
   generation: number | null = 7,
 ): ReadEnvelope<IterationListDTO> => ({
-  data: { items, total, attribution } as IterationListDTO,
+  data: { items, total } as IterationListDTO,
   storeRevision: 1224,
-  catalogRevision: 9,
   projection: { ...projection, generation },
   collaboration: null,
   execution: null,
@@ -81,17 +76,15 @@ const partialObservation = {
   asOf: "2026-11-21T00:00:00.000Z",
   authority: { repoKey: "github.com/acme/repo", mode: "local" as const, storeId: "store-a", epoch: 1 },
   revision: 3,
-  catalogRevision: 1,
   code: "collaboration.observation-incomplete",
 };
 
 const renderList = (
   items: IterationDTO[],
   total: number,
-  attribution: IterationListDTO["attribution"] = "present",
   generation: number | null = 7,
 ): string => {
-  const outcome = iterationsOutcome({ status: "ready", envelope: listEnvelope(items, total, attribution, generation) });
+  const outcome = iterationsOutcome({ status: "ready", envelope: listEnvelope(items, total, generation) });
   if (outcome.kind !== "ready") throw new Error("expected a ready list");
   return renderToStaticMarkup(
     createElement(Iterations, { model: outcome.model, copy: iterationsCopy(copyFor("en")) }),
@@ -99,10 +92,11 @@ const renderList = (
 };
 
 describe("the list read", () => {
-  test("the path scopes by project and pages, so the list's filters see every row", () => {
-    expect(iterationsPath(null)).toBe("/api/iterations?limit=200&offset=0");
-    expect(iterationsPath("engine")).toBe("/api/iterations?limit=200&offset=0&project=engine");
-    expect(iterationsPath("engine", 200)).toBe("/api/iterations?limit=200&offset=200&project=engine");
+  test("the path pages store-wide and never sends a project filter", () => {
+    expect(iterationsPath()).toBe("/api/iterations?limit=200&offset=0");
+    expect(iterationsPath(200)).toBe("/api/iterations?limit=200&offset=200");
+    // Iterations carry no project relation; the engine refuses the filter.
+    expect(iterationsPath(0)).not.toContain("project=");
     expect(iterationDetailPath("iter/1")).toBe("/api/iterations/iter%2F1");
   });
 
@@ -121,7 +115,7 @@ describe("the list read", () => {
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       )) as unknown as typeof fetch;
-    const result = await readIterations(gapped, null);
+    const result = await readIterations(gapped);
     expect(result.status).toBe("error");
     if (result.status !== "error") return;
     expect(result.message).toContain("collaboration.not-initialized");
@@ -137,46 +131,35 @@ describe("the list read", () => {
   });
 
   test("outcome 2 — no generation is unavailable, never 'nothing here'", () => {
-    const html = renderList([], 0, "present", null);
+    const html = renderList([], 0, null);
     expect(html).toContain('data-ms-absence="unavailable"');
     expect(html).not.toContain('data-ms-absence="empty"');
     expect(html).not.toContain('data-ms-absence="absent"');
   });
 
-  test("the two attribution empties are two different pages", () => {
-    // `present` with no rows: this project has none.
-    const none = renderList([], 0, "present");
-    // `absent` with no rows: the store attributes no iteration to any project.
-    const notAttributed = renderList([], 0, "absent");
+  test("a store with no iterations has exactly one empty arm", () => {
+    const none = renderList([], 0);
     expect(none).toContain('data-ms-absence="empty"');
     expect(none).not.toContain('data-ms-absence="absent"');
-    expect(notAttributed).toContain('data-ms-absence="absent"');
-    expect(notAttributed).not.toContain('data-ms-absence="empty"');
-    expect(none).not.toBe(notAttributed);
-  });
-
-  test("the read's scope statement travels with the rows", () => {
-    expect(renderList([iteration()], 1, "present")).toContain("Iterations are attributed to projects.");
-    expect(renderList([iteration()], 1, "absent")).toContain("No iteration is attributed to any project.");
   });
 
   test("outcome 3 — a whole-read failure mounts no list", async () => {
     const failing = (async () => {
       throw new Error("connection refused");
     }) as unknown as typeof fetch;
-    const result = await readIterations(failing, null);
+    const result = await readIterations(failing);
     expect(result.status).toBe("error");
     expect(iterationsOutcome(result).kind).toBe("failed");
   });
 
-  test("the list carries no document inventory; the detail has one", () => {
-    // The prototype's iteration detail has a Documents panel (`design-v1.html`) and its
-    // plan table a `Documents` column on the list — but the list row carries the *count*,
-    // not an inventory, and the ids and revision counters stay off it.
+  test("the list carries no catalog inventory, project membership or counters", () => {
     const html = renderList([iteration()], 1);
-    for (const removed of ["milestone id", "revision counter", "dossier"]) {
-      expect(html.toLowerCase()).not.toContain(removed);
+    // No catalog columns: no document count, no project membership, no attribution line.
+    for (const removed of ["<th", "data-ms-attribution", "revision"]) {
+      if (removed !== "<th") expect(html).not.toContain(removed);
     }
+    expect(html).not.toContain(">Documents<");
+    expect(html).not.toContain(">Projects<");
   });
 
   test("a row without a compass says so instead of inventing a step", () => {
@@ -189,7 +172,7 @@ describe("the detail read", () => {
   test("outcome 1 — a readable iteration renders its gate position", () => {
     const outcome = iterationDetailOutcome({
       status: "ready",
-      envelope: { data: iteration(), storeRevision: 1, catalogRevision: 1, projection },
+      envelope: { data: iteration(), storeRevision: 1, projection },
     });
     expect(outcome.kind).toBe("ready");
     if (outcome.kind !== "ready") return;
@@ -210,7 +193,7 @@ describe("the detail read", () => {
   test("a null payload WITH no generation is unavailable — not a 404", () => {
     const outcome = iterationDetailOutcome({
       status: "ready",
-      envelope: { data: null, storeRevision: 1, catalogRevision: 1, projection: { ...projection, generation: null } },
+      envelope: { data: null, storeRevision: 1, projection: { ...projection, generation: null } },
     });
     expect(outcome.kind).toBe("ready");
     if (outcome.kind !== "ready") return;
@@ -220,7 +203,7 @@ describe("the detail read", () => {
   test("a null payload WITH a published generation is absent", () => {
     const outcome = iterationDetailOutcome({
       status: "ready",
-      envelope: { data: null, storeRevision: 1, catalogRevision: 1, projection },
+      envelope: { data: null, storeRevision: 1, projection },
     });
     expect(outcome.kind).toBe("ready");
     if (outcome.kind !== "ready") return;
@@ -258,7 +241,6 @@ describe("the detail read", () => {
         JSON.stringify({
           data: iteration(),
           storeRevision: 1,
-          catalogRevision: 1,
           projection,
           collaboration: partialObservation,
           execution: null,
@@ -284,7 +266,7 @@ describe("the detail read", () => {
   test("the three outcomes are distinct presentations", () => {
     const ok = iterationDetailOutcome({
       status: "ready",
-      envelope: { data: iteration(), storeRevision: 1, catalogRevision: 1, projection },
+      envelope: { data: iteration(), storeRevision: 1, projection },
     });
     const absent = iterationDetailOutcome({ status: "absent" });
     const failed = iterationDetailOutcome({ status: "error", message: "refused" });

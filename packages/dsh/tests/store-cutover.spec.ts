@@ -1,23 +1,19 @@
 /**
- * store-cutover.spec.ts — the dsh host's issue/catalog authority cutover.
+ * store-cutover.spec.ts — the dsh host's issue-authority cutover.
  *
  * Every case runs against the REAL engine: a real `node:sqlite` database
- * created by `initializeStore`, real migrations, real catalog/issue rows
- * written through the domain verbs (`captureIssue` / `linkIssue` /
- * `registerCatalogEntity`) and, where a pending registration is needed, the
- * real catalog-registration journal entered through the real registration
- * writer (failure injected at the REAL artifact-store write boundary, never a
- * mocked reader). Nothing is mocked and no fixture echoes a canned reader
- * result — the assertions read what the host actually renders and gates.
+ * created by `initializeStore`, real migrations, real issue rows written
+ * through the domain verbs (`captureIssue` / `linkIssue`), discovered document
+ * files on disk and the real dsh readers and gates. Nothing is mocked and no
+ * fixture echoes a canned reader result — the assertions read what the host
+ * actually renders and gates.
  *
  * What the cutover has to prove (task brief §Proof):
- * 1. DB issue AND catalog data is visible with NO live index and NO live
- *    register on disk — the readers never fall back to either.
+ * 1. DB issue data and discovered documents are visible with NO live index
+ *    and NO live register on disk — the readers never fall back to either.
  * 2. A stale/unavailable PROJECTION is distinguished from a current one.
  * 3. A runtime refusal (below-floor / missing capability) is NOT rendered as
  *    empty findings, and never passes a closure gate.
- * 4. A pending catalog registration refuses dispatch, while an
- *    uninitialized/staged store (pre-activation) does not.
  * 5. The current phase and the plan rows' recorded scope still come from the JSON execution authority.
  */
 import { execFileSync } from 'node:child_process'
@@ -30,14 +26,11 @@ import {
 
   StoreError,
   assertStoreRuntimeSupported,
-  createFsStore,
   detectStoreRuntime,
   ensureCollaborationAuthority,
   initializeStore,
   openStore,
   probeCollaborationAuthority,
-  registerCatalogEntity,
-  registerShippedCatalogExecution,
   setArtifactStore,
 } from '@mstar-harness/engine'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
@@ -45,7 +38,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { readDshStatusEmission } from '@mstar-harness/engine'
 import { buildCatalogPayload, buildCatalogPayloadWithStore } from '../src/gates/catalog.ts'
 import { StatusVetoError, validateStatusValue } from '../src/gates/status.ts'
-import { bootApp, planFrontMatter, collaborationDbPathAt, seedActiveWorkflow, seedHarness, seedKnowledgeDoc, seedOpenIssue, seedStagedCollaboration, seedStore, v2Register, v2ResidualEntry, v2Root, v2Snapshot, v2SnapshotWithPlans, v2WorkflowEntry, type BootResult } from './harness.ts'
+import { bootApp, collaborationDbPathAt, seedActiveWorkflow, seedHarness, seedKnowledgeDoc, seedOpenIssue, seedStagedCollaboration, seedStore, v2Register, v2ResidualEntry, v2Root, v2Snapshot, v2SnapshotWithPlans, v2WorkflowEntry, type BootResult } from './harness.ts'
 import type { StatusGateAdvisory } from '../src/index.ts'
 
 let booted: BootResult | undefined
@@ -147,63 +140,12 @@ function stepPayload(messages: unknown[], cwd: string) {
 }
 
 
-/** The shipped plan-registration input (the real writer's own transport). */
-function planRegistration(harnessDir: string, operationId: string) {
-  return {
-    operationId,
-    actor: 'project-manager',
-    workflow: {
-      kind: 'plan' as const,
-      workflowId: 'wf-store',
-      options: {
-        harnessDir,
-        plan: { id: 'plan-a', title: 'Store cutover plan', file: 'plans/plan-a.md' },
-        deliveryKind: 'development' as const,
-        branchWork: 'feature/store-cutover',
-        branchTarget: 'main',
-        startedAt: '2026-09-19T00:00:00.000Z',
-      },
-    },
-  }
-}
-
-/**
- * Drive a REAL root-visible pending registration for `operationId`: another
- * writer takes the plan's catalog location after the reviewed delta was
- * prepared, so the execution half lands (snapshot + root entry) while the
- * publish refuses — exactly the crash window the journal exists for. The
- * refusal is asserted here: it is what leaves the operation pending.
- */
-async function seedPendingRegistration(harnessDir: string, operationId: string): Promise<void> {
-  await registerCatalogEntity({ harnessDir }, {
-    kind: 'plan',
-    id: 'plan-a',
-    title: 'Conflicting registration',
-    rootKind: 'plans',
-    relativePath: 'elsewhere.md',
-  }, { operationId: 'seed-conflict', actor: 'project-manager' })
-  // The registration derives id/title from the selected document (the plan
-  // document is the registered title source), so the declared plan file must
-  // exist and declare the registered title.
-  await mkdir(join(harnessDir, 'plans'), { recursive: true })
-  await writeFile(join(harnessDir, 'plans', 'plan-a.md'), planFrontMatter("plan-a", "# Store cutover plan\n"))
-  setArtifactStore(createFsStore(harnessDir))
-  await expect(
-    registerShippedCatalogExecution(
-      { harnessDir, caller: { sessionId: 'seed-conflict', role: 'coordinator', workflowId: 'wf-store' } },
-      planRegistration(harnessDir, operationId),
-    ),
-  ).rejects.toThrow(
-    /catalog\.duplicate/,
-  )
-}
-
 /* ===========================================================================
- * 1. The issue + catalog authority is visible with no live index/register
+ * 1. The issue authority is visible with no live index/register
  * ========================================================================== */
 
 describe('store cutover — the authority is the store, never the retired files', () => {
-  it('renders DB issues and the DB knowledge catalog with no register and no README index on disk', async () => {
+  it('renders DB issues and discovered knowledge documents with no register and no README index on disk', async () => {
     const { app, harnessDir } = await storeApp()
     // A v2 root + snapshot (the JSON execution authority) and NOTHING else: no
     // projects/<id>/residuals.json, no knowledge/README.md.
@@ -214,10 +156,8 @@ describe('store cutover — the authority is the store, never the retired files'
     await seedOpenIssue(harnessDir, { title: 'open high from the DB', severity: 'high', operationId: 'op-a' })
     await seedOpenIssue(harnessDir, { title: 'open nit from the DB', severity: 'nit', operationId: 'op-b' })
     await seedKnowledgeDoc(harnessDir, {
-      id: 'doc-conventions',
       relativePath: 'conventions/harness-context.md',
       title: 'Harness context',
-      operationId: 'op-doc-1',
     })
 
     const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
@@ -230,7 +170,7 @@ describe('store cutover — the authority is the store, never the retired files'
       ['I-000002', 'nit', 'open nit from the DB'],
     ])
     expect(state.project.openResiduals).toEqual(state.residuals)
-    // The knowledge digest came from the catalog table — no README.md exists.
+    // The digest came from discovery under the knowledge root — no README.md exists.
     expect(state.knowledge).toEqual({ docCount: 1, categories: ['conventions'] })
     expect(state.storeFacts?.kind).toBe('store')
     expect(state.storeFacts?.completeness).toBe('complete')
@@ -892,7 +832,7 @@ describe('collaboration host authority — source combinations and diagnostics',
     expect(state?.residualFindings).toBeNull()
   })
 
-  it('collaboration-only: registers retired without creating or implying an execution verdict', async () => {
+  it('collaboration-only: registers retired and the issue rollup reads without an execution verdict', async () => {
     const { app, harnessDir } = await appWithRoot('collaboration-host-collaboration-only')
     await ensureCollaborationAuthority({ harnessDir })
     await seedHarness(harnessDir, {
@@ -907,8 +847,10 @@ describe('collaboration host authority — source combinations and diagnostics',
     expect((register as StatusVetoError).violations.map((violation) => violation.code)).toEqual(['project.register.retired'])
 
     const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
-    expect(state?.storeFacts).toMatchObject({ kind: 'unavailable', completeness: 'unavailable', asOf: null, storeRevision: null })
-    expect(state?.storeFacts?.diagnostic).toContain('store.not-initialized')
+    // The issue rollup is the collaboration authority's own read; it answers
+    // without an execution store and projects no execution verdict.
+    expect(state?.storeFacts).toMatchObject({ kind: 'store', completeness: 'complete', projection: null, diagnostic: null })
+    expect(state?.storeFacts?.storeRevision).not.toBeNull()
   })
 
   it('hard and soft enforcement refuse a staged collaboration lane identically', async () => {

@@ -5,7 +5,7 @@
 // path the omp gate uses — the `gates` module of `@mstar-harness/engine`,
 // inlined into this file at build (see scripts/build-zcode-hooks.ts).
 //
-// Issue/catalog authority paths (issue-governance cutover G4b) are decided
+// Issue authority paths (issue-governance cutover G4b) are decided
 // BEFORE the document path and are NOT governed by `enforcement: hard`
 // (authority invariant, not document validity — omp/OpenCode refuse the same
 // two classes unconditionally): a `{HARNESS_DIR}/store.db` (`-wal`/`-shm`)
@@ -88,10 +88,10 @@ const SKILL_POINTER = "skill: mstar-artifacts/references/status-and-residuals.md
 const ENFORCEMENT_LINE =
   "Enforcement: hard \u2014 this repo opts in via .mstarc/compass; disable for this session with MSTAR_WRITE_GATE=off.";
 const AUTHORITY_LINE =
-  "Authority invariant (not the enforcement flag) \u2014 the issue/catalog authority is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";
+  "Authority invariant (not the enforcement flag) \u2014 the issue authority is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";
 
 // ---------------------------------------------------------------------------
-// G4b — issue/catalog authority paths (store.db + retired registers)
+// G4b — issue authority paths (store.db + retired registers)
 // ---------------------------------------------------------------------------
 
 /** Refusal codes, in the frozen store / `project.register.*` vocabulary. */
@@ -106,8 +106,8 @@ const EXECUTION_DIRECT_WRITE_CODE = "execution.direct-write-refused";
 /** A store whose absence positively identifies the PRE-activation state
  * (legacy register authority in force, issue contract §7): missing
  * (`store.not-initialized`) or staged (`store.not-active`). Every other
- * refusal leaves the authority state UNKNOWN and is refused (dsh G4a
- * `catalogRegistrationRefusal` exclusion list, mirrored). */
+ * refusal leaves the authority state UNKNOWN and is refused (the dsh
+ * store-authority gate keeps the same exclusion list, mirrored). */
 const PRE_ACTIVATION_CODES: readonly string[] = ["store.not-initialized", "store.not-active"];
 
 /**
@@ -185,10 +185,9 @@ function authorityViolation(code: string, message: string): ValidationResult {
 function storeDirectWriteRefusal(targetPath: string): ValidationResult {
   return authorityViolation(
     STORE_DIRECT_WRITE_CODE,
-    `${targetPath} is the issue/catalog authority database and is owned by the runtime \u2014 a direct hand write ` +
+    `${targetPath} is the issue authority database and is owned by the runtime \u2014 a direct hand write ` +
       "is refused (the schema and its WAL are managed in-process). Schema changes go through `mstar store " +
-      "init|upgrade|migrate`, findings through `mstar issue add|close`, catalog rows through `mstar catalog " +
-      "register|update`",
+      "init|upgrade|migrate`, findings through `mstar issue add|close`",
   );
 }
 

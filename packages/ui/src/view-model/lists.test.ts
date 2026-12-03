@@ -3,9 +3,9 @@
  * fact sets of IA §8.2.
  *
  * Each module's negative half is asserted here: no leases, no adoption rows, no
- * pin badges, no document inventory, no catalog revision. Those members still
- * exist on the DTOs and are carried-but-never-drawn; a transform that surfaced
- * them would let a screen render what the owner removed.
+ * join badges, no counters. Those members either stay on the DTOs and are
+ * carried-but-never-drawn, or no longer exist; a transform that surfaced them
+ * would let a screen render what the owner removed.
  */
 import { describe, expect, test } from "bun:test";
 import type { IterationDTO, IterationListDTO, MilestoneRead, ProjectListDTO, WorkflowDTO, WorkflowListDTO } from "@mstar-harness/engine";
@@ -22,18 +22,12 @@ const projection = (generation: number | null) => ({
   diagnostics: [],
 });
 
-const catalog = (over: Partial<NonNullable<WorkflowDTO["catalog"]>> = {}): NonNullable<WorkflowDTO["catalog"]> => ({
-  kind: "plan",
-  id: "p",
+const document = (over: Partial<NonNullable<WorkflowDTO["document"]>> = {}): NonNullable<WorkflowDTO["document"]> => ({
+  path: "plans/p.md",
+  commit: "0123456789abcdef",
+  sha256: "f".repeat(64),
   title: "A plan",
-  description: null,
-  rootKind: "plans",
-  relativePath: "p.md",
   documentKind: "plan",
-  lifecycle: "active",
-  revision: 3,
-  registeredAt: "2026-10-01T00:00:00.000Z",
-  updatedAt: "2026-10-02T00:00:00.000Z",
   ...over,
 });
 
@@ -47,7 +41,7 @@ const workflow = (over: Partial<WorkflowDTO> = {}): WorkflowDTO => ({
   updatedAt: "2026-10-25T05:00:00.000Z",
   branch: { base: "main", source: "w", integration: "w", target: "main" },
   activeRegistration: true,
-  catalog: null,
+  document: document({ path: "workflows/w.md", title: "Workflow document" }),
   plans: [
     {
       workflowId: "w",
@@ -56,8 +50,8 @@ const workflow = (over: Partial<WorkflowDTO> = {}): WorkflowDTO => ({
       progress: null,
       phase: "close",
       doneAt: "2026-10-19T00:00:00.000Z",
-      catalogPinRevision: 2,
-      catalog: catalog({ title: "Plan one" }),
+      inputPinCommit: "abc123",
+      document: document({ title: "Plan one" }),
       leases: [
         {
           workflowId: "w",
@@ -77,19 +71,19 @@ const workflow = (over: Partial<WorkflowDTO> = {}): WorkflowDTO => ({
       progress: "wiring",
       phase: "implement",
       doneAt: null,
-      catalogPinRevision: null,
-      catalog: null,
+      inputPinCommit: null,
+      document: null,
       leases: [],
-      badges: ["catalog-pin-missing"],
+      badges: [],
     },
   ],
-  badges: ["catalog-missing"],
+  badges: [],
   ...over,
 });
 
 const iteration = (over: Partial<IterationDTO> = {}): IterationDTO => ({
   iterationId: "iter-1",
-  catalog: catalog({ kind: "iteration", id: "iter-1", title: "An iteration", lifecycle: "active" }),
+  document: document({ path: "iterations/iter-1/delivery-compass.md", title: "An iteration", documentKind: "compass" }),
   compass: {
     iterationId: "iter-1",
     summary: "the summary",
@@ -102,15 +96,12 @@ const iteration = (over: Partial<IterationDTO> = {}): IterationDTO => ({
   plans: [
     {
       planId: "p1",
-      catalog: catalog(),
+      document: document({ title: "Plan one" }),
       execution: { workflowId: "w", status: "Done", progress: null, phase: "close", doneAt: "2026-10-19T00:00:00.000Z" },
-      catalogPinRevision: 2,
+      inputPinCommit: "abc123",
       badges: [],
     },
-    { planId: "p2", catalog: null, execution: null, catalogPinRevision: null, badges: [] },
-  ],
-  documents: [
-    catalog({ kind: "document", id: "doc-1", title: "A document", documentKind: "compass" }),
+    { planId: "p2", document: null, execution: null, inputPinCommit: null, badges: [] },
   ],
   badges: [],
   gateStep: 3,
@@ -129,14 +120,12 @@ describe("workflows", () => {
     expect(row.startedAt).toBe("2026-10-25 01:00");
   });
 
-  test("NEGATIVE: leases, adoption rows and pin badges are not surfaced", () => {
+  test("NEGATIVE: leases, adoption rows and join badges are not surfaced", () => {
     const row = workflowRow(workflow());
-    for (const removed of ["leases", "terminalUnregistered", "terminalAdoptions", "plans"]) {
+    for (const removed of ["leases", "terminalUnregistered", "terminalAdoptions", "plans", "badges"]) {
       expect(Object.keys(row)).not.toContain(removed);
     }
-    // The prototype's `Join badges` column renders these, so the row carries them.
-    expect(Object.keys(row)).toContain("badges");
-    // The one surviving badge is the reason a state is unavailable, not a chip.
+    // The one badge that exists is the reason a state is unavailable, not a chip.
     expect(row.executionUnavailableReason).toBeNull();
     expect(workflowRow(workflow({ badges: ["execution-unavailable"] })).executionUnavailableReason).not.toBeNull();
   });
@@ -167,12 +156,13 @@ describe("workflows", () => {
     expect(model.value.plans[0]).toMatchObject({ planId: "p1", title: "Plan one", status: "Done" });
     expect(model.value.plans[1]).toMatchObject({ planId: "p2", title: null, status: "InProgress", progress: "wiring" });
     // `pin` is carried now: the prototype's plan table has a Pin column, read from the
-    // DTO's `catalogPinRevision`. Leases stay on the workflow, not on a plan row, and the
+    // DTO's `inputPinCommit`. Leases stay on the workflow, not on a plan row, and the
     // join badges stay out.
     for (const removed of ["leases", "badges"]) {
       expect(Object.keys(model.value.plans[0] ?? {})).not.toContain(removed);
     }
     expect(model.value.plans[0] ?? {}).toHaveProperty("pin");
+    expect(model.value.plans[0]?.pin).toBe("abc123");
   });
 
   test("a null record is absent, and a failed read is unavailable", () => {
@@ -193,31 +183,18 @@ describe("iterations", () => {
     expect(row.plansTotal).toBe(2);
   });
 
-  test("NEGATIVE: no document inventory and no compass milestone list is surfaced", () => {
+  test("NEGATIVE: no document inventory, no project membership and no compass milestone list", () => {
     const row = iterationRow(iteration());
-    // `documents` is a count now (the prototype's `Documents` column); the rest stay out.
-    for (const removed of ["milestones", "revision", "counters"]) {
+    for (const removed of ["documents", "projects", "lifecycle", "milestones", "revision", "counters"]) {
       expect(Object.keys(row)).not.toContain(removed);
     }
-    expect(Object.keys(row)).toContain("documents");
+    // The compass document's own title is the row's title.
+    expect(row.title).toBe("An iteration");
   });
 
-  test("a project that attributes no iteration is absent, not empty", () => {
-    const data: IterationListDTO = { items: [], total: 0, attribution: "present" };
-    const absent = iterationListModel({
-      data: { ...data, attribution: "absent" } ,
-      projection: projection(3),
-    });
-    expect(absent.attribution).toBe("absent");
-    expect(absent.rows).toEqual({ kind: "absent" });
-  });
-
-  test("an attributing project with no rows is empty", () => {
-    const data: IterationListDTO = { items: [], total: 0, attribution: "present" };
-    const empty = iterationListModel({
-      data: { ...data, attribution: "present" } ,
-      projection: projection(3),
-    });
+  test("a store with no iterations is empty", () => {
+    const data: IterationListDTO = { items: [], total: 0 };
+    const empty = iterationListModel({ data, projection: projection(3) });
     expect(empty.rows).toEqual({ kind: "empty" });
   });
 
@@ -247,7 +224,7 @@ describe("iterations", () => {
 
 describe("projects", () => {
   const listItem = (id: string, openIssues: number, description: string | null): ProjectListDTO["items"][number] => ({
-    project: catalog({ kind: "project", id, title: id, lifecycle: "active", description }),
+    project: { id, title: id, lifecycle: "active", description },
     openIssues,
   });
 
@@ -268,7 +245,7 @@ describe("projects", () => {
     expect(projectRow(listItem("_default", 1, null)).openIssuesText).toBe("1 open issue");
   });
 
-  test("an issue-only project has a count but no claimed catalog lifecycle", () => {
+  test("an issue-only project has a count but no claimed project lifecycle", () => {
     const row = projectRow({ project: { id: "default", title: "default", description: null, lifecycle: null }, openIssues: 2 });
     expect(row.projectId).toBe("default");
     expect(row.openIssues).toBe(2);

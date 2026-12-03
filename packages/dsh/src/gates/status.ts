@@ -379,9 +379,8 @@ async function gateStatusIntent(
     // FW-1/G4b: the store-authority refusal class is decided BEFORE any
     // document validation and vetoes in BOTH enforcement modes — a hand write
     // of the store database, or of a retired/unreadable-authority register,
-    // is an authority invariant no enforcement flag governs (the dsh
-    // `catalogRegistrationVeto` precedent). The pre-activation legacy register
-    // route returns no refusals and keeps the document path below.
+    // is an authority invariant no enforcement flag governs. The pre-activation
+    // legacy register route returns no refusals and keeps the document path below.
     const authorityRefusals = await storeAuthorityRefusals({
       resolvedHarnessDir: harnessDir,
       directKind: kind,
@@ -403,7 +402,7 @@ async function gateStatusIntent(
       throw new StatusVetoError(
         target.displayPath,
         authorityRefusals,
-        'the issue/catalog authority is not hand-writable (store-authority refusal class; unconditional — an authority invariant, not the enforcement flag)',
+        'the issue authority is not hand-writable (store-authority refusal class; unconditional — an authority invariant, not the enforcement flag)',
       )
     }
     if (kind === null) return

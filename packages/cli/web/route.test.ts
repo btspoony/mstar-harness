@@ -48,9 +48,10 @@ describe("the project feature segment", () => {
     expect(parseRoute("#project/engine").route).toEqual({ name: "project", id: "engine", feature: "issues" });
   });
 
-  test("each named feature resolves", () => {
+  test("the one named feature resolves, and the retired one falls back", () => {
     expect(parseRoute("#project/engine/issues").route).toEqual({ name: "project", id: "engine", feature: "issues" });
-    expect(parseRoute("#project/engine/iterations").route).toEqual({ name: "project", id: "engine", feature: "iterations" });
+    // Iterations carry no project relation: that address is unknown input now.
+    expect(parseRoute("#project/engine/iterations").route).toEqual({ name: "project", id: "engine", feature: "issues" });
   });
 
   test("an unknown feature resolves to the default, never to a third feature", () => {
@@ -169,13 +170,12 @@ describe("Escape and the breadcrumb are the same move, from two controls", () =>
     expect(routeHash(parent!.route, parent!.query)).toBe("#issues?disposition=resolved&severity=high");
   });
 
-  test("breadcrumb: a project feature goes to the project's default feature with the query preserved", () => {
-    // The breadcrumb inside a project page steps to the project's default feature
-    // before leaving the project, and the filter state comes along.
-    const address = parseRoute("#project/engine/iterations?severity=high");
+  test("breadcrumb: a project page leaves for the project list", () => {
+    // Issues is the only project feature, so a project page's own parent is the
+    // list — there is no intermediate default-feature address to visit.
+    const address = parseRoute("#project/engine?severity=high");
     const parent = parentAddress(address);
-    expect(parent?.route).toEqual({ name: "project", id: "engine", feature: "issues" });
-    expect(routeHash(parent!.route, parent!.query)).toBe("#project/engine/issues?severity=high");
+    expect(parent?.route).toEqual({ name: "projects" });
   });
 
   test("at the landing destination there is no parent, so Escape does nothing", () => {

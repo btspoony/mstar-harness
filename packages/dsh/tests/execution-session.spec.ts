@@ -21,7 +21,6 @@ import {
   ensureCollaborationAuthority,
   readExecutionState,
   initializeStore,
-  registerCatalogEntity,
 } from '@mstar-harness/engine'
 import type { ExecutionCaller, ExecutionContext } from '@mstar-harness/engine'
 import { clearExecutionSessionBinding } from '../src/gates/execution-session.ts'
@@ -69,11 +68,6 @@ async function seedNativeAuthority(harnessDir: string): Promise<string> {
   handle.close()
   await ensureCollaborationAuthority({ harnessDir })
   const rootToken = (await readExecutionState({ harnessDir })).token
-  await registerCatalogEntity(
-    { harnessDir },
-    { kind: 'plan', id: PLAN_ID, title: `${PLAN_ID} title`, rootKind: 'plans', relativePath: `plans/${PLAN_ID}.md` },
-    { operationId: `register-${PLAN_ID}`, actor: 'execution-session.spec' },
-  )
   const created = await createExecutionWorkflow(
     {
       harnessDir,

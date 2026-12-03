@@ -46,7 +46,6 @@
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path'
 import {
-  assertCatalogExecutionCommitted,
   readExecutionAuthority,
   readJson,
   resolveExecutionReadRoute,
@@ -560,7 +559,7 @@ export type ExecutionWorkflowSourceRead =
       readonly storeId: string
       readonly epoch: number
     }
-  | { readonly kind: 'error'; readonly selection: ActiveWorkflowSelection; readonly storeId?: string; readonly epoch?: number; readonly registration?: CatalogRegistrationRefusal }
+  | { readonly kind: 'error'; readonly selection: ActiveWorkflowSelection; readonly storeId?: string; readonly epoch?: number }
   | { readonly kind: 'unavailable'; readonly code: string; readonly message: string }
 
 /**
@@ -650,16 +649,6 @@ export async function readExecutionWorkflowSource(
   }
   const selection = selectActiveWorkflow(source, hint)
   if (selection.kind !== 'active') return { kind: 'error', selection, storeId: read.storeId, epoch: read.epoch }
-  const registration = await catalogRegistrationRefusal(context.harnessDir, selection.workflowId)
-  if (registration !== null) {
-    return {
-      kind: 'error',
-      selection: { kind: 'error', code: registration.code, message: registration.message },
-      registration,
-      storeId: read.storeId,
-      epoch: read.epoch,
-    }
-  }
   const snapshot = source.snapshotOf({ id: selection.workflowId, dir: selection.dir })
   if (snapshot === undefined) {
     return {
@@ -882,69 +871,4 @@ export function resolveReadWorkflow(harnessDir: string, hint?: SessionHint): Wor
     }
   }
   return { kind: 'terminal', workflowId: best.workflowId, dir: best.dir }
-}
-
-/* ---------------------------------- catalog registration ---------------------------------- */
-
-/** One catalog-registration refusal: the stable code, its actionable message and its verdict kind. */
-export interface CatalogRegistrationRefusal {
-  readonly code: string
-  readonly message: string
-  readonly kind: 'pending' | 'unavailable'
-}
-
-/**
- * The catalog-registration gate for a root-visible workflow (state-projection
- * contract §3 step 3; issue contract §7): a workflow whose registration
- * operation is still `prepared`/`execution-written` is HALF-registered — the
- * snapshot and the root `workflows[]` entry are visible while the catalog
- * journal has not published its delta — so it must not be dispatched against
- * until it is reconciled.
- *
- * Root workflow ROUTING stays JSON-owned: this guard never selects a
- * lifecycle, never reads a selection from the store, and never invents one;
- * the caller passes the workflow id its OWN JSON selection produced. What the
- * guard adds is the registration verdict, which lives only in the store's
- * journal, through the engine's own `assertCatalogExecutionCommitted` (the
- * single registration authority — no second journal reader here).
- *
- * Pre-activation exclusion (issue contract §7, engine `coordination.ts`
- * parity): a MISSING store (`store.not-initialized`) or a STAGED one
- * (`store.not-active`) is not a catalog verdict — the legacy authority is
- * still in force and the workflow is never retro-refused, and neither is a
- * workflow this store does not register or a journal lane the checkout does
- * not hold (the engine gate decides all three). Every other failure (corrupt
- * store, below-floor/missing-capability runtime, schema drift, a conflict) is
- * returned as a refusal rather than swallowed: a dispatch that cannot prove
- * the registration is never allowed to proceed on a guess.
- *
- * The returned KIND is what a dispatch gate keys its veto on: only
- * `catalog.registration-pending` is the store CONFIRMING a half-registered
- * lifecycle, so only it vetoes. Every other code is a read that could not
- * answer its question (a corrupt or unreadable journal lane, a capability floor,
- * schema drift), and a caller that must not brick fan-out on a broken read keys
- * on `kind === 'pending'` instead of on "a refusal came back".
- * @param harnessDir - the resolved `{HARNESS_DIR}`.
- * @param workflowId - the workflow the caller's JSON selection resolved.
- * @returns the refusal, or `null` when the registration is committed (or the
- *   store makes no catalog claim yet).
- */
-export async function catalogRegistrationRefusal(
-  harnessDir: string,
-  workflowId: string,
-): Promise<CatalogRegistrationRefusal | null> {
-  const context: StoreContext = { harnessDir }
-  try {
-    await assertCatalogExecutionCommitted(context, workflowId)
-    return null
-  } catch (error) {
-    const code = (error as { code?: unknown } | null | undefined)?.code
-    if (code === 'store.not-initialized' || code === 'store.not-active') return null
-    const refusalCode = typeof code === 'string' && code !== '' ? code : 'catalog.registration-unavailable'
-    return {
-      code: refusalCode,
-      message: error instanceof Error ? error.message : String(error),
-      kind: refusalCode === 'catalog.registration-pending' ? 'pending' : 'unavailable',
-    }
-  }
 }

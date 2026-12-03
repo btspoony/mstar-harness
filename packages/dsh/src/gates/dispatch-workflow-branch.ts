@@ -26,7 +26,7 @@ import { workflowGateInputOf } from './dispatch-workflow.ts'
 async function writableFanOutUncovered(
   harnessDir: string | null,
   hint?: SessionHint,
-): Promise<{ uncoveredPlanId?: string; unreadable: boolean; registrationRefusal?: { code: string; message: string }; workflowId?: string; workflowDir?: string; selectedGeneration?: { storeId: string; epoch: number } }> {
+): Promise<{ uncoveredPlanId?: string; unreadable: boolean; workflowId?: string; workflowDir?: string; selectedGeneration?: { storeId: string; epoch: number } }> {
   if (harnessDir === null) return { unreadable: false }
   // §5 the ONE route decision precedes every read (plan S4): while the
   // execution authority is ACTIVE the root register and the workflow
@@ -42,7 +42,6 @@ async function writableFanOutUncovered(
   }
   if (source.kind === 'unavailable') return { unreadable: source.code !== 'store.not-initialized' }
   if (source.kind === 'error') {
-    if (source.registration?.kind === 'pending') return { unreadable: false, registrationRefusal: source.registration }
     return {
       unreadable: source.selection.kind === 'error' && source.selection.code !== 'workflow.selection.no-active',
     }
@@ -143,11 +142,6 @@ export async function gateWorkflow(
   // the read to the lifecycle THIS session is bound to (an unbound session
   // has no rows to attribute: the one-warn degrade below).
   const pb = await writableFanOutUncovered(harnessDir, hintReadOf().hint)
-  if (pb.registrationRefusal !== undefined) {
-    const { code, message } = pb.registrationRefusal
-    ctx.logger(DISPATCH_LOGGER).error(`workflow gate (${toolName}) vetoed: ${code}`)
-    return { kind: 'deny', reason: `${code}: ${message}` }
-  }
   if (pb.unreadable) {
     // Fail-open + ONE warn (Step 3 / Clarify — a broken store read must not
     // brick fan-out): P-b is degraded for this call only; P-a/P-c (name-based,

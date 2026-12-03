@@ -393,7 +393,7 @@ describe('detail routes — a record read, not a landmark', () => {
     const markup = renderDetail({
       view: 'workflow-detail',
       id: 'wf-1',
-      ...envelope({ id: 'wf-1', type: 'plan', status: 'running', phase: 'phase-2-execute', branch: { base: 'main', source: 'feature/wf-1', integration: null, target: 'main' }, startedAt: null, updatedAt: null, plans: [], catalog: null, badges: [] }),
+      ...envelope({ id: 'wf-1', type: 'plan', status: 'running', phase: 'phase-2-execute', branch: { base: 'main', source: 'feature/wf-1', integration: null, target: 'main' }, startedAt: null, updatedAt: null, plans: [], document: null, badges: [] }),
     })
     expect(markup).toContain('data-ms-screen="workflow-detail"')
     expect(markup).not.toContain('data-ms-destination-body="workflows"')
@@ -403,7 +403,7 @@ describe('detail routes — a record read, not a landmark', () => {
     const markup = renderDetail({
       view: 'iteration-detail',
       id: 'iter-1',
-      ...envelope({ iterationId: 'iter-1', catalog: null, compass: null, workflow: null, executionLifecycle: 'active', projects: [], plans: [], documents: [], gateStep: 2, badges: [] }),
+      ...envelope({ iterationId: 'iter-1', document: null, compass: null, workflow: null, executionLifecycle: 'active', plans: [], gateStep: 2, badges: [] }),
     })
     expect(markup).toContain('data-ms-screen="iteration-detail"')
   })
@@ -463,16 +463,11 @@ describe('the shell holds the open record and the project detail mounts', () => 
   it('project detail mounts the milestone body and two tabs with Issues default', () => {
     // see packages/engine/src/store-read.ts - the project-detail read answers the milestone view.
     const milestones = { projectId: 'proj-1', milestones: [], issues: [], unassignedIssues: 0 }
-    const markup = render(
-      { view: 'project-detail', id: 'proj-1', state: envelope(milestones) },
-      { projectIterations: envelope({ items: [], total: 0, attribution: 'absent' }) },
-    )
+    const markup = render({ view: 'project-detail', id: 'proj-1', state: envelope(milestones) })
     expect(markup).toContain('data-ms-screen="project-detail"')
-    // see packages/dsh/tests/panel-navigation.spec.ts - // The milestone rollup is the default body; the two fixed list features
-    // follow, Issues the default.
+    // The milestone rollup is the default body; the fixed feature follows, Issues the default.
     expect(markup).toContain(uiEn.projectDetail.milestones.milestonesHeading)
     expect(markup).toContain(uiEn.projectDetail.features.issues)
-    expect(markup).toContain(uiEn.projectDetail.features.iterations)
     // see packages/dsh/tests/panel-navigation.spec.ts - // No tab, route or label named roadmap survives.
     expect(markup).not.toContain('Roadmap')
     expect(markup).not.toContain('data-ms-screen="projects"')

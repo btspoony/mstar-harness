@@ -5,9 +5,10 @@
  *
  *  1. the truncation disclosure is computed from the store's `total`, never from
  *     the page length — a regression the engine just spent a round fixing;
- *  2. the removed workflow surfaces stay removed: leases, terminal-adoption audit
- *     rows and catalog-pin badges are still on the DTO, and §8.1 removes only the
- *     drawing. A test that fails when one is re-added is the guard.
+ *  2. the removed workflow surfaces stay removed: leases and terminal-adoption
+ *     audit rows stay on the DTO and §8.1 removes the drawing of the audit rows.
+ *     The catalog identity and its pin badges are gone from the DTO entirely; the
+ *     Git document identity replaces them.
  */
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -25,20 +26,14 @@ const projection = {
   diagnostics: [],
 };
 
-const catalogEntry = (over: Record<string, unknown> = {}): NonNullable<WorkflowDTO["catalog"]> => ({
-  kind: "plan" as const,
-  id: "20261025-unified-ui-shared-layer",
+const gitDocument = (over: Record<string, unknown> = {}): NonNullable<WorkflowDTO["document"]> => ({
+  path: "plans/20261025-unified-ui-shared-layer.md",
+  commit: "53f864593d793f9c94c348b5f1c1460accd94581",
+  sha256: "3a7b1c22a94f3f0dd9d4a4a1f1d0c4e2b9d7f8c0a1b2c3d4e5f60718293a4b5c",
   title: "Unified UI shared layer",
-  description: null,
-  rootKind: "plans",
-  relativePath: "20261025-unified-ui-shared-layer.md",
   documentKind: "plan",
-  lifecycle: "active" as const,
-  revision: 3,
-  registeredAt: "2026-10-01T00:00:00.000Z",
-  updatedAt: "2026-10-24T00:00:00.000Z",
   ...over,
-}) as NonNullable<WorkflowDTO["catalog"]>;
+}) as NonNullable<WorkflowDTO["document"]>;
 
 const workflow = (over: Partial<WorkflowDTO> = {}): WorkflowDTO => ({
   id: "issue-project-move",
@@ -50,7 +45,7 @@ const workflow = (over: Partial<WorkflowDTO> = {}): WorkflowDTO => ({
   updatedAt: "2026-10-25T05:00:00.000Z",
   branch: { base: "main", source: "issue-project-move", integration: "issue-project-move", target: "main" },
   activeRegistration: true,
-  catalog: catalogEntry(),
+  document: gitDocument(),
   plans: [
     {
       workflowId: "issue-project-move",
@@ -59,8 +54,8 @@ const workflow = (over: Partial<WorkflowDTO> = {}): WorkflowDTO => ({
       progress: "primitives are landing",
       phase: "implement",
       doneAt: null,
-      catalogPinRevision: 2,
-      catalog: catalogEntry(),
+      inputPinCommit: "9f2c4a10",
+      document: gitDocument(),
       leases: [
         {
           workflowId: "issue-project-move",
@@ -71,7 +66,7 @@ const workflow = (over: Partial<WorkflowDTO> = {}): WorkflowDTO => ({
           expiresAt: "2026-10-26T00:00:00.000Z",
         },
       ],
-      badges: ["catalog-pin-missing"],
+      badges: [],
     },
     {
       workflowId: "issue-project-move",
@@ -80,13 +75,13 @@ const workflow = (over: Partial<WorkflowDTO> = {}): WorkflowDTO => ({
       progress: null,
       phase: "close",
       doneAt: "2026-10-19T01:12:00.000Z",
-      catalogPinRevision: null,
-      catalog: null,
+      inputPinCommit: null,
+      document: null,
       leases: [],
       badges: [],
     },
   ],
-  badges: ["catalog-missing"],
+  badges: [],
   ...over,
 });
 
@@ -98,7 +93,6 @@ const workflowsCopy: WorkflowsCopy = {
   tableCaption: "Workflows",
   columns: { id: "ID", title: "Title", status: "Status", root: "Root", updated: "Updated", plans: "Plans" },
   plansProgress: (done, total) => `${done}/${total} plans`,
-  filtersHeading: "Filters",
   filters: {
     status: "Status",
     type: "Type",
@@ -108,7 +102,7 @@ const workflowsCopy: WorkflowsCopy = {
     results: (shown, total) => `${shown} of ${total} results`,
   },
   truncated: (shown, total) => `showing ${shown} of ${total}`,
-  noCatalogTitle: "no catalog row",
+  noTitle: "no document",
   noRoot: "—",
   executionUnavailable: "execution unavailable",
   empty: { labelWord: "empty", heading: "No workflows", body: "nothing is registered", hint: "start one" },
@@ -137,16 +131,10 @@ const detailCopy: WorkflowDetailCopy = {
   leaseColumns: { plan: "Plan", kind: "Lease kind", holder: "Holder", worktree: "Worktree path", expires: "Expires" },
   updatedMeta: (when) => `updated ${when}`,
   activeRegistration: "active registration",
-  chainBase: "Base",
-  chainSource: "Source",
-  chainIntegration: "Integration",
-  chainTarget: "Target",
-  breadcrumb: { label: "Breadcrumb", current: "Workflows" },
+  breadcrumb: { label: "Breadcrumb", root: "Workflows", current: "Workflow" },
   executionHeading: "Execution",
   planTableHeading: "Plans",
-  catalogHeading: "Catalog identity",
-  pinChip: "Pin",
-  revisionMeta: (revision) => `rev ${revision}`,
+  documentHeading: "Document",
   fields: {
     id: "ID",
     type: "Type",
@@ -159,14 +147,16 @@ const detailCopy: WorkflowDetailCopy = {
     branchSource: "Branch source",
     branchIntegration: "Branch integration",
     branchTarget: "Branch target",
-    root: "Root",
     title: "Title",
-    lifecycle: "Lifecycle",
     documentKind: "Document kind",
+    path: "Path",
+    commit: "Commit",
+    uncommitted: "not committed",
+    sha256: "SHA-256",
+    noDocument: "no document",
     notStarted: "not started",
-    noCatalog: "no catalog row",
   },
-  planColumns: { planId: "Plan", title: "Title", status: "Status", progress: "Progress", doneAt: "Done" },
+  planColumns: { planId: "Plan", title: "Title", status: "Status", progress: "Progress", doneAt: "Done", pin: "Pin" },
   planProgressAbsent: "records no progress",
   executionUnavailableLead: "Execution unavailable",
   absence: {
@@ -188,19 +178,19 @@ const renderDetail = (record: WorkflowDTO | null, generation: number | null = 7)
 describe("Workflows list — the facts of §8.2", () => {
   const html = renderList([workflow()], 1);
 
-  test("id, catalog title, status · phase, root-register fact and projected updated", () => {
+  test("id, document title, status · phase, document path and projected updated", () => {
     expect(html).toContain("issue-project-move");
     expect(html).toContain("Unified UI shared layer");
     expect(html).toContain("running");
     expect(html).toContain("phase-2-execute");
-    expect(html).toContain("plans:20261025-unified-ui-shared-layer.md");
+    expect(html).toContain("plans/20261025-unified-ui-shared-layer.md");
     expect(html).toContain("2026-10-25 05:00");
     expect(html).toContain("1/2 plans");
   });
 
-  test("a row with no catalog entry says so instead of inventing a title", () => {
-    const orphan = renderList([workflow({ catalog: null })], 1);
-    expect(orphan).toContain("no catalog row");
+  test("a row discovery found no document for says so instead of inventing a title", () => {
+    const orphan = renderList([workflow({ document: null })], 1);
+    expect(orphan).toContain("no document");
     expect(orphan).not.toContain("Unified UI shared layer");
   });
 });
@@ -269,12 +259,11 @@ describe("Workflows list — the state machine", () => {
 describe("Workflows list — NEGATIVE: the removed join bookkeeping", () => {
   const html = renderList([workflow()], 1);
 
-  test("the catalog-pin badges are rendered, as the prototype's Join badges column", () => {
-    // IA §8.1 kept them out as join bookkeeping. The prototype has the column and the
-    // prototype is the acceptance criterion for this interface, so the badges travel
-    // with the row; the word is always spelled out, never a colour-only chip.
+  test("no join-badge column survives", () => {
+    // The catalog badges no longer exist on the DTO; a column that kept rendering
+    // them would be advertising a surface the store cannot answer.
     for (const badge of ["catalog-missing", "catalog-pin-missing", "catalog-pin-conflict"]) {
-      expect(renderList([workflow({ badges: [badge] })], 1)).toContain(badge);
+      expect(renderList([workflow({ badges: [badge] as never })], 1)).not.toContain(badge);
     }
   });
 
@@ -287,11 +276,9 @@ describe("Workflows list — NEGATIVE: the removed join bookkeeping", () => {
   test("the row model cannot carry them: the negative set is enforced by shape", () => {
     const model = workflowListModel({ data: { items: [workflow()], total: 1 } as WorkflowListDTO, projection });
     if (model.rows.kind !== "populated") throw new Error("expected rows");
-    for (const removed of ["leases", "terminalUnregistered", "terminalAdoptions", "plans"]) {
+    for (const removed of ["leases", "terminalUnregistered", "terminalAdoptions", "plans", "badges"]) {
       expect(Object.keys(model.rows.value[0] ?? {})).not.toContain(removed);
     }
-    // `badges` is carried now — the Join badges column needs it.
-    expect(Object.keys(model.rows.value[0] ?? {})).toContain("badges");
   });
 
   test("execution-unavailable survives as a reason, not as a chip", () => {
@@ -301,7 +288,7 @@ describe("Workflows list — NEGATIVE: the removed join bookkeeping", () => {
   });
 });
 
-describe("WorkflowDetail — execution, anchors, catalog and the plan table", () => {
+describe("WorkflowDetail — execution, anchors, document identity and the plan table", () => {
   const html = renderDetail(workflow());
 
   test("the execution facts and all three dates", () => {
@@ -320,15 +307,18 @@ describe("WorkflowDetail — execution, anchors, catalog and the plan table", ()
   });
 
   test("the detail screen carries no branch chain (the prototype's does not)", () => {
-    // The overview's active-workflow row DOES show `Base → Source → Integration → Target`.
-    // The detail screen does not: it states the same four facts once, in the catalog and
-    // execution panels, and repeating them as a chain added a frame the prototype lacks.
     expect(html).not.toContain("data-ms-branch-chain");
   });
 
-  test("the catalog identity is one cell with the root-register fact", () => {
-    expect(html).toContain("plans:20261025-unified-ui-shared-layer.md");
-    expect(html).toContain("active");
+  test("the document panel states the Git identity", () => {
+    expect(html).toContain("plans/20261025-unified-ui-shared-layer.md");
+    expect(html).toContain("53f864593d793f9c94c348b5f1c1460accd94581");
+    expect(html).toContain("3a7b1c22a94f3f0dd9d4a4a1f1d0c4e2b9d7f8c0a1b2c3d4e5f60718293a4b5c");
+  });
+
+  test("a document whose bytes are not committed says so instead of inventing a commit", () => {
+    const bare = renderDetail({ ...workflow(), document: gitDocument({ commit: null }) });
+    expect(bare).toContain("not committed");
   });
 
   test("the plan table carries planId, title, status · phase, progress and done date", () => {
@@ -341,6 +331,10 @@ describe("WorkflowDetail — execution, anchors, catalog and the plan table", ()
     expect(html).toContain("2026-10-19T01:12:00.000Z");
   });
 
+  test("the pin column carries the plan's frozen input commit", () => {
+    expect(html).toContain('data-ms-plan-pin="9f2c4a10"');
+  });
+
   test("the progress column is the RECORDED note, and says so when there is none", () => {
     // The second plan records no progress: it gets its own absent line, never a
     // derived step and never the banned "first uncompleted step" phrasing.
@@ -351,7 +345,7 @@ describe("WorkflowDetail — execution, anchors, catalog and the plan table", ()
   });
 });
 
-describe("WorkflowDetail — NEGATIVE: leases, adoption audit, pin badges", () => {
+describe("WorkflowDetail — NEGATIVE: leases, adoption audit, catalog pins", () => {
   const html = renderDetail(workflow());
 
   test("the Leases card is rendered, as the prototype's detail has one", () => {
@@ -368,11 +362,10 @@ describe("WorkflowDetail — NEGATIVE: leases, adoption audit, pin badges", () =
     }
   });
 
-  test("no catalog-pin badge", () => {
-    for (const badge of ["catalog-missing", "catalog-pin-missing", "catalog-pin-conflict"]) {
-      expect(html).not.toContain(badge);
+  test("no catalog revision and no catalog pin badge", () => {
+    for (const removed of ["catalogRevision", "catalogPinRevision", "catalog-missing", "catalog-pin-conflict"]) {
+      expect(html).not.toContain(removed);
     }
-    expect(html).not.toContain("catalogPinRevision");
   });
 
   test("execution-unavailable is stated as the reason where it applies", () => {
@@ -384,13 +377,13 @@ describe("WorkflowDetail — NEGATIVE: leases, adoption audit, pin badges", () =
   test("the detail model cannot carry them: the negative set is enforced by shape", () => {
     const model = workflowDetailModel({ data: workflow(), projection });
     if (model.kind !== "populated") throw new Error("expected the detail");
-    for (const removed of ["terminalUnregistered", "terminalAdoptions", "pin"]) {
+    for (const removed of ["terminalUnregistered", "terminalAdoptions", "pin", "catalog"]) {
       expect(Object.keys(model.value)).not.toContain(removed);
     }
-    // `leases` sits on the detail model now (the card needs it), and `badges` on the
-    // workflow row (the list's column needs it).
+    // `leases` sits on the detail model (the card needs it); the document identity
+    // replaces the catalog panel.
     expect(Object.keys(model.value)).toContain("leases");
-    expect(Object.keys(model.value.workflow)).toContain("badges");
+    expect(Object.keys(model.value)).toContain("document");
   });
 });
 

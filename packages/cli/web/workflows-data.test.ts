@@ -46,7 +46,7 @@ const row = (over: Partial<WorkflowDTO> = {}): WorkflowDTO =>
     updatedAt: "2026-10-25T05:00:00.000Z",
     branch: { base: "main", source: "w", integration: "w", target: "main" },
     activeRegistration: true,
-    catalog: null,
+    document: null,
     plans: [],
     badges: [],
     ...over,
@@ -55,7 +55,6 @@ const row = (over: Partial<WorkflowDTO> = {}): WorkflowDTO =>
 const listEnvelope = (items: WorkflowDTO[], total: number, generation: number | null = 7): ReadEnvelope<WorkflowListDTO> => ({
   data: { items, total } as WorkflowListDTO,
   storeRevision: 1224,
-  catalogRevision: 9,
   projection: { ...projection, generation },
   collaboration: null,
   execution: null,
@@ -192,7 +191,7 @@ describe("the detail read", () => {
   test("outcome 1 — a readable workflow renders its execution facts", () => {
     const outcome = workflowDetailOutcome({
       status: "ready",
-      envelope: { data: row(), storeRevision: 1, catalogRevision: 1, projection },
+      envelope: { data: row(), storeRevision: 1, projection },
     });
     expect(outcome.kind).toBe("ready");
     if (outcome.kind !== "ready") return;
@@ -211,7 +210,7 @@ describe("the detail read", () => {
   test("a null payload WITH no generation is unavailable — not a 404", () => {
     const outcome = workflowDetailOutcome({
       status: "ready",
-      envelope: { data: null, storeRevision: 1, catalogRevision: 1, projection: { ...projection, generation: null } },
+      envelope: { data: null, storeRevision: 1, projection: { ...projection, generation: null } },
     });
     expect(outcome.kind).toBe("ready");
     if (outcome.kind !== "ready") return;
@@ -221,7 +220,7 @@ describe("the detail read", () => {
   test("a null payload WITH a published generation is absent", () => {
     const outcome = workflowDetailOutcome({
       status: "ready",
-      envelope: { data: null, storeRevision: 1, catalogRevision: 1, projection },
+      envelope: { data: null, storeRevision: 1, projection },
     });
     expect(outcome.kind).toBe("ready");
     if (outcome.kind !== "ready") return;
@@ -250,7 +249,6 @@ describe("the detail read", () => {
         JSON.stringify({
           data: row(),
           storeRevision: 1224,
-          catalogRevision: 9,
           projection,
           collaboration: {
             scope: { kind: "query", key: "workflow:issue-project-move" },
@@ -288,7 +286,7 @@ describe("the detail read", () => {
   test("a complete detail states no catalog gap", async () => {
     const complete = (async () =>
       new Response(
-        JSON.stringify({ data: row(), storeRevision: 1224, catalogRevision: 9, projection, collaboration: null, execution: null }),
+        JSON.stringify({ data: row(), storeRevision: 1224, projection, collaboration: null, execution: null }),
         { status: 200, headers: { "content-type": "application/json" } },
       )) as unknown as typeof fetch;
     const result = await readWorkflowDetail(complete, "issue-project-move");
@@ -321,7 +319,7 @@ describe("the detail read", () => {
   test("the three outcomes are distinct presentations", () => {
     const ok = workflowDetailOutcome({
       status: "ready",
-      envelope: { data: row(), storeRevision: 1, catalogRevision: 1, projection },
+      envelope: { data: row(), storeRevision: 1, projection },
     });
     const absent = workflowDetailOutcome({ status: "absent" });
     const failed = workflowDetailOutcome({ status: "error", message: "refused" });
