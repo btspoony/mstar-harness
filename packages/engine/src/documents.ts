@@ -2,7 +2,12 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { gitRead } from "./coordination.js";
 import { sha256Bytes } from "./coordination-write.js";
-import { extractFrontmatterAndBody, parseDocumentFrontmatter, type JsonObject } from "./document-frontmatter.js";
+import {
+  DocumentFrontmatterError,
+  extractFrontmatterAndBody,
+  parseDocumentFrontmatter,
+  type JsonObject,
+} from "./document-frontmatter.js";
 import { gitOutput, mainWorktreeRoot } from "./git-probe.js";
 import {
   resolveAdrDir,
@@ -30,6 +35,10 @@ export const DOCUMENT_KIND_NAMES = ["spec", "knowledge", "guide", "compass", "pl
 /** Frontmatter-declared document lifecycle; a document without the key has none. */
 export type DocumentLifecycle = "active" | "archived" | "superseded";
 
+/**
+ * why: a compass states its own iteration, so `iterationId` comes from its
+ * frontmatter and never from the directory the file sits in.
+ */
 export type DocumentSummary = {
   rootKind: DocumentRootKind;
   path: string;
@@ -39,6 +48,7 @@ export type DocumentSummary = {
   description?: string;
   documentKind: DocumentKind;
   lifecycle?: DocumentLifecycle;
+  iterationId?: string;
 };
 
 export type DocumentDetail = DocumentSummary & {
@@ -49,13 +59,16 @@ export type DocumentDetail = DocumentSummary & {
 
 export type DocumentErrorCode = "document.path-refused" | "document.missing" | "document.symlink-refused" | "document.unreadable";
 
+/** why: `detail` repeats the message without the `[code]` prefix, for channels that carry the code themselves. */
 export class DocumentError extends Error {
   readonly code: DocumentErrorCode;
+  readonly detail: string;
 
-  constructor(code: DocumentErrorCode, message: string) {
-    super(`[${code}] ${message}`);
+  constructor(code: DocumentErrorCode, detail: string) {
+    super(`[${code}] ${detail}`);
     this.name = "DocumentError";
     this.code = code;
+    this.detail = detail;
   }
 }
 
@@ -77,9 +90,14 @@ export type ListDocumentsOptions = {
   onFailure?: (failure: DocumentFailure) => void;
 };
 
+/**
+ * why: `path` is corpus-relative as a listing reports it, unless `declared` is
+ * set -- then it is the harness-relative pointer a store recorded.
+ */
 export type DocumentRef = {
   rootKind: DocumentRootKind;
   path: string;
+  declared?: true;
 };
 
 const ROOT_ORDER: readonly DocumentRootKind[] = ["knowledge", "specs", "adr", "plans", "iterations"];
@@ -125,19 +143,35 @@ export function listDocuments(context: StoreContext, options: ListDocumentsOptio
       options.onFailure?.({ rootKind, path: configured, code: root.code, message: root.message });
       continue;
     }
-    const git = rootGit(root.path, rootKind);
+    const git = rootGit(root.path, rootKind, options.onFailure);
     for (const file of collectDocumentFiles(root.path, rootKind, "", git, options.onFailure)) {
       const absolute = join(root.path, file);
       const read = readDocumentFile(absolute, rootKind, root.path, git, options.onFailure);
       if (read === null) continue;
-      documents.push(describe(rootKind, absolute, read, git).summary);
+      let summary: DocumentSummary;
+      try {
+        summary = describe(rootKind, absolute, read, git).summary;
+      } catch (error) {
+        if (!(error instanceof DocumentError)) throw error;
+        options.onFailure?.({ rootKind, path: documentPath(absolute, git), code: error.code, message: error.detail });
+        continue;
+      }
+      documents.push(summary);
     }
   }
   return documents;
 }
 
-/** Read one document in full: its summary plus parsed frontmatter and body. */
+/**
+ * Read one document in full: its summary plus parsed frontmatter and body.
+ * A `declared` ref is the harness-relative pointer a store recorded, so it may
+ * name a file outside the configured roots; the summary still reports its path
+ * the way discovery does, so declared and discovered identities compare.
+ * Frontmatter the reader refuses is an unreadable document, never a valid one
+ * without metadata.
+ */
 export function getDocument(context: StoreContext, ref: DocumentRef): DocumentDetail {
+  if (ref.declared === true) return readDeclaredDocument(context, ref);
   const configured = documentRoot(context, ref.rootKind);
   const root = corpusRoot(configured);
   if (root.state === "absent") {
@@ -154,7 +188,10 @@ export function getDocument(context: StoreContext, ref: DocumentRef): DocumentDe
   if (root.state === "absent") {
     throw new DocumentError("document.missing", `the ${ref.rootKind} root is not present; no document can be read there (nothing was written)`);
   }
-  const git = rootGit(root.path, ref.rootKind);
+  const gitFailures: DocumentFailure[] = [];
+  const git = rootGit(root.path, ref.rootKind, (failure) => gitFailures.push(failure));
+  const [gitFailure] = gitFailures;
+  if (gitFailure !== undefined) throw new DocumentError(gitFailure.code, `${ref.rootKind}: ${gitFailure.message}`);
   const target = documentTarget(root.path, git, ref);
   let info;
   try {
@@ -196,6 +233,54 @@ export function getDocument(context: StoreContext, ref: DocumentRef): DocumentDe
   return { ...summary, frontmatterText, frontmatter, body };
 }
 
+function readDeclaredDocument(context: StoreContext, ref: DocumentRef): DocumentDetail {
+  const harness = resolve(context.harnessDir);
+  let base: string;
+  try {
+    base = realpathSync(harness);
+  } catch {
+    base = harness;
+  }
+  const target = resolve(base, ref.path);
+  if (!within(base, target)) {
+    throw new DocumentError("document.path-refused", `${ref.rootKind}:${ref.path} is outside the harness root; pass the harness-relative pointer the store recorded`);
+  }
+  let info;
+  try {
+    info = lstatSync(target);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      throw new DocumentError("document.missing", `${ref.rootKind}:${ref.path} is not present; check the pointer against the document it records (nothing was written)`);
+    }
+    throw new DocumentError("document.unreadable", `${ref.rootKind}:${ref.path} could not be inspected (${code ?? "unknown error"}); fix filesystem access and retry`);
+  }
+  if (info.isSymbolicLink()) {
+    throw new DocumentError("document.symlink-refused", `${ref.rootKind}:${ref.path} is a symlink; discovery never follows symlinks, so point the record at a regular file`);
+  }
+  if (!info.isFile()) {
+    throw new DocumentError("document.path-refused", `${ref.rootKind}:${ref.path} is not a regular file; record a markdown document pointer`);
+  }
+  let canonical: string;
+  try {
+    canonical = realpathSync(target);
+  } catch (error) {
+    throw new DocumentError("document.unreadable", `${ref.rootKind}:${ref.path} could not be resolved (${(error as NodeJS.ErrnoException).code ?? "unknown error"}); fix filesystem access and retry`);
+  }
+  if (canonical !== target) {
+    throw new DocumentError("document.symlink-refused", `${ref.rootKind}:${ref.path} is reached through a symlink; discovery never follows symlinks, so record a pointer that crosses none`);
+  }
+  const failures: DocumentFailure[] = [];
+  const git = rootGit(dirname(target), ref.rootKind, (failure) => failures.push(failure));
+  const read = readDocumentFile(target, ref.rootKind, base, git, (failure) => failures.push(failure));
+  if (read === null) {
+    const reason = failures[0]?.message ?? "is not a readable regular file; fix filesystem access and retry";
+    throw new DocumentError("document.unreadable", `${ref.rootKind}:${ref.path}: ${reason}`);
+  }
+  const { summary, frontmatterText, frontmatter, body } = describe(ref.rootKind, target, read, git);
+  return { ...summary, frontmatterText, frontmatter, body };
+}
+
 function documentRoot(context: StoreContext, rootKind: DocumentRootKind): string {
   const harness = resolve(context.harnessDir);
   const repoRoot = mainWorktreeRoot(harness) ?? dirname(harness);
@@ -214,7 +299,11 @@ function documentRoot(context: StoreContext, rootKind: DocumentRootKind): string
   }
 }
 
-function rootGit(root: string, rootKind: DocumentRootKind): RootGit | null {
+function rootGit(
+  root: string,
+  rootKind: DocumentRootKind,
+  onFailure: ((failure: DocumentFailure) => void) | undefined,
+): RootGit | null {
   const both = gitRead(root, ["rev-parse", "--show-toplevel", "HEAD"]);
   const [repoRoot, commit] = both === undefined ? [undefined, undefined] : both.split("\n");
   if (repoRoot === undefined) {
@@ -229,6 +318,12 @@ function rootGit(root: string, rootKind: DocumentRootKind): RootGit | null {
   const tracked = gitOutput(repoRoot, ["ls-tree", "-r", "-z", "--full-name", "--name-only", "HEAD", "--", pathspec]);
   const changed = gitOutput(repoRoot, ["diff", "--name-only", "-z", "HEAD", "--", pathspec]);
   if (tracked === undefined || changed === undefined) {
+    onFailure?.({
+      rootKind,
+      path: root,
+      code: "document.unreadable",
+      message: "the tracked and clean state of this root could not be read (git ls-tree/diff failed); fix Git access and retry",
+    });
     return { repoRoot, commit: null, tracked: NO_PATHS, changed: NO_PATHS };
   }
   return { repoRoot, commit, tracked: new Set(nulSeparated(tracked)), changed: new Set(nulSeparated(changed)) };
@@ -396,6 +491,8 @@ function describe(
   if (description !== null) summary.description = description;
   const lifecycle = lifecycleOf(frontmatter);
   if (lifecycle !== undefined) summary.lifecycle = lifecycle;
+  const iterationId = textOf(frontmatter, "iteration_id");
+  if (iterationId !== null) summary.iterationId = iterationId;
   return { summary, frontmatterText, frontmatter, body };
 }
 
@@ -411,8 +508,10 @@ function parseDocument(text: string, label: string): { frontmatterText: string; 
   if (!fenced) return { frontmatterText: "", frontmatter: {}, body };
   try {
     return { frontmatterText: frontmatter, frontmatter: parseDocumentFrontmatter(frontmatter, label), body };
-  } catch {
-    return { frontmatterText: frontmatter, frontmatter: {}, body };
+  } catch (error) {
+    const parser = error instanceof DocumentFrontmatterError;
+    const reason = parser ? error.message : `${label}: ${error instanceof Error ? error.message : String(error)}`;
+    throw new DocumentError("document.unreadable", `frontmatter is not parseable (${reason}); fix the frontmatter and retry`);
   }
 }
 

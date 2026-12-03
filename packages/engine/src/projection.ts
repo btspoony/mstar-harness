@@ -299,6 +299,9 @@ function deriveCompass(iterationId: string, document: DocumentDetail): Projected
  * Read, validate and fingerprint the whole source set without writing
  * anything. Source I/O happens here, outside publication's transaction; the
  * fingerprint is recorded provenance, not a publication re-verification gate.
+ * A compass is discovered under the iterations root AND read through each
+ * actively registered iteration's recorded `compass_ref`, which may name a file
+ * that root does not walk.
  */
 export async function captureProjectionSources(context: StoreContext): Promise<ProjectionCapture> {
   // The ACTIVE execution DB is the only execution-SOURCE authority; the retired
@@ -582,20 +585,53 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
     }
     for (const document of compassDocuments) {
       if (document.documentKind !== "compass") continue;
+      const iterationId = document.iterationId ?? iterationOf(document.path);
       const sourceKey = sourceKeyOf("compass", compassRootKind, document.path);
       const baseSource = { sourceKey, kind: "compass" as const, rootKind: compassRootKind, relativePath: document.path, declared: true };
       let detail: DocumentDetail;
       try {
         detail = getDocument(context, { rootKind: document.rootKind, path: document.path });
       } catch (error) {
-        if (error instanceof DocumentError && error.code === "document.missing" && historicalIteration(iterationOf(document.path), document.lifecycle)) continue;
+        if (error instanceof DocumentError && error.code === "document.missing" && historicalIteration(iterationId, document.lifecycle)) continue;
         const code = error instanceof DocumentError ? error.code : "document.unreadable";
         const diagnostic = `${code}: ${error instanceof Error ? error.message : String(error)}`;
         sources.push({ ...baseSource, sha256: document.sha256, state: "inaccessible", diagnostic });
         diagnostics.push({ sourceKey, reason: "inaccessible", message: diagnostic });
         continue;
       }
-      const parsed = deriveCompass(iterationOf(document.path), detail);
+      const parsed = deriveCompass(iterationId, detail);
+      if ("diagnostic" in parsed) {
+        sources.push({ ...baseSource, sha256: detail.sha256, state: "invalid", diagnostic: parsed.diagnostic });
+        diagnostics.push({ sourceKey, reason: "invalid", message: parsed.diagnostic });
+        continue;
+      }
+      rows.compasses.push(parsed);
+      sources.push({ ...baseSource, sha256: detail.sha256, state: "ok", diagnostic: null });
+    }
+    const discoveredIterations = new Set(rows.compasses.map((compass) => compass.iterationId));
+    for (const iterationId of registeredIterations) {
+      if (discoveredIterations.has(iterationId)) continue;
+      const compassRef = text(servedWorkflowById.get(iterationId)?.state.compass_ref);
+      if (compassRef === null) continue;
+      const sourceKey = sourceKeyOf("compass", compassRootKind, compassRef);
+      const baseSource = { sourceKey, kind: "compass" as const, rootKind: compassRootKind, relativePath: compassRef, declared: true };
+      let detail: DocumentDetail;
+      try {
+        detail = getDocument(context, { rootKind: compassRootKind, path: compassRef, declared: true });
+      } catch (error) {
+        const code = error instanceof DocumentError ? error.code : "document.unreadable";
+        const diagnostic = `${code}: ${error instanceof Error ? error.message : String(error)}`;
+        sources.push({ ...baseSource, sha256: null, state: "inaccessible", diagnostic });
+        diagnostics.push({ sourceKey, reason: "inaccessible", message: diagnostic });
+        continue;
+      }
+      if (detail.iterationId !== iterationId) {
+        const diagnostic = `invalid: the registered compass declares ${detail.iterationId ?? "no iteration_id"}, not ${iterationId}`;
+        sources.push({ ...baseSource, sha256: detail.sha256, state: "invalid", diagnostic });
+        diagnostics.push({ sourceKey, reason: "invalid", message: diagnostic });
+        continue;
+      }
+      const parsed = deriveCompass(iterationId, detail);
       if ("diagnostic" in parsed) {
         sources.push({ ...baseSource, sha256: detail.sha256, state: "invalid", diagnostic: parsed.diagnostic });
         diagnostics.push({ sourceKey, reason: "invalid", message: parsed.diagnostic });

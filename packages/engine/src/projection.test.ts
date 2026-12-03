@@ -170,7 +170,7 @@ async function seedIterationWorkflow(
   f: Fixture,
   workflowId: string,
   status: "running" | "completed",
-  options: { unregister?: boolean } = {},
+  options: { unregister?: boolean; compassRef?: string } = {},
 ): Promise<void> {
   const initialized = await readExecutionState(f.context);
   await createExecutionWorkflow(
@@ -181,7 +181,7 @@ async function seedIterationWorkflow(
         schema_version: 1, id: workflowId, type: "iteration", status: "running", started_at: STARTED_AT,
         updated_at: STARTED_AT, phase: "phase-2-execute",
         branch: { base: "main", integration: `int/${workflowId}`, target: "main" },
-        plans: [], compass_ref: "delivery-compass.md",
+        plans: [], compass_ref: options.compassRef ?? "delivery-compass.md",
       } as unknown as WorkflowSnapshot,
       expected: initialized.token,
       operationId: `create-${workflowId}`,
@@ -915,6 +915,33 @@ describe("projection publication and last-good handling", () => {
       "compass:iterations:.mstar/iterations/iter-fork/delivery-compass.md",
     );
     expect((await projections(f)).compasses.map((compass) => compass.iteration_id)).toContain("iter-fork");
+  });
+
+  test("a registered iteration is keyed by its declared id and read through its registered compass pointer", async () => {
+    const f = await fixture("registered-compass-");
+    await seedIterationWorkflow(f, "release-a", "running", { compassRef: "iterations/package/delivery-compass.md" });
+    write(join(f.iterationsDir, "package", "delivery-compass.md"), compassDoc("release-a"));
+    await seedIterationWorkflow(f, "release-b", "running", { compassRef: "delivery-compass.md" });
+    write(join(f.harness, "delivery-compass.md"), compassDoc("release-b"));
+
+    const report = await refreshProjections(f.context);
+    expect(report).toMatchObject({ freshness: "current", published: true, diagnostics: [] });
+    expect(report.sources.map((source) => source.sourceKey).sort()).toEqual([
+      "compass:iterations:.mstar/iterations/package/delivery-compass.md",
+      "compass:iterations:delivery-compass.md",
+      "root:harness:execution/registry",
+      "workflow:harness:execution/workflows/release-a",
+      "workflow:harness:execution/workflows/release-b",
+    ]);
+    expect((await projections(f)).compasses.map((compass) => compass.iteration_id)).toEqual(["release-a", "release-b"]);
+
+    const detail = await withStoreRead(f.context, queryDashboard("iteration-detail", { id: "release-a" }));
+    expect(detail.data).toMatchObject({
+      iterationId: "release-a",
+      document: { path: ".mstar/iterations/package/delivery-compass.md", documentKind: "compass" },
+      workflow: { id: "release-a", activeRegistration: true },
+      executionLifecycle: "active",
+    });
   });
 
   test("an unchanged refresh writes nothing at all", async () => {
