@@ -3720,6 +3720,47 @@ test("a terminal legacy control-path snapshot is skipped like unconvertible hist
   expect(JSON.parse(readFileSync(join(blockedDir, WORKFLOW_SNAPSHOT_FILE), "utf8"))).toEqual(blockedSnapshot);
 });
 
+test("a running standalone snapshot carrying the retired anchor is skipped while its sibling imports", async () => {
+  // The discovery exemption covers exactly the rows the retired-iteration gate
+  // classifies. A standalone `type: plan` with the same retired anchor is
+  // gated NOWHERE — admitted, it would only reach the strict writer, refuse,
+  // and roll back every healthy sibling import — so discovery skips it like
+  // other unconvertible history, with its own disposition.
+  const { context } = legacyWorkspace("standalone-retired-anchor");
+  const harnessDir = context.harnessDir;
+  const blockedId = "wf-standalone-retired";
+  const blockedDir = join(harnessDir, "workflows", blockedId);
+  mkdirSync(blockedDir, { recursive: true });
+  const blockedSnapshot = {
+    schema_version: 1,
+    id: blockedId,
+    type: "plan",
+    status: "running",
+    started_at: "2026-10-04",
+    updated_at: "2026-10-04",
+    branch: { base: "main", integration: "", target: "main" },
+    plans: [],
+  };
+  writeFileSync(join(blockedDir, WORKFLOW_SNAPSHOT_FILE), JSON.stringify(blockedSnapshot));
+  const register = JSON.parse(readFileSync(join(harnessDir, "status.json"), "utf8")) as {
+    workflows: Array<{ id: string; type: string; started_at: string; dir: string }>;
+  };
+  register.workflows.push({ id: blockedId, type: "plan", started_at: "2026-10-04", dir: `workflows/${blockedId}` });
+  writeFileSync(join(harnessDir, "status.json"), JSON.stringify(register));
+
+  const result = await upgradeStoreMinimal({ context, operator: "operator", operationId: "op-standalone-retired" });
+  expect(result).toMatchObject({ verdict: "upgraded", imported: 1, importedIds: ["wf-standalone-retired-anchor"] });
+  expect(result.skipped).toContainEqual(expect.objectContaining({
+    path: `workflows/${blockedId}/${WORKFLOW_SNAPSHOT_FILE}`,
+    reason: expect.stringContaining("workflow.snapshot.retired-integration-anchor"),
+  }));
+  // The valid standalone sibling imported; the malformed source never did.
+  const graph = (await readExecutionState(context)).data;
+  expect(graph.workflows.map((workflow) => workflow.state.id)).toEqual(["wf-standalone-retired-anchor"]);
+  // The skipped source bytes are untouched.
+  expect(JSON.parse(readFileSync(join(blockedDir, WORKFLOW_SNAPSHOT_FILE), "utf8"))).toEqual(blockedSnapshot);
+});
+
 test("a v1 root's residual_findings are reported as not imported with their supported route", async () => {
   const { context, statusBytes } = legacyV1Workspace("v1-residual-findings");
   const status = JSON.parse(statusBytes.toString("utf8")) as Record<string, unknown>;

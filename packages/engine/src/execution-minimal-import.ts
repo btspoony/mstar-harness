@@ -79,23 +79,36 @@ function rootOf(context: StoreContext): string {
 }
 
 /**
+ * Whether ONE discovered snapshot is a row the retired-iteration gate
+ * classifies: a non-terminal `type: iteration` whose header still carries ANY
+ * `branch.integration` property. The ONE predicate the discovery exemption and
+ * the admission-time gate share — the exemption admits ONLY rows this
+ * predicate names, so a standalone or otherwise ungateable retired-anchor
+ * source is skipped at discovery instead of reaching the strict writer and
+ * rolling back healthy sibling imports.
+ */
+function retiredIterationSnapshot(snapshot: WorkflowSnapshot): boolean {
+  if (snapshot.type !== "iteration" || isTerminalSnapshot(snapshot)) return false;
+  const branch = isPlainObject(snapshot.branch) ? (snapshot.branch as Record<string, unknown>) : {};
+  return branch.integration !== undefined;
+}
+
+/**
  * The ids of `rows` that are ACTIVE `type: iteration` workflows registered
  * under the retired integration model: a v1 running iteration is
  * integration-model by construction (v1 registers no other model); a v2
- * snapshot qualifies only when its header still carries `branch.integration`.
+ * snapshot qualifies through `retiredIterationSnapshot`.
  * The ONE predicate the pre-schema file gate and the admission-time gate share.
  */
 function retiredModelRowIds(rows: readonly Source[], v1Model: boolean): string[] {
   return rows
     .filter(({ snapshot }) => {
-      if (snapshot.type !== "iteration" || isTerminalSnapshot(snapshot)) return false;
-      if (v1Model) return snapshot.status === "running";
-      const branch = isPlainObject(snapshot.branch) ? (snapshot.branch as Record<string, unknown>) : {};
+      if (v1Model) return snapshot.type === "iteration" && !isTerminalSnapshot(snapshot) && snapshot.status === "running";
       // ANY own `integration` property is the retired anchor — the same rule
       // the active-write validator applies, so a row the validator would refuse
       // at the writer is gate-classified (refusable/acknowledgeable) here
       // instead of aborting the whole import.
-      return branch.integration !== undefined;
+      return retiredIterationSnapshot(snapshot);
     })
     .map(({ id }) => id)
     .sort();
@@ -685,19 +698,22 @@ function discover(context: StoreContext, operator: string, acknowledgedSkips: re
       const snapshotPath = join(dir, WORKFLOW_SNAPSHOT_FILE);
       if (!existsSync(snapshotPath)) continue;
       const snapshotValue = readRegularJson(snapshotPath, `unregistered snapshot at ${snapshotPath}`, readTracked);
-      const snapshotGate = snapshotValue === UNPARSEABLE_JSON
+      const projected = snapshotValue === UNPARSEABLE_JSON ? null : projectLegacySnapshot(snapshotValue);
+      const snapshotGate = projected === null
         ? { ok: false, violations: [{ code: "workflow.snapshot.invalid-json" }] }
-        : validateWorkflowSnapshot(projectLegacySnapshot(snapshotValue));
-      // A legacy file source is the retired-anchor GATE's domain, not the
-      // snapshot validator's: a snapshot carrying only the retired keys stays
-      // recognizable here so admission (replay/collision/skip) can classify it
-      // and the gate can refuse with its named recoveries. The legacy
-      // control_worktree_path alias is NOT exempt — same rule as the
-      // registered route: a terminal snapshot still carrying the legacy-only
-      // key is unconvertible history and is skipped, never admitted to fail
-      // at the strict writer.
-      const recognizable = snapshotGate.ok || snapshotGate.violations.every((violation) =>
-        String(violation.code).startsWith("workflow.snapshot.retired-"));
+        : validateWorkflowSnapshot(projected);
+      // The retired-anchor keys are the GATE's domain, not the snapshot
+      // validator's: a snapshot the retired-iteration gate actually classifies
+      // (`retiredIterationSnapshot`) stays recognizable here so admission can
+      // classify it and the gate can refuse with its named recoveries.
+      // EVERYTHING else is NOT exempt — same rule as the registered route: a
+      // terminal snapshot still carrying the legacy control_worktree_path key,
+      // and a standalone/malformed snapshot carrying the retired anchor, is
+      // unconvertible history and is skipped, never admitted to fail at the
+      // strict writer.
+      const recognizable = snapshotGate.ok ||
+        (projected !== null && retiredIterationSnapshot(projected) && snapshotGate.violations.every((violation) =>
+          String(violation.code).startsWith("workflow.snapshot.retired-")));
       if (!recognizable) {
         skipped.push({ path: relative(root, snapshotPath).split(/[\\/]+/).join("/"), reason: "unregistered snapshot is unrecognizable; left in place" });
         continue;
@@ -795,25 +811,28 @@ function discover(context: StoreContext, operator: string, acknowledgedSkips: re
         skipped.push({ path: relative(root, snapshotPath).split(/[\\/]+/).join("/"), reason: "unparseable snapshot; left in place" });
         continue;
       }
-      const snapshotGate = validateWorkflowSnapshot(projectLegacySnapshot(snapshotValue));
-      // A legacy file source is the retired-anchor GATE's domain, not the
-      // snapshot validator's: a snapshot carrying only the retired keys stays
-      // recognizable here so admission (replay/collision/skip) can classify it
-      // and the gate can refuse with its named recoveries. The legacy
-      // control_worktree_path alias is NOT exempt: only a NON-terminal source
-      // is normalized (above), so a terminal snapshot still carrying the
-      // legacy-only key is unconvertible history like any other — it is
-      // skipped here instead of reaching the strict writer and rolling back
-      // the whole import.
-      const recognizable = snapshotGate.ok || snapshotGate.violations.every((violation) =>
-        String(violation.code).startsWith("workflow.snapshot.retired-"));
+      // The projection is computed once: it is pure, and both the validator and
+      // the exemption predicate below read the PROJECTED shape the gates see.
+      const snapshot = projectLegacySnapshot(snapshotValue);
+      const snapshotGate = validateWorkflowSnapshot(snapshot);
+      // The retired-anchor keys are the GATE's domain, not the snapshot
+      // validator's: a snapshot the retired-iteration gate actually classifies
+      // (`retiredIterationSnapshot`) stays recognizable here so admission
+      // (replay/collision/skip) can classify it and the gate can refuse with
+      // its named recoveries. EVERYTHING else is NOT exempt: a terminal
+      // snapshot still carrying the legacy control_worktree_path key, and a
+      // standalone/malformed snapshot carrying the retired anchor, is
+      // unconvertible history like any other — skipped here instead of
+      // reaching the strict writer and rolling back the whole import.
+      const recognizable = snapshotGate.ok ||
+        (retiredIterationSnapshot(snapshot) && snapshotGate.violations.every((violation) =>
+          String(violation.code).startsWith("workflow.snapshot.retired-")));
       if (!recognizable) {
         skipped.push({ path: relative(root, snapshotPath).split(/[\\/]+/).join("/"), reason: `snapshot is unrecognizable (${snapshotGate.violations.map((v) => v.code).join(", ")}); left in place` });
         continue;
       }
       // The raw historical inventory is read before projection deletes it.
       const rawInventory = legacySnapshotInventory(snapshotValue);
-      const snapshot = projectLegacySnapshot(snapshotValue);
       if (existsSync(sessionsDir)) {
         const sessionsInfo = lstatSync(sessionsDir);
         if (sessionsInfo.isSymbolicLink() || !sessionsInfo.isDirectory()) throw new UnsafeSourceError(`workflow ${entry.id} sessions path is not a real directory.`);
