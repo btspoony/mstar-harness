@@ -15,13 +15,6 @@ const COUNT = 5;
 
 type Move = "none" | "always" | "store" | "document" | "projection";
 
-/**
- * A list server whose store state can move between requests.
- *
- * `store`/`document`/`projection` move once, on the second request — that is the page
- * boundary a registration, a capture or a direct document edit lands on. `always`
- * moves them on every request.
- */
 function server(move: Move) {
   let requests = 0;
   const versions = { store: 1, document: 1, projection: 1 };
@@ -196,12 +189,6 @@ describe("a document edit between pages invalidates the paged snapshot", () => {
   const TOTAL = 260;
   const LIMIT = 200;
 
-  /**
-   * A 260-row iteration list whose row titles carry the CURRENT document state:
-   * a spliced list would show two titles, which is exactly the defect the token
-   * prevents. No store, collaboration, execution or projection revision moves —
-   * only the direct Git document edit does.
-   */
   function documentServer(change: "once" | "always") {
     let requests = 0;
     const fetchImpl = (async (url: string) => {
@@ -230,12 +217,9 @@ describe("a document edit between pages invalidates the paged snapshot", () => {
     const result = await readAllListPages(fetchImpl, iterationsPath);
     if (result.status !== "ready") throw new Error(`expected ready, got ${result.message}`);
     const rows = result.envelope.data.items as Array<{ id: string; title: string }>;
-    // The whole list, each row exactly once — no duplicate, no omission.
     expect(rows).toHaveLength(TOTAL);
     expect(new Set(rows.map((row) => row.id)).size).toBe(TOTAL);
-    // One document state: the restart adopted the post-edit titles, it did not splice.
     expect(new Set(rows.map((row) => row.title))).toEqual(new Set(["Compass v2"]));
-    // Page 1, page 2 (moved), restart page 1, page 2 on the held state.
     expect(requests()).toBe(4);
   });
 

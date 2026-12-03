@@ -16,12 +16,6 @@ function gitMainWorktree(dir: string): void {
   execFileSync("git", ["-c", "user.email=f@f", "-c", "user.name=f", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: dir });
 }
 
-/** why: One workspace whose configured knowledge root is COMPLETE (its only body is a
- * valid knowledge document), so any later verdict is about the directory the caller
- * named. Returns the physical root: the engine realpaths its roots and macOS tmpdirs
- * are symlinked. The root is a real Git main worktree, because a spawned CLI
- * derives the fixed `<main worktree>/.mstar` root from it.
- */
 async function completeKnowledgeRoot(dir: string): Promise<{ root: string; harness: string; configured: string }> {
   const root = realpathSync(dir);
   gitMainWorktree(root);
@@ -86,8 +80,6 @@ describe("mstar compound validate — knowledge-doc schema / index / scope", () 
       const result = runCli(["compound", "validate", doc, "--knowledge-dir", knowledgeDir], {
         cwd: dir,
       });
-      // Document discovery reads Git directly: a corpus is complete without a
-      // store, and no unavailable catalog state can stand between the two.
       expect(result.exitCode).toBe(0);
       expect(violationCodes(result)).not.toContain("store.not-initialized");
       expect(violationCodes(result)).not.toContain("compound.index.retired");

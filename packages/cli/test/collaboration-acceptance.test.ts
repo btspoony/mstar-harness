@@ -335,8 +335,6 @@ describe("collaboration authority — ADR acceptance", () => {
           ordinal: 0,
         },
       ]);
-      // Document discovery derives from the committed Git tree alone: no store
-      // exists in this clone, and reading claims the commit that holds it.
       expect(
         listDocuments(second).map(({ rootKind, path, commit, title }) => ({ rootKind, path, commit, title })),
       ).toEqual([

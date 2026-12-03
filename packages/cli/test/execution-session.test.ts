@@ -1372,8 +1372,6 @@ describe("workflow.register — plan document paths", () => {
 
     registerThroughAuthority(fixture, identity, initial.token, planFile);
 
-    // The document is not copied or registered: the plan row keeps the canonical
-    // path of the Git document the resolver proved for either pointer spelling.
     const planView = await readExecutionAuthority(fixture.context, { workflowId: WORKFLOW_ID, planId: PLAN_ID });
     if (!("plan" in planView.data)) throw new Error("the plan read did not return a plan view");
     expect(planView.data.plan.file).toBe(fixture.planMarkdown);
@@ -2148,10 +2146,6 @@ async function continuationFixture(label: string): Promise<ContinuationFixture> 
     });
   }
 
-  // The two-plan iteration lifecycle exists before any CLI step: one workflow
-  // whose rows are the plans this session will drive. The fixture states the
-  // execution rows directly, so the session-chain proof below is about the
-  // plan verbs and their one binding, never about a registration producer.
   await createExecutionWorkflow(
     { harnessDir, caller: { sessionId: COORDINATOR_ID, role: "coordinator", workflowId: CONTINUATION_WORKFLOW, planId: null } },
     {
@@ -2223,7 +2217,6 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
     /** The addressed workflow is the plan verbs' selection, never a seat. */
     const workflowArg = ["--workflow", CONTINUATION_WORKFLOW];
     const refusalCodes: Array<string | undefined> = [];
-    /** Run one CLI step and record its refusal code, so the whole chain is audited at the end. */
     const step = (args: string[], label: string): RunResult => {
       const result = runCli(args, fixture);
       refusalCodes.push(result.exitCode === 0 ? undefined : String(jsonOf(result).code));
@@ -2231,11 +2224,6 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
       return result;
     };
 
-    // (1) BOTH rows of ONE iteration are already registered by the fixture; the
-    // chain below drives them through the shared session.
-
-    // (2) ONE coordinator bind for the whole workflow: every later plan verb is
-    // an ordinary operation of this very session, never a second seat.
     const bound = step(
       [
         "plan", "bind", "--execution",

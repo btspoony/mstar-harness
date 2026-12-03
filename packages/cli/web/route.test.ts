@@ -50,13 +50,11 @@ describe("the project feature segment", () => {
 
   test("the one named feature resolves, and the retired one falls back", () => {
     expect(parseRoute("#project/engine/issues").route).toEqual({ name: "project", id: "engine", feature: "issues" });
-    // Iterations carry no project relation: that address is unknown input now.
     expect(parseRoute("#project/engine/iterations").route).toEqual({ name: "project", id: "engine", feature: "issues" });
   });
 
   test("an unknown feature resolves to the default, never to a third feature", () => {
     expect(parseRoute("#project/engine/workflows").route).toEqual({ name: "project", id: "engine", feature: "issues" });
-    // see packages/cli/web/route.test.ts - // The retired feature's address is unknown input now, not an alias.
     expect(parseRoute("#project/engine/roadmap").route).toEqual({ name: "project", id: "engine", feature: "issues" });
   });
 });
@@ -171,8 +169,6 @@ describe("Escape and the breadcrumb are the same move, from two controls", () =>
   });
 
   test("breadcrumb: a project page leaves for the project list", () => {
-    // Issues is the only project feature, so a project page's own parent is the
-    // list — there is no intermediate default-feature address to visit.
     const address = parseRoute("#project/engine?severity=high");
     const parent = parentAddress(address);
     expect(parent?.route).toEqual({ name: "projects" });

@@ -430,14 +430,11 @@ generated_at: 2026-01-02
       arguments: { action: "validate", docPath: join(knowledgeDir, "good.md"), knowledgeDir },
     }));
     try {
-      // Discovery reads the Git corpus directly: a valid corpus is complete
-      // without a store, and no unavailable catalog state stands in between.
       await withClient([definition("compound.validate")], async (client) => {
         const complete = await validate(client);
         expect(complete).toMatchObject({ status: "ok", data: { ok: true, violations: [] } });
       }, { controlRoot: harness, cwd: root });
 
-      // A body that fails the schema contract is a corpus gap the reader reports by path.
       writeFileSync(join(knowledgeDir, "invalid.md"), "---\ndate: 2026-08-08\n---\n");
       await withClient([definition("compound.validate")], async (client) => {
         const gap = await validate(client);

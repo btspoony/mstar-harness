@@ -436,17 +436,12 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
     );
     longTitleIssueId = longTitle.issueId;
 
-    // A project so `#project/<id>/issues` renders the nested Issues screen — the
-    // double-gutter case (PR 597 F3) only exists on a project feature page.
     await registerProject(
       context,
       { projectId: "proj-a", title: "Render gate project", relativePath: "proj-a" },
       { operationId: "render-gate-project" },
     );
 
-    // One iteration compass, so the Iterations screen has a table to squeeze: the
-    // narrow-band anchors are vacuous on an absence arm, and an absence arm is not
-    // what the owner's screenshots showed.
     const compassPath = join(context.harnessDir, "iterations", "iter-render-gate", "delivery-compass.md");
     mkdirSync(dirname(compassPath), { recursive: true });
     writeFileSync(

@@ -16,9 +16,6 @@ const mainSource = readFileSync(path.join(path.dirname(fileURLToPath(import.meta
 
 describe("F4: the breadcrumb and Escape are the same move", () => {
   test("from a project page both leave the project the same way", () => {
-    // `onBack` hardcoded the `projects` destination while Escape walked `parentOf`,
-    // so the two controls disagreed: the breadcrumb left the project entirely.
-    // With Issues the only feature, a project page's parent is the project list.
     const address = parseRoute("#project/engine?severity=high");
     const escape = escapeTarget(address);
     const breadcrumb = parentAddress(address);

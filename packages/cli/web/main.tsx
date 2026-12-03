@@ -260,11 +260,6 @@ function useAssignableIssues(
   return { read, retry: () => setRetryToken((token) => token + 1) };
 }
 
-/** see packages/cli/web/main.tsx - The project's scoped Issues list, behind its own read. The query is the address bar's: the screen reports a whole query change and this destination turns it into history — `replace` for a filter change, so Back steps through destinations rather than keystrokes. */
-/**
- * The iterations envelope kept raw, so a filter change re-derives the rows instead of
- * re-fetching. Iterations carry no project relation, so the read is store-wide.
- */
 function useIterationsRaw(): Parameters<typeof iterationsOutcome>[0] | null {
   const [raw, setRaw] = useState<Parameters<typeof iterationsOutcome>[0] | null>(null);
   useEffect(() => {
@@ -927,12 +922,6 @@ function Shell(props: {
   const copy = useCopy();
   const projects = useProjects();
   const projectIds = projects.kind === "ready" ? projectOptions(projects.model) : [];
-  // Two reads with two scopes. The page head says `All projects` and its issue flow and
-  // residuals cover the store, while the milestone panel is one project's (the prototype
-  // names that project on the panel). One scoped read for both made the flow and the
-  // footer count only the first project.
-  // The landing page's read is refreshed whenever the destination becomes active: a
-  // session-long first read left the page stale after a store change and a round trip.
   const overviewReloadKey = address.route.name;
   const storeOutcome = useOverview(true, undefined, overviewReloadKey);
   const projectOutcome = useOverview(projectIds[0] !== undefined, projectIds[0], overviewReloadKey);

@@ -223,9 +223,6 @@ describe("mstar iteration register", () => {
 
   test("records every repeated --project on the registered iteration", async () => {
     await setupHarness(async (harness) => {
-      // `--project` is repeatable on this verb: the execution snapshot is the
-      // only authority for the iteration's project membership now that no
-      // catalog relation carries it, so every declared id must survive.
       expect(runCli(registerArgs(harness, ["--project", "platform"])).exitCode).toBe(0);
       const registered = await registeredState(harness);
       const view = registered.data.workflows[0]!;

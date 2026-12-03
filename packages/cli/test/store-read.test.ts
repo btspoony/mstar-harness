@@ -155,7 +155,6 @@ describe("query-parameter refusals", () => {
     expect(dashboardFilters("issues", { project: "proj-a", disposition: "open", kind: "bug", severity: "high", q: "race", limit: "10", offset: "5" })).toEqual({
       issue: { projectId: "proj-a", disposition: "open", kind: "bug", severity: "high", query: "race", limit: 10, offset: 5 },
     });
-    // Workflows and iterations carry no project relation: `project` refuses there.
     expect(dashboardFilters("workflows", { limit: "2", offset: "0" })).toEqual({ limit: 2, offset: 0 });
     for (const view of ["workflows", "iterations"] as const) {
       expect(() => dashboardFilters(view, { project: "proj-a" })).toThrow(/not a supported .* query parameter/);
@@ -186,13 +185,11 @@ describe("query-parameter refusals", () => {
     for (const [run, message] of cases) {
       expect(run).toThrow(message);
     }
-    // Exactly at the limit is accepted.
     expect(dashboardFilters("issues", { q: "x".repeat(200) })).toEqual({ issue: { query: "x".repeat(200) } });
   });
 });
 
 describe("a document edit during the read is never paired with a stale page", () => {
-  /** A view whose rows are the document set it scans inside `run`. */
   function documentQuery(run: (context: StoreContext) => { title: string }) {
     return {
       view: "document-race",
@@ -226,13 +223,11 @@ describe("a document edit during the read is never paired with a stale page", ()
         attempts += 1;
         const title = storeDb.listDocuments(readContext, { rootKinds: ["knowledge"] })[0]?.title ?? "";
         titles.push(title);
-        // The edit lands AFTER this page's rows were scanned: attempt one is stale.
         if (attempts === 1) writeCompass(knowledge, "New title");
         return { title };
       }),
     )) as ProbeEnvelope;
 
-    // One retry settled the read: the returned rows belong to the token's scan.
     expect(attempts).toBe(2);
     expect(titles).toEqual(["Old title", "New title"]);
     expect(envelope.data.title).toBe("New title");
@@ -262,11 +257,9 @@ describe("dashboard views over a real store", () => {
     const { context } = await workspace("document-token-");
     const first = await readDashboardView({ context, view: "issues" });
     const token = first.documentToken ?? "";
-    // Deterministic, content-addressed: 64 hex characters over the discovered set.
     expect(token).toMatch(/^[0-9a-f]{64}$/);
     expect((await readDashboardView({ context, view: "issues" })).documentToken).toBe(token);
 
-    // A direct Git edit moves no stored revision — only the discovered bytes.
     const knowledge = storeDb.resolveKnowledgeDir(context.harnessDir, { create: false });
     mkdirSync(join(knowledge, "conventions"), { recursive: true });
     writeFileSync(
