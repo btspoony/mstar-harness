@@ -1033,13 +1033,13 @@ function storeRefusalText(error: unknown): string {
  */
 function readKnowledgeDigest(context: StoreContext): { docCount: number; categories: string[] } {
   const documents = listDocuments(context, { rootKinds: ['knowledge'] })
-  const repoRoot = resolveRepoRoot(context.harnessDir)
-  const knowledgeDir = resolve(
-    resolveKnowledgeDir(context.harnessDir, { create: false, ...(repoRoot === null ? {} : { repoRoot }) }),
-  )
-  // A discovery path is repository-relative when a repository owns the root
-  // (absolute otherwise), so drop the root's own prefix before taking the category.
-  const prefix = repoRoot === null ? '' : relative(resolve(repoRoot), knowledgeDir).split(sep).join('/')
+  // Discovery reports a path relative to the repository that OWNS the knowledge
+  // root (the probe `listDocuments` runs from that root), which is a different
+  // checkout whenever the root is external or nested. The harness's repository is
+  // used only to resolve the configured root, never as the path basis.
+  const knowledgeDir = resolve(resolveKnowledgeDir(context.harnessDir, { create: false }))
+  const repoRoot = resolveRepoRoot(knowledgeDir)
+  const prefix = repoRoot === null ? '' : relative(repoRoot, knowledgeDir).split(sep).join('/')
   const categories = new Set<string>()
   for (const document of documents) {
     const inside = isAbsolute(document.path)

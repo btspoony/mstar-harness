@@ -18,7 +18,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, symlink, unlink, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
@@ -177,6 +177,27 @@ describe('store cutover — the authority is the store, never the retired files'
     expect(typeof state.storeFacts?.asOf).toBe('string')
     expect(state.storeFacts?.projection).toBeNull()
     expect(state.storeFacts?.diagnostic).toBeNull()
+  })
+
+  it("reads knowledge categories from the root's own repository, not the harness repository", async () => {
+    const { app, harnessDir } = await storeApp()
+    const root = dirname(harnessDir)
+    // The knowledge root is a DECLARED directory inside a nested checkout, so
+    // discovery reports its documents relative to `nested/`, never to the
+    // harness's own repository — the two prefixes differ.
+    await appendFile(join(root, '.mstarc'), '\n[config]\nknowledge_dir = nested/docs/knowledge\n')
+    const knowledge = join(root, 'nested', 'docs', 'knowledge')
+    await mkdir(join(knowledge, 'conventions'), { recursive: true })
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: join(root, 'nested') })
+    await writeFile(join(knowledge, 'root-level.md'), '---\ntitle: Root level\ndocument_kind: knowledge\n---\n\n# Root level\n')
+    await writeFile(join(knowledge, 'conventions', 'naming.md'), '---\ntitle: Naming\ndocument_kind: knowledge\n---\n\n# Naming\n')
+
+    const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
+    expect(state).not.toBeNull()
+    if (state === null) return
+    // The root-level document declares no category; the categorized one is
+    // `conventions`. A wrong basis would report the path's first segment (`docs`).
+    expect(state.knowledge).toEqual({ docCount: 2, categories: ['conventions'] })
   })
 
   it('renders the compact delta from the async pre-read (the row the model actually sees)', async () => {
