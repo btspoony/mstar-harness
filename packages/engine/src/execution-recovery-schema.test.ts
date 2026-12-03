@@ -279,16 +279,6 @@ end;
   });
 });
 
-/** The pre-restore safety point appearing proves the restore is past staging. */
-function safetyPointExists(context: StoreContext): boolean {
-  const dir = join(context.harnessDir, "archived", "store-migration", "backups");
-  try {
-    return readdirSync(dir).some((name) => name.startsWith("pre-restore-"));
-  } catch {
-    return false;
-  }
-}
-
 function insertCompetitor(context: StoreContext): boolean {
   const db = new DatabaseSync(join(context.harnessDir, "store.db"));
   try {
@@ -325,26 +315,21 @@ async function epochOf(context: StoreContext): Promise<number> {
   }
 }
 
-async function runWithSafetyPointHook(
-  context: StoreContext,
-  action: () => boolean,
-): Promise<{ acted: () => boolean; stop: () => Promise<void> }> {
-  let acted = false;
-  let stopped = false;
-  const loop = (async () => {
-    while (!stopped) {
-      await Bun.sleep(1);
-      if (acted || !safetyPointExists(context)) continue;
-      if (action()) acted = true;
-    }
-  })();
-  return {
-    acted: () => acted,
-    stop: async () => {
-      stopped = true;
-      await loop;
-    },
-  };
+/** One-shot gate: a test parks the restore and releases it when ready. */
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+function withTimeout<T>(promise: Promise<T>, label: string, ms = 5000): Promise<T> {
+  let timer!: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms: ${label}`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 describe("restore admission and image integrity", () => {
@@ -364,19 +349,25 @@ describe("restore admission and image integrity", () => {
       }
     })()).n;
 
-    const hook = await runWithSafetyPointHook(context, () => insertCompetitor(context));
-    let refusal: unknown;
-    try {
-      refusal = await restoreExecutionBackup(context, { preview, operator: "operator", authorization: "test" }).catch(
-        (error: unknown) => error,
-      );
-    } finally {
-      await hook.stop();
-    }
-    expect(hook.acted()).toBe(true);
+    const parked = deferred();
+    const release = deferred();
+    const restoring = restoreExecutionBackup(
+      context,
+      { preview, operator: "operator", authorization: "test" },
+      {
+        afterSafetyPoint: async () => {
+          parked.resolve();
+          await release.promise;
+        },
+      },
+    ).catch((error: unknown) => error);
+    await withTimeout(parked.promise, "restore never reached its pre-restore safety point");
+    expect(insertCompetitor(context)).toBe(true);
+    release.resolve();
+    const refusal = await withTimeout(restoring, "restore never left its admission window");
+
     expect(refusal).toMatchObject({ code: "execution.recovery-loss-unaccepted" });
     expect((refusal as Error).message).toContain("outside the authorized loss inventory");
-
     expect(await epochOf(context)).toBe(liveEpoch);
     const handle = await openStore(context, "read");
     try {
@@ -414,16 +405,22 @@ describe("restore admission and image integrity", () => {
     await backupStore(context, { out: replacement });
 
     const preview = await previewExecutionRestore(context, selected);
-    const hook = await runWithSafetyPointHook(context, () => {
-      writeFileSync(selected, readFileSync(replacement));
-      return true;
-    });
-    try {
-      await restoreExecutionBackup(context, { preview, operator: "operator", authorization: "test" });
-    } finally {
-      await hook.stop();
-    }
-    expect(hook.acted()).toBe(true);
+    const parked = deferred();
+    const release = deferred();
+    const restoring = restoreExecutionBackup(
+      context,
+      { preview, operator: "operator", authorization: "test" },
+      {
+        afterSafetyPoint: async () => {
+          parked.resolve();
+          await release.promise;
+        },
+      },
+    );
+    await withTimeout(parked.promise, "restore never reached its pre-restore safety point");
+    writeFileSync(selected, readFileSync(replacement));
+    release.resolve();
+    await withTimeout(restoring, "restore never left its admission window");
     expect(workflowMark(context)).toBe("A");
   });
 

@@ -1857,10 +1857,18 @@ async function readCommittedRestoreAttempts(context: StoreContext): Promise<Read
   }
 }
 
+/**
+ * Test-only synchronization seam: it runs after the pre-restore safety point
+ * exists and before the mutation transaction opens, so a test can perform a
+ * competing write deterministically instead of polling for the point.
+ */
+export type RestoreHooks = { afterSafetyPoint?: () => void | Promise<void> };
+
 async function runRestore(
   context: StoreContext,
   root: string,
   input: ResolvedRestoreInput,
+  hooks: RestoreHooks = {},
 ): Promise<ExecutionRestoreReceipt> {
   // Stage and verify ONE private image of the selected point: the point's own
   // path may be replaced by another process after this copy without changing
@@ -1896,6 +1904,9 @@ async function runRestore(
     const safety = await backupStore(context, {
       out: join(root, "archived", "store-migration", "backups", `pre-restore-e${input.preview.liveEpoch}-${randomUUID()}.db`),
     });
+    // Deterministic test seam: the attempt has staged its image and taken its
+    // safety point, and has not opened the owning write transaction yet.
+    await hooks.afterSafetyPoint?.();
     // Everything from here on is a fallible step that owns the point just taken:
     // the awaited live-bytes read is OUTSIDE the mutation transaction for the same
     // reason the point is (the record's audit facts must not be derived from
@@ -1957,9 +1968,10 @@ async function runRestore(
 export async function restoreExecutionBackup(
   context: StoreContext,
   input: { preview: ExecutionRecoveryPreview; operator: string; authorization: string },
+  hooks: RestoreHooks = {},
 ): Promise<ExecutionRestoreReceipt> {
   const resolved = requireRestoreInput(input);
-  return runRestore(context, controlRootOf(context), resolved);
+  return runRestore(context, controlRootOf(context), resolved, hooks);
 }
 
 // ---------------------------------------------------------------------------
