@@ -40,7 +40,7 @@
  * branch `refuse` until the post-removal re-plan). Merged evidence is a
  * branch-deletion precondition; removing a clean owned worktree loses no
  * commits, so worktree decisions are gated by ownership/eligibility and
- * cleanliness/lock only. Non-terminal integration branches/worktrees and
+ * cleanliness/lock only. Non-terminal delivery worktrees and
  * non-Done plan/track branches stay protected across ALL supplied
  * lifecycles, not only the selected one; a main worktree is never removed
  * and its branch candidate is independently protected by the ordinary
@@ -154,7 +154,7 @@ function protectedRefReason(snapshots: readonly WorkflowSnapshot[], facts: Clean
 
 /**
  * Rule 5 — non-terminal protection, across ALL supplied lifecycles.
- * A non-terminal lifecycle's integration branch/worktree and each non-Done
+ * A non-terminal lifecycle's delivery worktree and each non-Done
  * row's `metadata.working_branch`, `metadata.worktree_path`, and
  * `metadata.track_branches` refuse independently of attribution. Attribution
  * then decides the positive lane:

@@ -1042,6 +1042,8 @@ export async function resolveSddExecutionContext(input: SddExecutionContext): Pr
       workflowType: state.type === "iteration" ? "iteration" : "plan",
       deliveryWorktreePath:
         typeof state.delivery_worktree_path === "string" ? state.delivery_worktree_path : "",
+      deliveryHeadRef:
+        typeof state.delivery?.head_ref === "string" ? state.delivery.head_ref : undefined,
       mainWorktree: main,
       expectedMainBranch,
       lifecycleBranches: collectActiveLifecycleBranches(activeGraphLifecycleDocs(graph)),

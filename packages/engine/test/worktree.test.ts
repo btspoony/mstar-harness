@@ -240,8 +240,8 @@ describe("assertMainWorktreeResidency — recorded-branch equality primitive", (
   });
 });
 
-describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / feature)", () => {
-  test("passes for an iteration with distinct main/integration/feature checkouts and aligned branches (real git worktrees)", () => {
+describe("l1PreDispatchCheck — L1 cross-plan checklist (main / delivery / feature)", () => {
+  test("passes for an iteration with distinct main/delivery/feature checkouts and aligned branches (real git worktrees)", () => {
     const root = tmpRoot("worktree-l1-ok-");
     try {
       const wts = worktreeFixture(root, ["iteration/int", "feature/a"]);
@@ -265,7 +265,40 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / integration / f
     }
   });
 
-  test("passes for a standalone plan without integration (empty integration fields — main vs feature only)", () => {
+  test("delivery checkout detached off the recorded head ref → worktree.l1.delivery-head-mismatch", () => {
+    const root = tmpRoot("worktree-l1-head-");
+    try {
+      const wts = worktreeFixture(root, ["iteration/int", "feature/a"]);
+      const repo = join(root, "repo");
+      const delivery = wts.get("iteration/int")!;
+      git(["-C", delivery, "checkout", "-q", "--detach"], repo);
+      // The layer ref advances past the detached checkout.
+      writeFileSync(join(repo, "layer.txt"), "layer\n");
+      git(["add", "-A"], repo);
+      git(["commit", "-q", "-m", "layer"], repo);
+      git(["branch", "iteration-stack/wf/s01"], repo);
+      const main = mainInfo(repo);
+      const input = {
+        workflowType: "iteration" as const,
+        deliveryWorktreePath: delivery,
+        deliveryHeadRef: "iteration-stack/wf/s01",
+        mainWorktree: main,
+        expectedMainBranch: main.branch,
+        lifecycleBranches: ownerEntries("feature/a"),
+        rowWorktreePath: wts.get("feature/a")!,
+        rowWorkingBranch: "feature/a",
+        planId: "p-1",
+      };
+      const mismatched = l1PreDispatchCheck(input);
+      expect(codesOf(mismatched)).toContain("worktree.l1.delivery-head-mismatch");
+      git(["-C", delivery, "checkout", "-q", "--detach", "iteration-stack/wf/s01"], repo);
+      expect(l1PreDispatchCheck(input).ok).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("passes for a standalone plan with an empty delivery path (main vs feature only)", () => {
     const root = tmpRoot("worktree-l1-standalone-");
     try {
       const wts = worktreeFixture(root, ["feature/a"]);
@@ -2617,6 +2650,72 @@ describe("workflowEntryPreDispatchCheck", () => {
     expect(result.violations.find((entry) => entry.code === "worktree.entry.delivery-missing")?.fix).toContain("git worktree add --detach '/missing/delivery'");
     expect(result.violations.find((entry) => entry.code === "worktree.main.unresolved")?.fix).toContain("git worktree list --porcelain");
   });
+
+  test("refuses a detached delivery checkout that is not on the recorded head ref", () => {
+    const root = tmpRoot("wt-entry-head-");
+    try {
+      const checkouts = worktreeFixture(root, ["integration"]);
+      const repo = join(root, "repo");
+      const delivery = checkouts.get("integration")!;
+      git(["-C", delivery, "checkout", "-q", "--detach"], repo);
+      // The layer ref moves ahead of the checkout.
+      writeFileSync(join(repo, "layer.txt"), "layer\n");
+      git(["add", "-A"], repo);
+      git(["commit", "-q", "-m", "layer"], repo);
+      git(["branch", "iteration-stack/wf/s01"], repo);
+      const input = {
+        workflowId: "wf",
+        workflowType: "iteration" as const,
+        branch: { base: mainInfo(repo).branch, target: "release" },
+        deliveryWorktreePath: delivery,
+        deliveryHeadRef: "iteration-stack/wf/s01",
+        mainWorktree: mainInfo(repo),
+        lifecycleBranches: [],
+      };
+      const mismatched = workflowEntryPreDispatchCheck(input);
+      expect(mismatched.violations.map((entry) => entry.code)).toContain("worktree.entry.delivery-head-mismatch");
+      git(["-C", delivery, "checkout", "-q", "--detach", "iteration-stack/wf/s01"], repo);
+      expect(workflowEntryPreDispatchCheck(input).ok).toBe(true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("fails closed when the recorded delivery head ref does not resolve", () => {
+    const root = tmpRoot("wt-entry-head-unresolved-");
+    try {
+      const checkouts = worktreeFixture(root, ["integration"]);
+      const repo = join(root, "repo");
+      git(["-C", checkouts.get("integration")!, "checkout", "-q", "--detach"], repo);
+      const result = workflowEntryPreDispatchCheck({
+        workflowId: "wf",
+        workflowType: "iteration",
+        branch: { base: mainInfo(repo).branch, target: "release" },
+        deliveryWorktreePath: checkouts.get("integration")!,
+        deliveryHeadRef: "iteration-stack/wf/s99",
+        mainWorktree: mainInfo(repo),
+        lifecycleBranches: [],
+      });
+      expect(result.violations.map((entry) => entry.code)).toContain("worktree.entry.delivery-head-unverified");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("refuses a delivery worktree that is the main checkout", () => {
+    const root = tmpRoot("wt-entry-equals-main-");
+    try {
+      const repo = gitRepo(root);
+      const main = mainInfo(repo);
+      const result = workflowEntryPreDispatchCheck({
+        workflowId: "wf",
+        workflowType: "iteration",
+        branch: { base: main.branch, target: "release" },
+        deliveryWorktreePath: repo,
+        mainWorktree: main,
+        lifecycleBranches: [],
+      });
+      expect(result.violations.map((entry) => entry.code)).toContain("worktree.entry.delivery-equals-main");
+      expect(result.violations.find((entry) => entry.code === "worktree.entry.delivery-equals-main")?.severity).toBe("critical");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   test("passes a normally registered standalone plan using source/target anchors without integration", () => {
     const root = tmpRoot("wt-entry-standalone-");
     try {

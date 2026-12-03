@@ -11,7 +11,7 @@
  *   nobody can find from the control root.
  * - **tracked** (specs, knowledge, adr) is shared through the branch: it must
  *   NOT be ignored, and it belongs to the CALLER's checkout — the work /
- *   integration worktree that carries the target branch.
+ *   delivery worktree that carries the target branch.
  *
  * Names never decide; actual Git state does: an ignored path is wrong anywhere
  * but the control checkout, and a committable path is wrong anywhere but the
@@ -210,7 +210,7 @@ export function probePathOwnership(
       code: "path.result-outside-worktree",
       severity: "high",
       message: `${target.path} is committable in the checkout ${checkoutRoot}, but the caller works in ${callerCheckoutRoot}`,
-      fix: `Write tracked results in the checkout that carries the target branch (the work/integration worktree), not the control checkout. Run mstar path check.`,
+      fix: `Write tracked results in the checkout that carries the target branch (the work/delivery worktree), not the control checkout. Run mstar path check.`,
     };
   }
   return { ...facts, code: null, severity: null, message: null, fix: null };

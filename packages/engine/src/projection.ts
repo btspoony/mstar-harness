@@ -445,7 +445,7 @@ async function readExecutionBindings(
 /**
  * Snapshot read acceptance mirrors the canonical reader's one permitted
  * migration diagnostic: a v1 `control_worktree_path` alias is accepted (it
- * names the integration worktree, which is NOT a projected column, so the
+ * names the delivery worktree, which is NOT a projected column, so the
  * projection never depends on the alias value) while every other violation
  * refuses the source. The canonical reader normalizes that alias in memory
  * for readers that DO consume the path; `readWorkflowSnapshot`'s write

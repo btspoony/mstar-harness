@@ -182,7 +182,7 @@ describe("verdict \u2014 committable state belongs to the caller's checkout", ()
       expect(probe.severity).toBe("high");
       expect(probe.message).toContain(realpathSync(repo));
       expect(probe.message).toContain(realpathSync(worktree));
-      expect(probe.fix).toContain("work/integration worktree");
+      expect(probe.fix).toContain("work/delivery worktree");
     });
   });
 
