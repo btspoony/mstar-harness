@@ -23,7 +23,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { gitRead } from "./coordination.js";
 import { sha256Bytes } from "./coordination-write.js";
 import { extractFrontmatterAndBody, parseDocumentFrontmatter, type JsonObject } from "./document-frontmatter.js";
-import { mainWorktreeRoot } from "./git-probe.js";
+import { gitOutput, mainWorktreeRoot } from "./git-probe.js";
 import {
   resolveAdrDir,
   resolveIterationDir,
@@ -229,23 +229,24 @@ function rootGit(root: string, rootKind: DocumentRootKind): RootGit | null {
   }
   // `commit` labels a document only when HEAD holds it unchanged. Both probes
   // run from the repository root (a Git pathspec is cwd-relative, while their
-  // output paths are repository-relative), and gitRead trims the whole output,
-  // which can only clip whitespace at a path's outer edge.
+  // output paths are repository-relative) and read raw `-z` bytes: trimming the
+  // list would clip whitespace from a path and mislabel it.
   const scope = relative(repoRoot, root);
   const pathspec = scope === "" ? "." : scope;
-  const tracked = gitRead(repoRoot, ["ls-tree", "-r", "-z", "--full-name", "--name-only", "HEAD", "--", pathspec]);
-  const changed = gitRead(repoRoot, ["diff", "--name-only", "-z", "HEAD", "--", pathspec]);
+  const tracked = gitOutput(repoRoot, ["ls-tree", "-r", "-z", "--full-name", "--name-only", "HEAD", "--", pathspec]);
+  const changed = gitOutput(repoRoot, ["diff", "--name-only", "-z", "HEAD", "--", pathspec]);
   // A failed probe leaves the tree's cleanliness unknown; withholding the label
   // keeps dirty bytes from being paired with HEAD.
   if (tracked === undefined || changed === undefined) {
     return { repoRoot, commit: null, tracked: NO_PATHS, changed: NO_PATHS };
   }
-  return { repoRoot, commit, tracked: new Set(zeroSeparated(tracked)), changed: new Set(zeroSeparated(changed)) };
+  return { repoRoot, commit, tracked: new Set(nulSeparated(tracked)), changed: new Set(nulSeparated(changed)) };
 }
 
-/** `-z` output as paths; gitRead already dropped the trailing separator. */
-function zeroSeparated(output: string): string[] {
-  return output === "" ? [] : output.split("\0");
+/** NUL-delimited records as written; no trimming, so paths keep every character. */
+function nulSeparated(output: Buffer): string[] {
+  const text = output.toString("utf8");
+  return text === "" ? [] : text.split("\0").filter((path) => path !== "");
 }
 
 function documentTarget(root: string, git: RootGit | null, ref: DocumentRef): string {

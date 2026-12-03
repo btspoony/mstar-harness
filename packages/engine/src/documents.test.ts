@@ -179,6 +179,19 @@ describe("listDocuments", () => {
     ]);
   });
 
+  test("keeps a dirty leading-whitespace path out of the commit label", () => {
+    const { context, root } = workspace("whitespace-labels");
+    writeFileSync(join(root, ".mstarc"), "[config]\nspecs_dir=.\nknowledge_dir=docs/knowledge\nadr_dir=docs/adr\n");
+    writeDocument(root, " a.md", "# A\n");
+    writeDocument(root, " b.md", "# B\n");
+    const head = commitAll(root);
+    writeDocument(root, " b.md", "# B changed\n");
+
+    const commits = new Map(listDocuments(context, { rootKinds: ["specs"] }).map((document) => [document.path, document.commit]));
+    expect(commits.get(" a.md")).toBe(head);
+    expect(commits.get(" b.md")).toBeNull();
+  });
+
   test("sees an edit without any registration step and labels only committed, clean bytes", () => {
     const { context, root } = workspace("edits");
     writeDocument(root, "docs/knowledge/pattern.md", "# First\n");
