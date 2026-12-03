@@ -1,5 +1,5 @@
 /**
- * store-cutover.test.ts — G4b: the omp entrypoints' issue/catalog authority
+ * store-cutover.test.ts — G4b: the omp entrypoints' collaboration authority
  * boundary: what the store cutover refuses once it is the authority, and what
  * it leaves untouched.
  *
@@ -36,7 +36,6 @@ import {
   openStore,
   probeCollaborationAuthority,
   readExecutionAuthority,
-  registerCatalogEntity,
   resolveCollaborationLocation,
 } from "@mstar-harness/engine";
 import type { ExecutionCaller, ExecutionContext, StoreRuntimeInfo } from "@mstar-harness/engine";
@@ -133,8 +132,8 @@ const EXECUTION_TS = "2026-09-21T00:00:00.000Z";
 
 /**
  * REAL ACTIVE EXECUTION authority (primary spec §3/§4.3): the create-only
- * empty-execution initializer plus one registered plan and the workflow that
- * holds it, all through the engine's own producers.
+ * empty-execution initializer plus the create-only workflow producer, whose
+ * snapshot carries the plan row inline — no catalog registration exists.
  *
  * The fixture's retired `status.json` is set aside while the initializer runs —
  * it refuses a harness that still holds live execution sources — and restored
@@ -151,17 +150,6 @@ async function seedActiveExecutionStore(harnessDir: string, statusPath: string):
     handle.close();
     await ensureCollaborationAuthority({ harnessDir });
     const initialized = await readExecutionAuthority({ harnessDir });
-    await registerCatalogEntity(
-      { harnessDir },
-      {
-        kind: "plan",
-        id: EXECUTION_PLAN,
-        title: `${EXECUTION_PLAN} title`,
-        rootKind: "plans",
-        relativePath: `plans/${EXECUTION_PLAN}.md`,
-      },
-      { operationId: `register-${EXECUTION_PLAN}`, actor: "store-cutover.test" },
-    );
     const context: ExecutionContext = {
       harnessDir,
       caller: {

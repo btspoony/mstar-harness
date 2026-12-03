@@ -3,8 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listPendingCatalogRegistrations } from "../src/catalog-registration.js";
-import { registerShippedCatalogExecution } from "../src/execution-registration.js";
+import { registerShippedExecution } from "../src/execution-registration.js";
 import { readExecutionState, type ExecutionContext } from "../src/execution-store.js";
 import { ensureCollaborationAuthority } from "../src/store-activation.js";
 import { initializeStore, type StoreContext } from "../src/store-db.js";
@@ -39,10 +38,10 @@ async function fixture(name: string): Promise<{ harnessDir: string; context: Sto
 
 /**
  * The registration input the single ACTIVE seam accepts: the workflow identity,
- * not the retired journaled FILE-form request. `registerShippedCatalogExecution`
- * derives the root creation token and the catalog revision internally and
- * commits through `commitExecutionRegistration`, so the fixture no longer
- * plants a status.json/snapshot write.
+ * not the retired journaled FILE-form request. `registerShippedExecution`
+ * derives the root creation token internally and commits through
+ * `commitExecutionRegistration`, so the fixture no longer plants a
+ * status.json/snapshot write.
  */
 function workflowInput(harnessDir: string, planId: string) {
   return {
@@ -60,22 +59,23 @@ function workflowInput(harnessDir: string, planId: string) {
   };
 }
 
-describe("coordinator-bound catalog registration (ACTIVE seam)", () => {
+describe("coordinator-bound execution registration (ACTIVE seam)", () => {
   test("commits the registration through the single ACTIVE transaction", async () => {
     const { harnessDir, context, planId, execution } = await fixture("commit-");
-    const receipt = await registerShippedCatalogExecution(execution, {
+    const expected = (await readExecutionState(context)).token;
+    const receipt = await registerShippedExecution(execution, {
       actor: "project-manager",
       workflow: workflowInput(harnessDir, planId),
       operationId: "op-coordinator",
-      expectedCatalogRevision: 0,
+      expected,
     });
 
-    expect(receipt).toMatchObject({ operationId: "op-coordinator", workflowId: "wf-coordinator", catalogRevision: 1 });
-    // The committed registration is readable from the ACTIVE authority, and no
-    // legacy journal row is left pending.
+    expect(receipt).toEqual({ operationId: "op-coordinator", workflowId: "wf-coordinator" });
+    // The committed registration is readable from the ACTIVE authority, and the
+    // root token advanced past the one the registration presented.
     const state = await readExecutionState(context);
     expect(state.data.workflows.map((entry) => entry.state.id)).toEqual(["wf-coordinator"]);
-    expect(await listPendingCatalogRegistrations(context)).toEqual([]);
+    expect(state.token).not.toEqual(expected);
     // The retired file registration route wrote status.json / snapshot.json:
     // neither exists after a DB-only registration.
     expect(existsSync(join(harnessDir, "status.json"))).toBe(false);
@@ -84,23 +84,24 @@ describe("coordinator-bound catalog registration (ACTIVE seam)", () => {
 
   test("replays the same operation idempotently after ordinary progress", async () => {
     const { harnessDir, context, planId, execution } = await fixture("progress-");
+    const expected = (await readExecutionState(context)).token;
     const input = {
       actor: "project-manager",
       workflow: workflowInput(harnessDir, planId),
       operationId: "op-coordinator-progress",
-      expectedCatalogRevision: 0,
+      expected,
     };
-    await registerShippedCatalogExecution(execution, input);
+    await registerShippedExecution(execution, input);
 
     // A second identical request replays through `readOperationReplay` instead
-    // of committing twice.
-    await expect(registerShippedCatalogExecution(execution, input)).resolves.toMatchObject({
+    // of committing twice — even though `expected` is now the token its own
+    // first attempt already advanced past.
+    await expect(registerShippedExecution(execution, input)).resolves.toEqual({
       operationId: "op-coordinator-progress",
       workflowId: "wf-coordinator",
     });
     const state = await readExecutionState(context);
     expect(state.data.workflows).toHaveLength(1);
-    expect(await listPendingCatalogRegistrations(context)).toEqual([]);
   });
 });
 

@@ -178,7 +178,6 @@ describe("store-db authority reader", () => {
     expect(typeof active.storeId).toBe("string");
     expect(typeof active.epoch).toBe("number");
     expect(typeof active.revision).toBe("number");
-    expect(active.catalogRevision).toBeUndefined();
 
     handle.db.exec("update store_meta set authority_state = 'staged' where id = 1");
     expect(readStoreAuthority(handle.db).authorityState).toBe("staged");
@@ -187,7 +186,6 @@ describe("store-db authority reader", () => {
     expect(readStoreAuthority(handle.db)).toEqual({
       authorityState: undefined,
       revision: undefined,
-      catalogRevision: undefined,
       storeId: undefined,
       epoch: undefined,
       missing: true,

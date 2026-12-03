@@ -1485,8 +1485,6 @@ type StoreMeta = {
 export type StoreAuthorityRead = {
   authorityState: unknown;
   revision: unknown;
-  /** No catalog counter exists any more; kept as an absent fact for readers that still name it. */
-  catalogRevision: unknown;
   storeId: unknown;
   epoch: unknown;
   missing: boolean;
@@ -1511,7 +1509,6 @@ export function readStoreAuthority(db: StoreDb): StoreAuthorityRead {
   return {
     authorityState: row?.authority_state,
     revision: row?.revision,
-    catalogRevision: undefined,
     storeId: row?.store_id,
     epoch: row?.authority_epoch,
     missing: row === undefined,
@@ -1552,18 +1549,14 @@ const COLLABORATION_HELD_TABLES: readonly string[] = [
   "project_milestones",
 ];
 
-const COLLABORATION_AUTHORITY_TABLES: readonly string[] = COLLABORATION_HELD_TABLES.filter(
-  (table) => table !== "catalog_operations",
-);
-
 /**
- * Every collaboration AUTHORITY table this store still holds rows for, in
- * listing order. `onHeld` reports each table the moment its row count proves it
- * is held, so a caller's inspection cannot lose an observation it already made
- * when a later count in the same pass throws.
+ * Every collaboration table this store still holds rows for, in listing order.
+ * `onHeld` reports each table the moment its row count proves it is held, so a
+ * caller's inspection cannot lose an observation it already made when a later
+ * count in the same pass throws.
  */
 export function heldCollaborationTables(db: StoreDb, onHeld?: (table: string) => void): string[] {
-  return heldTablesAmong(db, COLLABORATION_AUTHORITY_TABLES, onHeld);
+  return heldTablesAmong(db, COLLABORATION_HELD_TABLES, onHeld);
 }
 
 /** Every collaboration-owned table (authority AND journal) this store still holds rows for. */
