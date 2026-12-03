@@ -58,7 +58,6 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { registerCatalogEntity } from "./catalog.js";
 import { assertEvidenceInsidePlanArea, planAreaRoots } from "./coordination.js";
 import type { CompletionEvidence } from "./coordination-write.js";
 import { readCompletionEvidence } from "./coordination-transitions.js";
@@ -175,13 +174,6 @@ async function activeGraph(label: string): Promise<StoreContext> {
   // `initializeStore` activates the execution authority (issue #428), so the
   // root creation token is read back rather than re-initialized.
   const initialized = await readExecutionState(context);
-  for (const planId of [PLAN_A1, PLAN_A2, PLAN_B1]) {
-    await registerCatalogEntity(
-      context,
-      { kind: "plan", id: planId, title: `${planId} title`, rootKind: "plans", relativePath: `${planId}.md` },
-      { operationId: `register-${planId}`, actor: "execution-consumers.test" },
-    );
-  }
   await createExecutionWorkflow(domainContext(context, callerOf(WORKFLOW_A)), {
     ...creationInput(WORKFLOW_A, [PLAN_A1, PLAN_A2]),
     expected: initialized.token,
@@ -833,17 +825,6 @@ async function retainedCompletionFixture(label: string): Promise<RetainedComplet
   store.close();
   await seedCollaboration(context);
   const initialized = await readExecutionState(context);
-  await registerCatalogEntity(
-    context,
-    {
-      kind: "plan",
-      id: RETAINED_PLAN,
-      title: `${RETAINED_PLAN} title`,
-      rootKind: "plans",
-      relativePath: `${RETAINED_PLAN}.md`,
-    },
-    { operationId: `register-${label}`, actor: "execution-consumers.test" },
-  );
 
   const worktreePath = join(repoRoot, "wt-retained");
   git(repoRoot, ["worktree", "add", "-q", "-b", `feature/${RETAINED_PLAN}`, worktreePath]);
