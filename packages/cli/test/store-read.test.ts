@@ -192,6 +192,27 @@ describe("query-parameter refusals", () => {
 });
 
 describe("dashboard views over a real store", () => {
+  test("the envelope carries a document token that moves with a direct Git document edit", async () => {
+    const { context } = await workspace("document-token-");
+    const first = await readDashboardView({ context, view: "issues" });
+    const token = first.documentToken ?? "";
+    // Deterministic, content-addressed: 64 hex characters over the discovered set.
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect((await readDashboardView({ context, view: "issues" })).documentToken).toBe(token);
+
+    // A direct Git edit moves no stored revision — only the discovered bytes.
+    const knowledge = storeDb.resolveKnowledgeDir(context.harnessDir, { create: false });
+    mkdirSync(join(knowledge, "conventions"), { recursive: true });
+    writeFileSync(
+      join(knowledge, "conventions", "token.md"),
+      "---\ntitle: A new knowledge document\ndocument_kind: knowledge\n---\n\n# A new knowledge document\n",
+    );
+
+    const edited = await readDashboardView({ context, view: "issues" });
+    expect(edited.documentToken).not.toBe(token);
+    expect(edited.storeRevision).toBe(first.storeRevision);
+  });
+
   test("issues answers the default open-only page with the envelope and the issue domain's own reader", async () => {
     const { context } = await workspace("issues-");
     await seedIssue(context, "critical open", "critical");

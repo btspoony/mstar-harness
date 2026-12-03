@@ -13,17 +13,18 @@ import { readAllListPages } from "./read-envelope";
 const PAGE = 2;
 const COUNT = 5;
 
-type Move = "none" | "always" | "store" | "catalog" | "projection";
+type Move = "none" | "always" | "store" | "document" | "projection";
 
 /**
  * A list server whose store state can move between requests.
  *
- * `store`/`catalog`/`projection` move once, on the second request — that is the page
- * boundary a registration or capture lands on. `always` moves them on every request.
+ * `store`/`document`/`projection` move once, on the second request — that is the page
+ * boundary a registration, a capture or a direct document edit lands on. `always`
+ * moves them on every request.
  */
 function server(move: Move) {
   let requests = 0;
-  const versions = { store: 1, projection: 1 };
+  const versions = { store: 1, document: 1, projection: 1 };
   const fetchImpl = (async (url: string) => {
     requests += 1;
     if (move === "always" ? requests > 1 : move !== "none" && requests === 2) {
@@ -35,6 +36,7 @@ function server(move: Move) {
     const envelope = {
       data: { items, total: COUNT },
       storeRevision: versions.store,
+      documentToken: `token-${versions.document}`,
       projection: { generation: versions.projection, freshness: "fresh" },
     };
     return new Response(JSON.stringify(envelope), { status: 200, headers: { "content-type": "application/json" } });
@@ -54,7 +56,7 @@ describe("a list read is one snapshot", () => {
     expect(requests()).toBe(3);
   });
 
-  for (const move of ["store", "projection"] as const) {
+  for (const move of ["store", "document", "projection"] as const) {
     test(`a \`${move}\` change between pages restarts the read`, async () => {
       const { fetchImpl, requests } = server(move);
       const result = await readAllListPages(fetchImpl, path);
@@ -187,6 +189,62 @@ describe("a list read is one snapshot", () => {
       key: "assembled:issues:*:open:*:*:2:0",
     });
     expect(result.envelope.data.items).toHaveLength(COUNT);
+  });
+});
+
+describe("a document edit between pages invalidates the paged snapshot", () => {
+  const TOTAL = 260;
+  const LIMIT = 200;
+
+  /**
+   * A 260-row iteration list whose row titles carry the CURRENT document state:
+   * a spliced list would show two titles, which is exactly the defect the token
+   * prevents. No store, collaboration, execution or projection revision moves —
+   * only the direct Git document edit does.
+   */
+  function documentServer(change: "once" | "always") {
+    let requests = 0;
+    const fetchImpl = (async (url: string) => {
+      requests += 1;
+      const version = change === "once" ? (requests === 1 ? 1 : 2) : requests;
+      const offset = Number(new URL(url, "http://dashboard.local").searchParams.get("offset"));
+      const items = Array.from({ length: TOTAL }, (_, index) => ({ id: `iter-${index}`, title: `Compass v${version}` }))
+        .slice(offset, offset + LIMIT);
+      return new Response(
+        JSON.stringify({
+          data: { items, total: TOTAL },
+          storeRevision: 7,
+          documentToken: `doc-v${version}`,
+          projection: { generation: 4, freshness: "fresh" },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+    return { fetchImpl, requests: () => requests };
+  }
+
+  const iterationsPath = (offset: number): string => `/api/iterations?offset=${offset}&limit=${LIMIT}`;
+
+  test("a compass title change between pages restarts instead of mixing 260 rows", async () => {
+    const { fetchImpl, requests } = documentServer("once");
+    const result = await readAllListPages(fetchImpl, iterationsPath);
+    if (result.status !== "ready") throw new Error(`expected ready, got ${result.message}`);
+    const rows = result.envelope.data.items as Array<{ id: string; title: string }>;
+    // The whole list, each row exactly once — no duplicate, no omission.
+    expect(rows).toHaveLength(TOTAL);
+    expect(new Set(rows.map((row) => row.id)).size).toBe(TOTAL);
+    // One document state: the restart adopted the post-edit titles, it did not splice.
+    expect(new Set(rows.map((row) => row.title))).toEqual(new Set(["Compass v2"]));
+    // Page 1, page 2 (moved), restart page 1, page 2 on the held state.
+    expect(requests()).toBe(4);
+  });
+
+  test("a document set that keeps moving is refused, not returned", async () => {
+    const { fetchImpl } = documentServer("always");
+    const result = await readAllListPages(fetchImpl, iterationsPath);
+    expect(result.status).toBe("error");
+    if (result.status !== "error") throw new Error("expected an error");
+    expect(result.message).toContain("not one snapshot");
   });
 });
 

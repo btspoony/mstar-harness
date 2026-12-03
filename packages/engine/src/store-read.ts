@@ -1,4 +1,5 @@
 /** see packages/engine/src/store-read.ts - store-read.ts -- the issue-store READ boundary (state-projection-contract §6). One request = one read handle (`withStoreRead`): an optional lazy projection refresh for the views that need projected execution rows, then every view query inside ONE read transaction over committed store data. The view readers return DTOs only -- no source JSON is read or parsed here, and no filesystem probe happens in a view (source I/O is isolated in the projection refresh boundary, `refreshProjections`). Why the view SQL is written out here instead of calling `listIssues` / `getIssue` / `listCatalog`: those functions each open their OWN connection, which would break both contract §6 requirements -- "one store handle per request" and one transaction that sees issue, catalog and projection rows at the same point in time. The issue readers below therefore mirror `issue.ts` (`LAST_ACTIVITY_SQL`, `bindFilter`, `listIssues`, `getIssue`) statement for statement, and `store-read.test.ts` pins the two readers to the same answer so a future change to one side cannot drift silently. Refusals reuse the frozen vocabulary: `store.not-active` for a staged store, the issue domain's `issue.not-found` for an absent issue, and the engine's `SddScriptError(…, 2)` usage failure (the CLI's exit-2 / HTTP-400 class) for a request shape the contract does not define -- an unknown view, a missing required filter or an out-of-range page. */
+import { createHash } from "node:crypto";
 import type { DocumentKind, DocumentLifecycle } from "./documents.js";
 import type { StoreRootKind } from "./store-roots.js";
 import {
@@ -105,9 +106,29 @@ export type ReadEnvelope<T> = {
   data: T;
   projection: ReadProjection;
   storeRevision: number | null;
+  /**
+   * Deterministic change token over the DISCOVERED document set: the sorted
+   * `rootKind/path/sha256` entries hashed. A document edit moves it even when no
+   * store, collaboration, execution or projection revision moves, so a paged
+   * reader can refuse to splice two document states. Absent only from a host
+   * that does not compute it; never a claim that the set is unchanged.
+   */
+  documentToken?: string;
   collaboration: CollaborationObservation | null;
   execution: ExecutionObservation | null;
 };
+
+/**
+ * The discovered-document token. A filesystem walk at the read boundary — the
+ * same discovery every document-backed view already performs, deliberately not
+ * a registry or cache: a stale cached token would defeat its only purpose.
+ */
+function documentTokenOf(context: StoreContext): string {
+  const entries = listDocuments(context).map(
+    (document) => `${document.rootKind}\u0000${document.path}\u0000${document.sha256}`,
+  );
+  return createHash("sha256").update(entries.sort().join("\n")).digest("hex");
+}
 
 /** The handles one view's synchronous work is composed from. */
 export type StoreReadSources = {
@@ -641,10 +662,12 @@ export async function withStoreRead<T>(context: StoreContext, query: StoreReadQu
 
       if (collaborationHandle !== null) collaborationHandle.db.exec("commit");
       if (executionHandle !== null) executionHandle.db.exec("commit");
+      const documentToken = documentTokenOf(context);
       return {
         data: result.data,
         projection,
         storeRevision,
+        documentToken,
         collaboration:
           withGap ??
           (scope === null

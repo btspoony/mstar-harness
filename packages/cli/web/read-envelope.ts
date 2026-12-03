@@ -116,9 +116,12 @@ function logicalScope(scope: CollaborationScope, offset: number): CollaborationS
 }
 
 function sourceStamp(envelope: ReadEnvelope<unknown>, offset: number): string {
-  const { collaboration, execution, projection, storeRevision } = envelope;
+  const { collaboration, execution, projection, storeRevision, documentToken } = envelope;
   return JSON.stringify({
     storeRevision,
+    // Direct Git document edits move no stored revision; without this term a
+    // title change between two pages would splice two document states.
+    documentToken,
     collaboration:
       collaboration === null
         ? null
