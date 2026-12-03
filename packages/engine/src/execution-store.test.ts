@@ -1,24 +1,25 @@
 /**
- * execution-store.test.ts — proof for migration 4 (`execution-authority`,
- * primary spec §2.2) and for the issue/catalog-versus-execution mode
- * separation.
+ * execution-store.test.ts — proof for the single fresh execution base schema
+ * (`execution-authority`, primary spec §2.2): the refusals its tables apply,
+ * canonical tokens, create-only initialization, workflow creation with sealed
+ * inputs, the authoritative read and the composite reservation ledger.
  *
- * Run with
- * `bun test packages/engine/src/execution-store.test.ts --test-name-pattern 'execution-schema'`
- * (C1 schema), `--test-name-pattern 'execution-tokens|execution-initialize'`
- * (C2 canonical tokens, transaction ownership, empty initialization) or
- * `--test-name-pattern 'execution-domain'` (C3 workflow creation, sealed
- * inputs, root CAS and the authoritative read).
+ * Run with `bun test packages/engine/src/execution-store.test.ts`, or narrow it
+ * with `--test-name-pattern 'execution-schema'` (base-schema refusals),
+ * `--test-name-pattern 'execution-tokens|execution-initialize'` (canonical
+ * tokens, transaction ownership, initialization) or
+ * `--test-name-pattern 'execution-domain'` (workflow creation, sealed inputs,
+ * root CAS and the authoritative read).
  *
  * Every fixture lives in its own temporary control root created by
- * `mkdtempSync`; no test reads or writes this checkout's `store.db`. The
- * pre-migration-4 stores are built from the real migrations 1–3 SQL with the
- * checksums such a store actually carries, so a mutated applied migration
- * makes the upgrade refuse exactly as it would in a real workspace.
+ * `mkdtempSync`; no test reads or writes this checkout's `store.db`. Execution
+ * schema is disposable, so a store written by an earlier generation is refused
+ * as `store.schema-unsupported` instead of being upgraded: that refusal is
+ * proved in `store-db-schema-reset.test.ts`, and no fixture here builds one.
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import * as nodeOs from "node:os";
 import { join, sep } from "node:path";
@@ -53,17 +54,7 @@ import { completeExecutionPlan, mutateExecutionPlan, prepareExecutionPlan, progr
 import { resolveSddDir } from "./path.js";
 import { mutateExecutionWorkflow } from "./execution-workflow.js";
 import type { WorkflowEntry } from "./status.js";
-import {
-  MIGRATIONS,
-  SCHEMA_VERSION_TABLE_SQL,
-  StoreError,
-  initializeStore,
-  migrationChecksum,
-  openStore,
-  upgradeStore,
-  type StoreContext,
-  type StoreDb,
-} from "./store-db.js";
+import { initializeStore, openStore, type StoreContext, type StoreDb } from "./store-db.js";
 import type { WorkflowSnapshot } from "./workflow.js";
 import { backupStore } from "./store-activation.js";
 import { previewExecutionRestore } from "./execution-recovery.js";
@@ -83,18 +74,6 @@ afterAll(() => {
 
 const TS = "2026-01-02T03:04:05.000Z";
 
-/**
- * Checksums recorded by stores written before migration 4 (BASE_SHA
- * `22ce47cb`, the v4 phase-1 cutover). These literal rows are what an existing
- * workspace has on disk; migrations 1–3 must keep matching them.
- */
-const FROZEN_V3_CHECKSUMS: Record<number, string> = {
-  1: "bea7e69deecdfc06fb76d4af675470ea02f0c9dbc4de36c8d12c7fa2fa14dff2",
-  2: "88b79b6848dc6b72aeefb364e64b0e1ddf6614b821b726951263997e96dd427a",
-  3: "2bd2e90874e0bf81b63957394935bf98dd651a689b081284b7852913980c5f37",
-};
-
-/** Tables inventoried for migration atomicity and empty-domain checks. */
 const EXECUTION_TABLES = [
   "execution_meta",
   "execution_workflows",
@@ -159,55 +138,6 @@ function storePath(context: StoreContext): string {
   return join(context.harnessDir, "store.db");
 }
 
-/**
- * Write a real pre-migration-4 store: migrations 1–3 applied with the exact
- * checksums such a store carries, plus representative issue/catalog records
- * and a live issue/catalog authority state. `rogueTable` simulates a store
- * object that collides with migration 4.
- */
-function createV3Store(context: StoreContext, options: { rogueTable?: string } = {}): void {
-  const db = new DatabaseSync(storePath(context));
-  try {
-    db.exec("pragma foreign_keys=ON");
-    db.exec(SCHEMA_VERSION_TABLE_SQL);
-    db.exec("begin immediate");
-    for (const migration of MIGRATIONS.slice(0, 3)) db.exec(migration.sql);
-    const record = db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)");
-    for (const migration of MIGRATIONS.slice(0, 3)) {
-      record.run(migration.version, migration.name, FROZEN_V3_CHECKSUMS[migration.version], TS);
-    }
-    db.exec(`
-update store_meta set authority_state = 'active', activated_at = '${TS}', revision = 7, catalog_revision = 3 where id = 1;
-insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key, revision)
-values ('iss-1','proj-1','Store survives the upgrade','bug','high','open','Users lose data','Rows stay readable','${TS}','${TS}','key-iss-1',4);
-insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key, acceptance_key, location, observed_behavior, evidence_json, recorded_at)
-values ('iss-1','occ-1','suite','store-db.test.ts','rc-1','ac-1','store-db.ts:1','row vanished','{"stdout":"x"}','${TS}');
-insert into catalog_entities(kind,id,title,root_kind,relative_path,revision,registered_at,updated_at)
-values ('project','proj-1','Project','projects','projects/proj-1/roadmap.md',2,'${TS}','${TS}');
-insert into catalog_entities(kind,id,title,root_kind,relative_path,document_kind,revision,registered_at,updated_at)
-values ('document','doc-1','Spec','iterations','iterations/it-1/specs/spec.md','spec',3,'${TS}','${TS}');
-insert into catalog_entities(kind,id,title,root_kind,relative_path,revision,registered_at,updated_at)
-values ('plan','plan-1','Plan','plans','plans/plan-1.md',5,'${TS}','${TS}');
-insert into catalog_links(from_kind,from_id,relation,to_kind,to_id) values ('plan','plan-1','belongs-to','project','proj-1');
-insert into catalog_links(from_kind,from_id,relation,to_kind,to_id) values ('document','doc-1','belongs-to','project','proj-1');
-insert into catalog_execution_bindings(workflow_id,catalog_kind,catalog_id,workflow_root_kind,workflow_relative_path,catalog_revision,input_hash,pin_json,operation_id)
-values ('wf-legacy','plan','plan-1','plans','plans/plan-1.md',5,'input-hash-1','{"store_id":"store-1"}','op-bind-1');
-insert into store_operations(operation_id,request_hash,result_json,committed_at) values ('op-1','req-hash-1','{"ok":true}','${TS}');
-`);
-    if (options.rogueTable) db.exec(`create table ${options.rogueTable}(payload text)`);
-    db.exec("commit");
-  } catch (error) {
-    try {
-      db.exec("rollback");
-    } catch {
-      // nothing committed either way
-    }
-    throw error;
-  } finally {
-    db.close();
-  }
-}
-
 /** Fresh store at the compiled head with an empty execution domain. */
 async function freshStore(label: string): Promise<{ context: StoreContext; epoch: number }> {
   const context = controlRoot(label);
@@ -250,191 +180,21 @@ function session(db: StoreDb, input: { sessionId: string; state?: string; epoch:
   ).run(input.sessionId, input.epoch, input.state ?? "active", TS);
 }
 
-describe("execution-schema: append-only coverage migration", () => {
-  describe("migration identity", () => {
-    test("keeps the applied v1\u2013v3 checksums unchanged", () => {
-      for (const {} of [1, 2, 3]) {
-        ;
+describe("execution-schema: the fresh base schema", () => {
+  test("opens a fresh store with an ACTIVE, empty execution authority", async () => {
+    const context = controlRoot("fresh-mode");
+    const handle = await initializeStore(context);
+    try {
+      expect(handle.execution?.authorityState).toBe("active");
+      expect(scalar(handle.db, "select authority_state from store_meta where id = 1")).toBe("active");
+      for (const table of EXECUTION_TABLES) {
+        expect(scalar(handle.db, `select count(*) as n from ${table}`), table).toBe(
+          table === "execution_meta" ? 1 : 0,
+        );
       }
-    });
-  });
-
-  describe("upgrade of an existing store", () => {
-    test("retains issue/catalog records and yields legacy execution authority", async () => {
-      const context = controlRoot("upgrade-retention");
-      createV3Store(context);
-      const before = rawDb(storePath(context));
-      const storeIdBefore = String(scalar(before, "select store_id from store_meta where id = 1"));
-      expect(scalar(before, "select max(version) as v from schema_version")).toBe(3);
-      before.close();
-
-      const upgraded = await upgradeStore(context);
-      expect(upgraded.schemaVersion).toBe(MIGRATIONS.length);
-
-      const handle = await openStore(context, "read");
-      try {
-        const db = handle.db;
-        // The upgraded store reads as legacy execution authority.
-        expect(handle.execution).toEqual({
-          protocolVersion: 1,
-          authorityState: "legacy",
-          revision: 1,
-          rootUpdatedAt: expect.any(String),
-          manifestId: null,
-          activatedAt: null,
-        });
-        expect(handle.execution?.rootUpdatedAt ?? "").toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-        // Issue/catalog authority is a separate namespace and is left alone.
-        expect(handle.storeId).toBe(storeIdBefore);
-        expect(
-          one(db, "select authority_state, authority_epoch, revision, catalog_revision from store_meta where id = 1"),
-        ).toEqual({ authority_state: "active", authority_epoch: 1, revision: 7, catalog_revision: 3 });
-        // Issue/catalog records survive the upgrade.
-        expect(one(db, "select id, title, severity, disposition, revision, identity_key from issues")).toEqual({
-          id: "iss-1",
-          title: "Store survives the upgrade",
-          severity: "high",
-          disposition: "open",
-          revision: 4,
-          identity_key: "key-iss-1",
-        });
-        expect(scalar(db, "select count(*) as n from occurrences")).toBe(1);
-        expect(all(db, "select kind, id, revision from catalog_entities order by kind, id")).toEqual([
-          { kind: "document", id: "doc-1", revision: 3 },
-          { kind: "plan", id: "plan-1", revision: 5 },
-        ]);
-        // see docs/specs/architecture/collaboration-authority.md — legacy project identity is preserved for cutover, not served as an execution entity.
-        expect(
-          one(db, "select id, title, relative_path, lifecycle, revision from catalog_project_identity_legacy"),
-        ).toEqual({
-          id: "proj-1",
-          title: "Project",
-          relative_path: "projects/proj-1/roadmap.md",
-          lifecycle: "active",
-          revision: 2,
-        });
-        expect(scalar(db, "select count(*) as n from catalog_links")).toBe(2);
-        expect(one(db, "select workflow_id, catalog_revision from catalog_execution_bindings")).toEqual({
-          workflow_id: "wf-legacy",
-          catalog_revision: 5,
-        });
-        expect(one(db, "select operation_id from store_operations")).toEqual({
-          operation_id: "op-1",
-        });
-        // Applied rows 1–3 keep their checksums; pending migrations append.
-        expect(all(db, "select version, name, checksum from schema_version order by version")).toEqual([
-          { version: 1, name: "issue-core", checksum: FROZEN_V3_CHECKSUMS[1] },
-          { version: 2, name: "catalog-authority", checksum: FROZEN_V3_CHECKSUMS[2] },
-          { version: 3, name: "execution-projections", checksum: FROZEN_V3_CHECKSUMS[3] },
-          ...MIGRATIONS.slice(3).map((migration) => ({
-            version: migration.version, name: migration.name, checksum: migrationChecksum(migration),
-          })),
-        ]);
-        expect(all(db, "pragma table_info(execution_migrations)").some((row: { name?: unknown }) => row.name === "coverage_json")).toBe(true);
-        expect(all(db, "pragma foreign_key_check")).toEqual([]);
-        expect(one(db, "pragma integrity_check")).toEqual({ integrity_check: "ok" });
-      } finally {
-        handle.close();
-      }
-    });
-
-    test("leaves every execution table empty except the legacy singleton", async () => {
-      const context = controlRoot("upgrade-empty");
-      createV3Store(context);
-      await upgradeStore(context);
-
-      const handle = await openStore(context, "read");
-      try {
-        for (const table of EXECUTION_TABLES) {
-          expect(scalar(handle.db, `select count(*) as n from ${table}`), table).toBe(
-            table === "execution_meta" ? 1 : 0,
-          );
-        }
-        expect(
-          one(handle.db, "select protocol_version, authority_state, revision, manifest_id, activated_at from execution_meta"),
-        ).toEqual({ protocol_version: 1, authority_state: "legacy", revision: 1, manifest_id: null, activated_at: null });
-      } finally {
-        handle.close();
-      }
-    });
-
-  });
-
-  describe("mode separation", () => {
-    test("a read-intent open applies no migration and reports no execution authority", async () => {
-      const context = controlRoot("no-implicit-migration");
-      createV3Store(context);
-
-      const reader = await openStore(context, "read");
-      try {
-        expect(reader.schemaVersion).toBe(3);
-        expect(reader.execution).toBeNull();
-      } finally {
-        reader.close();
-      }
-      const writer = await openStore(context, "write");
-      try {
-        expect(writer.schemaVersion).toBe(3);
-        expect(writer.execution).toBeNull();
-      } finally {
-        writer.close();
-      }
-
-      const after = rawDb(storePath(context));
-      try {
-        expect(scalar(after, "select max(version) as v from schema_version")).toBe(3);
-        expect(all(after, "select name from sqlite_master where name = 'execution_meta'")).toEqual([]);
-        expect(scalar(after, "select count(*) as n from issues")).toBe(1);
-      } finally {
-        after.close();
-      }
-    });
-
-    test("a fresh store opens issue/catalog and the execution authority active", async () => {
-      const context = controlRoot("fresh-mode");
-      const handle = await initializeStore(context);
-      try {
-        expect(handle.execution?.authorityState).toBe("active");
-        expect(scalar(handle.db, "select authority_state from store_meta where id = 1")).toBe("active");
-        for (const table of EXECUTION_TABLES) {
-          expect(scalar(handle.db, `select count(*) as n from ${table}`), table).toBe(
-            table === "execution_meta" ? 1 : 0,
-          );
-        }
-      } finally {
-        handle.close();
-      }
-    });
-
-    test("execution tables without the recorded migration grant no execution authority", async () => {
-      const context = controlRoot("stray-execution-tables");
-      createV3Store(context, { rogueTable: "execution_operations" });
-
-      const handle = await openStore(context, "read");
-      try {
-        // The recorded migration history decides: without migration 4 this
-        // store has no execution authority, whatever tables it carries.
-        expect(handle.schemaVersion).toBe(3);
-        expect(handle.execution).toBeNull();
-      } finally {
-        handle.close();
-      }
-    });
-
-    test("a recorded execution migration with an incomplete schema is refused as drift", async () => {
-      const context = controlRoot("incomplete-execution-schema");
-      createV3Store(context);
-      await upgradeStore(context);
-      const raw = rawDb(storePath(context));
-      try {
-        raw.exec("drop table execution_inputs");
-      } finally {
-        raw.close();
-      }
-
-      await expect(openStore(context, "read")).rejects.toThrow(/store\.schema-drift/);
-      await expect(upgradeStore(context)).rejects.toThrow(/store\.schema-drift/);
-    });
+    } finally {
+      handle.close();
+    }
   });
 
   describe("schema refusals", () => {
@@ -537,42 +297,6 @@ describe("execution-schema: append-only coverage migration", () => {
         ).toThrow();
       } finally {
         handle.close();
-      }
-    });
-  });
-
-  describe("failure atomicity", () => {
-    test("a failed migration leaves the original schema and data intact", async () => {
-      const context = controlRoot("failed-migration");
-      createV3Store(context, { rogueTable: "execution_operations" });
-
-      const failure = await upgradeStore(context).then(
-        () => {
-          throw new Error("expected the migration batch to fail");
-        },
-        (error: unknown) => error,
-      );
-      expect(failure).toBeInstanceOf(StoreError);
-      expect((failure as StoreError).code).toBe("store.corrupt");
-      expect((failure as Error).message).toContain("rolled back");
-
-      const after = rawDb(storePath(context));
-      try {
-        expect(scalar(after, "select max(version) as v from schema_version")).toBe(3);
-        // Migration 4 created eight tables before it reached the collision;
-        // the rollback removed every one of them, leaving only the store
-        // object that was already there.
-        expect(
-          all(after, `select name from sqlite_master where type = 'table' and name like 'execution\\_%' escape '\\'`),
-        ).toEqual([{ name: "execution_operations" }]);
-        expect(scalar(after, "select count(*) as n from issues")).toBe(1);
-        expect(one(after, "select authority_state, revision, catalog_revision from store_meta where id = 1")).toEqual({
-          authority_state: "active",
-          revision: 7,
-          catalog_revision: 3,
-        });
-      } finally {
-        after.close();
       }
     });
   });
@@ -780,31 +504,6 @@ function seedAuthorityGraph(db: StoreDb, epoch: number, options: { stateId?: str
 }
 
 describe("execution-initialize: \u00A73 create-only empty execution authority", () => {
-  test("does not activate execution merely because the schema was upgraded", async () => {
-    const upgraded = controlRoot("upgrade-is-not-activation");
-    createV3Store(upgraded);
-    await upgradeStore(upgraded);
-    const handle = await openStore(upgraded, "read");
-    try {
-      expect(handle.execution?.authorityState).toBe("legacy");
-    } finally {
-      handle.close();
-    }
-    await expect(readExecutionState(upgraded)).rejects.toThrow(/execution\.not-active/);
-
-    // A store that predates migration 4 has no execution authority at all — and
-    // reading it never migrates it.
-    const preMigration = controlRoot("pre-migration-read");
-    createV3Store(preMigration);
-    await expect(readExecutionState(preMigration)).rejects.toThrow(/execution\.not-active/);
-    const after = rawDb(storePath(preMigration));
-    try {
-      expect(scalar(after, "select max(version) as v from schema_version")).toBe(3);
-    } finally {
-      after.close();
-    }
-  });
-
   test("initializes an empty active execution authority and bumps the epoch once", async () => {
     const { context, epoch } = await freshStore("initialize-empty");
     // The store initializer creates the schema and the ACTIVE EMPTY execution
@@ -849,56 +548,8 @@ describe("execution-initialize: \u00A73 create-only empty execution authority", 
     expect(await readExecutionState(context)).toEqual(initialized);
   });
 
-  test("activates an upgraded store without touching issue/catalog records", async () => {
-    const context = controlRoot("initialize-upgraded-store");
-    createV3Store(context);
-    const prep = rawDb(storePath(context));
-    try {
-      // The fixture carries a historical catalog execution binding; an empty
-      // execution workspace cannot have one.
-      prep.exec("delete from catalog_execution_bindings");
-    } finally {
-      prep.close();
-    }
-    await upgradeStore(context);
-    const documentBytes = Buffer.from("# retained workspace notes\n");
-    const documentPath = join(context.harnessDir, "workflows", "ordinary", "README.md");
-    mkdirSync(join(context.harnessDir, "workflows", "empty-child"), { recursive: true });
-    mkdirSync(join(context.harnessDir, "workflows", "ordinary"), { recursive: true });
-    writeFileSync(documentPath, documentBytes);
-    writeFileSync(join(context.harnessDir, "workflows", "ordinary", "nested.txt"), "ordinary data");
-    const initialized = await initializeExecutionAuthority(context);
-    expect(initialized.epoch).toBe(2);
-    expect(initialized.data.workflows).toEqual([]);
-    expect(readFileSync(documentPath)).toEqual(documentBytes);
-    expect(readFileSync(join(context.harnessDir, "workflows", "ordinary", "nested.txt"), "utf8")).toBe("ordinary data");
-    expect(existsSync(join(context.harnessDir, "workflows", "empty-child"))).toBe(true);
-
-    const raw = rawDb(storePath(context));
-    try {
-      expect(scalar(raw, "select count(*) as n from issues")).toBe(1);
-      expect(scalar(raw, "select count(*) as n from occurrences")).toBe(1);
-      // see docs/specs/architecture/collaboration-authority.md — migration 24 keeps only non-project rows in the execution catalog.
-      expect(scalar(raw, "select count(*) as n from catalog_entities")).toBe(2);
-      expect(scalar(raw, "select count(*) as n from catalog_project_identity_legacy")).toBe(1);
-      expect(scalar(raw, "select count(*) as n from execution_workflows")).toBe(0);
-      expect(
-        one(raw, "select authority_state, authority_epoch, revision, catalog_revision from store_meta where id = 1"),
-      ).toEqual({ authority_state: "active", authority_epoch: 2, revision: 8, catalog_revision: 3 });
-    } finally {
-      raw.close();
-    }
-  });
   test("fails closed on an unsafe workflow-root symlink", async () => {
-    const context = controlRoot("initialize-unsafe-workflow-root");
-    createV3Store(context);
-    const prep = rawDb(storePath(context));
-    try {
-      prep.exec("delete from catalog_execution_bindings");
-    } finally {
-      prep.close();
-    }
-    await upgradeStore(context);
+    const { context } = await freshStore("initialize-unsafe-workflow-root");
     const workflowDir = join(context.harnessDir, "workflows");
     const outside = join(ROOT, "outside-workflow-documents");
     mkdirSync(outside, { recursive: true });
@@ -908,87 +559,9 @@ describe("execution-initialize: \u00A73 create-only empty execution authority", 
       message: expect.stringContaining(workflowDir),
     });
   });
-  test("separate initializers serialize on SQLite after an empty store is upgraded", async () => {
-    const context = controlRoot("initialize-concurrent-upgraded");
-    createV3Store(context);
-    const prep = rawDb(storePath(context));
-    try {
-      prep.exec("delete from catalog_execution_bindings");
-    } finally {
-      prep.close();
-    }
-    await upgradeStore(context);
-    const beforeUpgradeInitialization = await openStore(context, "read");
-    let revisionBefore: number;
-    try {
-      const revision = scalar(beforeUpgradeInitialization.db, "select revision from execution_meta where id = 1");
-      if (typeof revision !== "number") throw new Error("execution revision is unavailable");
-      revisionBefore = revision;
-    } finally {
-      beforeUpgradeInitialization.close();
-    }
-    const worker = join(ROOT, "initialize-execution-worker.mjs");
-    writeFileSync(worker, `
-import { initializeExecutionAuthority } from ${JSON.stringify(join(import.meta.dir, "execution-store.ts"))};
-const context = { harnessDir: process.argv[2] };
-process.stdout.write("ready\\n");
-const reader = Bun.stdin.stream().getReader();
-await reader.read();
-reader.releaseLock();
-try {
-  const state = await initializeExecutionAuthority(context);
-  process.stdout.write(JSON.stringify({ initialized: true, epoch: state.epoch }));
-} catch (error) {
-  process.stdout.write(JSON.stringify({ code: error?.code ?? error?.message ?? String(error) }));
-}
-`);
-    const workers = Array.from({ length: 2 }, () => {
-      const child = spawn(process.execPath, [worker, context.harnessDir], { stdio: ["pipe", "pipe", "pipe"] });
-      let stdout = "";
-      const ready = new Promise<void>((resolve) => {
-        child.stdout.on("data", (chunk) => {
-          stdout += String(chunk);
-          if (stdout.includes("ready\n")) resolve();
-        });
-      });
-      const done = new Promise<{ code: number | null; stdout: string }>((resolve) => {
-        child.on("close", (code) => resolve({ code, stdout }));
-      });
-      return { child, ready, done };
-    });
-    await Promise.all(workers.map(({ ready }) => ready));
-    for (const { child } of workers) child.stdin.write("go\n");
-    const results = await Promise.all(workers.map(({ done }) => done));
-    expect(results.map(({ code }) => code)).toEqual([0, 0]);
-    const outcomes = results.map(({ stdout }) => JSON.parse(stdout.slice("ready\n".length)) as { initialized?: boolean; code?: string });
-    expect(outcomes.filter(({ initialized }) => initialized)).toHaveLength(1);
-    expect(outcomes.filter(({ code }) => code === "execution.not-empty")).toHaveLength(1);
 
-    const store = await openStore(context, "read");
-    try {
-      expect(one(store.db, "select authority_state, revision from execution_meta where id = 1")).toEqual({
-        authority_state: "active",
-        revision: revisionBefore + 1,
-      });
-      expect(store.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 0 });
-    } finally {
-      store.close();
-    }
-    expect(existsSync(join(context.harnessDir, "status.json"))).toBe(false);
-    expect(existsSync(join(context.harnessDir, ".status-write.lockdir"))).toBe(false);
-    expect(existsSync(join(context.harnessDir, ".execution-maintenance"))).toBe(false);
-  }, 60_000);
-
-  test("rejects only legacy execution authority before initialization and preserves the notes ledger", async () => {
-    const context = controlRoot("initialize-legacy-sources");
-    createV3Store(context);
-    const prep = rawDb(storePath(context));
-    try {
-      prep.exec("delete from catalog_execution_bindings");
-    } finally {
-      prep.close();
-    }
-    await upgradeStore(context);
+  test("refuses every retired execution source before initialization and preserves the notes ledger", async () => {
+    const { context } = await freshStore("initialize-legacy-sources");
     const executionState = () => {
       const db = rawDb(storePath(context));
       try {
@@ -998,7 +571,6 @@ try {
       }
     };
     const before = executionState();
-    if (typeof before.revision !== "number") throw new Error("execution revision is unavailable");
 
     const statusPath = join(context.harnessDir, "status.json");
     writeFileSync(statusPath, JSON.stringify({ version: 2, updated_at: "2026-01-02", workflows: [] }));
@@ -1033,13 +605,9 @@ try {
     const notesPath = join(workflowDir, "notes.jsonl");
     const notesBytes = Buffer.from('{"id":"note-1","text":"ordinary history"}\n');
     writeFileSync(notesPath, notesBytes);
-    const initialized = await initializeExecutionAuthority(context);
-    expect(initialized.data.workflows).toEqual([]);
-    expect(executionState()).toEqual({
-      authority_state: "active",
-      revision: before.revision + 1,
-    });
+    await expect(initializeExecutionAuthority(context)).rejects.toMatchObject({ code: "execution.not-empty" });
     expect(readFileSync(notesPath)).toEqual(notesBytes);
+    expect(executionState()).toEqual(before);
   });
 
   test("refuses a nonempty execution domain without clearing it", async () => {
@@ -1064,29 +632,6 @@ try {
     } finally {
       raw.close();
     }
-  });
-
-  test("refuses a catalog execution binding as a nonempty execution workspace", async () => {
-    const { context } = await freshStore("initialize-catalog-binding");
-    const writer = await openStore(context, "write");
-    try {
-      writer.db
-        .prepare(
-          "insert into catalog_entities(kind,id,title,root_kind,relative_path,revision,registered_at,updated_at) " +
-            "values ('plan','plan-1','Plan','plans','plans/plan-1.md',5,?,?)",
-        )
-        .run(TS, TS);
-      writer.db
-        .prepare(
-          "insert into catalog_execution_bindings(workflow_id,catalog_kind,catalog_id,workflow_root_kind," +
-            "workflow_relative_path,catalog_revision,input_hash,pin_json,operation_id) " +
-            "values ('wf-legacy','plan','plan-1','plans','plans/plan-1.md',5,'input-hash-1','{}','op-bind-1')",
-        )
-        .run();
-    } finally {
-      writer.close();
-    }
-    await expect(initializeExecutionAuthority(context)).rejects.toThrow(/execution\.not-empty/);
   });
 
   test("refuses initialization on a staged issue/catalog store", async () => {
@@ -1845,27 +1390,6 @@ describe("execution-domain: \u00A73 workflow creation, sealed input and authorit
     await expect(attempt(preparedRow, "prepared-row")).rejects.toMatchObject({ code: "execution.not-empty" });
 
     expect(executionFootprint(context)).toEqual(footprint);
-  });
-
-  test("refuses a creation whose plan row carries the retired integration metadata, writing nothing", async () => {
-    const { context } = await freshStore("domain-retired-metadata");
-    const initialized = await readExecutionState(context);
-    await registerPlan(context, "p-1");
-    const before = executionFootprint(context);
-    const attempt = createExecutionWorkflow(domainContext(context, domainCaller("wf-1")), {
-      ...creationInput("wf-1", [planRow("p-1", { metadata: { spec_integration_branch: "iteration/legacy", merge_target: "iteration/legacy" } })]),
-      expected: initialized.token,
-      operationId: "create-retired-metadata",
-    });
-    await expect(attempt).rejects.toMatchObject({
-      code: "execution.canonical-value",
-      message: expect.stringContaining("retired integration metadata"),
-    });
-    const after = executionFootprint(context);
-    expect(after).toEqual(before);
-    expect(after.registry).toBe(0);
-    expect(after.plans).toBe(0);
-    expect(after.workflows).toBe(0);
   });
 
   test("refuses a stale root token, a foreign store token, a wrong kind and a foreign caller without writing", async () => {
@@ -3205,7 +2729,7 @@ describe("execution-composite-intents: the reservation ledger", () => {
     );
   };
 
-  test("migration 21 carries the ledger and one PENDING reservation per plan row", async () => {
+  test("the base schema carries the ledger and one PENDING reservation per plan row", async () => {
     const { context, epoch } = await freshStore("composite-intents");
     const db = rawDb(storePath(context));
     try {
@@ -3233,7 +2757,7 @@ describe("execution-composite-intents: the reservation ledger", () => {
     }
   });
 
-  test("migration 22 admits the issue-move kind and keeps a prepared reservation", async () => {
+  test("the reservation ledger admits the issue-move kind and keeps a prepared reservation", async () => {
     const { context, epoch } = await freshStore("composite-intents-move");
     const db = rawDb(storePath(context));
     try {
@@ -3259,82 +2783,6 @@ describe("execution-composite-intents: the reservation ledger", () => {
       ).toThrow(/CHECK|check/);
     } finally {
       db.close();
-    }
-  });
-
-  test("the intents-rebuild migration preserves a populated reservation and its pending-plan exclusion", async () => {
-    const context = controlRoot("composite-intents-v21-upgrade");
-    const rebuild = MIGRATIONS.find((migration) => migration.name === "execution-issue-move-intent")!;
-    const predecessorVersions = MIGRATIONS.slice(0, MIGRATIONS.indexOf(rebuild));
-    const before = new DatabaseSync(storePath(context));
-    try {
-      before.exec("pragma foreign_keys=ON");
-      before.exec(SCHEMA_VERSION_TABLE_SQL);
-      before.exec("begin immediate");
-      const record = before.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)");
-      for (const migration of predecessorVersions) {
-        before.exec(migration.sql);
-        record.run(migration.version, migration.name, migrationChecksum(migration), TS);
-      }
-      before
-        .prepare(
-          "insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) " +
-            "values ('wf-1', 1, 'host-1', '{}', ?, ?)",
-        )
-        .run(TS, TS);
-      before
-        .prepare(
-          "insert into execution_plans(workflow_id, plan_id, revision, ordinal, state_json, coordination_json) " +
-            "values ('wf-1', 'p-1', 1, 0, '{}', '{}')",
-        )
-        .run();
-      before
-        .prepare(
-          "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, " +
-            "workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, phase, created_at, updated_at) " +
-            "values ('store-1', 1, 'op-live', 'residual-add', 'hash-live', 'wf-1', 'p-1', 'project-manager', 'token', 1, " +
-            "'{}', '{}', 'prepared', ?, ?)",
-        )
-        .run(TS, TS);
-      before.exec("commit");
-      expect(scalar(before, "select max(version) as v from schema_version")).toBe(rebuild.version - 1);
-    } finally {
-      before.close();
-    }
-
-    expect(await upgradeStore(context)).toEqual({ schemaVersion: MIGRATIONS.length });
-
-    const after = rawDb(storePath(context));
-    try {
-      expect(scalar(after, "select max(version) as v from schema_version")).toBe(MIGRATIONS.length);
-      expect(
-        one(
-          after,
-          "select operation_id, kind, phase, workflow_id, plan_id, expected_token from execution_collaboration_intents",
-        ),
-      ).toEqual({
-        operation_id: "op-live",
-        kind: "residual-add",
-        phase: "prepared",
-        workflow_id: "wf-1",
-        plan_id: "p-1",
-        expected_token: "token",
-      });
-      expect(() =>
-        after
-          .prepare(
-            "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, " +
-              "workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, phase, created_at, updated_at) " +
-              "values ('store-1', 1, 'op-second', 'residual-close', 'hash-second', 'wf-1', 'p-1', 'project-manager', 'token', 1, " +
-              "'{}', '{}', 'prepared', ?, ?)",
-          )
-          .run(TS, TS),
-      ).toThrow(/UNIQUE|unique/);
-      after.prepare("update execution_collaboration_intents set kind = 'issue-move' where operation_id = 'op-live'").run();
-      expect(scalar(after, "select kind from execution_collaboration_intents where operation_id = 'op-live'")).toBe("issue-move");
-      expect(all(after, "pragma foreign_key_check")).toEqual([]);
-    } finally {
-      after.close();
     }
   });
 
