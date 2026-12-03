@@ -9472,7 +9472,7 @@ function validateWorkflowSnapshot(doc) {
     if (!isPlainObject(doc.branch)) {
       violations.push(violation7("medium", "workflow.snapshot.invalid-branch", "branch must be an object"));
     } else {
-      for (const key of ["base", "work", "source", "integration", "target"]) {
+      for (const key of ["base", "work", "source", "target"]) {
         if (doc.branch[key] !== undefined && (typeof doc.branch[key] !== "string" || doc.branch[key].trim() === "")) {
           violations.push(violation7("medium", "workflow.snapshot.invalid-branch", `branch.${key} must be a non-empty string`));
         }

@@ -755,12 +755,6 @@ function readWorkflowView(db, store, workflowId) {
     const planId = storedText(row.plan_id, `execution_plans(${workflowId}).plan_id`);
     const planRevision = storedRevision(row.revision, `execution_plans(${workflowId},${planId}).revision`);
     const planState = storedJsonObject(row.state_json, `execution_plans(${workflowId},${planId}).state_json`);
-    if (isPlainObject(planState.metadata) && (("spec_integration_branch" in planState.metadata) || ("merge_target" in planState.metadata))) {
-      const metadata = { ...planState.metadata };
-      delete metadata.spec_integration_branch;
-      delete metadata.merge_target;
-      planState.metadata = metadata;
-    }
     const storedCoordination = storedJsonObject(row.coordination_json, `execution_plans(${workflowId},${planId}).coordination_json`);
     refusePlanStateJson(planState, workflowId, planId);
     if (storedCoordination.revision !== undefined || storedCoordination.session !== undefined) {
@@ -4066,7 +4060,7 @@ function validateWorkflowSnapshot(doc) {
     if (!isPlainObject(doc.branch)) {
       violations.push(violation7("medium", "workflow.snapshot.invalid-branch", "branch must be an object"));
     } else {
-      for (const key of ["base", "work", "source", "integration", "target"]) {
+      for (const key of ["base", "work", "source", "target"]) {
         if (doc.branch[key] !== undefined && (typeof doc.branch[key] !== "string" || doc.branch[key].trim() === "")) {
           violations.push(violation7("medium", "workflow.snapshot.invalid-branch", `branch.${key} must be a non-empty string`));
         }
