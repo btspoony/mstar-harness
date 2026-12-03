@@ -170,6 +170,14 @@ export interface CommandDefinition<I = unknown, O = unknown> {
   readonly rootInputs?: readonly string[];
   readonly payloads?: Readonly<Record<string, PayloadDescriptor>>;
   readonly requirements?: readonly CommandRequirement[];
+  /**
+   * Input fields that are supplied together or not at all: every member maps to
+   * the peers it requires, published as the JSON Schema `dependentRequired`
+   * keyword so the machine contract states the group. Runtime enforcement stays
+   * in the command, because a folded MCP family publishes a union of actions and
+   * cannot carry one action's cross-field rule.
+   */
+  readonly inputDependencies?: Readonly<Record<string, readonly string[]>>;
   decodeCliInput?(input: Record<string, unknown>): Record<string, unknown> | null;
   execute(input: I, context: InvocationContext): Promise<CommandEnvelope<O>>;
 }

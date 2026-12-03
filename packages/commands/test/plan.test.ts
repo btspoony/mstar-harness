@@ -1177,6 +1177,27 @@ describe("plan residual-add / residual-close composite commands", () => {
     ]));
   });
 
+  test("the delivery group is all-or-none: a partial triple is a usage refusal naming every member", async () => {
+    const data = await residualFixture("delivery-group-partial");
+    const refused = await definition("plan.complete").execute({
+      workflow: data.workflow,
+      plan: data.plan,
+      harness: data.harness,
+      operation: "delivery-group-partial-1",
+      deliveryBaseSha: "a".repeat(40),
+      deliveryResultSha: "b".repeat(40),
+      evidence: {
+        qc: { decision: "Approve", reports: ["/tmp/qc.md"], consolidated: "/tmp/qc-consolidated.md" },
+        acceptance: { gate: "pm-acceptance", decision: "pass", report: "/tmp/qa.md" },
+      },
+    } as never, data.ctx);
+    expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    expect(refused.message).toContain("--delivery-base-sha");
+    expect(refused.message).toContain("--delivery-result-sha");
+    expect(refused.message).toContain("--delivery-layer-ref");
+    expect(refused.message).toContain("supply all three, or none");
+  });
+
   test("a coordination.layer-build-unproven refusal maps to the Build-cell repair", async () => {
     const data = await residualFixture("layer-build-unproven-recovery", { earlierPlans: ["p-earlier"] });
     // The earlier plan's row exists and names a real PR, so only the Build cell
