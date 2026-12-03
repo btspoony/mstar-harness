@@ -15,7 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { RemoteCollaborationFixture, REMOTE_PROJECT, TRACKED_BRANCH } from "./support/remote-collaboration-fixture";
-import { applyStoreMigration, activateStore, captureIssue, closeIssue, ensureCollaborationAuthority, getIssue, initializeCollaborationStore, initializeStore, listIssues, openCollaborationStore, openStore, planStoreMigration, readExecutionAuthority, refreshProjections, registerProject, resolveCollaborationLocation, ACTIVATION_PROTOCOL_VERSION, type ActivationAttestation, type CaptureInput, type IssueDetail, type IssueFlow, type IssuePage, type IterationListDTO, type StoreContext, type StoreDb, type WorkflowListDTO } from "@mstar-harness/engine";
+import { applyStoreMigration, activateStore, captureIssue, closeIssue, ensureCollaborationAuthority, getIssue, initializeCollaborationStore, initializeStore, listIssues, openCollaborationStore, openStore, planStoreMigration, readExecutionAuthority, refreshProjections, registerProject, resolveCollaborationLocation, withStoreRead, ACTIVATION_PROTOCOL_VERSION, type ActivationAttestation, type CaptureInput, type IssueDetail, type IssueFlow, type IssuePage, type IterationListDTO, type StoreContext, type StoreDb, type WorkflowListDTO } from "@mstar-harness/engine";
 import {
   dashboardFailure,
   dashboardFilters,
@@ -188,6 +188,72 @@ describe("query-parameter refusals", () => {
     }
     // Exactly at the limit is accepted.
     expect(dashboardFilters("issues", { q: "x".repeat(200) })).toEqual({ issue: { query: "x".repeat(200) } });
+  });
+});
+
+describe("a document edit during the read is never paired with a stale page", () => {
+  /** A view whose rows are the document set it scans inside `run`. */
+  function documentQuery(run: (context: StoreContext) => { title: string }) {
+    return {
+      view: "document-race",
+      needsProjection: false,
+      collaboration: null,
+      execution: "not-requested" as const,
+      run: (sources: { context: StoreContext }) => ({ data: run(sources.context) }),
+    } as never;
+  }
+
+  function writeCompass(knowledge: string, title: string): void {
+    mkdirSync(knowledge, { recursive: true });
+    writeFileSync(
+      join(knowledge, "compass.md"),
+      `---\ntitle: ${title}\ndocument_kind: knowledge\n---\n\n# ${title}\n`,
+    );
+  }
+
+  type ProbeEnvelope = { data: { title: string }; documentToken?: string };
+
+  test("an edit between the row scan and the token scan is retried, not joined", async () => {
+    const { context } = await workspace("document-race-");
+    const knowledge = storeDb.resolveKnowledgeDir(context.harnessDir, { create: false });
+    writeCompass(knowledge, "Old title");
+
+    let attempts = 0;
+    const titles: string[] = [];
+    const envelope = (await withStoreRead(
+      context,
+      documentQuery((readContext) => {
+        attempts += 1;
+        const title = storeDb.listDocuments(readContext, { rootKinds: ["knowledge"] })[0]?.title ?? "";
+        titles.push(title);
+        // The edit lands AFTER this page's rows were scanned: attempt one is stale.
+        if (attempts === 1) writeCompass(knowledge, "New title");
+        return { title };
+      }),
+    )) as ProbeEnvelope;
+
+    // One retry settled the read: the returned rows belong to the token's scan.
+    expect(attempts).toBe(2);
+    expect(titles).toEqual(["Old title", "New title"]);
+    expect(envelope.data.title).toBe("New title");
+    const settled = (await withStoreRead(context, documentQuery(() => ({ title: "probe" })))) as ProbeEnvelope;
+    expect(envelope.documentToken).toBe(settled.documentToken);
+  });
+
+  test("a document set that keeps moving is refused, not answered", async () => {
+    const { context } = await workspace("document-race-always-");
+    const knowledge = storeDb.resolveKnowledgeDir(context.harnessDir, { create: false });
+    let attempts = 0;
+    const pending = withStoreRead(
+      context,
+      documentQuery(() => {
+        attempts += 1;
+        writeCompass(knowledge, `Attempt ${attempts}`);
+        return { title: "row" };
+      }),
+    );
+    await expect(pending).rejects.toThrow(/store\.read-unstable/);
+    expect(attempts).toBe(2);
   });
 });
 

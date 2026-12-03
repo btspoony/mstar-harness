@@ -58,7 +58,7 @@ import { SWITCHED_NOT_PRESENTED_SQL, assertPresented } from "./cross-authority-m
 import { WORKFLOW_TERMINAL_STATUSES } from "./workflow.js";
 
 /** Refusal codes the read boundary itself raises (both already frozen). */
-export type StoreReadErrorCode = "store.not-active";
+export type StoreReadErrorCode = "store.not-active" | "store.read-unstable";
 
 /** Typed refusal for a read the store cannot serve. */
 export class StoreReadError extends Error {
@@ -561,6 +561,30 @@ function readProjectionBlock(db: StoreDb): ReadProjection {
 // ---------------------------------------------------------------------------
 
 /**
+ * Read one view, bracketed by two document-set scans: the page rows and the
+ * envelope's `documentToken` must describe the SAME discovered set. A document
+ * edit that lands after the rows were produced but before the token was taken
+ * would otherwise pair stale rows with a fresh token, and a paged reader would
+ * accept the splice. One retry settles a one-shot edit; a set that keeps moving
+ * is refused rather than answered.
+ */
+export async function withStoreRead<T>(context: StoreContext, query: StoreReadQuery<T>): Promise<ReadEnvelope<T>> {
+  let token = "";
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const before = documentTokenOf(context);
+    const envelope = await withStoreReadOnce(context, query);
+    const after = documentTokenOf(context);
+    if (before === after) return { ...envelope, documentToken: before };
+    token = after;
+  }
+  throw new StoreReadError(
+    "store.read-unstable",
+    `the discovered document set changed while the view was read (settled at ${token}); the rows and the change ` +
+      "token cannot be joined across two scans. Retry the read.",
+  );
+}
+
+/**
  * Open the sources the view declares, refresh the projection when it needs it,
  * and run the view's synchronous work inside EACH opened source's own read
  * transaction. The sources are independent snapshots composed by key in
@@ -571,7 +595,7 @@ function readProjectionBlock(db: StoreDb): ReadProjection {
  * empty result set or a placeholder total. An optional source that cannot be
  * opened is disclosed as unavailable.
  */
-export async function withStoreRead<T>(context: StoreContext, query: StoreReadQuery<T>): Promise<ReadEnvelope<T>> {
+async function withStoreReadOnce<T>(context: StoreContext, query: StoreReadQuery<T>): Promise<ReadEnvelope<T>> {
   const declared =
     typeof query === "object" &&
     query !== null &&
@@ -662,12 +686,10 @@ export async function withStoreRead<T>(context: StoreContext, query: StoreReadQu
 
       if (collaborationHandle !== null) collaborationHandle.db.exec("commit");
       if (executionHandle !== null) executionHandle.db.exec("commit");
-      const documentToken = documentTokenOf(context);
       return {
         data: result.data,
         projection,
         storeRevision,
-        documentToken,
         collaboration:
           withGap ??
           (scope === null
