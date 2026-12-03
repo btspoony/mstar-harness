@@ -10,10 +10,10 @@ PM 在新迭代启动时执行。
 
 ## 1.1 收集上下文
 
-1. 查 catalog 了解历史迭代：`mstar catalog list`（按 kind 过滤，见 help；`{ITERATION_DIR}/README.md` 若存在只是散文导览，**不**是登记表；store 未初始化/未激活时查询拒绝 —— `store.not-initialized` / `store.not-active`，**不**读作「没有迭代」）
+1. 从 `{ITERATION_DIR}` 下的迭代 package 读历史迭代：每个 `<iteration-id>/delivery-compass.md` 的 frontmatter 就是该迭代的身份，无需登记行（`{ITERATION_DIR}/README.md` 若存在只是散文导览，**不**是登记表；目录缺失即 absence，**不**读作「没有迭代」）
 2. 读 `STRATEGY.md`（若存在），对齐战略方向（创建/维护 → `mstar-knowledge` `mstar-knowledge/references/strategy-document.md`）
-3. 查 catalog 取 Research 候选：`mstar catalog list`（按 kind / document kind / lifecycle 过滤出 `active` knowledge；见 help；**不**要求阅读全部 knowledge 正文；README 表格不再是权威）
-4. 确定所选 catalog project（未归属使用 `_default`），分三处读取候选来源：
+3. 取 Research 候选：直接在 `{KNOWLEDGE_DIR}` 下发现 knowledge 正文，按路径与 frontmatter 的 document kind / lifecycle 取 `active` 项（无需注册或索引行；**不**要求阅读全部 knowledge 正文；README 表格不是权威）
+4. 确定所选项目（collaboration 的 project 身份；未归属使用 `_default`），分三处读取候选来源：
    - **项目目标**：`mstar milestone list --project <id>` 读结构化目标。
    - **本地指针板**：先 `mstar planboard check` 取漂移报告，**再直接读 `{HARNESS_DIR}/planboard.md` 本身取指针**。`check` 只回答哪些行有问题（`malformed` / `stale` / `missing` / `overdue` / `unverified`），返回的 `captured` / `candidates` 也是同一份文件的内容；干净的板在 `findings` 为空时仍列出它的指针，但 PM 判断「按什么顺序取什么」读的是文件正文，不是报告。planboard 缺失或无指针行时按 absence 记录。
    - **上一迭代投影**：读上一迭代 compass 的 `## Roadmap Position`（迭代 package 已持有的文件），取其中记录的 next iteration 内容、触发条件和 owner。
@@ -22,8 +22,8 @@ PM 在新迭代启动时执行。
 
    **候选转为已捕获时的改写方式**：候选行（`- ? …`）不能在原位改成 issue 行（`## Candidates` 只接受候选）。捕获成功后，**删除该候选行**；若仍要在板上保留指针，就在 `## Captured` 下**新增**一行 `- <id> — <ordering reason>`。id 的写法由 `.mstarc` 的 `[collaboration] mode` 决定：`local` / `mirror` 用 display id `I-xxxxxx`；`remote` 用 stable reference `mstar:issue:<uuid>`（remote 选择只按该引用解析，display id 在那里永远 `unverified`）。两种写法都合法，`check` 按当前模式解析。
 
-   已知项目缺少 milestone 时明确记录 absence；`check` 报 `unverified` 时先分辨原因：`storeCode` 指向 store/lane 打不开（`collaboration.*` / `store.*`）就是本机 issue store 未作答，不读作 open；`issue.scope-refused` 则表示该行 id 形态与当前模式不符（见上），不是快照过期。上一迭代 compass 缺失或无 `## Roadmap Position` 同样明确记录 absence，不从 milestone 数据推断 handoff；绝不从项目文件、README 索引行或 catalog 路径回退读取路线内容。`planboard check` 在控制 harness 无法解析时以 `planboard.harness-unresolved` 拒绝，而不是读 cwd 下的同名文件。issue/milestone 读写规则 → **`mstar-project-governance`**。
-5. 读 ADR proposals：先用 `mstar path resolve` 解析 `{ADR_DIR}`，按记录层列出 `{ADR_DIR}/proposed/*/*.md`（`proposed/TEMPLATE.md` 骨架不是候选），逐份读 `Problem` / `Proposal` / `Acceptance criteria` 作为范围与验收种子。只有 `proposed/` 供给候选；ADR 不是 catalog 行（无 `adr` document kind，树内禁建索引），**不**经 `mstar catalog list` 读取；无记录（`proposed/` 缺失、为空或只剩骨架）明确记录 absence。方向锁定后（§1.2），入选但不在本迭代实施的大改动**写回** `{ADR_DIR}/proposed/<class>/`（已存在则复用，不建第二份），供后续迭代读取。桶语义与记录形态 → **`{ADR_DIR}/README.md`**，不复述。
+   已知项目缺少 milestone 时明确记录 absence；`check` 报 `unverified` 时先分辨原因：`storeCode` 指向 store/lane 打不开（`collaboration.*` / `store.*`）就是本机 issue store 未作答，不读作 open；`issue.scope-refused` 则表示该行 id 形态与当前模式不符（见上），不是快照过期。上一迭代 compass 缺失或无 `## Roadmap Position` 同样明确记录 absence，不从 milestone 数据推断 handoff；绝不从项目文件或 README 索引行回退读取路线内容。`planboard check` 在控制 harness 无法解析时以 `planboard.harness-unresolved` 拒绝，而不是读 cwd 下的同名文件。issue/milestone 读写规则 → **`mstar-project-governance`**。
+5. 读 ADR proposals：先用 `mstar path resolve` 解析 `{ADR_DIR}`，按记录层列出 `{ADR_DIR}/proposed/*/*.md`（`proposed/TEMPLATE.md` 骨架不是候选），逐份读 `Problem` / `Proposal` / `Acceptance criteria` 作为范围与验收种子。只有 `proposed/` 供给候选；ADR 不经任何登记行或索引读取（树内禁建索引）；无记录（`proposed/` 缺失、为空或只剩骨架）明确记录 absence。方向锁定后（§1.2），入选但不在本迭代实施的大改动**写回** `{ADR_DIR}/proposed/<class>/`（已存在则复用，不建第二份），供后续迭代读取。桶语义与记录形态 → **`{ADR_DIR}/README.md`**，不复述。
 6. 读 open issues：`mstar status tech-debt` 取汇总，`mstar issue list --disposition open`（可选 `--project <id>`）取条目 —— 这些是 `{HARNESS_DIR}/store.db` 的残留 SSOT，按 severity 排序纳入候选。列表默认分页 50 行（上限 200），更晚的 issue 须用 `--limit` / `--offset` 翻页，或用 `--severity` / `--project` 收窄，不把首页读作全集。store 未初始化/未激活时查询拒绝 —— `store.not-initialized` / `store.not-active`，**不**读作「没有 open issue」。契约 → **`mstar-project-governance`**「Issue capture」，不复述；项目 register（`residuals.json`）只是迁移历史，**不**是来源。
 
 **Direct skill entry** uses interactive direction lock by default; explicit caller opt-in may select autonomous mode without a command. Command-only helpers are not runtime dependencies.
@@ -178,15 +178,12 @@ Allowed owners are `product-manager`, `architect`, `writing-specialist` or `PM` 
 
 **(v) Open Questions disposition**: resolve each row into `## Decisions`, convert it to an owned marker subject to (iv), or explicitly reassign a genuinely non-blocking user decision to `PM` and disclose it. Never silently delete a row. Any `Blocking? Yes` question must become a settled decision before lock regardless of owner or representation; otherwise `Gate decision: blocked` and compass cannot be locked. Only non-blocking `PM` rows may remain after lock. An omitted specialist's unresolved gap requires re-selection (§1.6), not a skipped round.
 
-## 1.4 登记迭代 catalog 身份（DB 权威）
+## 1.4 迭代身份载体（execution + collaboration）
 
-迭代 identity、compass 位置、description 与 project/iteration 归属是 **`{HARNESS_DIR}/store.db`** 的 catalog 行（contract §1）—— **不**在 `{ITERATION_DIR}/README.md` 维护「一行 = 一次迭代」的登记行（README 只作散文导览）。
+迭代 identity、compass 位置与 project/iteration 归属分别是 **`{HARNESS_DIR}/store.db`** 的 execution workflow 行与 collaboration 记录；compass 是 `{ITERATION_DIR}` 下的文件，store 只存其 harness 相对指针。**不**在 `{ITERATION_DIR}/README.md` 维护「一行 = 一次迭代」的登记行（README 只作散文导览），也**没有**第二份文档登记表 —— knowledge / specs / ADR 直接由文档根发现（Git 是唯一文档权威），不欠任何注册行。
 
-- **登记/查询**：单行 `mstar catalog register`（或多个）与关系 `mstar catalog link`；批量走 reviewed 流程 `mstar catalog discover`（只读提案：配置根 tracked 正文 + legacy 索引行，带显式 `unknowns`）→ 人工 review mapping → `mstar catalog import`（冲突或 source 漂移整单拒绝，不创建 workflow session）。
-- **执行注册**：ACTIVE 的 workflow / plan 行、DB 根 register 与 catalog delta 必须由**同一个 registration journal** 发布（contract §3）。pending 状态 `catalog.registration-pending` 用 `mstar catalog reconcile` 收口（只读列出与 abort 形态见 help）。
-- **限制**：`store.db` 本地且默认 gitignored —— tracked 正文（compass/README 散文）**无法**重建本地 catalog 历史；`discover` 从不假设文件名编码迭代归属或生命周期，未声明项以显式 `unknowns` 披露。
-
-> **Engine check:** engine `readCatalogCompleteness` / `assertCatalogCompleteness` (or read the rows with `mstar catalog list` / `mstar catalog show`) to read the catalog rows above (no CLI form for the completeness report yet). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+- **登记**：唯一入口是 §1.5 的 `mstar iteration register`；它在一次事务里写 workflow 行、Todo plan 行与 compass ref 并发布 receipt，不单独登记 document。
+- **限制**：`store.db` 本地且默认 gitignored —— execution 行可丢弃，长期事实只在 compass 文件与 collaboration 记录里。
 
 ## 1.5 登记执行状态（formal iteration 必填）
 
@@ -195,7 +192,7 @@ iteration 正式全流程**必须**经 **`mstar iteration register`** 注册到�
 > Execute the active host reference's `## Host hooks` declaration for `direction-lock`; this file defines no host action.
 
 
-- **ACTIVE**：registration journal 写 `{HARNESS_DIR}/store.db` 的 workflow / Todo plan 行、`execution_registry` 与 catalog delta；使用 `--expect <root-execution-token> --operation <id>`，token 经 `mstar status validate` 获取。注册不授权实现。store-pinning / 写入顺序 / rollback 语义 → **`mstar-artifacts`** `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` §4a。输入与 flags 以 `mstar iteration register --help` 为准。
+- **ACTIVE**：registration 写 `{HARNESS_DIR}/store.db` 的 workflow / Todo plan 行与 `execution_registry`；使用 `--expect <root-execution-token> --operation <id>`，token 经 `mstar status validate` 获取。注册不授权实现。注册输入与写入顺序 → **`mstar-artifacts`** `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` §4a。输入与 flags 以 `mstar iteration register --help` 为准。
 - 分支锚点在 ACTIVE workflow 执行行：`base`（= `iteration_base_branch`，创建 integration 的祖先 ref，**不是**隐式 `main`）、`integration`（= `spec_integration_branch`）、`target`（= PR 目标分支）。
 - 各 plan 行的 `file` 指针统一走**唯一**的注册 plan 解析器：落盘的是**规范绝对路径** `{PLAN_DIR}/<plan-id>.md`，不是调用方拼写的副本。可接受的输入只有规范绝对路径或**规范化 harness 相对路径**；仓库相对拼写 `.mstar/plans/<id>.md` 在第一条 journal 行、snapshot 或任何根写入之前即被拒绝（诊断给出收到的形式、base、期望的规范目标与允许的形式）。既有合法的 harness 相对行仍由同一解析器可读——这是声明的输入形式，不是回退搜索。
 - 各 plan 行 `metadata.iteration_refs`、`spec_integration_branch`、`merge_target`（`merge_target` 通常为 `spec_integration_branch`）由 producer 从 compass / integration 输入**派生**——PM 无需也不应手工构造这些字段。
@@ -232,7 +229,7 @@ Phase 1 与 §1.6 须遵守 **`references/iteration-artifact-boundaries.md`**（
 
 **Ordering rationale**: selected product scope/priority edits precede selected architecture/contract edits; writing, placement and consistency close the resulting corpus. Reuse early exploration and prototype-stage contributions; do not re-scan the repository for each round. Role mention hygiene → active `mstar-host` reference.
 
-**Completion evidence**: retained prototype baseline and its genuine confirmation/disposition; edited compass/plans/package specs/guides; include/omit decisions for optional roles; completion evidence for the actual ordered rounds ending in writer; package hygiene, catalog registration/metadata and compass `status: locked`. The edited documents are the review SSOT; no separate per-plan-QC-style iteration report is required.
+**Completion evidence**: retained prototype baseline and its genuine confirmation/disposition; edited compass/plans/package specs/guides; include/omit decisions for optional roles; completion evidence for the actual ordered rounds ending in writer; package hygiene, registered iteration identity/metadata and compass `status: locked`. The edited documents are the review SSOT; no separate per-plan-QC-style iteration report is required.
 
 Before compass lock, review the **local ignored per-edit attribution record** against the edits in the specialist chain: actual ISO time, editor seat, observable model or `unknown`, iteration identity and scope. Correct an omission now with the actual correction time and an explicit note that the earlier edit was unobserved; never backdate or infer a child model. Canonical fields and tracked-example prohibition → `mstar-artifacts/references/plan-files-and-reports.md` § Edit attribution. This is a review obligation, not a machine gate.
 
