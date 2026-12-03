@@ -2546,10 +2546,35 @@ drop table catalog_entities_v24_stage;
  * column, and the stored workflow JSON moves to the delivery contract through
  * `normalizeDeliveryHeadAnchors` in the same transaction. Earlier migrations
  * stay byte-identical so every applied store keeps its recorded checksum.
+ *
+ * The column drop is LAYOUT-DEPENDENT, so it runs in this version's
+ * `prepare` pre-step (`prepareDeliveryHeadRef`): SQLite has no
+ * `DROP COLUMN IF EXISTS`, and a store whose `projection_workflows` table was
+ * created without the member (a rewind from a newer build, a reconstructed
+ * fixture store) must upgrade cleanly instead of failing the whole batch with
+ * `no such column`. The declared SQL below carries the version identity and
+ * the cut's ownership; the pre-step performs the DDL exactly once, only when
+ * the column is present.
  */
 export const MIGRATION_25_SQL = `
-alter table projection_workflows drop column branch_integration;
+-- delivery-head-ref: projection_workflows.branch_integration is dropped by
+-- prepareDeliveryHeadRef (layout-dependent: only when present), and the
+-- stored workflow/plan JSON is rewritten by normalizeDeliveryHeadAnchors.
 `;
+
+/**
+ * Migration 25's same-transaction layout pre-step: drop the retired
+ * `projection_workflows.branch_integration` member only when the table
+ * actually carries it. A missing table (pragma returns no rows) or a table
+ * created without the member already IS this version's end state, so there is
+ * nothing to drop - and no unconditional `drop column` may fail the batch.
+ */
+function prepareDeliveryHeadRef(db: StoreDb): void {
+  const columns = db.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: unknown }>;
+  if (columns.some((column) => column.name === "branch_integration")) {
+    db.exec("alter table projection_workflows drop column branch_integration");
+  }
+}
 
 /**
  * The JSON half of migration 25, running in the SAME exclusive transaction as
@@ -2664,7 +2689,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 22, name: "execution-issue-move-intent", sql: MIGRATION_22_SQL },
   { version: 23, name: "milestone-effort-sessions", sql: MIGRATION_23_SQL, requiresTable: "project_milestones" },
   { version: 24, name: "catalog-relocation", sql: MIGRATION_24_SQL, prepare: prepareCatalogRelocation },
-  { version: 25, name: "delivery-head-ref", sql: MIGRATION_25_SQL, normalize: normalizeDeliveryHeadAnchors },
+  { version: 25, name: "delivery-head-ref", sql: MIGRATION_25_SQL, prepare: prepareDeliveryHeadRef, normalize: normalizeDeliveryHeadAnchors },
 ];
 
 /** see docs/specs/architecture/collaboration-authority.md — schema version that declares the execution catalog. */
