@@ -11,7 +11,6 @@ import {
   mutateExecutionWorkflow,
   readExecutionAuthority,
   readExecutionState,
-  registerCatalogEntity,
   initializeStore,
 } from "@mstar-harness/engine";
 import type { ExecutionCaller, ExecutionContext, WorkflowSnapshot } from "@mstar-harness/engine";
@@ -33,7 +32,6 @@ async function activeFixture(options: { closeable?: boolean } = {}) {
   const store = { harnessDir: fixture.harness };
   (await initializeStore(store)).close();
   await ensureCollaborationAuthority(store);
-  await registerCatalogEntity(store, { kind: "plan", id: PLAN_ID, title: PLAN_ID, rootKind: "plans", relativePath: `plans/${PLAN_ID}.md` }, { operationId: randomUUID(), actor: "phase2-orchestration-extension.test" });
   const caller: ExecutionCaller = { sessionId: "active-coordinator", role: "coordinator", workflowId: WORKFLOW_ID };
   const domain: ExecutionContext = { harnessDir: fixture.harness, caller };
   const snapshot: WorkflowSnapshot = {
