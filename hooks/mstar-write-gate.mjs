@@ -10184,9 +10184,33 @@ function seedIfAbsent(ddl) {
 }
 function prepareDeliveryHeadRef(db) {
   const columns = db.prepare("pragma table_info(projection_workflows)").all();
-  if (columns.some((column) => column.name === "branch_integration")) {
-    db.exec("alter table projection_workflows drop column branch_integration");
+  if (!columns.some((column) => column.name === "branch_integration"))
+    return;
+  if (!tableNamesOn2(db).has("project_milestones")) {
+    db.exec("drop trigger if exists issues_milestone_project_insert");
+    db.exec("drop trigger if exists issues_milestone_project_update");
   }
+  db.exec(`
+create table projection_workflows_v25(
+  generation integer not null,
+  id text not null,
+  type text not null check (type in ('plan','iteration')),
+  status text not null,
+  phase text,
+  started_at text,
+  ended_at text,
+  updated_at text,
+  branch_base text,
+  branch_source text,
+  branch_target text,
+  active_registration integer not null check (active_registration in (0,1)),
+  primary key (generation, id)
+);
+insert into projection_workflows_v25(generation, id, type, status, phase, started_at, ended_at, updated_at, branch_base, branch_source, branch_target, active_registration)
+  select generation, id, type, status, phase, started_at, ended_at, updated_at, branch_base, branch_source, branch_target, active_registration from projection_workflows;
+drop table projection_workflows;
+alter table projection_workflows_v25 rename to projection_workflows;
+`);
 }
 function normalizeDeliveryHeadAnchors(db) {
   const tables = tableNamesOn2(db);
@@ -10202,7 +10226,7 @@ function normalizeDeliveryHeadAnchors(db) {
     const terminal = status === "completed" || status === "failed" || status === "stopped";
     const branch = isRecord2(state.branch) ? state.branch : {};
     const carriesIntegrationAnchor = typeof branch.integration === "string" && branch.integration.trim() !== "";
-    if (state.type === "iteration" && !terminal && carriesIntegrationAnchor) {
+    if (!terminal && carriesIntegrationAnchor) {
       active.push(workflowId);
       continue;
     }
@@ -10215,7 +10239,7 @@ function normalizeDeliveryHeadAnchors(db) {
   }
   if (active.length > 0) {
     const named = active.map((id) => `'${id}'`).join(", ");
-    throw Object.assign(new StoreError("store.upgrade-active-integration-workflow", `The upgrade refuses ACTIVE iteration workflow(s) ${named}: each is registered under the retired integration model (branch.integration), and no automatic conversion exists - converting mid-flight would change what its recorded completion evidence means. The store was left unchanged.`, { workflows: [...active] }), {
+    throw Object.assign(new StoreError("store.upgrade-active-integration-workflow", `The upgrade refuses ACTIVE workflow(s) ${named}: each is registered under the retired integration model (branch.integration), and no automatic conversion exists - converting mid-flight would change what its recorded completion evidence means. The store was left unchanged.`, { workflows: [...active] }), {
       recovery: `finish each workflow on the previous release, or record \`mstar workflow lifecycle --workflow <id> --status stopped --reason <why>\`, then rerun the upgrade and register a replacement under the new registration shape (branch base + target). An open aggregate PR whose head is the old integration branch merges or closes on the previous release first - it never completes under the new schema.`
     });
   }
