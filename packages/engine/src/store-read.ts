@@ -48,7 +48,7 @@ import {
   type RemoteReadView,
 } from "./collaboration-remote-read.js";
 import { resolveCollaborationLocation, type CollaborationLocation } from "./collaboration-identity.js";
-import { getDocument, listDocuments, type DocumentFailure, type DocumentSummary } from "./documents.js";
+import { DocumentError, getDocument, listDocuments, type DocumentFailure, type DocumentSummary } from "./documents.js";
 import { ProjectionError, refreshProjections, type ProjectionFreshness, type SourceDiagnostic } from "./projection.js";
 import { SddScriptError } from "./sdd.js";
 import { openStore, readStoreAuthority, StoreError, type StoreContext, type StoreDb, type StoreHandle } from "./store-db.js";
@@ -116,9 +116,66 @@ export type ReadEnvelope<T> = {
 
 type DocumentSnapshot = { token: string; documents: readonly DocumentSummary[] };
 
-function discoverDocuments(context: StoreContext): DocumentSnapshot {
+function compassIterationId(summary: DocumentSummary): string | null {
+  if (summary.rootKind !== "iterations" || summary.documentKind !== "compass") return null;
+  return summary.iterationId ?? iterationOfCompass(summary.path);
+}
+
+async function registeredIterationCompasses(context: StoreContext): Promise<Array<{ iterationId: string; compassRef: string }>> {
+  const declared: Array<{ iterationId: string; compassRef: string }> = [];
+  let handle: StoreHandle;
+  try {
+    handle = await openStore(context, "read");
+  } catch {
+    return declared;
+  }
+  try {
+    const rows = handle.db.prepare(
+      "select h.state_json from execution_workflows h join execution_registry r on r.workflow_id = h.workflow_id order by h.workflow_id",
+    ).all() as Array<{ state_json: string }>;
+    for (const row of rows) {
+      let state: unknown;
+      try {
+        state = JSON.parse(row.state_json);
+      } catch {
+        continue;
+      }
+      if (!isPlainObject(state) || state.type !== "iteration") continue;
+      const compassRef = text(state.compass_ref);
+      const iterationId = text(state.id);
+      if (compassRef !== null && iterationId !== null) declared.push({ iterationId, compassRef });
+    }
+  } catch {
+    return declared;
+  } finally {
+    handle.close();
+  }
+  return declared;
+}
+
+async function discoverDocuments(context: StoreContext): Promise<DocumentSnapshot> {
   const failures: DocumentFailure[] = [];
   const documents = listDocuments(context, { onFailure: (failure) => failures.push(failure) });
+  const discovered = new Set(documents.map(compassIterationId));
+  for (const declared of await registeredIterationCompasses(context)) {
+    if (discovered.has(declared.iterationId)) continue;
+    try {
+      const detail = getDocument(context, { rootKind: "iterations", path: declared.compassRef, declared: true });
+      if (detail.iterationId !== declared.iterationId) {
+        failures.push({
+          rootKind: "iterations",
+          path: declared.compassRef,
+          code: "document.unreadable",
+          message: `the registered compass declares ${detail.iterationId ?? "no iteration_id"}, not ${declared.iterationId}; fix the frontmatter`,
+        });
+        continue;
+      }
+      documents.push(detail);
+    } catch (error) {
+      if (!(error instanceof DocumentError)) throw error;
+      failures.push({ rootKind: "iterations", path: declared.compassRef, code: error.code, message: error.detail });
+    }
+  }
   const [first] = failures;
   if (first !== undefined) {
     throw new StoreReadError(
@@ -569,13 +626,15 @@ function readProjectionBlock(db: StoreDb): ReadProjection {
  * envelope's `documentToken` come from the same scan, so a paged reader cannot
  * pair rows with a set they were not read from. A second scan after the view
  * detects movement; a one-shot edit settles on one retry, and a set that keeps
- * moving is refused rather than answered.
+ * moving is refused rather than answered. Discovery also reads each actively
+ * registered iteration's recorded compass pointer, which the iterations root
+ * may not hold.
  */
 export async function withStoreRead<T>(context: StoreContext, query: StoreReadQuery<T>): Promise<ReadEnvelope<T>> {
-  let snapshot = discoverDocuments(context);
+  let snapshot = await discoverDocuments(context);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const envelope = await withStoreReadOnce(context, query, snapshot.documents);
-    const after = discoverDocuments(context);
+    const after = await discoverDocuments(context);
     if (snapshot.token === after.token) return { ...envelope, documentToken: snapshot.token };
     snapshot = after;
   }
@@ -1507,8 +1566,8 @@ function iterationOfCompass(path: string): string {
 function iterationDocuments(sources: StoreReadSources): Map<string, DocumentIdentityDTO> {
   const byId = new Map<string, DocumentIdentityDTO>();
   for (const summary of sources.documents) {
-    if (summary.rootKind !== "iterations" || summary.documentKind !== "compass") continue;
-    const iterationId = iterationOfCompass(summary.path);
+    const iterationId = compassIterationId(summary);
+    if (iterationId === null) continue;
     if (!byId.has(iterationId)) byId.set(iterationId, toDocumentIdentity(summary));
   }
   return byId;

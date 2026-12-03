@@ -115,6 +115,43 @@ describe("listDocuments", () => {
     expect(byPath.get("docs/specs/contract.md")?.documentKind).toBe("spec");
   });
 
+  test("declares the iteration a compass belongs to, and reports unparseable frontmatter as unreadable", () => {
+    const { context, root } = workspace("declared-iteration");
+    writeDocument(root, "docs/knowledge/valid.md", "---\ntitle: Valid\n---\n\n# Valid\n");
+    writeDocument(root, "docs/knowledge/broken-note.md", "---\ntitle: Broken\n\tindented: tab\n---\n\n# Broken\n");
+    writeDocument(root, "docs/knowledge/release.md", "---\niteration_id: release-a\ndocument_kind: compass\n---\n\n# Release A\n");
+
+    const failures: DocumentFailure[] = [];
+    const documents = listDocuments(context, { rootKinds: ["knowledge"], onFailure: (failure) => failures.push(failure) });
+    expect(documents.map((document) => document.path)).toEqual(["docs/knowledge/release.md", "docs/knowledge/valid.md"]);
+    expect(documents.find((document) => document.path === "docs/knowledge/release.md")?.iterationId).toBe("release-a");
+    expect(documents.find((document) => document.path === "docs/knowledge/valid.md")?.iterationId).toBeUndefined();
+    expect(failures.map((failure) => [failure.path, failure.code])).toEqual([
+      ["docs/knowledge/broken-note.md", "document.unreadable"],
+    ]);
+    expect(failures[0]?.message).toContain("frontmatter is not parseable");
+    expect(failures[0]?.message).toContain("docs/knowledge/broken-note.md");
+    expect(refusalCode(context, { rootKind: "knowledge", path: "docs/knowledge/broken-note.md" })).toBe("document.unreadable");
+  });
+
+  test("reads a registered pointer the iteration root does not walk, and refuses one that leaves the harness", () => {
+    const { context, root } = workspace("declared-compass");
+    writeDocument(root, ".mstar/iterations/package/delivery-compass.md", "---\niteration_id: release-a\n---\n\n# Package compass\n");
+    writeDocument(root, ".mstar/delivery-compass.md", "---\niteration_id: release-b\n---\n\n# Harness compass\n");
+
+    const [discovered] = listDocuments(context, { rootKinds: ["iterations"] });
+    expect(discovered).toMatchObject({ path: ".mstar/iterations/package/delivery-compass.md", iterationId: "release-a" });
+
+    expect(getDocument(context, { rootKind: "iterations", path: "delivery-compass.md", declared: true })).toMatchObject({
+      path: ".mstar/delivery-compass.md",
+      iterationId: "release-b",
+      documentKind: "compass",
+      title: "Harness compass",
+    });
+    expect(refusalCode(context, { rootKind: "iterations", path: "absent.md", declared: true })).toBe("document.missing");
+    expect(refusalCode(context, { rootKind: "iterations", path: "../outside.md", declared: true })).toBe("document.path-refused");
+  });
+
   test("reads plans and iteration compass documents from their configured roots", () => {
     const { context, root } = workspace("process-roots");
     writeDocument(root, ".mstar/plans/sample-plan.md", "# Plan\n");
@@ -190,15 +227,20 @@ describe("listDocuments", () => {
     expect(refusalCode(context, { rootKind: "knowledge", path: "docs/knowledge/huge.md" })).toBe("document.unreadable");
   });
 
-  test("withholds the commit label when the cleanliness probe fails", () => {
+  test("reports a failing Git probe instead of labelling the document untracked", () => {
     const { context, root } = workspace("probe-failure");
     const absolute = writeDocument(root, "docs/knowledge/pattern.md", "# Pattern\n");
     commitAll(root);
     writeFileSync(join(root, ".git", "index"), "not a git index");
 
-    const [document] = listDocuments(context, { rootKinds: ["knowledge"] });
+    const failures: DocumentFailure[] = [];
+    const [document] = listDocuments(context, { rootKinds: ["knowledge"], onFailure: (failure) => failures.push(failure) });
     expect(document?.commit).toBeNull();
     expect(document?.sha256).toBe(createHash("sha256").update(readFileSync(absolute)).digest("hex"));
+    expect(failures.map((failure) => [failure.rootKind, failure.path, failure.code])).toEqual([
+      ["knowledge", realpathSync(join(root, "docs/knowledge")), "document.unreadable"],
+    ]);
+    expect(refusalCode(context, { rootKind: "knowledge", path: "docs/knowledge/pattern.md" })).toBe("document.unreadable");
   });
 
   test("never labels a process-only root with a commit, even when Git tracks it", () => {

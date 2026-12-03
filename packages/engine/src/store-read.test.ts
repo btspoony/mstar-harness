@@ -1309,6 +1309,47 @@ describe("projection views", () => {
     expect((await withStoreRead(context, queryDashboard("iteration-detail", { id: "iter-absent" }))).data).toBeNull();
   });
 
+  test("a registered iteration joins by its declared id and reads a compass the iteration root does not hold", async () => {
+    const { harness, context } = await workspace("registered-compass-");
+    writeDocument(harness, "iterations/package/delivery-compass.md", compassDocument("release-a", []));
+    writeDocument(harness, "delivery-compass.md", compassDocument("release-b", []));
+    for (const [id, compassRef] of [
+      ["release-a", "iterations/package/delivery-compass.md"],
+      ["release-b", "delivery-compass.md"],
+    ] as const) {
+      const seeded = await readExecutionState(context);
+      await createExecutionWorkflow(
+        { harnessDir: harness, caller: { sessionId: `${id}-coordinator`, role: "coordinator", workflowId: id } },
+        {
+          entry: { id, type: "iteration", started_at: STARTED_AT, dir: `workflows/${id}` },
+          snapshot: {
+            schema_version: 1, id, type: "iteration", status: "running", started_at: STARTED_AT, updated_at: STARTED_AT,
+            phase: "phase-2-execute", branch: { base: "main", integration: `int/${id}`, target: "main" },
+            plans: [], compass_ref: compassRef,
+          } as never,
+          expected: seeded.token,
+          operationId: `create-${id}`,
+        },
+      );
+    }
+
+    const listed = await withStoreRead(context, queryDashboard("iterations", { limit: 200 }));
+    expect(
+      Object.fromEntries(listed.data.items.map((item) => [item.iterationId, [item.document?.path, item.workflow?.id, item.executionLifecycle]])),
+    ).toEqual({
+      "release-a": [".mstar/iterations/package/delivery-compass.md", "release-a", "active"],
+      "release-b": [".mstar/delivery-compass.md", "release-b", "active"],
+    });
+
+    const detail = await withStoreRead(context, queryDashboard("iteration-detail", { id: "release-b" }));
+    expect(detail.data).toMatchObject({
+      iterationId: "release-b",
+      document: { path: ".mstar/delivery-compass.md", documentKind: "compass" },
+      compass: { iterationId: "release-b", status: "active" },
+      workflow: { id: "release-b", activeRegistration: true },
+    });
+  });
+
   test("a plan id shared by two workflows keeps each dashboard row's own execution state", async () => {
     const { dir, context, harness } = await workspace("dup-plan-id-");
     writeDocument(harness, "iterations/iter-dup/delivery-compass.md", compassDocument("iter-dup", ["wf-dup"]));
