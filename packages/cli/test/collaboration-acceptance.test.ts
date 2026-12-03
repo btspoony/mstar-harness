@@ -29,14 +29,19 @@ import { devNull, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import {
+  addMilestone,
   captureIssue,
   ensureCollaborationAuthority,
   initializeStore,
   listDocuments,
   listIssues,
   openStore,
+  queryMilestones,
   readCollaborationAuthority,
+  readProjectIdentity,
+  registerProject,
   type StoreContext,
+  withStoreRead,
 } from "@mstar-harness/engine";
 import { FIXTURE_ISSUE_ID, REMOTE_PROJECT, RemoteCollaborationFixture } from "./support/remote-collaboration-fixture";
 
@@ -257,6 +262,17 @@ describe("collaboration authority — ADR acceptance", () => {
       (await initializeStore(first)).close();
       const published = await ensureCollaborationAuthority(first);
       expect(published.repoKey).toBe("github.com/acme/acceptance-reclone");
+      const project = await registerProject(
+        first,
+        { projectId: "p-one", title: "Acceptance reclone" },
+        { operationId: "acceptance-reclone-project" },
+      );
+      const milestone = await addMilestone(
+        first,
+        { projectId: "p-one", name: "Recovered milestone", effortSessions: 2, ordinal: 0 },
+        { operationId: "acceptance-reclone-milestone", expectedStoreRevision: project.storeRevision },
+      );
+      expect(milestone).toMatchObject({ projectId: "p-one", changed: true });
       await captureIssue(
         first,
         {
@@ -295,6 +311,30 @@ describe("collaboration authority — ADR acceptance", () => {
       });
       const recovered = await listIssues(second, {});
       expect(recovered.items.map((issue) => issue.title)).toEqual(["Reclone finding"]);
+      expect(await readProjectIdentity(second, "p-one")).toMatchObject({
+        projectId: "p-one",
+        title: "Acceptance reclone",
+        lifecycle: "active",
+        revision: 1,
+      });
+      const milestones = await withStoreRead(second, queryMilestones("p-one"));
+      expect(
+        milestones.data.milestones.map(({ milestoneId, projectId, name, status, ordinal }) => ({
+          milestoneId,
+          projectId,
+          name,
+          status,
+          ordinal,
+        })),
+      ).toEqual([
+        {
+          milestoneId: milestone.milestoneId,
+          projectId: "p-one",
+          name: "Recovered milestone",
+          status: "planned",
+          ordinal: 0,
+        },
+      ]);
       // Document discovery derives from the committed Git tree alone: no store
       // exists in this clone, and reading claims the commit that holds it.
       expect(
