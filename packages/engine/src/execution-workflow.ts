@@ -822,11 +822,15 @@ async function readDeliveryWorktreeEvidence(
     );
   }
   if (branch !== "HEAD") {
-    // reachability: manual — the message interpolates the runtime checkout path and its attached branch; the operator detaches or replaces that checkout, then retries mstar workflow delivery-worktree
+    const commit = deliveryCheckoutCommit(header, mainRoot);
+    const resolveFirst = commit.resolveFirst === undefined ? "" : ` (${commit.resolveFirst})`;
+    // reachability: manual — the message interpolates the runtime checkout path and the selected checkout commit; the operator detaches or replaces that checkout, then retries mstar workflow delivery-worktree
     throw new CoordinationError(
       "coordination.delivery-diverged",
-      `the delivery worktree ${path} sits on branch "${branch}" \u2014 a delivery worktree is never branch-attached. Detach that clean checkout at the delivery line (\`git -C ${path} checkout --detach <delivery-head-ref or registered base commit>\`) or create a fresh checkout at it, then retry through mstar workflow delivery-worktree.`,
-      { workflow_id: workflowId, path, branch },
+      `the delivery worktree ${shellQuote(path)} sits on branch "${branch}" \u2014 a delivery worktree is never branch-attached. ` +
+        `Detach that clean checkout at ${commit.source}${resolveFirst} with \`git -C ${shellQuote(path)} checkout --detach ${commit.argument}\` ` +
+        `or create a fresh checkout at it, then retry through mstar workflow delivery-worktree.`,
+      { workflow_id: workflowId, path, branch, checkout_commit: commit.argument },
     );
   }
   const head = gitRead(path, ["rev-parse", "HEAD"]);
@@ -965,28 +969,42 @@ function assertDeliveryCloseProof(facts: DeliveryCloseFacts): void {
   const layerCommit = localLayerRefCommit(worktreePath, layerRef);
   const predecessorNamed = layerRef === previousHeadRef;
   if (layerCommit === undefined) {
-    // reachability: manual — the message interpolates the runtime layer ref, the accepted predecessor and the recorded result; the operator creates the missing ref create-only or names a successor, then resubmits mstar workflow evidence
+    // reachability: manual — the message interpolates the runtime layer ref, the submitted pre-close tip and the recorded result; the operator creates the missing ref create-only or names a successor, then resubmits mstar workflow evidence
     throw new CoordinationError(
       "coordination.delivery-diverged",
       predecessorNamed
-        ? `the close-delta layer ref ${layerRef} is the accepted predecessor but does not exist as a local ref in ${shellQuote(worktreePath)}; ` +
-          `recreate it create-only at the accepted result (\`git -C ${shellQuote(worktreePath)} branch ${layerRef} ${previousHeadSha}\`), keep it there, and publish the close result on a NEW workflow-owned successor layer ref (\`git -C ${shellQuote(worktreePath)} branch <successor-layer-ref> ${resultSha}\`); submit that successor name through mstar workflow evidence`
+        ? `the close-delta layer ref ${layerRef} is the accepted head ref and missing as a local ref in ${shellQuote(worktreePath)}; recreate it only because it is missing, at its pre-close tip ${baseSha} ` +
+          `(\`git -C ${shellQuote(worktreePath)} branch ${layerRef} ${baseSha}\`), then publish the close result on a distinct workflow-owned successor layer ref ` +
+          `(\`git -C ${shellQuote(worktreePath)} branch <successor-layer-ref> ${resultSha}\`) and submit that successor name through mstar workflow evidence`
         : `the close-delta layer ref ${layerRef} does not exist as a local ref in ${shellQuote(worktreePath)}; create it create-only at the recorded result ` +
           `(\`git -C ${shellQuote(worktreePath)} branch ${layerRef} ${resultSha}\`), then resubmit through mstar workflow evidence`,
       { layer_ref: layerRef, path: worktreePath, predecessor: predecessorNamed },
     );
   }
-  if (layerCommit !== resultSha) {
-    // reachability: manual — the message interpolates the runtime layer ref, its commit and the recorded result; the operator restores the predecessor or advances a successor with its expected old OID, then resubmits mstar workflow evidence
+  if (predecessorNamed) {
+    // The accepted head ref is the delta's PREDECESSOR: keep it at its current
+    // pre-close tip (the submitted base) and publish the result on a successor.
+    // The accepted floor `delivery.head_sha` is not that tip — a valid compound
+    // commit may sit above it — so a rewind to the floor is never prescribed.
+    const restore = layerCommit === baseSha
+      ? ""
+      : ` (it currently points at ${layerCommit}; put it back with \`git -C ${shellQuote(worktreePath)} update-ref refs/heads/${layerRef} ${baseSha} ${layerCommit}\`)`;
+    // reachability: manual — the message interpolates the runtime layer ref, its current commit and the submitted pre-close tip; the operator keeps or restores the predecessor and publishes a successor, then resubmits mstar workflow evidence
     throw new CoordinationError(
       "coordination.delivery-diverged",
-      predecessorNamed
-        ? `the close-delta layer ref ${layerRef} is the accepted predecessor but resolves to ${layerCommit}; a close delta never moves the predecessor. ` +
-          `Put it back on the accepted result (\`git -C ${shellQuote(worktreePath)} update-ref refs/heads/${layerRef} ${previousHeadSha} ${layerCommit}\`), ` +
-          `publish the close result on a NEW workflow-owned successor layer ref (\`git -C ${shellQuote(worktreePath)} branch <successor-layer-ref> ${resultSha}\`), and submit that successor name through mstar workflow evidence`
-        : `the close-delta layer ref ${layerRef} resolves to ${layerCommit}, not the recorded result ${resultSha}; advance it only with its expected current OID ` +
-          `(\`git -C ${shellQuote(worktreePath)} update-ref refs/heads/${layerRef} ${resultSha} ${layerCommit}\`), or name the ref that already publishes it, then resubmit through mstar workflow evidence`,
-      { layer_ref: layerRef, layer_commit: layerCommit, result: resultSha, path: worktreePath, predecessor: predecessorNamed },
+      `the close-delta layer ref ${layerRef} is the accepted head ref; a close delta never advances it onto the result. ` +
+        `Keep it at its pre-close tip ${baseSha}${restore}, publish ${resultSha} on a distinct workflow-owned successor layer ref ` +
+        `(\`git -C ${shellQuote(worktreePath)} branch <successor-layer-ref> ${resultSha}\`), and submit that successor name with the same base_sha through mstar workflow evidence`,
+      { layer_ref: layerRef, layer_commit: layerCommit, base: baseSha, result: resultSha, path: worktreePath, predecessor: true },
+    );
+  }
+  if (layerCommit !== resultSha) {
+    // reachability: manual — the message interpolates the runtime layer ref, its commit and the recorded result; the operator advances a successor with its expected old OID, then resubmits mstar workflow evidence
+    throw new CoordinationError(
+      "coordination.delivery-diverged",
+      `the close-delta layer ref ${layerRef} resolves to ${layerCommit}, not the recorded result ${resultSha}; advance it only with its expected current OID ` +
+        `(\`git -C ${shellQuote(worktreePath)} update-ref refs/heads/${layerRef} ${resultSha} ${layerCommit}\`), or name the ref that already publishes it, then resubmit through mstar workflow evidence`,
+      { layer_ref: layerRef, layer_commit: layerCommit, result: resultSha, path: worktreePath, predecessor: false },
     );
   }
   if (!gitObjectExists(worktreePath, previousHeadSha)) {

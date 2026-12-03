@@ -831,6 +831,19 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base advanced"], fixture.repoRoot);
     const advanced = headOf(fixture.repoRoot);
     expect(advanced).not.toBe(pinned);
+    // The direct attached-checkout refusal reuses the same commit selection
+    // (the pin) and quotes the path it names.
+    const attached = join(fixture.repoRoot, "wt-recovered-attached");
+    runGit(["worktree", "add", "-q", "-b", "feature/recover-attached", attached], fixture.repoRoot);
+    const attachedRefused = await refusalOf(() =>
+      workflowMutation(fixture, "op-recover-attached", { kind: "delivery-worktree", path: attached }),
+    );
+    expect(attachedRefused.code).toBe("coordination.delivery-diverged");
+    expect(attachedRefused.message).toContain(`git -C '${realpathSync(attached)}' checkout --detach "${pinned}"`);
+    runGit(["-C", attached, "checkout", "-q", "--detach", pinned], fixture.repoRoot);
+    const attachedSelected = await workflowMutation(fixture, "op-recover-attached-ok", { kind: "delivery-worktree", path: attached });
+    expect((attachedSelected.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery_worktree_path).toBe(realpathSync(attached));
+
     const fresh = join(fixture.repoRoot, "wt-recovered-pin");
     const refused = await refusalOf(() =>
       workflowMutation(fixture, "op-recover-pin", { kind: "delivery-worktree", path: fresh }),
@@ -1693,34 +1706,56 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
   });
 
-  test("a close delta that names the accepted predecessor gets successor-ref guidance, and that successor completes it", async () => {
+  test("a close delta that names the accepted head ref gets successor guidance from its current tip, and that successor completes it", async () => {
     const fixture = await workflowFixture("iteration-close-successor", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     seedDeliveryHeadRef(fixture);
     const accepted = execFileSync("git", ["rev-parse", `refs/heads/${DELIVERY_REF}`], { cwd: fixture.repoRoot, encoding: "utf8" }).trim();
-    // A forward close commit in the recorded checkout; the accepted predecessor
-    // ref stays exactly where it is.
+    // A legitimate compound commit advances the accepted head ref beyond the
+    // accepted floor: the pre-close tip is NOT `delivery.head_sha`.
+    writeText(join(fixture.integrationPath, "compound.txt"), "compound work\n");
+    runGit(["add", "-A"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "compound on the layer"], fixture.integrationPath);
+    const compound = publishDeliveryRef(fixture);
+    expect(compound).not.toBe(accepted);
+    // The close result is a forward commit on that tip.
     writeText(join(fixture.integrationPath, "close.txt"), "close work\n");
     runGit(["add", "-A"], fixture.integrationPath);
     runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "close delta"], fixture.integrationPath);
     const result = headOf(fixture.integrationPath);
     const before = await workflowFootprint(fixture.context);
+
+    // Naming the accepted head ref is refused: it stays at its pre-close tip and
+    // the result goes to a distinct successor. No rewind to the accepted floor.
     const refused = await refusalOf(() => workflowMutation(fixture, "op-close-successor", {
       kind: "delivery",
-      delivery: { delivery_close: { base_sha: accepted, result_sha: result, layer_ref: DELIVERY_REF } },
+      delivery: { delivery_close: { base_sha: compound, result_sha: result, layer_ref: DELIVERY_REF } },
     }));
     expect(refused.code).toBe("coordination.delivery-diverged");
-    // The predecessor is never moved onto the result; a distinct successor is.
-    expect(refused.message).toContain("successor");
-    expect(refused.message).toContain("never moves the predecessor");
-    expect(refused.message).toContain(`git -C '${fixture.integrationPath}' branch <successor-layer-ref> ${result}`);
-    expect(refused.message).not.toContain(`update-ref refs/heads/${DELIVERY_REF} ${result}`);
+    expect(refused.message).toContain("never advances it onto the result");
+    expect(refused.message).toContain(`Keep it at its pre-close tip ${compound}`);
+    expect(refused.message).toContain(`branch <successor-layer-ref> ${result}`);
+    expect(refused.message).not.toContain(accepted);
+    expect(refused.message).not.toContain("update-ref");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
+
+    // The same guidance covers the submitted predecessor that already points at
+    // the result: restore it to its pre-close tip, then publish on a successor.
+    runGit(["update-ref", `refs/heads/${DELIVERY_REF}`, result], fixture.repoRoot);
+    const moved = await refusalOf(() => workflowMutation(fixture, "op-close-successor-moved", {
+      kind: "delivery",
+      delivery: { delivery_close: { base_sha: compound, result_sha: result, layer_ref: DELIVERY_REF } },
+    }));
+    expect(moved.code).toBe("coordination.delivery-diverged");
+    expect(moved.message).toContain(`update-ref refs/heads/${DELIVERY_REF} ${compound} ${result}`);
+    expect(moved.message).not.toContain(accepted);
+    runGit(["update-ref", `refs/heads/${DELIVERY_REF}`, compound], fixture.repoRoot);
+
     const successor = `iteration-stack/${WORKFLOW_ID}/s2`;
     runGit(["branch", successor, result], fixture.repoRoot);
     const advanced = await workflowMutation(fixture, "op-close-successor-ok", {
       kind: "delivery",
-      delivery: { delivery_close: { base_sha: accepted, result_sha: result, layer_ref: successor } },
+      delivery: { delivery_close: { base_sha: compound, result_sha: result, layer_ref: successor } },
     });
     expect((advanced.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery)
       .toMatchObject({ head_ref: successor, head_sha: result });
@@ -1754,7 +1789,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       delivery: { delivery_close: { base_sha: accepted, result_sha: result, layer_ref: DELIVERY_REF } },
     }));
     expect(predecessor.code).toBe("coordination.delivery-diverged");
-    expect(predecessor.message).toContain("recreate it create-only at the accepted result");
+    expect(predecessor.message).toContain("recreate it only because it is missing");
     expect(predecessor.message).toContain(`branch ${DELIVERY_REF} ${accepted}`);
     expect(predecessor.message).toContain("branch <successor-layer-ref>");
 

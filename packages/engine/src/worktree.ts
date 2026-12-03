@@ -409,9 +409,9 @@ export function workflowEntryPreDispatchCheck(input: WorkflowEntryPreDispatchInp
     // recorded delivery line if a layer has landed, else the registered base a
     // first selection starts from. The advertised argv carries ONE commit token.
     const recordedHeadRef = input.deliveryHeadRef?.trim() ?? "";
-    const headArgument = recordedHeadRef === "" ? "<registered-branch-base-commit>" : `"${recordedHeadRef}"`;
+    const headArgument = recordedHeadRef === "" ? "<delivery-start-commit>" : `"${recordedHeadRef}"`;
     const headStateNote = recordedHeadRef === ""
-      ? "Before the first layer lands, name the commit the registered branch.base resolves to."
+      ? "<delivery-start-commit> is the pinned delivery.base_sha when the workflow has one, otherwise the commit the registered branch.base resolves to."
       : "If that recorded delivery line ref does not resolve here, restore or fetch it first.";
     if (deliveryPath === "") {
       violations.push(violation("high", "worktree.entry.delivery-path-missing", `iteration "${input.workflowId}" has no recorded delivery_worktree_path`, `Create a fresh detached checkout at the recorded commit with \`git worktree add --detach <fresh-path> ${headArgument}\` (never over an existing path), then register it through \`mstar workflow delivery-worktree --workflow ${shellQuote(input.workflowId)} --path <fresh-path>\`. ${headStateNote} A delivery checkout must be clean before entry and use; this check verifies that.`));

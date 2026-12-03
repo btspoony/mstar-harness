@@ -2630,7 +2630,7 @@ describe("workflowEntryPreDispatchCheck", () => {
       const attached = result.violations.find((entry) => entry.code === "worktree.entry.delivery-branch-attached");
       // A branch-attached checkout is detached in place: never an add over the
       // path that already holds a checkout, and the commit is ONE token.
-      expect(attached?.fix).toContain(`git -C '${delivery}' checkout --detach <registered-branch-base-commit>`);
+      expect(attached?.fix).toContain(`git -C '${delivery}' checkout --detach <delivery-start-commit>`);
       expect(attached?.fix).not.toContain(`git worktree add --detach '${delivery}'`);
       expect(attached?.fix).toContain("never add a worktree over the existing path");
       expect(attached?.fix).toContain("advances through completion, not anchor repair");
@@ -2652,7 +2652,9 @@ describe("workflowEntryPreDispatchCheck", () => {
     expect(result.violations.map((entry) => entry.code)).toContain("worktree.entry.delivery-missing");
     expect(result.violations.map((entry) => entry.code)).toContain("worktree.main.unresolved");
     const missingFix = result.violations.find((entry) => entry.code === "worktree.entry.delivery-missing")?.fix ?? "";
-    expect(missingFix).toContain("git worktree add --detach '/missing/delivery' <registered-branch-base-commit>");
+    expect(missingFix).toContain("git worktree add --detach '/missing/delivery' <delivery-start-commit>");
+    // The placeholder is defined once: the pin first, then the registered base.
+    expect(missingFix).toContain("<delivery-start-commit> is the pinned delivery.base_sha");
     expect(result.violations.find((entry) => entry.code === "worktree.main.unresolved")?.fix).toContain("git worktree list --porcelain");
     // A recorded layer ref is the check's own commit token, quoted as ONE argument.
     const withHead = workflowEntryPreDispatchCheck({
