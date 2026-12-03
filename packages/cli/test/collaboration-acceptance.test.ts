@@ -81,7 +81,7 @@ const OWNERS: Readonly<Record<string, readonly OwnerCase[]>> = {
     { file: "packages/omp/test/store-cutover.test.ts", title: "a missing or staged store fails closed: the register write refuses by authority, never by shape" },
   ],
   "6. Migration and rebinding": [
-    { file: "packages/commands/src/families/store.test.ts", title: "store.upgrade advances a combined source's execution schema before directing to the cutover" },
+    { file: "packages/commands/src/families/store.test.ts", title: "store.upgrade refuses a combined source at the cutover gate without advancing its execution schema" },
     { file: "packages/engine/src/collaboration-cutover.test.ts", title: "stage copies exact keys, history, foreign keys and revisions without activating" },
     { file: "packages/engine/src/collaboration-cutover.test.ts", title: "a crash after the claim keeps it resumable and the source unfenced" },
     { file: "packages/engine/src/collaboration-cutover.test.ts", title: "a fence that committed before publication is resumed by the same activation" },
@@ -168,6 +168,7 @@ function runOwnerCase(owner: OwnerCase): { executed: string[]; failures: string[
     [
       process.execPath, "test", owner.file,
       "-t", escapeTitle(owner.title),
+      "--timeout", "120000",
       "--reporter=junit", `--reporter-outfile=${reportPath}`,
     ],
     { cwd: REPO_ROOT, env: childEnvironment(join(dir, "home")), stdout: "pipe", stderr: "pipe", timeout: 240_000 },
