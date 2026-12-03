@@ -506,8 +506,6 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
             code: "store.upgrade-dsh-ack-unmatched",
           });
         }
-        // A supplied attestation is proven before any durable write below, so an
-        // invalid document leaves both the execution store and the lane untouched.
         const resolvedAttestation = attestation === undefined ? undefined : validateActivationAttestation(attestation);
         await assertNoOpenCompositeReservations(context);
         await assertCollaborationUpgradeReady(context);

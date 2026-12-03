@@ -1,26 +1,6 @@
 /**
- * store-cutover.test.ts — G4b: the omp entrypoints' collaboration authority
- * boundary: what the store cutover refuses once it is the authority, and what
- * it leaves untouched.
- *
- * What the cutover has to prove (task brief §Proof), for the owned omp
- * entrypoint (the `tool_call` pre-hook):
- *
- * 1. A retired register direct write is refused — but only once the store IS
- *    the authority. The DB-aware route is exercised against REAL stores built
- *    by the engine's own `initializeStore` / `openStore` (`node:sqlite`, real
- *    migrations): an ACTIVE store retires the register, a STAGED store and a
- *    missing store keep it (pre-activation, issue contract §7), and an
- *    unreadable store refuses fail-closed.
- * 2. The authority database (`store.db`, `-wal`, `-shm`) is never
- *    hand-writable.
- * 3. Unrelated validator behaviour is preserved: a status.json / snapshot
- *    write keeps its document validator and its hard/soft enforcement axis,
- *    and NEVER enters the store-backed route (no eager SQLite acquisition —
- *    the runtime probe of the single store path is counted).
- * 4. The runtime floor is read from the ACTUAL runtime (the Bun global first,
- *    never Bun's emulated `process.versions.node`): the injected below-floor
- *    case pins the actionable Node floor of the same code path.
+ * store-cutover.test.ts — the omp entrypoints' collaboration authority boundary
+ * under test: see docs/specs/architecture/store-authority.md § Read/write refusal surface.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
@@ -130,16 +110,6 @@ const EXECUTION_WORKFLOW = "wf-execution-authority";
 const EXECUTION_PLAN = "20260000-execution-plan-a";
 const EXECUTION_TS = "2026-09-21T00:00:00.000Z";
 
-/**
- * REAL ACTIVE EXECUTION authority (primary spec §3/§4.3): the create-only
- * empty-execution initializer plus the create-only workflow producer, whose
- * snapshot carries the plan row inline — no catalog registration exists.
- *
- * The fixture's retired `status.json` is set aside while the initializer runs —
- * it refuses a harness that still holds live execution sources — and restored
- * afterwards, which is exactly the state a real cutover leaves behind: an
- * ACTIVE execution authority whose retired root register still sits on disk.
- */
 async function seedActiveExecutionStore(harnessDir: string, statusPath: string): Promise<void> {
   const parked = `${statusPath}.parked`;
   renameSync(statusPath, parked);

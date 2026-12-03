@@ -184,11 +184,7 @@ const REGISTER_RETIRED_CODE = "project.register.retired";
  * retired as a persistence route (plan S4). */
 const EXECUTION_DIRECT_WRITE_CODE = "execution.direct-write-refused";
 
-/** A store whose absence positively identifies the PRE-activation state
- * (legacy register authority in force, issue contract §7): missing
- * (`store.not-initialized`) or staged (`store.not-active`). Every other
- * refusal leaves the authority state UNKNOWN and is refused (dsh G4a
- * exclusion list, mirrored). */
+/** see docs/specs/architecture/store-authority.md § Bootstrap and pre-activation state. */
 const PRE_ACTIVATION_CODES: readonly string[] = ["store.not-initialized", "store.not-active"];
 
 /** Stable code + message of a thrown refusal. */

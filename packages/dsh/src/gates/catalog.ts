@@ -99,34 +99,7 @@ function syncAuthoritySelection(_harnessDir: string, _hint?: SessionHint): Workf
   }
 }
 
-/**
- * The payload the ONE unified engine-status catalog row renders from (the
- * renderer projects the iteration gate + workspace-state digest out of it; the
- * version / harness-dir / enforcement watermark stays payload + panel data).
- * Every field is
- * boot/workspace-resolved — the unified mstar version is a
- * process-immutable manifest read, the compass enforcement resolves like
- * the gates themselves, and the iteration/state sections come from the
- * same per-workspace cached build. With an explicit `harnessDir` config
- * the payload is built ONCE at `apply()`; without one it is built on the
- * FIRST pre-step of each workspace. The whole cache entry is then
- * TTL-refreshed (Config `catalogTtlMs`, default 60000 — a mid-session
- * status/compass/issue change lands within one interval). The documented
- * staleness tradeoff keeps disk/DB I/O off the agent-loop hot path: a
- * timestamp compare + Map lookup per step between refreshes.
- * @param harnessDir - the resolved `{HARNESS_DIR}` (null when none found).
- * @param hint - the carrying session's structural identity + durable pick
- *   (D4): the ONE selection resolves the state and iteration sections
- *   together, so the read path can never aggregate two different lifecycles.
- * @param facts - the store-backed open-item facts (issues rollup + knowledge
- *   document digest) the async pre-read produced. Omitted only by the
- *   synchronous callers (the `mstar:engine-status` context provider and
- *   direct tool/test calls): the state then discloses that the authority was
- *   not read rather than showing an empty rollup as if it were a finding of
- *   "none open", and the route decision falls to the synchronous authority
- *   guard ({@link syncAuthoritySelection}) — never a file-derived selection
- *   while the execution authority is ACTIVE.
- */
+/** see packages/dsh/README.md § Engine-status catalog for the payload contract. */
 function engineStatusPayload(harnessDir: string | null, hint?: SessionHint, facts?: StoreFacts): MstarEngineStatusPayload {
   // The pre-read's ACTIVE/error/unavailable verdict is the sole route. A
   // synchronous consumer can only apply the direct-file veto and report that
@@ -680,39 +653,6 @@ export function panelDigestOf(payload: MstarEngineStatusPayload): string {
   })
 }
 
-/**
- * The workspace-state catalog source: the plan registry, open-issue counts,
- * branch/policy anchors, per-row recorded scope, knowledge document digest and the
- * steering compass direction one-liner — the "where are we" facts the model
- * would otherwise have to read status.json / the compass / the catalog for.
- * Built from the SAME cached cycle as the sibling rows (one status.json +
- * compass read per cache refresh; the issue/catalog facts arrive as the
- * async pre-read's {@link StoreFacts}). A resolved `{HARNESS_DIR}` ALWAYS
- * yields a section: a selection verdict — `status.missing` included — is an
- * operator-visible reason and keeps it PRESENT with its code, message and
- * recovery, even after the execution authority retired the file registry.
- * The caller is the one that answers `state: null`, and only for an
- * unresolved harness dir.
- *
- * v3 per-lifecycle aggregation (compass v3.0.0 § Catalog selection rule):
- * the state section aggregates the SELECTED workflow lifecycle — resolved
- * ONCE by the caller (D4: the same selection the iteration gate consumes).
- * `state.plans[]` / `rowScopes` come from the selected snapshot's `plans[]` rows
- * verbatim (root action JSON stays the execution authority), `agentFlow` from
- * the selected workflow's native SQLite ledger window, and open-item facts
- * from `{HARNESS_DIR}/store.db` (the issue/catalog authority). Never a root v1
- * `plans[]` read, and never a project register: retired registers are not
- * consulted here. Direction and branch fallbacks come from the selected
- * snapshot's `compass_ref`.
- * @param harnessDir - the resolved `{HARNESS_DIR}` (null when none found).
- * @param selection - the ONE read-path selection for this build.
- * @param facts - the store-backed open-item facts (see {@link StoreFacts}).
- * @param authoritySnapshot - §5 (plan S4) the selected lifecycle's state as the
- *   execution authority materialized it. Present exactly when the route was
- *   `execution`: the retired `status.json` / snapshot documents are then NOT
- *   consulted (the authority is the source), and the section is built even
- *   though no `status.json` needs to exist.
- */
 function harnessStateSource(
   harnessDir: string,
   selection: WorkflowSelectionView,
@@ -870,14 +810,6 @@ function projectRollupSource(milestones: ProjectMilestoneFacts, residuals: reado
   }
 }
 
-/**
- * The open-item facts the state section renders: the issue rollup, its detail
- * rows and the knowledge document digest — issues come from the issue
- * authority (`{HARNESS_DIR}/store.db`), knowledge from direct document
- * discovery, plus the disclosure of how that read went (`source`). Collected by {@link readStoreFacts} on the async pre-step
- * path; the synchronous builders fall back to {@link UNREAD_STORE_FACTS},
- * which says so instead of pretending the rollup is empty.
- */
 interface ProjectMilestoneFacts {
   readonly names: readonly string[]
   readonly source: MilestoneSourceView
@@ -1025,18 +957,8 @@ function storeRefusalText(error: unknown): string {
   return typeof code === 'string' && code !== '' ? `[${code}] ${message}` : message
 }
 
-/**
- * Knowledge digest from direct document discovery: `docCount` counts every
- * knowledge document present under the configured root (archived/superseded
- * files included) and `categories` are the distinct first directories below
- * that root. The corpus is read as files — no registry row and no index file.
- */
 function readKnowledgeDigest(context: StoreContext): { docCount: number; categories: string[] } {
   const documents = listDocuments(context, { rootKinds: ['knowledge'] })
-  // Discovery reports a path relative to the repository that OWNS the knowledge
-  // root (the probe `listDocuments` runs from that root), which is a different
-  // checkout whenever the root is external or nested. The harness's repository is
-  // used only to resolve the configured root, never as the path basis.
   const knowledgeDir = resolve(resolveKnowledgeDir(context.harnessDir, { create: false }))
   const repoRoot = resolveRepoRoot(knowledgeDir)
   const prefix = repoRoot === null ? '' : relative(repoRoot, knowledgeDir).split(sep).join('/')

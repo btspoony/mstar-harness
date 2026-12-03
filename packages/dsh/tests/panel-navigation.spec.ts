@@ -465,10 +465,8 @@ describe('the shell holds the open record and the project detail mounts', () => 
     const milestones = { projectId: 'proj-1', milestones: [], issues: [], unassignedIssues: 0 }
     const markup = render({ view: 'project-detail', id: 'proj-1', state: envelope(milestones) })
     expect(markup).toContain('data-ms-screen="project-detail"')
-    // The milestone rollup is the default body; the fixed feature follows, Issues the default.
     expect(markup).toContain(uiEn.projectDetail.milestones.milestonesHeading)
     expect(markup).toContain(uiEn.projectDetail.features.issues)
-    // see packages/dsh/tests/panel-navigation.spec.ts - // No tab, route or label named roadmap survives.
     expect(markup).not.toContain('Roadmap')
     expect(markup).not.toContain('data-ms-screen="projects"')
     expect(markup.length).toBeGreaterThan(200)
