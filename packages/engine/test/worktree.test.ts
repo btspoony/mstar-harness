@@ -2698,6 +2698,30 @@ describe("workflowEntryPreDispatchCheck", () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  test("reports an untracked file even when the checkout hides untracked files", () => {
+    const root = tmpRoot("wt-entry-untracked-");
+    try {
+      const checkouts = worktreeFixture(root, ["integration"]);
+      const repo = join(root, "repo");
+      const delivery = checkouts.get("integration")!;
+      git(["-C", delivery, "checkout", "-q", "--detach"], repo);
+      git(["branch", "iteration-stack/wf/s01"], repo);
+      git(["-C", delivery, "config", "status.showUntrackedFiles", "no"], repo);
+      writeFileSync(join(delivery, "untracked.txt"), "new file\n");
+      const result = workflowEntryPreDispatchCheck({
+        workflowId: "wf",
+        workflowType: "iteration",
+        branch: { base: mainInfo(repo).branch, target: "release" },
+        deliveryWorktreePath: delivery,
+        deliveryHeadRef: "iteration-stack/wf/s01",
+        mainWorktree: mainInfo(repo),
+        lifecycleBranches: [],
+      });
+      expect(result.violations.map((entry) => entry.code)).toContain("worktree.entry.delivery-dirty");
+      expect(result.ok).toBe(false);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   test("refuses a delivery worktree that is the main checkout", () => {
     const root = tmpRoot("wt-entry-equals-main-");
     try {

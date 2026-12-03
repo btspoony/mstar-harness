@@ -425,7 +425,9 @@ export function workflowEntryPreDispatchCheck(input: WorkflowEntryPreDispatchInp
           }
         }
       }
-      const status = probeStatus(deliveryPath, opts);
+      // Explicit untracked reporting: a checkout configured with
+      // `status.showUntrackedFiles=no` must not hide a committable new file.
+      const status = probeStatus(deliveryPath, opts, true);
       if ("error" in status) violations.push(violation("high", "worktree.entry.delivery-status-probe-failed", `cannot inspect delivery worktree status: ${status.error}`, `Inspect \`git -C ${shellQuote(deliveryPath)} rev-parse --show-toplevel\`, then run \`git -C ${shellQuote(deliveryPath)} status --short\` once the checkout is accessible.`));
       else if (status.status.trim() !== "") violations.push(violation("high", "worktree.entry.delivery-dirty", "delivery worktree has uncommitted changes", `Inspect \`git -C ${shellQuote(deliveryPath)} status --short\`; commit intended changes or explicitly restore only changes you own, then rerun mstar worktree check --workflow ${shellQuote(input.workflowId)} --entry. Do not use git clean or reset as automatic cleanup.`));
       // The delivery checkout is the sole merge cwd: it is never the main

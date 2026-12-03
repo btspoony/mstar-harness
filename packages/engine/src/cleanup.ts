@@ -30,7 +30,9 @@
  *      probed layer refs only)       → cleanup.refuse.open-pr-base
  *   8. unmerged/missing evidence     → cleanup.refuse.unmerged
  *   9. dirty/locked worktree         → cleanup.refuse.dirty-worktree /
- *                                      cleanup.refuse.locked-worktree
+ *                                      cleanup.refuse.locked-worktree /
+ *                                      cleanup.refuse.unreferenced-commit
+ *                                      (a detached delivery tip no ref holds)
  *  10. eligible                      → cleanup.remove.merged
  *
  * Guard scoping locked by the spec: the checked-out guard applies to branch
@@ -70,6 +72,13 @@ export type CleanupFacts = {
     isMain: boolean;
     clean: boolean;
     locked: boolean;
+    /**
+     * Detached delivery checkouts only: `false` = the checkout's live HEAD
+     * commit is held by no ref, so removing it would orphan that commit.
+     * Command-computed (the planner has no Git); `undefined` = not a detached
+     * delivery checkout / not probed.
+     */
+    deliveryTipProven?: boolean;
   }[];
   snapshots: readonly WorkflowSnapshot[];
   defaultBranch: string;
@@ -100,6 +109,7 @@ const REASON = {
   refuseDirtyWorktree: "cleanup.refuse.dirty-worktree",
   refuseLockedWorktree: "cleanup.refuse.locked-worktree",
   refuseOpenPrBase: "cleanup.refuse.open-pr-base",
+  refuseUnreferencedCommit: "cleanup.refuse.unreferenced-commit",
   removeMerged: "cleanup.remove.merged",
 } as const;
 
@@ -301,6 +311,10 @@ export function planWorktreeCleanup(snapshot: WorkflowSnapshot, facts: CleanupFa
       const record = facts.worktrees.find((wt) => wt.path === target.ref);
       if (!record || !record.clean) return decide("refuse", REASON.refuseDirtyWorktree);
       if (record.locked) return decide("refuse", REASON.refuseLockedWorktree);
+      // A detached delivery checkout may hold a commit nobody referenced
+      // (interrupted after committing, before publishing the layer ref):
+      // removing it would make that commit garbage. Retain it.
+      if (record.deliveryTipProven === false) return decide("refuse", REASON.refuseUnreferencedCommit);
     }
     // 10. owned, eligible, protected-state checks passed — see skills/mstar-branch-worktree/references/worktree-cleanup.md.
     return decide("remove", REASON.removeMerged);

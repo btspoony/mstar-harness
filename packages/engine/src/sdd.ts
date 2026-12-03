@@ -1020,7 +1020,12 @@ export async function resolveSddExecutionContext(input: SddExecutionContext): Pr
   const rowMetadata = match !== undefined && isPlainObject(match.row.metadata) ? match.row.metadata : {};
   const rowWorktreePath = typeof rowMetadata.worktree_path === "string" ? rowMetadata.worktree_path : "";
   const rowWorkingBranch = typeof rowMetadata.working_branch === "string" ? rowMetadata.working_branch : "";
-  if (match !== undefined && (match.row.status === "InProgress" || rowWorktreePath !== "" || rowWorkingBranch !== "")) {
+  // A registered ITERATION row always takes the shared L1 gate, even before it
+  // is prepared: the gate is what proves the delivery checkout and the row's
+  // feature scope for the row's dispatch context. Only a standalone (plan)
+  // row that carries no scope yet keeps the branch-alignment fallback.
+  const iterationRow = match !== undefined && match.state.type === "iteration";
+  if (match !== undefined && (iterationRow || match.row.status === "InProgress" || rowWorktreePath !== "" || rowWorkingBranch !== "")) {
     const state = match.state;
     const main = readMainWorktree(canonicalControlHarnessRoot);
     const snapshotBase =
@@ -1094,9 +1099,11 @@ export async function resolveSddExecutionContext(input: SddExecutionContext): Pr
         ),
       ]);
     }
-    // Standalone branch policy remains in force for a REGISTERED row that
-    // carries no feature scope yet (Todo/Done, no metadata): the row exists,
-    // so the plan is registered — only its execution ownership is not.
+    // Standalone branch policy remains in force for a REGISTERED standalone
+    // (plan) row that carries no feature scope yet (Todo/Done, no metadata):
+    // the row exists, so the plan is registered — only its execution
+    // ownership is not. A registered iteration row never reaches this arm
+    // (it always enters the shared L1 gate above).
     const branchGate = assertBranchAlignment(canonicalFeatureCwd, workingBranch);
     if (!branchGate.ok) throwGateFail(branchGate.violations);
   }
