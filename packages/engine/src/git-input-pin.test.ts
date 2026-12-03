@@ -165,6 +165,21 @@ describe("freezeGitInputs", () => {
     expect(freezeGitInputs(alias, [join(root, "docs/a.md"), "docs/b.md"])).toEqual(canonical);
   });
 
+  test("pins an absolute input elsewhere in the checkout through a subdirectory root", () => {
+    const root = repository("alias-subdir");
+    write(root, "docs/spec.md", "# Spec\n");
+    write(root, "other/spec.md", "# Other\n");
+    commitAll(root);
+    const alias = join(ROOT, "alias-subdir-link");
+    symlinkSync(root, alias);
+
+    // `root` is alias/docs, so the checkout alias is derived from it: an
+    // absolute path under alias/other is still this checkout.
+    const pin = freezeGitInputs(join(alias, "docs"), [join(alias, "other/spec.md"), "spec.md"]);
+    expect(pin.inputs.map((input) => input.path)).toEqual(["docs/spec.md", "other/spec.md"]);
+    expect(pin).toEqual(freezeGitInputs(root, ["docs/spec.md", "other/spec.md"]));
+  });
+
   test("replays to the same pin while the commit and inputs are unchanged", () => {
     const root = repository("replay");
     write(root, "docs/a.md", "a\n");

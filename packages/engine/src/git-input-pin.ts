@@ -45,25 +45,27 @@ export type GitInputPinCheck =
 const COMMIT_PATTERN = /^[0-9a-f]{40,64}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 
-/** The caller's root spelling and its canonical form; both absolute. */
-type RootSpelling = { requested: string; canonical: string };
+/** The canonical start directory plus the caller's spelling of the checkout root; both absolute. */
+type RootSpelling = { start: string; checkoutAlias: string };
 
 /**
- * An absolute input written under the caller's root spelling maps onto the
- * canonical root; any other absolute path is kept as written.
+ * An absolute input written under the caller's checkout alias maps onto the
+ * canonical checkout; an absolute input already under the canonical checkout
+ * is kept as written.
  */
-function rebase(spelling: RootSpelling, path: string): string {
+function rebase(repoRoot: string, spelling: RootSpelling, path: string): string {
   const absolute = resolve(path);
-  if (absolute !== spelling.requested && !absolute.startsWith(spelling.requested + sep)) return absolute;
-  return join(spelling.canonical, relative(spelling.requested, absolute));
+  if (absolute === repoRoot || absolute.startsWith(repoRoot + sep)) return absolute;
+  if (absolute !== spelling.checkoutAlias && !absolute.startsWith(spelling.checkoutAlias + sep)) return absolute;
+  return join(repoRoot, relative(spelling.checkoutAlias, absolute));
 }
 
 /** A path resolved lexically against the checkout, or a refusal when it leaves `repoRoot`. */
 function repositoryPath(repoRoot: string, spelling: RootSpelling, path: string): string {
-  // Lexical only: a pin names the path Git stored. Rewriting the root's own
+  // Lexical only: a pin names the path Git stored. Rewriting the checkout's own
   // alias prefix is safe; following an input's working-tree symlink would pin
   // its target path and blob instead.
-  const target = isAbsolute(path) ? rebase(spelling, path) : resolve(spelling.canonical, path);
+  const target = isAbsolute(path) ? rebase(repoRoot, spelling, path) : resolve(spelling.start, path);
   if (path === "" || (target !== repoRoot && !target.startsWith(repoRoot + sep))) {
     throw new GitInputPinError(
       "git-input-pin.path-refused",
@@ -71,6 +73,20 @@ function repositoryPath(repoRoot: string, spelling: RootSpelling, path: string):
     );
   }
   return relative(repoRoot, target);
+}
+
+/**
+ * The caller's spelling of the checkout root: the requested start directory
+ * minus the canonical subdirectory it names relative to the checkout. A root
+ * whose canonical form leaves the checkout keeps that canonical form.
+ */
+function rootSpelling(repoRoot: string, root: string): RootSpelling {
+  const start = realpathNearest(root);
+  const requested = resolve(root);
+  const suffix = relative(repoRoot, start);
+  if (suffix === "") return { start, checkoutAlias: requested };
+  if (!requested.endsWith(sep + suffix)) return { start, checkoutAlias: start };
+  return { start, checkoutAlias: requested.slice(0, requested.length - suffix.length - sep.length) };
 }
 
 /** The exact bytes of one path at one commit; `undefined` when the commit lacks it. */
@@ -92,12 +108,12 @@ function headCommit(repoRoot: string): string {
 
 /**
  * Freeze `paths` at the checkout's HEAD commit. Paths are resolved lexically
- * against the checkout: relative paths from the canonical root, and absolute
- * paths either under the caller's (possibly symlinked) root spelling or already
- * under the canonical root. They are reduced to repository-relative form,
- * deduped and sorted. Every input must exist at that commit, and a committed
- * symlink is pinned by its own path and link blob -- never by the
- * working-tree target.
+ * against the checkout: relative paths from the canonical start directory, and
+ * absolute paths either under the caller's (possibly symlinked) checkout alias
+ * -- anywhere in the checkout, not only below `root` -- or already under the
+ * canonical checkout. They are reduced to repository-relative form, deduped and
+ * sorted. Every input must exist at that commit, and a committed symlink is
+ * pinned by its own path and link blob -- never by the working-tree target.
  */
 export function freezeGitInputs(root: string, paths: readonly string[]): GitInputPin {
   const repoRoot = checkoutRoot(root);
@@ -108,7 +124,7 @@ export function freezeGitInputs(root: string, paths: readonly string[]): GitInpu
     );
   }
   const commit = headCommit(repoRoot);
-  const spelling = { requested: resolve(root), canonical: realpathNearest(root) };
+  const spelling = rootSpelling(repoRoot, root);
   const inputs: GitInputRef[] = [];
   for (const path of [...new Set(paths.map((path) => repositoryPath(repoRoot, spelling, path)))].sort()) {
     const blob = blobAt(repoRoot, commit, path);
