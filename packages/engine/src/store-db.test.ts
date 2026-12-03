@@ -2654,6 +2654,45 @@ describe("migration 25 - delivery-head-ref", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  test("an ACTIVE standalone plan carrying the retired anchor refuses the upgrade too", async () => {
+    const dir = mkdtempSync(join(ROOT, "delivery-head-standalone-"));
+    const activeJson = JSON.stringify({
+      schema_version: 1,
+      id: "wf-plan",
+      type: "plan",
+      status: "running",
+      started_at: "2026-12-01",
+      updated_at: "2026-12-01",
+      delivery_kind: "development",
+      branch: { base: "main", work: "feature/plan", integration: "integration/legacy", target: "main" },
+    });
+    const db = historicalStore(dir, PREVIOUS);
+    try {
+      db.prepare(
+        "insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values ('wf-plan', 1, null, ?, 'now', 'now')",
+      ).run(activeJson);
+    } finally {
+      db.close();
+    }
+    const refusal = await upgradeStore({ harnessDir: dir }).then(
+      () => { throw new Error("an ACTIVE standalone plan with the retired anchor unexpectedly upgraded"); },
+      (error: Error & { code?: string; recovery?: string }) => error,
+    );
+    expect(refusal.code).toBe("store.upgrade-active-integration-workflow");
+    expect(refusal.message).toContain("'wf-plan'");
+    expect(String(refusal.recovery)).toContain("mstar workflow lifecycle --workflow <id> --status stopped");
+    const untouched = await openStore({ harnessDir: dir }, "read");
+    try {
+      expect(untouched.db.prepare("select count(*) as n from schema_version where version > ?").get(PREVIOUS)).toEqual({ n: 0 });
+      expect(untouched.db.prepare("select state_json from execution_workflows where workflow_id = 'wf-plan'").get()).toEqual({
+        state_json: activeJson,
+      });
+    } finally {
+      untouched.close();
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   test("a store whose active rows are delivery-shaped upgrades: the checkout renames, terminal history stays byte-inert", async () => {
     const checkout = mkdtempSync(join(ROOT, "delivery-head-upgrade-"));
     execFileSync("git", ["init", "-q"], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"] });

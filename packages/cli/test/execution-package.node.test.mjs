@@ -744,9 +744,9 @@ test("H2's OMP source fixture recipe executes on the built engine under real Nod
   const fixture = await makeActiveWorkspace("mstar-r3-omp");
   const rootToken = (await readExecutionAuthority({ harnessDir: fixture.harness })).token;
 
-  const integrationPath = join(fixture.root, "integration-wt");
+  const deliveryPath = join(fixture.root, "delivery-wt");
   const worktreePath = join(fixture.root, "wt-omp");
-  mkdirSync(integrationPath, { recursive: true });
+  mkdirSync(deliveryPath, { recursive: true });
   execFileSync("git", ["worktree", "add", "-q", "-b", BRANCH, worktreePath], { cwd: fixture.root });
   const planPath = join(fixture.harness, "plans", `${OMP_PLAN_ID}.md`);
   const sddDir = join(fixture.harness, "sdd", OMP_PLAN_ID);
@@ -773,8 +773,8 @@ test("H2's OMP source fixture recipe executes on the built engine under real Nod
       phase: "phase-2-execute",
       started_at: "2026-09-23T00:00:00Z",
       updated_at: "2026-09-23T00:00:00Z",
-      branch: { base: "main", integration: "integration/r3" },
-      integration_worktree_path: integrationPath,
+      branch: { base: "main", target: "main" },
+      delivery_worktree_path: deliveryPath,
       plans: [
         {
           id: OMP_PLAN_ID,

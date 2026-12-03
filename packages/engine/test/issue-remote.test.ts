@@ -379,8 +379,8 @@ async function remotePlanFixture(
     "# iter-issue-remote",
     "",
   ].join("\n"));
-  const integrationPath = join(dirname(harnessDir), "integration-issue-remote");
-  execFileSync("git", ["worktree", "add", "-q", "-b", "integration/issue-remote", integrationPath], { cwd: fixture.scope.repo, stdio: "ignore" });
+  const deliveryPath = join(dirname(harnessDir), "delivery-issue-remote");
+  execFileSync("git", ["worktree", "add", "-q", "-b", "delivery/issue-remote", deliveryPath], { cwd: fixture.scope.repo, stdio: "ignore" });
   const caller: ExecutionCaller = { sessionId: "coordinator-issue-remote", role: "coordinator", workflowId: RESIDUAL_WORKFLOW_ID };
   const executionContext = { harnessDir, caller };
   const state = await readExecutionState(fixture.context);
@@ -397,8 +397,8 @@ async function remotePlanFixture(
       compass_ref: compassRef,
       updated_at: "2026-11-21T00:00:00.000Z",
       delivery_kind: "development",
-      branch: { base: "main", source: "feature/issue-remote", target: "main", integration: "integration/issue-remote" },
-      integration_worktree_path: integrationPath,
+      branch: { base: "main", source: "feature/issue-remote", target: "main" },
+      delivery_worktree_path: deliveryPath,
       execution_policy: { plan_parallelism: "serial", worktree_mode: "required" },
       plans: [{ id: RESIDUAL_PLAN_ID, title: "Residual plan", file: `plans/${RESIDUAL_PLAN_ID}.md`, status: "Todo", metadata: { working_branch: "feature/issue-remote" } }],
     } as unknown as WorkflowSnapshot,

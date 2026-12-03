@@ -21,7 +21,8 @@
  *
  * Nothing here is a public arbitrary writer: the package index publishes exactly
  * `mutateExecutionWorkflow` and `recoverExecutionCoordinator`.
- * see docs/specs/architecture/store-authority.md
+ *
+ * Contract: see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -651,12 +652,17 @@ function deliveryCheckoutCommit(header: Record<string, unknown>, resolveFrom: st
     : { argument: `"${registered.commit}"`, source: "the registered base" };
 }
 
+function resolveRefCommit(worktreePath: string, ref: string): string | undefined {
+  const commit = gitRead(worktreePath, ["rev-parse", "--verify", `${ref}^{commit}`]);
+  return commit === undefined || commit === "" ? undefined : commit;
+}
+
 function resolveRegisteredBase(worktreePath: string, base: unknown): { ref: string; commit: string } | undefined {
   if (!isNonEmptyString(base)) return undefined;
   const short = base.replace(/^refs\/heads\//, "").replace(/^refs\/remotes\/origin\//, "");
-  for (const ref of [`refs/heads/${short}`, `refs/remotes/origin/${short}`]) {
-    const commit = gitRead(worktreePath, ["show-ref", "--verify", "--hash", ref]);
-    if (commit !== undefined && commit !== "") return { ref, commit };
+  for (const ref of [`refs/heads/${short}`, `refs/remotes/origin/${short}`, base]) {
+    const commit = resolveRefCommit(worktreePath, ref);
+    if (commit !== undefined) return { ref, commit };
   }
   return undefined;
 }
@@ -1123,7 +1129,7 @@ function revalidateWorkflowEvidence(evidence: WorkflowEvidence): void {
     if (worktree.baseAnchor !== undefined) {
       const anchor = worktree.baseRef === undefined
         ? undefined
-        : gitRead(worktree.path, ["show-ref", "--verify", "--hash", worktree.baseRef]);
+        : resolveRefCommit(worktree.path, worktree.baseRef);
       if (anchor !== worktree.baseAnchor) {
         if (anchor === undefined) {
           // reachability: manual — the message interpolates the registered base ref and the commit the selection witnessed; the operator restores or fetches that ref, then retries mstar workflow delivery-worktree
@@ -1741,7 +1747,6 @@ function applyWorkflowOperation(input: {
       header.delivery = applyDeliveryEvidence({ header, workflowId, delivery: operation.delivery });
       break;
     }
-      break;
     case "delivery-anchors": {
       const allowed = header.type === "iteration" ? ["base", "target"] : ["base", "work", "target"];
       const refused = (["base", "work", "target"] as const).filter(

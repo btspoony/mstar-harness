@@ -728,6 +728,37 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     expect(state.delivery).toBeUndefined();
   });
 
+  test("the registered base resolves as a commit, so a tag or a full commit id pins its detached checkout", async () => {
+    const tagged = await workflowFixture("worktree-base-tag");
+    const tagHead = execFileSync("git", ["rev-parse", "HEAD"], { cwd: tagged.repoRoot, encoding: "utf8" }).trim();
+    runGit(["-c", "tag.gpgSign=false", "tag", "release-2026"], tagged.repoRoot);
+    await workflowMutation(tagged, "op-anchor-tag", {
+      kind: "delivery-anchors",
+      branch: { base: "release-2026" },
+      reason: "the release tag is the registered base",
+    });
+    const tagCheckout = join(tagged.repoRoot, "wt-tagged");
+    runGit(["worktree", "add", "-q", "--detach", tagCheckout, tagHead], tagged.repoRoot);
+    const tagReceipt = await workflowMutation(tagged, "op-worktree-tag", { kind: "delivery-worktree", path: tagCheckout });
+    const tagState = tagReceipt.data.workflows[0]!.state as unknown as Record<string, unknown>;
+    expect(tagState.delivery_worktree_path).toBe(realpathSync(tagCheckout));
+    expect(tagState.delivery).toMatchObject({ base_sha: tagHead });
+
+    const pinned = await workflowFixture("worktree-base-sha");
+    const pinnedHead = execFileSync("git", ["rev-parse", "HEAD"], { cwd: pinned.repoRoot, encoding: "utf8" }).trim();
+    await workflowMutation(pinned, "op-anchor-sha", {
+      kind: "delivery-anchors",
+      branch: { base: pinnedHead },
+      reason: "the full commit id is the registered base",
+    });
+    const shaCheckout = join(pinned.repoRoot, "wt-pinned");
+    runGit(["worktree", "add", "-q", "--detach", shaCheckout, pinnedHead], pinned.repoRoot);
+    const shaReceipt = await workflowMutation(pinned, "op-worktree-sha", { kind: "delivery-worktree", path: shaCheckout });
+    const shaState = shaReceipt.data.workflows[0]!.state as unknown as Record<string, unknown>;
+    expect(shaState.delivery_worktree_path).toBe(realpathSync(shaCheckout));
+    expect(shaState.delivery).toMatchObject({ base_sha: pinnedHead });
+  });
+
   test("a concurrent base-anchor repair refuses the first pin instead of pinning the stale commit", async () => {
     const fixture = await workflowFixture("worktree-base-repaired");
     const candidate = join(fixture.repoRoot, "wt-base-candidate");

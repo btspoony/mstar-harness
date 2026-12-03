@@ -202,8 +202,8 @@ async function executionPlanFixture(
     `# ${iterationId}`,
     "",
   ].join("\n"));
-  const integrationPath = join(repoRoot, "integration");
-  git(repoRoot, ["worktree", "add", "-q", "-b", "integration/issue-batch", integrationPath]);
+  const deliveryPath = join(repoRoot, "delivery");
+  git(repoRoot, ["worktree", "add", "-q", "-b", "delivery/issue-batch", deliveryPath]);
   const caller: ExecutionCaller = { sessionId: "coordinator-issue-batch", role: "coordinator", workflowId };
   const created = await createExecutionWorkflow({ harnessDir, caller }, {
     entry: { id: workflowId, type: "plan", started_at: "2026-10-08T00:00:00.000Z", dir: `workflows/${workflowId}` } as WorkflowEntry,
@@ -218,8 +218,8 @@ async function executionPlanFixture(
       compass_ref: compassRef,
       updated_at: "2026-10-08T00:00:00.000Z",
       delivery_kind: "development",
-      branch: { base: "main", source: "feature/issue-batch", target: "main", integration: "integration/issue-batch" },
-      integration_worktree_path: integrationPath,
+      branch: { base: "main", source: "feature/issue-batch", target: "main" },
+      delivery_worktree_path: deliveryPath,
       execution_policy: { plan_parallelism: "serial", worktree_mode: "required" },
       plans: planIds.map((id) => ({
         id,

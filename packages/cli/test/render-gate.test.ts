@@ -473,8 +473,7 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
           status: "running",
           started_at: RECORDED_AT,
           updated_at: RECORDED_AT,
-          // The header line's branch chain reads these four anchors.
-          branch: { base: "main", source: "render-gate-workflow", integration: "render-gate-workflow", target: "main" },
+          branch: { base: "main", source: "render-gate-workflow", target: "main" },
           // Two dated plans: the Overview's plan table is one row per plan, and the
           // gate's job is to see two rows from real store rows, not a fixture object.
           plans: [
@@ -954,8 +953,7 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
     // the page happened to load.
     expect(band.workflowMetaCount).toBe("2");
     expect(String(band.workflowMeta)).toContain("running");
-    // The branch chain drew its four anchors.
-    expect(band.branchAnchors).toBe(4);
+    expect(band.branchAnchors).toBe(3);
     // Every row is exactly one row tall: the table's height rule, measured.
     const rowHeight = Number.parseFloat(String(band.rowHeight));
     expect(rowHeight).toBeGreaterThan(0);

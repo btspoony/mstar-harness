@@ -2548,13 +2548,11 @@ drop table catalog_entities_v24_stage;
  * stay byte-identical so every applied store keeps its recorded checksum.
  *
  * The column drop is LAYOUT-DEPENDENT, so it runs in this version's
- * `prepare` pre-step (`prepareDeliveryHeadRef`): SQLite has no
- * `DROP COLUMN IF EXISTS`, and a store whose `projection_workflows` table was
- * created without the member (a rewind from a newer build, a reconstructed
- * fixture store) must upgrade cleanly instead of failing the whole batch with
- * `no such column`. The declared SQL below carries the version identity and
- * the cut's ownership; the pre-step performs the DDL exactly once, only when
- * the column is present.
+ * `prepare` pre-step (`prepareDeliveryHeadRef`): it acts only when the table
+ * actually carries the member, so a store reconstructed without it (a rewind
+ * from a newer build, a fixture store) upgrades cleanly instead of failing the
+ * batch. The declared SQL below carries the version identity and the cut's
+ * ownership; the pre-step performs the DDL exactly once.
  */
 export const MIGRATION_25_SQL = `
 -- delivery-head-ref: projection_workflows.branch_integration is dropped by
@@ -2564,24 +2562,54 @@ export const MIGRATION_25_SQL = `
 
 /**
  * Migration 25's same-transaction layout pre-step: drop the retired
- * `projection_workflows.branch_integration` member only when the table actually
- * carries it, so no unconditional `drop column` fails the batch.
- * see docs/specs/architecture/store-authority.md
+ * `projection_workflows.branch_integration` member, only when the table carries
+ * it.
+ *
+ * A table REBUILD, not `alter table ... drop column`: SQLite's DROP COLUMN
+ * re-prepares every schema object to check for references, and a fenced
+ * collaboration cutover leaves the legacy `issues` triggers pointing at the
+ * project tables it dropped, so that rewrite is refused with a bare
+ * `SQL logic error` and the whole upgrade rolls back. Rename/create/insert/drop
+ * leaves those untouched objects alone and yields the same shape.
+ *
+ * A fenced store missing the project tables: see packages/engine/src/collaboration-cutover.test.ts
  */
 function prepareDeliveryHeadRef(db: StoreDb): void {
   const columns = db.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: unknown }>;
-  if (columns.some((column) => column.name === "branch_integration")) {
-    db.exec("alter table projection_workflows drop column branch_integration");
-  }
+  if (!columns.some((column) => column.name === "branch_integration")) return;
+  db.exec(`
+create table projection_workflows_v25(
+  generation integer not null,
+  id text not null,
+  type text not null check (type in ('plan','iteration')),
+  status text not null,
+  phase text,
+  started_at text,
+  ended_at text,
+  updated_at text,
+  branch_base text,
+  branch_source text,
+  branch_target text,
+  active_registration integer not null check (active_registration in (0,1)),
+  primary key (generation, id)
+);
+insert into projection_workflows_v25(generation, id, type, status, phase, started_at, ended_at, updated_at, branch_base, branch_source, branch_target, active_registration)
+  select generation, id, type, status, phase, started_at, ended_at, updated_at, branch_base, branch_source, branch_target, active_registration from projection_workflows;
+drop table projection_workflows;
+alter table projection_workflows_v25 rename to projection_workflows;
+`);
 }
 
 /**
  * The JSON half of migration 25, in the SAME exclusive transaction as the
- * version row: an ACTIVE iteration still carrying `branch.integration` refuses
- * the upgrade (no automatic conversion; the whole cutover rolls back), and a
+ * version row: ANY ACTIVE workflow still carrying `branch.integration` refuses
+ * the upgrade (no automatic conversion; the whole cutover rolls back) — the
+ * retired anchor is unreadable once the cut lands, whatever the workflow type,
+ * so an active standalone plan is refused exactly like an active iteration. A
  * passing non-terminal row renames `integration_worktree_path` to
  * `delivery_worktree_path`.
- * see docs/specs/architecture/store-authority.md
+ *
+ * see docs/adr/implemented/process/2026-12-03-delivery-head-ref.md
  */
 function normalizeDeliveryHeadAnchors(db: StoreDb): void {
   const tables = tableNamesOn(db);
@@ -2598,7 +2626,7 @@ function normalizeDeliveryHeadAnchors(db: StoreDb): void {
     const terminal = status === "completed" || status === "failed" || status === "stopped";
     const branch = isRecord(state.branch) ? state.branch : {};
     const carriesIntegrationAnchor = typeof branch.integration === "string" && branch.integration.trim() !== "";
-    if (state.type === "iteration" && !terminal && carriesIntegrationAnchor) {
+    if (!terminal && carriesIntegrationAnchor) {
       active.push(workflowId);
       continue;
     }
@@ -2614,7 +2642,7 @@ function normalizeDeliveryHeadAnchors(db: StoreDb): void {
     throw Object.assign(
       new StoreError(
         "store.upgrade-active-integration-workflow",
-        `The upgrade refuses ACTIVE iteration workflow(s) ${named}: each is registered under the retired integration ` +
+        `The upgrade refuses ACTIVE workflow(s) ${named}: each is registered under the retired integration ` +
           `model (branch.integration), and no automatic conversion exists - converting mid-flight would change what its ` +
           `recorded completion evidence means. The store was left unchanged.`,
         { workflows: [...active] },
