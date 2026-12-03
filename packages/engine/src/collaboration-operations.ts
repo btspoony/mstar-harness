@@ -1151,6 +1151,26 @@ function outstandingRecovery(entry: RemoteIntent, leaf: RemoteIntentRead | undef
   );
 }
 
+/**
+ * Whether any identity this composite would freeze already holds a durable
+ * remote intent. An unreadable lane proves nothing either way, so it is
+ * reported as not durable: the freeze attempt itself surfaces the real failure.
+ */
+async function remoteIntentsAlreadyFrozen(
+  context: StoreContext,
+  operationIds: readonly string[],
+): Promise<boolean> {
+  for (const operationId of operationIds) {
+    try {
+      await readRemoteIntent(context, operationId);
+      return true;
+    } catch (error) {
+      if (codeOf(error) !== "remote.intent-not-found") return false;
+    }
+  }
+  return false;
+}
+
 async function runRemoteComposite<T>(
   context: ExecutionContext | StoreContext,
   intent: CompositeIntent,
@@ -1169,6 +1189,14 @@ async function runRemoteComposite<T>(
         `Prepare the equivalent remote intent through its own verb, or run this composite against a local/mirror ` +
         `checkout. The reservation is retained; nothing was applied.`,
     });
+  }
+  // A retained reservation alone does not prove a provider intent is durable:
+  // it may have failed BEFORE freezing. A resume that would newly freeze an
+  // intent must still prove the admitted execution facts; an already durable or
+  // confirmed intent is recovered and finalized as-is, never re-frozen, so it
+  // needs no proof.
+  if (effects.verify !== undefined && !(await remoteIntentsAlreadyFrozen(context, effects.remoteIds?.(intent) ?? []))) {
+    effects.verify();
   }
   let remoteIntents: readonly RemoteIntent[] | null;
   try {

@@ -6704,6 +6704,17 @@ function compositeKeyOf(context: StoreContext, operationId: string): {
   }
 }
 
+/** Record one Git pin on the remote workflow's plan input row. */
+function setExecutionPin(context: StoreContext, planId: string, pin: unknown): void {
+  const db = new DatabaseSync(storeDbPath(context));
+  try {
+    db.prepare("update execution_inputs set input_pin_json = ? where workflow_id = 'wf-remote' and plan_id = ?")
+      .run(JSON.stringify(pin), planId);
+  } finally {
+    db.close();
+  }
+}
+
 function recordedEvent(dbPath: string, operationId: string): RemoteEvent {
   return frozenOperation(dbPath, operationId).event as RemoteEvent;
 }
@@ -6773,6 +6784,68 @@ describe("remote composite flows", () => {
     expect(outboxRows(cache.dbPath)).toHaveLength(1);
     const served = await residualAddExecutionPlan(execution, request);
     expect(served.replayed).toBe(true);
+  });
+
+  test("a remote residual resume without a durable intent proves the pin before freezing", async () => {
+    const cache = await outboxCache("composite-remote-pin-uncommitted");
+    const workflow = await remoteExecutionWorkflow(cache);
+    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
+    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
+    const request = {
+      planId: workflow.planId,
+      operationId: "residual-remote-pin",
+      operation: { kind: "residual-add" as const, entries: [residualEntry("remote-pin")] },
+      expected: workflow.planToken,
+      session: workflow.session,
+    };
+
+    // The provider lane is unavailable, so the reservation is retained with NO
+    // frozen provider intent: the pre-freeze failure is not durability.
+    const lane = new DatabaseSync(cache.dbPath);
+    lane.exec("begin immediate");
+    let interrupted: { code?: string };
+    try {
+      interrupted = await refusalOf(() => residualAddExecutionPlan(execution, request));
+    } finally {
+      lane.exec("rollback");
+      lane.close();
+    }
+    expect(interrupted.code).toBe("collaboration.operation-partial");
+    expect(outboxRows(cache.dbPath)).toHaveLength(0);
+
+    // The pin becomes unprovable before the retry: no new intent may be frozen.
+    setExecutionPin(cache.context, workflow.planId, { commit: "f".repeat(40), inputs: [] });
+    const refused = await refusalOf(() => residualAddExecutionPlan(execution, request));
+    expect(refused.code).toBe("execution.input-pin-conflict");
+    expect(outboxRows(cache.dbPath)).toHaveLength(0);
+  }, 20_000);
+
+  test("a remote residual resume with a durable intent finalizes despite an unprovable pin", async () => {
+    const cache = await outboxCache("composite-remote-pin-durable");
+    const workflow = await remoteExecutionWorkflow(cache);
+    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
+    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
+    const request = {
+      planId: workflow.planId,
+      operationId: "residual-remote-durable",
+      operation: { kind: "residual-add" as const, entries: [residualEntry("remote-durable")] },
+      expected: workflow.planToken,
+      session: workflow.session,
+    };
+
+    const queued = await refusalOf(() => residualAddExecutionPlan(execution, request));
+    expect(queued.code).toBe("collaboration.operation-partial");
+    const outboxId = remoteCompositeEntryOperationId(compositeKeyOf(cache.context, "residual-remote-durable"), 0);
+    expect(outboxStateOf(cache.dbPath, outboxId)).toBe("enqueued");
+
+    // The frozen provider intent is durable: recovery finalizes it as-is even
+    // though the execution pin is no longer provable, and it is never re-frozen.
+    setExecutionPin(cache.context, workflow.planId, { commit: "f".repeat(40), inputs: [] });
+    await confirmIntent(cache, outboxId, "77777777-7777-4777-8777-777777777777");
+    const completed = await residualAddExecutionPlan(execution, request);
+    expect(completed.operationId).toBe("residual-remote-durable");
+    expect(await intentPhases(cache.context, "residual-remote-durable")).toEqual(["confirmed"]);
+    expect(outboxRows(cache.dbPath)).toHaveLength(1);
   });
 
   test("a remote residual-close checks the plan link and the admitted revision before freezing", async () => {
