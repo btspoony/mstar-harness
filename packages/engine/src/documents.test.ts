@@ -294,3 +294,98 @@ describe("getDocument", () => {
     expect(refusalCode(context, { rootKind: "knowledge", path: "" })).toBe("document.path-refused");
   });
 });
+
+describe("listDocuments across checkouts", () => {
+  test("follows the linked checkout for tracked roots and keeps process roots at the control harness", () => {
+    const { context, root: main } = workspace("linked-checkout");
+    writeDocument(main, "docs/knowledge/main-note.md", "# Main note\n");
+    writeDocument(main, "docs/specs/main-spec.md", "# Main spec\n");
+    writeDocument(main, "docs/adr/proposed/main-decision.md", "# Main decision\n");
+    writeDocument(main, ".mstar/plans/main-plan.md", "# Main plan\n");
+    commitAll(main);
+
+    // A worktree placed inside the main checkout's directory tree. Git's
+    // worktree answer, never the path prefix, decides that it is linked.
+    const linked = join(main, ".worktrees", "feat");
+    git(main, "worktree", "add", "-q", "-b", "feat", linked);
+    // The branch starts from main's commit, so the main-only documents are
+    // removed here: finding the linked-only ones proves discovery follows the
+    // checkout instead of falling back to the control one.
+    rmSync(join(linked, "docs/knowledge/main-note.md"));
+    rmSync(join(linked, "docs/specs/main-spec.md"));
+    rmSync(join(linked, "docs/adr/proposed/main-decision.md"));
+    writeDocument(linked, "docs/knowledge/linked-note.md", "# Linked note\n");
+    writeDocument(linked, "docs/specs/linked-spec.md", "# Linked spec\n");
+    writeDocument(linked, "docs/adr/proposed/linked-decision.md", "# Linked decision\n");
+    writeDocument(linked, ".mstar/plans/linked-plan.md", "# Linked plan\n");
+    const linkedHead = commitAll(linked);
+
+    const linkedContext: StoreContext = { harnessDir: context.harnessDir, checkoutRoot: linked };
+    const tracked = listDocuments(linkedContext, { rootKinds: ["knowledge", "specs", "adr"] });
+    expect(tracked.map((document) => [document.rootKind, document.path])).toEqual([
+      ["knowledge", "docs/knowledge/linked-note.md"],
+      ["specs", "docs/specs/linked-spec.md"],
+      ["adr", "docs/adr/proposed/linked-decision.md"],
+    ]);
+    expect(tracked.map((document) => document.commit)).toEqual([linkedHead, linkedHead, linkedHead]);
+
+    // Process roots are local execution state: the linked checkout's own
+    // `.mstar/plans/` must not enter the listing, and no commit is claimed.
+    const linkedPlans = listDocuments(linkedContext, { rootKinds: ["plans"] });
+    expect(linkedPlans.map((document) => [document.path, document.commit])).toEqual([
+      [".mstar/plans/main-plan.md", null],
+    ]);
+  });
+
+  test("keeps the control repository's corpora for another repository's checkout", () => {
+    const { context, root: main } = workspace("foreign-checkout");
+    writeDocument(main, "docs/knowledge/main-note.md", "# Main note\n");
+    const mainHead = commitAll(main);
+
+    const other = realpathSync(mkdtempSync(join(ROOT, "foreign-")));
+    git(other, "init", "-q");
+    git(other, "config", "user.name", "documents fixture");
+    git(other, "config", "user.email", "documents@example.invalid");
+    writeDocument(other, "docs/knowledge/other-note.md", "# Other note\n");
+    commitAll(other);
+
+    const foreignContext: StoreContext = { harnessDir: context.harnessDir, checkoutRoot: other };
+    const documents = listDocuments(foreignContext, { rootKinds: ["knowledge"] });
+    expect(documents.map((document) => [document.path, document.commit])).toEqual([
+      ["docs/knowledge/main-note.md", mainHead],
+    ]);
+  });
+
+  test("keeps a tracked result Git ignores in the linked checkout at the control checkout", () => {
+    const { context, root: main } = workspace("ignored-linked-result");
+    writeDocument(main, "docs/knowledge/main-note.md", "# Main note\n");
+    const mainHead = commitAll(main);
+
+    const linked = join(main, "linked");
+    git(main, "worktree", "add", "-q", "-b", "ignored-fixture", linked);
+    // A corpus the linked branch ignores cannot be committed there, so it
+    // stays in the main checkout instead of following the branch.
+    writeFileSync(join(linked, ".gitignore"), ".mstar/\ndocs/knowledge/\n");
+    writeDocument(linked, "docs/knowledge/linked-note.md", "# Linked note\n");
+
+    const documents = listDocuments({ harnessDir: context.harnessDir, checkoutRoot: linked }, { rootKinds: ["knowledge"] });
+    expect(documents.map((document) => [document.path, document.commit])).toEqual([
+      ["docs/knowledge/main-note.md", mainHead],
+    ]);
+  });
+
+  test("anchors a nested harness's corpora at the repository root, not beside the harness", () => {
+    const { root: main } = workspace("nested-harness");
+    const harness = join(main, "runtime", "harness");
+    mkdirSync(harness, { recursive: true });
+    writeDocument(main, ".agents/knowledge/nested-note.md", "# Nested note\n");
+    writeDocument(main, "runtime/.agents/knowledge/wrong-place.md", "# Wrong place\n");
+    const head = commitAll(main);
+
+    const documents = listDocuments({ harnessDir: harness }, { rootKinds: ["knowledge"] });
+    expect(documents.map((document) => [document.path, document.commit])).toEqual([
+      [".agents/knowledge/nested-note.md", head],
+    ]);
+    expect(getDocument({ harnessDir: harness }, { rootKind: "knowledge", path: ".agents/knowledge/nested-note.md" }).title).toBe("Nested note");
+  });
+});
