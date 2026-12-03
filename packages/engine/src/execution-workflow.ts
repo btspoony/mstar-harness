@@ -89,7 +89,7 @@ import {
   prepareAmendmentComponent,
   verifyDeliveryEvidence,
 } from "./coordination.js";
-import { rowStatusOf, summarize } from "./coordination-transitions.js";
+import { deliveryLineTarget, rowStatusOf, summarize } from "./coordination-transitions.js";
 import {
   deliveryRouteOf,
   releaseStoppedMergeClaim,
@@ -752,14 +752,14 @@ async function readIntegrationWorktreeEvidence(
   const branch = gitRead(path, ["rev-parse", "--abbrev-ref", "HEAD"]);
   if (branch === undefined || branch === "") {
     throw new CoordinationError(
-      "coordination.integration-unresolved",
+      "coordination.delivery-unresolved",
       `the delivery worktree ${path} has no readable HEAD; inspect it with \`git -C ${path} rev-parse --abbrev-ref HEAD\`, then rerun the transition.`,
       { workflow_id: workflowId, path },
     );
   }
   if (branch !== "HEAD") {
     throw new CoordinationError(
-      "coordination.integration-diverged",
+      "coordination.delivery-diverged",
       `the delivery worktree ${path} sits on branch "${branch}" \u2014 a delivery worktree is never branch-attached. Recreate it detached (\`git worktree add --detach <path>\`) and retry the transition.`,
       { workflow_id: workflowId, path, branch },
     );
@@ -902,7 +902,7 @@ function revalidateWorkflowEvidence(evidence: WorkflowEvidence): void {
     const { path, branch } = checkout;
     if (!existsSync(path) || !statSync(path).isDirectory()) {
       throw new CoordinationError(
-        "coordination.integration-unresolved",
+        "coordination.delivery-unresolved",
         `the delivery worktree ${path} disappeared after it was validated; restore the checkout at the registered path ` +
           `and retry the workflow transition`,
         { path },
@@ -911,7 +911,7 @@ function revalidateWorkflowEvidence(evidence: WorkflowEvidence): void {
     const alignment = assertBranchAlignment(path, branch);
     if (!alignment.ok) {
       throw new CoordinationError(
-        "coordination.integration-diverged",
+        "coordination.delivery-diverged",
         `the recorded checkout ${path} is no longer on its recorded branch (${summarize(alignment.violations)}) ` +
           `\u2014 the branch fact is re-read at the commit boundary`,
         { path, expected: branch },
@@ -2528,7 +2528,7 @@ function recoverableIntegrationClaim(
     plans: workflow.plans.map((candidate) => candidate.plan),
   } as WorkflowSnapshot;
   const target = snapshot === undefined ? undefined :
-    deliveryRouteOf(snapshot) === "integration" ? snapshot.delivery?.head_ref : snapshot.branch?.target;
+    deliveryRouteOf(snapshot) === "integration" ? deliveryLineTarget(snapshot) : snapshot.branch?.target;
   const claimedAt = claim === null ? NaN : Date.parse(claim.claimed_at);
   const stopAt = Date.parse(attestedAt);
   const recoveryAt = Date.parse(at);

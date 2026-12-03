@@ -105,7 +105,7 @@ async function activeWorkflow(
       ...extraDonePlans.map((id) => ({ id, title: id, file: `${id}.md`, status: "Done" })),
       ],
       delivery_kind: "development",
-      branch: { base: "main", source: "feature/test", target: "main", integration: "integration/test" },
+      branch: type === "iteration" ? { base: "main", target: "main" } : { base: "main", source: "feature/test", target: "main" },
     } as unknown as WorkflowSnapshot,
     expected: initialized.token,
     operationId: `create-${workflowId}`,
@@ -376,8 +376,7 @@ end_date: "2026-09-02"
       workflow: "wf-active-done",
       compass,
       harness,
-      branch: "integration/test",
-      integration: "integration/test",
+      deliveryHead: "integration/test",
       target: "main",
     } as never, context(cwd));
     expect(result).toMatchObject({ status: "ok", data: { transition: "phase-3-close", entry: { ok: true }, exit: { ok: true } } });
@@ -482,7 +481,7 @@ plans:
       closed: true,
     });
     const result = await definition("iteration.gate").execute(
-      { workflow: "wf-layers-phase3", compass, harness, branch: "integration/test", integration: "integration/test", target: "main" } as never,
+      { workflow: "wf-layers-phase3", compass, harness, deliveryHead: "integration/test", target: "main" } as never,
       context(cwd),
     );
     expect(result).toMatchObject({ status: "refused", code: "lint.iteration.pr-stack-missing-row" });
@@ -505,7 +504,7 @@ plans:
       closed: true,
     });
     const result = await definition("iteration.gate").execute(
-      { workflow: "wf-layers-section-phase3", compass, harness, branch: "integration/test", integration: "integration/test", target: "main" } as never,
+      { workflow: "wf-layers-section-phase3", compass, harness, deliveryHead: "integration/test", target: "main" } as never,
       context(cwd),
     );
     expect(result).toMatchObject({ status: "refused", code: "lint.iteration.pr-stack-missing-section" });
@@ -573,7 +572,15 @@ plans:
 
   test("a complete PR stack passes the phase-3 window", async () => {
     const cwd = tempRoot();
-    const { harness, planId } = await activeWorkflow(cwd, "wf-layers-complete", true, undefined, "iteration");
+    const { harness, storeContext, planId } = await activeWorkflow(cwd, "wf-layers-complete", true, undefined, "iteration");
+    // The close runs at the workflow's recorded delivery head ref.
+    const store = await openStore(storeContext, "write");
+    try {
+      store.db.prepare("update execution_workflows set state_json = json_set(state_json, '$.delivery.head_ref', ?) where workflow_id = ?")
+        .run("iteration-stack/wf-layers-complete/s1", "wf-layers-complete");
+    } finally {
+      store.close();
+    }
     const compass = path.join(cwd, "delivery-compass.md");
     layerCompass(compass, {
       frontmatterPlans: [planId],
@@ -582,7 +589,7 @@ plans:
       closed: true,
     });
     const result = await definition("iteration.gate").execute(
-      { workflow: "wf-layers-complete", compass, harness, branch: "integration/test", integration: "integration/test", target: "main" } as never,
+      { workflow: "wf-layers-complete", compass, harness, deliveryHead: "iteration-stack/wf-layers-complete/s1", target: "main" } as never,
       context(cwd),
     );
     expect(result).toMatchObject({ status: "ok", data: { transition: "phase-3-close", entry: { ok: true }, exit: { ok: true } } });
@@ -648,7 +655,7 @@ plans:
     const compass = path.join(cwd, "delivery-compass.md");
     layerCompass(compass, { frontmatterPlans: [planId], tablePlans: [[planId, "Done"]], stack: null });
     const result = await definition("iteration.gate").execute(
-      { workflow: "wf-layers-standalone", compass, harness, branch: "integration/test", integration: "integration/test", target: "main" } as never,
+      { workflow: "wf-layers-standalone", compass, harness, deliveryHead: "integration/test", target: "main" } as never,
       context(cwd),
     );
     const violations = result.status === "ok"

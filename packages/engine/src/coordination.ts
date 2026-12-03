@@ -34,7 +34,7 @@ import {
   type PreparedCoordination,
   type PlanPrepareConfig,
   type CompletionEvidence,
-  type IntegrationResultInput,
+  type DeliveryResultInput,
   type RowCoordination,
   type CoordinatorBinding,
   type CoordinationIdentityRecovery,
@@ -58,15 +58,15 @@ import {
   allowedOperations,
   assertCompletionReviewDecision,
   assertGitObjectId,
-  assertNoIntegrationContamination,
+  assertNoDeliveryContamination,
   assertOperationRole,
   assertPlanAddress,
   assertPrepareAdmission,
   assertTrackBranches,
   gitProof,
-  integrationAnchors,
-  integrationDiverged,
-  integrationUnresolved,
+  deliveryAnchors,
+  deliveryDiverged,
+  deliveryUnresolved,
   missingDecision,
   projectBucketOf,
   readCompletionEvidence,
@@ -78,7 +78,7 @@ import {
   type CoordinationRole,
   type CoordinationSeat,
   type EvidencePathRef,
-  type IntegrationAnchors,
+  type DeliveryAnchors,
   type ValidatedCompletionEvidence,
 } from "./coordination-transitions.js";
 import {
@@ -176,7 +176,7 @@ export type PlanCoordinationOperation =
   | { kind: "progress"; progress: PlanProgress }
   | { kind: "residual-add"; entries: ResidualInput[] }
   | { kind: "residual-close"; issueId: string; disposition: TerminalDisposition; evidence: ClosureEvidence; expectedIssueRevision: number }
-  | { kind: "complete"; evidence: CompletionEvidence; integration?: IntegrationResultInput };
+  | { kind: "complete"; evidence: CompletionEvidence; delivery?: DeliveryResultInput };
 
 
 const SNAPSHOT_FILE = "snapshot.json";
@@ -1278,7 +1278,7 @@ function gitCheckout(path: string): GitCheckout | undefined {
 /** Current Git identity, not a seal of repository or document bytes. */
 export type GitProofWitness = Readonly<{
   repository: string;
-  refusal: "coordination.git-proof" | "coordination.integration-diverged";
+  refusal: "coordination.git-proof" | "coordination.delivery-diverged";
   gitDir: string;
   commonDir: string;
   gitIdentity: readonly [number, number];
@@ -1575,7 +1575,7 @@ type DeliveryProofWording = Readonly<{
 }>;
 
 /** see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a recorded `refs/heads/<name>` or `refs/remotes/origin/<name>` anchor names the same branch Git spells short. */
-function shortBranchName(branch: string): string {
+export function shortBranchName(branch: string): string {
   return branch.replace(/^refs\/(heads|remotes\/origin)\//, "");
 }
 
@@ -1727,30 +1727,36 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
 }
 
 /**
- * The recorded integration checkout: readable, on its recorded target branch,
- * and free of uncommitted changes or half-finished Git operations (spec §E).
+ * The recorded delivery worktree: a readable linked checkout, detached (never
+ * on a branch), clean, and with HEAD exactly at the layer ref this completion
+ * publishes. A branch-attached checkout is refused because a delivery workspace
+ * carries no branch identity — the layer ref is the only ref that moves.
  */
-export function assertIntegrationCheckout(anchors: IntegrationAnchors, planId: string): GitCheckout {
+export function assertDetachedDeliveryCheckout(anchors: DeliveryAnchors, planId: string, expectedHead: string): GitCheckout {
   const checkout = gitCheckout(anchors.worktreePath);
   if (checkout === undefined) {
-    throw integrationDiverged(
-      `plan ${planId} integration checkout ${anchors.worktreePath} is not a readable Git worktree`,
+    throw deliveryDiverged(
+      `plan ${planId} delivery worktree ${anchors.worktreePath} is not a readable Git worktree`,
       { plan_id: planId, worktree_path: anchors.worktreePath },
     );
   }
-  const branch = gitRead(anchors.worktreePath, ["rev-parse", "--abbrev-ref", "HEAD"]);
-  // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
-  // §4f — the delivery proofs accept the same anchor qualified, so the guard
-  // reads the short name too — `rev-parse --abbrev-ref HEAD` never reports one.
-  if (branch !== shortBranchName(anchors.targetBranch)) {
-    throw integrationDiverged(
-      `plan ${planId} integration checkout ${anchors.worktreePath} is on ${branch || "a detached HEAD"}, not the recorded target ${anchors.targetBranch}`,
-      { plan_id: planId, expected: anchors.targetBranch, actual: branch },
+  // A detached HEAD has no symbolic ref; anything else names a branch.
+  const attached = gitRead(anchors.worktreePath, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+  if (attached !== undefined) {
+    throw deliveryDiverged(
+      `plan ${planId} delivery worktree ${anchors.worktreePath} is on branch ${attached} \u2014 a delivery worktree is never branch-attached. Recreate it detached at the delivery head ref and retry.`,
+      { plan_id: planId, worktree_path: anchors.worktreePath, branch: attached },
+    );
+  }
+  if (checkout.head !== expectedHead) {
+    throw deliveryDiverged(
+      `plan ${planId} delivery worktree ${anchors.worktreePath} HEAD ${checkout.head} is not the layer ref commit ${expectedHead} \u2014 the merge and the layer ref it publishes must be the same commit`,
+      { plan_id: planId, worktree_path: anchors.worktreePath, head: checkout.head, expected: expectedHead },
     );
   }
   if (checkout.operation !== undefined || !checkout.clean) {
-    throw integrationUnresolved(
-      `plan ${planId} integration checkout ${anchors.worktreePath} ${
+    throw deliveryUnresolved(
+      `plan ${planId} delivery worktree ${anchors.worktreePath} ${
         checkout.operation === undefined ? "has uncommitted changes" : `has an unfinished ${checkout.operation}`
       } \u2014 finish or abort it, then retry`,
       { plan_id: planId, operation: checkout.operation, head: checkout.head },

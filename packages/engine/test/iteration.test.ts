@@ -306,10 +306,11 @@ describe("evaluatePhaseGate — phase transitions on workflow snapshot input (ms
 
   test("entry + exit checkable subsets all green → phase-3-close with ok as the readiness signal", () => {
     const result = evaluatePhaseGate(
-      snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }),
+      { ...snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }), delivery: { head_ref: "iteration-stack/wf-1/s2" } },
       compass({ status: "completed", end_date: "2026-08-10" }),
       {
         currentBranch: "iteration/v9.9.9",
+        deliveryHeadRef: "iteration-stack/wf-1/s2",
         prBaseBranch: "main",
       },
     );
@@ -320,6 +321,26 @@ describe("evaluatePhaseGate — phase transitions on workflow snapshot input (ms
     expect(result.violations).toEqual([]);
     expect(result.entry.ok).toBe(true);
     expect(result.exit.ok).toBe(true);
+  });
+
+  test("the close runs at the recorded delivery head ref, never beside it", () => {
+    const doc = { ...snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }), delivery: { head_ref: "iteration-stack/wf-1/s2" } };
+    const closed = compass({ status: "completed", end_date: "2026-08-10" });
+    const mismatch = evaluatePhaseGate(doc, closed, { deliveryHeadRef: "iteration-stack/wf-1/s1", prBaseBranch: "main" });
+    expect(mismatch.exit.violations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "EXIT_DELIVERY_HEAD_MISMATCH" }),
+    ]));
+    const unprobed = evaluatePhaseGate(doc, closed, { prBaseBranch: "main" });
+    expect(unprobed.exit.violations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "EXIT_DELIVERY_HEAD_UNVERIFIABLE" }),
+    ]));
+    // A standalone plan proves its branch tip, not a delivery line ref.
+    const standalone = evaluatePhaseGate(
+      { ...snapshotDoc({ "plan-a": "Done" }), type: "plan" },
+      closed,
+      { prBaseBranch: "main" },
+    );
+    expect(standalone.exit.violations.some((v) => v.code.startsWith("EXIT_DELIVERY_HEAD"))).toBe(false);
   });
 
   test("compass frontmatter + status shape fixtures → phase-2-execute (registered slice plans not Done)", () => {
@@ -381,7 +402,7 @@ describe("evaluatePostMergeCloseFromExecutionAuthority — a terminal workflow's
           phase: "phase-2-execute",
           plans: [{ id: planId, title: planId, file: `${planId}.md`, status: "InProgress" }],
           delivery_kind: "development",
-          branch: { base: "main", source: "feature/test", target: "main", integration: "integration/test" },
+          branch: { base: "main", source: "feature/test", target: "main" },
         } as unknown as WorkflowSnapshot,
         expected: (await readExecutionState(context)).token,
         operationId: "create-phase6",

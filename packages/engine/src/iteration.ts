@@ -96,6 +96,8 @@ export type PhaseTransition = "phase-2-execute" | "phase-3-close";
 export type PhaseGateOptions = {
   /** `git branch --show-current` of the working checkout. */
   currentBranch?: string;
+  /** The delivery head ref the close runs at (§3.5 exit item 5): the layer ref the workflow records as `delivery.head_ref`. */
+  deliveryHeadRef?: string;
   /** Resolved PR base branch for Phase 4 (§3.5 exit item 6). */
   prBaseBranch?: string;
 };
@@ -396,6 +398,38 @@ function exitFrontmatterClosed(compassDoc: CompassDoc): ValidationResult[] {
   return violations;
 }
 
+/** §3.5 exit item 5 — the close runs at the workflow's recorded delivery head ref, not beside it. */
+function exitDeliveryHeadCheck(snapshotDoc: SnapshotDoc, opts: PhaseGateOptions): ValidationResult[] {
+  // Only an iteration carries a delivery line: its chain top is the layer ref
+  // `delivery.head_ref` records, while a standalone plan proves its branch tip.
+  if (snapshotDoc.type !== "iteration") return [];
+  const violations: ValidationResult[] = [];
+  const delivery = snapshotDoc.delivery;
+  const recorded =
+    delivery !== null && typeof delivery === "object" && typeof (delivery as { head_ref?: unknown }).head_ref === "string"
+      ? (delivery as { head_ref: string }).head_ref
+      : undefined;
+  const { deliveryHeadRef } = opts;
+  if (deliveryHeadRef === undefined) {
+    violations.push(
+      violation(
+        "medium",
+        "EXIT_DELIVERY_HEAD_UNVERIFIABLE",
+        "Cannot verify the close runs at the delivery head ref \u2014 missing deliveryHeadRef probe input (mstar-iteration \u00A73.5 exit item 5)",
+      ),
+    );
+  } else if (deliveryHeadRef !== recorded) {
+    violations.push(
+      violation(
+        "high",
+        "EXIT_DELIVERY_HEAD_MISMATCH",
+        `The supplied delivery head ref '${deliveryHeadRef}' is not the workflow's recorded delivery.head_ref '${String(recorded)}' (mstar-iteration \u00A73.5 exit item 5)`,
+      ),
+    );
+  }
+  return violations;
+}
+
 /** §3.5 exit item 6 — PR base equals the compass `target_branch`, never an undocumented branch. */
 function exitPrBaseCheck(compassDoc: CompassDoc, opts: PhaseGateOptions): ValidationResult[] {
   const violations: ValidationResult[] = [];
@@ -448,6 +482,7 @@ export function evaluatePhaseGate(
   ];
   const exitViolations: ValidationResult[] = [
     ...exitFrontmatterClosed(compassDoc),
+    ...exitDeliveryHeadCheck(snapshotDoc, opts),
     ...exitPrBaseCheck(compassDoc, opts),
   ];
   const allPlansDone =

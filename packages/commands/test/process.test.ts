@@ -40,7 +40,7 @@ function git(args: string[], cwd: string): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: boolean; integrationWorktree?: boolean } = {}) {
+async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: boolean } = {}) {
   const ctx = context();
   git(["init", "-q", "-b", "main"], ctx.cwd);
   git(["config", "user.name", "Process Test"], ctx.cwd);
@@ -77,7 +77,7 @@ async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: bo
     snapshot: {
       schema_version: 1, id: workflowId, type: "plan", status: "running",
       started_at: "2026-09-27T00:00:00.000Z", updated_at: "2026-09-27T00:00:00.000Z",
-      branch: { target: "main", ...(opts.integrationWorktree ? { integration: branch } : {}) },
+      branch: { base: "main", target: "main" },
       plans: [{ id: "plan-smoke", title: "Smoke plan", file: "plans/plan-smoke.md", status: "Done", metadata: { working_branch: branch, worktree_path: worktree } }],
     } as never,
     expected: (await readExecutionState(storeContext)).token,
@@ -303,7 +303,7 @@ describe("process command family", () => {
     // post-deferred-worktree re-plan keeps the probe live while its probed-ref
     // set is empty; an unverified probe there holds nothing back, so the note
     // must not claim a layer-ref refusal that never happened.
-    const { ctx } = await cleanupFixture(true, { origin: true, layer: true, integrationWorktree: true });
+    const { ctx } = await cleanupFixture(true, { origin: true, layer: true });
     ctx.effects.spawn = async (request) => {
       if (request.argv[0] === "gh") {
         let layerGone = false;

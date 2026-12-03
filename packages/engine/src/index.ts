@@ -770,7 +770,7 @@ export type { CoordinationSession } from "./coordination-envelope.js";
 export type {
   CompletionEvidence,
   CompletionRecord,
-  IntegrationResultInput,
+  DeliveryResultInput,
   PlanPrepareConfig,
   PlanProgress,
   PreparedCoordination,

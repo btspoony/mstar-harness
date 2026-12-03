@@ -561,7 +561,7 @@ describe("workflow envelopes carry next", () => {
     if (reviewed.status !== "ok") throw new Error(`plan show failed: ${JSON.stringify(reviewed)}`);
     // see packages/engine/src/execution-coordination.ts (deliveryRouteOf)
     expect(reviewed.next?.[0]).toEqual(expect.arrayContaining(["mstar", "plan", "complete"]));
-    expect(reviewed.next?.[0]).not.toContain("--integration-base-sha");
+    expect(reviewed.next?.[0]).not.toContain("--delivery-base-sha");
     const files = writeEvidenceFiles(harnessDir);
     expect(await executeCommand("plan.complete", {
       workflow: WORKFLOW, plan: PLAN, harness: harnessDir, operation: "dev-complete",
