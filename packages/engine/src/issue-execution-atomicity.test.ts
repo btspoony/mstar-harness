@@ -1680,4 +1680,3 @@ describe("collaboration findings observation \u2014 completion evidence", () => 
     expect((metadata.completion_findings as Record<string, unknown>).mode).toBe("zero-residual");
   });
 });
-
