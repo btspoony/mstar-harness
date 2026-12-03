@@ -14,6 +14,7 @@ import {
   applyCollaborationCutover,
   applyStoreMigration,
   assertNoOpenCompositeReservations,
+  assertCollaborationUpgradeReady,
   backupPreCutoverStore,
   backupRepositoryStores,
   ensureCollaborationAuthority,
@@ -40,6 +41,7 @@ import {
   retireStoreSources,
   upgradeExistingCollaborationStore,
   upgradeStoreMinimal,
+  validateActivationAttestation,
   bindRemoteAuthority,
   ingestRemoteObservation,
   prepareRemoteAdoption,
@@ -504,7 +506,11 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
             code: "store.upgrade-dsh-ack-unmatched",
           });
         }
+        // A supplied attestation is proven before any durable write below, so an
+        // invalid document leaves both the execution store and the lane untouched.
+        const resolvedAttestation = attestation === undefined ? undefined : validateActivationAttestation(attestation);
         await assertNoOpenCompositeReservations(context);
+        await assertCollaborationUpgradeReady(context);
         const collaborationUpgrade = await upgradeExistingCollaborationStore(context, operator);
         try {
           await ensureCollaborationAuthority(context);
@@ -513,15 +519,14 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
           throw new StoreError(
             "collaboration.cutover-required",
             `${error.message.replace(/^\[[^\]]+\]\s*/, "")} ` +
-              `The execution store is now the disposable base schema, which the last released 4.9.x build refuses as ` +
-              `\`store.schema-unsupported\`. Complete the cutover ladder with this newer build.`,
+              `The execution store was not advanced. Complete the cutover ladder with this newer build.`,
           );
         }
         const upgraded = await upgradeStoreMinimal({
           context,
           operator,
           operationId: input.operation ?? randomUUID(),
-          ...(attestation === undefined ? {} : { attestation }),
+          ...(resolvedAttestation === undefined ? {} : { attestation: resolvedAttestation }),
           ...(input.ackSkipDsh === undefined ? {} : { acknowledgedSkips: input.ackSkipDsh }),
           ...(input.ackSkipWorkflow === undefined ? {} : { acknowledgedWorkflowSkips: input.ackSkipWorkflow }),
           ...(input.ackSkipCompass === undefined ? {} : { acknowledgedCompassSkips: input.ackSkipCompass }),

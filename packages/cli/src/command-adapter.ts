@@ -904,6 +904,21 @@ async function waitForStop(): Promise<NodeJS.Signals> {
   return pending.promise;
 }
 
+/**
+ * A token that names no command is refused as an unknown command even when
+ * `--help` follows it: commander otherwise prints the root help and exits 0,
+ * which reads as "the command exists". Help stays reachable for every
+ * registered command, and the refusal routes recovery to `mstar --help`.
+ */
+function unknownCommandHelpRefusal(program: Command, argv: readonly string[]): CommandEnvelope | null {
+  const tokens = argv.slice(2).filter((token) => token !== "--");
+  const named = tokens.find((token) => !token.startsWith("-"));
+  if (named === undefined) return null;
+  if (!tokens.some((token) => token === "-h" || token === "--help")) return null;
+  if (program.commands.some((command) => command.name() === named)) return null;
+  return mapParserError(new CommanderError(2, "commander.unknownCommand", `error: unknown command '${named}'`), argv);
+}
+
 export function registerCliCommands(
   program: Command,
   definitions: readonly CommandDefinition[],
@@ -913,6 +928,15 @@ export function registerCliCommands(
 ): void {
   program.exitOverride();
   program.configureOutput({ writeErr: () => {} });
+  // The help path runs before commander resolves the subcommand, so the
+  // unknown-command check is installed ahead of it.
+  const parse = program.parseAsync.bind(program);
+  program.parseAsync = ((...args: Parameters<typeof parse>) => {
+    const refusal = unknownCommandHelpRefusal(program, args[0] ?? process.argv);
+    if (refusal === null) return parse(...args);
+    writeEnvelope(refusal);
+    return Promise.resolve(program);
+  }) as typeof program.parseAsync;
   for (const definition of definitions) {
     const command = ensureCommand(program, definition.cli.path);
     configureLeaf(command, definition);

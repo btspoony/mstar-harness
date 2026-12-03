@@ -3275,6 +3275,65 @@ export async function upgradeCollaborationStore(
 }
 
 /**
+ * Read-only readiness gate for `store upgrade`, before any schema or
+ * collaboration write: the lane must be ACTIVE, no newer than this build's
+ * schema, and hold no unsettled journal. The recorded generation is read
+ * directly because an ordinary lane read refuses a pre-current schema — the
+ * very state this gate has to classify.
+ */
+export async function assertCollaborationUpgradeReady(context: StoreContext): Promise<void> {
+  const location = resolveCollaborationLocation(context);
+  if (location.mode === "remote" || !existsSync(location.dbPath)) return;
+  assertAdmittedTarget(location.dbPath);
+  const db = await connectAt(location.dbPath, "read", busyTimeoutMs(), { noCreate: true, keepJournalMode: true });
+  try {
+    const tables = tableNamesOn(db);
+    const meta = tables.has("collaboration_meta")
+      ? (db.prepare("select authority_state from collaboration_meta where id = 1").get() as
+          | { authority_state?: unknown }
+          | undefined)
+      : undefined;
+    const state = typeof meta?.authority_state === "string" ? meta.authority_state : "missing";
+    const current = COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version;
+    const recorded = tables.has("schema_version")
+      ? (db.prepare("select max(version) as n from schema_version").get() as { n?: unknown } | undefined)?.n
+      : 0;
+    const pending = tables.has("catalog_operations")
+      ? (db
+          .prepare(
+            "select operation_id from catalog_operations where phase in ('prepared','execution-written') order by operation_id",
+          )
+          .all() as Array<{ operation_id?: unknown }>).map((row) => String(row.operation_id))
+      : [];
+    if (state !== "active") {
+      throw new StoreError(
+        "collaboration.not-active",
+        `The collaboration lane at ${location.dbPath} is ${state}, not ACTIVE. Publish it with its own activation verb ` +
+          `before running "mstar store upgrade". Nothing was written.`,
+      );
+    }
+    if (typeof recorded === "number" && recorded > current) {
+      throw new StoreError(
+        "collaboration.upgrade-required",
+        `The collaboration lane records schema ${String(recorded)}, newer than this build's ${String(current)}. ` +
+          `Upgrade the harness; nothing was written.`,
+      );
+    }
+    if (pending.length > 0) {
+      throw new StoreError(
+        "collaboration.cutover-not-quiescent",
+        `The collaboration lane still holds unsettled journal row(s): ${pending.map((id) => `catalog operation ${id}`).join(", ")}. ` +
+          `Settle each one with the release that wrote it (an earlier build's "mstar catalog reconcile --abort --operation-id <id>" ` +
+          `or "mstar catalog purge-registration"), then re-run "mstar store upgrade". Nothing was written.`,
+        { operations: pending },
+      );
+    }
+  } finally {
+    db.close();
+  }
+}
+
+/**
  * note: The public upgrade's collaboration half: `store upgrade` advances an EXISTING
  * admitted old lane through the v2 migration before any current-only admission
  * runs. A missing lane is the fresh-bootstrap path (the caller creates it

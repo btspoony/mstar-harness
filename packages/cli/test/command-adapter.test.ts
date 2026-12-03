@@ -763,6 +763,21 @@ test("workflow registration discloses missing plan identity and succeeds after t
     expect(envelope.details?.recovery).toContain("mstar --help");
     expect(JSON.stringify(envelope)).not.toContain("mstar definitely-not-a-command --help");
   });
+
+  test("an unknown command refuses even when --help follows it", async () => {
+    const result = await run(["definitely-not-a-command", "--help"]);
+    expect(result.status).toBe(2);
+    const envelope = JSON.parse(result.stdout) as { status: string; code: string; exitCode: number; message: string };
+    expect(envelope).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+    expect(envelope.message).toContain("unknown command 'definitely-not-a-command'");
+    expect(result.stderr).toBe("");
+  });
+
+  test("help stays reachable for a registered command", async () => {
+    const result = await run(["store", "--help"]);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("store.upgrade");
+  });
 });
 
 describe("schema selector routes", () => {

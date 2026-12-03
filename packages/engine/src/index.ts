@@ -101,6 +101,7 @@ export {
   readCollaborationBinding,
   readRemoteCacheAuthority,
   upgradeCollaborationStore,
+  assertCollaborationUpgradeReady,
   upgradeExistingCollaborationStore,
   withCollaborationWrite,
   withRemoteCacheWrite,

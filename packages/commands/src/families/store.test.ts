@@ -1116,6 +1116,60 @@ test("store.init names the executable adopt recovery for a replacement checkout 
   }
 });
 
+test("store.upgrade refuses an invalid attestation before the collaboration lane is upgraded", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-attestation-"));
+  try {
+    identify(root);
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    const dbPath = writeV1Lane(root);
+    const untouched = { versions: [1], issueRef: false, issues: 1 };
+    expect(v1LaneState(dbPath)).toEqual(untouched);
+    const attestationPath = join(root, "invalid-attestation.json");
+    writeFileSync(attestationPath, JSON.stringify({ version: 1, attestedAt: "2026-10-04T04:00:00Z" }));
+    const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.upgrade");
+    if (definition === undefined) throw new Error("missing store.upgrade definition");
+
+    const refused = await definition.execute(
+      definition.input.parse({ harness, operator: "fixture-operator", attestation: attestationPath }),
+      invocation(root),
+    );
+
+    expect(refused.status, refused.status !== "ok" ? JSON.stringify(refused) : "").toBe("refused");
+    if (refused.status === "ok" || refused.status === "usage") throw new Error("expected the upgrade to refuse");
+    expect(refused.code).toBe("store.attestation-invalid");
+    expect(v1LaneState(dbPath)).toEqual(untouched);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("store.upgrade refuses a collaboration lane that is not ACTIVE before any write", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-lane-state-"));
+  try {
+    identify(root);
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    const dbPath = writeV1Lane(root);
+    const untouched = { versions: [1], issueRef: false, issues: 1 };
+    const lane = new DatabaseSync(dbPath);
+    try {
+      lane.prepare("update collaboration_meta set authority_state = 'staged' where id = 1").run();
+    } finally {
+      lane.close();
+    }
+
+    const refused = await executeCommand("store.upgrade", { harness, operator: "fixture-operator" }, invocation(root));
+
+    expect(refused.status, refused.status !== "ok" ? JSON.stringify(refused) : "").toBe("refused");
+    if (refused.status === "ok" || refused.status === "usage") throw new Error("expected the upgrade to refuse");
+    expect(refused.code).toBe("collaboration.not-active");
+    expect(v1LaneState(dbPath)).toEqual(untouched);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("store.upgrade advances a combined source's execution schema before directing to the cutover", async () => {
   const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-combined-"));
   try {
