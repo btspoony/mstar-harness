@@ -41,6 +41,7 @@ import {
   retireStoreSources,
   upgradeExistingCollaborationStore,
   upgradeStoreMinimal,
+  validateActivationAttestation,
   bindRemoteAuthority,
   ingestRemoteObservation,
   prepareRemoteAdoption,
