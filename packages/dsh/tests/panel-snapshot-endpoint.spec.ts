@@ -35,7 +35,7 @@ import { LEAF_SIGNAL_ABSENT_REASON, LEAF_SIGNAL_RECOVERY } from '../src/panel/pa
 import { MSTAR_PANEL_SNAPSHOT_METHOD, MSTAR_PANEL_SNAPSHOT_NAMESPACE } from '../src/engine-status-wire.ts'
 import type { PanelSnapshotRead } from '../src/panel/panel-snapshot.ts'
 import { readWorkflowSessionBinding } from '../src/engine-status-store.ts'
-import { registerCatalogEntity, registerProject } from '@mstar-harness/engine'
+import { registerProject } from '@mstar-harness/engine'
 
 let booted: BootResult | undefined
 const extraRoots: string[] = []
@@ -447,11 +447,6 @@ describe('panelSnapshot endpoint — server-side target resolution (F1)', () => 
       { harnessDir: app.harnessDir },
       { projectId: '_default', title: '_default title', relativePath: 'projects/_default' },
       { operationId: 'op-seed-_default' },
-    )
-    await registerCatalogEntity(
-      { harnessDir: app.harnessDir },
-      { kind: 'iteration', id: 'iter-solo', title: 'iter-solo title', rootKind: 'harness', relativePath: 'iterations/iter-solo' },
-      { operationId: 'op-seed-iter-solo', actor: 'panel.spec' },
     )
   }
 
