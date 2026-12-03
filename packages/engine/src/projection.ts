@@ -815,6 +815,7 @@ const PROJECTION_RENDERS: ReadonlyArray<{
         updated_at: workflow.updatedAt,
         branch_base: workflow.branchBase,
         branch_source: workflow.branchSource,
+        branch_integration: null,
         branch_target: workflow.branchTarget,
         active_registration: workflow.activeRegistration ? 1 : 0,
       })),
