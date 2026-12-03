@@ -22,6 +22,7 @@ import { applyStoreMigration, planStoreMigration } from "./store-migrate.js";
 import { historicalStore } from "./store-migration-fixtures.js";
 import { upgradeStoreMinimal } from "./execution-minimal-import.js";
 import { exportExecutionState } from "./execution-recovery.js";
+import { readExecutionState } from "./execution-store.js";
 import { ACTIVATION_PROTOCOL_VERSION, activateStore, backupStore, ensureCollaborationAuthority } from "./store-activation.js";
 import { initializeCollaborationStore, readCollaborationStage, COLLABORATION_SOURCE_DROP_TABLES } from "./collaboration-store.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
@@ -2609,7 +2610,7 @@ describe("migration 25 - delivery-head-ref", () => {
   const ITERATION_STATE = (overrides: Record<string, unknown>): string =>
     JSON.stringify({
       schema_version: 1, id: "wf-iter", type: "iteration", status: "running",
-      started_at: "2026-12-01", updated_at: "2026-12-01", plans: [],
+      started_at: "2026-12-01", updated_at: "2026-12-01",
       branch: { base: "main", integration: "iteration/legacy", target: "main" },
       ...overrides,
     });
@@ -2655,26 +2656,55 @@ describe("migration 25 - delivery-head-ref", () => {
   });
 
   test("a store whose active rows are delivery-shaped upgrades: the checkout renames, terminal history stays byte-inert", async () => {
-    const dir = mkdtempSync(join(ROOT, "delivery-head-upgrade-"));
+    // The full upgrade entry runs the collaboration preflight, which names the
+    // owning checkout through Git plus `.mstarc`: a real checkout with the
+    // harness INSIDE it (`<checkout>/.mstar`), exactly like the import suite.
+    const checkout = mkdtempSync(join(ROOT, "delivery-head-upgrade-"));
+    execFileSync("git", ["init", "-q"], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"] });
+    const dir = join(checkout, ".mstar");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(checkout, ".mstarc"), "[collaboration]\nmode=local\nrepo_id=fixture-delivery-head-upgrade\n");
     const db = historicalStore(dir, PREVIOUS);
-    const terminalJson = ITERATION_STATE({ status: "completed", ended_at: "2026-12-02" });
+    const terminalJson = ITERATION_STATE({ id: "wf-done", status: "completed", ended_at: "2026-12-02" });
     const activeJson = ITERATION_STATE({ id: "wf-active", branch: { base: "main", target: "main" }, integration_worktree_path: "/repo/wt-delivery" });
+    const planJson = JSON.stringify({
+      id: "plan-1", title: "Plan one", file: "plans/plan-1.md", status: "Todo",
+      metadata: { working_branch: "feature/plan-1", spec_integration_branch: "iteration/legacy", merge_target: "iteration/legacy", iteration_refs: ["iterations/wf-active/delivery-compass.md"] },
+    });
     try {
       db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values ('wf-done', 1, null, ?, 'now', 'now')").run(terminalJson);
       db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values ('wf-active', 1, null, ?, 'now', 'now')").run(activeJson);
+      db.prepare("insert into execution_plans(workflow_id, plan_id, revision, ordinal, state_json, coordination_json) values ('wf-active', 'plan-1', 1, 0, ?, '{}')").run(planJson);
+      // Registry membership is ACTIVE-lifecycle membership: the running row is
+      // listed, the terminal row imports unregistered.
+      db.prepare("insert into execution_registry(workflow_id, entry_json) values ('wf-active', ?)")
+        .run(JSON.stringify({ id: "wf-active", type: "iteration", started_at: "2026-12-01", dir: "workflows/wf-active" }));
     } finally {
       db.close();
     }
-    expect(await upgradeStore({ harnessDir: dir })).toEqual({ schemaVersion: MIGRATIONS.length });
+    // The public execution read requires an ACTIVE authority, so this arm goes
+    // through the full upgrade entry (schema 25 + activation; an empty control
+    // root imports nothing).
+    const result = await upgradeStoreMinimal({ context: { harnessDir: dir }, operator: "operator", operationId: "op-delivery-head-upgrade" });
+    expect(result.authorityState).toBe("active");
+    // The public execution read is the contract surface: both upgraded rows are
+    // readable under their own ids with fresh workflow tokens, the rename is
+    // visible through that view, and the retired plan-row metadata keys are
+    // gone while every other metadata fact is preserved.
+    const graph = (await readExecutionState({ harnessDir: dir })).data;
+    // Registry membership is ACTIVE-lifecycle membership, so the public view
+    // lists the running row only; the terminal row stays raw history below.
+    expect(graph.workflows.map((workflow) => workflow.state.id)).toEqual(["wf-active"]);
+    const readActive = graph.workflows.find((workflow) => workflow.state.id === "wf-active")!;
+    expect(typeof readActive.workflowToken).toBe("string");
+    expect(readActive.state).toMatchObject({ type: "iteration", status: "running", delivery_worktree_path: "/repo/wt-delivery" });
+    expect((readActive.state as unknown as Record<string, unknown>).integration_worktree_path).toBeUndefined();
+    const planRow = readActive.plans.find((plan) => plan.plan.id === "plan-1")!;
+    const planMetadata = (planRow.plan as unknown as { metadata?: Record<string, unknown> }).metadata ?? {};
+    expect(planMetadata).toEqual({ working_branch: "feature/plan-1", iteration_refs: ["iterations/wf-active/delivery-compass.md"] });
+    // Terminal history is inert: byte-identical header state_json, retired anchor included.
     const upgraded = await openStore({ harnessDir: dir }, "read");
     try {
-      // The ACTIVE (non-terminal) row renames its recorded checkout to the
-      // canonical delivery member; its retired integration anchor is inert
-      // history this build carries forward but never reads.
-      const active = JSON.parse((upgraded.db.prepare("select state_json from execution_workflows where workflow_id = 'wf-active'").get() as { state_json: string }).state_json) as Record<string, unknown>;
-      expect(active.delivery_worktree_path).toBe("/repo/wt-delivery");
-      expect(active.integration_worktree_path).toBeUndefined();
-      // Terminal history is inert: byte-identical, anchor included.
       const terminal = upgraded.db.prepare("select state_json from execution_workflows where workflow_id = 'wf-done'").get() as { state_json: string };
       expect(terminal.state_json).toBe(terminalJson);
       // The projection lost its integration column in the same transaction.

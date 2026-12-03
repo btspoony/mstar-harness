@@ -2373,6 +2373,28 @@ export async function reopenExecutionWorkflow(
         { workflow_id: workflowId, status },
       );
     }
+    // A stopped/failed row registered under the RETIRED integration model keeps
+    // its anchor as inert terminal history; reopening it would resurrect
+    // `branch.integration` as a live anchor — exactly the row the schema-25
+    // upgrade gate exists to retire — so the reopen refuses and the recovery
+    // registers a replacement under the new shape instead.
+    const retiredBranch = isPlainObject(header.state.branch) ? header.state.branch : {};
+    if (typeof retiredBranch.integration === "string" && retiredBranch.integration.trim() !== "") {
+      throw Object.assign(
+        new ExecutionError(
+          "workflow.reopen-retired-anchor",
+          `workflow ${workflowId} was registered under the retired integration model (branch.integration) and cannot be ` +
+            `reopened \u2014 reopening would resurrect the retired anchor as a live delivery line. Nothing was written; ` +
+            `the terminal row stays exactly as it was recorded.`,
+          { workflow_id: workflowId, status },
+        ),
+        {
+          recovery:
+            "register a replacement workflow under the new shape (`branch base` + `branch target`) for further work; " +
+            "the stopped history stays as provenance, and the schema-25 upgrade gate no longer applies to it",
+        },
+      );
+    }
     // The CAS addresses the terminal header revision the caller read; an omitted
     // token resolves to the revision this transaction locked, so the request hash
     // ("current") stays stable across a post-success retry while every write is

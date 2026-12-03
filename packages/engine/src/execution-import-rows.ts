@@ -180,6 +180,16 @@ export function projectLegacySnapshot(raw: unknown): WorkflowSnapshot {
     delete coordination.self_amendments;
     snapshot.coordination = coordination;
   }
+  // The delivery-head-ref projection: a non-terminal snapshot's recorded
+  // checkout carries the canonical delivery member (the same rename the
+  // schema-25 migration applies to native rows; no live read alias exists), and
+  // the retired plan-row metadata keys never reach an imported row. Terminal
+  // history keeps its stored fields byte-identical.
+  const terminalStatus = snapshot.status === "completed" || snapshot.status === "failed" || snapshot.status === "stopped";
+  if (!terminalStatus && typeof snapshot.integration_worktree_path === "string" && snapshot.integration_worktree_path !== "") {
+    snapshot.delivery_worktree_path = snapshot.integration_worktree_path;
+    delete snapshot.integration_worktree_path;
+  }
   const plans = Array.isArray(snapshot.plans) ? snapshot.plans : [];
   snapshot.plans = plans.map((plan) => {
     if (!isPlainObject(plan)) return plan;
@@ -200,6 +210,13 @@ export function projectLegacySnapshot(raw: unknown): WorkflowSnapshot {
     if (Object.keys(scope).length > 0) {
       const metadata = isPlainObject(row.metadata) ? row.metadata : {};
       row.metadata = { ...metadata, ...scope };
+    }
+    const metadata = isPlainObject(row.metadata) ? row.metadata : undefined;
+    if (metadata !== undefined && ("spec_integration_branch" in metadata || "merge_target" in metadata)) {
+      const next: Record<string, unknown> = { ...metadata };
+      delete next.spec_integration_branch;
+      delete next.merge_target;
+      row.metadata = next;
     }
     delete row.execution_lease;
     return row;

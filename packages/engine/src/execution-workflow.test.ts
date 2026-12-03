@@ -4825,6 +4825,29 @@ describe("execution-workflow-reopen: \u00A74.2 a closed lifecycle returns to run
   });
 
 
+  test("a legacy stopped iteration is never reopened into the retired anchor model", async () => {
+    // Schema 25 leaves a stopped/failed row's retired anchor as inert terminal
+    // history; reopening the SAME id would resurrect `branch.integration` as a
+    // live anchor — the exact row the upgrade gate exists to retire — so the
+    // reopen refuses with the replacement recovery and nothing changes.
+    const fixture = await workflowFixture("reopen-retired-anchor", [], "iteration");
+    withRaw(fixture.context, (db) => {
+      db.prepare(
+        "update execution_workflows set state_json = json_set(state_json, '$.branch.integration', 'iteration/legacy', '$.status', 'stopped', '$.ended_at', ?) where workflow_id = ?",
+      ).run(TS, WORKFLOW_ID);
+    });
+    const before = await workflowFootprint(fixture.context);
+    const refusal = await refusalOf(() => reopenWorkflow(fixture, {
+      operationId: "op-reopen-retired-anchor",
+      reason: "resume the stopped aggregate workflow",
+      attestation: attestation([]),
+    }));
+    expect(refusal.code).toBe("workflow.reopen-retired-anchor");
+    expect(refusal.message).toContain("retired integration model");
+    expect(String((refusal as { details?: Record<string, unknown>; recovery?: string }).recovery)).toContain("register a replacement workflow under the new shape");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
   test("a stale terminal CAS refuses without a footprint, while an omitted authorization document is generated", async () => {
     const fixture = await workflowFixture("reopen-refusals");
     await workflowMutation(fixture, "op-reopen-refusal-close", {

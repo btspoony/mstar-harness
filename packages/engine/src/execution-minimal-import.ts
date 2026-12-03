@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { parseSessionEnvelope, type CoordinationSession } from "./coordination-envelope.js";
 import { isNonEmptyString, isPlainObject } from "./coordination-write.js";
 import { rowPlanId, validatePlanRow, validateStatusV2, validateWorkflowEntry, type StatusV2Doc, type WorkflowEntry } from "./status.js";
-import { isTerminalSnapshot, validateWorkflowSnapshot, WORKFLOW_SNAPSHOT_FILE, type WorkflowSnapshot } from "./workflow.js";
+import { isTerminalSnapshot, LEGACY_WORKTREE_PATH_CODE, validateWorkflowSnapshot, WORKFLOW_SNAPSHOT_FILE, type WorkflowSnapshot } from "./workflow.js";
 import { CompassSkipError, convertLegacyV1Tree, DeliveryDeclarationError, MIGRATE_STATUS_FILE, type DeliveryLiftDeclarations, type LegacyV1Conversion } from "./migrate.js";
 import { ExecutionError, assertOperationId, suppliedCatalogPin, withExecutionTransaction, type ExecutionTransaction } from "./execution-store.js";
 import { preflightUpgrade } from "./catalog-relocation.js";
@@ -86,7 +86,9 @@ function rootOf(context: StoreContext): string {
  *
  * A v1 running iteration is integration-model by construction (v1 registers no
  * other model); a v2 snapshot refuses only when its header still carries
- * `branch.integration`.
+ * `branch.integration`. Called only for rows admitted for import: proven
+ * replays and acknowledged native collisions keep their native rows and
+ * retained source history ungated.
  */
 function refuseActiveIntegrationWorkflows(rows: readonly Source[], v1Model: boolean): void {
   const active = rows
@@ -108,10 +110,12 @@ function refuseActiveIntegrationWorkflows(rows: readonly Source[], v1Model: bool
     {
       workflows: [...active],
       recovery:
-        `finish each workflow on the previous release, or record ` +
-        `\`mstar workflow lifecycle --workflow <id> --status stopped --reason <why>\` and re-register it under the ` +
-        `new registration shape (branch base + target), then rerun the upgrade. An open aggregate PR whose head is ` +
-        `the old integration branch merges or closes on the previous release first - it never completes under the new schema.`,
+        `finish each workflow on the PREVIOUS release - close it there, or record ` +
+        `\`mstar workflow lifecycle --workflow <id> --status stopped --reason <why>\` there (a native command of this ` +
+        `build cannot reach a workflow that is not imported yet) - then rerun the upgrade, and register a replacement ` +
+        `under the new registration shape (branch base + target). An open aggregate PR whose head is ` +
+        `the old integration branch merges or closes on the previous release first - it never completes under the new schema. ` +
+        `Alternatively rerun with \`--ack-skip-workflow ${active[0]}\` to keep the source in place and skip ONLY that legacy import.`,
     },
   );
 }
@@ -537,6 +541,8 @@ function discoverV1(
 
 type DiscoveredSource = Readonly<{
   root: string;
+  /** Which legacy lift produced `rows`: v1 conversions register only the integration model; v2 snapshots carry their own shape. */
+  liftRoute: "v1" | "v2";
   rootDoc: StatusV2Doc;
   rows: Source[];
   skipped: MinimalImportResult["skipped"];
@@ -603,15 +609,13 @@ function discover(context: StoreContext, operator: string, acknowledgedSkips: re
   if (isPlainObject(parsed) && parsed.version === 1) {
     const legacy = convertLegacyV1Tree(root, declarations, statusBytes, [...acknowledgedCompassSkips]);
     const converted = discoverV1(root, legacy, operator, statusBytes!, acknowledgedWorkflowSkips);
-    // The v1 model has only the integration registration, so a running
-    // iteration lift refuses here before any row is staged.
-    refuseActiveIntegrationWorkflows(converted.rows, true);
     // The v1 route reads nothing from `workflows/`, so it reports no linked
     // skip of its own; its converted ids take the same collision/acknowledgement
     // contract in the import transaction below, and a lifecycle whose converted
     // rows cannot be imported is refused as that lifecycle's own source.
     return {
       root,
+      liftRoute: "v1",
       rootDoc: converted.rootDoc,
       rows: converted.rows,
       skipped: converted.skipped,
@@ -676,7 +680,13 @@ function discover(context: StoreContext, operator: string, acknowledgedSkips: re
       const snapshotGate = snapshotValue === UNPARSEABLE_JSON
         ? { ok: false, violations: [{ code: "workflow.snapshot.invalid-json" }] }
         : validateWorkflowSnapshot(projectLegacySnapshot(snapshotValue));
-      if (!snapshotGate.ok) {
+      const recognizable = snapshotGate.ok || snapshotGate.violations.every((violation) =>
+        violation.code === LEGACY_WORKTREE_PATH_CODE || String(violation.code).startsWith("workflow.snapshot.retired-"));
+      // A legacy file source is the retired-anchor GATE's domain, not the
+      // snapshot validator's: a snapshot carrying only the retired keys stays
+      // recognizable here so admission (replay/collision/skip) can classify it
+      // and the gate can refuse with its named recoveries.
+      if (!recognizable) {
         skipped.push({ path: relative(root, snapshotPath).split(/[\\/]+/).join("/"), reason: "unregistered snapshot is unrecognizable; left in place" });
         continue;
       }
@@ -774,7 +784,13 @@ function discover(context: StoreContext, operator: string, acknowledgedSkips: re
         continue;
       }
       const snapshotGate = validateWorkflowSnapshot(projectLegacySnapshot(snapshotValue));
-      if (!snapshotGate.ok) {
+      // A legacy file source is the retired-anchor GATE's domain, not the
+      // snapshot validator's: a snapshot carrying only the retired keys stays
+      // recognizable here so admission (replay/collision/skip) can classify it
+      // and the gate can refuse with its named recoveries.
+      const recognizable = snapshotGate.ok || snapshotGate.violations.every((violation) =>
+        violation.code === LEGACY_WORKTREE_PATH_CODE || String(violation.code).startsWith("workflow.snapshot.retired-"));
+      if (!recognizable) {
         skipped.push({ path: relative(root, snapshotPath).split(/[\\/]+/).join("/"), reason: `snapshot is unrecognizable (${snapshotGate.violations.map((v) => v.code).join(", ")}); left in place` });
         continue;
       }
@@ -858,11 +874,10 @@ function discover(context: StoreContext, operator: string, acknowledgedSkips: re
   }
   rows.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   skipped.sort((a, b) => a.path.localeCompare(b.path));
-  refuseActiveIntegrationWorkflows(rows, false);
   const sourceDigest = createHash("sha256").update(JSON.stringify([
     [...sourceHashes].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
   ])).digest("hex");
-  return { root, rootDoc, rows, skipped, skippedWorkflowAcknowledgements, sourceDigest, dispositions: [], refusedSourceIds, refusal };
+  return { root, liftRoute: "v2", rootDoc, rows, skipped, skippedWorkflowAcknowledgements, sourceDigest, dispositions: [], refusedSourceIds, refusal };
 }
 
 function admitExecutionImport(
@@ -901,6 +916,11 @@ function admitExecutionImport(
     );
   }
   const importedIds = importable.map((row) => row.id);
+  // The retired-integration-model gate runs HERE, after replay/collision
+  // admission has classified the rows: a proven replay or an acknowledged
+  // native collision keeps its native rows and its retained source history
+  // without being gated, and only a row this run is about to import can refuse.
+  refuseActiveIntegrationWorkflows(importable, source.liftRoute === "v1");
   const skipped = [...source.skipped];
   const dispositions: string[] = [...source.dispositions];
   for (const row of importable) {
@@ -1159,7 +1179,15 @@ export async function upgradeStoreMinimal(input: {
       throw new ExecutionError(earlyRefusalCode, `${causeSentence} The legacy source bytes are unchanged. Schema version ${schemaVersion} was committed before legacy execution import failed; ${authority}. The failed import transaction committed no rows, and existing execution rows remain unchanged. Resolve the reported cause through its source owner, then retry \`mstar store upgrade --operator <name>\`.`);
     }
     const detail = `Schema version ${schemaVersion} was committed before legacy execution import failed; ${authority}. The failed import transaction committed no rows, and existing execution rows remain unchanged. Resolve the reported cause through its source owner, then retry \`mstar store upgrade --operator <name>\`. Original refusal: ${cause}`;
-    if (error instanceof ExecutionError) throw new ExecutionError(error.code, detail);
+    if (error instanceof ExecutionError) {
+      // The structured cause travels: `details` carries the named workflow ids
+      // and the recoveries, so the public refusal can present them. The
+      // `recovery` sidecar is attached by Object.assign at the throw site, so
+      // it is read behind the same named shape that attaches it.
+      const withRecovery = error as ExecutionError & { recovery?: string };
+      const recovery = typeof withRecovery.recovery === "string" ? { recovery: withRecovery.recovery } : {};
+      throw Object.assign(new ExecutionError(error.code, detail, error.details), recovery);
+    }
     if (error instanceof StoreError) throw new StoreError(error.code, detail, error.details);
     throw new ExecutionError("execution.migration-conflict", detail);
   }

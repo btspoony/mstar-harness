@@ -133,6 +133,7 @@ export type ExecutionErrorCode =
   // caller branches on the exact refusal instead of parsing the message.
   | "workflow.reopen-completed"
   | "workflow.reopen-not-terminal"
+  | "workflow.reopen-retired-anchor"
   | "collaboration.operation-partial"
   | "store.not-active"
   | "store.stale-epoch"
@@ -1055,6 +1056,15 @@ function readWorkflowView(
     const planId = storedText(row.plan_id, `execution_plans(${workflowId}).plan_id`);
     const planRevision = storedRevision(row.revision, `execution_plans(${workflowId},${planId}).revision`);
     const planState = storedJsonObject(row.state_json, `execution_plans(${workflowId},${planId}).state_json`);
+    // The retired integration-model metadata keys are never a live plan fact:
+    // the schema-25 migration stripped them in place, and this view stops
+    // serving them for any row a store may still hold.
+    if (isPlainObject(planState.metadata) && ("spec_integration_branch" in planState.metadata || "merge_target" in planState.metadata)) {
+      const metadata = { ...(planState.metadata as Record<string, unknown>) };
+      delete metadata.spec_integration_branch;
+      delete metadata.merge_target;
+      planState.metadata = metadata;
+    }
     const storedCoordination = storedJsonObject(
       row.coordination_json,
       `execution_plans(${workflowId},${planId}).coordination_json`,

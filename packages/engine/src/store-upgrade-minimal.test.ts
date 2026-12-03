@@ -1842,23 +1842,17 @@ test("a v1 root with an ACTIVE iteration refuses the upgrade naming the workflow
     "",
   ].join("\n"));
 
-  await expect(upgradeStoreMinimal({
+  const refusal = await upgradeStoreMinimal({
     context, operator: "operator", operationId: "op-v1-active-iteration",
     deliveryDeclarations: V1_STANDALONE_DECLARATION,
-  })).rejects.toMatchObject({
-    code: "store.upgrade-active-integration-workflow",
-    message: expect.stringContaining("'iter-v1'"),
-  });
-  try {
-    await expect(upgradeStoreMinimal({
-      context, operator: "operator", operationId: "op-v1-active-iteration-retry",
-      deliveryDeclarations: V1_STANDALONE_DECLARATION,
-    })).rejects.toMatchObject({ code: "store.upgrade-active-integration-workflow" });
-  } finally {
-    // The refusal names the two recoveries: finish on the previous release, or
-    // record stopped and re-register. Either way the SOURCE bytes stay put.
-    expect(readFileSync(join(context.harnessDir, "status.json"))).toBeDefined();
-  }
+  }).then(() => { throw new Error("an ACTIVE v1 iteration unexpectedly imported"); }, (error: Error & { code?: string; details?: Record<string, unknown>; recovery?: string }) => error);
+  expect(refusal.code).toBe("store.upgrade-active-integration-workflow");
+  expect(refusal.message).toContain("'iter-v1'");
+  // Both named recoveries travel in the structured details, not just the prose.
+  const recovery = String(refusal.details?.recovery ?? "");
+  expect(recovery).toContain("finish each workflow on the PREVIOUS release");
+  expect(recovery).toContain("`mstar workflow lifecycle --workflow <id> --status stopped --reason <why>`");
+  expect(Array.isArray(refusal.details?.workflows) && (refusal.details!.workflows as string[]).includes("iter-v1")).toBe(true);
   const store = await openStore(context, "read");
   try {
     expect(store.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 0 });
@@ -1867,7 +1861,7 @@ test("a v1 root with an ACTIVE iteration refuses the upgrade naming the workflow
   }
 });
 
-test("a v2 ACTIVE iteration still carrying branch.integration refuses the upgrade and a stopped twin imports", async () => {
+test("a v2 ACTIVE iteration still carrying branch.integration refuses the upgrade, then the admitted row imports with the canonical rename", async () => {
   const { context } = legacyWorkspace("v2-active-integration-refused");
   const workflowDir = join(context.harnessDir, "workflows", "wf-v2-active-integration-refused");
   const iterationId = "iter-v2-active";
@@ -1897,29 +1891,43 @@ test("a v2 ACTIVE iteration still carrying branch.integration refuses the upgrad
     message: expect.stringContaining(`'${iterationId}'`),
   });
 
-  // The documented recovery: record the workflow stopped and re-register under
-  // the new shape. A stopped twin carries the anchor as inert terminal history
-  // and imports unchanged.
+  // The documented recovery: finish it on the previous release (here: record
+  // the anchor as retired history by re-registering the header under the new
+  // shape), then rerun. A non-terminal row recorded before schema 25 may carry
+  // the old checkout path and NO integration anchor — admitted, the historical
+  // import applies the same canonical rename the migration does, and the public
+  // execution read serves only `delivery_worktree_path`.
   const snapshotPath = join(iterationDir, WORKFLOW_SNAPSHOT_FILE);
   const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8")) as Record<string, unknown>;
-  snapshot.status = "stopped";
-  snapshot.ended_at = "2026-10-05";
+  snapshot.branch = { base: "main", target: "main" };
+  snapshot.integration_worktree_path = "/repo/wt-delivery";
   writeFileSync(snapshotPath, JSON.stringify(snapshot));
   const result = await upgradeStoreMinimal({
     context, operator: "operator", operationId: "op-v2-active-integration-stopped",
   });
   expect(result.verdict).toBe("upgraded");
   expect(result.importedIds).toContain(iterationId);
+  const graph = (await readExecutionState(context)).data;
+  const imported = graph.workflows.find((workflow) => workflow.state.id === iterationId)!;
+  expect(imported.state).toMatchObject({ type: "iteration", status: "running", delivery_worktree_path: "/repo/wt-delivery" });
+  expect((imported.state as unknown as Record<string, unknown>).integration_worktree_path).toBeUndefined();
+  expect(typeof imported.workflowToken).toBe("string");
   const store = await openStore(context, "read");
   try {
     const row = store.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(iterationId) as { state_json: string };
     const state = JSON.parse(row.state_json) as Record<string, unknown>;
-    // Terminal history is inert: the stored anchor survives the import untouched.
-    expect(state.status).toBe("stopped");
-    expect((state.branch as Record<string, unknown>).integration).toBe("iteration/legacy");
+    expect(state.status).toBe("running");
+    expect(state.delivery_worktree_path).toBe("/repo/wt-delivery");
   } finally {
     store.close();
   }
+  // The gate never blocks RETAINED history: over the same unchanged bytes the
+  // next run classifies every row as a proven replay of its own receipt, so it
+  // reports nothing-to-import instead of refusing on the stored anchor.
+  const replay = await upgradeStoreMinimal({
+    context, operator: "operator", operationId: "op-v2-active-integration-replay",
+  });
+  expect(replay).toMatchObject({ verdict: "nothing-to-import", imported: 0 });
 });
 
 test("a v1 public upgrade refuses a symlinked workflows tree instead of silently skipping it", async () => {

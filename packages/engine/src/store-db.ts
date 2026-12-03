@@ -2615,6 +2615,27 @@ function normalizeDeliveryHeadAnchors(db: StoreDb): void {
   }
   const update = db.prepare("update execution_workflows set state_json = ? where workflow_id = ?");
   for (const { workflowId, state } of renames) update.run(JSON.stringify(state), workflowId);
+  // The retired anchor also lived in every iteration plan row's metadata
+  // (`spec_integration_branch` / `merge_target`). Strip exactly those two keys
+  // from stored plan state in the same transaction — every other plan fact,
+  // id and revision is preserved, and a terminal workflow's header stays
+  // byte-inert as before.
+  const plans = db
+    .prepare("select workflow_id, plan_id, state_json from execution_plans")
+    .all() as Array<{ workflow_id?: unknown; plan_id?: unknown; state_json?: unknown }>;
+  const updatePlan = db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?");
+  for (const row of plans) {
+    const workflowId = String(row.workflow_id ?? "");
+    const planId = String(row.plan_id ?? "");
+    const state = parseStoredRecord(row.state_json, `execution_plans(${workflowId},${planId}).state_json`);
+    const metadata = isRecord(state.metadata) ? state.metadata : {};
+    if (!("spec_integration_branch" in metadata) && !("merge_target" in metadata)) continue;
+    const nextMetadata: JsonRecord = { ...metadata };
+    delete nextMetadata.spec_integration_branch;
+    delete nextMetadata.merge_target;
+    const next: JsonRecord = { ...state, metadata: nextMetadata };
+    updatePlan.run(JSON.stringify(next), workflowId, planId);
+  }
 }
 
 /** Ordered immutable migrations. Never mutate an applied entry - append only. */

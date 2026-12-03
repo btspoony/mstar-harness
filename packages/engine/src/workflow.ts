@@ -759,6 +759,33 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
   // strings. All optional at the schema level (iteration snapshots and
   // pre-contract snapshots carry none); the registration producer enforces
   // the per-kind requirements at registration time.
+  const terminalHeader = typeof doc.status === "string" && (WORKFLOW_TERMINAL_STATUSES as readonly string[]).includes(doc.status);
+  if (!terminalHeader) {
+    // Retired integration-model keys refuse on an ACTIVE header only: no write
+    // path may resurrect the anchor the delivery-head-ref model retired, while
+    // a terminal row keeps its stored value as history that nothing reads.
+    const activeBranch = isPlainObject(doc.branch) ? doc.branch : {};
+    if (typeof activeBranch.integration === "string" && activeBranch.integration.trim() !== "") {
+      violations.push(
+        violation(
+          "high",
+          "workflow.snapshot.retired-integration-anchor",
+          `branch.integration is the retired integration anchor and is refused on an ACTIVE workflow \u2014 the delivery head ref advances through completion, never through a registered branch`,
+          "register a replacement workflow under the new shape (branch base + target) instead; a terminal workflow keeps its stored anchor as inert history",
+        ),
+      );
+    }
+    if (doc.integration_worktree_path !== undefined) {
+      violations.push(
+        violation(
+          "high",
+          "workflow.snapshot.retired-integration-worktree-path",
+          "integration_worktree_path is the retired checkout member and is refused on an ACTIVE workflow \u2014 record delivery_worktree_path instead",
+          "rename the recorded checkout to delivery_worktree_path (the migration and import routes already do)",
+        ),
+      );
+    }
+  }
   if (doc.delivery_kind !== undefined) {
     if (typeof doc.delivery_kind !== "string" || !(WORKFLOW_DELIVERY_KINDS as readonly string[]).includes(doc.delivery_kind)) {
       violations.push(
@@ -790,7 +817,7 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
   }
 
   // Terminal invariants (): ended_at present, no dangling leases.
-  const terminal = typeof doc.status === "string" && (WORKFLOW_TERMINAL_STATUSES as readonly string[]).includes(doc.status);
+  const terminal = terminalHeader;
   if (terminal) {
     if (doc.ended_at === undefined) {
       violations.push(
