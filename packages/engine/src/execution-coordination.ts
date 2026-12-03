@@ -291,7 +291,7 @@ function freezePlanInputs(
         : `it belongs to the Git checkout at commit ${document.commit}`,
     );
   }
-  return paths.length === 0 ? null : freezeGitInputs(repoRoot, paths);
+  return paths.length === 0 ? null : freezeGitInputs(repoRoot, paths, head);
 }
 
 async function assertSparseExecutionAuthority(context: ExecutionContext, what: string): Promise<void> {

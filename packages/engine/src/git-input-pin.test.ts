@@ -52,6 +52,14 @@ function commitAll(root: string, message = "fixture"): string {
   return git(root, "rev-parse", "HEAD");
 }
 
+function head(root: string): string {
+  return git(root, "rev-parse", "HEAD");
+}
+
+function freezeHead(root: string, paths: readonly string[]): GitInputPin {
+  return freezeGitInputs(root, paths, head(root));
+}
+
 function refusalCode(run: () => unknown): GitInputPinErrorCode {
   try {
     run();
@@ -67,14 +75,14 @@ describe("freezeGitInputs", () => {
     const root = repository("blob-bytes");
     write(root, "docs/spec.md", "committed\n");
     const first = commitAll(root);
-    const frozen = freezeGitInputs(root, ["docs/spec.md"]);
+    const frozen = freezeHead(root, ["docs/spec.md"]);
 
     write(root, "docs/spec.md", "edited after the commit\n");
-    expect(freezeGitInputs(root, ["docs/spec.md"])).toEqual(frozen);
+    expect(freezeHead(root, ["docs/spec.md"])).toEqual(frozen);
     expect(frozen.commit).toBe(first);
 
     const second = commitAll(root);
-    const later = freezeGitInputs(root, ["docs/spec.md"]);
+    const later = freezeHead(root, ["docs/spec.md"]);
     expect(later.commit).toBe(second);
     expect(later.inputs[0]?.sha256).not.toBe(frozen.inputs[0]?.sha256);
   });
@@ -85,7 +93,7 @@ describe("freezeGitInputs", () => {
     write(root, "docs/trimmed.md", "padded");
     commitAll(root);
 
-    const [padded, trimmed] = freezeGitInputs(root, ["docs/padded.md", "docs/trimmed.md"]).inputs;
+    const [padded, trimmed] = freezeHead(root, ["docs/padded.md", "docs/trimmed.md"]).inputs;
     expect(padded?.path).toBe("docs/padded.md");
     expect(padded?.sha256).not.toBe(trimmed?.sha256);
   });
@@ -96,14 +104,14 @@ describe("freezeGitInputs", () => {
     symlinkSync("target.md", join(root, "docs/link.md"));
     commitAll(root);
 
-    const pin = freezeGitInputs(root, ["docs/link.md", "docs/target.md"]);
+    const pin = freezeHead(root, ["docs/link.md", "docs/target.md"]);
     expect(pin.inputs.map((input) => input.path)).toEqual(["docs/link.md", "docs/target.md"]);
     expect(pin.inputs[0]?.sha256).not.toBe(pin.inputs[1]?.sha256);
 
     rmSync(join(root, "docs/link.md"));
     write(root, "docs/elsewhere.md", "# Elsewhere\n");
     symlinkSync("elsewhere.md", join(root, "docs/link.md"));
-    expect(freezeGitInputs(root, ["docs/link.md", "docs/target.md"])).toEqual(pin);
+    expect(freezeHead(root, ["docs/link.md", "docs/target.md"])).toEqual(pin);
   });
 
   test("refuses an input the commit does not hold", () => {
@@ -112,7 +120,7 @@ describe("freezeGitInputs", () => {
     commitAll(root);
     write(root, "docs/untracked.md", "# Later\n");
 
-    expect(refusalCode(() => freezeGitInputs(root, ["docs/spec.md", "docs/untracked.md"]))).toBe(
+    expect(refusalCode(() => freezeHead(root, ["docs/spec.md", "docs/untracked.md"]))).toBe(
       "git-input-pin.input-missing",
     );
   });
@@ -123,7 +131,7 @@ describe("freezeGitInputs", () => {
     write(root, "docs/a.md", "a\n");
     commitAll(root);
 
-    const pin = freezeGitInputs(join(root, "docs"), ["b.md", join(root, "docs/a.md"), "b.md"]);
+    const pin = freezeHead(join(root, "docs"), ["b.md", join(root, "docs/a.md"), "b.md"]);
     expect(pin.inputs.map((input) => input.path)).toEqual(["docs/a.md", "docs/b.md"]);
   });
 
@@ -134,15 +142,17 @@ describe("freezeGitInputs", () => {
     const outside = realpathSync(mkdtempSync(join(ROOT, "outside-")));
     writeFileSync(join(outside, "foreign.md"), "# Foreign\n");
 
-    expect(refusalCode(() => freezeGitInputs(root, [join(outside, "foreign.md")]))).toBe(
+    expect(refusalCode(() => freezeHead(root, [join(outside, "foreign.md")]))).toBe(
       "git-input-pin.path-refused",
     );
-    expect(refusalCode(() => freezeGitInputs(root, ["../escape.md"]))).toBe("git-input-pin.path-refused");
+    expect(refusalCode(() => freezeHead(root, ["../escape.md"]))).toBe("git-input-pin.path-refused");
   });
 
   test("refuses a root with no Git commit", () => {
     const plain = realpathSync(mkdtempSync(join(ROOT, "plain-")));
-    expect(refusalCode(() => freezeGitInputs(plain, ["a.md"]))).toBe("git-input-pin.commit-unavailable");
+    expect(refusalCode(() => freezeGitInputs(plain, ["a.md"], "0".repeat(40)))).toBe(
+      "git-input-pin.commit-unavailable",
+    );
   });
 
   test("pins absolute and relative inputs through a symlinked checkout root", () => {
@@ -153,10 +163,10 @@ describe("freezeGitInputs", () => {
     const alias = join(ROOT, "symlinked-alias");
     symlinkSync(root, alias);
 
-    const canonical = freezeGitInputs(root, ["docs/b.md", "docs/a.md"]);
-    expect(freezeGitInputs(alias, ["docs/a.md", "docs/b.md"])).toEqual(canonical);
-    expect(freezeGitInputs(alias, [join(alias, "docs/b.md"), join(alias, "docs/a.md")])).toEqual(canonical);
-    expect(freezeGitInputs(alias, [join(root, "docs/a.md"), "docs/b.md"])).toEqual(canonical);
+    const canonical = freezeHead(root, ["docs/b.md", "docs/a.md"]);
+    expect(freezeHead(alias, ["docs/a.md", "docs/b.md"])).toEqual(canonical);
+    expect(freezeHead(alias, [join(alias, "docs/b.md"), join(alias, "docs/a.md")])).toEqual(canonical);
+    expect(freezeHead(alias, [join(root, "docs/a.md"), "docs/b.md"])).toEqual(canonical);
   });
 
   test("pins an absolute input elsewhere in the checkout through a subdirectory root", () => {
@@ -167,9 +177,37 @@ describe("freezeGitInputs", () => {
     const alias = join(ROOT, "alias-subdir-link");
     symlinkSync(root, alias);
 
-    const pin = freezeGitInputs(join(alias, "docs"), [join(alias, "other/spec.md"), "spec.md"]);
+    const pin = freezeHead(join(alias, "docs"), [join(alias, "other/spec.md"), "spec.md"]);
     expect(pin.inputs.map((input) => input.path)).toEqual(["docs/spec.md", "other/spec.md"]);
-    expect(pin).toEqual(freezeGitInputs(root, ["docs/spec.md", "other/spec.md"]));
+    expect(pin).toEqual(freezeHead(root, ["docs/spec.md", "other/spec.md"]));
+  });
+
+  test("freezes the supplied commit when HEAD has advanced past it", () => {
+    const root = repository("admitted-commit");
+    write(root, "docs/spec.md", "admitted\n");
+    const admitted = commitAll(root);
+    write(root, "docs/spec.md", "advanced\n");
+    const advanced = commitAll(root, "advanced");
+    expect(admitted).not.toBe(advanced);
+
+    const pin = freezeGitInputs(root, ["docs/spec.md"], admitted);
+    const atAdvanced = freezeHead(root, ["docs/spec.md"]);
+    expect(pin.commit).toBe(admitted);
+    expect(pin.inputs[0]?.sha256).not.toBe(atAdvanced.inputs[0]?.sha256);
+    expect(verifyGitInputPin(root, pin)).toEqual({ state: "ok" });
+  });
+
+  test("refuses a commit this checkout does not hold", () => {
+    const root = repository("absent-commit");
+    write(root, "docs/spec.md", "# Spec\n");
+    commitAll(root);
+
+    expect(refusalCode(() => freezeGitInputs(root, ["docs/spec.md"], "0".repeat(40)))).toBe(
+      "git-input-pin.commit-unavailable",
+    );
+    expect(refusalCode(() => freezeGitInputs(root, ["docs/spec.md"], "HEAD"))).toBe(
+      "git-input-pin.commit-unavailable",
+    );
   });
 
   test("replays to the same pin while the commit and inputs are unchanged", () => {
@@ -178,7 +216,7 @@ describe("freezeGitInputs", () => {
     write(root, "docs/b.md", "b\n");
     commitAll(root);
 
-    expect(freezeGitInputs(root, ["docs/b.md", "docs/a.md"])).toEqual(freezeGitInputs(root, ["docs/a.md", "docs/b.md"]));
+    expect(freezeHead(root, ["docs/b.md", "docs/a.md"])).toEqual(freezeHead(root, ["docs/a.md", "docs/b.md"]));
   });
 });
 
@@ -187,7 +225,7 @@ describe("readGitInputPin", () => {
     const root = repository("read");
     write(root, "docs/spec.md", "# Spec\n");
     commitAll(root);
-    const pin = freezeGitInputs(root, ["docs/spec.md"]);
+    const pin = freezeHead(root, ["docs/spec.md"]);
 
     expect(readGitInputPin(null)).toBeNull();
     expect(readGitInputPin("  \n")).toBeNull();
@@ -198,7 +236,7 @@ describe("readGitInputPin", () => {
     const root = repository("read-malformed");
     write(root, "docs/spec.md", "# Spec\n");
     commitAll(root);
-    const pin = freezeGitInputs(root, ["docs/spec.md"]);
+    const pin = freezeHead(root, ["docs/spec.md"]);
     const sha256 = pin.inputs[0]?.sha256 ?? "";
 
     expect(refusalCode(() => readGitInputPin("{"))).toBe("git-input-pin.malformed");
@@ -223,7 +261,7 @@ describe("verifyGitInputPin", () => {
     const root = repository("verify-later");
     write(root, "docs/spec.md", "frozen\n");
     const commit = commitAll(root);
-    const pin = freezeGitInputs(root, ["docs/spec.md"]);
+    const pin = freezeHead(root, ["docs/spec.md"]);
     write(root, "docs/spec.md", "next\n");
     commitAll(root, "later");
 
@@ -235,10 +273,10 @@ describe("verifyGitInputPin", () => {
     const root = repository("verify-drift");
     write(root, "docs/spec.md", "one\n");
     commitAll(root);
-    const first = freezeGitInputs(root, ["docs/spec.md"]);
+    const first = freezeHead(root, ["docs/spec.md"]);
     write(root, "docs/spec.md", "two\n");
     commitAll(root, "second");
-    const second = freezeGitInputs(root, ["docs/spec.md"]);
+    const second = freezeHead(root, ["docs/spec.md"]);
 
     const older = first.inputs[0];
     const newer = second.inputs[0];

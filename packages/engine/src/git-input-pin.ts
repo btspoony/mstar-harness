@@ -67,36 +67,30 @@ function blobAt(repoRoot: string, commit: string, path: string): Buffer | undefi
   return gitOutput(repoRoot, ["cat-file", "blob", `${commit}:${path}`]);
 }
 
-function headCommit(repoRoot: string): string {
-  const output = gitOutput(repoRoot, ["rev-parse", "--verify", "HEAD^{commit}"]);
-  const commit = output?.toString("utf8").trim() ?? "";
-  if (!COMMIT_PATTERN.test(commit)) {
-    throw new GitInputPinError(
-      "git-input-pin.commit-unavailable",
-      `${repoRoot} has no commit to pin; a checkout with no HEAD cannot freeze inputs`,
-    );
-  }
-  return commit;
-}
-
 /**
- * Freeze `paths` at the checkout's HEAD commit. Paths are resolved lexically
- * against the checkout: relative paths from the canonical start directory, and
- * absolute paths either under the caller's (possibly symlinked) checkout alias
- * -- anywhere in the checkout, not only below `root` -- or already under the
- * canonical checkout. They are reduced to repository-relative form, deduped and
- * sorted. Every input must exist at that commit, and a committed symlink is
- * pinned by its own path and link blob -- never by the working-tree target.
+ * Freeze `paths` at `commit` -- the commit the caller already admitted as the
+ * pin's commit; this function never re-reads HEAD, so a checkout that advances
+ * between admission and freezing cannot change what the pin proves. Paths are
+ * resolved lexically against the checkout: relative paths from the canonical
+ * start directory, and absolute paths either under the caller's (possibly
+ * symlinked) checkout alias -- anywhere in the checkout, not only below `root`
+ * -- or already under the canonical checkout. They are reduced to
+ * repository-relative form, deduped and sorted. Every input must exist at
+ * `commit`, and a committed symlink is pinned by its own path and link blob --
+ * never by the working-tree target.
  */
-export function freezeGitInputs(root: string, paths: readonly string[]): GitInputPin {
+export function freezeGitInputs(root: string, paths: readonly string[], commit: string): GitInputPin {
   const repoRoot = checkoutRoot(root);
-  if (repoRoot === null) {
+  if (
+    repoRoot === null ||
+    !COMMIT_PATTERN.test(commit) ||
+    gitOutput(repoRoot, ["cat-file", "-e", `${commit}^{commit}`]) === undefined
+  ) {
     throw new GitInputPinError(
       "git-input-pin.commit-unavailable",
-      `${root} is not a Git checkout; a pin needs the repository that holds the inputs`,
+      `${root} has no commit ${commit} to pin; a pin freezes one commit the checkout must hold`,
     );
   }
-  const commit = headCommit(repoRoot);
   const spelling = rootSpelling(repoRoot, root);
   const inputs: GitInputRef[] = [];
   for (const path of [...new Set(paths.map((path) => repositoryPath(repoRoot, spelling, path)))].sort()) {
