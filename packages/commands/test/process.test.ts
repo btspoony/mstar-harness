@@ -222,7 +222,7 @@ async function seedTerminalWorkflow(storeContext: StoreContext, workflowId: stri
  * is held ONLY by that branch and its tracking ref. Removing the attached
  * checkout unlocks the branch waves that would orphan the tip.
  */
-async function orderingFixture() {
+async function orderingFixture(opts: { lateRemote?: boolean } = {}) {
   const ctx = context();
   const origin = path.join(ctx.cwd, "origin-repo");
   git(["init", "-q", "-b", "main", origin], ctx.cwd);
@@ -252,7 +252,12 @@ async function orderingFixture() {
   (await initializeStore(storeContext)).close();
   await seedTerminalWorkflow(storeContext, "wf-a", "plan", {
     branch: { base: "main", target: "refs/remotes/origin/feature/a" },
-    plans: [{ id: "plan-a", title: "Plan A", file: "plans/plan-a.md", status: "Done", metadata: { working_branch: "feature/a", worktree_path: attached } }],
+    plans: [
+      { id: "plan-a", title: "Plan A", file: "plans/plan-a.md", status: "Done", metadata: { working_branch: "feature/a", worktree_path: attached } },
+      ...(opts.lateRemote
+        ? [{ id: "plan-late", title: "Plan late", file: "plans/plan-late.md", status: "Done", metadata: { working_branch: "feature/late" } }]
+        : []),
+    ],
   });
   await seedTerminalWorkflow(storeContext, "wf-b", "iteration", {
     delivery_kind: "development",
@@ -261,6 +266,44 @@ async function orderingFixture() {
     plans: [],
   });
   return { ctx, repo, origin, attached, delivery, harness };
+}
+
+/**
+ * Stopped iteration whose recorded delivery checkout is ATTACHED to its own
+ * local layer branch; that layer is merged into the target and no open PR
+ * bases on it.
+ */
+async function attachedDeliveryFixture() {
+  const ctx = context();
+  git(["init", "-q", "-b", "main"], ctx.cwd);
+  git(["config", "user.name", "Process Test"], ctx.cwd);
+  git(["config", "user.email", "process@example.invalid"], ctx.cwd);
+  writeFileSync(path.join(ctx.cwd, "base.txt"), "base\n");
+  git(["add", "-A"], ctx.cwd);
+  git(["commit", "-q", "-m", "base"], ctx.cwd);
+  const layer = "iteration-stack/wf-smoke/s01";
+  git(["checkout", "-q", "-b", layer], ctx.cwd);
+  writeFileSync(path.join(ctx.cwd, "layer.txt"), "layer\n");
+  git(["add", "-A"], ctx.cwd);
+  git(["commit", "-q", "-m", "layer"], ctx.cwd);
+  git(["checkout", "-q", "main"], ctx.cwd);
+  git(["merge", "-q", "--ff-only", layer], ctx.cwd);
+  const delivery = path.join(ctx.cwd, "worktrees", "delivery");
+  mkdirSync(path.dirname(delivery), { recursive: true });
+  // ATTACHED to the layer branch at the recorded delivery path.
+  git(["worktree", "add", "-q", delivery, layer], ctx.cwd);
+  git(["remote", "add", "origin", "https://github.com/acme/tools.git"], ctx.cwd);
+  const harness = path.join(ctx.cwd, ".mstar");
+  mkdirSync(harness, { recursive: true });
+  const storeContext: StoreContext = { harnessDir: harness };
+  (await initializeStore(storeContext)).close();
+  await seedTerminalWorkflow(storeContext, "wf-smoke", "iteration", {
+    delivery_kind: "development",
+    branch: { base: "main", target: "main" },
+    delivery_worktree_path: delivery,
+    plans: [],
+  });
+  return { ctx, delivery, layer, harness };
 }
 
 function setupRepo() {
@@ -566,6 +609,43 @@ describe("process command family", () => {
     expect(git(["show-ref", "--verify", `refs/heads/${branch}`], repo)).toBeTruthy();
     expect(git(["show-ref", "--verify", `refs/heads/${layer}`], repo)).toBeTruthy();
     expect(git(["show-ref", "--verify", `refs/heads/${branch}`], delivery)).toBeTruthy();
+  });
+
+  test("cleanup refuses a remote ref discovered after the candidate inventory instead of looping", async () => {
+    const { ctx, repo, attached, harness } = await orderingFixture({ lateRemote: true });
+    const attachedRef = realpathSync(attached);
+    let injected = false;
+    // A concurrent fetch makes a merged remote plan branch visible only after
+    // the attached checkout is removed — the re-plan then discovers a ref
+    // whose proof the invocation never captured.
+    ctx.effects.spawn = async (request) => {
+      const reply = await spawnProcess(request);
+      if (!injected && request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "remove" && request.argv.includes(attachedRef)) {
+        injected = true;
+        git(["update-ref", "refs/remotes/origin/feature/late", "refs/remotes/origin/feature/a"], repo);
+      }
+      return reply;
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true, apply: true }, { ...ctx, cwd: repo });
+    expect(injected).toBe(true);
+    expect(result.status, JSON.stringify(result)).toBe("refused");
+    expect(result.message).toContain("origin/feature/late");
+    expect(result.message).toContain("fresh facts");
+    // The late ref remains: the executor refused instead of guessing.
+    expect(git(["rev-parse", "--verify", "refs/remotes/origin/feature/late"], repo)).toBeTruthy();
+  });
+
+  test("cleanup removes an attached recorded delivery checkout, then its unlocked layer ref", async () => {
+    const { ctx, delivery, layer, harness } = await attachedDeliveryFixture();
+    // The open-PR probe must be VERIFIED with no bases for the layer to be
+    // deletable; gh is stubbed because no network is involved.
+    ctx.effects.spawn = async (request) => request.argv[0] === "gh"
+      ? { exitCode: 0, signal: null, stdout: "[]", stderr: "" }
+      : spawnProcess(request);
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness, apply: true }, ctx);
+    expect(result.status, JSON.stringify(result)).toBe("ok");
+    expect(existsSync(delivery)).toBe(false);
+    expect(() => git(["show-ref", "--verify", `refs/heads/${layer}`], ctx.cwd)).toThrow();
   });
 
   test("a cancelled probe aborts the cleanup instead of deciding", async () => {

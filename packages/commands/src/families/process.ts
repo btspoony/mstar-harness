@@ -329,6 +329,24 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const pathKey = (value: string) => {
     try { return fs.realpathSync(value); } catch { return path.resolve(value); }
   };
+  /**
+   * Fresh worktree inventory of THIS repository: canonical path → checked-out
+   * short branch, `null` = detached. Phase partitioning must read the live
+   * checkout state, never the recorded delivery path alone.
+   */
+  const probeWorktreeBranches = async (): Promise<Map<string, string | null>> => {
+    const inventory = new Map<string, string | null>();
+    let current: string | undefined;
+    for (const line of (await gitProbe(invocation, ["worktree", "list", "--porcelain"], main.root)).split(/\r?\n/)) {
+      if (line.startsWith("worktree ")) {
+        current = line.slice("worktree ".length);
+        inventory.set(pathKey(current), null);
+      } else if (current !== undefined && line.startsWith("branch ")) {
+        inventory.set(pathKey(current), line.slice("branch ".length).replace(/^refs\/heads\//, ""));
+      }
+    }
+    return inventory;
+  };
   const assertedPaths = new Set((input.worktree ?? []).map(pathKey));
   const ownerKey = (owner: { workflowId: string; planId?: string | null }) => JSON.stringify(owner);
   const assertedOwnerKeys = retainedOwnerKeys ?? new Set(records
@@ -531,8 +549,14 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   // same-named local checkout only earns the deletion when its HEAD contains
   // the candidate tip — a stale namesake makes `git branch -d` refuse a
   // branch the recorded base proves merged, so the main checkout decides.
-  const deleteBranchRow = async (row: { ref: string }): Promise<void> => {
+  const deleteBranchRow = async (row: { ref: string }): Promise<true> => {
     const target = targets.find((candidate) => candidate.kind === "local-branch" && candidate.ref === row.ref);
+    // The proof lives on the invocation's bounded candidate inventory: a ref
+    // a later re-plan discovers has no captured proof, and executing against
+    // it would be a guess.
+    if (target === undefined) {
+      throw new Error(`cleanup discovered branch "${row.ref}" after the candidate inventory was captured, so it carries no current merge proof; rerun mstar worktree cleanup with fresh facts to re-prove and clean it.`);
+    }
     const owner = target?.owner;
     const ownerSnapshot = snapshots.find((snapshot) => snapshot.id === owner?.workflowId);
     // An iteration plan/track branch is merged into the workflow's delivery
@@ -575,7 +599,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       }
       const reply = await processReply(invocation, ["git", "branch", "-d", row.ref], checkout);
       if (reply.exitCode !== 0) throw new Error(reply.stderr.trim() || `git branch -d ${row.ref} exited ${reply.exitCode}`);
-      return;
+      return true;
     }
     // Layer refs and standalone plans keep the target-branch route.
     const base = ownerSnapshot?.branch?.target;
@@ -585,10 +609,15 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       : sameNamed ?? main.root;
     const reply = await processReply(invocation, ["git", "branch", "-d", row.ref], deletionCwd);
     if (reply.exitCode !== 0) throw new Error(reply.stderr.trim() || `git branch -d ${row.ref} exited ${reply.exitCode}`);
+    return true;
   };
-  const deleteRemoteRow = async (row: { ref: string }): Promise<void> => {
+  const deleteRemoteRow = async (row: { ref: string }): Promise<true> => {
     const target = targets.find((candidate) => candidate.kind === "remote-branch" && candidate.ref === row.ref);
-    if (target) await git(invocation, ["push", `--force-with-lease=refs/heads/${target.branch}:${target.tip}`, "origin", `:refs/heads/${target.branch}`], main.root);
+    if (target === undefined) {
+      throw new Error(`cleanup discovered remote branch "${row.ref}" after the candidate inventory was captured, so it carries no current merge proof; rerun mstar worktree cleanup with fresh facts to re-prove and clean it.`);
+    }
+    await git(invocation, ["push", `--force-with-lease=refs/heads/${target.branch}:${target.tip}`, "origin", `:refs/heads/${target.branch}`], main.root);
+    return true;
   };
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — the
   // destructive waves: pass 2 removes ordinary branches and remote branches;
@@ -619,33 +648,43 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const removalData = removalRefresh.data;
   const removalPlan = isPlainObject(removalData) && Array.isArray(removalData.decisions) ? removalData.decisions as CleanupDecision[] : [];
   if (isPlainObject(removalData) && Array.isArray(removalData.probeNotes)) probeNotes.push(...removalData.probeNotes.filter((note): note is string => typeof note === "string"));
-  const deliveryCheckoutKeys = new Set(snapshots.flatMap((snapshot) => typeof snapshot.delivery_worktree_path === "string" && snapshot.delivery_worktree_path !== "" ? [pathKey(snapshot.delivery_worktree_path)] : []));
+  const deliveryPathKeys = new Set(snapshots.flatMap((snapshot) => typeof snapshot.delivery_worktree_path === "string" && snapshot.delivery_worktree_path !== "" ? [pathKey(snapshot.delivery_worktree_path)] : []));
   const deferredRows = removalPlan.filter((row) => row.kind === "worktree" && deferred.has(row.ref));
+  // Partition on the FRESH Git inventory, never the recorded path alone: a
+  // recorded delivery path whose checkout is still branch-attached is an
+  // ATTACHED deferred checkout (phase 1), not a detached delivery checkout.
+  const isDetachedDelivery = (ref: string, inventory: ReadonlyMap<string, string | null>): boolean =>
+    deliveryPathKeys.has(pathKey(ref)) && inventory.get(pathKey(ref)) === null;
+  const phaseInventory = await probeWorktreeBranches();
   // Phase 1 — attached deferred checkouts first, then the branch waves their
-  // removal unlocks, to a fixed point. A holding ref that is only protected
-  // because it is checked out must be deleted (or kept) BEFORE the detached
-  // delivery tip is proven: otherwise the proof counts a ref this run later
-  // deletes.
-  for (const row of deferredRows) if (row.verdict === "remove" && !deliveryCheckoutKeys.has(pathKey(row.ref))) {
-    await git(invocation, ["worktree", "remove", row.ref], main.root);
-  }
+  // removal unlocks, to a bounded fixed point. A holding ref that is only
+  // protected because it is checked out must be deleted (or kept) BEFORE the
+  // detached delivery tip is proven: otherwise the proof counts a ref this
+  // run later deletes.
+  const attachedRows = deferredRows.filter((row) => row.verdict === "remove" && !isDetachedDelivery(row.ref, phaseInventory));
+  for (const row of attachedRows) await git(invocation, ["worktree", "remove", row.ref], main.root);
   let postPlan: CleanupDecision[] = [];
-  const attachedRemoved = deferredRows.some((row) => row.verdict === "remove" && !deliveryCheckoutKeys.has(pathKey(row.ref)));
-  if (attachedRemoved) {
+  if (attachedRows.length > 0) {
     // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a
     // deferred worktree's own branch was refused checked-out while the
     // checkout stood; apply executes only `remove` rows, so the post-removal
     // re-plan (never `git branch -d` against a stale plan) decides. Re-plan
-    // until no deletion is left, so the branch waves finish before the
-    // detached proof.
+    // until no PROVEN deletion is left; the candidate inventory is bounded
+    // (only the invocation's captured targets), and a ref a re-plan discovers
+    // without captured proof refuses instead of looping.
+    let waves = 0;
     for (;;) {
+      if (++waves > targets.length + 2) {
+        throw new Error(`worktree cleanup did not converge after ${waves - 1} branch wave(s); a ref keeps reappearing without a resolvable candidate. Rerun mstar worktree cleanup with fresh facts.`);
+      }
       const postRefresh = await cleanupWorktrees({ ...input, apply: false }, { ...invocation, cwd: main.root }, assertedOwnerKeys, layerBranches.length > 0);
       if (postRefresh.status !== "ok") return postRefresh;
       const postData = postRefresh.data;
       postPlan = isPlainObject(postData) && Array.isArray(postData.decisions) ? postData.decisions as CleanupDecision[] : [];
       if (isPlainObject(postData) && Array.isArray(postData.probeNotes)) probeNotes.push(...postData.probeNotes.filter((note): note is string => typeof note === "string"));
       let progressed = false;
-      for (const row of postPlan) if (row.kind === "worktree" && row.verdict === "remove" && !deliveryCheckoutKeys.has(pathKey(row.ref))) {
+      const inventory = await probeWorktreeBranches();
+      for (const row of postPlan) if (row.kind === "worktree" && row.verdict === "remove" && !isDetachedDelivery(row.ref, inventory)) {
         await git(invocation, ["worktree", "remove", row.ref], main.root);
         progressed = true;
       }
@@ -662,7 +701,8 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const detachedData = detachedRefresh.data;
   const detachedPlan = isPlainObject(detachedData) && Array.isArray(detachedData.decisions) ? detachedData.decisions as CleanupDecision[] : [];
   if (isPlainObject(detachedData) && Array.isArray(detachedData.probeNotes)) probeNotes.push(...detachedData.probeNotes.filter((note): note is string => typeof note === "string"));
-  const detachedRows = detachedPlan.filter((row) => row.kind === "worktree" && deferred.has(row.ref) && deliveryCheckoutKeys.has(pathKey(row.ref)));
+  const detachedInventory = await probeWorktreeBranches();
+  const detachedRows = detachedPlan.filter((row) => row.kind === "worktree" && deferred.has(row.ref) && isDetachedDelivery(row.ref, detachedInventory));
   for (const row of detachedRows) if (row.verdict === "remove") await git(invocation, ["worktree", "remove", row.ref], main.root);
   return ok("worktree.cleanup", { workflow: input.workflow, dryRun: false, decisions: [...plan, ...secondPlan, ...finalPlan, ...deferredRows, ...postPlan, ...detachedRows], probeNotes: [...new Set(probeNotes)] });
 }
