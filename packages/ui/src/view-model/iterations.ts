@@ -146,7 +146,10 @@ export function iterationListModel(read: {
   const q = filters.q.trim().toLowerCase();
   const kept = mapped.filter(
     (row) =>
-      (filters.lifecycle === "" || row.executionLifecycle === filters.lifecycle) &&
+      // With no execution vocabulary the lifecycle term cannot answer for a
+      // document: a value preselected before the projection failed must not
+      // exclude rows that were never classified.
+      (executionUnavailable || filters.lifecycle === "" || row.executionLifecycle === filters.lifecycle) &&
       (q === "" || row.iterationId.toLowerCase().includes(q) || (row.title ?? "").toLowerCase().includes(q)),
   );
   const rows: Resolved<readonly IterationRow[]> =

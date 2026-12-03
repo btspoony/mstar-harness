@@ -173,9 +173,15 @@ function IterationDetailBody(props: {
                     </span>
                   </>
                 )}
-                {/* The prototype's last segment: how much this iteration carries. */}
-                <span aria-hidden="true">·</span>
-                <span data-ms-meta-plans="">{copy.plansMeta(value.plans.length)}</span>
+                {/* The prototype's last segment: how much this iteration carries. The
+                    count comes from projected plan rows, so it is omitted — not
+                    rendered as zero — when the overlay could not be read. */}
+                {value.executionUnavailable ? null : (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span data-ms-meta-plans="">{copy.plansMeta(value.plans.length)}</span>
+                  </>
+                )}
               </div>
             </div>
             {value.gatePosition === null ? null : (
@@ -278,7 +284,9 @@ function IterationDetailBody(props: {
               {/* The prototype puts the status and the start time in the head, not the body. */}
               <span className="panel-meta">
                 {value.compassStatus === null ? (
-                  <span className={"muted"}>{copy.fields.noCompass}</span>
+                  <span className={"muted"}>
+                    {value.executionUnavailable ? copy.executionUnavailable : copy.fields.noCompass}
+                  </span>
                 ) : (
                   <StatusDot label={value.compassStatus} tone={value.compassTone} mono />
                 )}
@@ -294,7 +302,9 @@ function IterationDetailBody(props: {
             </div>
             <div className="panel-body compass-body">
               {value.summary === null ? (
-                <p className={"prose muted"}>{copy.fields.noSummary}</p>
+                <p className={"prose muted"}>
+                  {value.executionUnavailable ? copy.executionUnavailable : copy.fields.noSummary}
+                </p>
               ) : (
                 <p className={"prose"} data-ms-compass-summary="">
                   {value.summary}
@@ -331,16 +341,25 @@ function IterationDetailBody(props: {
               <h2 className="panel-title" id="ms-iteration-plans">
                 {copy.planTableHeading}
               </h2>
-              {/* The prototype's head counts the plans in this iteration. */}
-              <span className="panel-meta">{copy.plansCount(value.plans.length)}</span>
+              {/* The prototype's head counts the plans in this iteration; the rows are
+                  projections, so the count is omitted when they were not read. */}
+              <span className="panel-meta">
+                {value.executionUnavailable ? copy.executionUnavailable : copy.plansCount(value.plans.length)}
+              </span>
             </div>
-            <DataTable
-              variant="detail"
-              caption={copy.planTableHeading}
-              columns={planColumns(copy)}
-              rows={value.plans}
-              rowKey={(plan) => plan.planId}
-            />
+            {value.executionUnavailable ? (
+              <div className="panel-body tight">
+                <p className="muted t-12">{copy.executionUnavailable}</p>
+              </div>
+            ) : (
+              <DataTable
+                variant="detail"
+                caption={copy.planTableHeading}
+                columns={planColumns(copy)}
+                rows={value.plans}
+                rowKey={(plan) => plan.planId}
+              />
+            )}
           </section>
 
         </>

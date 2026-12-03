@@ -89,8 +89,12 @@ const renderList = (
   items: IterationDTO[],
   total: number,
   generation: number | null = 7,
+  filters?: { lifecycle: string; q: string },
 ): string => {
-  const outcome = iterationsOutcome({ status: "ready", envelope: listEnvelope(items, total, generation) });
+  const outcome = iterationsOutcome(
+    { status: "ready", envelope: listEnvelope(items, total, generation) },
+    filters,
+  );
   if (outcome.kind !== "ready") throw new Error("expected a ready list");
   return renderToStaticMarkup(
     createElement(Iterations, { model: outcome.model, copy: iterationsCopy(copyFor("en")) }),
@@ -149,6 +153,30 @@ describe("the list read", () => {
     const none = renderList([], 0);
     expect(none).toContain('data-ms-absence="empty"');
     expect(none).not.toContain('data-ms-absence="absent"');
+  });
+
+  test("a realistic null-generation row keeps its document and claims no empty execution facts", () => {
+    // The compass and plan rows are projection rows: with no generation the engine
+    // answers none of them, and the page must not turn that into "0 active",
+    // "no compass" or "0 plans".
+    const degraded = iteration({ compass: null, workflow: null, plans: [], gateStep: null, executionLifecycle: "none" });
+    const html = renderList([degraded], 1, null);
+    expect(html).toContain("Compass one");
+    expect(html).toContain("execution unavailable");
+    for (const fabricated of ["0 active", "0 plans", "no compass"]) {
+      expect(html).not.toContain(fabricated);
+    }
+  });
+
+  test("a preselected lifecycle filter never excludes the discovered document", () => {
+    const degraded = iteration({ compass: null, workflow: null, plans: [], gateStep: null, executionLifecycle: "none" });
+    const outcome = iterationsOutcome(
+      { status: "ready", envelope: listEnvelope([degraded], 1, null) },
+      { lifecycle: "active", q: "" },
+    );
+    if (outcome.kind !== "ready") throw new Error("expected a ready list");
+    expect(outcome.model.rows).toMatchObject({ kind: "populated", value: [{ iterationId: "iter-1" }] });
+    expect(outcome.model.filtered).toBe(1);
   });
 
   test("outcome 3 — a whole-read failure mounts no list", async () => {

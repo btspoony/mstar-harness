@@ -365,7 +365,6 @@ export const zh: Copy = {
     noCompass: "无罗盘",
     noExecution: "无执行",
     executionUnavailable: "执行不可用",
-    plansUnavailable: (total) => `${total} 个计划 · 执行不可用`,
     plansProgress: (done, total) => `${done}/${total} 个计划`,
   },
 

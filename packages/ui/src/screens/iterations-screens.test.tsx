@@ -113,7 +113,6 @@ const iterationsCopy: IterationsCopy = {
   noCompass: "no compass",
   notStarted: "not started",
   executionUnavailable: "execution unavailable",
-  plansUnavailable: (total) => `${total} plans · execution unavailable`,
   plansProgress: (done, total) => `${done}/${total} plans`,
   empty: { labelWord: "empty", heading: "No iterations", body: "this store has none", hint: "start one" },
   unavailable: { labelWord: "unavailable", heading: "Iterations", body: "the read failed" },
@@ -306,6 +305,52 @@ describe("Iterations list — NEGATIVE: the removed surfaces", () => {
     for (const counter of ["storeRevision", "builtAt", "checkedAt", "2026-10-25T05:00:00.000Z"]) {
       expect(html).not.toContain(counter);
     }
+  });
+});
+
+describe("Iterations — a degraded projection states no empty execution facts", () => {
+  // A realistic null-generation DTO: the compass and plan rows are projection
+  // rows, so the engine answers none of them (the document itself survives).
+  const degraded = iteration({
+    compass: null,
+    workflow: null,
+    plans: [],
+    gateStep: null,
+    executionLifecycle: "none",
+  });
+  const list = renderList([degraded], 1, null);
+
+  test("the list keeps the document and claims no empty execution facts", () => {
+    expect(list).toContain("Frontend unification");
+    expect(list).toContain("execution unavailable");
+    expect(list).not.toContain("0 active");
+    expect(list).not.toContain("0 plans");
+    expect(list).not.toContain("no compass");
+  });
+
+  test("a preselected lifecycle filter never excludes the discovered document", () => {
+    // The filter value comes from the address bar and can predate the failed
+    // projection: with no lifecycle vocabulary, filtering on it would empty the
+    // page and present a store fact that was never read.
+    const model = iterationListModel({
+      data: { items: [degraded], total: 1 },
+      projection: { ...projection, generation: null },
+      filters: { lifecycle: "active", q: "" },
+    });
+    expect(model.rows).toMatchObject({
+      kind: "populated",
+      value: [{ iterationId: "iter-20261025-frontend-unification" }],
+    });
+    expect(model.filtered).toBe(1);
+    expect(model.lifecycles).toEqual([]);
+  });
+
+  test("the detail states unavailable instead of no compass, no summary and zero plans", () => {
+    const detail = renderDetail(degraded, null);
+    expect(detail).toContain("execution unavailable");
+    expect(detail).not.toContain("no compass");
+    expect(detail).not.toContain("no summary recorded");
+    expect(detail).not.toContain("0 plans");
   });
 });
 

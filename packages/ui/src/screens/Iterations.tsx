@@ -48,8 +48,6 @@ export type IterationsCopy = {
   noCompass: string;
   /** Said in place of every execution fact when the execution overlay could not be read. */
   executionUnavailable: string;
-  /** The plan fallback when the overlay is unread: membership is known, status is not. */
-  plansUnavailable: (total: number) => string;
   /** Said in the execution column when no workflow is registered. */
   noExecution: string;
   notStarted: string;
@@ -123,9 +121,7 @@ export function Iterations(props: IterationsProps) {
       cellClass: "t-num",
       headerClass: "t-num",
       render: (row) => (
-        <span>
-          {row.executionUnavailable ? copy.plansUnavailable(row.plansTotal) : copy.plansProgress(row.plansDone, row.plansTotal)}
-        </span>
+        <span>{row.executionUnavailable ? copy.executionUnavailable : copy.plansProgress(row.plansDone, row.plansTotal)}</span>
       ),
     },
   ];
@@ -135,13 +131,13 @@ export function Iterations(props: IterationsProps) {
   const meta = (row: IterationRow) =>
     [
       row.executionUnavailable ? copy.executionUnavailable : row.executionLifecycle,
-      row.compassStatus ?? copy.noCompass,
+      row.compassStatus ?? (row.executionUnavailable ? copy.executionUnavailable : copy.noCompass),
       row.gatePosition === null
         ? row.executionUnavailable
           ? copy.executionUnavailable
           : copy.noCompass
         : copy.gateStep(row.gatePosition.step, row.gatePosition.of),
-      row.executionUnavailable ? copy.plansUnavailable(row.plansTotal) : copy.plansProgress(row.plansDone, row.plansTotal),
+      row.executionUnavailable ? copy.executionUnavailable : copy.plansProgress(row.plansDone, row.plansTotal),
       row.startedAt,
     ]
       .filter((part): part is string => part !== null && part !== "")
@@ -159,7 +155,9 @@ export function Iterations(props: IterationsProps) {
         <div className="screen-meta">
           <span data-ms-count="">{copy.totalMeta(model.total)}</span>
           <span aria-hidden="true">·</span>
-          <span data-ms-active="">{copy.activeMeta(activeCount)}</span>
+          <span data-ms-active="">
+            {model.executionUnavailable ? copy.executionUnavailable : copy.activeMeta(activeCount)}
+          </span>
           <span aria-hidden="true">·</span>
           <span>{copy.headNote}</span>
         </div>

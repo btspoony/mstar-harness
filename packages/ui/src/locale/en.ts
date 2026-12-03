@@ -396,8 +396,6 @@ export const en = {
     noExecution: "No execution",
     /** Said in place of every execution fact when the execution overlay could not be read. */
     executionUnavailable: "execution unavailable",
-    /** Plan membership is known without the overlay; the statuses are not. */
-    plansUnavailable: (total: number) => `${total} ${total === 1 ? "plan" : "plans"} · execution unavailable`,
     plansProgress: (done: number, total: number) => `${done}/${total} plans`,
   },
 
