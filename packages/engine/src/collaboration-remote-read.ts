@@ -251,11 +251,11 @@ export async function openRemoteReadView(
         snapshot: completeness === "unavailable" ? null : snapshotOf(row.snapshot_json, selected.localProjectId),
       });
     }
-    // A fresh or rebuilt cache holds no `projects` row: the admitted observation carries the
-    // provider-backed identity, and that evidence is what the identity is derived from. A stored
-    // row always wins — a local registration is the more specific record when both exist.
-    for (const [projectId, identity] of projectIdentitiesFromEvidence(projects)) {
-      if (!projectRows.has(projectId)) projectRows.set(projectId, identity);
+    // The current admitted observation is provider authority: it supplies the identity for a fresh
+    // cache (no `projects` row at all) and overrides a retained row the provider has since changed.
+    // A row survives only where no current observation proves an identity.
+    for (const [projectId, identity] of projectIdentitiesFromEvidence(projects, projectRows)) {
+      projectRows.set(projectId, identity);
     }
     const evidence = [...projects.values()];
     return {
@@ -966,16 +966,34 @@ export type RemoteProjectIdentity = Readonly<{
 }>;
 
 /**
- * The project identities the admitted observations themselves prove, keyed by
- * project id. An observation's `project.identity` is provider-backed evidence, so
- * a cache that holds no local `projects` row can still answer what the selected
- * project is — without inventing a title, a lifecycle or a revision.
+ * One observation's own evidence proof, without throwing: the SAME completeness,
+ * freshness and traversal-age conditions every required remote read enforces.
+ * A snapshot that does not clear them proves no current identity.
+ */
+function currentEvidence(entry: RemoteProjectEvidence): boolean {
+  return (
+    entry.snapshot !== null &&
+    entry.completeness === "complete" &&
+    entry.freshness === "fresh" &&
+    entry.asOfFresh
+  );
+}
+
+/**
+ * The project identities the CURRENT admitted observations prove, merged over the
+ * identities a retained cache row carries. Provider identity is authoritative in
+ * remote mode and a remote project write is refused, so a retained row cannot
+ * outvote a newer observation (an active row becomes archived when the provider
+ * says so); a row stands only where no current observation proves one. Neither
+ * source invents a title, a lifecycle or a revision.
  */
 export function projectIdentitiesFromEvidence(
   evidence: ReadonlyMap<string, RemoteProjectEvidence>,
+  retained: ReadonlyMap<string, RemoteProjectIdentity> = new Map(),
 ): Map<string, RemoteProjectIdentity> {
-  const identities = new Map<string, RemoteProjectIdentity>();
+  const identities = new Map<string, RemoteProjectIdentity>(retained);
   for (const entry of evidence.values()) {
+    if (!currentEvidence(entry)) continue;
     const identity = entry.snapshot?.project.identity;
     if (identity === undefined) continue;
     identities.set(entry.projectId, {
@@ -987,6 +1005,20 @@ export function projectIdentitiesFromEvidence(
     });
   }
   return identities;
+}
+
+/**
+ * One selected project's CURRENT provider identity, or `null` when its observation
+ * carries none. Evidence that is missing, partial, unavailable or stale refuses
+ * through `requireRemoteProjects` — an expired observation never proves an
+ * identity the provider may have changed, and the gap propagates to the caller
+ * instead of being flattened into "no such project".
+ */
+export function currentProjectIdentity(view: RemoteReadView, projectId: string): RemoteProjectIdentity | null {
+  const evidence = requireRemoteProjects(view, [projectId])[0];
+  if (evidence === undefined) return null;
+  const identity = projectIdentitiesFromEvidence(view.projects).get(projectId);
+  return identity ?? null;
 }
 
 /**

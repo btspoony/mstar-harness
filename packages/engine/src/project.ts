@@ -737,17 +737,6 @@ function projectRow(db: StoreDb, projectId: string): ProjectIdentity | null {
   };
 }
 
-function observationGap(error: unknown): boolean {
-  if (!(error instanceof StoreError)) return false;
-  const code = String(error.code);
-  return (
-    code === "remote.unavailable" ||
-    code === "remote.effect-conflict" ||
-    code === "collaboration.observation-incomplete" ||
-    code === "collaboration.observation-stale"
-  );
-}
-
 /**
  * One project identity row, or `null` when the project is not registered. The
  * collaboration `projects` table is project authority in every mode; a remote
@@ -774,17 +763,12 @@ export async function readProjectIdentity(context: StoreContext, projectId: stri
           "Project existence is not proven by a new selector while the old binding stays active; complete the reviewed remote bind and retry. Nothing was read as authority.",
       );
     }
-    // A selection proves the project is IN SCOPE, never what it is: only a collaboration
-    // `projects` row carries a title and a lifecycle. Without one the answer is an explicit
-    // absence (an unreadable evidence lane is an unproven identity, not a new one).
-    const { openRemoteReadView, remoteProjectIdentities } = await import("./collaboration-remote-read.js");
-    let identity;
-    try {
-      identity = remoteProjectIdentities(await openRemoteReadView(context), [id])[0];
-    } catch (error) {
-      if (!observationGap(error)) throw error;
-    }
-    if (identity === undefined) return null;
+    // A selection proves the project is IN SCOPE, never what it is: the identity is the CURRENT
+    // provider observation (or a retained row it does not contradict). Expired, partial or absent
+    // evidence propagates its own gap — an unproven identity is never reported as a current one.
+    const { currentProjectIdentity, openRemoteReadView } = await import("./collaboration-remote-read.js");
+    const identity = currentProjectIdentity(await openRemoteReadView(context), id);
+    if (identity === null) return null;
     return {
       projectId: id,
       title: identity.title,

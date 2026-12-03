@@ -9,8 +9,35 @@
  *
  * Run with `bun test packages/engine/src/plan-document-join.test.ts`.
  */
-import { describe, expect, test } from "bun:test";
-import { documentForPlan, type DocumentIdentityDTO } from "./store-read.js";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, describe, expect, test } from "bun:test";
+import { documentForPlan, registeredPlanDocument, type DocumentIdentityDTO } from "./store-read.js";
+import type { StoreContext } from "./store-db.js";
+
+const ROOT = mkdtempSync(join(tmpdir(), "mstar-plan-join-"));
+
+afterAll(() => {
+  rmSync(ROOT, { recursive: true, force: true });
+});
+
+/** A temp checkout whose harness holds a real plans root. */
+function workspace(name: string): { context: StoreContext; root: string } {
+  const root = realpathSync(mkdtempSync(join(ROOT, name)));
+  const harness = join(root, ".mstar");
+  mkdirSync(harness, { recursive: true });
+  writeFileSync(join(root, ".gitignore"), ".mstar/\n");
+  execFileSync("git", ["init", "-q"], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  return { context: { harnessDir: harness }, root };
+}
+
+function writePlan(context: StoreContext, relative: string, title: string): void {
+  const absolute = join(context.harnessDir, relative);
+  mkdirSync(dirname(absolute), { recursive: true });
+  writeFileSync(absolute, `---\nplan_id: ${title}\ntitle: ${title}\nstatus: Todo\n---\n\n# ${title}\n`);
+}
 
 const COMMIT = "c".repeat(40);
 
@@ -39,5 +66,39 @@ describe("execution plan document join", () => {
   test("a frozen path that no discovered document holds is an explicit absence", () => {
     expect(documentForPlan(CANDIDATES, "docs/plans/removed/delivery.md")).toBeNull();
     expect(documentForPlan(undefined, SHIPPED.path)).toBeNull();
+  });
+
+  test("a registered plan file resolves its own document among duplicate basenames", () => {
+    const { context } = workspace("duplicate");
+    writePlan(context, "plans/drafts/delivery.md", "Draft delivery");
+    writePlan(context, "plans/shipped/delivery.md", "Shipped delivery");
+
+    const shipped = registeredPlanDocument(context, "plans/shipped/delivery.md");
+    const draft = registeredPlanDocument(context, "plans/drafts/delivery.md");
+
+    expect(shipped?.title).toBe("Shipped delivery");
+    expect(draft?.title).toBe("Draft delivery");
+    expect(shipped?.sha256).not.toBe(draft?.sha256);
+    // Discovery indexes both by basename; the registered path is what tells them apart.
+    expect(documentForPlan([draft!, shipped!], null)).toBeNull();
+  });
+
+  test("a process-local plan resolves from its registered file even with no Git-backed pin", () => {
+    const { context } = workspace("process-local");
+    writePlan(context, "plans/local-only.md", "Local only");
+
+    const document = registeredPlanDocument(context, "plans/local-only.md");
+
+    expect(document?.title).toBe("Local only");
+    // Untracked: the plan is not Git-proven, and no pin is consulted to find it.
+    expect(document?.commit).toBeNull();
+  });
+
+  test("a registered file outside the plans root answers absence instead of another document", () => {
+    const { context } = workspace("outside");
+    writePlan(context, "plans/real.md", "Real");
+
+    expect(registeredPlanDocument(context, "docs/readme.md")).toBeNull();
+    expect(registeredPlanDocument(context, "plans/missing.md")).toBeNull();
   });
 });

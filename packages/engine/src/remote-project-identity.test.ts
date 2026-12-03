@@ -13,6 +13,7 @@
 import { describe, expect, test } from "bun:test";
 import { remoteObserveDocumentSchema } from "./remote-documents.js";
 import {
+  currentProjectIdentity,
   projectIdentitiesFromEvidence,
   remoteMilestoneNames,
   remoteProjectIdentities,
@@ -70,6 +71,7 @@ function evidence(
   options: {
     milestones?: Array<typeof MILESTONE>;
     completeness?: "complete" | "partial";
+    freshness?: "fresh" | "expired";
     identity?: typeof IDENTITY;
     issues?: Record<string, unknown>[];
   } = {},
@@ -89,8 +91,8 @@ function evidence(
     asOf: "2026-12-03T10:00:00Z",
     completeness,
     code: completeness === "complete" ? null : "remote.observation.partial",
-    freshness: "fresh",
-    asOfFresh: true,
+    freshness: options.freshness ?? "fresh",
+    asOfFresh: (options.freshness ?? "fresh") === "fresh",
     snapshot,
   };
 }
@@ -231,5 +233,38 @@ describe("remote project identity", () => {
       { projectId: PROJECT, project: null, openIssues: 1 },
       { projectId: beta, project: null, openIssues: 0 },
     ]);
+  });
+
+  test("a newer provider observation overrides a conflicting retained row", () => {
+    const retainedActive: RemoteProjectIdentity = {
+      id: PROJECT,
+      title: "Alpha delivery",
+      description: "the alpha project",
+      lifecycle: "active",
+      revision: 4,
+    };
+    const read = view(new Map([[PROJECT, retainedActive]]), [evidence(PROJECT, { identity: { ...IDENTITY, lifecycle: "archived" } })]);
+
+    // The merge the read path performs: the current observation wins, archived included.
+    expect(projectIdentitiesFromEvidence(read.projects, read.projectRows).get(PROJECT)?.lifecycle).toBe("archived");
+    expect(currentProjectIdentity(read, PROJECT)?.lifecycle).toBe("archived");
+    // A retained row proves an identity only where no current observation contradicts it.
+    expect(projectIdentitiesFromEvidence(new Map(), new Map([[PROJECT, retainedActive]])).get(PROJECT)?.lifecycle).toBe("active");
+  });
+
+  test("an expired observation propagates its gap instead of proving a current identity", () => {
+    const retained: RemoteProjectIdentity = { id: PROJECT, title: "Alpha delivery", description: null, lifecycle: "active", revision: 4 };
+    const read = view(new Map([[PROJECT, retained]]), [evidence(PROJECT, { freshness: "expired" })]);
+
+    expect(() => currentProjectIdentity(read, PROJECT)).toThrow(/\[collaboration\.observation-stale\]/);
+    // The expired snapshot's identity is never applied over the retained row.
+    expect(projectIdentitiesFromEvidence(read.projects, read.projectRows).get(PROJECT)).toEqual(retained);
+  });
+
+  test("partial evidence propagates its gap instead of proving a current identity", () => {
+    const read = view(new Map(), [evidence(PROJECT, { completeness: "partial" })]);
+
+    expect(() => currentProjectIdentity(read, PROJECT)).toThrow(/\[collaboration\.observation-incomplete\]/);
+    expect(projectIdentitiesFromEvidence(read.projects)).toEqual(new Map());
   });
 });
