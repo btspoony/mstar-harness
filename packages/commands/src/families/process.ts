@@ -329,15 +329,24 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const pathKey = (value: string) => {
     try { return fs.realpathSync(value); } catch { return path.resolve(value); }
   };
+  const deliveryPathKeys = new Set(snapshots.flatMap((snapshot) => typeof snapshot.delivery_worktree_path === "string" && snapshot.delivery_worktree_path !== "" ? [pathKey(snapshot.delivery_worktree_path)] : []));
   /**
    * Fresh worktree inventory of THIS repository: canonical path → checked-out
    * short branch, `null` = detached. Phase partitioning must read the live
-   * checkout state, never the recorded delivery path alone.
+   * checkout state, never the recorded delivery path alone. A failed read is
+   * not evidence of "attached": it refuses, because the phase (and the
+   * removal it approves) cannot be proven without positive evidence.
    */
   const probeWorktreeBranches = async (): Promise<Map<string, string | null>> => {
+    let raw: string;
+    try {
+      raw = await git(invocation, ["worktree", "list", "--porcelain"], main.root);
+    } catch (error) {
+      throw new Error(`cannot read the live worktree inventory (${error instanceof Error ? error.message : String(error)}), so the delivery checkout phase cannot be proven; inspect the repository and rerun mstar worktree cleanup.`);
+    }
     const inventory = new Map<string, string | null>();
     let current: string | undefined;
-    for (const line of (await gitProbe(invocation, ["worktree", "list", "--porcelain"], main.root)).split(/\r?\n/)) {
+    for (const line of raw.split(/\r?\n/)) {
       if (line.startsWith("worktree ")) {
         current = line.slice("worktree ".length);
         inventory.set(pathKey(current), null);
@@ -346,6 +355,17 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       }
     }
     return inventory;
+  };
+  /**
+   * One checkout's phase from a SUCCESSFUL inventory: a recorded delivery path
+   * is "detached" only on positive evidence (`null` branch line); a missing
+   * entry is "absent" (unknown), never attached.
+   */
+  const classifyPhase = (ref: string, inventory: ReadonlyMap<string, string | null>): "detached" | "attached" | "absent" => {
+    const key = pathKey(ref);
+    const branch = inventory.get(key);
+    if (branch === undefined) return "absent";
+    return deliveryPathKeys.has(key) ? (branch === null ? "detached" : "attached") : "attached";
   };
   const assertedPaths = new Set((input.worktree ?? []).map(pathKey));
   const ownerKey = (owner: { workflowId: string; planId?: string | null }) => JSON.stringify(owner);
@@ -513,9 +533,8 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const provisional = planWorktreeCleanup(selected, facts);
   const doomedRefs = new Set(provisional.filter((row) => row.verdict === "remove").map((row) =>
     row.kind === "local-branch" ? `refs/heads/${row.ref}` : row.kind === "remote-branch" ? `refs/remotes/${row.ref}` : ""));
-  const deliveryPaths = new Set(snapshots.flatMap((snapshot) => typeof snapshot.delivery_worktree_path === "string" && snapshot.delivery_worktree_path !== "" ? [pathKey(snapshot.delivery_worktree_path)] : []));
   for (const record of records) {
-    if (record.branch !== null || record.isMain || !deliveryPaths.has(pathKey(record.path))) continue;
+    if (record.branch !== null || record.isMain || !deliveryPathKeys.has(pathKey(record.path))) continue;
     const head = await gitProbe(invocation, ["rev-parse", "--verify", "HEAD^{commit}"], record.path);
     const containingRefs = head === "" ? [] : (await gitProbe(invocation, ["for-each-ref", "--contains", head, "--format=%(refname)"], main.root)).split(/\r?\n/).filter(Boolean);
     record.deliveryTipProven = head !== "" && containingRefs.some((ref) => !doomedRefs.has(ref));
@@ -534,8 +553,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   // base: a branch-attached checkout of that base, or the recorded DETACHED
   // delivery checkout whose HEAD is the delivery head ref. Defer those
   // worktrees until the branch waves are done.
-  const evidenceCheckoutPaths = new Set(snapshots.flatMap((snapshot) => typeof snapshot.delivery_worktree_path === "string" && snapshot.delivery_worktree_path !== "" ? [pathKey(snapshot.delivery_worktree_path)] : []));
-  const deferred = new Set(plan.filter((row) => row.kind === "worktree" && row.verdict === "remove" && (evidenceCheckoutPaths.has(pathKey(row.ref)) || records.some((wt) => wt.path === row.ref && wt.branch !== null && evidenceBaseBranches.has(wt.branch)))).map(({ ref }) => ref));
+  const deferred = new Set(plan.filter((row) => row.kind === "worktree" && row.verdict === "remove" && (deliveryPathKeys.has(pathKey(row.ref)) || records.some((wt) => wt.path === row.ref && wt.branch !== null && evidenceBaseBranches.has(wt.branch)))).map(({ ref }) => ref));
   for (const row of plan) if (row.kind === "worktree" && row.verdict === "remove" && !deferred.has(row.ref) && !records.find((wt) => wt.path === row.ref)?.isMain) {
     await git(invocation, ["worktree", "remove", row.ref], main.root);
   }
@@ -648,20 +666,27 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const removalData = removalRefresh.data;
   const removalPlan = isPlainObject(removalData) && Array.isArray(removalData.decisions) ? removalData.decisions as CleanupDecision[] : [];
   if (isPlainObject(removalData) && Array.isArray(removalData.probeNotes)) probeNotes.push(...removalData.probeNotes.filter((note): note is string => typeof note === "string"));
-  const deliveryPathKeys = new Set(snapshots.flatMap((snapshot) => typeof snapshot.delivery_worktree_path === "string" && snapshot.delivery_worktree_path !== "" ? [pathKey(snapshot.delivery_worktree_path)] : []));
   const deferredRows = removalPlan.filter((row) => row.kind === "worktree" && deferred.has(row.ref));
   // Partition on the FRESH Git inventory, never the recorded path alone: a
-  // recorded delivery path whose checkout is still branch-attached is an
-  // ATTACHED deferred checkout (phase 1), not a detached delivery checkout.
-  const isDetachedDelivery = (ref: string, inventory: ReadonlyMap<string, string | null>): boolean =>
-    deliveryPathKeys.has(pathKey(ref)) && inventory.get(pathKey(ref)) === null;
+  // recorded delivery path is a detached delivery checkout only on POSITIVE
+  // detached evidence; a branch-attached one (and any ordinary checkout) is an
+  // attached deferred checkout of phase 1, and a path the inventory no longer
+  // lists refuses instead of being routed by a negative observation.
   const phaseInventory = await probeWorktreeBranches();
   // Phase 1 — attached deferred checkouts first, then the branch waves their
   // removal unlocks, to a bounded fixed point. A holding ref that is only
   // protected because it is checked out must be deleted (or kept) BEFORE the
   // detached delivery tip is proven: otherwise the proof counts a ref this
   // run later deletes.
-  const attachedRows = deferredRows.filter((row) => row.verdict === "remove" && !isDetachedDelivery(row.ref, phaseInventory));
+  const attachedRows: CleanupDecision[] = [];
+  for (const row of deferredRows) {
+    if (row.verdict !== "remove") continue;
+    const phase = classifyPhase(row.ref, phaseInventory);
+    if (phase === "absent") {
+      throw new Error(`cannot prove the worktree phase for "${row.ref}": it is not in the live worktree inventory; inspect the checkout and rerun mstar worktree cleanup.`);
+    }
+    if (phase === "attached") attachedRows.push(row);
+  }
   for (const row of attachedRows) await git(invocation, ["worktree", "remove", row.ref], main.root);
   let postPlan: CleanupDecision[] = [];
   if (attachedRows.length > 0) {
@@ -684,7 +709,12 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       if (isPlainObject(postData) && Array.isArray(postData.probeNotes)) probeNotes.push(...postData.probeNotes.filter((note): note is string => typeof note === "string"));
       let progressed = false;
       const inventory = await probeWorktreeBranches();
-      for (const row of postPlan) if (row.kind === "worktree" && row.verdict === "remove" && !isDetachedDelivery(row.ref, inventory)) {
+      for (const row of postPlan) if (row.kind === "worktree" && row.verdict === "remove") {
+        const phase = classifyPhase(row.ref, inventory);
+        if (phase === "absent") {
+          throw new Error(`cannot prove the worktree phase for "${row.ref}": it is not in the live worktree inventory; inspect the checkout and rerun mstar worktree cleanup.`);
+        }
+        if (phase !== "attached") continue; // a detached delivery checkout belongs to the final phase
         await git(invocation, ["worktree", "remove", row.ref], main.root);
         progressed = true;
       }
@@ -702,7 +732,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   const detachedPlan = isPlainObject(detachedData) && Array.isArray(detachedData.decisions) ? detachedData.decisions as CleanupDecision[] : [];
   if (isPlainObject(detachedData) && Array.isArray(detachedData.probeNotes)) probeNotes.push(...detachedData.probeNotes.filter((note): note is string => typeof note === "string"));
   const detachedInventory = await probeWorktreeBranches();
-  const detachedRows = detachedPlan.filter((row) => row.kind === "worktree" && deferred.has(row.ref) && isDetachedDelivery(row.ref, detachedInventory));
+  const detachedRows = detachedPlan.filter((row) => row.kind === "worktree" && deferred.has(row.ref) && classifyPhase(row.ref, detachedInventory) === "detached");
   for (const row of detachedRows) if (row.verdict === "remove") await git(invocation, ["worktree", "remove", row.ref], main.root);
   return ok("worktree.cleanup", { workflow: input.workflow, dryRun: false, decisions: [...plan, ...secondPlan, ...finalPlan, ...deferredRows, ...postPlan, ...detachedRows], probeNotes: [...new Set(probeNotes)] });
 }

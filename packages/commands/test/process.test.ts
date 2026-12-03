@@ -611,6 +611,33 @@ describe("process command family", () => {
     expect(git(["show-ref", "--verify", `refs/heads/${branch}`], delivery)).toBeTruthy();
   });
 
+  test("cleanup refuses when the live worktree inventory fails at partition time", async () => {
+    const { ctx, repo, attached, delivery, harness } = await orderingFixture();
+    // Fail ONLY the auxiliary partition read, after removalRefresh approved
+    // both worktrees while the local and tracking refs protect the tip.
+    let lists = 0;
+    let failed = false;
+    ctx.effects.spawn = async (request) => {
+      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "list" && request.argv[3] === "--porcelain") {
+        lists += 1;
+        if (lists === 5) {
+          failed = true;
+          return { exitCode: 128, signal: null, stdout: "", stderr: "worktree list failed" };
+        }
+      }
+      return spawnProcess(request);
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-b", harness, allWorkflows: true, remote: true, apply: true }, { ...ctx, cwd: repo });
+    expect(failed).toBe(true);
+    expect(result.status, JSON.stringify(result)).toBe("refused");
+    expect(result.message).toContain("live worktree inventory");
+    // Nothing was removed, and both holding refs survive.
+    expect(existsSync(attached)).toBe(true);
+    expect(existsSync(delivery)).toBe(true);
+    expect(git(["show-ref", "--verify", "refs/heads/feature/a"], repo)).toBeTruthy();
+    expect(git(["rev-parse", "--verify", "refs/remotes/origin/feature/a"], repo)).toBeTruthy();
+  });
+
   test("cleanup refuses a remote ref discovered after the candidate inventory instead of looping", async () => {
     const { ctx, repo, attached, harness } = await orderingFixture({ lateRemote: true });
     const attachedRef = realpathSync(attached);
