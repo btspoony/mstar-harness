@@ -1084,15 +1084,25 @@ export function remoteMilestones(view: RemoteReadView, projectId: string, milest
 
 /**
  * see packages/engine/src/store-read.ts - the remote arm of the milestone-name
- * read: `remoteProjectList` gives the project order and `remoteMilestones` the
- * order inside each project. A selected project without a `projects` row has no
- * identity, so it contributes no named milestones.
+ * read. Milestone names come from the admitted EVIDENCE of each selected
+ * project, keyed by the project id the selection and the snapshot agree on: a
+ * collaboration `projects` row is identity, not evidence, so its absence must
+ * not hide milestones the snapshot proves. The order is the stored title when a
+ * row exists and the project id otherwise, so it stays deterministic either
+ * way; genuinely incomplete evidence (missing, partial, unavailable or stale)
+ * refuses through `requireRemoteProjects` instead of reading as an empty list.
  */
 export function remoteMilestoneNames(view: RemoteReadView): MilestoneNamesRead {
+  const evidence = requireRemoteProjects(view);
+  const titleOf = (projectId: string): string => view.projectRows.get(projectId)?.title ?? projectId;
+  const ordered = [...evidence].sort((left, right) => {
+    const a = titleOf(left.projectId);
+    const b = titleOf(right.projectId);
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
   return {
-    milestones: remoteProjectList(view).items.flatMap(({ project }) => {
-      if (project === null) return [];
-      return remoteMilestones(view, project.id).milestones.map((milestone) => ({ projectId: project.id, name: milestone.name }));
-    }),
+    milestones: ordered.flatMap((entry) =>
+      remoteMilestones(view, entry.projectId).milestones.map((milestone) => ({ projectId: entry.projectId, name: milestone.name })),
+    ),
   };
 }

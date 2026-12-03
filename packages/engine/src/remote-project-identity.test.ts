@@ -12,6 +12,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
+  remoteMilestoneNames,
   remoteProjectIdentities,
   remoteProjectListItem,
   remoteProjectList,
@@ -29,11 +30,23 @@ const SCOPE = {
   projectId: "33333333-3333-4333-8333-333333333333",
 };
 
-function evidence(projectId: string): RemoteProjectEvidence {
+const MILESTONE = {
+  milestoneId: "milestone-1",
+  name: "First delivery",
+  effortSessions: 3,
+  status: "active" as const,
+  ordinal: 0,
+  revision: 1,
+  createdAt: "2026-12-01T00:00:00Z",
+  updatedAt: "2026-12-03T00:00:00Z",
+};
+
+function evidence(projectId: string, options: { milestones?: Array<typeof MILESTONE>; completeness?: "complete" | "partial" } = {}): RemoteProjectEvidence {
+  const completeness = options.completeness ?? "complete";
   const snapshot = {
     asOf: "2026-12-03T10:00:00Z",
-    coverage: { kind: "complete" as const },
-    project: { projectId, head: null, binding: SCOPE, milestones: [] },
+    coverage: completeness === "complete" ? { kind: "complete" as const } : { kind: "partial" as const, stream: "issues", nextCursor: null, code: "remote.observation.partial" },
+    project: { projectId, head: null, binding: SCOPE, milestones: options.milestones ?? [] },
     issues: [],
   } as unknown as RemoteSnapshot;
   return {
@@ -42,8 +55,8 @@ function evidence(projectId: string): RemoteProjectEvidence {
     journalIssueId: "44444444-4444-4444-8444-444444444444",
     revision: 3,
     asOf: "2026-12-03T10:00:00Z",
-    completeness: "complete",
-    code: null,
+    completeness,
+    code: completeness === "complete" ? null : "remote.observation.partial",
     freshness: "fresh",
     asOfFresh: true,
     snapshot,
@@ -51,7 +64,10 @@ function evidence(projectId: string): RemoteProjectEvidence {
 }
 
 /** One selected project's cache lane; `projectRows` empty means the lane holds no such row (or no table). */
-function view(projectRows: ReadonlyMap<string, RemoteProjectIdentity>): RemoteReadView {
+function view(
+  projectRows: ReadonlyMap<string, RemoteProjectIdentity>,
+  evidenceRows: RemoteProjectEvidence[] = [evidence(PROJECT)],
+): RemoteReadView {
   return {
     repoKey: "repo-key",
     storeId: "store-id",
@@ -59,8 +75,8 @@ function view(projectRows: ReadonlyMap<string, RemoteProjectIdentity>): RemoteRe
     selectorCommit: "a".repeat(40),
     generation: 2,
     phase: "active",
-    projectIds: [PROJECT],
-    projects: new Map([[PROJECT, evidence(PROJECT)]]),
+    projectIds: evidenceRows.map((row) => row.projectId),
+    projects: new Map(evidenceRows.map((row) => [row.projectId, row])),
     projectRows,
     revision: 3,
   };
@@ -106,5 +122,27 @@ describe("remote project identity", () => {
 
     expect(() => remoteProjectListItem(read, "p-other")).toThrow(/\[remote\.scope-mismatch\]/);
     expect(remoteProjectIdentities(read, ["p-other"])).toEqual([]);
+  });
+
+  test("admitted milestones are still named when the lane holds no project row", () => {
+    const read = view(new Map(), [evidence(PROJECT, { milestones: [MILESTONE] })]);
+
+    expect(remoteMilestoneNames(read)).toEqual({ milestones: [{ projectId: PROJECT, name: "First delivery" }] });
+    // The identity stays absent: evidence proves milestones, never a project row.
+    expect(remoteProjectListItem(read, PROJECT)).toBeNull();
+    expect(remoteProjectIdentities(read, [PROJECT])).toEqual([]);
+  });
+
+  test("an archived project row keeps its identity while its milestones are named", () => {
+    const read = view(new Map([[PROJECT, STORED]]), [evidence(PROJECT, { milestones: [MILESTONE] })]);
+
+    expect(remoteMilestoneNames(read)).toEqual({ milestones: [{ projectId: PROJECT, name: "First delivery" }] });
+    expect(remoteProjectListItem(read, PROJECT)?.project?.lifecycle).toBe("archived");
+  });
+
+  test("incomplete evidence refuses the milestone read instead of answering an empty list", () => {
+    const read = view(new Map(), [evidence(PROJECT, { milestones: [MILESTONE], completeness: "partial" })]);
+
+    expect(() => remoteMilestoneNames(read)).toThrow(/\[collaboration\.observation-incomplete\]/);
   });
 });
