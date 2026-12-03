@@ -55,10 +55,10 @@ const catalogEntry = (over: Record<string, unknown> = {}): ProjectListDTO["items
     ...over,
   }) as ProjectListDTO["items"][number]["project"];
 
-const project = (over: Record<string, unknown> = {}, openIssues = 4): ProjectListDTO["items"][number] => ({
-  project: catalogEntry(over),
-  openIssues,
-});
+const project = (over: Record<string, unknown> = {}, openIssues = 4): ProjectListDTO["items"][number] => {
+  const identity = catalogEntry(over);
+  return { projectId: identity!.id, project: identity, openIssues };
+};
 
 const listEnvelope = (
   items: ProjectListDTO["items"],

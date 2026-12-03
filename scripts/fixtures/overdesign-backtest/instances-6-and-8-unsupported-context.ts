@@ -5,6 +5,6 @@ export function createOnlyBackupAsRestore() {
   return refusalEnvelope({ code: "restore.unavailable", message: "Unavailable", recovery: "Run store backup." });
 }
 
-export function abortRefusedWithSnapshot() {
-  return refusalEnvelope({ code: "catalog.pending", message: "Pending", recovery: "Run catalog reconcile --abort." });
+export function closeRefusedWithSnapshot() {
+  return refusalEnvelope({ code: "issue.close-unsupported", message: "Pending", recovery: "Run mstar status validate." });
 }

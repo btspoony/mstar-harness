@@ -683,6 +683,6 @@ test("missing-header refusal directs to new registration, not adoption", async (
   expectAdoptionRefusal(
     refused,
     "[execution.adoption-refused] workflow wf-command has no header to adopt; register the workflow through the supported workflow registration route",
-    "The missing header cannot be adopted; create/register a new workflow through `mstar workflow register` with a valid catalog selection.",
+    "The missing header cannot be adopted; create/register a new workflow through `mstar workflow register` with a plan document it can read.",
   );
 });
