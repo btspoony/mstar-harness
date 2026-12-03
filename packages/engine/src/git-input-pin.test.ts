@@ -148,14 +148,21 @@ describe("freezeGitInputs", () => {
     expect(refusalCode(() => freezeGitInputs(plain, ["a.md"]))).toBe("git-input-pin.commit-unavailable");
   });
 
-  test("pins through a symlinked checkout root", () => {
+  test("pins absolute and relative inputs through a symlinked checkout root", () => {
     const root = repository("symlinked");
-    write(root, "docs/spec.md", "# Spec\n");
+    write(root, "docs/a.md", "a\n");
+    write(root, "docs/b.md", "b\n");
     commitAll(root);
     const alias = join(ROOT, "symlinked-alias");
     symlinkSync(root, alias);
 
-    expect(freezeGitInputs(alias, ["docs/spec.md"])).toEqual(freezeGitInputs(root, ["docs/spec.md"]));
+    const canonical = freezeGitInputs(root, ["docs/b.md", "docs/a.md"]);
+    expect(freezeGitInputs(alias, ["docs/a.md", "docs/b.md"])).toEqual(canonical);
+    // An absolute input under the alias spelling is rewritten to the checkout,
+    // not refused.
+    expect(freezeGitInputs(alias, [join(alias, "docs/b.md"), join(alias, "docs/a.md")])).toEqual(canonical);
+    // An absolute input already under the canonical root stays as written.
+    expect(freezeGitInputs(alias, [join(root, "docs/a.md"), "docs/b.md"])).toEqual(canonical);
   });
 
   test("replays to the same pin while the commit and inputs are unchanged", () => {
