@@ -17,6 +17,7 @@ const MILESTONES = { projectId: 'proj-1', milestones: [], issues: [], unassigned
 const PROJECTS = {
   items: [
     {
+      projectId: 'proj-1',
       project: { id: 'proj-1', title: 'Project One', description: null, lifecycle: 'active' },
       openIssues: 1,
     },

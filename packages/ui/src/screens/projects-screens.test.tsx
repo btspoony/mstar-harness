@@ -54,8 +54,9 @@ const catalogEntry = (over: Record<string, unknown> = {}) =>
   }) as ProjectListDTO["items"][number]["project"];
 
 const identityRow = (over: Record<string, unknown> = {}) => {
+  const project = catalogEntry(over);
   const model = projectListModel({
-    data: { items: [{ project: catalogEntry(over), openIssues: 4 }], total: 1 },
+    data: { items: [{ projectId: project.id, project, openIssues: 4 }], total: 1 },
     projection,
   });
   if (model.rows.kind !== "populated") throw new Error("the list fixture must populate");
@@ -224,8 +225,8 @@ const renderDetail = (
 
 describe("Projects list — the facts of §8.2", () => {
   const items = [
-    { project: catalogEntry(), openIssues: 14 },
-    { project: catalogEntry({ id: "_default", title: "_default", description: null, lifecycle: "active" }), openIssues: 0 },
+    { projectId: "engine", project: catalogEntry(), openIssues: 14 },
+    { projectId: "_default", project: catalogEntry({ id: "_default", title: "_default", description: null, lifecycle: "active" }), openIssues: 0 },
   ];
   const html = renderList(items);
 
