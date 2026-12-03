@@ -2569,14 +2569,24 @@ export const MIGRATION_25_SQL = `
  * re-prepares every schema object to check for references, and a fenced
  * collaboration cutover leaves the legacy `issues` triggers pointing at the
  * project tables it dropped, so that rewrite is refused with a bare
- * `SQL logic error` and the whole upgrade rolls back. Rename/create/insert/drop
- * leaves those untouched objects alone and yields the same shape.
+ * `SQL logic error` (or `no such table: main.project_milestones` when the engine
+ * re-parses the trigger) and the whole upgrade rolls back. Rename/create/insert/
+ * drop leaves the untouched objects alone and yields the same shape.
  *
- * A fenced store missing the project tables: see packages/engine/src/collaboration-cutover.test.ts
+ * A store whose `project_milestones` table is gone has no use for the triggers
+ * that reference it — every `issues` write through them already fails — so they
+ * are dropped first, and only in that case: with the table present the triggers
+ * stay exactly as the applied migration left them.
+ *
+ * see packages/engine/src/collaboration-cutover.test.ts
  */
 function prepareDeliveryHeadRef(db: StoreDb): void {
   const columns = db.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: unknown }>;
   if (!columns.some((column) => column.name === "branch_integration")) return;
+  if (!tableNamesOn(db).has("project_milestones")) {
+    db.exec("drop trigger if exists issues_milestone_project_insert");
+    db.exec("drop trigger if exists issues_milestone_project_update");
+  }
   db.exec(`
 create table projection_workflows_v25(
   generation integer not null,

@@ -1629,6 +1629,16 @@ values ('incomplete-op', 'incomplete-hash', '{"verdict":"upgraded","importedIds"
     } finally {
       fenced.close();
     }
+    const seeded = new DatabaseSync(join(context.harnessDir, "store.db"));
+    try {
+      expect(
+        (seeded.prepare(
+          "select name from sqlite_master where type='trigger' and name like 'issues_milestone_project_%' order by name",
+        ).all() as Array<{ name: string }>).map((row) => row.name),
+      ).toEqual(["issues_milestone_project_insert", "issues_milestone_project_update"]);
+    } finally {
+      seeded.close();
+    }
 
     expect(await upgradeStore(context)).toMatchObject({ schemaVersion: MIGRATIONS.length });
 
@@ -1637,6 +1647,11 @@ values ('incomplete-op', 'incomplete-hash', '{"verdict":"upgraded","importedIds"
       expect(
         after.prepare("select count(*) as n from sqlite_master where type='table' and name='project_milestones'").get(),
       ).toEqual({ n: 0 });
+      expect(
+        after.prepare(
+          "select name from sqlite_master where type='trigger' and name in ('issues_milestone_project_insert','issues_milestone_project_update') order by name",
+        ).all(),
+      ).toEqual([]);
     } finally {
       after.close();
     }

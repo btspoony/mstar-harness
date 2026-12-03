@@ -2736,6 +2736,12 @@ describe("migration 25 - delivery-head-ref", () => {
       expect(terminal.state_json).toBe(terminalJson);
       const columns = (upgraded.db.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: string }>).map((column) => column.name);
       expect(columns).not.toContain("branch_integration");
+      // see packages/engine/src/collaboration-cutover.test.ts — the pre-step repairs only a missing project_milestones, so these triggers stay.
+      expect(
+        (upgraded.db.prepare(
+          "select name from sqlite_master where type='trigger' and name in ('issues_milestone_project_insert','issues_milestone_project_update') order by name",
+        ).all() as Array<{ name: string }>).map((row) => row.name),
+      ).toEqual(["issues_milestone_project_insert", "issues_milestone_project_update"]);
     } finally {
       upgraded.close();
     }
