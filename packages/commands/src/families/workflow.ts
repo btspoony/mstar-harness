@@ -10,7 +10,7 @@ import {
   registerShippedCatalogExecution,
   reopenExecutionWorkflow, resolveProcessHarnessDir, setArtifactStore,
   type ActivationAttestation,
-  type CatalogExecutionWorkflow, type ExecutionIdentity, type ExecutionToken, type WorkflowCompoundOutcome,
+  type ExecutionIdentity, type ExecutionToken, type RegistrationWorkflow, type WorkflowCompoundOutcome,
   type WorkflowDeliveryEvidence, type WorkflowExecutionOperation, type WorkflowExecutionPolicy,
 } from "@mstar-harness/engine";
 import { redactSecrets } from "@mstar-harness/engine/src/audit";
@@ -409,7 +409,7 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
           : code === "execution.header-revision-conflict"
             ? "Run `mstar status validate` and retry with its current header revision, or omit --expect to derive the current revision inside the guarded transaction."
             : code === "execution.adoption-refused" && message.includes("has no header to adopt")
-              ? "The missing header cannot be adopted; create/register a new workflow through `mstar workflow register` with a valid catalog selection."
+              ? "The missing header cannot be adopted; create/register a new workflow through `mstar workflow register` with a plan document it can read."
               : code === "execution.adoption-refused" && message.includes("already registered")
                 ? "Run `mstar status workflow-close --workflow <id> --reason <text>` through the existing registered-workflow close path under the ACTIVE coordinator holder's binding."
                 : code === "execution.adoption-refused" && message.includes("already has a terminal-adoption record")
@@ -861,7 +861,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
             code: "command.invalid-input",
             exitCode: 2,
             message: `project takes one value on this command; a plan workflow records one project register id (received ${JSON.stringify(input.project)})`,
-            recovery: "Pass the single project id once (--project <projectId>). Multi-project membership is an iteration surface: register it with repeated `mstar iteration register --project <projectId>`, or add the relation with `mstar catalog link --from-kind iteration --from-id <workflow-id> --relation belongs-to --to-kind project --to-id <project-id>`.",
+            recovery: "Pass the single project id once (--project <projectId>). Multi-project membership is an iteration surface: register it with repeated `mstar iteration register --project <projectId>`.",
           });
         }
         const harnessDir = resolveProcessHarnessDir(context.cwd, input.harness);
@@ -870,7 +870,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
         // flags write the one delivery branch, and the current name wins when
         // both are supplied.
         const branchWork = input.branchWork ?? input.branchSource;
-        const workflow: CatalogExecutionWorkflow = { kind: "plan", workflowId: input.workflow!, options: { harnessDir, plan: { id: input.planId!, title: input.planTitle!, file: input.planFile! }, deliveryKind: input.deliveryKind as never, ...(input.project === undefined ? {} : { project: input.project }), ...(input.branchBase === undefined ? {} : { branchBase: input.branchBase }), ...(branchWork === undefined ? {} : { branchWork }), ...(input.branchTarget === undefined ? {} : { branchTarget: input.branchTarget }), ...(input.completionPolicy === undefined ? {} : { completionPolicy: input.completionPolicy }), ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }) } };
+        const workflow: RegistrationWorkflow = { kind: "plan", workflowId: input.workflow!, options: { harnessDir, plan: { id: input.planId!, title: input.planTitle!, file: input.planFile! }, deliveryKind: input.deliveryKind as never, ...(input.project === undefined ? {} : { project: input.project }), ...(input.branchBase === undefined ? {} : { branchBase: input.branchBase }), ...(branchWork === undefined ? {} : { branchWork }), ...(input.branchTarget === undefined ? {} : { branchTarget: input.branchTarget }), ...(input.completionPolicy === undefined ? {} : { completionPolicy: input.completionPolicy }), ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }) } };
         const identity = withLeafSeat(
           (context.executionIdentity ?? {
             source: context.host === undefined ? "local" : "host",
@@ -1239,11 +1239,10 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
       // a symlinked `--harness` and an external alias onto an in-root compass
       // are accepted, while a genuinely escaping pointer is still refused for a
       // new registration (I-000868, PR #578).
-      // C4: `--project` is repeatable; the first value stays the snapshot's
-      // project record, and every value becomes one `belongs-to` catalog link
-      // through the producer's derived delta.
+      // `--project` is repeatable: the first value stays the snapshot's project
+      // record and every value is recorded on it as the iteration's project set.
       const projects = input.project === undefined ? undefined : Array.isArray(input.project) ? input.project : [input.project];
-      const workflow: CatalogExecutionWorkflow = { kind: "iteration", workflowId: input.workflow, options: { harnessDir, compassRef: input.compassRef, branch: { base: input.branchBase, integration: input.branchIntegration, target: input.branchTargetIteration }, rows: rows as never[], ...(projects === undefined ? {} : { projects }), ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }) } };
+      const workflow: RegistrationWorkflow = { kind: "iteration", workflowId: input.workflow, options: { harnessDir, compassRef: input.compassRef, branch: { base: input.branchBase, integration: input.branchIntegration, target: input.branchTargetIteration }, rows: rows as never[], ...(projects === undefined ? {} : { projects }), ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }) } };
       const identity = withLeafSeat(
         (context.executionIdentity ?? {
           source: context.host === undefined ? "local" : "host",

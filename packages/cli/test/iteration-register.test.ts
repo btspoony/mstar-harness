@@ -256,7 +256,7 @@ describe("mstar iteration register", () => {
       // containment proof decides (PR #578).
       const escaping = runCli(registerArgs(harness, ["--compass-ref", "../outside-compass.md"]));
       expect(escaping.exitCode).toBe(1);
-      expect(message(escaping)).toContain("[catalog.registration-invalid]");
+      expect(envelope(escaping).code).toBe("coordination.invalid-input");
 
       const operation = ["--operation", "op-iteration-register-compass-deleted"];
       const first = runCli(registerArgs(harness, operation));
@@ -276,7 +276,7 @@ describe("mstar iteration register", () => {
       // and the refusal publishes nothing.
       const refused = runCli(registerArgs(harness, ["--operation", "op-iteration-register-compass-deleted-new"]));
       expect(refused.exitCode).toBe(1);
-      expect(message(refused)).toContain("[catalog.registration-invalid]");
+      expect(envelope(refused).code).toBe("coordination.invalid-input");
       expect(await registeredState(harness)).toEqual(before);
     });
   });
@@ -306,14 +306,14 @@ describe("mstar iteration register", () => {
       // A new operation id cannot commit against the dangling alias.
       const refused = runCli(registerArgs(harness, ["--operation", "op-iteration-register-symlink-alias-new"], aliasRef));
       expect(refused.exitCode).toBe(1);
-      expect(message(refused)).toContain("[catalog.registration-invalid]");
+      expect(envelope(refused).code).toBe("coordination.invalid-input");
       expect(await registeredState(harness)).toEqual(before);
 
       // An escaping pointer is still refused, now by the producer's real-path
       // containment proof rather than the transport's lexical check.
       const escaping = runCli(registerArgs(harness, ["--compass-ref", "../outside-compass.md"]));
       expect(escaping.exitCode).toBe(1);
-      expect(message(escaping)).toContain("[catalog.registration-invalid]");
+      expect(envelope(escaping).code).toBe("coordination.invalid-input");
     });
   });
 

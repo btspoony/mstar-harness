@@ -1158,23 +1158,17 @@ export {
   planCatalogImport,
   verifyCatalogImport,
 } from "./catalog-import.js";
-// Catalog execution registration journal: the ONE service that registers an
-// execution (snapshot + root entry) together with its catalog rows, publishes
-// the catalog delta only after the execution registration matches, and
-// recovers or visibly refuses a half-written registration (`mstar catalog
-// reconcile`). ADDITIVE export: the engine package's exports map is the only
-// reachable surface for the CLI transport and for the readers that must
-// refuse a pending operation.
+// Legacy registration-journal recovery: the ONE service that lists, aborts and
+// purges a half-written journal created before the ACTIVE-only cutover.
+// ADDITIVE export: the engine package's exports map is the only reachable
+// surface for the CLI transport and for the readers that must refuse a pending
+// operation.
 export type {
   CatalogExecutionAbort,
   CatalogExecutionBinding,
   CatalogExecutionBindingKind,
-  CatalogExecutionCatalogDelta,
   CatalogExecutionKind,
   CatalogExecutionPhase,
-  CatalogExecutionReceipt,
-  CatalogExecutionRequest,
-  CatalogExecutionWorkflow,
   CatalogRegistrationErrorCode,
   PendingCatalogRegistration,
   PurgeCatalogRegistrationReceipt,
@@ -1188,15 +1182,29 @@ export {
   readCatalogRevisions,
   purgeCatalogRegistration,
 } from "./catalog-registration.js";
+export {
+  assertRegisteredCompassDocument,
+  assertRegisteredPlanDocuments,
+  canonicalRegistrationIdentity,
+  normalizeIterationPlanPaths,
+  resolveRegistrationPlan,
+  validateRegistrationRequest,
+  workflowEntryOf,
+  type RegistrationKind,
+  type RegistrationPlan,
+  type RegistrationReceipt,
+  type RegistrationRequest,
+  type RegistrationWorkflow,
+} from "./execution-registration-request.js";
 export { registerShippedCatalogExecution } from "./execution-registration.js";
-// §7 the ACTIVE registration route: the ONE verb that publishes a reviewed
-// catalog delta together with the execution lifecycle it registers.
-// `registerShippedCatalogExecution` (execution-registration.ts) composes onto
-// the atomic `commitExecutionRegistration`, deriving the root creation token
-// and catalog revision internally; identity is transport-resolved. The
-// journaled file-registration route and its `prepared` phase are retired —
-// recovery for legacy journals is `catalog reconcile --abort` /
-// `catalog purge-registration`, never adoption.
+// Section 7 the ACTIVE registration route: the ONE verb that publishes the
+// execution lifecycle it registers — header, registry membership, plan rows,
+// sealed frozen inputs and the operation receipt. `registerShippedCatalogExecution`
+// (execution-registration.ts) composes onto the atomic
+// `commitExecutionRegistration`, deriving the root creation token internally;
+// identity is transport-resolved. No document registry, delta, binding or
+// revision is written: `prepare` freezes Git inputs and documents are read from
+// Git directly.
 export { commitExecutionRegistration } from "./execution-registration.js";
 // §5 the single source READ adapter: one read transaction, an exact
 // workflow/plan address and the token of the scope that was actually read
