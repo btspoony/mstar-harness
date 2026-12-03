@@ -85,9 +85,12 @@ describe("host-state store domain", () => {
   test("a schema- or content-refused store answers unavailable with its own cause and unchanged content", async () => {
     const { context, handle } = await fresh("refused-read");
     recordDshStatusEmission(context, "s", "/cwd", 4, "kept");
-    // A hole in the recorded migrations (version 4 dropped, later ones kept) is
-    // an observable schema verdict with its own recovery — never the no-row answer.
-    handle.db.exec("delete from schema_version where version = 4");
+    // see packages/engine/src/store-db.ts
+    handle.db
+      .prepare(
+        "insert into schema_version(version, name, checksum, applied_at) values (2, 'retired-generation', 'x', '2026-12-04T00:00:00Z')",
+      )
+      .run();
     handle.close();
     // ONE raw connection, held across the read: a read-only open cannot create
     // the journal a WAL store needs, so the snapshot connection is the store's
@@ -97,7 +100,7 @@ describe("host-state store domain", () => {
       const before = logicalContentOf(reader, "s", "/cwd");
       expect(readDshStatusEmission(context, "s", "/cwd")).toMatchObject({
         kind: "unavailable",
-        reason: expect.stringContaining("store.schema-drift"),
+        reason: expect.stringContaining("store.schema-unsupported"),
       });
       // The refused read is a READ: it may not bump the shared revision nor
       // touch the emission row. The failure names the element that moved.

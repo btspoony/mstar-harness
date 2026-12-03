@@ -333,7 +333,7 @@ describe("execution-registration", () => {
       status: "running",
       phase: PREPARE_PHASE,
       compass_ref: "delivery-compass.md",
-      branch: { base: "main", integration: `iteration/${iterationId}`, target: "main" },
+      branch: { base: "main", target: "main" },
     });
     const rowId = `${iterationId}-plan`;
     const sealed = await sealedInput(fixture.context, rowId, iterationId);

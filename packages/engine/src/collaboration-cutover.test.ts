@@ -37,7 +37,6 @@ import {
 } from "./store-activation.js";
 import { readHarnessVersion } from "./core.js";
 
-import { historicalStore } from "./store-migration-fixtures.js";
 import {
   MIGRATIONS,
   initializeStore,
@@ -45,14 +44,9 @@ import {
   readAppliedMigrations,
   readCollaborationFence,
   readStoreAuthority,
-  upgradeStore,
   validateAppliedMigrations,
   type StoreContext,
 } from "./store-db.js";
-
-const PRE_FLOOR_SCHEMA = MIGRATIONS.find((migration) => migration.name === "milestone-effort-sessions")!.version - 1;
-
-const PRE_RELOCATION_SCHEMA = MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version - 1;
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "mstar-collab-cutover-")));
 const HOME = join(ROOT, "home");
