@@ -4,7 +4,7 @@
 
 - `iteration-start` interactive direction lock via the bundled `grill-me`, the host Plan-mode Phase 1 path and `pause` semantics — start-specific
 - `iteration-loop`「Do not Read `skills/grill-me/SKILL.md`」— loop 专属
-- `iteration-loop` session todo `phase-1-autonomous-start`（Boot → compass `locked` + integration branch pushed）— loop 专属
+- `iteration-loop` session todo `phase-1-autonomous-start`（Boot → compass `locked` + detached delivery worktree recorded）— loop 专属
 
 命令正文经一行指针引用本文件，不重复定义以下 invariants / preflight / todos / STOP。
 

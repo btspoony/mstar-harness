@@ -171,7 +171,7 @@ PM 在需要持久化追踪时：
 - **PR target**：全部 Plans、各 plan 的 compound、与 iteration-close（specs/ADR 提升）完成后，向显式 `target_branch` 提 PR（窄例外见 Assignment front matter `branch_policy`）。
 - **Standalone development plan**：单 plan 交付不经迭代集成序列——交付分支上完成 compound disposition（步骤 → **`mstar-knowledge/references/compound-workflow.md`**）后向显式 target 提交 PR，PR 身份（repo/head/target）在提交时记录；序列与语义 → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`（迭代序列不变，见上）。
 - Git 操作与 QC 单一 `HEAD` → **`mstar-branch-worktree`**。
-- ACTIVE workflow 行（DB）登记顶层 `branch.base`（`iteration_base_branch`）/ `branch.target`（`target_branch`）/ `branch.integration`（`spec_integration_branch`），以及 plan 行 `metadata.spec_integration_branch` / `merge_target` → **`mstar-artifacts`**。
+- ACTIVE workflow 行（DB）登记顶层 `branch.base`（`iteration_base_branch`）/ `branch.target`（`target_branch`），首次 accepted layer 后还有 `delivery.head_ref` / `delivery_worktree_path`；plan 行携带 `metadata.iteration_refs`、`primary_spec` 等普通来源事实 → **`mstar-artifacts`**。
 
 **解析顺序**（`mstar-iteration` §2.3）：workflow 执行行 `branch` anchors → compass frontmatter → 向用户确认。**禁止**因仓库默认分支名为 `main`/`master` 就自动采用。
 

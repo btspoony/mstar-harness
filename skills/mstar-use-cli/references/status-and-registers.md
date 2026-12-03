@@ -52,7 +52,7 @@ Enumeration reflects what exists: listing a kind prints its stored keys, one per
 
 ## Protected document writes
 
-Use the supported lifecycle action for the current authority, not a raw protected-document replacement recipe. Root/snapshot/session files and retired residual registers have no live replacement writer. A digest or `absent` is historical information, not a mandatory mutation flag or consumed byte-CAS token. Current semantic validation, native transactions/CAS, numeric revisions, active execution tokens and genuine business integration exclusion remain separate requirements; there is no application file/directory mutex.
+Use the supported lifecycle action for the current authority, not a raw protected-document replacement recipe. Root/snapshot/session files and retired residual registers have no live replacement writer. A digest or `absent` is historical information, not a mandatory mutation flag or consumed byte-CAS token. Current semantic validation, native transactions/CAS, numeric revisions, active execution tokens and genuine delivery merge exclusion remain separate requirements; there is no application file/directory mutex.
 
 ## Lifecycle close
 

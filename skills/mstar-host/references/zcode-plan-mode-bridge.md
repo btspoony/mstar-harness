@@ -29,7 +29,7 @@ Host plan approval (`ExitPlanMode`) is **not** Morning Star **Done** (gate → c
 
 ## `mstar-iteration` Phase 1
 
-For iteration Phase 1, the shared core overrides early formal dual-write: one session carrier → §1.2.5 package prototype feedback/current-design approval → §1.3 drafts → selected product/architect Review & Edit → mandatory writer last. Design approval is not `ExitPlanMode` implementation permission. If Plan mode disallows package writes or needed invoke, retain pending steps in the carrier and use normal **`ExitPlanMode`** to resume **prototype preparation only**, not product implementation or approval of an unseen design. Reload `mstar-harness-core` + **`zcode.md`** and resume PM orchestration on the same paths; formal Review / integration still obey host approval. Autonomous opt-in retains a prototype without routine human sign-off.
+For iteration Phase 1, the shared core overrides early formal dual-write: one session carrier → §1.2.5 package prototype feedback/current-design approval → §1.3 drafts → selected product/architect Review & Edit → mandatory writer last. Design approval is not `ExitPlanMode` implementation permission. If Plan mode disallows package writes or needed invoke, retain pending steps in the carrier and use normal **`ExitPlanMode`** to resume **prototype preparation only**, not product implementation or approval of an unseen design. Reload `mstar-harness-core` + **`zcode.md`** and resume PM orchestration on the same paths; formal Review and the delivery-worktree step still obey host approval. Autonomous opt-in retains a prototype without routine human sign-off.
 
 ## Enforcement
 

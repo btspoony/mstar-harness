@@ -1,4 +1,4 @@
-# Phase 2: Autonomous Execute — per-plan loop + integration worktree + lease
+# Phase 2: Autonomous Execute — per-plan loop + delivery worktree + lease
 
 > Loaded by `mstar-iteration` SKILL.md on the **execute / resume** route, and by the Phase 2+ command layer. **Read `mstar-harness-core` first.** Entry = §2.0 五道闸全过；continuous execution / push 纪律（§2.6）的 SSOT 仍在 `mstar-iteration` SKILL.md。
 
@@ -10,16 +10,16 @@ Field semantics → `mstar-artifacts/references/status-and-residuals.md`; public
 command layer；`iteration-start` ends before this）. Defaults are **hard** unless the current turn
 explicitly waives via Assignment `Worktree mode: waived` (or equivalent user
 instruction), within the limited scope in § Waiver; main residency and the
-dedicated integration checkout remain mandatory. `Plan parallelism: serial` is **not** a waiver — it only forces
+dedicated delivery checkout remain mandatory. `Plan parallelism: serial` is **not** a waiver — it only forces
 serial cross-plan **implement** scheduling while checkout isolation, atomic coordination
-and workflow-wide serial integration safety remain required.
+and workflow-wide serial delivery-merge safety remain required.
 
-Phase 1 Review & Edit may edit uncommitted docs on the primary checkout under the Prepare policy (bounded exception; the main worktree never switches branch). The integration-worktree safety gate
-starts at **Phase 2 entry** — Phase 1 did walk §2.3's integration-worktree checklist once at its end (`iteration-start`'s integration-branch step, which carries the `phase-1-lock` marker), but the gate those steps guard opens only when Phase 2's per-plan loop begins.
+Phase 1 Review & Edit may edit uncommitted docs on the primary checkout under the Prepare policy (bounded exception; the main worktree never switches branch). The delivery-worktree safety gate
+starts at **Phase 2 entry** — Phase 1 did walk §2.3's delivery-worktree checklist once at its end (`iteration-start`'s delivery-worktree step), but the gate those steps guard opens only when Phase 2's per-plan loop begins.
 
-**Phase scope**：本参考仅约束 **Phase 2**（含 serial integration merge 与「control root / integration worktree 禁止产品编辑 / 每 plan feature worktree」）。已发布 layer 的 merge-ready 修复同样 **不**直接在 integration checkout 上改——产品修复走独立 fix feature worktree，review 后由该 PR 的单一 pusher merge 回它的 layer ref，coordinator 再串行写入 integration 并向上层传播 → **`mstar-iteration/references/pr-stack.md`**「Propagation」，修复边界 → **`mstar-roles/references/project-manager/pr-delivery.md`**「Fix boundary」。
+**Phase scope**：本参考仅约束 **Phase 2**（含 serial delivery merge 与「control root / delivery worktree 禁止产品编辑 / 每 plan feature worktree」）。已发布 layer 的 merge-ready 修复同样 **不**直接在 delivery checkout 上改——产品修复走独立 fix feature worktree，review 后由该 PR 的单一 pusher merge 回它的 layer ref，coordinator 再串行推进交付线并向上层传播 → **`mstar-iteration/references/pr-stack.md`**「Propagation」，修复边界 → **`mstar-roles/references/project-manager/pr-delivery.md`**「Fix boundary」。
 
-This Phase owns the complete per-plan dispatch loop: entry checks, session todos, backlog, integration branch/checkout management, isolated implementation, QC, PM Acceptance, real serial merge, direct Done and dispatch-first discipline. Read §2.0–§2.5 and the workflow merge-exclusion guidance below before iteration execution.
+This Phase owns the complete per-plan dispatch loop: entry checks, session todos, backlog, delivery line/checkout management, isolated implementation, QC, PM Acceptance, real serial merge, direct Done and dispatch-first discipline. Read §2.0–§2.5 and the workflow merge-exclusion guidance below before iteration execution.
 
 **Findings cleanup（默认）**：Phase 2 Assignment 默认 **`Findings cleanup: allow-residual`**；open finding 先经 `mstar plan issue-add` 捕获为 store issue，再离 InReview，并披露 id / issue severity / 跟踪位置。`zero-residual` 为显式 opt-in；清理与披露权威 → **`mstar-artifacts`**「Findings cleanup modes」。project register 无条件退役为迁移历史。
 
@@ -30,14 +30,14 @@ This Phase owns the complete per-plan dispatch loop: entry checks, session todos
 1. ACTIVE `execution_plans` 至少一条 plan `status` ≠ `Done`，且 `execution_registry` 含该 iteration（经 `mstar status validate` / `mstar plan show` 读取）
 2. **Pre-implement gate = GO**：plan 已 locked、tasks ready（见 `mstar-phase-gates`）
 3. 用户意图为 **continue Autonomous Execute**（推进迭代 Execute、继续 per-plan 循环等）
-4. **Branch metadata gate:** verify the `--entry` branch-metadata fact (workflow `branch.base` / `branch.target` / `branch.integration` registered) and require at least one active plan's `metadata.spec_integration_branch`; resolve missing facts through §2.3. Missing → **STOP**; never default to `main` / `master` (default-branch prohibition → **`mstar-branch-worktree`** § Git 功能分支门禁（业务仓库）).
-5. **Worktree and concurrent-write safety:** establish a separate integration checkout and distinct feature checkouts before writable dispatch; verify the `--entry` main-residency and recorded-integration-checkout facts. Record missing or corrected source branch/worktree through ordinary prepare. Execution state is read/written through public verbs against control `{HARNESS_DIR}/store.db`; authored plans, Assignments, iteration package, SDD and append-only `notes.jsonl` use absolute control paths. Leaf Assignments include absolute feature `worktree_path`, `working_branch`, control `plan_path` and `sdd_dir`. Shared coordination writes use the control DB transaction/CAS authority; independent writable tasks use L1/L2 isolation. Missing gitignored plans in a feature checkout never justify waiver. Serial scheduling does not waive checkout isolation; integration merges always remain serial.
+4. **Branch metadata gate:** verify the `--entry` branch-metadata fact (workflow `branch.base` / `branch.target` registered, and no ACTIVE plan row carrying the retired `metadata.spec_integration_branch` / `metadata.merge_target`); resolve missing facts through §2.3. Missing → **STOP**; never default to `main` / `master` (default-branch prohibition → **`mstar-branch-worktree`** § Git 功能分支门禁（业务仓库）).
+5. **Worktree and concurrent-write safety:** establish a separate delivery checkout and distinct feature checkouts before writable dispatch; verify the `--entry` main-residency and recorded-delivery-checkout facts. Record missing or corrected source branch/worktree through ordinary prepare. Execution state is read/written through public verbs against control `{HARNESS_DIR}/store.db`; authored plans, Assignments, iteration package, SDD and append-only `notes.jsonl` use absolute control paths. Leaf Assignments include absolute feature `worktree_path`, `working_branch`, control `plan_path` and `sdd_dir`. Shared coordination writes use the control DB transaction/CAS authority; independent writable tasks use L1/L2 isolation. Missing gitignored plans in a feature checkout never justify waiver. Serial scheduling does not waive checkout isolation; delivery merges always remain serial.
 
-> **Engine-check pointer:** `mstar worktree check --workflow <id> --entry` owns the workflow-entry facts (branch metadata, main residency, recorded integration checkout, merge-lease state — the engine-enforced subset only); per-plan L1 uses `mstar worktree check --workflow <id> --plan <plan-id>`. `mstar-branch-worktree` owns the L1/L2 isolation callout. These checks do not confer row authority.
+> **Engine-check pointer:** `mstar worktree check --workflow <id> --entry` owns the workflow-entry facts (branch metadata, main residency, recorded delivery checkout, merge-lease state — the engine-enforced subset only); per-plan L1 uses `mstar worktree check --workflow <id> --plan <plan-id>`. `mstar-branch-worktree` owns the L1/L2 isolation callout. These checks do not confer row authority.
 
 任一 false → **stop**。Phase 1 / Prepare 未完成 → 先完成 Phase 1 或 per-plan Prepare，再进入本 Phase。
 
-**Resume with every row Done:** when the compass `PR stack` record shows fewer published layers than `branch.integration` holds, the resume does not enter these five gates or implement admission, and does not jump to iteration-close: it runs the delivery-only recovery — first reconcile that unpublished reviewed range against the exact refs, so the range published is the range those refs hold; then any plan whose compound disposition is not yet recorded completes it, with its tracked output committed to `branch.integration` and its outcome recorded in the plan's `## Review Gate Summary`, and any disposition already recorded is verified: its tracked output is committed on `branch.integration` when that capture produced tracked changes — an uncommitted capture is completed again — while a recorded no-change disposition is itself sufficient; the range is then measured again and published per `pr-stack.md`「Layer」「Sizing」「Opening」— then continues to the all-Done transition.
+**Resume with every row Done:** when the compass `PR stack` record shows fewer published layers than the accepted delivery line holds, the resume does not enter these five gates or implement admission, and does not jump to iteration-close: it runs the delivery-only recovery — first reconcile that unpublished reviewed range against the exact refs, so the range published is the range those refs hold; then any plan whose compound disposition is not yet recorded completes it, with its tracked output committed on the delivery line (the plan's layer ref) and its outcome recorded in the plan's `## Review Gate Summary`, and any disposition already recorded is verified: its tracked output is committed on the delivery line when that capture produced tracked changes — an uncommitted capture is completed again — while a recorded no-change disposition is itself sufficient; the range is then measured again and published per `pr-stack.md`「Layer」「Sizing」「Opening」— then continues to the all-Done transition.
 
 ## 2.1 Session todos（派发前设护栏）
 
@@ -55,71 +55,64 @@ Phase/gate 转换按 **`mstar-host`**「Phase-transition todo refresh (host-agno
 
 1. 读 `mstar-artifacts`；经 `mstar status validate` / `mstar plan show` 读取执行行与 DB 根 register
 2. 列出当前权威 `status` ∈ `{Todo, InProgress, InReview, Blocked}` 的 plan（优先级：`InProgress` → `InReview` → `Todo` → unblock `Blocked`）
-3. 读 workflow `branch.base` / `branch.target` 与 plan `metadata.spec_integration_branch` / `merge_target` / `primary_spec`
+3. 读 workflow `branch.base` / `branch.target` / `delivery.head_ref` 与 plan `metadata.primary_spec`
 
-## 2.3 Branch anchors + integration branch + integration worktree（Phase 2 入口）
+## 2.3 Branch anchors + delivery worktree（Phase 2 入口）
 
-本节的 integration-worktree checklist **也被 Phase 1 路线复用**（`iteration-start` 的 integration-branch 步骤）—— 在该路线上它承载 `phase-1-lock` marker，且**不**触发 `phase-2-entry`。
+本节的 delivery-worktree checklist **也被 Phase 1 路线复用**（`iteration-start` 的 delivery-worktree 步骤），且在该路线上**不**触发 `phase-2-entry`。
 
 **Branch anchors 解析顺序**（任一环节缺失则 STOP，**禁止**默认 `main`/`master`；门禁与例外 → **`mstar-branch-worktree`** § Git 功能分支门禁（业务仓库））：
 
-1. ACTIVE workflow 执行行 → `branch.base` / `branch.target` / `branch.integration`；plan 行 → `metadata.spec_integration_branch`
-2. 若缺字段 → 读当前 compass frontmatter 同名键：优先 `{ITERATION_DIR}/<iteration-id>/delivery-compass.md`，否则 legacy flat compass
+1. ACTIVE workflow 执行行 → `branch.base` / `branch.target`；首次 accepted layer 之后还有 `delivery.head_ref` 与 `delivery_worktree_path`（plan 行只携带 `metadata.iteration_refs`）
+2. 若缺字段 → 读当前 compass frontmatter 的 `iteration_base_branch` / `target_branch`：优先 `{ITERATION_DIR}/<iteration-id>/delivery-compass.md`，否则 legacy flat compass
 3. compass 有值而当前权威无值 → 经受守卫公共 workflow 动词处理（Prepare 注册/修订见 Phase 1 §1.5）；没有合法修订路径则升级，不手写状态。
 4. 仍缺 → 向用户确认 base / PR target；**不得**因 `git symbolic-ref refs/remotes/origin/HEAD` 指向 `main` 就自动采用
-5. 所有参与本轮迭代的 active plan **必须**解析到**同一** `spec_integration_branch`；不一致 → **STOP**
+5. 各 plan 的 feature branch 从当前 delivery head ref 分出（尚无 accepted layer 时从注册 `branch.base`）；`delivery.head_ref` 是唯一串行合并点，只由 completion 前进，**不**接受手工指定或 anchor repair
 
-**Integration worktree（所有模式 — HARD）**按下方「Integration worktree (Phase 2 entry)」checklist 执行（integration 分支不存在时**必须**从记录的 base 创建，命令见下方）。
+**Delivery worktree（所有模式 — HARD）**按下方「Delivery worktree (Phase 2 entry) + control root」checklist 建立并记录：它是一个 **detached** checkout（绝不挂分支），HEAD 跟随交付线（`delivery.head_ref`，尚无 accepted layer 时为 `delivery.base_sha` 或注册 base 的 commit）。
 
 **Git 操作（含 `Worktree mode: waived`）**：
 
-1. 在主 checkout 按需 `git fetch` 确认记录的 `iteration_base_branch` 存在；主 checkout 保持记录分支。
-2. 用 `git worktree add <integration-path> <spec_integration_branch>` 建立独立 integration checkout；分支不存在时用 `git worktree add -b <spec_integration_branch> <integration-path> <iteration_base_branch>`。
-3. `git -C <integration-path> branch --show-current` 确认 integration 分支；后续 merge 仅在该 checkout。waiver 仅豁免每 plan feature worktree 默认，不豁免 integration 协调 checkout；产品写入仍须避开主 checkout 和 integration checkout。
+1. 在主 checkout 按需 `git fetch` 确认记录的 `iteration_base_branch` 与交付线 ref 存在；主 checkout 保持记录分支。
+2. 用一个**参数**创建 detached checkout：`git worktree add --detach <delivery-path> '<commit>'`（`<commit>` = 记录的 `delivery.head_ref` tip，否则 `delivery.base_sha`，否则注册 `branch.base` 的 commit）。永不对已存在路径 `worktree add`——那里的 clean checkout 就地 `git -C <delivery-path> checkout --detach '<commit>'`。
+3. `git -C <delivery-path> rev-parse HEAD` 必须等于 `<commit>`；后续 merge 仅在该 checkout。waiver 仅豁免每 plan feature worktree 默认，不豁免 delivery 协调 checkout；产品写入仍须避开主 checkout 和 delivery checkout。
 
-`spec_integration_branch` 是本迭代 plan feature branch 的 merge target。QC merge-base 参照优先用当前权威 workflow `branch.target`（执行行；或 PM 书面指定 base），不无依据写死 `origin/main`。
+Merge 目标就是 `delivery.head_ref`（尚无 accepted layer 时是注册 base 的 commit）。QC merge-base 参照优先用当前权威 workflow `branch.target`（执行行；或 PM 书面指定 base），不无依据写死 `origin/main`。
 
-## Integration worktree (Phase 2 entry) + control root
+## Delivery worktree (Phase 2 entry) + control root
 
-1. Resolve all active plans' `metadata.spec_integration_branch` to the **same**
-   integration branch (STOP if mismatch).
+1. Resolve the starting commit in this order: the recorded `delivery.head_ref`
+   tip, else the pinned `delivery.base_sha`, else the registered `branch.base`
+   commit. Any unresolvable choice → **STOP**; never substitute `main`/`master`.
 2. Resolve the **control root** = the **primary checkout** (main worktree) via
    Git (`readMainWorktree`); verify its attached branch equals the recorded
    **`Main worktree branch`** from the main plan header and is not owned by any
    non-terminal workflow — mismatch → **STOP** (never switch main; never
    substitute `branch.base`).
-3. Create the dedicated **integration worktree**:
-   `git worktree add <path> <spec_integration_branch>` (create the branch from
-   the recorded base first if absent) — a linked checkout **distinct from the
-   main worktree**; never reuse the primary checkout for integration.
-4. 经 `mstar workflow integration-worktree` 记录 canonical absolute repository-root
-   `integration_worktree_path` 到 ACTIVE workflow 执行行（形状以 help 为准）。主 worktree 由 Git 派生，不是该字段。
-5. Verify the recorded integration checkout — exists, on `spec_integration_branch`, working tree clean
-   before merge operations — via the `--entry` integration-checkout fact (`mstar worktree check
+3. Create the dedicated **delivery worktree** as a detached linked checkout
+   distinct from the main worktree:
+   `git worktree add --detach <path> '<starting-commit>'`; never add a worktree
+   over an existing path — detach that existing clean checkout instead. Never
+   reuse the primary checkout for delivery merges and never attach the checkout
+   to a branch.
+4. 经 `mstar workflow delivery-worktree` 记录 canonical absolute repository-root
+   `delivery_worktree_path` 到 ACTIVE workflow 执行行（形状以 help 为准）。主 worktree 由 Git 派生，不是该字段。
+5. Verify the recorded delivery checkout — exists, detached (no attached branch), HEAD at the recorded
+   delivery line and working tree clean before merge operations — via the `--entry` delivery-checkout fact (`mstar worktree check
    --workflow <id> --entry`).
 6. 从 **control root** 解析协调面：所有协调面产物（ACTIVE authority、authored plans、iteration package、SDD tree、retained notes）都在 `<main-repo-root>/{HARNESS_DIR}/` 下，逐项路径 → **`mstar-conventions`** `mstar-conventions/references/artifact-storage-paths.md`。迁移源 root `status.json` / workflow `snapshot.json` / session envelopes **不是**协调面（runtime consumer 读写被拒）；project `residuals.json` 无条件退役为迁移历史，findings 权威始终是 store issues。
-7. **Phase 1 route — push the branch.** Push the newly created
-   `spec_integration_branch` (`git push -u origin <branch>` — upstream setup
-   only). Phase 1 writes only default-gitignored paths: compass / plans / the
-   `<iteration-id>/` package; the global `{SPECS_DIR}` is written at Phase 3
-   iteration-close promotion (`phase-3-iteration-close.md` §3.5) and joins the
-   integration branch with the close commit. The branch
-   tip stays at the recorded base, so the pushed remote tip equals the live
-   integration HEAD — the readiness fact the `phase-1-lock` anchor below
-   re-checks. The primary checkout keeps its uncommitted Phase 1 docs, never
-   switches branch, and carries no docs or unrelated user changes into the
-   integration worktree (Phase-1 bounded exception → `phase-1-prepare.md`
-   §1.6).
-   **Every Phase 2 entry — first execute and resume alike, including the first entry after an auto-continued Phase 1 (which has already pushed the branch) — never repeats this push**: verify the checkout instead (branch = `spec_integration_branch`, clean tree, remote tip already equal to the live integration HEAD), do **not** repeat that push here, and do **not** repeat the `phase-1-lock` anchor below — its binding is terminal by then (repeat-call semantics and refusal codes → active host reference). On the Phase 1 route the anchor instead requires that pushed remote tip to equal the live integration HEAD, so it must not be executed before this step's push. When the remote lags and the local integration HEAD already contains the remote tip, perform that one fast-forward push at this gate and re-read: the precondition is restored, not waived. When the two have diverged, **STOP** and reconcile with the remote, never force. Neither case repeats Phase 1's `-u` push, and the recorded local integration merge proof is unchanged.
+7. **Phase 1 route — record the checkout, push nothing.** There is no iteration branch to create or push: the delivery line advances only through plan completion. Phase 1 writes only default-gitignored paths — compass / plans / the `<iteration-id>/` package — while the global `{SPECS_DIR}` is written at Phase 3 iteration-close promotion (`phase-3-iteration-close.md` §3.5) and joins the delivery line with the close commit. The primary checkout keeps its uncommitted Phase 1 docs, never switches branch, and carries no docs or unrelated user changes into the delivery worktree (Phase-1 bounded exception → `phase-1-prepare.md` §1.6).
+   **Every Phase 2 entry — first execute and resume alike, including the first entry after an auto-continued Phase 1 — verifies the recorded checkout instead of creating a second one**: detached (no attached branch), clean tree, and HEAD equal to the recorded delivery line (or its `delivery.base_sha` / registered-base fallback). Realign only by `git checkout --detach '<commit>'` in that clean checkout once a landed layer advanced the line; diverged history is **STOP**, never forced, and there is no upstream ref to reconcile.
 
-The coordinator refreshes the authoritative control-root workflow view before a plan mutation or integration action. Public verbs re-read state and merge exclusion in the DB transaction and check scope CAS. No row claim/release/transfer step is introduced.
+The coordinator refreshes the authoritative control-root workflow view before a plan mutation or delivery-merge action. Public verbs re-read state and merge exclusion in the DB transaction and check scope CAS. No row claim/release/transfer step is introduced.
 
 **Do not** infer `Worktree mode: waived` from a feature worktree's missing gitignored `plans/` → **`mstar-branch-worktree`** § Worktree mode: waived.
 
 <!-- host-hook: phase-1-lock -->
 > Execute the active host reference's `## Host hooks` declaration for `phase-1-lock`; this file defines no host action.
 >
-> **`phase-1-lock` 恰好触发一次**：只在 **Phase 1 路线**、且在 checklist **step 7 的 branch push**（`git push -u` 新建的 `spec_integration_branch`；Phase 1 的写入目标均为 gitignored 本地工件，全局 `{SPECS_DIR}` 在 Phase 3 提升时写入）之后 —— 该 anchor 的就绪合取要求已 push 的 remote tip 等于 live integration HEAD，因此**不得**在 step 7 之前执行。此后任何**再次走过 §2.3 的路线**（Phase 2 entry 首次 execute 或 resume，包括 auto-continue 进入的第一次 Phase 2 entry）都**不**触发它：那时 binding 已 terminal，也**不**需要重新调用（精确的重复调用语义与拒绝码 → active host reference）。
+> **Phase 1 route only, exactly once**: it fires after checklist steps 1–6 left the detached delivery checkout recorded at the registered base commit (there is no branch to push). Any later walk of §2.3 — the first Phase 2 execute or a resume — never re-fires it (repeat semantics → active host reference).
+
 
 ### Atomic coordination writes
 
@@ -127,17 +120,17 @@ The plan/workflow domain writers own the complete read-check-write transaction. 
 
 **Cross-plan parallel safety gate** (including waived): dependencies, independent write ownership and L1/L2 checkout isolation must hold. Writers use the shared control DB transaction/CAS authority; cross-host execution does not bypass that authority. Without that shared coordination authority use `Plan parallelism: serial`. Waiver alone supplies no race authorization.
 
-Before writable dispatch, verify the actual source checkout/branch against ordinary row metadata and the leaf Assignment, not a row holder/session. Never steal another workflow's write or merge claim; direct completion releases only applicable exclusion for its verified attempt. Integration merges always remain serial.
+Before writable dispatch, verify the actual source checkout/branch against ordinary row metadata and the leaf Assignment, not a row holder/session. Never steal another workflow's write or merge claim; direct completion releases only applicable exclusion for its verified attempt. Delivery merges always remain serial.
 
 
 <!-- host-hook: phase-2-entry -->
 > Execute the active host reference's `## Host hooks` declaration for `phase-2-entry`; this file defines no host action.
 >
-> 这是 **Phase 2 execute/resume entry**：§2.0 五道闸与 §2.3 的 branch / worktree 解析之后的第一个 Phase 2 动作，位于 per-plan loop 之前。Phase 1 路线的 `iteration-start` integration-branch 步骤只**复用** §2.3 的 integration-worktree 步骤，**不**触发本 anchor。
+> 这是 **Phase 2 execute/resume entry**：§2.0 五道闸与 §2.3 的 branch / worktree 解析之后的第一个 Phase 2 动作，位于 per-plan loop 之前。Phase 1 路线的 `iteration-start` integration-branch 步骤只**复用** §2.3 的 delivery-worktree 步骤，**不**触发本 anchor。
 
 ## 2.4 Per-plan loop（直到全部 Done）
 
-Cross-plan ready work follows the **Cross-plan parallel safety gate** above, including under an explicit worktree waiver. Integration stays serial. No per-row execution lease/bind/claim qualification exists.
+Cross-plan ready work follows the **Cross-plan parallel safety gate** above, including under an explicit worktree waiver. Delivery merges stay serial. No per-row execution lease/bind/claim qualification exists.
 
 ### Rescheduling checkpoint（主动调度检查点）
 
@@ -156,11 +149,11 @@ Phase 2 缺的不是新调度器，而是一个**具名的重新评估时刻** �
 | `ownership-changed` | Assigned writable paths, source branches or checkout ownership change |
 | `capacity-changed` | Native leaf capacity changes as tasks start or settle |
 
-PR tracker 返回的结果是 `result-settled` 输入之一：只消费一次，把确认的 finding 作为普通 fix 派发给所属 implementer（每 PR head 一个 pusher），并在下一次 integration 更新时按既有 reason 安排传播检查点——不新增第六个 reason，也不把 tracker 报告当成已接受的工作 → `mstar-iteration/references/pr-stack.md`「Tracking」「Propagation」。
+PR tracker 返回的结果是 `result-settled` 输入之一：只消费一次，把确认的 finding 作为普通 fix 派发给所属 implementer（每 PR head 一个 pusher），并在下一次 delivery line advance 时按既有 reason 安排传播检查点——不新增第六个 reason，也不把 tracker 报告当成已接受的工作 → `mstar-iteration/references/pr-stack.md`「Tracking」「Propagation」。
 
-**Integration ref sync**：每次 coordinator 串行写入 `branch.integration`（per-plan merge 与 compound 之后、propagation merge 之后），都在该 checkpoint 结束前把它 fast-forward push 到 upstream，使 Phase 2 entry 的 checkout 前置（remote tip = live integration HEAD）继续成立；**无 force**，non-fast-forward 被拒即 **STOP**，先与 remote 对账，再做任何后续 integration 写入或 layer 发布。该同步独立于 layer 发布、不受 layer size gate 门控：size stop 只停该 layer PR，从不停 integration ref。
+**Delivery line advance**：每次 coordinator 串行 merge 后，结果提交经 `mstar plan complete` 的 `--delivery-base-sha` / `--delivery-result-sha` / `--delivery-layer-ref` 发布为该 plan 的 layer ref，并写入 `delivery.head_ref`；随后把 delivery worktree 对齐到该提交（clean checkout 中 `git checkout --detach <result>`）。交付线没有独立 upstream 同步：push 只按 layer ref 的普通 push cadence（`pr-stack.md`「Opening」）。size stop 只停该 layer PR，从不停已接受的交付线。
 
-**Layer publication**：task-reviewed integration range（含为某个 dependent task 先合入的 earlier batch）可在其 plan 完成前即按 `pr-stack.md`「Layer」「Opening」发布为 layer；landing 仍等该 accountable plan 的 `Done`。发布被停住（size stop、interruption）的 layer，无论其 plan 行状态如何，都在本 checkpoint 对 compass `PR stack` 记录做对账，并在停止条件解除后发布；发布延迟从不延迟独立实现的派发。
+**Layer publication**：task-reviewed delivery range（含为某个 dependent task 先合入的 earlier batch）可在其 plan 完成前即按 `pr-stack.md`「Layer」「Opening」发布为 layer；landing 仍等该 accountable plan 的 `Done`。发布被停住（size stop、interruption）的 layer，无论其 plan 行状态如何，都在本 checkpoint 对 compass `PR stack` 记录做对账，并在停止条件解除后发布；发布延迟从不延迟独立实现的派发。
 
 **决策步骤**（每次 checkpoint 按序执行）：
 
@@ -168,7 +161,7 @@ PR tracker 返回的结果是 `result-settled` 输入之一：只消费一次，
 2. **Select work:** consider ready rows and their local tasks within the selected workflow. Only the primary coordinator changes row/workflow state.
 3. **Exclude unavailable work:** dispatched, already owned, terminal, contract-not-ready or genuinely dependent work. A prerequisite is ready only after its reviewed commit enters the dependent task's assigned base (`mstar-sdd` § Dependent-task readiness). Active leaf scope and `BASE_SHA` remain fixed; revise undispatched work before dispatch.
 4. **Apply constraints:** current user/plan serial policy, native leaf capacity, engine CAS, atomic coordination and L1/L2 isolation. Shared files/session/ledger or missing integration interfaces create serial edges; numbering and unrelated QC/PM Acceptance do not.
-5. **Dispatch the full authorized ready batch:** use native leaf dispatch; no secondary primary PM transport. Only the coordinator's integration merge is serial.
+5. **Dispatch the full authorized ready batch:** use native leaf dispatch; no secondary primary PM transport. Only the coordinator's delivery merge is serial.
 6. **没有有用且已授权动作 → native wait 一次**，并写下真实 wait reason：`dependency` / `ownership` / `capacity` / `user-blocked` / `no-ready-work`。
 
 **结果记录**：正常 PM transcript / ledger 的一行即可 —— checkpoint reason、考虑过的作用域、已派发 ID 或具体 wait / block reason。**禁止**：重复完成投递、tick 计数、「still waiting」报告、对**不变的空 ready 集合**反复自证或重跑同一推理、为保持忙碌而造工作、timer / 轮询循环。等待是合法结论 —— 同一组未变事实**只陈述一次**；只有新事实（显式用户消息、新的已接受结果、dependency / ownership / capacity 观察变化）才重新打开 checkpoint，「turn 结束」不是理由。
@@ -178,7 +171,7 @@ PR tracker 返回的结果是 `result-settled` 输入之一：只消费一次，
 - Native background leaf tasks remain the task transport.
 - Host idle status is not evidence that all tasks/jobs settled; native wait/completion delivery remains host-owned, never a polling loop.
 - Never duplicate owned/running/completed work or change an active assigned base. Checkout names, idle age and terminal labels confer no authority.
-- integration merge 入 `spec_integration_branch` 仍**串行**；跨 plan 并行仍受本节首段跨 plan 安全闸约束。
+- delivery merge 到 `delivery.head_ref` 仍**串行**；跨 plan 并行仍受本节首段跨 plan 安全闸约束。
 - PR tracker 只观察、triage 并报告：本 checkpoint 不让它获得 dispatch、merge 或 waiver 权限，修复仍由所属 implementer 在隔离 fix checkout 中完成。
 - `execution_policy` 取值（如 `serial`）是 accepted-but-opaque：**禁止**描述为引擎强制的线性调度器；实际策略从当前用户 / plan 推导，并保留显式 serial 约束。
 
@@ -198,15 +191,15 @@ PR tracker 返回的结果是 `result-settled` 输入之一：只消费一次，
      7. Release ready dependent tasks without waiting for unrelated tasks; PM alone writes shared progress, and state changes use public verbs.
    - After each accepted Completion Report, the primary coordinator updates the row through `mstar plan progress` and the main plan. Status is `InProgress`, `InReview` or `Blocked`, never `Done`; paths remain within the resolved plan/SDD area. Leaves never write execution state.
 4. **QC → PM Acceptance:** keep InReview; finish SDD task reviews, then independent plan QC tri (inline single-seat exception) and PM-owned acceptance → `mstar-roles/references/project-manager/acceptance.md`. Reports land in `{SDD_DIR}/review/` and durable summaries in the main plan. Capture/disclose findings under the effective cleanup policy; residuals never select another acceptance owner.
-5. **Direct completion after the real serial merge:** from the clean recorded integration checkout on the authoritative workflow's `branch.integration`, record the actual base SHA and explicitly run `git -C <integration-worktree-path> merge --no-ff --no-edit <reviewed-source-sha>` once. Supply QC/PM Acceptance/source-review evidence and `integration: {base_sha, result_sha}` to `mstar plan complete`. The engine verifies the actual checkout, merge/source/review ancestry and result reachability, re-witnesses Git at commit, then atomically writes Done/completion evidence and retains source ownership metadata. It releases only applicable write/merge exclusion. No pre-merge state record or ownership-transfer sequence is required.
-   - The integration merge commit uses the already-configured identity; identity refusal is Blocked, never fabricate or use per-commit identity overrides → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
+5. **Direct completion after the real serial merge:** in the clean detached delivery checkout (`delivery_worktree_path`, HEAD = the recorded delivery line), record the actual base SHA and explicitly run `git -C <delivery-worktree-path> merge --no-ff --no-edit <reviewed-source-sha>` once; create or advance the plan's layer ref `iteration-stack/<workflow-id>/sNN` to that result. Supply QC/PM Acceptance/source-review evidence and the delivery group `--delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref>` to `mstar plan complete`. The engine verifies the layer ref resolves to the result, the result carries exactly the two parents `[base, source]`, the delivery checkout is detached at the recorded line, and merge/source/review ancestry holds; it re-witnesses Git at commit, then atomically writes Done/completion evidence, advances `delivery.head_ref` and retains source ownership metadata. It releases only applicable write/merge exclusion. No pre-merge state record or ownership-transfer sequence is required.
+   - The delivery merge commit uses the already-configured identity; identity refusal is Blocked, never fabricate or use per-commit identity overrides → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
    - On merge conflict, retain InReview and resolve or explicitly abort Git in that same checkout; do not invent Done. After a completed merge, retry complete with the same actual SHAs, never repeat the merge because a response was lost. Exact operation replay does not re-run Git or rewrite timestamps. Missing scope facts use ordinary prepare; actual Git conflicts must be resolved, not suppressed by state edits.
-   - **Completion witness:** the merge completion proves is a real two-parent merge whose second parent is the QC-reviewed source SHA and whose `integration.result_sha` is that resulting merge commit; when earlier batches were already integrated, plan the final batch so this merge still exists, and never record an already-integrated no-op as the merge.
-6. **Per-plan compound:** after `Done`, run the compound disposition (Q1–Q8; `created` / `updated` / reasoned `skipped`) in the integration worktree and record the outcome in the plan's authored `## Review Gate Summary` — the engine completion payload is already written and is not amended. Commit the tracked `{KNOWLEDGE_DIR}` / `CONCEPTS.md` changes to `branch.integration` **only when the capture changed tracked files**; a reasoned `skipped` with no tracked change is satisfied by the recorded outcome and creates no empty commit. Never defer the disposition to iteration-close, and never start the next row before this step finishes.
-7. **Publish the layer**（`mstar-iteration/references/pr-stack.md`「Layer」「Sizing」「Opening」「Tracking」）：命名本 commit 所在的 integration range，然后按该文件的 checkpoint 顺序交付——build probe、size 量测与例外、ref 命名、push 与开 PR 的顺序、`PR stack` 行字段全部由「Sizing」「Opening」「Records」拥有，不在此处复述。本 plan 首个 layer 发布时启动其 PR tracker。量测或发布未完成 → 停在该 layer，不推进它的下一层；其它 plan 的独立 ready 工作照常派发（推迟发布，不推迟实现）。若 compass 里更早的 `Done` plan 仍无 `PR stack` 行，下一次 `plan complete` 以 `coordination.layer-unpublished` 拒绝——行内容可为真实 layer PR、空 range 的 `—`、或已开 aggregate PR（逐 plan 复用，`pr-stack.md`「Records」），补写行后重试同一次 completion。
-   - 这里只 push layer ref；`branch.integration` 的 upstream 同步独立于发布 → § Rescheduling checkpoint「Integration ref sync」。
+   - **Completion witness:** the merge completion proves is a real two-parent merge whose second parent is the QC-reviewed source SHA and whose `delivery.result_sha` is that resulting merge commit; when earlier batches were already integrated, plan the final batch so this merge still exists, and never record an already-integrated no-op as the merge.
+6. **Per-plan compound:** after `Done`, run the compound disposition (Q1–Q8; `created` / `updated` / reasoned `skipped`) in the delivery worktree and record the outcome in the plan's authored `## Review Gate Summary` — the engine completion payload is already written and is not amended. Commit the tracked `{KNOWLEDGE_DIR}` / `CONCEPTS.md` changes and advance the plan's layer ref over them **only when the capture changed tracked files**; a reasoned `skipped` with no tracked change is satisfied by the recorded outcome and creates no empty commit. Never defer the disposition to iteration-close, and never start the next row before this step finishes.
+7. **Publish the layer**（`mstar-iteration/references/pr-stack.md`「Layer」「Sizing」「Opening」「Tracking」）：命名本 commit 所在的 delivery range，然后按该文件的 checkpoint 顺序交付——build probe、size 量测与例外、ref 命名、push 与开 PR 的顺序、`PR stack` 行字段全部由「Sizing」「Opening」「Records」拥有，不在此处复述。本 plan 首个 layer 发布时启动其 PR tracker。量测或发布未完成 → 停在该 layer，不推进它的下一层；其它 plan 的独立 ready 工作照常派发（推迟发布，不推迟实现）。若 compass 里更早的 `Done` plan 仍无 `PR stack` 行，下一次 `plan complete` 以 `coordination.layer-unpublished` 拒绝——行内容可为真实 layer PR 或空 range 的 `—`，补写行后重试同一次 completion。
+   - 这里只 push layer ref；交付线没有独立 upstream 同步（只由 completion 前进）。
 8. **Cross-plan 进度同步**：更新 `{ITERATION_DIR}/<iteration-id>/delivery-compass.md` 的 `## Plans` 表状态列
-9. **Next ready row/wave:** continue from step 1; rows may interleave, while all integration writes remain serial.
+9. **Next ready row/wave:** continue from step 1; rows may interleave, while all delivery merges remain serial.
 
 全部 plan `Done` → **Phase transition gate**（见 `mstar-iteration` SKILL.md **Phase transition gates** 表）：
 
@@ -216,7 +209,7 @@ PR tracker 返回的结果是 `result-settled` 输入之一：只消费一次，
 
 ### Same-round plan cleanup（timing lane 1；merge 成功同轮）
 
-After successful real integration and row Done, recover the owned merged feature/track checkout in the same round; an active parent does not make its Done child ineligible. No per-row execution lease is an admission requirement. Guarded ownership/merge/refusal/order semantics live only in `mstar-branch-worktree`'s cleanup section.
+After the successful real delivery merge and row Done, recover the owned merged feature/track checkout in the same round; an active parent does not make its Done child ineligible. No per-row execution lease is an admission requirement. Guarded ownership/merge/refusal/order semantics live only in `mstar-branch-worktree`'s cleanup section.
 
 ```text
 mstar worktree cleanup --workflow <id> [--harness <path>] [--apply] [--remote] [--worktree <path>] [--all-workflows] [--verbose]
@@ -252,8 +245,8 @@ Iteration Phase 2 附加：
 ## Feature worktree (per plan)
 
 - Each concurrently active plan uses a **distinct** absolute feature-worktree
-  path and dedicated feature branch from `spec_integration_branch`.
-- Row `metadata.worktree_path` MUST differ from the main/control and registered integration checkouts (ACTIVE workflow view).
+  path and dedicated feature branch from the current delivery head ref (the registered `branch.base` commit before the first accepted layer).
+- Row `metadata.worktree_path` MUST differ from the main/control and registered delivery checkouts (ACTIVE workflow view).
 - Record Worktree path and Working branch on the row through prepare when missing or corrected, and match them to actual checkout facts and writable leaf Assignments before dispatch.
 - Product edits run from the feature worktree; authored plans / iteration package /
   SDD use absolute control paths, and state uses public verbs against the control
@@ -269,11 +262,11 @@ Row state writes use coordinator transaction/CAS/receipts and validated source m
 
 ## Multi-plan parallelism
 
-The **Cross-plan parallel safety gate** above applies whether or not `Worktree mode: waived` is in effect: feature checkouts/branches and write ownership remain distinct, waiver never silently authorizes lockless cross-host writes (scope → § Waiver), and integration into `spec_integration_branch` stays serial.
+The **Cross-plan parallel safety gate** above applies whether or not `Worktree mode: waived` is in effect: feature checkouts/branches and write ownership remain distinct, waiver never silently authorizes lockless cross-host writes (scope → § Waiver), and delivery merges into `delivery.head_ref` stay serial.
 
-## Serial integration safety
+## Serial delivery-merge safety
 
-Workflow-wide merge exclusion (`execution_integration_leases`) protects actual concurrent integration writers; it never grants a new per-plan seat. The coordinator verifies the clean recorded integration checkout, performs one explicit merge at a time and supplies the real base/result to direct complete. Existing foreign claims are not stealable by age, idle status or labels. Complete releases the verified attempt's applicable merge claim atomically with Done. A failed/in-flight Git merge remains unresolved until Git is clean and its result is provable; never clear protection or repeat a successful merge to manufacture state.
+Workflow-wide merge exclusion (`execution_integration_leases`) protects actual concurrent delivery writers; it never grants a new per-plan seat. The coordinator verifies the clean recorded delivery checkout, performs one explicit merge at a time and supplies the real base/result to direct complete. Existing foreign claims are not stealable by age, idle status or labels. Complete releases the verified attempt's applicable merge claim atomically with Done. A failed/in-flight Git merge remains unresolved until Git is clean and its result is provable; never clear protection or repeat a successful merge to manufacture state.
 
 
 ## Waiver
@@ -281,13 +274,13 @@ Workflow-wide merge exclusion (`execution_integration_leases`) protects actual c
 Explicit `Worktree mode: waived` (or equivalent user instruction) this turn
 waives **only**:
 
-- Per-plan feature worktree defaults. The dedicated integration coordination
+- Per-plan feature worktree defaults. The dedicated delivery coordination
   checkout remains required; the primary checkout keeps its recorded branch
   and remains the process-SSOT holder via absolute control-root paths.
 
 It does **not** waive the **cross-plan parallel safety gate** above. Coordination remains DB-arbitrated; without the shared control store use serial scheduling. **Prefer serial scheduling when waived**.
 
-Serial policy does not waive checkout isolation, coordinator transaction/CAS or real serial integration safety.
+Serial policy does not waive checkout isolation, coordinator transaction/CAS or real serial delivery-merge safety.
 
 Iteration commands MUST NOT infer waiver from missing worktrees or single-session
 starts. Explicit override this turn only.

@@ -55,7 +55,7 @@ A `direct` entry owns its unit: its View session completes the work and ends und
 
 ## PR feedback ownership (PM only)
 
-- Record the owning dispatched implementer session's host continuation handle alongside its Assignment in the PM Task Board task defined by `mstar-roles/references/project-manager.md` § PM Task Board Contract (Non-Trivial Plan), creating the task when none exists and keeping it aligned with its authoritative plan row; once the PR is opened, link that record to the PR URL/number and branch. This is a host session handle, not an engine coordinator credential. For an aggregate PR, name the delivery implementer and retain the contributing Assignments' owners; PM opening the PR does not make PM its implementer.
+- Record the owning dispatched implementer session's host continuation handle alongside its Assignment in the PM Task Board task defined by `mstar-roles/references/project-manager.md` § PM Task Board Contract (Non-Trivial Plan), creating the task when none exists and keeping it aligned with its authoritative plan row; once the PR is opened, link that record to the PR URL/number and branch. This is a host session handle, not an engine coordinator credential. Name the delivery implementer and retain the contributing Assignments' owners; PM opening the PR does not make PM its implementer.
 - If checking the PR/branch's Assignment records, PM Task Board/status records and any available host dispatch history verifies that no implementer was ever assigned to the PR, first satisfy the existing plan-scope preflight and dispatch preconditions: for a harness-active non-hotfix flow, prepare/attach the main plan and register its workflow/plan row through `mstar-roles/references/project-manager/plan-management.md` before dispatch; existing hotfix and no-plan boundaries remain governed by `mstar-phase-gates` and `mstar-harness-core`. Then make a first-time Assignment through normal delegation and record that session as owner in the PM Task Board task, creating it when none exists and keeping it aligned with its authoritative plan row under the board contract above, with the PR URL/number, branch and host continuation handle. No prior handle or owner-unavailable disposition is required in this case. Incomplete history, human PR authorship or a single missing record does not prove that the PR was never assigned; if this cannot be confirmed, follow recovery below, as for a previously assigned owner with a missing handle.
 - After PR opening, route CI failures and actionable review findings back to that owning session with the failed job/log excerpt or finding reference, current head, `working_branch` (or `branch_policy`), absolute `worktree_path` for the authorized fix checkout and bounded fix/verification scope. Resolve branch/checkout under the delivery path's fix-site rules, not a stale implementation Assignment. Use the active host's message/resume operation for the same session; a matching role name is not the same owner. PM coordinates and integrates, never implements the repair or starts a new implementer/session to replace the available owner. A first-time assignment for a distinct specialist evidence task is not owner replacement; it does not transfer PR repair ownership. Review-seat freshness does not replace the fix owner.
 - Only replace an owner that has ended and cannot resume, or is otherwise demonstrably unrecoverable. Record its handle, observed terminal state or failed continuation result and reason; then redispatch through the active host's normal delegation interface. Give the replacement the original Assignment/report, PR/head/branch/checkout, failure logs or findings, pending fixes and scoped verification; update the existing ownership record. Silence or a completed task alone is not proof of unavailability. If the handle is missing or availability is unknown, recover it from dispatch history and attempt continuation first; if the host cannot establish recovery, report the cause and request the missing handle or an explicit owner-unavailable disposition before redispatch.
@@ -64,10 +64,10 @@ A `direct` entry owns its unit: its View session completes the work and ends und
 
 When **`execution_mode: sdd`** (`mstar-sdd`):
 
-- **依赖驱动**：按 **`mstar-sdd`** § Ready-task scheduling 并行派发独立 ready tasks；各 task 后一位 fresh reviewer。真实依赖、共享写目标和 integration merge 串行。
+- **依赖驱动**：按 **`mstar-sdd`** § Ready-task scheduling 并行派发独立 ready tasks；各 task 后一位 fresh reviewer。真实依赖、共享写目标和 delivery merge 串行。
 - **`sdd_implementer_session: sticky`**：same implementer subagent may **resume** across tasks when host supports it; **reviewers never resume** — see **`mstar-sdd/references/sticky-implementer-session.md`**.
 - File handoffs only — no pasted plan/diff/history in dispatch prompts.
-- **scope 与凭据边界**：`{SDD_DIR}/task-N-brief.md` 携带继承的 plan 作用域（plan id + 绝对路径）；**不下发** session JSON、`--expect <revision>` 等写凭据，也不得让 implementer/reviewer 自选 plan（见 § Plan 作用域与 credential 不下发）。leaf 不持有行级执行 lease；integration merge lease 由 coordinator 持有。
+- **scope 与凭据边界**：`{SDD_DIR}/task-N-brief.md` 携带继承的 plan 作用域（plan id + 绝对路径）；**不下发** session JSON、`--expect <revision>` 等写凭据，也不得让 implementer/reviewer 自选 plan（见 § Plan 作用域与 credential 不下发）。leaf 不持有行级执行 lease；delivery merge lease 由 coordinator 持有。
 - Record per-task BASE SHA; use `review-package` for diffs — **never `HEAD~1`**.
 - After all tasks: branch `review-package` in `{SDD_DIR}/review/` → plan QC tri (seat count per `execution_mode` → **`mstar-review-qc`** § 分派时机).
 
@@ -86,8 +86,8 @@ When **`execution_mode: sdd`** (`mstar-sdd`):
 - **SDD 单 plan 内**：独立 ready tasks 默认并行；每轨先完成 L2 隔离，fresh session 与独立产物路径，PM 唯一写共享 ledger。规则 → **`mstar-sdd`** § Ready-task scheduling。
 - **Cross-plan versus within-plan concurrency:** ready rows may implement in parallel through ordinary leaf dispatch with distinct recorded source checkouts and safe atomic coordination (ACTIVE: control DB transactions/CAS). Without that shared coordination safety choose serial scheduling; an unresolved unsafe parallel Assignment is blocked with that recovery. No missing plans under gitignore, serial policy or worktree waiver waives the parallel safety gate or actual checkout isolation. Procedure → `mstar-iteration` §2.0/§2.4; write-domain ownership → `mstar-branch-worktree` “Harness path SSOT under default gitignore”.
 - **`write_domain: control`**（取值 `control` | `work`，缺省 `work`）：只写控制根 gitignored 过程目标（plans/assignments/sdd/iterations/workflows/projects/reviews/`store.db`）的 Assignment 用它声明，可 `worktree_path` = 控制根 + `working_branch` = 控制检出**当前检出**的分支（默认 `main` 的仓库即 `main`；`main` 只是示例）且豁免默认分支保护，并必须在 `control_write_paths` 列出实际目标；三种分支写法仍全部有效（含 `branch_policy: direct on <branch> — <reason>`），声明值须与控制检出实际检出的分支一致。同一核验在共享宿主 dispatch 门禁（OpenCode v2 / dsh / omp 的 hard enforcement）内运行——声明 `write_domain: control` 不能绕过宿主硬门禁，控制根不可核验时 dispatch 照旧被拒并给出修复路径；拒绝码 → **`mstar-branch-worktree`** § 控制域写入。
-- **`integration_merge_lease`**：`spec_integration_branch` 上的 merge **始终串行**（一次仅一 holder）→ **`mstar-iteration`** · **`mstar-artifacts`**。
-- **`Plan parallelism: serial`** constrains scheduling, not actual checkout isolation, atomic writers or serial integration safety.
+- **Delivery merge lease（store `execution_integration_leases`）**：交付线（`delivery.head_ref`）上的 merge **始终串行**（一次仅一 holder）→ **`mstar-iteration`** · **`mstar-artifacts`**。
+- **`Plan parallelism: serial`** constrains scheduling, not actual checkout isolation, atomic writers or serial delivery-merge safety.
 - **L2 就绪 = 隔离事实 + 提交边界事实**：`worktree_path` 唯一与 `working_branch` 对齐只证明隔离，不构成 L2 就绪；已存在的 commit 与将要发布的 commit 须用 `mstar worktree check --commit-boundary <json>` 验证 `base..head` 每个 commit 都在独立临时检出中通过同一 caller 指定的 scoped 命令，首个 red boundary（或 cleanup 失败）阻断派发或发布并指名失败的 commit 与命令。新 wave 的 commit 尚未存在时，派发前只验证已存在的 predecessor 范围并把边界记为 **pending**——此时只能声称隔离就绪，不得声称完整 L2 ready；每个新 commit 之后、任务完成 / 依赖释放 / 发布之前再跑 `base..HEAD`。显式串行执行同样受支持、同样不豁免；两阶段步骤、环境前置与恢复语义 → **`mstar-branch-worktree/references/parallel-writable-pre-dispatch.md`** § Pre-dispatch checklist。
 - **Plan QC tri** after SDD task loop；席位与 `inline` 单席例外 → **`mstar-review-qc`** § 分派时机。共用 `review_cwd` / `working_branch` / `plan_id` / `review_range`（**`mstar-branch-worktree`**）。
 - **Tri 同消息规则**：plan QC tri（SDD 或 Assignment 显式 `qc_mode: full tri-review`）时三席 **同一条消息**、**同一套** scope 字段。
@@ -106,7 +106,7 @@ When **`execution_mode: sdd`** (`mstar-sdd`):
 - **Phase 1 Review & Edit** (§1.6) edits the **`{ITERATION_DIR}/<iteration-id>/` package** and linked plans. No start-chain additions to `{KNOWLEDGE_DIR}` or global `{SPECS_DIR}`; per-plan capture and Phase 3 corpus promotion remain with `mstar-knowledge` / `mstar-doc-corpus`.
 - 其他彼此独立、无先后依赖的文档编辑任务：可并行（同条消息发满 N），见 **`parallel-dispatch.md`**。
 - PM 线程代做全部专业编辑 = **反模式**（`mstar-iteration` §1.6、`mstar-roles/references/_shared/leaf-executor-core.md`「Shared anti-recursion NEVER」）。
-- PM merge / lock follows the final writer return and revised files. Do not create/push the integration branch before the selected chain completes; Phase 1 commits no package artifacts.
+- PM merge / lock follows the final writer return and revised files. Do not create the delivery checkout or push a layer ref before the selected chain completes; Phase 1 commits no package artifacts.
 
 ## 反模式（派发）
 
@@ -116,7 +116,7 @@ When **`execution_mode: sdd`** (`mstar-sdd`):
 - 仅 1 次 invoke 却声称「tri-review 已并行启动」（tri 模式三席）。
 - SDD 并行 implementer 未隔离 worktree / ownership / session；把任务独立当作跳过 L1/L2 安全闸的理由。
 - 递归同角色 subagent；把 Handoff / 多轨编排措辞当 invoke。
-- Review-and-edit 链未完成即 commit integration 分支；PM 代做专业角色编辑而不 invoke。
+- Review-and-edit 链未完成即推进交付线（layer ref）；PM 代做专业角色编辑而不 invoke。
 - Dispatching selected Phase 1 shared-document editors in parallel or before the preceding selected role returns; skipping writer, manufacturing skip receipts, or leaving omitted-role markers / blocking questions.
 - 派发 Phase 1 编辑角色时不给方向决策 / open questions（或只写「见 compass」而不给路径）⇒ 承接方被迫重推它看不到的上下文，且其 own 的 marker 无人清除。
 - Assignment 已写、invoke 为零（paste-only）却进入下一 gate。
