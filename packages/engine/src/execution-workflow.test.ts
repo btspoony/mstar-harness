@@ -1732,22 +1732,36 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       delivery: { delivery_close: { base_sha: compound, result_sha: result, layer_ref: DELIVERY_REF } },
     }));
     expect(refused.code).toBe("coordination.delivery-diverged");
-    expect(refused.message).toContain("never advances it onto the result");
-    expect(refused.message).toContain(`Keep it at its pre-close tip ${compound}`);
+    expect(refused.message).toContain("a close delta never advances it");
+    expect(refused.message).toContain(`Keep it at its current tip ${compound}`);
     expect(refused.message).toContain(`branch <successor-layer-ref> ${result}`);
     expect(refused.message).not.toContain(accepted);
     expect(refused.message).not.toContain("update-ref");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
 
+    // A STALE submitted base — the recorded floor S instead of the valid tip C —
+    // never moves the predecessor: the guidance preserves C and asks for it.
+    const staleFloor = await refusalOf(() => workflowMutation(fixture, "op-close-successor-floor", {
+      kind: "delivery",
+      delivery: { delivery_close: { base_sha: accepted, result_sha: result, layer_ref: DELIVERY_REF } },
+    }));
+    expect(staleFloor.code).toBe("coordination.delivery-diverged");
+    expect(staleFloor.message).toContain(`Keep it at its current tip ${compound}`);
+    expect(staleFloor.message).toContain("submit that observed tip as base_sha");
+    expect(staleFloor.message).not.toContain(`update-ref refs/heads/${DELIVERY_REF}`);
+    expect(staleFloor.message).not.toContain(accepted);
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+
     // The same guidance covers the submitted predecessor that already points at
-    // the result: restore it to its pre-close tip, then publish on a successor.
+    // the result: restore the independently verified tip, not a payload value.
     runGit(["update-ref", `refs/heads/${DELIVERY_REF}`, result], fixture.repoRoot);
     const moved = await refusalOf(() => workflowMutation(fixture, "op-close-successor-moved", {
       kind: "delivery",
       delivery: { delivery_close: { base_sha: compound, result_sha: result, layer_ref: DELIVERY_REF } },
     }));
     expect(moved.code).toBe("coordination.delivery-diverged");
-    expect(moved.message).toContain(`update-ref refs/heads/${DELIVERY_REF} ${compound} ${result}`);
+    expect(moved.message).toContain(`update-ref refs/heads/${DELIVERY_REF} <pre-close-tip> ${result}`);
+    expect(moved.message).not.toContain(compound);
     expect(moved.message).not.toContain(accepted);
     runGit(["update-ref", `refs/heads/${DELIVERY_REF}`, compound], fixture.repoRoot);
 
@@ -1790,7 +1804,8 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     }));
     expect(predecessor.code).toBe("coordination.delivery-diverged");
     expect(predecessor.message).toContain("recreate it only because it is missing");
-    expect(predecessor.message).toContain(`branch ${DELIVERY_REF} ${accepted}`);
+    expect(predecessor.message).toContain(`branch ${DELIVERY_REF} <pre-close-tip>`);
+    expect(predecessor.message).not.toContain(`branch ${DELIVERY_REF} ${accepted}`);
     expect(predecessor.message).toContain("branch <successor-layer-ref>");
 
     runGit(["branch", DELIVERY_REF, accepted], fixture.repoRoot);
