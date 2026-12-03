@@ -1902,50 +1902,51 @@ describe("resolveSddExecutionContext — A3 declared-context resolution", () => 
     }
   });
 
-  test("an iteration workflow's integration worktree drives the full L1 checks", async () => {
-    // Aligned, distinct integration checkout (the control worktree is on the
-    // integration branch in this fixture) — full checks pass.
+  test("an iteration workflow's delivery worktree drives the full L1 checks", async () => {
+    // Detached, distinct delivery checkout — full checks pass.
     const rootOk = tmpRoot("sdd-ctx-iteration-ok-");
     try {
       const f = executionFixture(rootOk);
       await seedWorkflow(f, "wf-iter", [scopedRow(f)], {
         type: "iteration",
-        integration_worktree_path: f.control,
-        branch: { integration: "codex/iter-integration" },
+        delivery_worktree_path: f.control,
+        branch: { base: "main", target: "main" },
       });
+      execFileSync("git", ["-C", f.control, "checkout", "-q", "--detach"], { cwd: f.primary });
       expect((await resolveSddExecutionContext(contextOf(f))).planId).toBe(PLAN_ID);
     } finally {
       rmSync(rootOk, { recursive: true, force: true });
     }
 
-    // Integration checkout IS the main worktree → integration-equals-main.
+    // Delivery checkout IS the main worktree → delivery-equals-main.
     const rootMain = tmpRoot("sdd-ctx-iteration-main-");
     try {
       const f = executionFixture(rootMain);
       await seedWorkflow(f, "wf-iter", [scopedRow(f)], {
         type: "iteration",
-        integration_worktree_path: f.primary,
-        branch: { integration: "main" },
+        delivery_worktree_path: f.primary,
+        branch: { base: "main", target: "main" },
       });
       const err = await errOfAsync(() => resolveSddExecutionContext(contextOf(f)));
       expect(err.exitCode).toBe(1);
-      expect(err.message).toContain("worktree.l1.integration-equals-main");
+      expect(err.message).toContain("worktree.l1.delivery-equals-main");
     } finally {
       rmSync(rootMain, { recursive: true, force: true });
     }
 
-    // Feature worktree equals the integration checkout → feature-equals-integration.
+    // Feature worktree equals the delivery checkout → feature-equals-delivery.
     const rootLease = tmpRoot("sdd-ctx-iteration-lease-");
     try {
       const f = executionFixture(rootLease);
       await seedWorkflow(f, "wf-iter", [scopedRow(f)], {
         type: "iteration",
-        integration_worktree_path: f.feature,
-        branch: { integration: f.workingBranch },
+        delivery_worktree_path: f.feature,
+        branch: { base: "main", target: "main" },
       });
+      execFileSync("git", ["-C", f.feature, "checkout", "-q", "--detach"], { cwd: f.primary });
       const err = await errOfAsync(() => resolveSddExecutionContext(contextOf(f)));
       expect(err.exitCode).toBe(1);
-      expect(err.message).toContain("worktree.l1.feature-equals-integration");
+      expect(err.message).toContain("worktree.l1.feature-equals-delivery");
     } finally {
       rmSync(rootLease, { recursive: true, force: true });
     }

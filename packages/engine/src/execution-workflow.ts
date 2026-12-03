@@ -4,7 +4,7 @@
  *
  * W1–W4 built the plan-operation half of the execution authority: one accepted
  * plan operation is one transaction. This module adds the workflow's own half —
- * the phase, lifecycle, execution-policy, integration-checkout and delivery
+ * the phase, lifecycle, execution-policy, delivery-worktree and delivery
  * transitions of one lifecycle — plus the named recovery route for the
  * workflow's coordinator identity. Plan-scoped operations live in the plan
  * transport; this module owns no plan-scoped identity of its own.
@@ -25,11 +25,11 @@
  * - the delivery transition runs the existing structural validator only: the
  *   delivery evidence records the compound disposition and the optional provider
  *   merge commit, never a copy of the branch anchors (contract §4c/§4f);
- * - the integration-checkout transition runs the existing worktree/branch
- *   validators (`readMainWorktree` / `probeCheckoutRoot` / `isDistinctCheckout`
- *   / `assertBranchAlignment`) with the same rule `readIntegrationWorktreePath`
- *   applies at Prepare: an existing checkout of THIS repository, distinct from
- *   the main/control checkout, on the registered integration branch;
+ * - the delivery-worktree transition runs the existing worktree validators
+ *   (`readMainWorktree` / `probeCheckoutRoot` / `isDistinctCheckout`) with the
+ *   same rule the Prepare amendment applies: an existing checkout of THIS
+ *   repository, distinct from the main/control checkout, DETACHED (never on a
+ *   branch - the delivery worktree has no branch identity);
  * - identity is never rekeyed: `id`, `type`, `started_at`, `project`,
  *   `delivery_kind` and `completion_policy` are not writable through this route
  *   at all; the branch anchors (`branch.base` / `branch.work` / `branch.target`)
@@ -184,11 +184,11 @@ import { validateWorkflowEntry, type PlanRow } from "./status.js";
 
 /**
  * §3 the whole workflow-level verb vocabulary of the DB authority, verbatim:
- * the phase machine, the lifecycle status, the execution policy, the
- * integration checkout, the delivery evidence and the delivery anchors. Each
- * member is a real transition with one implementation below; there is no
- * header-patch member, because an arbitrary header replacement is exactly what
- * this route must not offer.
+ * the phase machine, the lifecycle status, the execution policy, the delivery
+ * worktree, the delivery evidence and the delivery anchors. Each member is a
+ * real transition with one implementation below; there is no header-patch
+ * member, because an arbitrary header replacement is exactly what this route
+ * must not offer.
  *
  * `delivery-anchors` is deliberately NOT that arbitrary header patch: it names
  * exactly the branch anchors a plan's delivery names (`branch.base` /
@@ -409,7 +409,7 @@ function storedOperationValue(state: Record<string, unknown>, operation: Workflo
     case "execution-policy":
       return state.execution_policy;
     case "integration-worktree":
-      return state.integration_worktree_path;
+      return state.delivery_worktree_path;
     case "delivery":
       return state.delivery;
     case "delivery-anchors":
@@ -582,8 +582,8 @@ type WorkflowEvidence = {
   probes?: PhaseGateOptions;
   /** The checkout the Git probes were taken against (must still be the registered one). */
   checkout?: { path: string; branch: string | null };
-  /** `integration-worktree`: the canonical candidate path and the branch it was on. */
-  worktree?: { path: string; branch: string };
+  /** `integration-worktree`: the canonical candidate path; `branch` is null for the detached delivery checkout it must be. */
+  worktree?: { path: string; branch: string | null };
   /**
    * `compass-ref`: the reviewed compass the repair names, as its canonical
    * absolute path plus the harness-relative pointer it is stored as. The pointer
@@ -617,10 +617,8 @@ async function readWorkflowHeaderBefore(context: ExecutionContext, workflowId: s
  * registered compass (never an arbitrary file), validated by the existing
  * compass-frontmatter rule, plus the one Git probe this authority can honestly
  * take — the branch actually checked out at the lifecycle's registered
- * integration checkout. A lifecycle that registers no integration checkout
- * yields no `currentBranch`, which the existing gate reports as
- * `EXIT_BRANCH_UNVERIFIABLE`: the phase that needs it stays unreachable rather
- * than being guessed.
+ * delivery worktree, when that checkout is branch-attached (a detached delivery
+ * worktree yields no `currentBranch`).
  *
  * `prBaseBranch` is the recorded PR identity's target (§4d) — the DB authority
  * holds no operator PR probe, and the engine never inspects the provider; the
@@ -666,53 +664,47 @@ async function readPhaseEvidence(
   }
 
   const probes: PhaseGateOptions = {};
-  const integrationBranch = header.branch?.integration;
-  if (isNonEmptyString(integrationBranch)) probes.specIntegrationBranch = integrationBranch;
   // §4d the PR base branch IS the registered delivery target: the identity is
   // derived from the anchor, never read back from a recorded copy.
   const prTarget = header.branch?.target;
   if (isNonEmptyString(prTarget)) probes.prBaseBranch = prTarget;
 
-  const integrationPath = isNonEmptyString(header.integration_worktree_path)
-    ? canonicalTarget(header.integration_worktree_path)
+  const integrationPath = isNonEmptyString(header.delivery_worktree_path)
+    ? canonicalTarget(header.delivery_worktree_path)
     : null;
   const evidence: WorkflowEvidence = { compass: { path: canonical, doc }, probes };
   if (integrationPath !== null) {
     const branch = gitRead(integrationPath, ["rev-parse", "--abbrev-ref", "HEAD"]);
-    if (branch !== undefined && branch !== "") probes.currentBranch = branch;
-    evidence.checkout = { path: integrationPath, branch: branch === undefined || branch === "" ? null : branch };
+    // The delivery worktree is a detached checkout: `--abbrev-ref HEAD` reads
+    // `HEAD` there, and a detached HEAD is no branch fact to re-read at the
+    // commit boundary, so the checkout evidence records a null branch.
+    const detached = branch === "HEAD";
+    probes.currentBranch = detached ? undefined : branch;
+    evidence.checkout = { path: integrationPath, branch: branch === undefined || branch === "" || detached ? null : branch };
   }
   return evidence;
 }
 
 /**
- * §4.1 the external evidence of one `integration-worktree` transition: the same
- * rule `readIntegrationWorktreePath` applies to a Prepare amendment — an
+ * §4.1 the external evidence of one `integration-worktree` transition: an
  * existing checkout, distinct from the main/control checkout, belonging to the
- * repository that owns the control harness root, on the lifecycle's registered
- * integration branch — plus the `HEAD` witness the commit window re-reads.
+ * repository that owns the control harness root, DETACHED (never on a branch:
+ * the delivery worktree has no branch identity, and the delivery head ref it
+ * serves advances through completion, not anchor repair).
  */
 async function readIntegrationWorktreeEvidence(
   context: ExecutionContext,
   workflowId: string,
   operation: Extract<WorkflowExecutionOperation, { kind: "integration-worktree" }>,
 ): Promise<WorkflowEvidence> {
-  const header = await readWorkflowHeaderBefore(context, workflowId);
-  const integrationBranch = header.branch?.integration;
-  if (!isNonEmptyString(integrationBranch)) {
-    throw invalidWorkflowTransition(
-      `workflow ${workflowId} records no branch.integration \u2014 an integration checkout cannot be verified against a branch ` +
-        `the lifecycle does not register`,
-      { workflow_id: workflowId },
-    );
-  }
+  await readWorkflowHeaderBefore(context, workflowId);
   const path = canonicalTarget(operation.path);
   const control = controlHarnessRoot(context);
   const main = readMainWorktree(control);
   if (main === null) {
     throw new CoordinationError(
       "coordination.not-in-git",
-      `the control harness root ${control} has no readable Git main worktree, so the integration checkout ${path} cannot be ` +
+      `the control harness root ${control} has no readable Git main worktree, so the delivery worktree ${path} cannot be ` +
         `proven to belong to this repository`,
       { harness_root: control, path },
     );
@@ -720,12 +712,12 @@ async function readIntegrationWorktreeEvidence(
   const mainRoot = canonicalTarget(main.root);
   if (path === mainRoot || path === canonicalTarget(control)) {
     throw invalidWorkflowTransition(
-      "The integration checkout is the control checkout; provide a dedicated worktree, then retry through mstar workflow integration-worktree.",
+      "The delivery worktree is the control checkout; provide a dedicated worktree, then retry through mstar workflow integration-worktree.",
       { workflow_id: workflowId, path, expected: `a checkout distinct from ${mainRoot}` },
     );
   }
   if (!existsSync(path) || !statSync(path).isDirectory()) {
-    throw invalidWorkflowTransition("The integration checkout does not exist; provide an existing checkout path, then retry through mstar workflow integration-worktree.", { workflow_id: workflowId, path });
+    throw invalidWorkflowTransition("The delivery worktree does not exist; provide an existing checkout path, then retry through mstar workflow integration-worktree.", { workflow_id: workflowId, path });
   }
   // The repository a checkout belongs to is its MAIN worktree: a linked
   // worktree's own `--show-toplevel` is itself, so the main record is what
@@ -734,7 +726,7 @@ async function readIntegrationWorktreeEvidence(
   if (owner === null) {
     throw new CoordinationError(
       "coordination.not-in-git",
-      "The integration checkout is not a readable Git worktree; inspect it with mstar worktree check.",
+      "The delivery worktree is not a readable Git worktree; inspect it with mstar worktree check.",
       { workflow_id: workflowId, path },
     );
   }
@@ -742,14 +734,14 @@ async function readIntegrationWorktreeEvidence(
   if (root !== mainRoot) {
     throw new CoordinationError(
       "coordination.scope-mismatch",
-      `the integration checkout ${path} belongs to ${root}, not to the repository owning the control harness root ` +
+      `the delivery worktree ${path} belongs to ${root}, not to the repository owning the control harness root ` +
         `(${mainRoot})`,
       { workflow_id: workflowId, path, expected: mainRoot, actual: root },
     );
   }
   if (!isDistinctCheckout(mainRoot, path)) {
     throw invalidWorkflowTransition(
-      "The integration checkout resolves to the control checkout; provide a distinct worktree, then retry through mstar workflow integration-worktree.",
+      "The delivery worktree resolves to the control checkout; provide a distinct worktree, then retry through mstar workflow integration-worktree.",
       {
         main_root: mainRoot,
         workflow_id: workflowId,
@@ -757,20 +749,23 @@ async function readIntegrationWorktreeEvidence(
       },
     );
   }
-  const alignment = assertBranchAlignment(path, integrationBranch);
-  if (!alignment.ok) {
+  const branch = gitRead(path, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  if (branch === undefined || branch === "") {
     throw new CoordinationError(
-      "coordination.integration-diverged",
-      "The integration checkout is not on the registered integration branch; inspect it with mstar worktree check.",
-      {
-        violations: alignment.violations,
-        workflow_id: workflowId,
-        path,
-        expected: integrationBranch,
-      },
+      "coordination.integration-unresolved",
+      `the delivery worktree ${path} has no readable HEAD; inspect it with \`git -C ${path} rev-parse --abbrev-ref HEAD\`, then rerun the transition.`,
+      { workflow_id: workflowId, path },
     );
   }
-  return { worktree: { path, branch: integrationBranch } };
+  if (branch !== "HEAD") {
+    throw new CoordinationError(
+      "coordination.integration-diverged",
+      `the delivery worktree ${path} sits on branch "${branch}" \u2014 a delivery worktree is never branch-attached. Recreate it detached (\`git worktree add --detach <path>\`) and retry the transition.`,
+      { workflow_id: workflowId, path, branch },
+    );
+  }
+  // Detached HEAD carries no branch fact to re-read at the commit boundary.
+  return { worktree: { path, branch: null } };
 }
 
 /**
@@ -882,12 +877,13 @@ async function readWorkflowEvidence(
  * the checkout this transition adopted, re-read immediately before the commit.
  * The byte witnesses (a compass digest, a pinned ref digest) are gone — an edit
  * to a document or a ref file is a record that has moved on, not a refusal. What
- * is NOT a byte witness and must still hold is the branch fact: the checkout the
- * transition is about to record has to be on the registered integration branch
- * at the commit boundary, re-read through the same `assertBranchAlignment`
- * validator the preflight used (a misaligned checkout is an invalid delivery
- * fact, not digest drift). The candidate path must also still exist as a
- * directory, because nothing records a checkout that is no longer there.
+ * is NOT a byte witness and must still hold is the branch fact, WHEN the recorded
+ * checkout carries one: the branch-attached fact is re-read through the same
+ * `assertBranchAlignment` validator the preflight used (a misaligned checkout is
+ * an invalid delivery fact, not digest drift). A detached delivery worktree
+ * records no branch, so there is nothing to re-read. The candidate path must
+ * also still exist as a directory, because nothing records a checkout that is no
+ * longer there.
  */
 function revalidateWorkflowEvidence(evidence: WorkflowEvidence): void {
   // A `compass-ref` repair records a DOCUMENT: the file it names must still be
@@ -907,7 +903,7 @@ function revalidateWorkflowEvidence(evidence: WorkflowEvidence): void {
     if (!existsSync(path) || !statSync(path).isDirectory()) {
       throw new CoordinationError(
         "coordination.integration-unresolved",
-        `the integration checkout ${path} disappeared after it was validated; restore the checkout at the registered path ` +
+        `the delivery worktree ${path} disappeared after it was validated; restore the checkout at the registered path ` +
           `and retry the workflow transition`,
         { path },
       );
@@ -916,7 +912,7 @@ function revalidateWorkflowEvidence(evidence: WorkflowEvidence): void {
     if (!alignment.ok) {
       throw new CoordinationError(
         "coordination.integration-diverged",
-        `the integration checkout ${path} is no longer on the registered integration branch (${summarize(alignment.violations)}) ` +
+        `the recorded checkout ${path} is no longer on its recorded branch (${summarize(alignment.violations)}) ` +
           `\u2014 the branch fact is re-read at the commit boundary`,
         { path, expected: branch },
       );
@@ -1472,7 +1468,7 @@ function applyWorkflowOperation(input: {
       header.execution_policy = applyExecutionPolicy(workflowId, operation.policy);
       break;
     case "integration-worktree":
-      header.integration_worktree_path = requireWorktreeEvidence(evidence).worktree.path;
+      header.delivery_worktree_path = requireWorktreeEvidence(evidence).worktree.path;
       break;
     case "compass-ref":
       // The evidence reader decided the STORED form; this step stores exactly
@@ -1486,12 +1482,12 @@ function applyWorkflowOperation(input: {
     case "delivery-anchors": {
       // §1 the members a repair may name are the ADDRESSED header's own type's:
       // `branch.work` is a delivery anchor of `type: plan` only (an iteration
-      // delivers through its `integration` anchor), so storing it here would
-      // leave a key no consumer of that type reads while the projection reports
-      // it as a delivery branch. Only an iteration narrows the set - `base` and
-      // `target` stay revisable for both types, and `integration` has no writer
-      // on either (the shape gate owns that key) - so no member that is legal
-      // for the addressed type is refused here.
+      // delivers through its `delivery.head_ref` layer ref, never a branch
+      // anchor), so storing it there would leave a key no consumer of that
+      // type reads while the projection reports it as a delivery branch. Only
+      // an iteration narrows the set - `base` and `target` stay revisable for
+      // both types - so no member that is legal for the addressed type is
+      // refused here.
       const allowed = header.type === "iteration" ? ["base", "target"] : ["base", "work", "target"];
       const refused = (["base", "work", "target"] as const).filter(
         (member) => isNonEmptyString(operation.branch[member]) && !allowed.includes(member),
@@ -1509,8 +1505,8 @@ function applyWorkflowOperation(input: {
       }
       // The repair MERGES into the registered anchors: an anchor this operation
       // names replaces that member, and every other member the header carries is
-      // preserved verbatim — an iteration workflow's `base` / `integration`
-      // anchors are not this operation's to delete — while an anchor it does not
+      // preserved verbatim — an iteration workflow's `base` / `target` anchors
+      // are not this operation's to delete — while an anchor it does not
       // name keeps the value the workflow already registers. A member the stored
       // header does not carry stays absent rather than being invented. The
       // candidate header is validated and stored by the shared tail below, so a
@@ -1545,7 +1541,7 @@ function requireCompassEvidence(evidence: WorkflowEvidence): { compass: CompassE
   return { compass: evidence.compass, probes: evidence.probes ?? {} };
 }
 
-function requireWorktreeEvidence(evidence: WorkflowEvidence): { worktree: { path: string; branch: string } } {
+function requireWorktreeEvidence(evidence: WorkflowEvidence): { worktree: { path: string; branch: string | null } } {
   if (evidence.worktree === undefined) {
     throw invalidWorkflowInput("The integration-worktree transition ran without a validated checkout; retry through mstar workflow integration-worktree.");
   }
@@ -1592,13 +1588,13 @@ function applyPhaseTransition(input: {
   const { compass, probes } = requireCompassEvidence(evidence);
   const checkout = evidence.checkout;
   if (checkout !== undefined) {
-    const registeredPath = isNonEmptyString(header.integration_worktree_path)
-      ? canonicalTarget(header.integration_worktree_path)
+    const registeredPath = isNonEmptyString(header.delivery_worktree_path)
+      ? canonicalTarget(header.delivery_worktree_path)
       : null;
     if (registeredPath !== checkout.path) {
       throw new CoordinationError(
         "coordination.path-mismatch",
-        `the integration checkout of workflow ${workflowId} changed after its branch was probed (${String(checkout.path)} -> ` +
+        `the delivery worktree of workflow ${workflowId} changed after its branch was probed (${String(checkout.path)} -> ` +
           `${String(registeredPath)}); retry the phase transition against the current registered checkout`,
         { workflow_id: workflowId, expected: registeredPath, actual: checkout.path },
       );
@@ -2506,7 +2502,7 @@ function recoverableIntegrationClaim(
     plans: workflow.plans.map((candidate) => candidate.plan),
   } as WorkflowSnapshot;
   const target = snapshot === undefined ? undefined :
-    deliveryRouteOf(snapshot) === "integration" ? snapshot.branch?.integration : snapshot.branch?.target;
+    deliveryRouteOf(snapshot) === "integration" ? snapshot.delivery?.head_ref : snapshot.branch?.target;
   const claimedAt = claim === null ? NaN : Date.parse(claim.claimed_at);
   const stopAt = Date.parse(attestedAt);
   const recoveryAt = Date.parse(at);

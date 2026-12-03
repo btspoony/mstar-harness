@@ -2603,3 +2603,86 @@ describe("migration 20 - the cutover fence preserves catalog pins", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe("migration 25 - delivery-head-ref", () => {
+  const PREVIOUS = MIGRATIONS.find((migration) => migration.name === "catalog-relocation")!.version;
+  const ITERATION_STATE = (overrides: Record<string, unknown>): string =>
+    JSON.stringify({
+      schema_version: 1, id: "wf-iter", type: "iteration", status: "running",
+      started_at: "2026-12-01", updated_at: "2026-12-01", plans: [],
+      branch: { base: "main", integration: "iteration/legacy", target: "main" },
+      ...overrides,
+    });
+
+  test("a fresh store carries no projection branch_integration column", async () => {
+    const dir = mkdtempSync(join(ROOT, "delivery-head-fresh-"));
+    const handle = await initializeStore({ harnessDir: dir });
+    try {
+      const columns = (handle.db.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: string }>).map((column) => column.name);
+      expect(columns).not.toContain("branch_integration");
+      expect(handle.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 0 });
+    } finally {
+      handle.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("an ACTIVE integration workflow refuses the upgrade naming the workflow and both recoveries, and the store stays at the previous schema", async () => {
+    const dir = mkdtempSync(join(ROOT, "delivery-head-gate-"));
+    const db = historicalStore(dir, PREVIOUS);
+    try {
+      db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values ('wf-iter', 1, null, ?, 'now', 'now')").run(ITERATION_STATE({}));
+    } finally {
+      db.close();
+    }
+    const refusal = await upgradeStore({ harnessDir: dir }).then(
+      () => { throw new Error("an ACTIVE integration workflow unexpectedly upgraded"); },
+      (error: Error & { code?: string; recovery?: string }) => error,
+    );
+    expect(refusal.code).toBe("store.upgrade-active-integration-workflow");
+    expect(refusal.message).toContain("'wf-iter'");
+    expect(refusal.message).toContain("no automatic conversion exists");
+    expect(String(refusal.recovery)).toContain("finish each workflow on the previous release");
+    expect(String(refusal.recovery)).toContain("mstar workflow lifecycle --workflow <id> --status stopped");
+    // Nothing was modified: the store re-reads at the previous schema.
+    const untouched = await openStore({ harnessDir: dir }, "read");
+    try {
+      expect(untouched.db.prepare("select count(*) as n from schema_version where version > ?").get(PREVIOUS)).toEqual({ n: 0 });
+    } finally {
+      untouched.close();
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("a store whose active rows are delivery-shaped upgrades: the checkout renames, terminal history stays byte-inert", async () => {
+    const dir = mkdtempSync(join(ROOT, "delivery-head-upgrade-"));
+    const db = historicalStore(dir, PREVIOUS);
+    const terminalJson = ITERATION_STATE({ status: "completed", ended_at: "2026-12-02" });
+    const activeJson = ITERATION_STATE({ id: "wf-active", branch: { base: "main", target: "main" }, integration_worktree_path: "/repo/wt-delivery" });
+    try {
+      db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values ('wf-done', 1, null, ?, 'now', 'now')").run(terminalJson);
+      db.prepare("insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values ('wf-active', 1, null, ?, 'now', 'now')").run(activeJson);
+    } finally {
+      db.close();
+    }
+    expect(await upgradeStore({ harnessDir: dir })).toEqual({ schemaVersion: MIGRATIONS.length });
+    const upgraded = await openStore({ harnessDir: dir }, "read");
+    try {
+      // The ACTIVE (non-terminal) row renames its recorded checkout to the
+      // canonical delivery member; its retired integration anchor is inert
+      // history this build carries forward but never reads.
+      const active = JSON.parse((upgraded.db.prepare("select state_json from execution_workflows where workflow_id = 'wf-active'").get() as { state_json: string }).state_json) as Record<string, unknown>;
+      expect(active.delivery_worktree_path).toBe("/repo/wt-delivery");
+      expect(active.integration_worktree_path).toBeUndefined();
+      // Terminal history is inert: byte-identical, anchor included.
+      const terminal = upgraded.db.prepare("select state_json from execution_workflows where workflow_id = 'wf-done'").get() as { state_json: string };
+      expect(terminal.state_json).toBe(terminalJson);
+      // The projection lost its integration column in the same transaction.
+      const columns = (upgraded.db.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: string }>).map((column) => column.name);
+      expect(columns).not.toContain("branch_integration");
+    } finally {
+      upgraded.close();
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+});

@@ -298,17 +298,17 @@ async function workflowFixture(
       project: "harness",
       compass_ref: COMPASS_REF,
       ...(workflowType === "plan" ? { delivery_kind: "development" } : {}),
-      // A plan workflow registers `{base, work, target}`; an iteration registers
-      // `{base, integration, target}` (its delivery line IS the integration
-      // branch). The integration anchor stays on the plan fixture because the
-      // integration-checkout transitions read it.
+      // A plan workflow registers `{base, work, target}`; an iteration
+      // registers `{base, target}`. The delivery worktree path is the recorded
+      // checkout member both types may carry. `delivery.head_ref` itself is
+      // never fixture-seeded: it advances through completion, and accepted
+      // creation refuses a lifecycle that already carries delivery evidence.
       branch: {
         base: "main",
         ...(workflowType === "plan" ? { work: SOURCE_BRANCH } : {}),
         target: "main",
-        integration: INTEGRATION_BRANCH,
       },
-      integration_worktree_path: integrationPath,
+      delivery_worktree_path: integrationPath,
       execution_policy: { plan_parallelism: "serial", worktree_mode: "required" },
       plans: planIds.map((id) => ({
         id, title: `${id} title`, file: `plans/${id}.md`, status: "Todo",
@@ -481,7 +481,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     expect(state.phase).toBe("phase-2-execute");
     // Identity anchors are not writable through this route.
     expect(identityAnchors(state)).toEqual(identityAnchors(initialState));
-    expect(state.integration_worktree_path).toEqual(initialState.integration_worktree_path);
+    expect(state.delivery_worktree_path).toEqual(initialState.delivery_worktree_path);
     expect(state.execution_policy).toEqual(initialState.execution_policy);
     expect(after.data.workflows[0]!.coordinator).toEqual(fixture.coordinator);
     // §3.1 one accepted operation: the workflow advances once, the store once,
@@ -638,33 +638,35 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     expect(unknown.code).toBe("coordination.forbidden-field");
   });
 
-  test("the integration checkout is recorded only when it is a distinct checkout of this repository on the integration branch", async () => {
+  test("the delivery worktree is recorded only when it is a distinct detached checkout of this repository", async () => {
     const fixture = await workflowFixture("worktree");
 
     const before = (await readExecutionState(fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
-    // The lifecycle's own registered integration checkout.
+    // A dedicated DETACHED checkout of this repository: the delivery worktree
+    // never sits on a branch, and the delivery head ref it will serve advances
+    // through completion, not anchor repair.
+    const detached = join(fixture.repoRoot, "wt-delivery");
+    runGit(["worktree", "add", "-q", "--detach", detached], fixture.repoRoot);
     const receipt = await workflowMutation(fixture, "op-worktree-ok", {
       kind: "integration-worktree",
-      path: fixture.integrationPath,
+      path: detached,
     });
     const state = receipt.data.workflows[0]!.state as unknown as Record<string, unknown>;
-    expect(state.integration_worktree_path).toBe(realpathSync(fixture.integrationPath));
+    expect(state.delivery_worktree_path).toBe(realpathSync(detached));
     expect(identityAnchors(state)).toEqual(identityAnchors(before));
 
-    // Another distinct checkout of this repository, on the same branch (git
-    // allows one branch in two worktrees only behind this flag).
-    const fresh = join(fixture.repoRoot, "wt-integration-2");
-    runGit(["worktree", "add", "-q", "-b", `${INTEGRATION_BRANCH}-2`, fresh], fixture.repoRoot);
-    runGit(["checkout", "--ignore-other-worktrees", "-q", INTEGRATION_BRANCH], fresh);
+    // Another distinct detached checkout of this repository is recordable too.
+    const fresh = join(fixture.repoRoot, "wt-delivery-2");
+    runGit(["worktree", "add", "-q", "--detach", fresh], fixture.repoRoot);
     const moved = await workflowMutation(fixture, "op-worktree-moved", {
       kind: "integration-worktree",
       path: fresh,
     });
-    expect((moved.data.workflows[0]!.state as unknown as Record<string, unknown>).integration_worktree_path).toBe(
+    expect((moved.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery_worktree_path).toBe(
       realpathSync(fresh),
     );
 
-    // The main/control checkout itself is never the integration checkout.
+    // The main/control checkout itself is never the delivery worktree.
     const mainCheckout = await refusalOf(() =>
       workflowMutation(fixture, "op-worktree-main", { kind: "integration-worktree", path: fixture.repoRoot }),
     );
@@ -694,72 +696,43 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     );
     expect(foreign.code).toBe("coordination.scope-mismatch");
 
-    // A checkout of this repository on ANOTHER branch is not the integration checkout.
-    const wrongBranch = join(fixture.repoRoot, "wt-other-branch");
-    runGit(["worktree", "add", "-q", "-b", "feature/elsewhere", wrongBranch], fixture.repoRoot);
-    const misaligned = await refusalOf(() =>
-      workflowMutation(fixture, "op-worktree-branch", { kind: "integration-worktree", path: wrongBranch }),
+    // A branch-attached checkout of this repository is refused: a delivery
+    // worktree has no branch identity (the old fixture worktree sits on the
+    // registered iteration branch, so it is exactly the refused shape).
+    const branchAttached = await refusalOf(() =>
+      workflowMutation(fixture, "op-worktree-branch", { kind: "integration-worktree", path: fixture.integrationPath }),
     );
-    expect(misaligned.code).toBe("coordination.integration-diverged");
+    expect(branchAttached.code).toBe("coordination.integration-diverged");
+    expect(branchAttached.message).toContain("never branch-attached");
   });
 
-  test("a checkout switched off the integration branch in the window is refused at the commit boundary (C1)", async () => {
-    const fixture = await workflowFixture("worktree-switched");
-    // A request for the path the header ALREADY records is the same stored
-    // value; this call is a CHANGE, and the checkout is switched to a genuinely
-    // DIFFERENT branch in the read→commit window. That is not digest-only drift:
-    // the branch fact the accepted checkout must hold is invalid, so the
-    // existing `assertBranchAlignment` validator re-reads it at the commit
-    // boundary and refuses with the retained `coordination.integration-diverged`.
+  test("a HEAD move inside the detached delivery worktree does not refuse the commit", async () => {
+    const fixture = await workflowFixture("worktree-detached");
     withRaw(fixture.context, (db) => {
       db.prepare(
-        "update execution_workflows set state_json = json_set(state_json, '$.integration_worktree_path', ?) where workflow_id = ?",
+        "update execution_workflows set state_json = json_set(state_json, '$.delivery_worktree_path', ?) where workflow_id = ?",
       ).run(join(fixture.repoRoot, "wt-recorded-earlier"), WORKFLOW_ID);
     });
-    const before = await workflowFootprint(fixture.context);
+    const detached = join(fixture.repoRoot, "wt-recorded-earlier");
+    runGit(["worktree", "add", "-q", "--detach", detached], fixture.repoRoot);
+    // The checkout is detached; a commit in the read→commit window moves only
+    // its HEAD. A detached checkout records no branch fact, so there is no
+    // alignment to re-read and the transition commits.
     setWorkflowWitnessGapForTest(() => {
-      runGit(["checkout", "-q", "-b", "feature/switched-in-the-window"], fixture.integrationPath);
-    });
-    let refused;
-    try {
-      refused = await refusalOf(() =>
-        workflowMutation(fixture, "op-worktree-switched", {
-          kind: "integration-worktree",
-          path: fixture.integrationPath,
-        }),
-      );
-    } finally {
-      setWorkflowWitnessGapForTest(undefined);
-    }
-    expect(refused.code).toBe("coordination.integration-diverged");
-    expect(await workflowFootprint(fixture.context)).toEqual(before);
-  });
-
-  test("a ref move inside the integration branch does not refuse the commit (digest-only drift)", async () => {
-    const fixture = await workflowFixture("worktree-same-branch");
-    withRaw(fixture.context, (db) => {
-      db.prepare(
-        "update execution_workflows set state_json = json_set(state_json, '$.integration_worktree_path', ?) where workflow_id = ?",
-      ).run(join(fixture.repoRoot, "wt-recorded-earlier"), WORKFLOW_ID);
-    });
-    // The checkout stays on the registered integration branch; only its ref/HEAD
-    // bytes move in the window (a commit). The branch fact is valid, so the
-    // deleted byte witness is not re-imposed and the transition commits.
-    setWorkflowWitnessGapForTest(() => {
-      runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "window move"], fixture.integrationPath);
+      runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "window move"], detached);
     });
     let receipt;
     try {
       receipt = await workflowMutation(fixture, "op-worktree-same-branch", {
         kind: "integration-worktree",
-        path: fixture.integrationPath,
+        path: detached,
       });
     } finally {
       setWorkflowWitnessGapForTest(undefined);
     }
     expect(receipt.replayed).toBe(false);
-    expect((receipt.data.workflows[0]!.state as unknown as Record<string, unknown>).integration_worktree_path).toBe(
-      realpathSync(fixture.integrationPath),
+    expect((receipt.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery_worktree_path).toBe(
+      realpathSync(detached),
     );
   });
 
@@ -3479,14 +3452,13 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
     // The integration-checkout component reports the same identity form, built
     // from the canonical checkout this operation records.
     const fresh = join(fixture.repoRoot, "wt-amendment-shared");
-    runGit(["worktree", "add", "-q", "-b", `${INTEGRATION_BRANCH}-shared`, fresh], fixture.repoRoot);
-    runGit(["checkout", "--ignore-other-worktrees", "-q", INTEGRATION_BRANCH], fresh);
+    runGit(["worktree", "add", "-q", "--detach", fresh], fixture.repoRoot);
     const moved = await workflowMutation(fixture, "op-amendment-worktree", {
       kind: "integration-worktree",
       path: fresh,
     });
     expect(moved.recovery?.applied).toEqual([fileRouteEntry("integration-worktree", realpathSync(fresh))]);
-    expect((moved.data.workflows[0]!.state as unknown as Record<string, unknown>).integration_worktree_path).toBe(
+    expect((moved.data.workflows[0]!.state as unknown as Record<string, unknown>).delivery_worktree_path).toBe(
       realpathSync(fresh),
     );
   });
@@ -3506,8 +3478,7 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
     // own transaction, so the second lands on top of the first and touches
     // neither its receipt nor its revision history.
     const fresh = join(fixture.repoRoot, "wt-amendment-2");
-    runGit(["worktree", "add", "-q", "-b", `${INTEGRATION_BRANCH}-2`, fresh], fixture.repoRoot);
-    runGit(["checkout", "--ignore-other-worktrees", "-q", INTEGRATION_BRANCH], fresh);
+    runGit(["worktree", "add", "-q", "--detach", fresh], fixture.repoRoot);
     const pathReceipt = await workflowMutation(fixture, "op-amendment-worktree", {
       kind: "integration-worktree",
       path: fresh,
@@ -3532,7 +3503,7 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
     expect(await workflowFootprint(fixture.context)).toEqual(afterBoth);
     const state = (await readExecutionState(fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
     expect(state.execution_policy).toEqual(policy);
-    expect(state.integration_worktree_path).toBe(realpathSync(fresh));
+    expect(state.delivery_worktree_path).toBe(realpathSync(fresh));
 
     // Independence (A23): a component the route refuses writes nothing and never
     // rolls back the components that already committed.
@@ -3549,14 +3520,13 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
     expect(await workflowFootprint(fixture.context)).toEqual(afterBoth);
     const settled = (await readExecutionState(fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
     expect(settled.execution_policy).toEqual(policy);
-    expect(settled.integration_worktree_path).toBe(realpathSync(fresh));
+    expect(settled.delivery_worktree_path).toBe(realpathSync(fresh));
   });
 
   test("connected amendment - an aliased checkout spelling reports the SAME component identity the FILE route emits (A23)", async () => {
     const fixture = await workflowFixture("amendment-alias-identity");
     const fresh = join(fixture.repoRoot, "wt-amendment-alias");
-    runGit(["worktree", "add", "-q", "-b", `${INTEGRATION_BRANCH}-alias`, fresh], fixture.repoRoot);
-    runGit(["checkout", "--ignore-other-worktrees", "-q", INTEGRATION_BRANCH], fresh);
+    runGit(["worktree", "add", "-q", "--detach", fresh], fixture.repoRoot);
 
     // ONE checkout, spelled with a lexical ALIAS (`<path>/.`). The route
     // canonicalizes the requested path, so the receipt names the one
@@ -3573,7 +3543,7 @@ describe("execution-workflow: the Prepare amendment's components on the ACTIVE r
     expect(receipt.recovery?.outcome).toBe("applied");
     expect(receipt.recovery?.applied).toEqual([fileRouteEntry("integration-worktree", realpathSync(fresh))]);
     const state = (await readExecutionState(fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
-    expect(state.integration_worktree_path).toBe(realpathSync(fresh));
+    expect(state.delivery_worktree_path).toBe(realpathSync(fresh));
 
     // The CANONICAL spelling of that same checkout through a DISTINCT operation
     // id is a fresh operation: the intent is recomputed against the state this
@@ -3932,7 +3902,6 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
       base: "main",
       work: "fix/registered-by-mistake",
       target: "release",
-      integration: INTEGRATION_BRANCH,
     });
     // The anchors it named are the only identity values that moved.
     expect(identityAnchors(state)).toEqual({
@@ -3941,7 +3910,6 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
         base: "main",
         work: "fix/registered-by-mistake",
         target: "release",
-        integration: INTEGRATION_BRANCH,
       },
     });
     // The reason is part of the RECORDED intent, not decoration: reusing this
@@ -3967,7 +3935,6 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
       base: "main",
       work: "fix/registered-by-mistake",
       target: "main",
-      integration: INTEGRATION_BRANCH,
     });
 
     // Revisable and repeatable: a third correction on the same RUNNING workflow
@@ -3984,7 +3951,6 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
       base: "main",
       work: SOURCE_BRANCH,
       target: "main",
-      integration: INTEGRATION_BRANCH,
     });
   });
 
@@ -4056,15 +4022,23 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
     expect(JSON.parse(String(stored!.branch))).toEqual({ source: SOURCE_BRANCH, target: "main" });
   });
 
-  test("an iteration workflow's base and integration anchors survive a single-anchor correction", async () => {
+  test("an iteration workflow's base and target anchors survive a single-anchor correction", async () => {
     // The reachable input a wholesale pair replacement destroyed: an iteration
-    // workflow registers its own `{base, integration, target}` anchors, and a
-    // target-only repair names exactly one of them.
+    // workflow registers its own `{base, target}` anchors, and a target-only
+    // repair names exactly one of them. Its delivery facts (`delivery.head_ref`
+    // + `delivery_worktree_path`) are not anchors and are never this
+    // operation's to touch.
     const fixture = await workflowFixture("delivery-anchors-iteration", [], "iteration");
+    withRaw(fixture.context, (db) => {
+      const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
+      const state = JSON.parse(row.state_json) as Record<string, unknown>;
+      state.delivery = { head_ref: INTEGRATION_BRANCH };
+      db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
+    });
     const initial = (await readExecutionState(fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
-    expect(initial.branch).toMatchObject({ base: "main", integration: INTEGRATION_BRANCH, target: "main" });
+    expect(initial.branch).toMatchObject({ base: "main", target: "main" });
     // The consumer of the members the operation does not name resolves before
-    // the repair, on the registered header.
+    // the repair, on the recorded header.
     expect(integrationAnchors(initial as unknown as WorkflowSnapshot, PLAN_ID)).toEqual({
       targetBranch: INTEGRATION_BRANCH,
       worktreePath: fixture.integrationPath,
@@ -4080,10 +4054,10 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
     expect(state.branch).toEqual({
       base: "main",
       target: "release",
-      integration: INTEGRATION_BRANCH,
     });
-    // base/integration are exactly where they were, so the integration consumer
-    // still resolves - the call that used to fail once the pair was replaced.
+    // base is exactly where it was, and the delivery facts survive untouched -
+    // the head ref advances through completion, never through anchor repair.
+    expect(state.delivery).toEqual({ head_ref: INTEGRATION_BRANCH });
     expect(integrationAnchors(state as unknown as WorkflowSnapshot, PLAN_ID)).toEqual({
       targetBranch: INTEGRATION_BRANCH,
       worktreePath: fixture.integrationPath,
@@ -4099,15 +4073,14 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
     expect((repeated.data.workflows[0]!.state as unknown as Record<string, unknown>).branch).toEqual({
       base: "main",
       target: "release/v2",
-      integration: INTEGRATION_BRANCH,
     });
   });
 
   test("a repair may name only the anchor members its own lifecycle type carries", async () => {
     // The shape gate admits the union of both types' members; the type lives on
     // the header, so the membership decision happens where the header is in
-    // hand. An iteration carries `base` / `integration` / `target`: `branch.work`
-    // is a `type: plan` delivery anchor, and storing it here would leave a key no
+    // hand. An iteration carries `base` / `target`: `branch.work` is a
+    // `type: plan` delivery anchor, and storing it here would leave a key no
     // iteration consumer reads while the projection reports it as a delivery
     // branch.
     const fixture = await workflowFixture("delivery-anchors-type-members", [], "iteration");
@@ -4133,10 +4106,10 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
       reason: "the iteration's creation anchor was registered on the wrong branch",
     });
     const iterationBranch = (based.data.workflows[0]!.state as unknown as Record<string, unknown>).branch as Record<string, unknown>;
-    expect(iterationBranch).toEqual({ base: "release/root", target: "main", integration: INTEGRATION_BRANCH });
+    expect(iterationBranch).toEqual({ base: "release/root", target: "main" });
     expect(Object.hasOwn(iterationBranch, "work")).toBe(false);
 
-    // A plan still names all three, exactly as before.
+    // A plan still names all three of ITS anchors, exactly as before.
     const planFixture = await workflowFixture("delivery-anchors-type-members-plan");
     const plan = await workflowMutation(planFixture, "op-anchors-plan-all", {
       kind: "delivery-anchors",
@@ -4147,15 +4120,14 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
       base: "release/root",
       work: "fix/repointed",
       target: "release",
-      integration: INTEGRATION_BRANCH,
     });
 
-    // `integration` still has no writer on either type.
+    // The retired `integration` anchor has no writer on either type.
     const integrationRefusal = await refusalOf(() =>
       workflowMutation(fixture, "op-anchors-iteration-integration", {
         kind: "delivery-anchors",
         branch: { integration: INTEGRATION_BRANCH },
-        reason: "the integration anchor is not writable here",
+        reason: "the retired integration anchor is not writable here",
       } as never),
     );
     expect(integrationRefusal.code).toBe("coordination.forbidden-field");

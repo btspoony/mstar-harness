@@ -106,10 +106,10 @@ describe("convertLegacyV1Tree — grouping and status mapping", () => {
         worktree_mode: "feature-worktree",
         push_policy: "push to mirror dev-dsh authorized (2026-08-09)",
       });
-      expect(data.branch).toEqual({ base: "main", integration: "iteration/v3.0.0", target: "main" });
+      expect(data.branch).toEqual({ base: "main", target: "main" });
       // v1 root metadata.control_worktree_path lifts into the CANONICAL
       // snapshot field (the old key name survives only as the v1 input).
-      expect(data.integration_worktree_path).toBe("/Users/dev/workspace/ai/mstar-harness");
+      expect(data.delivery_worktree_path).toBe("/Users/dev/workspace/ai/mstar-harness");
       expect((data as Record<string, unknown>).control_worktree_path).toBeUndefined();
       expect(data.integration_merge_lease).toBeUndefined();
 

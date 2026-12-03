@@ -310,10 +310,10 @@ export function gitProof(message: string, details?: Record<string, unknown>): Co
 export type IntegrationAnchors = { targetBranch: string; worktreePath: string };
 
 export function integrationAnchors(snapshot: WorkflowSnapshot, planId: string): IntegrationAnchors {
-  const branch = snapshot.branch?.integration;
-  const worktreePath = snapshot.integration_worktree_path;
+  const branch = snapshot.delivery?.head_ref;
+  const worktreePath = snapshot.delivery_worktree_path;
   if (!isNonEmptyString(branch) || !isNonEmptyString(worktreePath)) {
-    throw integrationUnresolved("The workflow integration branch and worktree anchors are required before merging. Inspect workflow state with mstar status validate.", { plan_id: planId, integration_branch: branch, integration_worktree: worktreePath });
+    throw integrationUnresolved("The workflow delivery head ref and worktree anchors are required before merging. Inspect workflow state with mstar status validate.", { plan_id: planId, delivery_head_ref: branch, delivery_worktree: worktreePath });
   }
   return { targetBranch: branch, worktreePath };
 }

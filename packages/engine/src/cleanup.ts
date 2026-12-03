@@ -172,11 +172,6 @@ function nonTerminalRefuses(
 ): boolean {
   for (const doc of snapshots) {
     if (isTerminalSnapshot(doc)) continue;
-    if (doc.branch?.integration !== undefined && doc.branch.integration === target.branch) return true;
-    if (doc.integration_worktree_path !== undefined && doc.integration_worktree_path === target.ref) return true;
-  }
-  for (const doc of snapshots) {
-    if (isTerminalSnapshot(doc)) continue;
     if (!Array.isArray(doc.plans)) continue;
     for (const row of doc.plans) {
       if (!isPlainObject(row) || row.status === "Done") continue;
@@ -207,12 +202,12 @@ function nonTerminalRefuses(
 
 /**
  * Correct merged-evidence base for the candidate's owner
- * ( — plan/track → `branch.integration`; standalone plan/integration →
+ * ( — plan/track → `delivery.head_ref`; standalone plan/integration →
  * `branch.target`). `null` = no base anchor recorded; evidence cannot be
  * evaluated and the candidate refuses.
  */
 function mergedEvidenceBase(ownerDoc: WorkflowSnapshot, owner: NonNullable<CleanupTarget["owner"]>): string | null {
-  if (owner.planId !== undefined && ownerDoc.type === "iteration") return ownerDoc.branch?.integration ?? null;
+  if (owner.planId !== undefined && ownerDoc.type === "iteration") return ownerDoc.delivery?.head_ref ?? null;
   return ownerDoc.branch?.target ?? null;
 }
 

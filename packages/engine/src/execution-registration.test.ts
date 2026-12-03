@@ -261,7 +261,7 @@ function iterationRequest(fixture: Fixture, iterationId: string, operationId: st
       options: {
         harnessDir: fixture.context.harnessDir,
         compassRef: "delivery-compass.md",
-        branch: { base: "main", integration: `iteration/${iterationId}`, target: "main" },
+        branch: { base: "main", target: "main" },
         rows: [row],
       },
     },
@@ -663,7 +663,7 @@ describe("execution-registration", () => {
           options: {
             harnessDir: fixture.context.harnessDir,
             compassRef: "delivery-compass.md",
-            branch: { base: "main", integration: `iteration/${iterationId}`, target: "main" },
+            branch: { base: "main", target: "main" },
             rows: [row],
           },
         },
@@ -723,7 +723,7 @@ describe("execution-registration", () => {
         options: {
           harnessDir: fixture.context.harnessDir,
           compassRef: "delivery-compass.md",
-          branch: { base: "main", integration: `iteration/${iterationId}`, target: "main" },
+          branch: { base: "main", target: "main" },
           rows: [row],
           projects: ["proj-a", "proj-b"],
         },
@@ -779,7 +779,7 @@ describe("execution-registration", () => {
               options: {
                 harnessDir: fixture.context.harnessDir,
                 compassRef,
-                branch: { base: "main", integration: `iteration/${iterationId}`, target: "main" },
+                branch: { base: "main", target: "main" },
                 rows: [row],
                               },
             },
@@ -932,7 +932,7 @@ describe("execution-registration", () => {
           options: {
             harnessDir: fixture.context.harnessDir,
             compassRef: aliasPath,
-            branch: { base: "main", integration: `iteration/${iterationId}`, target: "main" },
+            branch: { base: "main", target: "main" },
             rows: [row],
           },
         },
@@ -985,7 +985,7 @@ describe("execution-registration", () => {
         options: {
           harnessDir: fixture.context.harnessDir,
           compassRef: aliasRef,
-          branch: { base: "main", integration: `iteration/${iterationId}`, target: "main" },
+          branch: { base: "main", target: "main" },
           rows: [row],
         },
       },
@@ -1206,7 +1206,7 @@ describe("execution-registration", () => {
               options: {
                 harnessDir: fixture.context.harnessDir,
                 compassRef: attempt.compassRef,
-                branch: { base: "main", integration: `iteration/${attempt.id}`, target: "main" },
+                branch: { base: "main", target: "main" },
                 rows: [row],
                               },
             },
@@ -1477,7 +1477,7 @@ describe("execution-registration \u2014 recovery-first registration", () => {
           options: {
             harnessDir: fixture.context.harnessDir,
             compassRef: "delivery-compass.md",
-            branch: { base: "main", integration: `iteration/${iterationId}`, target: "main" },
+            branch: { base: "main", target: "main" },
             rows: [row],
           },
         },

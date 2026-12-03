@@ -66,6 +66,7 @@ export type StoreErrorCode =
   | "store.corrupt"
   | "store.busy"
   | "store.upgrade-attestation-missing"
+  | "store.upgrade-active-integration-workflow"
   | "store.upgrade-sync-run-open"
   | "store.upgrade-composite-open"
   | "store.upgrade-state-changed"
@@ -2538,6 +2539,84 @@ insert into catalog_entities select * from catalog_entities_v24_stage;
 drop table catalog_entities_v24_stage;
 `;
 
+/**
+ * Migration 25 - the delivery-head-ref schema cut (ADR
+ * `docs/adr/proposed/process/2026-12-03-delivery-head-ref.md`). The iteration
+ * integration anchor retires: the projection loses its `branch_integration`
+ * column, and the stored workflow JSON moves to the delivery contract through
+ * `normalizeDeliveryHeadAnchors` in the same transaction. Earlier migrations
+ * stay byte-identical so every applied store keeps its recorded checksum.
+ */
+export const MIGRATION_25_SQL = `
+alter table projection_workflows drop column branch_integration;
+`;
+
+/**
+ * The JSON half of migration 25, running in the SAME exclusive transaction as
+ * the version row.
+ *
+ * Gate first: a `type: iteration` row in a non-terminal status whose header
+ * still carries `branch.integration` is an ACTIVE workflow registered under the
+ * retired integration model. No automatic conversion exists - converting
+ * mid-flight would change what its recorded completion evidence means - so the
+ * upgrade refuses naming each such workflow and its two recoveries, and the
+ * whole schema + JSON cutover rolls back untouched.
+ *
+ * Rows that pass keep terminal history byte-identical (a terminal row's
+ * `branch.integration` value is inert provenance nothing reads, and no
+ * migration rewrites it). A non-terminal row renames its recorded checkout
+ * `integration_worktree_path` -> `delivery_worktree_path`: same fact, the
+ * delivery model's canonical member, now a detached-HEAD worktree.
+ */
+function normalizeDeliveryHeadAnchors(db: StoreDb): void {
+  const tables = tableNamesOn(db);
+  if (!tables.has("execution_workflows")) return;
+  const rows = db
+    .prepare("select workflow_id, state_json from execution_workflows")
+    .all() as Array<{ workflow_id?: unknown; state_json?: unknown }>;
+  const active: string[] = [];
+  const renames: Array<{ workflowId: string; state: JsonRecord }> = [];
+  for (const row of rows) {
+    const workflowId = String(row.workflow_id ?? "");
+    const state = parseStoredRecord(row.state_json, `execution_workflows(${workflowId}).state_json`);
+    const status = typeof state.status === "string" ? state.status : "";
+    const terminal = status === "completed" || status === "failed" || status === "stopped";
+    const branch = isRecord(state.branch) ? state.branch : {};
+    const carriesIntegrationAnchor = typeof branch.integration === "string" && branch.integration.trim() !== "";
+    if (state.type === "iteration" && !terminal && carriesIntegrationAnchor) {
+      active.push(workflowId);
+      continue;
+    }
+    if (!terminal && typeof state.integration_worktree_path === "string" && state.integration_worktree_path !== "") {
+      const next: JsonRecord = { ...state };
+      next.delivery_worktree_path = next.integration_worktree_path;
+      delete next.integration_worktree_path;
+      renames.push({ workflowId, state: next });
+    }
+  }
+  if (active.length > 0) {
+    const named = active.map((id) => `'${id}'`).join(", ");
+    throw Object.assign(
+      new StoreError(
+        "store.upgrade-active-integration-workflow",
+        `The upgrade refuses ACTIVE iteration workflow(s) ${named}: each is registered under the retired integration ` +
+          `model (branch.integration), and no automatic conversion exists - converting mid-flight would change what its ` +
+          `recorded completion evidence means. The store was left unchanged.`,
+        { workflows: [...active] },
+      ),
+      {
+        recovery:
+          `finish each workflow on the previous release, or record ` +
+          `\`mstar workflow lifecycle --workflow <id> --status stopped --reason <why>\` and re-register it under the ` +
+          `new registration shape (branch base + target), then rerun the upgrade. An open aggregate PR whose head is ` +
+          `the old integration branch merges or closes on the previous release first - it never completes under the new schema.`,
+      },
+    );
+  }
+  const update = db.prepare("update execution_workflows set state_json = ? where workflow_id = ?");
+  for (const { workflowId, state } of renames) update.run(JSON.stringify(state), workflowId);
+}
+
 /** Ordered immutable migrations. Never mutate an applied entry - append only. */
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "issue-core", sql: MIGRATION_1_SQL },
@@ -2564,6 +2643,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 22, name: "execution-issue-move-intent", sql: MIGRATION_22_SQL },
   { version: 23, name: "milestone-effort-sessions", sql: MIGRATION_23_SQL, requiresTable: "project_milestones" },
   { version: 24, name: "catalog-relocation", sql: MIGRATION_24_SQL, prepare: prepareCatalogRelocation },
+  { version: 25, name: "delivery-head-ref", sql: MIGRATION_25_SQL, normalize: normalizeDeliveryHeadAnchors },
 ];
 
 /** see docs/specs/architecture/collaboration-authority.md — schema version that declares the execution catalog. */

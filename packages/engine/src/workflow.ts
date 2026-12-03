@@ -82,6 +82,10 @@ export type WorkflowCompoundOutcome = (typeof WORKFLOW_COMPOUND_OUTCOMES)[number
  * the block for the DECLARED delivery kind - never inferring one from whichever
  * members happen to be present (§1):
  *
+ * - `head_ref` - the delivery head ref: for an iteration, the latest layer ref
+ *   `iteration-stack/<workflow-id>/sNN` - the serial integration point. It
+ *   advances only through completion (`plan complete`), never through anchor
+ *   repair, and stays absent while no layer ref exists yet;
  * - `compound` - compound disposition (§4c), recorded before the PR head is
  *   finalized; `skipped` carries the mandatory reason;
  * - `merge` - §4f: the OPTIONAL provider merge/squash commit. Nothing else is
@@ -98,6 +102,8 @@ export type WorkflowCompoundOutcome = (typeof WORKFLOW_COMPOUND_OUTCOMES)[number
  * deliverable is, not a runtime artifact to fulfil with a sentence (§1).
  */
 export type WorkflowDeliveryEvidence = {
+  /** The lifecycle's current delivery head ref: for an iteration, the latest layer ref `iteration-stack/<workflow-id>/sNN` - the serial integration point. Absent until the first layer ref exists; it advances only through completion (`plan complete`), never through anchor repair. */
+  head_ref?: string;
   compound?: { outcome: WorkflowCompoundOutcome; reason?: string };
   merge?: { commit?: string };
 };
@@ -121,9 +127,13 @@ export type WorkflowExecutionPolicy = {
  *
  * A plan workflow records `base` / `work` / `target` (the branch it was created
  * from, its delivery branch, its PR target); an iteration records `base` /
- * `integration` / `target`. `base` is the protected start anchor in both shapes:
- * cleanup Rule 2 never deletes it and L1 uses it as the explicit main-worktree
- * residency fallback - it is NEVER a feature branch.
+ * `target`. An iteration has NO delivery branch anchor: the serial integration
+ * point is the latest layer ref, recorded as `delivery.head_ref` through plan
+ * completion - never a registered branch. Stored terminal rows registered
+ * before the anchor retired keep their `branch.integration` value as inert
+ * history that nothing reads. `base` is the protected start anchor in both
+ * shapes: cleanup Rule 2 never deletes it and L1 uses it as the explicit
+ * main-worktree residency fallback - it is NEVER a feature branch.
  */
 export type WorkflowBranchAnchors = {
   /** Protected base anchor: the branch the lifecycle starts from (iteration `iteration_base_branch`, a plan's creation/merge anchor). Cleanup Rule 2 never deletes it and L1 uses it as the explicit main-worktree residency fallback - it is NEVER a feature branch. */
@@ -132,7 +142,6 @@ export type WorkflowBranchAnchors = {
   work?: string;
   /** The pre-rename spelling of `work`, still carried by rows registered before the rename. READ-COMPAT ONLY - never write it, and never read it outside `deliveryBranchOf`. */
   source?: string;
-  integration?: string;
   target?: string;
 };
 
@@ -154,9 +163,9 @@ export function deliveryBranchOf(branch: unknown): string | undefined {
  * ordinary coordinator-managed metadata; `integration_merge_lease` is the
  * workflow-wide serial merge mutex.
  *
- * Integration worktree path: the canonical member is
- * `integration_worktree_path` - the dedicated integration checkout, on
- * `branch.integration`, distinct from the main worktree. The v1
+ * Delivery worktree path: the canonical member is `delivery_worktree_path` -
+ * the dedicated delivery checkout, a detached-HEAD worktree whose HEAD the
+ * delivery head ref names, distinct from the main worktree. The v1
  * `control_worktree_path` key has NO canonical member: legacy-only
  * documents stay readable through `readWorkflowSnapshot` (in-memory
  * normalization + medium migration diagnostic); writers emit only the
@@ -349,7 +358,7 @@ export type WorkflowSnapshot = {
   execution_policy?: WorkflowExecutionPolicy;
   integration_merge_lease?: IntegrationMergeLease;
   branch?: WorkflowBranchAnchors;
-  integration_worktree_path?: string;
+  delivery_worktree_path?: string;
   legacy_metadata?: Record<string, unknown>;
   compass_ref?: string;
   /**
@@ -443,7 +452,7 @@ function validateNonEmptyString(
 }
 
 /**
- * Integration worktree path value check - shared by the canonical member
+ * Delivery worktree path value check - shared by the canonical member
  * and the v1 read alias: empty, non-string, or relative (non-absolute)
  * values are rejected under one stable machine code.
  */
@@ -452,9 +461,9 @@ function validateWorktreePathValue(violations: ValidationResult[], value: unknow
     violations.push(
       violation(
         "high",
-        "workflow.snapshot.invalid-integration-worktree-path",
+        "workflow.snapshot.invalid-delivery-worktree-path",
         `${field} must be a non-empty absolute path \u2014 got ${JSON.stringify(value)}`,
-        "record the absolute integration checkout path (integration_worktree_path)",
+        "record the absolute delivery worktree path (delivery_worktree_path)",
       ),
     );
   }
@@ -486,9 +495,14 @@ export function deliveryEvidenceViolations(value: unknown, what: string): Valida
     invalid("must be an object");
     return violations;
   }
-  const members = ["compound", "merge"] as const;
+  const members = ["compound", "merge", "head_ref"] as const;
   const unknownMembers = Object.keys(value).filter((key) => !(members as readonly string[]).includes(key));
   if (unknownMembers.length > 0) invalid(`unknown member(s) ${unknownMembers.join(", ")} \u2014 expected ${members.join(" | ")}`);
+
+  const headRef = value.head_ref;
+  if (headRef !== undefined && (typeof headRef !== "string" || headRef.trim() === "")) {
+    invalid("head_ref must be a non-empty string naming the delivery head ref (an iteration's latest layer ref)");
+  }
 
 
   const compound = value.compound;
@@ -681,9 +695,10 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
       violations.push(violation("medium", "workflow.snapshot.invalid-branch", "branch must be an object"));
     } else {
       // `work` is the delivery branch a plan workflow records; `source` is the
-      // pre-rename spelling old rows still carry, and `integration` the
-      // iteration's delivery line. Both spellings stay legal so a row
-      // registered before the rename keeps validating unchanged.
+      // pre-rename spelling old rows still carry. `integration` is the retired
+      // iteration anchor: rows registered before it was dropped keep the value
+      // as inert terminal history, so it stays shape-checked but no writer and
+      // no delivery reader admits it.
       for (const key of ["base", "work", "source", "integration", "target"] as const) {
         if (doc.branch[key] !== undefined && (typeof doc.branch[key] !== "string" || doc.branch[key].trim() === "")) {
           violations.push(violation("medium", "workflow.snapshot.invalid-branch", `branch.${key} must be a non-empty string`));
@@ -698,27 +713,27 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
   // normalizes it, in memory. An invalid legacy value never falls back to
   // (or substitutes for) the canonical key.
   const legacyWorktreePath = doc.control_worktree_path;
-  const canonicalWorktreePath = doc.integration_worktree_path;
+  const canonicalWorktreePath = doc.delivery_worktree_path;
   if (legacyWorktreePath !== undefined && canonicalWorktreePath !== undefined) {
     violations.push(
       violation(
         "high",
         "workflow.snapshot.conflicting-worktree-paths",
-        "both integration_worktree_path and the legacy control_worktree_path key are present \u2014 the canonical snapshot carries only integration_worktree_path (refused even when the values are equal)",
+        "both delivery_worktree_path and the legacy control_worktree_path key are present \u2014 the canonical snapshot carries only delivery_worktree_path (refused even when the values are equal)",
         "remove the legacy control_worktree_path key",
       ),
     );
   } else {
     if (canonicalWorktreePath !== undefined) {
-      validateWorktreePathValue(violations, canonicalWorktreePath, "integration_worktree_path");
+      validateWorktreePathValue(violations, canonicalWorktreePath, "delivery_worktree_path");
     }
     if (legacyWorktreePath !== undefined) {
       violations.push(
         violation(
           "medium",
           "workflow.snapshot.legacy-control-worktree-path",
-          "legacy control_worktree_path is present \u2014 the canonical reader normalizes it to integration_worktree_path in memory; migrate on the next authorized write (writers emit only the canonical key)",
-          "rename control_worktree_path to integration_worktree_path on the next authorized write",
+          "legacy control_worktree_path is present \u2014 the canonical reader normalizes it to delivery_worktree_path in memory; migrate on the next authorized write (writers emit only the canonical key)",
+          "rename control_worktree_path to delivery_worktree_path on the next authorized write",
         ),
       );
       validateWorktreePathValue(violations, legacyWorktreePath, "control_worktree_path (legacy alias)");
@@ -828,7 +843,7 @@ export type WorkflowSnapshotRead = {
  * Canonical snapshot reader (`{WORKFLOW_DIR}/<id>/snapshot.json`): reads
  * `dir/snapshot.json`, validates the raw document, normalizes the single
  * permitted legacy alias (`control_worktree_path` →
- * `integration_worktree_path`) IN MEMORY and returns its medium migration
+ * `delivery_worktree_path`) IN MEMORY and returns its medium migration
  * diagnostic separately. Any other validation violation refuses the read
  * (throw) - read acceptance extends only to the migration diagnostic, so
  * this never weakens the strict writer gate. Performs no writes: the
@@ -878,7 +893,7 @@ function normalizeWorkflowSnapshot(doc: unknown, snapshotPath: string): Workflow
     // In-memory normalization of the single permitted legacy alias.
     const raw = doc as Record<string, unknown>;
     const { control_worktree_path: _legacy, ...rest } = raw;
-    snapshot = { ...rest, integration_worktree_path: raw.control_worktree_path } as unknown as WorkflowSnapshot;
+    snapshot = { ...rest, delivery_worktree_path: raw.control_worktree_path } as unknown as WorkflowSnapshot;
     const revalidated = validateWorkflowSnapshot(snapshot);
     if (!revalidated.ok) {
       const detail = revalidated.violations.map((v) => `${v.code}: ${v.message}`).join("; ");
@@ -1239,8 +1254,8 @@ export type RegisterIterationWorkflowOptions = {
   harnessDir: string;
   /** Harness-relative compass ref recorded on the snapshot, e.g. `iterations/<id>/delivery-compass.md`. Required. */
   compassRef: string;
-  /** The three iteration branch anchors. All three required. */
-  branch: { base: string; integration: string; target: string };
+  /** The iteration branch anchors. Both required; there is no integration anchor - the delivery head ref advances through completion. */
+  branch: { base: string; target: string };
   /** Initial plan rows. At least one. Every row is written `status: "Todo"`. */
   rows: Array<{ id: string; title: string; file: string }>;
   /** Project register id recorded on the snapshot (the first of `projects`). */
@@ -1369,7 +1384,7 @@ export function iterationWorkflowSnapshot(
     started_at: startedAt,
     updated_at: startedAt.slice(0, 10),
     compass_ref: options.compassRef,
-    branch: { base: options.branch.base, integration: options.branch.integration, target: options.branch.target },
+    branch: { base: options.branch.base, target: options.branch.target },
     // Each row stores the RESOLVED canonical pointer (E07 parity with the plan
     // producer): the reviewed spelling is input, and the resolver settles the
     // one registered target before anything is written. Only the POINTER is
@@ -1385,8 +1400,6 @@ export function iterationWorkflowSnapshot(
       status: "Todo",
       metadata: {
         iteration_refs: [options.compassRef],
-        spec_integration_branch: options.branch.integration,
-        merge_target: options.branch.integration,
       },
     })),
   };

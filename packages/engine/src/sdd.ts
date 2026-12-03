@@ -1040,12 +1040,8 @@ export async function resolveSddExecutionContext(input: SddExecutionContext): Pr
     const expectedMainBranch = planDeclaredHeaders(input.planFile).get("main worktree branch") ?? snapshotBase;
     const l1 = l1PreDispatchCheck({
       workflowType: state.type === "iteration" ? "iteration" : "plan",
-      integrationWorktreePath:
-        typeof state.integration_worktree_path === "string" ? state.integration_worktree_path : "",
-      integrationBranch:
-        isPlainObject(state.branch) && typeof state.branch.integration === "string"
-          ? state.branch.integration
-          : "",
+      deliveryWorktreePath:
+        typeof state.delivery_worktree_path === "string" ? state.delivery_worktree_path : "",
       mainWorktree: main,
       expectedMainBranch,
       lifecycleBranches: collectActiveLifecycleBranches(activeGraphLifecycleDocs(graph)),

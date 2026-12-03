@@ -1784,7 +1784,7 @@ const V1_STANDALONE_DECLARATION: DeliveryLiftDeclaration[] = [
   { workflow: "v1-standalone", deliveryKind: "development", branchSource: "feature/v1-standalone", branchTarget: "main" },
 ];
 
-/** Write a recognizable v1 root tree (version 1 + one standalone Done plan). */
+/** Write a recognizable v1 root tree (version 1 + one standalone Done plan). The compass is TERMINAL: an ACTIVE v1 iteration is an integration-model workflow the upgrade gate refuses, so import-mechanics fixtures close it. */
 function legacyV1Workspace(name: string): { context: StoreContext; statusBytes: Buffer } {
   const harnessDir = join(ROOT, name, ".mstar");
   const workflowId = `wf-${name}`;
@@ -1793,7 +1793,8 @@ function legacyV1Workspace(name: string): { context: StoreContext; statusBytes: 
     "---",
     "iteration_id: iter-v1",
     "start_date: 2026-10-01",
-    "status: active",
+    "status: completed",
+    "end_date: 2026-10-03",
     "plans:",
     `  - ${workflowId}`,
     "---",
@@ -1823,6 +1824,103 @@ function legacyV1Workspace(name: string): { context: StoreContext; statusBytes: 
   writeFileSync(join(harnessDir, "plain-doc.md"), "# unrelated document\n");
   return { context: { harnessDir }, statusBytes };
 }
+
+test("a v1 root with an ACTIVE iteration refuses the upgrade naming the workflow and both recoveries", async () => {
+  const { context } = legacyV1Workspace("v1-active-iteration-refused");
+  // The shared helper's compass is terminal; this scene reopens it: an ACTIVE
+  // v1 iteration is an integration-model workflow, and no automatic conversion
+  // exists - converting mid-flight would change what its recorded completion
+  // evidence means.
+  writeFileSync(join(context.harnessDir, "iterations", "iter-v1", "delivery-compass.md"), [
+    "---",
+    "iteration_id: iter-v1",
+    "start_date: 2026-10-01",
+    "status: active",
+    "plans:",
+    "  - wf-v1-active-iteration-refused",
+    "---",
+    "",
+  ].join("\n"));
+
+  await expect(upgradeStoreMinimal({
+    context, operator: "operator", operationId: "op-v1-active-iteration",
+    deliveryDeclarations: V1_STANDALONE_DECLARATION,
+  })).rejects.toMatchObject({
+    code: "store.upgrade-active-integration-workflow",
+    message: expect.stringContaining("'iter-v1'"),
+  });
+  try {
+    await expect(upgradeStoreMinimal({
+      context, operator: "operator", operationId: "op-v1-active-iteration-retry",
+      deliveryDeclarations: V1_STANDALONE_DECLARATION,
+    })).rejects.toMatchObject({ code: "store.upgrade-active-integration-workflow" });
+  } finally {
+    // The refusal names the two recoveries: finish on the previous release, or
+    // record stopped and re-register. Either way the SOURCE bytes stay put.
+    expect(readFileSync(join(context.harnessDir, "status.json"))).toBeDefined();
+  }
+  const store = await openStore(context, "read");
+  try {
+    expect(store.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 0 });
+  } finally {
+    store.close();
+  }
+});
+
+test("a v2 ACTIVE iteration still carrying branch.integration refuses the upgrade and a stopped twin imports", async () => {
+  const { context } = legacyWorkspace("v2-active-integration-refused");
+  const workflowDir = join(context.harnessDir, "workflows", "wf-v2-active-integration-refused");
+  const iterationId = "iter-v2-active";
+  const iterationDir = join(context.harnessDir, "workflows", iterationId);
+  mkdirSync(iterationDir, { recursive: true });
+  const register = JSON.parse(readFileSync(join(context.harnessDir, "status.json"), "utf8")) as {
+    workflows: Array<{ id: string; type: string; started_at: string; dir: string }>;
+  };
+  register.workflows.push({ id: iterationId, type: "iteration", started_at: "2026-10-04", dir: `workflows/${iterationId}` });
+  writeFileSync(join(context.harnessDir, "status.json"), JSON.stringify(register));
+  writeFileSync(join(iterationDir, WORKFLOW_SNAPSHOT_FILE), JSON.stringify({
+    schema_version: 1,
+    id: iterationId,
+    type: "iteration",
+    status: "running",
+    started_at: "2026-10-04",
+    updated_at: "2026-10-04",
+    compass_ref: `iterations/${iterationId}/delivery-compass.md`,
+    branch: { base: "main", integration: "iteration/legacy", target: "main" },
+    plans: [],
+  }));
+
+  await expect(upgradeStoreMinimal({
+    context, operator: "operator", operationId: "op-v2-active-integration",
+  })).rejects.toMatchObject({
+    code: "store.upgrade-active-integration-workflow",
+    message: expect.stringContaining(`'${iterationId}'`),
+  });
+
+  // The documented recovery: record the workflow stopped and re-register under
+  // the new shape. A stopped twin carries the anchor as inert terminal history
+  // and imports unchanged.
+  const snapshotPath = join(iterationDir, WORKFLOW_SNAPSHOT_FILE);
+  const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8")) as Record<string, unknown>;
+  snapshot.status = "stopped";
+  snapshot.ended_at = "2026-10-05";
+  writeFileSync(snapshotPath, JSON.stringify(snapshot));
+  const result = await upgradeStoreMinimal({
+    context, operator: "operator", operationId: "op-v2-active-integration-stopped",
+  });
+  expect(result.verdict).toBe("upgraded");
+  expect(result.importedIds).toContain(iterationId);
+  const store = await openStore(context, "read");
+  try {
+    const row = store.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(iterationId) as { state_json: string };
+    const state = JSON.parse(row.state_json) as Record<string, unknown>;
+    // Terminal history is inert: the stored anchor survives the import untouched.
+    expect(state.status).toBe("stopped");
+    expect((state.branch as Record<string, unknown>).integration).toBe("iteration/legacy");
+  } finally {
+    store.close();
+  }
+});
 
 test("a v1 public upgrade refuses a symlinked workflows tree instead of silently skipping it", async () => {
   const { context } = legacyV1Workspace("v1-unsafe-workflows");
@@ -2651,19 +2749,21 @@ test("a recognizable v1 root imports through the ordinary store upgrade and pres
 
   const store = await openStore(context, "read");
   try {
-    // Both lifecycles land in the native tables, with the v1 metadata lift.
+    // Both lifecycles land in the native tables. The fixture compass is
+    // TERMINAL (an ACTIVE v1 iteration is an integration-model workflow the
+    // upgrade gate refuses), so the root-metadata lift has no active
+    // iteration to carry: the iteration imports with no lifted branch anchors
+    // and no live lease, as inert terminal history.
     const header = store.db.prepare("select state_json from execution_workflows where workflow_id = ?").get("iter-v1") as { state_json: string };
     const iteration = JSON.parse(header.state_json) as Record<string, unknown>;
     expect(iteration).toMatchObject({
       type: "iteration",
-      status: "running",
-      branch: { base: "integration/v1", target: "main" },
-      legacy_metadata: { program_roadmap: { title: "Retained program roadmap", milestones: [{ id: "m1", title: "Keep this fact" }] } },
+      status: "completed",
     });
+    // The retired roadmap metadata is disclosed as a disposition, never imported.
+    expect(result.dispositions.join("\n")).toContain("root metadata program_roadmap was not imported");
+    expect(iteration.branch).toBeUndefined();
     expect(iteration.integration_merge_lease).toBeUndefined();
-    expect(result.dispositions).toContain(
-      "workflow iter-v1: historical v1 integration merge lease for legacy-coordinator was not imported as a live lease; operator \"operator\" requested store upgrade, which retires the historical claim, and future integration ownership uses the ordinary serial lease operation",
-    );
     // The standalone Todo row imports paused, declared, and continuable: the
     // declared kind and its anchors are registered, so a later close can
     // consult them instead of dead-ending on an unregistered kind.
@@ -2678,10 +2778,10 @@ test("a recognizable v1 root imports through the ordinary store upgrade and pres
     expect(JSON.parse(standaloneRow.state_json)).toMatchObject({ id: "v1-standalone", status: "Todo" });
     const row = store.db.prepare("select state_json from execution_plans where workflow_id = ? and plan_id = ?").get("iter-v1", "wf-v1-direct") as { state_json: string };
     expect(JSON.parse(row.state_json)).toMatchObject({ id: "wf-v1-direct", status: "Done" });
-    // Registry membership is ACTIVE-lifecycle membership: the running
-    // iteration and the paused (non-terminal) standalone plan are both listed;
-    // a terminal lift would import unregistered.
-    expect(store.db.prepare("select count(*) as n from execution_registry").get()).toEqual({ n: 2 });
+    // Registry membership is ACTIVE-lifecycle membership: the terminal
+    // iteration imports unregistered; the paused (non-terminal) standalone
+    // plan is listed.
+    expect(store.db.prepare("select count(*) as n from execution_registry").get()).toEqual({ n: 1 });
   } finally {
     store.close();
   }
@@ -2898,7 +2998,7 @@ test.each([
   expect(retried.verdict).toBe("upgraded");
 });
 
-test("malformed v1 lease metadata is retired with an explicit operator disposition", async () => {
+test("malformed v1 lease metadata is disclosed, never imported, and does not block import", async () => {
   const { context } = legacyV1Workspace("v1-malformed-historical-lease");
   const statusPath = join(context.harnessDir, "status.json");
   const status = JSON.parse(readFileSync(statusPath, "utf8")) as { metadata: Record<string, unknown> };
@@ -2908,8 +3008,11 @@ test("malformed v1 lease metadata is retired with an explicit operator dispositi
 
   const result = await upgradeStoreMinimal({ context, operator: "operator", operationId: "op-v1-malformed-lease", deliveryDeclarations: V1_STANDALONE_DECLARATION });
   expect(result.imported).toBe(2);
+  // The fixture compass is terminal, so no ACTIVE lift exists to carry the
+  // historical lease: the metadata is disclosed as history and dropped, and
+  // the source bytes stay put.
   expect(result.dispositions).toContain(
-    "workflow iter-v1: historical v1 integration merge lease for legacy-coordinator was not imported as a live lease; operator \"operator\" requested store upgrade, which retires the historical claim, and future integration ownership uses the ordinary serial lease operation",
+    "root metadata integration_merge_lease is historical data only and is not converted to a live store lease; the direct store-upgrade import leaves status.json unchanged, and future integration ownership uses the native serial lease operation",
   );
   expect(readFileSync(statusPath)).toEqual(sourceBytes);
   const store = await openStore(context, "read");

@@ -102,7 +102,6 @@ export type ProjectedWorkflow = {
   updatedAt: string | null;
   branchBase: string | null;
   branchSource: string | null;
-  branchIntegration: string | null;
   branchTarget: string | null;
   /** True while the root active-workflow register still lists this workflow. */
   activeRegistration: boolean;
@@ -652,7 +651,7 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
     // a projection refusal. A terminal header is a historical row, so nothing is
     // narrowed by lifecycle status here: every check the validator makes is
     // checked on a header that actually carries those fields, and a field the
-    // header simply does not have (`phase`, `branch`, `integration_worktree_path`,
+    // header simply does not have (`phase`, `branch`, `delivery_worktree_path`,
     // `delivery`, ...) is optional in the schema and stays absent.
     const headerViolations = (state: Record<string, unknown>) =>
       validateWorkflowSnapshot({ ...state, plans: [] }).violations
@@ -695,7 +694,7 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
         // the column and DTO field names stay as they are, so the projection
         // schema is unchanged. `branch_base` now fills for a plan too (the branch
         // the workflow was created from).
-        branchBase: text(branch.base), branchSource: text(deliveryBranchOf(branch)), branchIntegration: text(branch.integration), branchTarget: text(branch.target),
+        branchBase: text(branch.base), branchSource: text(deliveryBranchOf(branch)), branchTarget: text(branch.target),
         activeRegistration: registryIds.has(item.workflow_id),
       });
     }
@@ -760,7 +759,7 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
       rows.workflows.push({
         id: item.workflow_id, type: "iteration", status: state.status as string,
         phase: text(state.phase), startedAt: text(state.started_at), endedAt: text(state.ended_at), updatedAt: text(state.updated_at),
-        branchBase: text(branch.base), branchSource: text(deliveryBranchOf(branch)), branchIntegration: text(branch.integration), branchTarget: text(branch.target),
+        branchBase: text(branch.base), branchSource: text(deliveryBranchOf(branch)), branchTarget: text(branch.target),
         activeRegistration: false,
       });
     }
@@ -1040,7 +1039,6 @@ const PROJECTION_RENDERS: ReadonlyArray<{
         updated_at: workflow.updatedAt,
         branch_base: workflow.branchBase,
         branch_source: workflow.branchSource,
-        branch_integration: workflow.branchIntegration,
         branch_target: workflow.branchTarget,
         active_registration: workflow.activeRegistration ? 1 : 0,
       })),
@@ -1170,7 +1168,7 @@ function insertGeneration(db: StoreDb, generation: number, capture: ProjectionCa
   }
   const workflowStatement = db.prepare(
     "insert into projection_workflows(generation, id, type, status, phase, started_at, ended_at, updated_at, " +
-      "branch_base, branch_source, branch_integration, branch_target, active_registration) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "branch_base, branch_source, branch_target, active_registration) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
   for (const workflow of capture.rows.workflows) {
     workflowStatement.run(
@@ -1184,7 +1182,6 @@ function insertGeneration(db: StoreDb, generation: number, capture: ProjectionCa
       workflow.updatedAt,
       workflow.branchBase,
       workflow.branchSource,
-      workflow.branchIntegration,
       workflow.branchTarget,
       workflow.activeRegistration ? 1 : 0,
     );

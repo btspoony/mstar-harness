@@ -135,7 +135,11 @@ export type ExecutionErrorCode =
   | "workflow.reopen-not-terminal"
   | "collaboration.operation-partial"
   | "store.not-active"
-  | "store.stale-epoch";
+  | "store.stale-epoch"
+  // The store-upgrade importer's gate for the retired integration model: an
+  // ACTIVE iteration registered under `branch.integration` refuses the import
+  // (same code the store's own schema migration refuses with).
+  | "store.upgrade-active-integration-workflow";
 
 /**
  * Typed refusal with an actionable, stable code. `details` is the

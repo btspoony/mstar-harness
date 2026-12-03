@@ -354,8 +354,8 @@ export function validateCatalogExecutionRequest(request: unknown): CatalogExecut
       if (!isPlainObject(options)) invalid("request.workflow.options (RegisterIterationWorkflowOptions) is required");
       requireAbsoluteDir(options.harnessDir, "request.workflow.options.harnessDir");
       requireText(options.compassRef, "request.workflow.options.compassRef");
-      if (!isPlainObject(options.branch)) invalid("request.workflow.options.branch is required (base, integration, target)");
-      for (const anchor of ["base", "integration", "target"] as const) {
+      if (!isPlainObject(options.branch)) invalid("request.workflow.options.branch is required (base, target)");
+      for (const anchor of ["base", "target"] as const) {
         requireText((options.branch as Record<string, unknown>)[anchor], `request.workflow.options.branch.${anchor}`);
       }
       const rows = options.rows;

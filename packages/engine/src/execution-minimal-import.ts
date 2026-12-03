@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { parseSessionEnvelope, type CoordinationSession } from "./coordination-envelope.js";
 import { isNonEmptyString, isPlainObject } from "./coordination-write.js";
 import { rowPlanId, validatePlanRow, validateStatusV2, validateWorkflowEntry, type StatusV2Doc, type WorkflowEntry } from "./status.js";
-import { validateWorkflowSnapshot, WORKFLOW_SNAPSHOT_FILE, type WorkflowSnapshot } from "./workflow.js";
+import { isTerminalSnapshot, validateWorkflowSnapshot, WORKFLOW_SNAPSHOT_FILE, type WorkflowSnapshot } from "./workflow.js";
 import { CompassSkipError, convertLegacyV1Tree, DeliveryDeclarationError, MIGRATE_STATUS_FILE, type DeliveryLiftDeclarations, type LegacyV1Conversion } from "./migrate.js";
 import { ExecutionError, assertOperationId, suppliedCatalogPin, withExecutionTransaction, type ExecutionTransaction } from "./execution-store.js";
 import { preflightUpgrade } from "./catalog-relocation.js";
@@ -74,6 +74,46 @@ class WorkflowSkipError extends Error {
 
 function rootOf(context: StoreContext): string {
   return canonicalPath(dirname(storeDbPath(context)));
+}
+
+/**
+ * The store-upgrade gate for the retired integration model (plan
+ * 20261203-delivery-head-ref migration table): an ACTIVE `type: iteration`
+ * workflow registered under the integration model cannot convert mid-flight -
+ * converting would change what its recorded completion evidence means - so the
+ * import refuses naming each such workflow and its two recoveries, with the
+ * source bytes untouched and nothing imported.
+ *
+ * A v1 running iteration is integration-model by construction (v1 registers no
+ * other model); a v2 snapshot refuses only when its header still carries
+ * `branch.integration`.
+ */
+function refuseActiveIntegrationWorkflows(rows: readonly Source[], v1Model: boolean): void {
+  const active = rows
+    .filter(({ snapshot }) => {
+      if (snapshot.type !== "iteration" || isTerminalSnapshot(snapshot)) return false;
+      if (v1Model) return snapshot.status === "running";
+      const branch = isPlainObject(snapshot.branch) ? (snapshot.branch as Record<string, unknown>) : {};
+      return typeof branch.integration === "string" && branch.integration.trim() !== "";
+    })
+    .map(({ id }) => id)
+    .sort();
+  if (active.length === 0) return;
+  const named = active.map((id) => `'${id}'`).join(", ");
+  throw new ExecutionError(
+    "store.upgrade-active-integration-workflow",
+    `The store upgrade refuses ACTIVE iteration workflow(s) ${named}: each is registered under the retired integration ` +
+      `model (branch.integration), and no automatic conversion exists - converting mid-flight would change what its ` +
+      `recorded completion evidence means. Nothing was imported; every legacy source byte is untouched.`,
+    {
+      workflows: [...active],
+      recovery:
+        `finish each workflow on the previous release, or record ` +
+        `\`mstar workflow lifecycle --workflow <id> --status stopped --reason <why>\` and re-register it under the ` +
+        `new registration shape (branch base + target), then rerun the upgrade. An open aggregate PR whose head is ` +
+        `the old integration branch merges or closes on the previous release first - it never completes under the new schema.`,
+    },
+  );
 }
 
 /**
@@ -563,6 +603,9 @@ function discover(context: StoreContext, operator: string, acknowledgedSkips: re
   if (isPlainObject(parsed) && parsed.version === 1) {
     const legacy = convertLegacyV1Tree(root, declarations, statusBytes, [...acknowledgedCompassSkips]);
     const converted = discoverV1(root, legacy, operator, statusBytes!, acknowledgedWorkflowSkips);
+    // The v1 model has only the integration registration, so a running
+    // iteration lift refuses here before any row is staged.
+    refuseActiveIntegrationWorkflows(converted.rows, true);
     // The v1 route reads nothing from `workflows/`, so it reports no linked
     // skip of its own; its converted ids take the same collision/acknowledgement
     // contract in the import transaction below, and a lifecycle whose converted
@@ -815,6 +858,7 @@ function discover(context: StoreContext, operator: string, acknowledgedSkips: re
   }
   rows.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   skipped.sort((a, b) => a.path.localeCompare(b.path));
+  refuseActiveIntegrationWorkflows(rows, false);
   const sourceDigest = createHash("sha256").update(JSON.stringify([
     [...sourceHashes].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
   ])).digest("hex");

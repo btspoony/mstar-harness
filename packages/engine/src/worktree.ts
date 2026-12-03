@@ -212,14 +212,11 @@ export type L1PreDispatchInput = {
   /** Governing snapshot lifecycle type — `plan` standalone or `iteration`. */
   workflowType: WorkflowLifecycleType;
   /**
-   * `integration_worktree_path` — the dedicated integration checkout, on
-   * `branch.integration`. A standalone plan without integration passes `""`
-   * (both fields empty); if either field is supplied, both and the full
-   * checks are required.
+   * `delivery_worktree_path` — the dedicated delivery checkout (a detached
+   * worktree; no branch identity). A standalone plan without one passes `""`;
+   * an iteration must record it.
    */
-  integrationWorktreePath: string;
-  /** `branch.integration` — the branch that must be checked out at the integration worktree (`""` for a standalone plan without integration). */
-  integrationBranch: string;
+  deliveryWorktreePath: string;
   /** Git-derived main worktree (`readMainWorktree`); `null` = unresolved — a failure, never a skipped row. */
   mainWorktree: MainWorktreeInfo | null;
   /** Recorded main-worktree branch (plan header) or the explicit `branch.base` fallback — never the branch observed at check time. */
@@ -266,7 +263,7 @@ export type WorkflowEntryPreDispatchInput = {
   workflowId: string;
   workflowType: WorkflowLifecycleType;
   branch: WorkflowBranchAnchors;
-  integrationWorktreePath?: string;
+  deliveryWorktreePath?: string;
   mainWorktree: MainWorktreeInfo | null;
   lifecycleBranches: readonly ActiveLifecycleBranch[];
   integrationLease?: unknown;
@@ -298,35 +295,34 @@ function probeStatus(worktreePath: string, opts: BranchProbeOptions, explicitUnt
 /**
  * The recordable branch anchors of `mstar workflow delivery-anchors`, keyed by
  * the anchor name: `base`, `work` and `target` are that operation's admissible
- * keys, so a missing one of those is repaired in place. An iteration's
- * `integration` anchor is deliberately not admitted there (it is set only at
- * `iteration register`), so it alone keeps the replacement route.
+ * keys, so a missing one of those is repaired in place. An iteration carries
+ * only `base` / `target` anchors - its delivery line is `delivery.head_ref`,
+ * which advances through completion, never through anchor repair.
  */
 const deliveryAnchorFlags: Readonly<Record<string, string | null>> = {
   base: "--branch-base",
   work: "--branch-work",
   target: "--branch-target",
-  integration: null,
 };
 
 /** The one recovery for a missing branch anchor: repair it, or replace the lifecycle when no repair exists. */
 function anchorRecovery(workflowId: string, key: string): string {
   const flag = deliveryAnchorFlags[key];
   return flag === null || flag === undefined
-    ? `Integration is recorded only at iteration registration, so no running-workflow repair admits it. Close it with mstar workflow lifecycle --workflow ${workflowId} --status failed --reason "<blocker>", then register a replacement iteration with branch source, target, and integration options; rerun mstar worktree check --workflow <new-id> --entry.`
+    ? `The anchor is recorded only at registration, so no running-workflow repair admits it. Close it with mstar workflow lifecycle --workflow ${workflowId} --status failed --reason "<blocker>", then register a replacement with the correct branch anchors; rerun mstar worktree check --workflow <new-id> --entry.`
     : `Record the missing branch.${key} with mstar workflow delivery-anchors --workflow ${workflowId} ${flag} <branch> --reason "<why branch.${key} is absent>", then rerun mstar worktree check --workflow ${workflowId} --entry.`;
 }
 
 /** Engine-enforced workflow-entry subset; this does not clear the full pre-dispatch checklist. */
 export function workflowEntryPreDispatchCheck(input: WorkflowEntryPreDispatchInput, opts: BranchProbeOptions = {}): WorkflowEntryPreDispatchResult {
   const violations: ValidationResult[] = [];
-  const { base = "", target = "", integration = "" } = input.branch;
+  const { base = "", target = "" } = input.branch;
   const iteration = input.workflowType === "iteration";
   // The delivery branch resolves through the one rule that knows both spellings
   // (`work` is current, `source` the pre-rename key), so a standalone plan is
   // judged by the same value however it was registered.
   const anchors = iteration
-    ? [["base", base], ["target", target], ["integration", integration]] as const
+    ? [["base", base], ["target", target]] as const
     : [["work", deliveryBranchOf(input.branch) ?? ""], ["target", target]] as const;
   for (const [key, value] of anchors) {
     if (value.trim() === "") {
@@ -347,19 +343,19 @@ export function workflowEntryPreDispatchCheck(input: WorkflowEntryPreDispatchInp
       violations.push(violation("high", "worktree.main.residency-switched", `main worktree branch "${owner.branch}" is owned by workflow ${owner.workflowId ?? "unknown"}`, recovery));
     }
   }
-  const integrationPath = input.integrationWorktreePath?.trim() ?? "";
+  const deliveryPath = input.deliveryWorktreePath?.trim() ?? "";
   if (iteration) {
-    if (integrationPath === "") {
-      violations.push(violation("high", "worktree.entry.integration-path-missing", `iteration "${input.workflowId}" has no recorded integration_worktree_path`, `Create a dedicated checkout with \`git worktree add <absolute-path> ${shellQuote(integration)}\`, then register it through \`mstar workflow integration-worktree --workflow ${shellQuote(input.workflowId)} --path <absolute-path>\`.`));
-    } else if (!existsSync(integrationPath)) {
-      violations.push(violation("high", "worktree.entry.integration-missing", `integration worktree "${integrationPath}" does not exist`, `Create the recorded checkout with \`git worktree add ${shellQuote(integrationPath)} ${shellQuote(integration)}\`, then register or verify it with \`mstar workflow integration-worktree --workflow ${shellQuote(input.workflowId)} --path ${shellQuote(integrationPath)}\`.`));
+    if (deliveryPath === "") {
+      violations.push(violation("high", "worktree.entry.delivery-path-missing", `iteration "${input.workflowId}" has no recorded delivery_worktree_path`, `Create a dedicated detached checkout with \`git worktree add --detach <absolute-path>\`, then register it through \`mstar workflow integration-worktree --workflow ${shellQuote(input.workflowId)} --path <absolute-path>\`.`));
+    } else if (!existsSync(deliveryPath)) {
+      violations.push(violation("high", "worktree.entry.delivery-missing", `delivery worktree "${deliveryPath}" does not exist`, `Create the recorded checkout with \`git worktree add --detach ${shellQuote(deliveryPath)}\`, then register or verify it with \`mstar workflow integration-worktree --workflow ${shellQuote(input.workflowId)} --path ${shellQuote(deliveryPath)}\`.`));
     } else {
-      const probe = probeBranch(integrationPath, opts);
-      if ("error" in probe) violations.push(violation("high", "worktree.entry.integration-branch-probe-failed", `cannot probe integration branch: ${probe.error}`, `Inspect \`git -C ${shellQuote(integrationPath)} rev-parse --show-toplevel\` and \`git -C ${shellQuote(integrationPath)} branch --show-current\`; restore the accessible recorded checkout before rerunning mstar worktree check --workflow ${shellQuote(input.workflowId)} --entry.`));
-      else if (probe.branch !== integration) violations.push(violation("high", "worktree.entry.integration-branch-mismatch", `integration worktree is on "${probe.branch}", expected branch.integration "${integration}"`, `Inspect \`git -C ${shellQuote(integrationPath)} status --short\`; after resolving local changes, run \`git -C ${shellQuote(integrationPath)} checkout ${shellQuote(integration)}\` to restore recorded branch.integration.`));
-      const status = probeStatus(integrationPath, opts);
-      if ("error" in status) violations.push(violation("high", "worktree.entry.integration-status-probe-failed", `cannot inspect integration worktree status: ${status.error}`, `Inspect \`git -C ${shellQuote(integrationPath)} rev-parse --show-toplevel\`, then run \`git -C ${shellQuote(integrationPath)} status --short\` once the checkout is accessible.`));
-      else if (status.status.trim() !== "") violations.push(violation("high", "worktree.entry.integration-dirty", "integration worktree has uncommitted changes", `Inspect \`git -C ${shellQuote(integrationPath)} status --short\`; commit intended changes or explicitly restore only changes you own, then rerun mstar worktree check --workflow ${shellQuote(input.workflowId)} --entry. Do not use git clean or reset as automatic cleanup.`));
+      const probe = probeBranch(deliveryPath, opts);
+      if ("error" in probe) violations.push(violation("high", "worktree.entry.delivery-branch-probe-failed", `cannot probe the delivery worktree: ${probe.error}`, `Inspect \`git -C ${shellQuote(deliveryPath)} rev-parse --show-toplevel\` and \`git -C ${shellQuote(deliveryPath)} branch --show-current\`; restore the accessible recorded checkout before rerunning mstar worktree check --workflow ${shellQuote(input.workflowId)} --entry.`));
+      else if (probe.branch !== "") violations.push(violation("high", "worktree.entry.delivery-branch-attached", `delivery worktree is on "${probe.branch}" \u2014 a delivery worktree is never branch-attached`, `Recreate it detached (\`git worktree add --detach ${shellQuote(deliveryPath)}\`); the delivery head ref advances through completion, not anchor repair.`));
+      const status = probeStatus(deliveryPath, opts);
+      if ("error" in status) violations.push(violation("high", "worktree.entry.delivery-status-probe-failed", `cannot inspect delivery worktree status: ${status.error}`, `Inspect \`git -C ${shellQuote(deliveryPath)} rev-parse --show-toplevel\`, then run \`git -C ${shellQuote(deliveryPath)} status --short\` once the checkout is accessible.`));
+      else if (status.status.trim() !== "") violations.push(violation("high", "worktree.entry.delivery-dirty", "delivery worktree has uncommitted changes", `Inspect \`git -C ${shellQuote(deliveryPath)} status --short\`; commit intended changes or explicitly restore only changes you own, then rerun mstar worktree check --workflow ${shellQuote(input.workflowId)} --entry. Do not use git clean or reset as automatic cleanup.`));
     }
   }
   const lease = input.integrationLease == null ? { claimed: false } : { claimed: true, lease: input.integrationLease };
@@ -414,7 +410,10 @@ function probeBranch(worktreePath: string, opts: BranchProbeOptions): BranchProb
       timeout,
     });
     const branch = stdout.trim();
-    if (branch === "") return { error: `no branch checked out (detached HEAD?) at "${worktreePath}"` };
+    // A detached HEAD has no branch: reported as the empty branch, so the
+    // delivery-worktree checks can distinguish "detached (expected)" from a
+    // failed probe, and a detached feature/track worktree honestly fails its
+    // own branch comparison.
     return { branch };
   } catch (err) {
     const e = err as { message?: string; stderr?: string | Buffer; status?: number; killed?: boolean; signal?: string };
@@ -517,8 +516,7 @@ export function l1PreDispatchCheck(input: L1PreDispatchInput, opts: BranchProbeO
   };
   const {
     workflowType,
-    integrationWorktreePath,
-    integrationBranch,
+    deliveryWorktreePath,
     mainWorktree,
     expectedMainBranch,
     lifecycleBranches,
@@ -568,18 +566,16 @@ export function l1PreDispatchCheck(input: L1PreDispatchInput, opts: BranchProbeO
     }
   }
 
-  // Integration inputs: iterations require both fields; a standalone plan
-  // without integration passes empty strings (main vs feature only); if
-  // either field is supplied, both and the full checks are required.
-  const integrationRequired =
-    workflowType === "iteration" || integrationWorktreePath.trim() !== "" || integrationBranch.trim() !== "";
-  if (integrationRequired && (integrationWorktreePath.trim() === "" || integrationBranch.trim() === "")) {
+  // Delivery worktree inputs: an iteration requires the recorded checkout; a
+  // standalone plan without one passes an empty string (main vs feature only).
+  const deliveryRequired = workflowType === "iteration" || deliveryWorktreePath.trim() !== "";
+  if (deliveryRequired && deliveryWorktreePath.trim() === "") {
     violations.push(
       violation(
         "high",
-        "worktree.l1.integration-missing",
-        `integration worktree path and branch are both required (workflow type "${workflowType}") for plan "${planId}" \u2014 got path ${JSON.stringify(integrationWorktreePath)}, branch ${JSON.stringify(integrationBranch)}`,
-        "record snapshot integration_worktree_path + branch.integration (the dedicated integration checkout), or pass both empty for a standalone plan",
+        "worktree.l1.delivery-path-missing",
+        `delivery_worktree_path is required (workflow type "${workflowType}") for plan "${planId}" \u2014 got an empty path`,
+        "record snapshot delivery_worktree_path (the dedicated detached delivery checkout), or pass an empty path for a standalone plan without one",
       ),
     );
   }
@@ -605,36 +601,36 @@ export function l1PreDispatchCheck(input: L1PreDispatchInput, opts: BranchProbeO
     );
   }
 
-  // Integration checkout existence + branch alignment (only when fully
-  // supplied; the generic branch codes cover their unchanged conditions).
-  if (integrationRequired && integrationWorktreePath.trim() !== "" && integrationBranch.trim() !== "") {
-    if (!existsSync(integrationWorktreePath)) {
+  // Delivery worktree existence + detached-HEAD fact (only when supplied;
+  // the generic probe codes cover their unchanged conditions).
+  if (deliveryRequired && deliveryWorktreePath.trim() !== "") {
+    if (!existsSync(deliveryWorktreePath)) {
       violations.push(
         violation(
           "high",
-          "worktree.l1.integration-missing",
-          `integration worktree "${integrationWorktreePath}" does not exist for plan "${planId}" \u2014 the integration checkout must exist before dispatch`,
-          `create it before dispatch: git worktree add ${shellQuote(integrationWorktreePath)} ${shellQuote(integrationBranch)}`,
+          "worktree.l1.delivery-missing",
+          `delivery worktree "${deliveryWorktreePath}" does not exist for plan "${planId}" \u2014 the delivery checkout must exist before dispatch`,
+          `create it before dispatch: git worktree add --detach ${shellQuote(deliveryWorktreePath)}`,
         ),
       );
     } else {
-      const probe = probeBranch(integrationWorktreePath, opts);
+      const probe = probeBranch(deliveryWorktreePath, opts);
       if ("error" in probe) {
         violations.push(
           violation(
             "high",
             "worktree.branch-probe-failed",
-            `cannot probe branch at the integration worktree "${integrationWorktreePath}" for plan "${planId}": ${probe.error}`,
-            "verify the path is a git worktree checkout on the integration branch (not detached)",
+            `cannot probe branch at the delivery worktree "${deliveryWorktreePath}" for plan "${planId}": ${probe.error}`,
+            "verify the path is a git worktree checkout detached at the delivery head ref",
           ),
         );
-      } else if (probe.branch !== integrationBranch) {
+      } else if (probe.branch !== "") {
         violations.push(
           violation(
             "high",
-            "worktree.branch-mismatch",
-            `integration worktree "${integrationWorktreePath}" is on branch "${probe.branch}", expected branch.integration "${integrationBranch}" (plan "${planId}")`,
-            `checkout ${shellQuote(integrationBranch)} in the integration worktree`,
+            "worktree.branch-attached",
+            `delivery worktree "${deliveryWorktreePath}" sits on branch "${probe.branch}" (plan "${planId}") \u2014 a delivery worktree is never branch-attached`,
+            `recreate it detached: git worktree add --detach ${shellQuote(deliveryWorktreePath)}`,
           ),
         );
       }
@@ -703,24 +699,24 @@ export function l1PreDispatchCheck(input: L1PreDispatchInput, opts: BranchProbeO
     );
     if (v !== null) violations.push(v);
   }
-  // integration checkout vs MAIN worktree.
-  if (mainWorktree !== null && integrationRequired && integrationWorktreePath.trim() !== "") {
+  // delivery worktree vs MAIN worktree.
+  if (mainWorktree !== null && deliveryRequired && deliveryWorktreePath.trim() !== "") {
     const v = identityViolation(
       mainWorktree.root,
-      integrationWorktreePath,
-      "worktree.l1.integration-equals-main",
-      `integration worktree "${integrationWorktreePath}" is the same Git checkout as the main worktree "${mainWorktree.root}" (plan "${planId}") \u2014 the integration checkout is the sole merge cwd and must be dedicated`,
-      "use a dedicated integration checkout on branch.integration (git worktree add <path> <integration-branch>) and record it as integration_worktree_path",
+      deliveryWorktreePath,
+      "worktree.l1.delivery-equals-main",
+      `delivery worktree "${deliveryWorktreePath}" is the same Git checkout as the main worktree "${mainWorktree.root}" (plan "${planId}") \u2014 the delivery checkout is the sole merge cwd and must be dedicated`,
+      "use a dedicated detached delivery checkout (git worktree add --detach <path>) and record it as delivery_worktree_path",
     );
     if (v !== null) violations.push(v);
   }
-  // Feature worktree vs integration checkout.
-  if (integrationRequired && integrationWorktreePath.trim() !== "" && rowWorktreePath.trim() !== "") {
+  // Feature worktree vs delivery checkout.
+  if (deliveryRequired && deliveryWorktreePath.trim() !== "" && rowWorktreePath.trim() !== "") {
     const v = identityViolation(
-      integrationWorktreePath,
+      deliveryWorktreePath,
       rowWorktreePath,
-      "worktree.l1.feature-equals-integration",
-      `row metadata worktree "${rowWorktreePath}" is the same Git checkout as the integration worktree "${integrationWorktreePath}" (plan "${planId}") \u2014 the feature worktree must be distinct from both main and integration`,
+      "worktree.l1.feature-equals-delivery",
+      `row metadata worktree "${rowWorktreePath}" is the same Git checkout as the delivery worktree "${deliveryWorktreePath}" (plan "${planId}") \u2014 the feature worktree must be distinct from both main and delivery`,
       "use a distinct feature worktree for the plan (git worktree add <path> <working-branch>)",
     );
     if (v !== null) violations.push(v);

@@ -280,21 +280,6 @@ describe("evaluatePhaseGate — phase transitions on workflow snapshot input (ms
     expect(result.exit.violations.some((v) => v.code === "EXIT_END_DATE_REQUIRED")).toBe(true);
   });
 
-  test("exit checklist: current branch must be spec_integration_branch (exit §3.5 item 5)", () => {
-    const result = evaluatePhaseGate(
-      snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }),
-      compass({ status: "completed", end_date: "2026-08-10" }),
-      { currentBranch: "feature/oops", specIntegrationBranch: "iteration/v9.9.9" },
-    );
-    expect(result.exit.violations.some((v) => v.code === "EXIT_BRANCH_MISMATCH")).toBe(true);
-    const okBranch = evaluatePhaseGate(
-      snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }),
-      compass({ status: "completed", end_date: "2026-08-10" }),
-      { currentBranch: "iteration/v9.9.9", specIntegrationBranch: "iteration/v9.9.9" },
-    );
-    expect(okBranch.exit.violations.some((v) => v.code === "EXIT_BRANCH_MISMATCH")).toBe(false);
-  });
-
   test("exit checklist: PR base must equal compass target_branch, not an undocumented main (exit §3.5 item 6)", () => {
     const result = evaluatePhaseGate(
       snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }),
@@ -311,12 +296,11 @@ describe("evaluatePhaseGate — phase transitions on workflow snapshot input (ms
     expect(okBase.exit.violations.some((v) => v.code === "EXIT_PR_BASE_MISMATCH")).toBe(false);
   });
 
-  test("missing git probe inputs make the exit branch/PR-base checks unverifiable", () => {
+  test("missing git probe inputs make the exit PR-base check unverifiable", () => {
     const result = evaluatePhaseGate(
       snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }),
       compass({ status: "completed", end_date: "2026-08-10" }),
     );
-    expect(result.exit.violations.some((v) => v.code === "EXIT_BRANCH_UNVERIFIABLE")).toBe(true);
     expect(result.exit.violations.some((v) => v.code === "EXIT_PR_BASE_UNVERIFIABLE")).toBe(true);
   });
 
@@ -326,7 +310,6 @@ describe("evaluatePhaseGate — phase transitions on workflow snapshot input (ms
       compass({ status: "completed", end_date: "2026-08-10" }),
       {
         currentBranch: "iteration/v9.9.9",
-        specIntegrationBranch: "iteration/v9.9.9",
         prBaseBranch: "main",
       },
     );

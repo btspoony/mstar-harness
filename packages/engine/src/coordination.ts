@@ -1672,9 +1672,10 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
 /**
  * see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f —
  * the iteration delivery proof: the chain TOP of the delivery line is on
- * the target. An iteration's delivery line is `branch.integration` — every
- * landed layer sits on it — so one ancestry read answers "did the whole chain
- * land" without the engine authoring a per-layer inventory it cannot derive.
+ * the target. An iteration's delivery line is `delivery.head_ref` — the latest
+ * layer ref, the serial integration point every landed layer sits below — so
+ * one ancestry read answers "did the whole chain land" without the engine
+ * authoring a per-layer inventory it cannot derive.
  *
  * Only a merge/fast-forward proves it. The plan branch's patch-equivalence and
  * recorded-commit proofs exist for provider squash/rebase, which no iteration
@@ -1686,18 +1687,19 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
 function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResult[] {
   const workflowId = isNonEmptyString(snapshot.id) ? snapshot.id : "<unknown>";
   const branch = isPlainObject(snapshot.branch) ? snapshot.branch : {};
-  const deliveryBranch = isNonEmptyString(branch.integration) ? shortBranchName(branch.integration) : undefined;
+  const delivery = isPlainObject(snapshot.delivery) ? snapshot.delivery : {};
+  const deliveryBranch = isNonEmptyString(delivery.head_ref) ? shortBranchName(delivery.head_ref) : undefined;
   const targetBranch = isNonEmptyString(branch.target) ? shortBranchName(branch.target) : undefined;
   const stopped = `record that outcome instead with 'mstar workflow lifecycle --workflow ${workflowId} --status stopped --reason <why>'`;
   if (deliveryBranch === undefined || targetBranch === undefined) {
-    const missing = deliveryBranch === undefined ? "branch.integration" : "branch.target";
+    const missing = deliveryBranch === undefined ? "delivery.head_ref" : "branch.target";
     return mergeUnproven(
       `Workflow '${workflowId}' cannot prove its delivery merge: the iteration records no ${missing}, so its delivery line has no tip to prove against a target`,
-      `A terminal close of an iteration proves its delivery line landed, which needs both branch anchors; if the close is genuinely unprovable, ${stopped}.`,
+      `A terminal close of an iteration proves its delivery line landed, which needs both the delivery head ref and the target anchor; if the close is genuinely unprovable, ${stopped}.`,
     );
   }
-  // The iteration's own checkout authority is its recorded integration
-  // checkout; plan-row worktrees are only the fallback once it is gone —
+  // The iteration's own checkout authority is its recorded delivery worktree;
+  // plan-row worktrees are only the fallback once it is gone —
   // routine post-Done cleanup removes them (see
   // skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f).
   const base = deliveryCheckoutOf(
@@ -1710,7 +1712,7 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
       checkout: "recorded checkout",
       targetTail: `; a terminal close proves the chain top itself, so ${stopped}.`,
     },
-    isNonEmptyString(snapshot.integration_worktree_path) ? [snapshot.integration_worktree_path] : [],
+    isNonEmptyString(snapshot.delivery_worktree_path) ? [snapshot.delivery_worktree_path] : [],
   );
   if ("violations" in base) return base.violations;
   const { checkout, target } = base;

@@ -94,10 +94,8 @@ export type PhaseTransition = "phase-2-execute" | "phase-3-close";
  * to git; callers (CLI / host hooks) probe and pass values in.
  */
 export type PhaseGateOptions = {
-  /** `git branch --show-current` of the working checkout (Phase 3 runs on the integration branch). */
+  /** `git branch --show-current` of the working checkout. */
   currentBranch?: string;
-  /** Expected `spec_integration_branch` (status.json metadata / compass Delivery Branch Policy). */
-  specIntegrationBranch?: string;
   /** Resolved PR base branch for Phase 4 (§3.5 exit item 6). */
   prBaseBranch?: string;
 };
@@ -398,30 +396,6 @@ function exitFrontmatterClosed(compassDoc: CompassDoc): ValidationResult[] {
   return violations;
 }
 
-/** §3.5 exit item 5 — the working branch is `spec_integration_branch`. */
-function exitBranchCheck(opts: PhaseGateOptions): ValidationResult[] {
-  const violations: ValidationResult[] = [];
-  const { currentBranch, specIntegrationBranch } = opts;
-  if (currentBranch === undefined || specIntegrationBranch === undefined) {
-    violations.push(
-      violation(
-        "medium",
-        "EXIT_BRANCH_UNVERIFIABLE",
-        "Cannot verify the current branch is spec_integration_branch \u2014 missing currentBranch / specIntegrationBranch probe inputs (mstar-iteration \u00a73.5 exit item 5)",
-      ),
-    );
-  } else if (currentBranch !== specIntegrationBranch) {
-    violations.push(
-      violation(
-        "high",
-        "EXIT_BRANCH_MISMATCH",
-        `Current branch '${currentBranch}' is not the spec_integration_branch '${specIntegrationBranch}' (mstar-iteration \u00a73.5 exit item 5)`,
-      ),
-    );
-  }
-  return violations;
-}
-
 /** §3.5 exit item 6 — PR base equals the compass `target_branch`, never an undocumented branch. */
 function exitPrBaseCheck(compassDoc: CompassDoc, opts: PhaseGateOptions): ValidationResult[] {
   const violations: ValidationResult[] = [];
@@ -459,8 +433,8 @@ function exitPrBaseCheck(compassDoc: CompassDoc, opts: PhaseGateOptions): Valida
  * `findingsCleanupGate(register, planId)` — the snapshot carries no
  * residuals (residual close is a project-register state change).
  *
- * Pure function — git probes (`currentBranch`, `specIntegrationBranch`,
- * `prBaseBranch`) come from the caller via `opts`.
+ * Pure function — git probes (`currentBranch`, `prBaseBranch`) come from the
+ * caller via `opts`.
  */
 export function evaluatePhaseGate(
   snapshotDoc: SnapshotDoc,
@@ -474,7 +448,6 @@ export function evaluatePhaseGate(
   ];
   const exitViolations: ValidationResult[] = [
     ...exitFrontmatterClosed(compassDoc),
-    ...exitBranchCheck(opts),
     ...exitPrBaseCheck(compassDoc, opts),
   ];
   const allPlansDone =
