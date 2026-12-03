@@ -112,7 +112,7 @@ async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: bo
  * checkout at that layer ref, and a terminal workflow. `unreferenced` adds a
  * commit held only by the delivery checkout's detached HEAD.
  */
-async function iterationCleanupFixture(opts: { unreferenced?: boolean } = {}) {
+async function iterationCleanupFixture(opts: { unreferenced?: boolean; onlyDelivery?: boolean } = {}) {
   const ctx = context();
   git(["init", "-q", "-b", "main"], ctx.cwd);
   git(["config", "user.name", "Process Test"], ctx.cwd);
@@ -123,19 +123,29 @@ async function iterationCleanupFixture(opts: { unreferenced?: boolean } = {}) {
   const worktree = path.join(ctx.cwd, "worktrees", "done");
   const branch = "feature/done";
   const layer = "iteration-stack/wf-smoke/s01";
-  git(["branch", layer, "main"], ctx.cwd);
-  if (!opts.unreferenced) {
-    mkdirSync(path.dirname(worktree), { recursive: true });
-    git(["worktree", "add", "-q", "-b", branch, worktree], ctx.cwd);
-    writeFileSync(path.join(worktree, "done.txt"), "done\n");
-    git(["add", "-A"], worktree);
-    git(["commit", "-q", "-m", "done"], worktree);
-    // Merge the feature into the layer in a temporary checkout: main must NOT
-    // contain it, so only the delivery checkout can prove the merge.
-    const layerCheckout = path.join(ctx.cwd, "worktrees", "layer");
-    git(["worktree", "add", "-q", layerCheckout, layer], ctx.cwd);
-    git(["-c", "user.email=process@example.invalid", "-c", "user.name=Process Test", "merge", "-q", "--no-ff", branch, "-m", "merge feature"], layerCheckout);
-    git(["worktree", "remove", layerCheckout], ctx.cwd);
+  if (opts.onlyDelivery) {
+    // The layer ref is ahead of main (unmerged), so it is the only holding
+    // ref and survives cleanup; nothing else is removable.
+    git(["checkout", "-q", "-b", layer], ctx.cwd);
+    writeFileSync(path.join(ctx.cwd, "layer.txt"), "layer\n");
+    git(["add", "-A"], ctx.cwd);
+    git(["commit", "-q", "-m", "layer"], ctx.cwd);
+    git(["checkout", "-q", "main"], ctx.cwd);
+  } else {
+    git(["branch", layer, "main"], ctx.cwd);
+    if (!opts.unreferenced) {
+      mkdirSync(path.dirname(worktree), { recursive: true });
+      git(["worktree", "add", "-q", "-b", branch, worktree], ctx.cwd);
+      writeFileSync(path.join(worktree, "done.txt"), "done\n");
+      git(["add", "-A"], worktree);
+      git(["commit", "-q", "-m", "done"], worktree);
+      // Merge the feature into the layer in a temporary checkout: main must NOT
+      // contain it, so only the delivery checkout can prove the merge.
+      const layerCheckout = path.join(ctx.cwd, "worktrees", "layer");
+      git(["worktree", "add", "-q", layerCheckout, layer], ctx.cwd);
+      git(["-c", "user.email=process@example.invalid", "-c", "user.name=Process Test", "merge", "-q", "--no-ff", branch, "-m", "merge feature"], layerCheckout);
+      git(["worktree", "remove", layerCheckout], ctx.cwd);
+    }
   }
   const delivery = path.join(ctx.cwd, "worktrees", "delivery");
   git(["worktree", "add", "-q", "--detach", delivery, layer], ctx.cwd);
@@ -154,7 +164,7 @@ async function iterationCleanupFixture(opts: { unreferenced?: boolean } = {}) {
       delivery_kind: "development",
       branch: { base: "main", target: "main" },
       delivery_worktree_path: delivery,
-      plans: opts.unreferenced ? [] : [{ id: "plan-smoke", title: "Smoke plan", file: "plans/plan-smoke.md", status: "Done", metadata: { working_branch: branch, worktree_path: worktree } }],
+      plans: opts.unreferenced || opts.onlyDelivery ? [] : [{ id: "plan-smoke", title: "Smoke plan", file: "plans/plan-smoke.md", status: "Done", metadata: { working_branch: branch, worktree_path: worktree } }],
     } as never,
     expected: (await readExecutionState(storeContext)).token,
     operationId: "create-wf-smoke",
@@ -636,6 +646,32 @@ describe("process command family", () => {
     expect(existsSync(delivery)).toBe(true);
     expect(git(["show-ref", "--verify", "refs/heads/feature/a"], repo)).toBeTruthy();
     expect(git(["rev-parse", "--verify", "refs/remotes/origin/feature/a"], repo)).toBeTruthy();
+  });
+
+  test("cleanup refuses a detached delivery checkout that advanced after its proof", async () => {
+    const { ctx, delivery, layer } = await iterationCleanupFixture({ onlyDelivery: true });
+    // The planner proves C; a clean detached commit D lands in the checkout
+    // before the final inventory/removal read.
+    let lists = 0;
+    let advanced = false;
+    ctx.effects.spawn = async (request) => {
+      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "list" && request.argv[3] === "--porcelain") {
+        lists += 1;
+        if (lists === 7) {
+          git(["-c", "user.email=process@example.invalid", "-c", "user.name=Process Test", "commit", "-q", "--allow-empty", "-m", "advance"], delivery);
+          advanced = true;
+        }
+      }
+      return spawnProcess(request);
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
+    expect(advanced).toBe(true);
+    expect(result.status, JSON.stringify(result)).toBe("refused");
+    expect(result.message).toContain("no longer reachable");
+    // D is preserved, and no ref was deleted.
+    expect(existsSync(delivery)).toBe(true);
+    expect(git(["log", "-1", "--format=%s"], delivery)).toBe("advance");
+    expect(git(["show-ref", "--verify", `refs/heads/${layer}`], ctx.cwd)).toBeTruthy();
   });
 
   test("cleanup refuses a remote ref discovered after the candidate inventory instead of looping", async () => {
