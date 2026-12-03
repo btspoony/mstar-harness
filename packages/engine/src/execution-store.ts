@@ -1710,7 +1710,6 @@ function assertExecutionDomainEmpty(db: StoreDb, meta: ExecutionMeta): void {
     "execution_inputs",
     "execution_operations",
     "execution_migrations",
-    "catalog_execution_bindings",
   ];
   for (const table of tables) {
     const row = db.prepare(`select count(*) as n from ${table}`).get() as { n?: unknown } | undefined;
@@ -1727,10 +1726,10 @@ function assertExecutionDomainEmpty(db: StoreDb, meta: ExecutionMeta): void {
 }
 
 /**
- * §3 create-only empty-execution initializer: require an active issue/catalog
+ * §3 create-only empty-execution initializer: require an active collaboration
  * store, no live execution sources and an empty execution domain, then flip
  * execution `legacy → active`, seed the empty root revision and advance the
- * store-wide epoch in ONE transaction. Issue/catalog rows are untouched; the
+ * store-wide epoch in ONE transaction. Collaboration rows are untouched; the
  * schema upgrade alone never activates execution. This is a real domain
  * initializer for a genuinely empty execution workspace, not a test flag, and it
  * is wired to no CLI.

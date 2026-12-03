@@ -92,7 +92,7 @@ import {
 import { PlanPathError, planDeclaredHeaders, resolveRegisteredPlanFile, type RegisteredPlanFile } from "./plan-path.js";
 import { isDistinctCheckout, readMainWorktree, type MainWorktreeInfo } from "./worktree.js";
 import { rowPlanIds, validatePlanRow, type PlanRow } from "./status.js";
-import { StoreError, type StoreDb } from "./store-db.js";
+import { StoreError } from "./store-db.js";
 import { readGitInputPin, verifyGitInputPin, type GitInputPin } from "./git-input-pin.js";
 import type { ActivationAttestation } from "./store-activation.js";
 import {
@@ -626,7 +626,7 @@ const FROZEN_METADATA_FIELDS: readonly string[] = ["primary_spec", "spec_refs", 
 
 /**
  * The frozen execution-input selection one plan row carries (contract §1):
- * `plan_id` plus the row's id/title/file and its metadata catalog references,
+ * `plan_id` plus the row's id/title/file and its metadata document references,
  * and nothing else. This is the single definition of the selection: the DB
  * authority of the execution store seals exactly this object as a plan's
  * `execution_inputs.input_json`, so the stored selection and the hash below can
@@ -647,26 +647,14 @@ export function executionInputSelection(row: unknown, planId: string): Record<st
 }
 
 /**
- * The document half of `catalog_pin`: sha256 over the frozen execution-input
- * selection only. `status`, `progress`, task/QC/acceptance fields, leases and track
- * branches are execution authority (contract §1) and are deliberately not
- * hashed, so reporting progress never invalidates a pin.
+ * The selection half of the frozen execution input: sha256 over the selected
+ * row fields and document references only. `status`, `progress`, task/QC/acceptance
+ * fields, leases and track branches are execution authority and deliberately not
+ * hashed, so reporting progress never invalidates the selection. Git blob bytes
+ * are pinned separately by `GitInputPin`.
  */
 export function executionInputHash(row: unknown, planId: string): string {
   return createHash("sha256").update(stableJson(executionInputSelection(row, planId)), "utf8").digest("hex");
-}
-
-/**
- * The catalog plan ids the registration delta still selects, read inside the
- * caller's transaction. The registration write path is the last consumer of
- * the catalog domain; it goes with that write path.
- */
-export function catalogPlanSelectionOn(db: StoreDb, planIds: readonly string[]): string[] {
-  if (planIds.length === 0) return [];
-  const rows = db
-    .prepare(`select id from catalog_entities where kind = 'plan' and id in (${planIds.map(() => "?").join(", ")})`)
-    .all(...planIds) as Array<{ id?: unknown }>;
-  return rows.flatMap((row) => (typeof row.id === "string" ? [row.id] : []));
 }
 
 /* ------------------------------------------------------------------------ *
