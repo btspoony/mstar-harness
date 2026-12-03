@@ -393,9 +393,39 @@ function readRows(
   return rows.map((row) => columns.map((column) => (typeof row[column] === "bigint" ? String(row[column]) : row[column])));
 }
 
-function readCutoverRows(db: StoreDb): Record<string, unknown[][]> {
+const SOURCE_PROJECT_COLUMNS = [
+  "id", "title", "description", "relative_path", "lifecycle", "revision", "registered_at", "updated_at", "source_hash",
+] as const;
+
+/**
+ * The one-time conversion of a combined store's project identity: the legacy identity table the
+ * retired relocation created, or the project rows its catalog holds. The rows move into the lane's
+ * `projects` and are never read again, so this is the only source-side catalog read, and it refuses
+ * rather than staging a target whose projects, milestones and issues could not hold their keys.
+ */
+function readSourceProjects(db: StoreDb): unknown[][] {
+  if (tableExists(db, "catalog_project_identity_legacy")) {
+    return readRows(db, "catalog_project_identity_legacy", SOURCE_PROJECT_COLUMNS);
+  }
+  if (tableExists(db, "catalog_entities")) {
+    return readRows(db, "catalog_entities", SOURCE_PROJECT_COLUMNS, "where kind = 'project'");
+  }
+  throw new StoreError(
+    "collaboration.cutover-required",
+    `The combined store carries no project identity: it has neither the legacy project identity table nor a ` +
+      `catalog with project rows, so the collaboration projects its milestones and issues reference cannot be ` +
+      `staged. Run "mstar store upgrade --operator <name>" to reach the schema that carries them, then re-plan. ` +
+      `Nothing was written.`,
+  );
+}
+
+function readCutoverRows(db: StoreDb, role: "source" | "target"): Record<string, unknown[][]> {
   const rows: Record<string, unknown[][]> = {};
   for (const table of COLLABORATION_CUTOVER_TABLES) {
+    if (table === "projects") {
+      rows.projects = role === "target" ? readRows(db, "projects", COLLABORATION_COLUMNS.projects!) : readSourceProjects(db);
+      continue;
+    }
     if (!tableExists(db, table)) {
       throw new StoreError(
         "collaboration.cutover-required",
@@ -700,7 +730,7 @@ function readSourceSnapshot(db: StoreDb): SourceSnapshot {
   // suits a reviewed local database.
   // upgrade: stream the rows when a reviewed source can approach hundreds of
   // megabytes or the snapshot no longer fits the process budget.
-  const rows = readCutoverRows(db);
+  const rows = readCutoverRows(db, "source");
   const ledger = readSourceLedger(db);
   const source: CutoverSource = {
     storeId: authority.storeId,
@@ -1006,7 +1036,7 @@ function verifyStagedEvidence(db: StoreDb, manifest: CutoverManifest): void {
         `${manifest.source.revision}. Restage from the reviewed manifest; nothing was fenced.`,
     );
   }
-  const rows = readCutoverRows(db);
+  const rows = readCutoverRows(db, "target");
   const ledger = readStagedLedger(db);
   if (
     !sameCounts(countsOf(rows, ledger), manifest.counts) ||
@@ -1545,7 +1575,7 @@ async function verifyBackupRows(path: string, manifest: CutoverManifest): Promis
         `The recovery point at ${path} was written at another schema than the reviewed ${manifest.source.schemaVersion}.`,
       );
     }
-    rows = readCutoverRows(db);
+    rows = readCutoverRows(db, "source");
     ledger = readSourceLedger(db);
   } finally {
     db.close();

@@ -166,18 +166,18 @@ async function seedSource(repo: string): Promise<{ context: StoreContext; storeI
   try {
     const db = handle.db;
     db.exec(`
-create table projects(
-  project_id text not null primary key,
+create table catalog_project_identity_legacy(
+  id text primary key,
   title text not null,
   description text,
   relative_path text not null,
-  lifecycle text not null default 'active' check (lifecycle in ('active','archived','superseded')),
-  revision integer not null default 1 check (revision > 0),
+  lifecycle text not null,
+  revision integer not null,
   registered_at text not null,
   updated_at text not null,
   source_hash text
 );
-insert into projects(project_id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash)
+insert into catalog_project_identity_legacy(id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash)
 values ('p-one', 'Project One', null, 'p-one/roadmap.md', 'active', 1, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z', null);
 insert into project_milestones(milestone_id, project_id, name, ordinal, created_at, updated_at)
 values ('m-one', 'p-one', 'Milestone One', 0, '2026-11-21T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
@@ -334,7 +334,7 @@ describe("collaboration cutover", () => {
     handle.close();
     const refusal = await refusalOf(() => planCollaborationCutover(context));
     expect(refusal.code).toBe("collaboration.cutover-required");
-    expect(refusal.message).toContain("projects");
+    expect(refusal.message).toContain("project identity");
   });
 
   test("stage copies exact keys, history, foreign keys and revisions without activating", async () => {
@@ -372,6 +372,65 @@ describe("collaboration cutover", () => {
     } finally {
       sourceHandle.close();
     }
+  });
+
+  test("a historical combined source converts its catalog project rows with every key intact", async () => {
+    const repo = makeRepo("https://github.com/acme/cutover-catalog-projects.git");
+    const source = await seedSource(repo);
+    const location = locationAt(repo);
+    const seeded = await openStore(source.context, "write");
+    try {
+      seeded.db.exec(`
+drop table catalog_project_identity_legacy;
+create table catalog_entities(
+  kind text not null,
+  id text not null,
+  title text not null,
+  description text,
+  root_kind text not null,
+  relative_path text not null,
+  document_kind text,
+  lifecycle text not null default 'active',
+  revision integer not null default 1,
+  registered_at text not null,
+  updated_at text not null,
+  source_hash text,
+  primary key (kind, id)
+);
+insert into catalog_entities(kind, id, title, description, root_kind, relative_path, lifecycle, revision, registered_at, updated_at)
+values ('project', 'p-one', 'Project One', null, 'projects', 'p-one/roadmap.md', 'active', 1, '2026-09-01T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
+insert into catalog_entities(kind, id, title, root_kind, relative_path, document_kind, lifecycle, revision, registered_at, updated_at)
+values ('document', 'doc-one', 'Doc One', 'knowledge', 'notes/one.md', 'knowledge', 'active', 1, '2026-09-02T00:00:00.000Z', '2026-11-21T00:00:00.000Z');
+`);
+    } finally {
+      seeded.close();
+    }
+
+    const manifest = await planCollaborationCutover(source.context);
+    expect(manifest.source.revision).toBe(7);
+    expect((await applyCollaborationCutover(source.context, manifest)).phase).toBe("verified");
+
+    const staged = await stagedRows(location);
+    expect(staged.rows.projects).toEqual([
+      expect.objectContaining({ project_id: "p-one", title: "Project One", relative_path: "p-one/roadmap.md" }),
+    ]);
+    expect(staged.rows.project_milestones![0]).toMatchObject({ milestone_id: "m-one", project_id: "p-one" });
+    expect(staged.rows.issues!.find((row) => row.id === "I-000001")?.milestone_id).toBe("m-one");
+    expect(staged.foreignKeyViolations).toEqual([]);
+
+    expect((await activateCollaborationCutover(source.context, manifest, cutoverOptions(source.context, manifest.source))).phase).toBe("active");
+    const fenced = await openStore(source.context, "read");
+    try {
+      expect(fenced.db.prepare("pragma foreign_key_check").all()).toEqual([]);
+      for (const dropped of ["projects", "project_milestones", "issues"]) {
+        expect(() => fenced.db.prepare(`select count(*) as n from ${dropped}`).get()).toThrow();
+      }
+    } finally {
+      fenced.close();
+    }
+    const active = await cutoverState(location);
+    expect(active.authority.state).toBe("active");
+    expect(active.publications.map((row) => row.phase)).toEqual(["active"]);
   });
 
   test("the fence drops only the collaboration tables and keeps the execution rows", async () => {

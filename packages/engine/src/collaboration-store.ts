@@ -1489,8 +1489,10 @@ const COLLABORATION_V1_TABLES: readonly string[] = COLLABORATION_V6_TABLES.filte
  * The collaboration tables a combined source holds, in dependency order
  * (parents before children). The cutover copies exactly these rows into the
  * staged target and the source fence drops exactly these tables in reverse
- * order. Project identity is collaboration state, so it moves with the rest.
- * The lane-only names (`collaboration_meta`, `collaboration_operations`,
+ * order. `projects` is the one target-only member: a combined store has no
+ * project table, so its identity is converted once from the historical
+ * `catalog_project_identity_legacy` rows or the catalog's project rows. The
+ * lane-only names (`collaboration_meta`, `collaboration_operations`,
  * `cutover_publications`, `schema_version`) have no combined-store counterpart
  * and are created by the staged initializer.
  */
@@ -1511,14 +1513,15 @@ export const COLLABORATION_CUTOVER_TABLES: readonly string[] = [
 ];
 
 /**
- * invariant: The tables the source fence DROPS, parents-first. It is the copied set plus the
- * retired roadmap table, which still exists in a combined source (immutable execution-store
- * migration 6 creates it) but has no counterpart in the lane any more: its content is not carried
- * forward, so the fence removes it.
+ * invariant: The tables the source fence DROPS, parents-first. It is the copied set minus `projects`,
+ * which a combined source never holds (its identity was converted into the lane), plus the retired
+ * roadmap table: immutable execution-store migration 6 creates it, the lane has no counterpart, and
+ * its content is not carried forward, so the fence removes it.
  */
 export const COLLABORATION_SOURCE_DROP_TABLES: readonly string[] = [
-  ...COLLABORATION_CUTOVER_TABLES,
+  ...COLLABORATION_CUTOVER_TABLES.slice(1, 2),
   COLLABORATION_ROADMAP_TABLE,
+  ...COLLABORATION_CUTOVER_TABLES.slice(2),
 ];
 
 /** The exact trusted generation a caller may act on. */
