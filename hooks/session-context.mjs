@@ -4393,7 +4393,20 @@ function readAppliedMigrations(db, tolerateMissingTable) {
     return { version: row.version, name: row.name, checksum: row.checksum };
   });
 }
-function validateAppliedMigrations(applied, migrations = MIGRATIONS) {
+function retentionPrecondition(db) {
+  if (db === undefined)
+    return null;
+  let held;
+  try {
+    held = heldCollaborationTables(db);
+  } catch {
+    return "This store's collaboration rows could not be inspected: preserve the file and publish its collaboration lane with the release that wrote the store before removing it.";
+  }
+  if (held.length === 0)
+    return null;
+  return `This store still holds the collaboration rows ${held.join(", ")}, and the issues, milestones and projects they record exist only in this file: publish the collaboration lane with the release that wrote the store and verify that handoff before removing the file.`;
+}
+function validateAppliedMigrations(applied, migrations = MIGRATIONS, db) {
   if (applied.length === 0) {
     throw new StoreError("store.corrupt", "The store database exists but no migrations are recorded");
   }
@@ -4410,12 +4423,16 @@ function validateAppliedMigrations(applied, migrations = MIGRATIONS) {
       for (const migration of migrations)
         if (migration.version > supportedMax)
           supportedMax = migration.version;
-      throw new StoreError("store.schema-unsupported", `The store records schema version ${row.version} as "${row.name}", but this build's version ${row.version} is "${compiled.name}". Execution schema is disposable and the catalog was removed; this store's generation is not upgraded. Initialize a fresh execution store and recover work items from Git and collaboration. (highest applied ${highestApplied}, supported 1..${supportedMax}; nothing was modified.)`, {
+      const recovery = `Execution schema is disposable and the catalog was removed, so this earlier generation is not upgraded. Recover work items from Git and collaboration, then initialize a fresh execution store.`;
+      const retention = retentionPrecondition(db);
+      const recoveryText = retention === null ? recovery : `${recovery} ${retention}`;
+      throw new StoreError("store.schema-unsupported", `The store records schema version ${row.version} as "${row.name}", but this build's version ${row.version} is "${compiled.name}". ${recoveryText} (highest applied ${highestApplied}, supported 1..${supportedMax}; nothing was modified.)`, {
         storeSchemaVersion: highestApplied,
         supportedSchemaMax: supportedMax,
         firstUnsupportedMigration: row.version,
         recordedName: row.name,
-        compiledName: compiled.name
+        compiledName: compiled.name,
+        recovery: recoveryText
       });
     }
     if (!compiled) {
@@ -4427,7 +4444,15 @@ function validateAppliedMigrations(applied, migrations = MIGRATIONS) {
       for (const migration of migrations)
         if (migration.version > supportedMax)
           supportedMax = migration.version;
-      throw new StoreError("store.schema-unsupported", `The store's highest applied schema version is ${highestApplied}, this build supports versions 1..${supportedMax}, and the first unsupported migration is ${row.version}. Upgrade the harness to read this store; nothing was modified.`, { storeSchemaVersion: highestApplied, supportedSchemaMax: supportedMax, firstUnsupportedMigration: row.version });
+      const recovery = row.version > supportedMax ? "Upgrade the harness to read this store." : "Execution schema is disposable and this build compiles no migration for that generation, so it is not upgraded. Recover work items from Git and collaboration, then initialize a fresh execution store.";
+      const retention = retentionPrecondition(db);
+      const recoveryText = retention === null ? recovery : `${recovery} ${retention}`;
+      throw new StoreError("store.schema-unsupported", `The store's highest applied schema version is ${highestApplied}, this build supports versions 1..${supportedMax}, and the first unsupported migration is ${row.version}. ${recoveryText} Nothing was modified.`, {
+        storeSchemaVersion: highestApplied,
+        supportedSchemaMax: supportedMax,
+        firstUnsupportedMigration: row.version,
+        recovery: recoveryText
+      });
     }
     if (row.version !== i + 1) {
       throw new StoreError("store.schema-drift", `Applied schema versions are not contiguous from 1 (found version ${row.version} at position ${i + 1}). The store is refused rather than migrated; nothing was modified.`);
@@ -4435,6 +4460,30 @@ function validateAppliedMigrations(applied, migrations = MIGRATIONS) {
     max = row.version;
   }
   return max;
+}
+function heldCollaborationTables(db, onHeld) {
+  return heldTablesAmong(db, COLLABORATION_HELD_TABLES, onHeld);
+}
+function heldTablesAmong(db, tablesWanted, onHeld) {
+  const tables = tableNamesOn(db);
+  const held = [];
+  for (const table of tablesWanted) {
+    if (!tables.has(table))
+      continue;
+    const row = db.prepare(`select count(*) as n from ${table}`).get();
+    if (row !== null && typeof row === "object" && "n" in row && typeof row.n === "number" && row.n > 0) {
+      held.push(table);
+      onHeld?.(table);
+    }
+  }
+  if (tables.has("issue_counter")) {
+    const allocator = db.prepare("select next_value from issue_counter where id = 1").get();
+    if (allocator !== null && typeof allocator === "object" && "next_value" in allocator && typeof allocator.next_value === "number" && allocator.next_value > 1) {
+      held.push("issue_counter");
+      onHeld?.("issue_counter");
+    }
+  }
+  return held;
 }
 function readStoreMeta(db) {
   const row = db.prepare("select store_id, authority_state, authority_epoch, revision from store_meta where id = 1").get();
@@ -4512,7 +4561,7 @@ async function openStoreOnce(dbPath, mode, timeout) {
     refuseOpenFailure(error, dbPath, timeout);
   }
   try {
-    const schemaVersion = validateAppliedMigrations(readAppliedMigrations(db, false));
+    const schemaVersion = validateAppliedMigrations(readAppliedMigrations(db, false), MIGRATIONS, db);
     const meta = readStoreMeta(db);
     return {
       db,
@@ -4528,6 +4577,10 @@ async function openStoreOnce(dbPath, mode, timeout) {
     db.close();
     throw error;
   }
+}
+function tableNamesOn(db) {
+  const rows = db.prepare("select name from sqlite_master where type = 'table'").all();
+  return new Set(rows.map((row) => String(row.name)));
 }
 function ok(value, message) {
   assert(Boolean(value), false, true, "ok", "Expected value to be truthy", message);
@@ -9950,7 +10003,7 @@ var __defProp, __returnValue = (v) => v, __export = (target, all) => {
       return this.issues.length === 0;
     }
   });
-}, ZodRealError, init_errors2, parse7, parseAsync, safeParse, safeParseAsync, encode, decode3, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, init_parse2, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodBoolean, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, init_schemas2, ZodFirstPartyTypeKind, init_compat, init_iso = () => {}, init_coerce = () => {}, init_external, init_zod, IssueError, init_issue_error, ISSUE_KINDS, ISSUE_SEVERITIES, TERMINAL_DISPOSITIONS, ISSUE_DISPOSITIONS, ISSUE_RELATIONS, ISSUE_PROVENANCE_KINDS, ISSUE_PAYLOAD_SCHEMAS, SIMPLE_OP_NAMES, CLOSURE_FIELDS, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT = 100, ISSUE_BATCH_OPS, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, moveOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA, init_issue_payload_schema, STORE_ROOT_KINDS, init_store_roots, init_activation_provisioning, LEGACY_ISSUE_KIND = "review-obligation", StoreMigrationError, MIGRATION_VOCABULARY, LEGACY_REQUIRED_FIELDS, HISTORY_ONLY_ABSENT_FIELDS, init_store_migrate, StoreActivationError, DECLINE_KEYS, EFFECT_KEYS, COMPOSITE_LEDGER_SCHEMA, CONSUMER_KINDS, DISPOSITIONS, SESSION_STATES, CUTOVER_HANDLE_KINDS, init_store_activation, SOURCE_SCHEMA_FLOOR, LIVE_SESSION_STATES, LEDGER_COLUMNS, SOURCE_PROJECT_COLUMNS, init_collaboration_cutover, PLAN_OPERATION_SEMANTICS, WORKFLOW_OPERATION_SEMANTICS, init_recovery_intent, ExecutionError, KIND_KEY_LENGTHS, TOKEN_PREFIX = "exec-v1", STORE_UUID_RE, DECIMAL_RE, BASE64URL_RE, TOKEN_KEY_DECODER, ownedTransactions, OPERATION_ID_RE, EXECUTION_SESSION_STATES, init_execution_store, UUID, ISSUE_COLUMNS, init_collaboration_migration, RCF3339, SHA256, GIT_OBJECT_ID2, LINEAR_ID2, UUID2, CAPABILITY_KEYS, URL_TOKEN, HOME_PATH, URL_CREDENTIAL_KEY, EMBEDDED_PATH, CREDENTIAL_SHAPE, AUTHORIZATION_HEADER, CREDENTIAL_ASSIGNMENT, NEGATIVE_OUTCOME_CODES, MSTAR_FIELD_KEYS, OCCURRENCE_KEYS, TRANSITION_KEYS, TRANSITION_EVIDENCE_KEYS, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, RELATION_KEYS, PROVENANCE_KEYS, PROJECT_MOVE_KEYS, ADOPTION_CAPTURE_KEYS, ADOPTION_RETAIN_KEYS, REMOTE_UNSETTLED_STATES, REMOTE_CHANGE_KINDS, REMOTE_INTENT_STATES, INTENT_STATES, SETTLED_CLAIM_KEYS, RECEIPT_OUTCOME_KINDS, RECONCILE_OUTCOME_KINDS, ISSUE_HISTORY_KEYS, init_collaboration_remote, COMPOSITE_KINDS, STORED_COMPOSITE_KINDS, RECOVERABLE_CODES, EMPTY_EVIDENCE, init_collaboration_operations, MilestoneError, OTHER_RETIRED_DISPOSITION_SQL, MILESTONE_TRANSITIONS, init_milestone_store, PROVIDER_ISSUE_ID, SEVERITY_RANK, TERMINAL, INSTANT_SECONDS_END, init_collaboration_remote_read, ISSUE_MOVE_ROUTES, PROVIDER_ISSUE_ID2, MOVE_TRANSITIONS, MOVE_COLUMNS, CARRIED_ISSUE_COLUMNS, DOCUMENT_PHASE, init_cross_authority_move, ISSUE_ACTIONS, ISSUE_ACTION_NAMES, DISPOSITIONS2, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, init_issue, WORKFLOW_SNAPSHOT_PAYLOAD_SCHEMA, STATUS_V2_PAYLOAD_SCHEMA, init_persist_payload_schemas, DATE_RE, PLAN_STATUSES, RESIDUAL_DECISIONS, validateStatus, init_status, DATE_RE2, FindingsEvidenceError, BindingError, ProjectError, init_project, HarnessRootRetiredError, REVIEW_RUN_LEVELS, REVIEW_DATE_RE, SCAFFOLD_DIRS, ADR_BUCKETS, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
+}, ZodRealError, init_errors2, parse7, parseAsync, safeParse, safeParseAsync, encode, decode3, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, init_parse2, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodBoolean, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, init_schemas2, ZodFirstPartyTypeKind, init_compat, init_iso = () => {}, init_coerce = () => {}, init_external, init_zod, IssueError, init_issue_error, ISSUE_KINDS, ISSUE_SEVERITIES, TERMINAL_DISPOSITIONS, ISSUE_DISPOSITIONS, ISSUE_RELATIONS, ISSUE_PROVENANCE_KINDS, ISSUE_PAYLOAD_SCHEMAS, SIMPLE_OP_NAMES, CLOSURE_FIELDS, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT = 100, ISSUE_BATCH_OPS, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, moveOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA, init_issue_payload_schema, STORE_ROOT_KINDS, init_store_roots, init_activation_provisioning, LEGACY_ISSUE_KIND = "review-obligation", StoreMigrationError, MIGRATION_VOCABULARY, LEGACY_REQUIRED_FIELDS, HISTORY_ONLY_ABSENT_FIELDS, init_store_migrate, StoreActivationError, DECLINE_KEYS, EFFECT_KEYS, COMPOSITE_LEDGER_SCHEMA, CONSUMER_KINDS, DISPOSITIONS, SESSION_STATES, CUTOVER_HANDLE_KINDS, init_store_activation, SOURCE_SCHEMA_FLOOR, LIVE_SESSION_STATES, LEDGER_COLUMNS, SOURCE_PROJECT_COLUMNS, init_collaboration_cutover, PLAN_OPERATION_SEMANTICS, WORKFLOW_OPERATION_SEMANTICS, init_recovery_intent, ExecutionError, KIND_KEY_LENGTHS, TOKEN_PREFIX = "exec-v1", STORE_UUID_RE, DECIMAL_RE, BASE64URL_RE, TOKEN_KEY_DECODER, ownedTransactions, OPERATION_ID_RE, EXECUTION_SESSION_STATES, init_execution_store, UUID, ISSUE_COLUMNS, init_collaboration_migration, RCF3339, SHA256, GIT_OBJECT_ID2, LINEAR_ID2, UUID2, CAPABILITY_KEYS, URL_TOKEN, HOME_PATH, URL_CREDENTIAL_KEY, EMBEDDED_PATH, CREDENTIAL_SHAPE, AUTHORIZATION_HEADER, CREDENTIAL_ASSIGNMENT, NEGATIVE_OUTCOME_CODES, MSTAR_FIELD_KEYS, OCCURRENCE_KEYS, TRANSITION_KEYS, TRANSITION_EVIDENCE_KEYS, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, RELATION_KEYS, PROVENANCE_KEYS, PROJECT_MOVE_KEYS, ADOPTION_CAPTURE_KEYS, ADOPTION_RETAIN_KEYS, REMOTE_UNSETTLED_STATES, REMOTE_CHANGE_KINDS, REMOTE_INTENT_STATES, INTENT_STATES, SETTLED_CLAIM_KEYS, RECEIPT_OUTCOME_KINDS, RECONCILE_OUTCOME_KINDS, ISSUE_HISTORY_KEYS, init_collaboration_remote, COMPOSITE_KINDS, STORED_COMPOSITE_KINDS, RECOVERABLE_CODES, EMPTY_EVIDENCE, init_collaboration_operations, MilestoneError, OTHER_RETIRED_DISPOSITION_SQL, MILESTONE_TRANSITIONS, init_milestone_store, gitObjectId, providerId2, rfc3339, sha256Digest, issueRef, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome2, scopeCheck2, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord2, transitionRecord, relationRecord, provenanceKinds2, provenanceRecord2, projectMoveRecord, subjectHistory, issueSubject, portableSubject, remoteIssue2, milestoneDocument, projectIdentityDocument, projectDocument, snapshotProjectDocument, remoteSnapshotSchema, frozenEvent2, remoteBindDocumentSchema, remoteObserveDocumentSchema, remoteAdoptionDocumentSchema, confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema, remoteReconcileDocumentSchema, migrationIssueDocument, remoteMigrationManifestSchema, remoteBatchReceiptDocumentSchema, remoteResolutionDocumentSchema, remoteForkObservationDocumentSchema, moveHandoffDocumentSchema, init_remote_documents, PROVIDER_ISSUE_ID, SEVERITY_RANK, TERMINAL, INSTANT_SECONDS_END, init_collaboration_remote_read, ISSUE_MOVE_ROUTES, PROVIDER_ISSUE_ID2, MOVE_TRANSITIONS, MOVE_COLUMNS, CARRIED_ISSUE_COLUMNS, DOCUMENT_PHASE, init_cross_authority_move, ISSUE_ACTIONS, ISSUE_ACTION_NAMES, DISPOSITIONS2, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, init_issue, WORKFLOW_SNAPSHOT_PAYLOAD_SCHEMA, STATUS_V2_PAYLOAD_SCHEMA, init_persist_payload_schemas, DATE_RE, PLAN_STATUSES, RESIDUAL_DECISIONS, validateStatus, init_status, DATE_RE2, FindingsEvidenceError, BindingError, ProjectError, init_project, HarnessRootRetiredError, REVIEW_RUN_LEVELS, REVIEW_DATE_RE, SCAFFOLD_DIRS, ADR_BUCKETS, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES, HARNESS_ROOT_DECLARATION, init_path, PlanPathError, PLAN_CONSULTED_KEYS, init_plan_path, WORKFLOW_SNAPSHOT_FILE = "snapshot.json", WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_TERMINAL_STATUSES, WORKFLOW_LIFECYCLE_TYPES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_COMPOUND_OUTCOMES, DATE_PART, RFC3339_Z_RE, DATE_ONLY_RE, DELIVERY_COMMIT_RE, WorkflowSnapshotValidationError, init_workflow, IMPLEMENTED_OPERATIONS, OPERATION_NAMES, NON_COMPLETION_OPERATIONS, PROGRESS_TRANSITIONS, init_coordination_transitions, GitInputPinError, COMMIT_PATTERN, SHA256_PATTERN, init_git_input_pin, MSTAR_REVIEW_V1_PAYLOAD_SCHEMA, init_qcreview_schema, PERSIST_PAYLOAD_CONTRACTS, EXECUTION_PIN_CONFLICT_CODE = "execution.input-pin-conflict", ExecutionPinConflictError, FROZEN_ROW_FIELDS, FROZEN_METADATA_FIELDS, GIT_OBJECT_ID3, UNFINISHED_GIT_OPERATIONS, GIT_READ_MAX_BUFFER, PLAN_PARALLELISM_VALUES, init_coordination, DEFAULT_BUSY_TIMEOUT_MS = 5000, StoreError, RUNTIME_GLOBAL, MAX_BUSY_TIMEOUT_MS = 2147483647, DATABASE_HEADER_BYTES = 100, SQLITE_FORMAT_MAGIC = "SQLite format 3\x00", WAL_FILE_FORMAT_VERSION = 2, EXECUTION_BASE_SCHEMA_SQL = `
@@ -11252,6 +11305,10 @@ select manifest_id, phase, source_store_id, source_epoch, source_schema_version,
 from cutover_publications;
 drop table cutover_publications;
 alter table cutover_publications_catalog_free_stage rename to cutover_publications;
+update remote_observations
+  set revision = revision + 1, as_of = null, completeness = 'unavailable',
+      code = 'remote.reobserve-required', snapshot_json = null
+  where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_MIGRATIONS, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS, COLLABORATION_COLUMNS, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_CURRENT_COLUMNS, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, COLLABORATION_CUTOVER_TABLES, COLLABORATION_SOURCE_DROP_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, REMOTE_CACHE_REBUILD_ROUTE, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE, init_collaboration_store, exports_types, exports_constructs, own, codesWarned, AssertionError, powers = 0, boolean, booleanish, overloadedBoolean, number, spaceSeparated, commaSeparated, commaOrSpaceSeparated, checks, DefinedInfo, aria, html, svg, xlink, xmlns, xml, cap, dash, valid, html2, svg2, search, svgCaseSensitiveTagNames, h, s, own2, proto, UNDEFINED_CODE_POINTS, CODE_POINTS, ERR, DEFAULT_BUFFER_WATERLINE, TokenType, CHAR_REMAP, DecodingMode, NS, ATTRS, DOCUMENT_MODE, TAG_NAMES, TAG_ID, TAG_NAME_TO_ID, $, SPECIAL_ELEMENTS, NUMBERED_HEADERS, UNESCAPED_TEXT, State, TokenizerMode, IMPLICIT_END_TAG_REQUIRED, IMPLICIT_END_TAG_REQUIRED_THOROUGHLY, SVG_KEYS = 256, MATHML_KEYS = 512, NAME_KEYS = 768, NUMBERED_HEADERS2, TABLE_BODIES, TABLE_ROW_CONTEXT, TABLE_BODY_CONTEXT, TABLE_CONTEXT, TABLE_CELLS, SPECIAL = 1, LIST_ITEM_BOUNDARY = 2, SCOPE = 4, LIST_ITEM_SCOPE = 8, BUTTON_SCOPE = 16, TABLE_SCOPE = 32, KEY_CLASSES, FORMATTING_TAGS, EntryType, attrListIndexes, QUIRKS_MODE_PUBLIC_ID_PREFIXES, QUIRKS_MODE_NO_SYSTEM_ID_PUBLIC_ID_PREFIXES, QUIRKS_MODE_PUBLIC_IDS, LIMITED_QUIRKS_PUBLIC_ID_PREFIXES, LIMITED_QUIRKS_WITH_SYSTEM_ID_PUBLIC_ID_PREFIXES, SVG_ATTRS_ADJUSTMENT_MAP, XML_ATTRS_ADJUSTMENT_MAP, SVG_TAG_NAMES_ADJUSTMENT_MAP, EXITS_FOREIGN_CONTENT, INSERTION_MODE_TAGS, InsertionMode, TABLE_STRUCTURE_TAGS, TABLE_VOID_ELEMENTS, VOID_ELEMENTS, VFileMessage, characterEntities, own3, codes, constants, types, values, hasOwnProperty, asciiAlpha, asciiAlphanumeric, asciiAtext, asciiDigit, asciiHexDigit, asciiPunctuation, unicodePunctuation, unicodeWhitespace, attention, autolink, blankLine, blockQuote, characterEscape, characterReference, nonLazyContinuation, codeFenced, codeIndented, furtherStart, codeText, definition, titleBefore, hardBreakEscape, headingAtx, htmlBlockNames, htmlRawNames, htmlFlow, blankLineBefore, htmlText, labelEnd, resourceConstruct, referenceFullConstruct, referenceCollapsedConstruct, labelStartImage, labelStartLink, lineEnding, thematicBreak, list, listItemPrefixWhitespaceConstruct, indentConstruct, setextUnderline, resolver, string, text, document2, contentInitial, flowInitial, flow2, string2, text2, insideSpan, attentionMarkers, disable, debug, own4, wwwPrefix, domain, path, trail, emailDomainDotTrail, wwwAutolink, protocolAutolink, emailAutolink, text3, code, ALIAS, DOC, MAP, PAIR, SCALAR, SEQ, NODE_TYPE, isAlias = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS, isDocument = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC, isMap = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, isPair = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR, isScalar = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, isSeq = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ, hasAnchor = (node) => (isScalar(node) || isCollection(node)) && !!node.anchor, BREAK, SKIP2, REMOVE, escapeChars, escapeTagName = (tn) => tn.replace(/[!,[\]{}]/g, (ch) => escapeChars[ch]), Alias, isScalarValue = (value) => !value || typeof value !== "function" && typeof value !== "object", Scalar, defaultTagPrefix = "tag:yaml.org,2002:", isEmptyPath = (path) => path == null || typeof path === "object" && !!path[Symbol.iterator]().next().done, Collection, stringifyComment = (str) => str.replace(/^(?!$)(?: $)?/gm, "#"), lineComment = (str, indent, comment) => str.endsWith(`
 `) ? indentComment(comment, indent) : comment.includes(`
 `) ? `
@@ -11259,11 +11316,11 @@ alter table cutover_publications_catalog_free_stage rename to cutover_publicatio
   indentAtStart: isBlock ? ctx.indent.length : ctx.indentAtStart,
   lineWidth: ctx.options.lineWidth,
   minContentWidth: ctx.options.minContentWidth
-}), containsDocumentMarker = (str) => /^(%|---|\.\.\.)/m.test(str), blockEndNewlines, MERGE_KEY = "<<", merge2, isMergeKey = (ctx, key) => (merge2.identify(key) || isScalar(key) && (!key.type || key.type === Scalar.PLAIN) && merge2.identify(key.value)) && ctx?.doc.schema.tags.some((tag) => tag.tag === merge2.tag && tag.default), YAMLMap, map, YAMLSeq, seq, string3, nullTag, boolTag, floatNaN, floatExp, float, intIdentify = (value) => typeof value === "bigint" || Number.isInteger(value), intResolve = (str, offset, radix, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str.substring(offset), radix), intOct, int, intHex, schema, stringifyJSON = ({ value }) => JSON.stringify(value), jsonScalars, jsonError, schema2, binary, pairs, YAMLOMap, omap, trueTag, falseTag, floatNaN2, floatExp2, float2, intIdentify3 = (value) => typeof value === "bigint" || Number.isInteger(value), intBin, intOct2, int2, intHex2, YAMLSet, set, intTime, floatTime, timestamp, schema3, schemas, BREAK2, SKIP3, REMOVE2, hexDigits, tagChars, flowIndicatorChars, invalidAnchorChars, GIT_CAPTURE_MAX_BYTES, MAX_STATUS_CONTENT_LENGTH, NO_PATHS, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, AUDIT_EFFORTS, AUDIT_RISKS, AUDIT_CONFIDENCES, KNOWLEDGE_BUG_PROBLEM_TYPES, KNOWLEDGE_KNOWLEDGE_PROBLEM_TYPES, KNOWLEDGE_PROBLEM_TYPES, WALK_SKIP_DIRS, REMOVAL_PATH_PATTERNS, TODO_TRACKING_PATTERNS, TODO_NON_OWNER_WORDS, POINTER_PATH_SOURCE = "(?:\\.\\/)?(?:docs|skills|packages|scripts)\\/[\\w./-]*[\\w/-]", POINTER_URL_SOURCE = "https?:\\/\\/[^\\s)]+", COMMENT_SHAPES, POINTER_PATH_RE, URL_SPAN_RE, DATED_SLUG_TOKEN_SOURCE = "\\b20\\d{6}-[a-z0-9][a-z0-9-]*\\b(?!\\.\\d)", DATED_SLUG_TOKEN_RE, MERGE_CLASSES, MUST_FIX_FIRST = 45, MUST_FIX_EACH_ADDITIONAL = 15, SHOULD_FIX_FIRST = 12, SHOULD_FIX_STEP = 3, SHOULD_FIX_MIN = 2, MAY_FIX_FIRST = 6, MAY_FIX_STEP = 2, MAY_FIX_MIN = 1, MAY_FIX_CAP = 15, NIT_FIRST = 2, NIT_EACH_ADDITIONAL = 1, NIT_CAP = 8, PR_SCORE_SCHEDULE_HINT, TALLY_COUNT_KEYS, ENVELOPE_TALLY_COUNT_KEYS, PR_REVIEW_TIER_BUDGETS, PR_REVIEW_NUDGE_CADENCE, EFFORT_ENUM_RE, RISK_ENUM_RE, CONFIDENCE_ENUM_RE, MERGE_CLASS_ENUM_RE, fsStoreInstances, UNPARSEABLE_JSON, SESSION_DECODER, ISSUE_KIND_MAP2, ISSUE_SEVERITY_MAP2, ISSUE_DISPOSITION_MAP, ISSUE_LAST_ACTIVITY_SQL = `(select max(ts) from (
+}), containsDocumentMarker = (str) => /^(%|---|\.\.\.)/m.test(str), blockEndNewlines, MERGE_KEY = "<<", merge2, isMergeKey = (ctx, key) => (merge2.identify(key) || isScalar(key) && (!key.type || key.type === Scalar.PLAIN) && merge2.identify(key.value)) && ctx?.doc.schema.tags.some((tag) => tag.tag === merge2.tag && tag.default), YAMLMap, map, YAMLSeq, seq, string3, nullTag, boolTag, floatNaN, floatExp, float, intIdentify = (value) => typeof value === "bigint" || Number.isInteger(value), intResolve = (str, offset, radix, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str.substring(offset), radix), intOct, int, intHex, schema, stringifyJSON = ({ value }) => JSON.stringify(value), jsonScalars, jsonError, schema2, binary, pairs, YAMLOMap, omap, trueTag, falseTag, floatNaN2, floatExp2, float2, intIdentify3 = (value) => typeof value === "bigint" || Number.isInteger(value), intBin, intOct2, int2, intHex2, YAMLSet, set, intTime, floatTime, timestamp, schema3, schemas, BREAK2, SKIP3, REMOVE2, hexDigits, tagChars, flowIndicatorChars, invalidAnchorChars, GIT_CAPTURE_MAX_BYTES, MAX_STATUS_CONTENT_LENGTH, MAX_DOCUMENT_BYTES, NO_PATHS, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, AUDIT_EFFORTS, AUDIT_RISKS, AUDIT_CONFIDENCES, KNOWLEDGE_BUG_PROBLEM_TYPES, KNOWLEDGE_KNOWLEDGE_PROBLEM_TYPES, KNOWLEDGE_PROBLEM_TYPES, WALK_SKIP_DIRS, REMOVAL_PATH_PATTERNS, TODO_TRACKING_PATTERNS, TODO_NON_OWNER_WORDS, POINTER_PATH_SOURCE = "(?:\\.\\/)?(?:docs|skills|packages|scripts)\\/[\\w./-]*[\\w/-]", POINTER_URL_SOURCE = "https?:\\/\\/[^\\s)]+", COMMENT_SHAPES, POINTER_PATH_RE, URL_SPAN_RE, DATED_SLUG_TOKEN_SOURCE = "\\b20\\d{6}-[a-z0-9][a-z0-9-]*\\b(?!\\.\\d)", DATED_SLUG_TOKEN_RE, MERGE_CLASSES, MUST_FIX_FIRST = 45, MUST_FIX_EACH_ADDITIONAL = 15, SHOULD_FIX_FIRST = 12, SHOULD_FIX_STEP = 3, SHOULD_FIX_MIN = 2, MAY_FIX_FIRST = 6, MAY_FIX_STEP = 2, MAY_FIX_MIN = 1, MAY_FIX_CAP = 15, NIT_FIRST = 2, NIT_EACH_ADDITIONAL = 1, NIT_CAP = 8, PR_SCORE_SCHEDULE_HINT, TALLY_COUNT_KEYS, ENVELOPE_TALLY_COUNT_KEYS, PR_REVIEW_TIER_BUDGETS, PR_REVIEW_NUDGE_CADENCE, EFFORT_ENUM_RE, RISK_ENUM_RE, CONFIDENCE_ENUM_RE, MERGE_CLASS_ENUM_RE, fsStoreInstances, UNPARSEABLE_JSON, SESSION_DECODER, ISSUE_KIND_MAP2, ISSUE_SEVERITY_MAP2, ISSUE_DISPOSITION_MAP, ISSUE_LAST_ACTIVITY_SQL = `(select max(ts) from (
   select issues.registered_at as ts
   union all select o.discovered_at from occurrences o where o.issue_id = issues.id
   union all select t.occurred_at from issue_transitions t where t.issue_id = issues.id
-))`, ISSUE_ORDER_SQL, TERMINAL_DISPOSITION_SQL, gitObjectId, providerId2, rfc3339, sha256Digest, issueRef, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome2, scopeCheck2, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord2, transitionRecord, relationRecord, provenanceKinds2, provenanceRecord2, projectMoveRecord, subjectHistory, issueSubject, portableSubject, remoteIssue2, milestoneDocument, projectIdentityDocument, projectDocument, snapshotProjectDocument, remoteSnapshot, frozenEvent2, remoteBindDocumentSchema, remoteObserveDocumentSchema, remoteAdoptionDocumentSchema, confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema, remoteReconcileDocumentSchema, migrationIssueDocument, remoteMigrationManifestSchema, remoteBatchReceiptDocumentSchema, remoteResolutionDocumentSchema, remoteForkObservationDocumentSchema, moveHandoffDocumentSchema, POINTER = "mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", ISSUE_LINE, ISSUE_POINTER, HAS_ISSUE_POINTER, ISSUE_REF, LANE_REFUSAL_CODES, DISPOSITIONS3, KINDS, SEVERITIES, AUTH_SCHEME = "(?:Bearer|Basic|Token|Digest)", CREDENTIAL, AUTH_VALUE, DIGEST_PARAM = `[A-Za-z][\\w-]*\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s,]+)`, DIGEST_VALUE, DIGEST_BARE, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
+))`, ISSUE_ORDER_SQL, TERMINAL_DISPOSITION_SQL, POINTER = "mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", ISSUE_LINE, ISSUE_POINTER, HAS_ISSUE_POINTER, ISSUE_REF, LANE_REFUSAL_CODES, DISPOSITIONS3, KINDS, SEVERITIES, AUTH_SCHEME = "(?:Bearer|Basic|Token|Digest)", CREDENTIAL, AUTH_VALUE, DIGEST_PARAM = `[A-Za-z][\\w-]*\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s,]+)`, DIGEST_VALUE, DIGEST_BARE, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
 var init_engine = __esm(() => {
   __defProp = Object.defineProperty;
   init_core = __esm2(() => {
@@ -14548,12 +14605,359 @@ var init_engine = __esm(() => {
     OTHER_RETIRED_DISPOSITION_SQL = TERMINAL_DISPOSITIONS.filter((value) => value !== "resolved").map((value) => `'${value}'`).join(",");
     MILESTONE_TRANSITIONS = { planned: ["planned", "active", "dropped"], active: ["active", "planned", "delivered", "dropped"], delivered: ["delivered", "active"], dropped: ["dropped", "active"] };
   });
+  init_remote_documents = __esm2(() => {
+    init_issue();
+    init_zod();
+    gitObjectId = string5().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
+    providerId2 = string5().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
+    rfc3339 = string5().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
+    sha256Digest = string5().regex(/^[0-9a-f]{64}$/, "a canonical lowercase SHA-256 digest");
+    issueRef = string5().regex(/^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a portable mstar:issue:<uuid> reference");
+    providerScope = object({
+      provider: literal("linear"),
+      workspaceId: providerId2,
+      teamId: providerId2,
+      projectId: providerId2
+    }).strict();
+    providerIssueIdentity = providerScope.extend({ issueId: providerId2 });
+    scopeCapabilities = object({
+      fullRead: boolean3(),
+      appendOnly: boolean3(),
+      exactLookup: boolean3(),
+      fieldFidelity: boolean3(),
+      privateAudience: boolean3()
+    }).strict();
+    scopeOutcome2 = union([
+      object({
+        kind: literal("verified"),
+        readerId: string5(),
+        writerId: string5().nullable(),
+        capabilities: scopeCapabilities
+      }).strict(),
+      object({ kind: _enum(["unavailable", "scope-mismatch", "denied", "revoked", "unsafe-fidelity"]) }).strict()
+    ]);
+    scopeCheck2 = object({
+      projectId: string5(),
+      scope: providerScope,
+      journalIssueId: providerId2,
+      checkedAt: rfc3339,
+      outcome: scopeOutcome2
+    }).strict();
+    mstarSubjectFields = object({
+      title: string5(),
+      kind: _enum(ISSUE_KINDS),
+      severity: _enum(ISSUE_SEVERITIES),
+      disposition: _enum(ISSUE_DISPOSITIONS),
+      impact: string5(),
+      acceptance: string5(),
+      owner: string5().nullish(),
+      registeredAt: rfc3339.nullish(),
+      closedAt: rfc3339.nullish(),
+      closureNote: string5().nullish(),
+      createdAt: rfc3339,
+      updatedAt: rfc3339,
+      revision: number3().int().positive(),
+      milestoneId: string5().nullish()
+    }).strict();
+    occurrenceRecord = object({
+      eventId: providerId2.describe("the history row's stable event UUID"),
+      occurrenceKey: string5(),
+      sourceKind: string5(),
+      sourceIdentity: string5(),
+      rootCauseKey: string5(),
+      acceptanceKey: string5(),
+      location: string5(),
+      observedBehavior: string5(),
+      evidence: array(string5()),
+      discoveredAt: rfc3339.nullish(),
+      recordedAt: rfc3339,
+      imported: boolean3()
+    }).strict();
+    closureEvidence = object({
+      reason: string5().nullish(),
+      scope: string5().nullish(),
+      references: array(string5()).optional(),
+      canonicalIssueId: string5().nullish(),
+      alignmentRef: string5().nullish()
+    }).strict();
+    importedRecordSpellings = [
+      "legacyId",
+      "id",
+      "title",
+      "severity",
+      "source",
+      "scope",
+      "decision",
+      "owner",
+      "target",
+      "tracking",
+      "detailDoc",
+      "detail_doc",
+      "lifecycle",
+      "closedAt",
+      "closed_at",
+      "closureNote",
+      "closure_note",
+      "closureEvidence",
+      "closure_evidence",
+      "supersededBy",
+      "superseded_by",
+      "sourcePlan",
+      "source_plan",
+      "registeredAt",
+      "registered_at"
+    ];
+    importedRecord2 = object(Object.fromEntries(importedRecordSpellings.map((key) => [key, string5().nullish()]))).strict().refine((record) => Object.keys(record).length > 0, "must carry the imported record's business fields").describe("the reviewed portable legacy register row: one spelling per field, and at least one field");
+    transitionRecord = object({
+      eventId: providerId2.describe("the history row's stable event UUID"),
+      fromDisposition: _enum(ISSUE_DISPOSITIONS),
+      toDisposition: _enum(ISSUE_DISPOSITIONS),
+      actor: string5().nullish(),
+      occurredAt: rfc3339.nullish(),
+      recordedAt: rfc3339,
+      reason: string5(),
+      evidence: union([closureEvidence, importedRecord2]).describe("the closure document normally; the reviewed legacy register row when imported is true"),
+      issueRevision: number3().int().nonnegative(),
+      imported: boolean3()
+    }).strict().refine((row) => (row.imported ? importedRecord2 : closureEvidence).safeParse(row.evidence).success, {
+      path: ["evidence"],
+      message: "must be the closure document, or the reviewed legacy register row with at least one business field when imported is true"
+    });
+    relationRecord = object({
+      relation: _enum(ISSUE_RELATIONS),
+      target: issueRef
+    }).strict();
+    provenanceKinds2 = [...ISSUE_PROVENANCE_KINDS, "capture", "migration"];
+    provenanceRecord2 = object({
+      eventId: providerId2.describe("the history row's stable event UUID"),
+      kind: _enum(provenanceKinds2),
+      target: string5(),
+      sourceHash: sha256Digest,
+      origin: _enum(["scoped", "unscoped"]),
+      legacyProject: string5().nullish(),
+      legacyBucket: string5().nullish(),
+      legacyEntryId: string5().nullish(),
+      legacyJson: string5().nullish().describe("the legacy row's JSON text; mutually exclusive with legacyRecord"),
+      legacyRecord: importedRecord2.nullish(),
+      importedAt: rfc3339.nullish()
+    }).strict();
+    projectMoveRecord = object({
+      eventId: providerId2.describe("the history row's stable event UUID"),
+      fromProject: string5(),
+      toProject: string5(),
+      actor: string5(),
+      reason: string5(),
+      occurredAt: rfc3339,
+      recordedAt: rfc3339.nullish().describe("null only for a row a 5.0.1 build froze without it"),
+      issueRevision: number3().int().nonnegative()
+    }).strict();
+    subjectHistory = {
+      occurrences: array(occurrenceRecord),
+      transitions: array(transitionRecord),
+      relations: array(relationRecord),
+      provenance: array(provenanceRecord2),
+      projectMoves: array(projectMoveRecord)
+    };
+    issueSubject = object({ fields: mstarSubjectFields, ...subjectHistory }).strict();
+    portableSubject = object({ issueRef, head: array(sha256Digest), fields: mstarSubjectFields, ...subjectHistory }).strict().describe("the complete portable subject the snapshot carries");
+    remoteIssue2 = object({
+      identity: providerIssueIdentity,
+      nativeTitle: string5(),
+      nativeStatus: string5(),
+      providerUpdatedAt: rfc3339,
+      mstar: portableSubject.nullable()
+    }).strict();
+    milestoneDocument = object({
+      milestoneId: string5(),
+      name: string5(),
+      effortSessions: number3().int().min(1).nullable().describe("null or an integer of at least 1 (a count of standard sessions)"),
+      status: _enum(["planned", "active", "delivered", "dropped"]),
+      ordinal: number3().int().nonnegative(),
+      revision: number3().int().positive(),
+      createdAt: rfc3339,
+      updatedAt: rfc3339
+    }).strict();
+    projectIdentityDocument = object({
+      title: string5(),
+      description: string5().nullable(),
+      lifecycle: _enum(["active", "archived", "superseded"])
+    }).strict();
+    projectDocument = object({
+      projectId: string5(),
+      milestones: array(milestoneDocument)
+    }).strict();
+    snapshotProjectDocument = projectDocument.extend({ identity: projectIdentityDocument }).strict();
+    remoteSnapshotSchema = object({
+      asOf: rfc3339,
+      coverage: union([
+        object({ kind: literal("complete") }).strict(),
+        object({
+          kind: literal("partial"),
+          stream: _enum(["issues", "comments", "journal"]),
+          nextCursor: string5().nullable(),
+          code: string5()
+        }).strict()
+      ]),
+      project: snapshotProjectDocument.extend({ head: array(sha256Digest).nullable(), binding: providerScope }).strict(),
+      issues: array(remoteIssue2)
+    }).strict();
+    frozenEvent2 = object({
+      version: literal(1),
+      repoKey: string5(),
+      projectId: string5(),
+      operationId: providerId2,
+      parents: array(sha256Digest).describe("sorted unique content digests of the heads this event replaces"),
+      change: union([
+        object({ kind: literal("project-replace"), project: projectDocument }).strict(),
+        object({
+          kind: _enum(["issue-create", "issue-adopt", "issue-replace"]),
+          issueRef,
+          mstar: issueSubject
+        }).strict()
+      ])
+    }).strict();
+    remoteBindDocumentSchema = object({
+      version: literal(1),
+      selectorCommit: gitObjectId,
+      generation: number3().int().positive(),
+      checks: array(scopeCheck2)
+    }).strict();
+    remoteObserveDocumentSchema = object({
+      version: literal(1),
+      selectorCommit: gitObjectId,
+      generation: number3().int().positive(),
+      check: scopeCheck2,
+      expectRevision: number3().int().nonnegative(),
+      snapshot: remoteSnapshotSchema.nullable()
+    }).strict();
+    remoteAdoptionDocumentSchema = union([
+      object({
+        version: literal(1),
+        kind: literal("new"),
+        capture: object({
+          kind: _enum(ISSUE_KINDS),
+          severity: _enum(ISSUE_SEVERITIES),
+          impact: string5(),
+          acceptance: string5(),
+          owner: string5().optional(),
+          sourceIdentity: string5(),
+          rootCauseKey: string5(),
+          acceptanceKey: string5(),
+          occurrenceKey: string5(),
+          sourceKind: string5(),
+          location: string5(),
+          observedBehavior: string5(),
+          evidence: array(string5()),
+          discoveredAt: string5()
+        }).strict()
+      }).strict(),
+      object({
+        version: literal(1),
+        kind: literal("retain"),
+        sourceIssue: object({ issueRef, fields: mstarSubjectFields, ...subjectHistory }).strict().describe("the reviewed complete MStar subject (no head: that is an event-chain fact)")
+      }).strict()
+    ]);
+    confirmedOutcome = object({ kind: literal("confirmed"), identity: providerIssueIdentity, recordId: providerId2, event: frozenEvent2 }).strict();
+    unconfirmedOutcome = object({ kind: literal("unconfirmed"), reason: _enum(["no-response", "not-found", "ambiguous", "provider-unavailable"]) }).strict();
+    conflictOutcome = object({
+      kind: literal("conflict"),
+      expectedHeads: array(sha256Digest),
+      observedHeads: array(sha256Digest),
+      observedRecords: array(object({ identity: providerIssueIdentity, recordId: providerId2, event: frozenEvent2 }).strict())
+    }).strict();
+    notSentOutcome = object({ kind: literal("not-sent"), code: string5() }).strict();
+    receiptEnvelopeFields = {
+      version: literal(1),
+      selectorCommit: gitObjectId,
+      generation: number3().int().positive(),
+      projectId: string5(),
+      operationId: providerId2,
+      attemptId: providerId2,
+      requestHash: sha256Digest,
+      observedAt: rfc3339
+    };
+    remoteReceiptDocumentSchema = object({
+      ...receiptEnvelopeFields,
+      outcome: union([confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome])
+    }).strict();
+    remoteReconcileDocumentSchema = object({
+      ...receiptEnvelopeFields,
+      outcome: union([confirmedOutcome, unconfirmedOutcome, conflictOutcome])
+    }).strict();
+    migrationIssueDocument = object({ issueRef, fields: mstarSubjectFields, ...subjectHistory }).strict().describe("one issue as the provider journal carries it: identity, preserved fields and all five history members");
+    remoteMigrationManifestSchema = object({
+      version: literal(1),
+      migrationId: providerId2,
+      projectId: string5(),
+      source: object({
+        repoKey: string5(),
+        storeId: string5(),
+        epoch: number3().int().positive(),
+        revision: number3().int().nonnegative().describe("the lane revision this one snapshot read")
+      }).strict(),
+      milestones: array(milestoneDocument),
+      issues: array(migrationIssueDocument)
+    }).strict();
+    remoteBatchReceiptDocumentSchema = object({
+      version: literal(1),
+      batchId: providerId2,
+      attemptId: providerId2,
+      receipts: array(remoteReceiptDocumentSchema).min(1)
+    }).strict();
+    remoteResolutionDocumentSchema = object({
+      operationId: providerId2,
+      operator: string5(),
+      reason: string5(),
+      event: frozenEvent2.describe("the replacement event in the frozen event's own shape, with a NEW operation id and parents citing every fork head")
+    }).strict();
+    remoteForkObservationDocumentSchema = object({
+      version: literal(1),
+      selectorCommit: gitObjectId,
+      generation: number3().int().positive(),
+      projectId: string5(),
+      conflictOperationId: providerId2,
+      asOf: rfc3339,
+      coverage: literal("complete"),
+      heads: array(object({ recordId: providerId2, issueRef, head: sha256Digest }).strict()).min(1)
+    }).strict();
+    moveHandoffDocumentSchema = object({
+      version: literal(1),
+      phase: _enum(["request", "staged", "switch", "admission"]),
+      route: _enum(["local-local", "local-remote", "remote-local", "remote-unknown"]),
+      operationId: providerId2,
+      issueRef,
+      sourceAuthority: string5(),
+      destinationAuthority: string5(),
+      destinationProject: string5(),
+      actor: string5(),
+      reason: string5(),
+      payloadJson: string5(),
+      payloadDigest: sha256Digest,
+      stagedCounts: string5(),
+      sourceStoreId: string5(),
+      sourceEpoch: number3().int().positive(),
+      sourceIssueId: string5().nullable(),
+      destinationIssueId: providerId2.nullable(),
+      confirmation: object({
+        operationId: providerId2,
+        providerIssueId: providerId2,
+        counts: object({
+          occurrences: number3().int().nonnegative(),
+          issueTransitions: number3().int().nonnegative(),
+          provenance: number3().int().nonnegative(),
+          relations: number3().int().nonnegative(),
+          issueProjectMoves: number3().int().nonnegative()
+        }).strict()
+      }).strict().nullable()
+    }).strict();
+  });
   init_collaboration_remote_read = __esm2(() => {
     init_collaboration_store();
     init_collaboration_identity();
     init_collaboration_remote();
     init_issue();
     init_milestone_store();
+    init_remote_documents();
     init_store_db();
     PROVIDER_ISSUE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
     SEVERITY_RANK = { critical: 5, high: 4, medium: 3, low: 2, nit: 1 };
@@ -21716,6 +22120,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   init_document_frontmatter();
   init_git_probe();
   init_path();
+  MAX_DOCUMENT_BYTES = 1024 * 1024;
   NO_PATHS = new Set;
   init_git_input_pin();
   init_path();
@@ -21929,350 +22334,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   init_issue_payload_schema();
   init_issue();
   init_store_db();
-  init_issue();
-  init_zod();
-  gitObjectId = string5().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
-  providerId2 = string5().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
-  rfc3339 = string5().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
-  sha256Digest = string5().regex(/^[0-9a-f]{64}$/, "a canonical lowercase SHA-256 digest");
-  issueRef = string5().regex(/^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a portable mstar:issue:<uuid> reference");
-  providerScope = object({
-    provider: literal("linear"),
-    workspaceId: providerId2,
-    teamId: providerId2,
-    projectId: providerId2
-  }).strict();
-  providerIssueIdentity = providerScope.extend({ issueId: providerId2 });
-  scopeCapabilities = object({
-    fullRead: boolean3(),
-    appendOnly: boolean3(),
-    exactLookup: boolean3(),
-    fieldFidelity: boolean3(),
-    privateAudience: boolean3()
-  }).strict();
-  scopeOutcome2 = union([
-    object({
-      kind: literal("verified"),
-      readerId: string5(),
-      writerId: string5().nullable(),
-      capabilities: scopeCapabilities
-    }).strict(),
-    object({ kind: _enum(["unavailable", "scope-mismatch", "denied", "revoked", "unsafe-fidelity"]) }).strict()
-  ]);
-  scopeCheck2 = object({
-    projectId: string5(),
-    scope: providerScope,
-    journalIssueId: providerId2,
-    checkedAt: rfc3339,
-    outcome: scopeOutcome2
-  }).strict();
-  mstarSubjectFields = object({
-    title: string5(),
-    kind: _enum(ISSUE_KINDS),
-    severity: _enum(ISSUE_SEVERITIES),
-    disposition: _enum(ISSUE_DISPOSITIONS),
-    impact: string5(),
-    acceptance: string5(),
-    owner: string5().nullish(),
-    registeredAt: rfc3339.nullish(),
-    closedAt: rfc3339.nullish(),
-    closureNote: string5().nullish(),
-    createdAt: rfc3339,
-    updatedAt: rfc3339,
-    revision: number3().int().positive(),
-    milestoneId: string5().nullish()
-  }).strict();
-  occurrenceRecord = object({
-    eventId: providerId2.describe("the history row's stable event UUID"),
-    occurrenceKey: string5(),
-    sourceKind: string5(),
-    sourceIdentity: string5(),
-    rootCauseKey: string5(),
-    acceptanceKey: string5(),
-    location: string5(),
-    observedBehavior: string5(),
-    evidence: array(string5()),
-    discoveredAt: rfc3339.nullish(),
-    recordedAt: rfc3339,
-    imported: boolean3()
-  }).strict();
-  closureEvidence = object({
-    reason: string5().nullish(),
-    scope: string5().nullish(),
-    references: array(string5()).optional(),
-    canonicalIssueId: string5().nullish(),
-    alignmentRef: string5().nullish()
-  }).strict();
-  importedRecordSpellings = [
-    "legacyId",
-    "id",
-    "title",
-    "severity",
-    "source",
-    "scope",
-    "decision",
-    "owner",
-    "target",
-    "tracking",
-    "detailDoc",
-    "detail_doc",
-    "lifecycle",
-    "closedAt",
-    "closed_at",
-    "closureNote",
-    "closure_note",
-    "closureEvidence",
-    "closure_evidence",
-    "supersededBy",
-    "superseded_by",
-    "sourcePlan",
-    "source_plan",
-    "registeredAt",
-    "registered_at"
-  ];
-  importedRecord2 = object(Object.fromEntries(importedRecordSpellings.map((key) => [key, string5().nullish()]))).strict().refine((record) => Object.keys(record).length > 0, "must carry the imported record's business fields").describe("the reviewed portable legacy register row: one spelling per field, and at least one field");
-  transitionRecord = object({
-    eventId: providerId2.describe("the history row's stable event UUID"),
-    fromDisposition: _enum(ISSUE_DISPOSITIONS),
-    toDisposition: _enum(ISSUE_DISPOSITIONS),
-    actor: string5().nullish(),
-    occurredAt: rfc3339.nullish(),
-    recordedAt: rfc3339,
-    reason: string5(),
-    evidence: union([closureEvidence, importedRecord2]).describe("the closure document normally; the reviewed legacy register row when imported is true"),
-    issueRevision: number3().int().nonnegative(),
-    imported: boolean3()
-  }).strict().refine((row) => (row.imported ? importedRecord2 : closureEvidence).safeParse(row.evidence).success, {
-    path: ["evidence"],
-    message: "must be the closure document, or the reviewed legacy register row with at least one business field when imported is true"
-  });
-  relationRecord = object({
-    relation: _enum(ISSUE_RELATIONS),
-    target: issueRef
-  }).strict();
-  provenanceKinds2 = [...ISSUE_PROVENANCE_KINDS, "capture", "migration"];
-  provenanceRecord2 = object({
-    eventId: providerId2.describe("the history row's stable event UUID"),
-    kind: _enum(provenanceKinds2),
-    target: string5(),
-    sourceHash: sha256Digest,
-    origin: _enum(["scoped", "unscoped"]),
-    legacyProject: string5().nullish(),
-    legacyBucket: string5().nullish(),
-    legacyEntryId: string5().nullish(),
-    legacyJson: string5().nullish().describe("the legacy row's JSON text; mutually exclusive with legacyRecord"),
-    legacyRecord: importedRecord2.nullish(),
-    importedAt: rfc3339.nullish()
-  }).strict();
-  projectMoveRecord = object({
-    eventId: providerId2.describe("the history row's stable event UUID"),
-    fromProject: string5(),
-    toProject: string5(),
-    actor: string5(),
-    reason: string5(),
-    occurredAt: rfc3339,
-    recordedAt: rfc3339.nullish().describe("null only for a row a 5.0.1 build froze without it"),
-    issueRevision: number3().int().nonnegative()
-  }).strict();
-  subjectHistory = {
-    occurrences: array(occurrenceRecord),
-    transitions: array(transitionRecord),
-    relations: array(relationRecord),
-    provenance: array(provenanceRecord2),
-    projectMoves: array(projectMoveRecord)
-  };
-  issueSubject = object({ fields: mstarSubjectFields, ...subjectHistory }).strict();
-  portableSubject = object({ issueRef, head: array(sha256Digest), fields: mstarSubjectFields, ...subjectHistory }).strict().describe("the complete portable subject the snapshot carries");
-  remoteIssue2 = object({
-    identity: providerIssueIdentity,
-    nativeTitle: string5(),
-    nativeStatus: string5(),
-    providerUpdatedAt: rfc3339,
-    mstar: portableSubject.nullable()
-  }).strict();
-  milestoneDocument = object({
-    milestoneId: string5(),
-    name: string5(),
-    effortSessions: number3().int().min(1).nullable().describe("null or an integer of at least 1 (a count of standard sessions)"),
-    status: _enum(["planned", "active", "delivered", "dropped"]),
-    ordinal: number3().int().nonnegative(),
-    revision: number3().int().positive(),
-    createdAt: rfc3339,
-    updatedAt: rfc3339
-  }).strict();
-  projectIdentityDocument = object({
-    title: string5(),
-    description: string5().nullable(),
-    lifecycle: _enum(["active", "archived", "superseded"])
-  }).strict();
-  projectDocument = object({
-    projectId: string5(),
-    milestones: array(milestoneDocument)
-  }).strict();
-  snapshotProjectDocument = projectDocument.extend({ identity: projectIdentityDocument }).strict();
-  remoteSnapshot = object({
-    asOf: rfc3339,
-    coverage: union([
-      object({ kind: literal("complete") }).strict(),
-      object({
-        kind: literal("partial"),
-        stream: _enum(["issues", "comments", "journal"]),
-        nextCursor: string5().nullable(),
-        code: string5()
-      }).strict()
-    ]),
-    project: snapshotProjectDocument.extend({ head: array(sha256Digest).nullable(), binding: providerScope }).strict(),
-    issues: array(remoteIssue2)
-  }).strict();
-  frozenEvent2 = object({
-    version: literal(1),
-    repoKey: string5(),
-    projectId: string5(),
-    operationId: providerId2,
-    parents: array(sha256Digest).describe("sorted unique content digests of the heads this event replaces"),
-    change: union([
-      object({ kind: literal("project-replace"), project: projectDocument }).strict(),
-      object({
-        kind: _enum(["issue-create", "issue-adopt", "issue-replace"]),
-        issueRef,
-        mstar: issueSubject
-      }).strict()
-    ])
-  }).strict();
-  remoteBindDocumentSchema = object({
-    version: literal(1),
-    selectorCommit: gitObjectId,
-    generation: number3().int().positive(),
-    checks: array(scopeCheck2)
-  }).strict();
-  remoteObserveDocumentSchema = object({
-    version: literal(1),
-    selectorCommit: gitObjectId,
-    generation: number3().int().positive(),
-    check: scopeCheck2,
-    expectRevision: number3().int().nonnegative(),
-    snapshot: remoteSnapshot.nullable()
-  }).strict();
-  remoteAdoptionDocumentSchema = union([
-    object({
-      version: literal(1),
-      kind: literal("new"),
-      capture: object({
-        kind: _enum(ISSUE_KINDS),
-        severity: _enum(ISSUE_SEVERITIES),
-        impact: string5(),
-        acceptance: string5(),
-        owner: string5().optional(),
-        sourceIdentity: string5(),
-        rootCauseKey: string5(),
-        acceptanceKey: string5(),
-        occurrenceKey: string5(),
-        sourceKind: string5(),
-        location: string5(),
-        observedBehavior: string5(),
-        evidence: array(string5()),
-        discoveredAt: string5()
-      }).strict()
-    }).strict(),
-    object({
-      version: literal(1),
-      kind: literal("retain"),
-      sourceIssue: object({ issueRef, fields: mstarSubjectFields, ...subjectHistory }).strict().describe("the reviewed complete MStar subject (no head: that is an event-chain fact)")
-    }).strict()
-  ]);
-  confirmedOutcome = object({ kind: literal("confirmed"), identity: providerIssueIdentity, recordId: providerId2, event: frozenEvent2 }).strict();
-  unconfirmedOutcome = object({ kind: literal("unconfirmed"), reason: _enum(["no-response", "not-found", "ambiguous", "provider-unavailable"]) }).strict();
-  conflictOutcome = object({
-    kind: literal("conflict"),
-    expectedHeads: array(sha256Digest),
-    observedHeads: array(sha256Digest),
-    observedRecords: array(object({ identity: providerIssueIdentity, recordId: providerId2, event: frozenEvent2 }).strict())
-  }).strict();
-  notSentOutcome = object({ kind: literal("not-sent"), code: string5() }).strict();
-  receiptEnvelopeFields = {
-    version: literal(1),
-    selectorCommit: gitObjectId,
-    generation: number3().int().positive(),
-    projectId: string5(),
-    operationId: providerId2,
-    attemptId: providerId2,
-    requestHash: sha256Digest,
-    observedAt: rfc3339
-  };
-  remoteReceiptDocumentSchema = object({
-    ...receiptEnvelopeFields,
-    outcome: union([confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome])
-  }).strict();
-  remoteReconcileDocumentSchema = object({
-    ...receiptEnvelopeFields,
-    outcome: union([confirmedOutcome, unconfirmedOutcome, conflictOutcome])
-  }).strict();
-  migrationIssueDocument = object({ issueRef, fields: mstarSubjectFields, ...subjectHistory }).strict().describe("one issue as the provider journal carries it: identity, preserved fields and all five history members");
-  remoteMigrationManifestSchema = object({
-    version: literal(1),
-    migrationId: providerId2,
-    projectId: string5(),
-    source: object({
-      repoKey: string5(),
-      storeId: string5(),
-      epoch: number3().int().positive(),
-      revision: number3().int().nonnegative().describe("the lane revision this one snapshot read")
-    }).strict(),
-    milestones: array(milestoneDocument),
-    issues: array(migrationIssueDocument)
-  }).strict();
-  remoteBatchReceiptDocumentSchema = object({
-    version: literal(1),
-    batchId: providerId2,
-    attemptId: providerId2,
-    receipts: array(remoteReceiptDocumentSchema).min(1)
-  }).strict();
-  remoteResolutionDocumentSchema = object({
-    operationId: providerId2,
-    operator: string5(),
-    reason: string5(),
-    event: frozenEvent2.describe("the replacement event in the frozen event's own shape, with a NEW operation id and parents citing every fork head")
-  }).strict();
-  remoteForkObservationDocumentSchema = object({
-    version: literal(1),
-    selectorCommit: gitObjectId,
-    generation: number3().int().positive(),
-    projectId: string5(),
-    conflictOperationId: providerId2,
-    asOf: rfc3339,
-    coverage: literal("complete"),
-    heads: array(object({ recordId: providerId2, issueRef, head: sha256Digest }).strict()).min(1)
-  }).strict();
-  moveHandoffDocumentSchema = object({
-    version: literal(1),
-    phase: _enum(["request", "staged", "switch", "admission"]),
-    route: _enum(["local-local", "local-remote", "remote-local", "remote-unknown"]),
-    operationId: providerId2,
-    issueRef,
-    sourceAuthority: string5(),
-    destinationAuthority: string5(),
-    destinationProject: string5(),
-    actor: string5(),
-    reason: string5(),
-    payloadJson: string5(),
-    payloadDigest: sha256Digest,
-    stagedCounts: string5(),
-    sourceStoreId: string5(),
-    sourceEpoch: number3().int().positive(),
-    sourceIssueId: string5().nullable(),
-    destinationIssueId: providerId2.nullable(),
-    confirmation: object({
-      operationId: providerId2,
-      providerIssueId: providerId2,
-      counts: object({
-        occurrences: number3().int().nonnegative(),
-        issueTransitions: number3().int().nonnegative(),
-        provenance: number3().int().nonnegative(),
-        relations: number3().int().nonnegative(),
-        issueProjectMoves: number3().int().nonnegative()
-      }).strict()
-    }).strict().nullable()
-  }).strict();
+  init_remote_documents();
   init_collaboration_store();
   init_issue();
   init_git_probe();

@@ -8404,6 +8404,398 @@ var init_milestone_store = __esm(() => {
   OTHER_RETIRED_DISPOSITION_SQL = TERMINAL_DISPOSITIONS.filter((value) => value !== "resolved").map((value) => `'${value}'`).join(",");
   MILESTONE_TRANSITIONS = { planned: ["planned", "active", "dropped"], active: ["active", "planned", "delivered", "dropped"], delivered: ["delivered", "active"], dropped: ["dropped", "active"] };
 });
+var gitObjectId;
+var providerId2;
+var rfc3339;
+var sha256Digest;
+var issueRef;
+var providerScope;
+var providerIssueIdentity;
+var scopeCapabilities;
+var scopeOutcome2;
+var scopeCheck2;
+var mstarSubjectFields;
+var occurrenceRecord;
+var closureEvidence;
+var importedRecordSpellings;
+var importedRecord2;
+var transitionRecord;
+var relationRecord;
+var provenanceKinds2;
+var provenanceRecord2;
+var projectMoveRecord;
+var subjectHistory;
+var issueSubject;
+var portableSubject;
+var remoteIssue2;
+var milestoneDocument;
+var projectIdentityDocument;
+var projectDocument;
+var snapshotProjectDocument;
+var remoteSnapshotSchema;
+var frozenEvent2;
+var remoteBindDocumentSchema;
+var remoteObserveDocumentSchema;
+var remoteAdoptionDocumentSchema;
+var confirmedOutcome;
+var unconfirmedOutcome;
+var conflictOutcome;
+var notSentOutcome;
+var receiptEnvelopeFields;
+var remoteReceiptDocumentSchema;
+var remoteReconcileDocumentSchema;
+var migrationIssueDocument;
+var remoteMigrationManifestSchema;
+var remoteBatchReceiptDocumentSchema;
+var remoteResolutionDocumentSchema;
+var remoteForkObservationDocumentSchema;
+var moveHandoffDocumentSchema;
+var init_remote_documents = __esm(() => {
+  init_issue();
+  init_zod();
+  gitObjectId = string5().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
+  providerId2 = string5().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
+  rfc3339 = string5().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
+  sha256Digest = string5().regex(/^[0-9a-f]{64}$/, "a canonical lowercase SHA-256 digest");
+  issueRef = string5().regex(/^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a portable mstar:issue:<uuid> reference");
+  providerScope = object({
+    provider: literal("linear"),
+    workspaceId: providerId2,
+    teamId: providerId2,
+    projectId: providerId2
+  }).strict();
+  providerIssueIdentity = providerScope.extend({ issueId: providerId2 });
+  scopeCapabilities = object({
+    fullRead: boolean3(),
+    appendOnly: boolean3(),
+    exactLookup: boolean3(),
+    fieldFidelity: boolean3(),
+    privateAudience: boolean3()
+  }).strict();
+  scopeOutcome2 = union([
+    object({
+      kind: literal("verified"),
+      readerId: string5(),
+      writerId: string5().nullable(),
+      capabilities: scopeCapabilities
+    }).strict(),
+    object({ kind: _enum(["unavailable", "scope-mismatch", "denied", "revoked", "unsafe-fidelity"]) }).strict()
+  ]);
+  scopeCheck2 = object({
+    projectId: string5(),
+    scope: providerScope,
+    journalIssueId: providerId2,
+    checkedAt: rfc3339,
+    outcome: scopeOutcome2
+  }).strict();
+  mstarSubjectFields = object({
+    title: string5(),
+    kind: _enum(ISSUE_KINDS),
+    severity: _enum(ISSUE_SEVERITIES),
+    disposition: _enum(ISSUE_DISPOSITIONS),
+    impact: string5(),
+    acceptance: string5(),
+    owner: string5().nullish(),
+    registeredAt: rfc3339.nullish(),
+    closedAt: rfc3339.nullish(),
+    closureNote: string5().nullish(),
+    createdAt: rfc3339,
+    updatedAt: rfc3339,
+    revision: number3().int().positive(),
+    milestoneId: string5().nullish()
+  }).strict();
+  occurrenceRecord = object({
+    eventId: providerId2.describe("the history row's stable event UUID"),
+    occurrenceKey: string5(),
+    sourceKind: string5(),
+    sourceIdentity: string5(),
+    rootCauseKey: string5(),
+    acceptanceKey: string5(),
+    location: string5(),
+    observedBehavior: string5(),
+    evidence: array(string5()),
+    discoveredAt: rfc3339.nullish(),
+    recordedAt: rfc3339,
+    imported: boolean3()
+  }).strict();
+  closureEvidence = object({
+    reason: string5().nullish(),
+    scope: string5().nullish(),
+    references: array(string5()).optional(),
+    canonicalIssueId: string5().nullish(),
+    alignmentRef: string5().nullish()
+  }).strict();
+  importedRecordSpellings = [
+    "legacyId",
+    "id",
+    "title",
+    "severity",
+    "source",
+    "scope",
+    "decision",
+    "owner",
+    "target",
+    "tracking",
+    "detailDoc",
+    "detail_doc",
+    "lifecycle",
+    "closedAt",
+    "closed_at",
+    "closureNote",
+    "closure_note",
+    "closureEvidence",
+    "closure_evidence",
+    "supersededBy",
+    "superseded_by",
+    "sourcePlan",
+    "source_plan",
+    "registeredAt",
+    "registered_at"
+  ];
+  importedRecord2 = object(Object.fromEntries(importedRecordSpellings.map((key) => [key, string5().nullish()]))).strict().refine((record) => Object.keys(record).length > 0, "must carry the imported record's business fields").describe("the reviewed portable legacy register row: one spelling per field, and at least one field");
+  transitionRecord = object({
+    eventId: providerId2.describe("the history row's stable event UUID"),
+    fromDisposition: _enum(ISSUE_DISPOSITIONS),
+    toDisposition: _enum(ISSUE_DISPOSITIONS),
+    actor: string5().nullish(),
+    occurredAt: rfc3339.nullish(),
+    recordedAt: rfc3339,
+    reason: string5(),
+    evidence: union([closureEvidence, importedRecord2]).describe("the closure document normally; the reviewed legacy register row when imported is true"),
+    issueRevision: number3().int().nonnegative(),
+    imported: boolean3()
+  }).strict().refine((row) => (row.imported ? importedRecord2 : closureEvidence).safeParse(row.evidence).success, {
+    path: ["evidence"],
+    message: "must be the closure document, or the reviewed legacy register row with at least one business field when imported is true"
+  });
+  relationRecord = object({
+    relation: _enum(ISSUE_RELATIONS),
+    target: issueRef
+  }).strict();
+  provenanceKinds2 = [...ISSUE_PROVENANCE_KINDS, "capture", "migration"];
+  provenanceRecord2 = object({
+    eventId: providerId2.describe("the history row's stable event UUID"),
+    kind: _enum(provenanceKinds2),
+    target: string5(),
+    sourceHash: sha256Digest,
+    origin: _enum(["scoped", "unscoped"]),
+    legacyProject: string5().nullish(),
+    legacyBucket: string5().nullish(),
+    legacyEntryId: string5().nullish(),
+    legacyJson: string5().nullish().describe("the legacy row's JSON text; mutually exclusive with legacyRecord"),
+    legacyRecord: importedRecord2.nullish(),
+    importedAt: rfc3339.nullish()
+  }).strict();
+  projectMoveRecord = object({
+    eventId: providerId2.describe("the history row's stable event UUID"),
+    fromProject: string5(),
+    toProject: string5(),
+    actor: string5(),
+    reason: string5(),
+    occurredAt: rfc3339,
+    recordedAt: rfc3339.nullish().describe("null only for a row a 5.0.1 build froze without it"),
+    issueRevision: number3().int().nonnegative()
+  }).strict();
+  subjectHistory = {
+    occurrences: array(occurrenceRecord),
+    transitions: array(transitionRecord),
+    relations: array(relationRecord),
+    provenance: array(provenanceRecord2),
+    projectMoves: array(projectMoveRecord)
+  };
+  issueSubject = object({ fields: mstarSubjectFields, ...subjectHistory }).strict();
+  portableSubject = object({ issueRef, head: array(sha256Digest), fields: mstarSubjectFields, ...subjectHistory }).strict().describe("the complete portable subject the snapshot carries");
+  remoteIssue2 = object({
+    identity: providerIssueIdentity,
+    nativeTitle: string5(),
+    nativeStatus: string5(),
+    providerUpdatedAt: rfc3339,
+    mstar: portableSubject.nullable()
+  }).strict();
+  milestoneDocument = object({
+    milestoneId: string5(),
+    name: string5(),
+    effortSessions: number3().int().min(1).nullable().describe("null or an integer of at least 1 (a count of standard sessions)"),
+    status: _enum(["planned", "active", "delivered", "dropped"]),
+    ordinal: number3().int().nonnegative(),
+    revision: number3().int().positive(),
+    createdAt: rfc3339,
+    updatedAt: rfc3339
+  }).strict();
+  projectIdentityDocument = object({
+    title: string5(),
+    description: string5().nullable(),
+    lifecycle: _enum(["active", "archived", "superseded"])
+  }).strict();
+  projectDocument = object({
+    projectId: string5(),
+    milestones: array(milestoneDocument)
+  }).strict();
+  snapshotProjectDocument = projectDocument.extend({ identity: projectIdentityDocument }).strict();
+  remoteSnapshotSchema = object({
+    asOf: rfc3339,
+    coverage: union([
+      object({ kind: literal("complete") }).strict(),
+      object({
+        kind: literal("partial"),
+        stream: _enum(["issues", "comments", "journal"]),
+        nextCursor: string5().nullable(),
+        code: string5()
+      }).strict()
+    ]),
+    project: snapshotProjectDocument.extend({ head: array(sha256Digest).nullable(), binding: providerScope }).strict(),
+    issues: array(remoteIssue2)
+  }).strict();
+  frozenEvent2 = object({
+    version: literal(1),
+    repoKey: string5(),
+    projectId: string5(),
+    operationId: providerId2,
+    parents: array(sha256Digest).describe("sorted unique content digests of the heads this event replaces"),
+    change: union([
+      object({ kind: literal("project-replace"), project: projectDocument }).strict(),
+      object({
+        kind: _enum(["issue-create", "issue-adopt", "issue-replace"]),
+        issueRef,
+        mstar: issueSubject
+      }).strict()
+    ])
+  }).strict();
+  remoteBindDocumentSchema = object({
+    version: literal(1),
+    selectorCommit: gitObjectId,
+    generation: number3().int().positive(),
+    checks: array(scopeCheck2)
+  }).strict();
+  remoteObserveDocumentSchema = object({
+    version: literal(1),
+    selectorCommit: gitObjectId,
+    generation: number3().int().positive(),
+    check: scopeCheck2,
+    expectRevision: number3().int().nonnegative(),
+    snapshot: remoteSnapshotSchema.nullable()
+  }).strict();
+  remoteAdoptionDocumentSchema = union([
+    object({
+      version: literal(1),
+      kind: literal("new"),
+      capture: object({
+        kind: _enum(ISSUE_KINDS),
+        severity: _enum(ISSUE_SEVERITIES),
+        impact: string5(),
+        acceptance: string5(),
+        owner: string5().optional(),
+        sourceIdentity: string5(),
+        rootCauseKey: string5(),
+        acceptanceKey: string5(),
+        occurrenceKey: string5(),
+        sourceKind: string5(),
+        location: string5(),
+        observedBehavior: string5(),
+        evidence: array(string5()),
+        discoveredAt: string5()
+      }).strict()
+    }).strict(),
+    object({
+      version: literal(1),
+      kind: literal("retain"),
+      sourceIssue: object({ issueRef, fields: mstarSubjectFields, ...subjectHistory }).strict().describe("the reviewed complete MStar subject (no head: that is an event-chain fact)")
+    }).strict()
+  ]);
+  confirmedOutcome = object({ kind: literal("confirmed"), identity: providerIssueIdentity, recordId: providerId2, event: frozenEvent2 }).strict();
+  unconfirmedOutcome = object({ kind: literal("unconfirmed"), reason: _enum(["no-response", "not-found", "ambiguous", "provider-unavailable"]) }).strict();
+  conflictOutcome = object({
+    kind: literal("conflict"),
+    expectedHeads: array(sha256Digest),
+    observedHeads: array(sha256Digest),
+    observedRecords: array(object({ identity: providerIssueIdentity, recordId: providerId2, event: frozenEvent2 }).strict())
+  }).strict();
+  notSentOutcome = object({ kind: literal("not-sent"), code: string5() }).strict();
+  receiptEnvelopeFields = {
+    version: literal(1),
+    selectorCommit: gitObjectId,
+    generation: number3().int().positive(),
+    projectId: string5(),
+    operationId: providerId2,
+    attemptId: providerId2,
+    requestHash: sha256Digest,
+    observedAt: rfc3339
+  };
+  remoteReceiptDocumentSchema = object({
+    ...receiptEnvelopeFields,
+    outcome: union([confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome])
+  }).strict();
+  remoteReconcileDocumentSchema = object({
+    ...receiptEnvelopeFields,
+    outcome: union([confirmedOutcome, unconfirmedOutcome, conflictOutcome])
+  }).strict();
+  migrationIssueDocument = object({ issueRef, fields: mstarSubjectFields, ...subjectHistory }).strict().describe("one issue as the provider journal carries it: identity, preserved fields and all five history members");
+  remoteMigrationManifestSchema = object({
+    version: literal(1),
+    migrationId: providerId2,
+    projectId: string5(),
+    source: object({
+      repoKey: string5(),
+      storeId: string5(),
+      epoch: number3().int().positive(),
+      revision: number3().int().nonnegative().describe("the lane revision this one snapshot read")
+    }).strict(),
+    milestones: array(milestoneDocument),
+    issues: array(migrationIssueDocument)
+  }).strict();
+  remoteBatchReceiptDocumentSchema = object({
+    version: literal(1),
+    batchId: providerId2,
+    attemptId: providerId2,
+    receipts: array(remoteReceiptDocumentSchema).min(1)
+  }).strict();
+  remoteResolutionDocumentSchema = object({
+    operationId: providerId2,
+    operator: string5(),
+    reason: string5(),
+    event: frozenEvent2.describe("the replacement event in the frozen event's own shape, with a NEW operation id and parents citing every fork head")
+  }).strict();
+  remoteForkObservationDocumentSchema = object({
+    version: literal(1),
+    selectorCommit: gitObjectId,
+    generation: number3().int().positive(),
+    projectId: string5(),
+    conflictOperationId: providerId2,
+    asOf: rfc3339,
+    coverage: literal("complete"),
+    heads: array(object({ recordId: providerId2, issueRef, head: sha256Digest }).strict()).min(1)
+  }).strict();
+  moveHandoffDocumentSchema = object({
+    version: literal(1),
+    phase: _enum(["request", "staged", "switch", "admission"]),
+    route: _enum(["local-local", "local-remote", "remote-local", "remote-unknown"]),
+    operationId: providerId2,
+    issueRef,
+    sourceAuthority: string5(),
+    destinationAuthority: string5(),
+    destinationProject: string5(),
+    actor: string5(),
+    reason: string5(),
+    payloadJson: string5(),
+    payloadDigest: sha256Digest,
+    stagedCounts: string5(),
+    sourceStoreId: string5(),
+    sourceEpoch: number3().int().positive(),
+    sourceIssueId: string5().nullable(),
+    destinationIssueId: providerId2.nullable(),
+    confirmation: object({
+      operationId: providerId2,
+      providerIssueId: providerId2,
+      counts: object({
+        occurrences: number3().int().nonnegative(),
+        issueTransitions: number3().int().nonnegative(),
+        provenance: number3().int().nonnegative(),
+        relations: number3().int().nonnegative(),
+        issueProjectMoves: number3().int().nonnegative()
+      }).strict()
+    }).strict().nullable()
+  }).strict();
+});
 var PROVIDER_ISSUE_ID;
 var SEVERITY_RANK;
 var TERMINAL;
@@ -8414,6 +8806,7 @@ var init_collaboration_remote_read = __esm(() => {
   init_collaboration_remote();
   init_issue();
   init_milestone_store();
+  init_remote_documents();
   init_store_db();
   PROVIDER_ISSUE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   SEVERITY_RANK = { critical: 5, high: 4, medium: 3, low: 2, nit: 1 };
@@ -9753,7 +10146,20 @@ function readAppliedMigrations(db, tolerateMissingTable) {
     return { version: row.version, name: row.name, checksum: row.checksum };
   });
 }
-function validateAppliedMigrations(applied, migrations = MIGRATIONS) {
+function retentionPrecondition(db) {
+  if (db === undefined)
+    return null;
+  let held;
+  try {
+    held = heldCollaborationTables(db);
+  } catch {
+    return "This store's collaboration rows could not be inspected: preserve the file and publish its collaboration lane with the release that wrote the store before removing it.";
+  }
+  if (held.length === 0)
+    return null;
+  return `This store still holds the collaboration rows ${held.join(", ")}, and the issues, milestones and projects they record exist only in this file: publish the collaboration lane with the release that wrote the store and verify that handoff before removing the file.`;
+}
+function validateAppliedMigrations(applied, migrations = MIGRATIONS, db) {
   if (applied.length === 0) {
     throw new StoreError("store.corrupt", "The store database exists but no migrations are recorded");
   }
@@ -9770,12 +10176,16 @@ function validateAppliedMigrations(applied, migrations = MIGRATIONS) {
       for (const migration of migrations)
         if (migration.version > supportedMax)
           supportedMax = migration.version;
-      throw new StoreError("store.schema-unsupported", `The store records schema version ${row.version} as "${row.name}", but this build's version ${row.version} is "${compiled.name}". Execution schema is disposable and the catalog was removed; this store's generation is not upgraded. Initialize a fresh execution store and recover work items from Git and collaboration. (highest applied ${highestApplied}, supported 1..${supportedMax}; nothing was modified.)`, {
+      const recovery = `Execution schema is disposable and the catalog was removed, so this earlier generation is not upgraded. Recover work items from Git and collaboration, then initialize a fresh execution store.`;
+      const retention = retentionPrecondition(db);
+      const recoveryText = retention === null ? recovery : `${recovery} ${retention}`;
+      throw new StoreError("store.schema-unsupported", `The store records schema version ${row.version} as "${row.name}", but this build's version ${row.version} is "${compiled.name}". ${recoveryText} (highest applied ${highestApplied}, supported 1..${supportedMax}; nothing was modified.)`, {
         storeSchemaVersion: highestApplied,
         supportedSchemaMax: supportedMax,
         firstUnsupportedMigration: row.version,
         recordedName: row.name,
-        compiledName: compiled.name
+        compiledName: compiled.name,
+        recovery: recoveryText
       });
     }
     if (!compiled) {
@@ -9787,7 +10197,15 @@ function validateAppliedMigrations(applied, migrations = MIGRATIONS) {
       for (const migration of migrations)
         if (migration.version > supportedMax)
           supportedMax = migration.version;
-      throw new StoreError("store.schema-unsupported", `The store's highest applied schema version is ${highestApplied}, this build supports versions 1..${supportedMax}, and the first unsupported migration is ${row.version}. Upgrade the harness to read this store; nothing was modified.`, { storeSchemaVersion: highestApplied, supportedSchemaMax: supportedMax, firstUnsupportedMigration: row.version });
+      const recovery = row.version > supportedMax ? "Upgrade the harness to read this store." : "Execution schema is disposable and this build compiles no migration for that generation, so it is not upgraded. Recover work items from Git and collaboration, then initialize a fresh execution store.";
+      const retention = retentionPrecondition(db);
+      const recoveryText = retention === null ? recovery : `${recovery} ${retention}`;
+      throw new StoreError("store.schema-unsupported", `The store's highest applied schema version is ${highestApplied}, this build supports versions 1..${supportedMax}, and the first unsupported migration is ${row.version}. ${recoveryText} Nothing was modified.`, {
+        storeSchemaVersion: highestApplied,
+        supportedSchemaMax: supportedMax,
+        firstUnsupportedMigration: row.version,
+        recovery: recoveryText
+      });
     }
     if (row.version !== i + 1) {
       throw new StoreError("store.schema-drift", `Applied schema versions are not contiguous from 1 (found version ${row.version} at position ${i + 1}). The store is refused rather than migrated; nothing was modified.`);
@@ -9921,7 +10339,7 @@ async function openStoreOnce(dbPath, mode, timeout) {
     refuseOpenFailure(error, dbPath, timeout);
   }
   try {
-    const schemaVersion = validateAppliedMigrations(readAppliedMigrations(db, false));
+    const schemaVersion = validateAppliedMigrations(readAppliedMigrations(db, false), MIGRATIONS, db);
     const meta = readStoreMeta(db);
     return {
       db,
@@ -11921,6 +12339,10 @@ select manifest_id, phase, source_store_id, source_epoch, source_schema_version,
 from cutover_publications;
 drop table cutover_publications;
 alter table cutover_publications_catalog_free_stage rename to cutover_publications;
+update remote_observations
+  set revision = revision + 1, as_of = null, completeness = 'unavailable',
+      code = 'remote.reobserve-required', snapshot_json = null
+  where snapshot_json is not null;
 `;
 var COLLABORATION_CATALOG_FREE_SCHEMA;
 var COLLABORATION_MIGRATIONS;
@@ -23782,6 +24204,7 @@ init_coordination_write();
 init_document_frontmatter();
 init_git_probe();
 init_path();
+var MAX_DOCUMENT_BYTES = 1024 * 1024;
 var NO_PATHS = new Set;
 init_git_input_pin();
 init_path();
@@ -24128,350 +24551,7 @@ init_composite_identity();
 init_issue_payload_schema();
 init_issue();
 init_store_db();
-init_issue();
-init_zod();
-var gitObjectId = string5().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
-var providerId2 = string5().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
-var rfc3339 = string5().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
-var sha256Digest = string5().regex(/^[0-9a-f]{64}$/, "a canonical lowercase SHA-256 digest");
-var issueRef = string5().regex(/^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a portable mstar:issue:<uuid> reference");
-var providerScope = object({
-  provider: literal("linear"),
-  workspaceId: providerId2,
-  teamId: providerId2,
-  projectId: providerId2
-}).strict();
-var providerIssueIdentity = providerScope.extend({ issueId: providerId2 });
-var scopeCapabilities = object({
-  fullRead: boolean3(),
-  appendOnly: boolean3(),
-  exactLookup: boolean3(),
-  fieldFidelity: boolean3(),
-  privateAudience: boolean3()
-}).strict();
-var scopeOutcome2 = union([
-  object({
-    kind: literal("verified"),
-    readerId: string5(),
-    writerId: string5().nullable(),
-    capabilities: scopeCapabilities
-  }).strict(),
-  object({ kind: _enum(["unavailable", "scope-mismatch", "denied", "revoked", "unsafe-fidelity"]) }).strict()
-]);
-var scopeCheck2 = object({
-  projectId: string5(),
-  scope: providerScope,
-  journalIssueId: providerId2,
-  checkedAt: rfc3339,
-  outcome: scopeOutcome2
-}).strict();
-var mstarSubjectFields = object({
-  title: string5(),
-  kind: _enum(ISSUE_KINDS),
-  severity: _enum(ISSUE_SEVERITIES),
-  disposition: _enum(ISSUE_DISPOSITIONS),
-  impact: string5(),
-  acceptance: string5(),
-  owner: string5().nullish(),
-  registeredAt: rfc3339.nullish(),
-  closedAt: rfc3339.nullish(),
-  closureNote: string5().nullish(),
-  createdAt: rfc3339,
-  updatedAt: rfc3339,
-  revision: number3().int().positive(),
-  milestoneId: string5().nullish()
-}).strict();
-var occurrenceRecord = object({
-  eventId: providerId2.describe("the history row's stable event UUID"),
-  occurrenceKey: string5(),
-  sourceKind: string5(),
-  sourceIdentity: string5(),
-  rootCauseKey: string5(),
-  acceptanceKey: string5(),
-  location: string5(),
-  observedBehavior: string5(),
-  evidence: array(string5()),
-  discoveredAt: rfc3339.nullish(),
-  recordedAt: rfc3339,
-  imported: boolean3()
-}).strict();
-var closureEvidence = object({
-  reason: string5().nullish(),
-  scope: string5().nullish(),
-  references: array(string5()).optional(),
-  canonicalIssueId: string5().nullish(),
-  alignmentRef: string5().nullish()
-}).strict();
-var importedRecordSpellings = [
-  "legacyId",
-  "id",
-  "title",
-  "severity",
-  "source",
-  "scope",
-  "decision",
-  "owner",
-  "target",
-  "tracking",
-  "detailDoc",
-  "detail_doc",
-  "lifecycle",
-  "closedAt",
-  "closed_at",
-  "closureNote",
-  "closure_note",
-  "closureEvidence",
-  "closure_evidence",
-  "supersededBy",
-  "superseded_by",
-  "sourcePlan",
-  "source_plan",
-  "registeredAt",
-  "registered_at"
-];
-var importedRecord2 = object(Object.fromEntries(importedRecordSpellings.map((key) => [key, string5().nullish()]))).strict().refine((record) => Object.keys(record).length > 0, "must carry the imported record's business fields").describe("the reviewed portable legacy register row: one spelling per field, and at least one field");
-var transitionRecord = object({
-  eventId: providerId2.describe("the history row's stable event UUID"),
-  fromDisposition: _enum(ISSUE_DISPOSITIONS),
-  toDisposition: _enum(ISSUE_DISPOSITIONS),
-  actor: string5().nullish(),
-  occurredAt: rfc3339.nullish(),
-  recordedAt: rfc3339,
-  reason: string5(),
-  evidence: union([closureEvidence, importedRecord2]).describe("the closure document normally; the reviewed legacy register row when imported is true"),
-  issueRevision: number3().int().nonnegative(),
-  imported: boolean3()
-}).strict().refine((row) => (row.imported ? importedRecord2 : closureEvidence).safeParse(row.evidence).success, {
-  path: ["evidence"],
-  message: "must be the closure document, or the reviewed legacy register row with at least one business field when imported is true"
-});
-var relationRecord = object({
-  relation: _enum(ISSUE_RELATIONS),
-  target: issueRef
-}).strict();
-var provenanceKinds2 = [...ISSUE_PROVENANCE_KINDS, "capture", "migration"];
-var provenanceRecord2 = object({
-  eventId: providerId2.describe("the history row's stable event UUID"),
-  kind: _enum(provenanceKinds2),
-  target: string5(),
-  sourceHash: sha256Digest,
-  origin: _enum(["scoped", "unscoped"]),
-  legacyProject: string5().nullish(),
-  legacyBucket: string5().nullish(),
-  legacyEntryId: string5().nullish(),
-  legacyJson: string5().nullish().describe("the legacy row's JSON text; mutually exclusive with legacyRecord"),
-  legacyRecord: importedRecord2.nullish(),
-  importedAt: rfc3339.nullish()
-}).strict();
-var projectMoveRecord = object({
-  eventId: providerId2.describe("the history row's stable event UUID"),
-  fromProject: string5(),
-  toProject: string5(),
-  actor: string5(),
-  reason: string5(),
-  occurredAt: rfc3339,
-  recordedAt: rfc3339.nullish().describe("null only for a row a 5.0.1 build froze without it"),
-  issueRevision: number3().int().nonnegative()
-}).strict();
-var subjectHistory = {
-  occurrences: array(occurrenceRecord),
-  transitions: array(transitionRecord),
-  relations: array(relationRecord),
-  provenance: array(provenanceRecord2),
-  projectMoves: array(projectMoveRecord)
-};
-var issueSubject = object({ fields: mstarSubjectFields, ...subjectHistory }).strict();
-var portableSubject = object({ issueRef, head: array(sha256Digest), fields: mstarSubjectFields, ...subjectHistory }).strict().describe("the complete portable subject the snapshot carries");
-var remoteIssue2 = object({
-  identity: providerIssueIdentity,
-  nativeTitle: string5(),
-  nativeStatus: string5(),
-  providerUpdatedAt: rfc3339,
-  mstar: portableSubject.nullable()
-}).strict();
-var milestoneDocument = object({
-  milestoneId: string5(),
-  name: string5(),
-  effortSessions: number3().int().min(1).nullable().describe("null or an integer of at least 1 (a count of standard sessions)"),
-  status: _enum(["planned", "active", "delivered", "dropped"]),
-  ordinal: number3().int().nonnegative(),
-  revision: number3().int().positive(),
-  createdAt: rfc3339,
-  updatedAt: rfc3339
-}).strict();
-var projectIdentityDocument = object({
-  title: string5(),
-  description: string5().nullable(),
-  lifecycle: _enum(["active", "archived", "superseded"])
-}).strict();
-var projectDocument = object({
-  projectId: string5(),
-  milestones: array(milestoneDocument)
-}).strict();
-var snapshotProjectDocument = projectDocument.extend({ identity: projectIdentityDocument }).strict();
-var remoteSnapshot = object({
-  asOf: rfc3339,
-  coverage: union([
-    object({ kind: literal("complete") }).strict(),
-    object({
-      kind: literal("partial"),
-      stream: _enum(["issues", "comments", "journal"]),
-      nextCursor: string5().nullable(),
-      code: string5()
-    }).strict()
-  ]),
-  project: snapshotProjectDocument.extend({ head: array(sha256Digest).nullable(), binding: providerScope }).strict(),
-  issues: array(remoteIssue2)
-}).strict();
-var frozenEvent2 = object({
-  version: literal(1),
-  repoKey: string5(),
-  projectId: string5(),
-  operationId: providerId2,
-  parents: array(sha256Digest).describe("sorted unique content digests of the heads this event replaces"),
-  change: union([
-    object({ kind: literal("project-replace"), project: projectDocument }).strict(),
-    object({
-      kind: _enum(["issue-create", "issue-adopt", "issue-replace"]),
-      issueRef,
-      mstar: issueSubject
-    }).strict()
-  ])
-}).strict();
-var remoteBindDocumentSchema = object({
-  version: literal(1),
-  selectorCommit: gitObjectId,
-  generation: number3().int().positive(),
-  checks: array(scopeCheck2)
-}).strict();
-var remoteObserveDocumentSchema = object({
-  version: literal(1),
-  selectorCommit: gitObjectId,
-  generation: number3().int().positive(),
-  check: scopeCheck2,
-  expectRevision: number3().int().nonnegative(),
-  snapshot: remoteSnapshot.nullable()
-}).strict();
-var remoteAdoptionDocumentSchema = union([
-  object({
-    version: literal(1),
-    kind: literal("new"),
-    capture: object({
-      kind: _enum(ISSUE_KINDS),
-      severity: _enum(ISSUE_SEVERITIES),
-      impact: string5(),
-      acceptance: string5(),
-      owner: string5().optional(),
-      sourceIdentity: string5(),
-      rootCauseKey: string5(),
-      acceptanceKey: string5(),
-      occurrenceKey: string5(),
-      sourceKind: string5(),
-      location: string5(),
-      observedBehavior: string5(),
-      evidence: array(string5()),
-      discoveredAt: string5()
-    }).strict()
-  }).strict(),
-  object({
-    version: literal(1),
-    kind: literal("retain"),
-    sourceIssue: object({ issueRef, fields: mstarSubjectFields, ...subjectHistory }).strict().describe("the reviewed complete MStar subject (no head: that is an event-chain fact)")
-  }).strict()
-]);
-var confirmedOutcome = object({ kind: literal("confirmed"), identity: providerIssueIdentity, recordId: providerId2, event: frozenEvent2 }).strict();
-var unconfirmedOutcome = object({ kind: literal("unconfirmed"), reason: _enum(["no-response", "not-found", "ambiguous", "provider-unavailable"]) }).strict();
-var conflictOutcome = object({
-  kind: literal("conflict"),
-  expectedHeads: array(sha256Digest),
-  observedHeads: array(sha256Digest),
-  observedRecords: array(object({ identity: providerIssueIdentity, recordId: providerId2, event: frozenEvent2 }).strict())
-}).strict();
-var notSentOutcome = object({ kind: literal("not-sent"), code: string5() }).strict();
-var receiptEnvelopeFields = {
-  version: literal(1),
-  selectorCommit: gitObjectId,
-  generation: number3().int().positive(),
-  projectId: string5(),
-  operationId: providerId2,
-  attemptId: providerId2,
-  requestHash: sha256Digest,
-  observedAt: rfc3339
-};
-var remoteReceiptDocumentSchema = object({
-  ...receiptEnvelopeFields,
-  outcome: union([confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome])
-}).strict();
-var remoteReconcileDocumentSchema = object({
-  ...receiptEnvelopeFields,
-  outcome: union([confirmedOutcome, unconfirmedOutcome, conflictOutcome])
-}).strict();
-var migrationIssueDocument = object({ issueRef, fields: mstarSubjectFields, ...subjectHistory }).strict().describe("one issue as the provider journal carries it: identity, preserved fields and all five history members");
-var remoteMigrationManifestSchema = object({
-  version: literal(1),
-  migrationId: providerId2,
-  projectId: string5(),
-  source: object({
-    repoKey: string5(),
-    storeId: string5(),
-    epoch: number3().int().positive(),
-    revision: number3().int().nonnegative().describe("the lane revision this one snapshot read")
-  }).strict(),
-  milestones: array(milestoneDocument),
-  issues: array(migrationIssueDocument)
-}).strict();
-var remoteBatchReceiptDocumentSchema = object({
-  version: literal(1),
-  batchId: providerId2,
-  attemptId: providerId2,
-  receipts: array(remoteReceiptDocumentSchema).min(1)
-}).strict();
-var remoteResolutionDocumentSchema = object({
-  operationId: providerId2,
-  operator: string5(),
-  reason: string5(),
-  event: frozenEvent2.describe("the replacement event in the frozen event's own shape, with a NEW operation id and parents citing every fork head")
-}).strict();
-var remoteForkObservationDocumentSchema = object({
-  version: literal(1),
-  selectorCommit: gitObjectId,
-  generation: number3().int().positive(),
-  projectId: string5(),
-  conflictOperationId: providerId2,
-  asOf: rfc3339,
-  coverage: literal("complete"),
-  heads: array(object({ recordId: providerId2, issueRef, head: sha256Digest }).strict()).min(1)
-}).strict();
-var moveHandoffDocumentSchema = object({
-  version: literal(1),
-  phase: _enum(["request", "staged", "switch", "admission"]),
-  route: _enum(["local-local", "local-remote", "remote-local", "remote-unknown"]),
-  operationId: providerId2,
-  issueRef,
-  sourceAuthority: string5(),
-  destinationAuthority: string5(),
-  destinationProject: string5(),
-  actor: string5(),
-  reason: string5(),
-  payloadJson: string5(),
-  payloadDigest: sha256Digest,
-  stagedCounts: string5(),
-  sourceStoreId: string5(),
-  sourceEpoch: number3().int().positive(),
-  sourceIssueId: string5().nullable(),
-  destinationIssueId: providerId2.nullable(),
-  confirmation: object({
-    operationId: providerId2,
-    providerIssueId: providerId2,
-    counts: object({
-      occurrences: number3().int().nonnegative(),
-      issueTransitions: number3().int().nonnegative(),
-      provenance: number3().int().nonnegative(),
-      relations: number3().int().nonnegative(),
-      issueProjectMoves: number3().int().nonnegative()
-    }).strict()
-  }).strict().nullable()
-}).strict();
+init_remote_documents();
 init_collaboration_store();
 init_issue();
 init_git_probe();
