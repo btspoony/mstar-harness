@@ -1,7 +1,7 @@
 import fs, { realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { SddScriptError, checkSddAction, pickReviewBranchName, preflightChangeset, resolveProcessHarnessDir, resolveSddExecutionContext, readExecutionCleanupState, readMainWorktree, planWorktreeCleanup, type CleanupDecision, type CleanupFacts, type CleanupTarget, type SddExecutionContext, type WorkflowSnapshot } from "@mstar-harness/engine";
+import { SddScriptError, checkSddAction, isTerminalSnapshot, pickReviewBranchName, preflightChangeset, resolveProcessHarnessDir, resolveSddExecutionContext, readExecutionCleanupState, readMainWorktree, planWorktreeCleanup, type CleanupDecision, type CleanupFacts, type CleanupTarget, type SddExecutionContext, type WorkflowSnapshot } from "@mstar-harness/engine";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -483,6 +483,31 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     }
   }
   const facts: CleanupFacts = { targets, worktrees: records, snapshots, defaultBranch, mergedLocalBranches, remoteEvidence, openPullRequestBases, openPullRequestProbeRefs: layerBranches };
+  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a
+  // detached delivery checkout is removable only while its live tip is held by
+  // a ref this run keeps: a deleted local ref has proven merge evidence (an
+  // ancestor of a protected base), and a deleted remote ref may be a
+  // squash-merged head, so containment in a doomed ref never counts. A commit
+  // held only by the checkout's HEAD would become garbage after removal. Fail
+  // closed on an unreadable HEAD and report the recovery when a terminal owner
+  // would otherwise be cleaned. The plan is recomputed with the fact (the
+  // deferred removal re-plans AFTER the branch waves, so the recheck is live).
+  const provisional = planWorktreeCleanup(selected, facts);
+  const doomedRefs = new Set(provisional.filter((row) => row.verdict === "remove").map((row) =>
+    row.kind === "local-branch" ? `refs/heads/${row.ref}` : row.kind === "remote-branch" ? `refs/remotes/${row.ref}` : ""));
+  const deliveryPaths = new Set(snapshots.flatMap((snapshot) => typeof snapshot.delivery_worktree_path === "string" && snapshot.delivery_worktree_path !== "" ? [pathKey(snapshot.delivery_worktree_path)] : []));
+  for (const record of records) {
+    if (record.branch !== null || record.isMain || !deliveryPaths.has(pathKey(record.path))) continue;
+    const head = await gitProbe(invocation, ["rev-parse", "--verify", "HEAD^{commit}"], record.path);
+    const containingRefs = head === "" ? [] : (await gitProbe(invocation, ["for-each-ref", "--contains", head, "--format=%(refname)"], main.root)).split(/\r?\n/).filter(Boolean);
+    record.deliveryTipProven = head !== "" && containingRefs.some((ref) => !doomedRefs.has(ref));
+    if (record.deliveryTipProven) continue;
+    const owner = snapshots.find((snapshot) => typeof snapshot.delivery_worktree_path === "string" && pathKey(snapshot.delivery_worktree_path) === pathKey(record.path));
+    if (owner === undefined || !isTerminalSnapshot(owner)) continue;
+    probeNotes.push(head === ""
+      ? `delivery worktree "${record.path}" HEAD could not be read, so cleanup retained it; verify it with git -C ${record.path} rev-parse --verify HEAD, then rerun mstar worktree cleanup.`
+      : `delivery worktree "${record.path}" holds commit ${head} that no surviving ref contains, so cleanup retained it; publish it on the workflow layer ref (git -C ${main.root} branch iteration-stack/<workflow-id>/sNN ${head}) or merge it into the target branch, then rerun mstar worktree cleanup.`);
+  }
   const plan = planWorktreeCleanup(selected, facts);
   if (!input.apply) return ok("worktree.cleanup", { workflow: input.workflow, dryRun: true, decisions: plan, probeNotes });
   const evidenceBaseBranches = new Set(snapshots.flatMap((snapshot) => [snapshot.delivery?.head_ref, snapshot.branch?.target]).filter((value): value is string => Boolean(value)).map(shortBranchName));
@@ -508,15 +533,36 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   // branch the recorded base proves merged, so the main checkout decides.
   const deleteBranchRow = async (row: { ref: string }): Promise<void> => {
     const target = targets.find((candidate) => candidate.kind === "local-branch" && candidate.ref === row.ref);
-    const ownerSnapshot = snapshots.find((snapshot) => snapshot.id === target?.owner?.workflowId);
-    const base = target?.owner?.planId && ownerSnapshot?.type === "iteration" ? ownerSnapshot.delivery?.head_ref : ownerSnapshot?.branch?.target;
+    const owner = target?.owner;
+    const ownerSnapshot = snapshots.find((snapshot) => snapshot.id === owner?.workflowId);
+    // An iteration plan/track branch is merged into the workflow's delivery
+    // head ref, not the target branch: `git branch -d` must judge it from the
+    // OWNING workflow's recorded DETACHED delivery checkout at that exact
+    // commit. No attached namesake, unrelated checkout, or main fallback may
+    // stand in for that evidence (a stale checkout would refuse after the
+    // feature worktree is already gone).
+    if (owner?.planId !== undefined && ownerSnapshot?.type === "iteration") {
+      const headRef = typeof ownerSnapshot.delivery?.head_ref === "string" ? ownerSnapshot.delivery.head_ref : "";
+      const checkout = typeof ownerSnapshot.delivery_worktree_path === "string" ? ownerSnapshot.delivery_worktree_path : "";
+      if (headRef === "" || checkout === "" || !fs.existsSync(checkout)) {
+        throw new Error(`cannot delete branch ${row.ref}: workflow ${owner.workflowId} has no readable recorded delivery checkout for its delivery head ref; restore the detached delivery worktree and its layer ref, then rerun mstar worktree cleanup.`);
+      }
+      const detached = (await processReply(invocation, ["git", "symbolic-ref", "--quiet", "HEAD"], checkout)).exitCode !== 0;
+      const baseOid = await gitProbe(invocation, ["rev-parse", "--verify", `${headRef}^{commit}`], main.root);
+      const checkoutOid = detached ? await gitProbe(invocation, ["rev-parse", "--verify", "HEAD^{commit}"], checkout) : "";
+      if (!detached || baseOid === "" || checkoutOid !== baseOid) {
+        throw new Error(`cannot prove the merge evidence for branch ${row.ref}: the recorded delivery checkout ${checkout} must be detached at the delivery head ref ${headRef || "(unrecorded)"} (resolved ${baseOid || "unreadable"}), but its HEAD is ${checkoutOid || "not detached or unreadable"}; restore it, then rerun mstar worktree cleanup.`);
+      }
+      const reply = await processReply(invocation, ["git", "branch", "-d", row.ref], checkout);
+      if (reply.exitCode !== 0) throw new Error(reply.stderr.trim() || `git branch -d ${row.ref} exited ${reply.exitCode}`);
+      return;
+    }
+    // Layer refs and standalone plans keep the target-branch route.
+    const base = ownerSnapshot?.branch?.target;
     const sameNamed = base === undefined ? undefined : records.find((wt) => wt.branch === shortBranchName(base) && fs.existsSync(wt.path))?.path;
-    // A delivery head ref is never checked out on a branch: its evidence
-    // checkout is the recorded DETACHED delivery worktree at that commit.
-    const detachedAtBase = base === undefined ? undefined : records.find((wt) => wt.branch === null && fs.existsSync(wt.path) && snapshots.some((snapshot) => snapshot.delivery?.head_ref === base && typeof snapshot.delivery_worktree_path === "string" && pathKey(snapshot.delivery_worktree_path) === pathKey(wt.path)))?.path;
     const deletionCwd = sameNamed !== undefined && base !== undefined && base.startsWith("refs/remotes/")
       ? ((await processReply(invocation, ["git", "merge-base", "--is-ancestor", target?.tip ?? row.ref, "HEAD"], sameNamed)).exitCode === 0 ? sameNamed : main.root)
-      : sameNamed ?? detachedAtBase ?? main.root;
+      : sameNamed ?? main.root;
     const reply = await processReply(invocation, ["git", "branch", "-d", row.ref], deletionCwd);
     if (reply.exitCode !== 0) throw new Error(reply.stderr.trim() || `git branch -d ${row.ref} exited ${reply.exitCode}`);
   };
@@ -545,8 +591,17 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   if (isPlainObject(finalData) && Array.isArray(finalData.probeNotes)) probeNotes.push(...finalData.probeNotes.filter((note): note is string => typeof note === "string"));
   for (const row of finalPlan) if (row.kind === "local-branch" && row.verdict === "remove") await deleteBranchRow(row);
   for (const row of finalPlan) if (row.kind === "remote-branch" && row.verdict === "remove") await deleteRemoteRow(row);
+  // Recheck after the branch waves: an earlier plan's delivery checkout may
+  // have lost its only holding ref, so the deferred removal decides on the
+  // post-wave state instead of the stale plan.
+  const removalRefresh = await cleanupWorktrees({ ...input, apply: false }, { ...invocation, cwd: main.root }, assertedOwnerKeys, layerBranches.length > 0);
+  if (removalRefresh.status !== "ok") return removalRefresh;
+  const removalData = removalRefresh.data;
+  const removalPlan = isPlainObject(removalData) && Array.isArray(removalData.decisions) ? removalData.decisions as CleanupDecision[] : [];
+  if (isPlainObject(removalData) && Array.isArray(removalData.probeNotes)) probeNotes.push(...removalData.probeNotes.filter((note): note is string => typeof note === "string"));
+  const deferredRows = removalPlan.filter((row) => row.kind === "worktree" && deferred.has(row.ref));
   let removedDeferred = false;
-  for (const row of secondPlan) if (row.kind === "worktree" && row.verdict === "remove" && deferred.has(row.ref)) {
+  for (const row of deferredRows) if (row.verdict === "remove") {
     await git(invocation, ["worktree", "remove", row.ref], main.root);
     removedDeferred = true;
   }
@@ -566,5 +621,5 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     for (const row of postPlan) if (row.kind === "local-branch" && row.verdict === "remove") await deleteBranchRow(row);
     for (const row of postPlan) if (row.kind === "remote-branch" && row.verdict === "remove") await deleteRemoteRow(row);
   }
-  return ok("worktree.cleanup", { workflow: input.workflow, dryRun: false, decisions: [...plan, ...secondPlan, ...finalPlan, ...postPlan], probeNotes: [...new Set(probeNotes)] });
+  return ok("worktree.cleanup", { workflow: input.workflow, dryRun: false, decisions: [...plan, ...secondPlan, ...finalPlan, ...deferredRows, ...postPlan], probeNotes: [...new Set(probeNotes)] });
 }
