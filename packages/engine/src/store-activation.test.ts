@@ -16,13 +16,14 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { readDeclaredNodeFloor } from "./core.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
-import { initializeCollaborationStore, readCollaborationStage } from "./collaboration-store.js";
+import { initializeCollaborationStore, readCollaborationStage, writeCollaborationStage } from "./collaboration-store.js";
 import { applyStoreMigration, planStoreMigration } from "./store-migrate.js";
 import {
   ACTIVATION_PROTOCOL_VERSION,
   activateStore,
   assertBackupDescribesStore,
   backupStore,
+  ensureCollaborationAuthority,
   inspectBackupCopy,
   type BackupReceipt,
 } from "./store-activation.js";
@@ -334,4 +335,37 @@ describe("activation of a reviewed import", () => {
     expect(changed).toMatchObject({ replayed: true, activationHash: activation.activationHash });
     expect((await laneMeta(context)).epoch).toBe(staged.epoch + 1);
   }, 60_000);
+});
+
+async function stagedLane(name: string): Promise<{ context: StoreContext; location: ReturnType<typeof resolveCollaborationLocation> }> {
+  const checkout = mkdtempSync(join(FIXTURE_ROOT, name));
+  roots.push(checkout);
+  execFileSync("git", ["init", "-q"], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"] });
+  writeFileSync(join(checkout, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=lane-${repoSequence++}\n`);
+  const harness = join(checkout, ".mstar");
+  mkdirSync(harness, { recursive: true });
+  const context: StoreContext = { harnessDir: harness, checkoutRoot: checkout };
+  const location = resolveCollaborationLocation(context);
+  await initializeCollaborationStore(location);
+  return { context, location };
+}
+
+describe("bootstrap publication of a staged lane", () => {
+  test("a freshly staged lane publishes, while recorded revision evidence still refuses", async () => {
+    const fresh = await stagedLane("ensure-fresh-");
+    const staged = await readCollaborationStage(fresh.location, ({ authority }) => authority);
+    expect(staged).toMatchObject({ state: "staged", revision: 0 });
+
+    const published = await ensureCollaborationAuthority(fresh.context);
+    expect(published.state).toBe("active");
+    expect(await readCollaborationStage(fresh.location, ({ authority }) => authority.state)).toBe("active");
+
+    const recorded = await stagedLane("ensure-recorded-");
+    await writeCollaborationStage(recorded.location, ({ db }) => {
+      db.prepare("update collaboration_meta set revision = 3 where id = 1").run();
+    });
+    await expect(ensureCollaborationAuthority(recorded.context)).rejects.toMatchObject({
+      code: "collaboration.not-active",
+    });
+  });
 });

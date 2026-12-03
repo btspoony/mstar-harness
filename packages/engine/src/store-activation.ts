@@ -1126,17 +1126,12 @@ async function inspectCollaborationImage(path: string, expected: Readonly<{ repo
         );
       }
     }
-    const metaColumns = new Set(
-      (db.prepare("pragma table_info(collaboration_meta)").all() as Array<{ name?: unknown }>).map((row) => String(row.name)),
-    );
     const meta = db
       .prepare(
-        "select repository_key, mode, store_id, authority_state, authority_epoch, revision" +
-          (metaColumns.has("catalog_revision") ? ", catalog_revision" : "") +
-          " from collaboration_meta where id = 1",
+        "select repository_key, mode, store_id, authority_state, authority_epoch, revision " +
+          "from collaboration_meta where id = 1",
       )
       .get() as Record<string, unknown> | undefined;
-    const catalogRevision = metaColumns.has("catalog_revision") ? meta?.catalog_revision : 0;
     if (
       meta === undefined ||
       typeof meta.repository_key !== "string" ||
@@ -1144,8 +1139,7 @@ async function inspectCollaborationImage(path: string, expected: Readonly<{ repo
       typeof meta.store_id !== "string" ||
       (meta.authority_state !== "staged" && meta.authority_state !== "active") ||
       typeof meta.authority_epoch !== "number" ||
-      typeof meta.revision !== "number" ||
-      typeof catalogRevision !== "number"
+      typeof meta.revision !== "number"
     ) {
       throw incompletePair(`The collaboration image ${path} records no readable collaboration_meta singleton.`);
     }
@@ -1179,7 +1173,6 @@ async function inspectCollaborationImage(path: string, expected: Readonly<{ repo
         state: meta.authority_state,
         schemaVersion: maxVersion,
         revision: meta.revision,
-        catalogRevision,
       },
       counts,
       operations,
@@ -1456,15 +1449,12 @@ export async function backupRepositoryStores(
     const sameCollaborationGeneration = (generation: CollaborationAuthority): boolean =>
       generation.storeId === collaborationBefore.storeId &&
       generation.epoch === collaborationBefore.epoch &&
-      generation.revision === collaborationBefore.revision &&
-      generation.catalogRevision === collaborationBefore.catalogRevision;
+      generation.revision === collaborationBefore.revision;
     if (!sameCollaborationGeneration(collaborationAfter) || !sameCollaborationGeneration(collaborationInspection.authority)) {
       throw incompletePair(
         `The collaboration authority moved while the pair was copied (store ${collaborationBefore.storeId} epoch ` +
-          `${collaborationBefore.epoch} revision ${collaborationBefore.revision} catalog revision ` +
-          `${collaborationBefore.catalogRevision} -> revision ${collaborationAfter.revision} catalog revision ` +
-          `${collaborationAfter.catalogRevision}, image revision ${collaborationInspection.authority.revision} catalog ` +
-          `revision ${collaborationInspection.authority.catalogRevision}); a pair is only published against one stable ` +
+          `${collaborationBefore.epoch} revision ${collaborationBefore.revision} -> revision ${collaborationAfter.revision}, ` +
+          `image revision ${collaborationInspection.authority.revision}); a pair is only published against one stable ` +
           `generation. Stop the writers and retry.`,
       );
     }
@@ -1492,7 +1482,6 @@ export async function backupRepositoryStores(
         storeId: collaborationInspection!.authority.storeId,
         epoch: collaborationInspection!.authority.epoch,
         revision: collaborationInspection!.authority.revision,
-        catalogRevision: collaborationInspection!.authority.catalogRevision,
       },
     };
     publishPairClaim(claimPath, claim);
@@ -1831,7 +1820,6 @@ type PairAttemptClaim = {
     storeId: string;
     epoch: number;
     revision: number;
-    catalogRevision: number;
   };
 };
 
@@ -1918,7 +1906,7 @@ function requirePairAttemptClaim(path: string): PairAttemptClaim {
   } catch (error) {
     throw incompletePair(`The pair attempt evidence at ${path} cannot be read (${messageOf(error)}); nothing was published.`);
   }
-  const isSide = (value: unknown, requireCatalog: boolean): value is PairAttemptClaim["execution"] => {
+  const isSide = (value: unknown): value is PairAttemptClaim["execution"] => {
     if (value === null || typeof value !== "object") return false;
     const side = value as Record<string, unknown>;
     return (
@@ -1928,8 +1916,7 @@ function requirePairAttemptClaim(path: string): PairAttemptClaim {
       /^[0-9a-f]{64}$/.test(side.sha256) &&
       typeof side.storeId === "string" &&
       typeof side.epoch === "number" &&
-      typeof side.revision === "number" &&
-      (!requireCatalog || typeof side.catalogRevision === "number")
+      typeof side.revision === "number"
     );
   };
   const record = parsed as Record<string, unknown> | null;
@@ -1938,8 +1925,8 @@ function requirePairAttemptClaim(path: string): PairAttemptClaim {
     typeof record !== "object" ||
     record.version !== 1 ||
     typeof record.attempt !== "string" ||
-    !isSide(record.execution, false) ||
-    !isSide(record.collaboration, true)
+    !isSide(record.execution) ||
+    !isSide(record.collaboration)
   ) {
     throw incompletePair(`The pair attempt evidence at ${path} is malformed; nothing was published.`);
   }
@@ -2152,7 +2139,6 @@ export async function restoreCollaborationBackup(
     collaborationInspection.authority.storeId !== recorded.storeId ||
     collaborationInspection.authority.epoch !== recorded.epoch ||
     collaborationInspection.authority.revision !== recorded.revision ||
-    collaborationInspection.authority.catalogRevision !== recorded.catalogRevision ||
     collaborationInspection.authority.state !== recorded.state ||
     canonicalJsonOf(collaborationInspection.counts) !== canonicalJsonOf(supplied.collaboration.counts)
   ) {
@@ -2934,8 +2920,7 @@ export async function ensureCollaborationAuthority(context: StoreContext): Promi
     const evidence =
       scalar(db, "select count(*) as n from cutover_publications") +
       scalar(db, "select count(*) as n from collaboration_operations") +
-      current.revision +
-      current.catalogRevision;
+      current.revision;
     if (evidence !== 0) {
       throw new StoreError(
         "collaboration.not-active",

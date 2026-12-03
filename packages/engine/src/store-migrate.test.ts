@@ -511,8 +511,8 @@ describe("store-migrate apply", () => {
     await writeCollaborationStage(location, ({ db }) => {
       db.prepare(
         "insert into cutover_publications(manifest_id, phase, source_store_id, source_epoch, source_schema_version, " +
-          "source_revision, source_catalog_revision, manifest_digest, target_store_id, target_epoch, verified_at) " +
-          "values ('cutover-manifest', 'verified', 'source-store', 1, 21, 3, 1, 'digest', 'target-store', 1, ?)",
+          "source_revision, manifest_digest, target_store_id, target_epoch, verified_at) " +
+          "values ('cutover-manifest', 'verified', 'source-store', 1, 21, 3, 'digest', 'target-store', 1, ?)",
       ).run("2026-11-21T00:00:00.000Z");
     });
     await expect(applyStoreMigration(cutover.context, cutover.manifest)).rejects.toMatchObject({
