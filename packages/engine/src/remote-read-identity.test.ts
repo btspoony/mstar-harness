@@ -33,11 +33,6 @@ afterAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
 });
 
-/**
- * A bound remote checkout with one admitted observation. The lane's authority row is
- * flipped to `active` because a freshly initialized cache is staged until the
- * reviewed bind activates it — the same seam the collaboration suite patches.
- */
 async function admittedScope(name: string, snapshot = completeSnapshot()): Promise<{
   context: StoreContext;
   dbPath: string;
@@ -61,7 +56,6 @@ async function admittedScope(name: string, snapshot = completeSnapshot()): Promi
   return { context, dbPath: location.dbPath, commit };
 }
 
-/** A retained local project row, as a cache that registered projects before the provider moved on. */
 function retainProjectRow(dbPath: string, lifecycle: "active" | "archived"): void {
   const db = new DatabaseSync(dbPath);
   try {
@@ -74,7 +68,6 @@ function retainProjectRow(dbPath: string, lifecycle: "active" | "archived"): voi
   }
 }
 
-/** Rewrite the stored observation as an earlier release froze it: without a provider identity. */
 function dropStoredIdentity(dbPath: string): void {
   const db = new DatabaseSync(dbPath);
   try {
@@ -122,12 +115,10 @@ describe("remote read project identity", () => {
 
     const view = await openRemoteReadView(context);
 
-    // The view carries the deletion, so every consumer sees absence...
     expect(view.projectRows.has(REMOTE_IDS.projectId)).toBe(false);
     expect(remoteProjectList(view).items.map((item) => item.projectId)).toEqual([REMOTE_IDS.projectId]);
     expect(remoteProjectList(view).items[0]?.project).toBeNull();
     expect(remoteProjectListItem(view, REMOTE_IDS.projectId)).toBeNull();
-    // ...and the identity read asks for a new observation instead of reporting the row.
     expect(() => currentProjectIdentity(view, REMOTE_IDS.projectId)).toThrow(/\[remote\.unavailable\]/);
     expect(() => currentProjectIdentity(view, REMOTE_IDS.projectId)).toThrow(/Re-observe the scope/);
   });

@@ -727,16 +727,10 @@ describe("execution-prepare-progress: §3/§4.1 DB prepare and progress", () => 
 
 });
 
-/* ------------------------------------------------------------------------ *
- * W4 — `prepare` freezes Git-backed job inputs
- * ------------------------------------------------------------------------ */
-
-/** The fixture workspace checkout: the harness lives in `<workspace>/.mstar`. */
 function workspaceOf(fixture: Fixture): string {
   return dirname(fixture.context.harnessDir);
 }
 
-/** One committed spec document in the fixture workspace, with the commit it landed in. */
 function commitSpec(fixture: Fixture, name: string, body: string): string {
   const workspace = workspaceOf(fixture);
   const absolute = join(workspace, "docs", "specs", name);
@@ -749,7 +743,6 @@ function commitSpec(fixture: Fixture, name: string, body: string): string {
   return execFileSync("git", ["-C", workspace, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 }
 
-/** Replace one plan row's metadata block, as a registration or a preview would record it. */
 function setPlanMetadata(fixture: Fixture, planId: string, metadata: Record<string, unknown>): void {
   const stored = planRow(fixture.context, planId);
   withRaw(fixture.context, (db) => {
@@ -758,7 +751,6 @@ function setPlanMetadata(fixture: Fixture, planId: string, metadata: Record<stri
   });
 }
 
-/** sha256 of exact bytes, for relational assertions against frozen pins. */
 function sha256Text(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
@@ -776,8 +768,6 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
     expect(pin?.inputs.map((input) => input.path)).toEqual(["docs/specs/frozen-spec.md"]);
     expect(pin?.inputs[0]?.sha256).toBe(sha256Text("# Frozen spec\n"));
 
-    // An edit is drift to report, never bytes to pick up: the same
-    // configuration replays the frozen facts unchanged.
     writeFileSync(join(workspaceOf(fixture), "docs", "specs", "frozen-spec.md"), "# Edited\n");
     const replay = await preparePlan(fixture, OWN_PLAN, "pin-freeze-1", config);
     expect(replay.replayed).toBe(true);
@@ -790,8 +780,6 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
   test("freezes the supplied feature checkout, not the control checkout", async () => {
     const fixture = await seededWorkflow("pin-two-worktrees");
     const featureCommit = commitSpec(fixture, "dual-spec.md", "# feature bytes\n");
-    // The feature checkout branches at the feature commit; the control checkout
-    // then moves ahead with different bytes for the same path.
     const config = prepareCheckout(fixture, OWN_PLAN);
     const controlCommit = commitSpec(fixture, "dual-spec.md", "# control bytes\n");
     setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/dual-spec.md" });
@@ -800,7 +788,6 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
     const pin = receipt.data.frozenInput;
     expect(pin?.commit).toBe(featureCommit);
     expect(pin?.commit).not.toBe(controlCommit);
-    // The frozen bytes are the feature checkout's committed bytes.
     expect(pin?.inputs[0]?.sha256).toBe(sha256Text("# feature bytes\n"));
     expect(pin?.inputs[0]?.sha256).not.toBe(sha256Text("# control bytes\n"));
   });
@@ -811,8 +798,6 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
     const planFile = join(fixture.context.harnessDir, "plans", `${OWN_PLAN}.md`);
     mkdirSync(dirname(planFile), { recursive: true });
     writeFileSync(planFile, "# plan\n");
-    // The harness directory is ignored in the fixture, so the plan document is
-    // force-added: a tracked plan file is a Git input like any other.
     execFileSync("git", ["-C", workspace, "add", "-f", `.mstar/plans/${OWN_PLAN}.md`], { stdio: ["ignore", "ignore", "ignore"] });
     execFileSync("git", ["-C", workspace, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "plan"], {
       stdio: ["ignore", "ignore", "ignore"],
@@ -862,8 +847,6 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
 
   test("refuses an escaping reference even when its corpus root is absent", async () => {
     const fixture = await seededWorkflow("pin-escape-missing-root");
-    // No specs root exists in this workspace, so the reference must be decided
-    // by containment alone rather than reported as an absent document.
     setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "../outside.md" });
 
     const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-escape-missing-root-1", undefined));
@@ -872,8 +855,6 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
 
   test("skips an absent in-root document when its corpus root is absent", async () => {
     const fixture = await seededWorkflow("pin-missing-root");
-    // The fallback specs root is `<repo>/.agents/specs`; the reference is
-    // repository-relative and genuinely inside it.
     setPlanMetadata(fixture, OWN_PLAN, { primary_spec: ".agents/specs/absent.md" });
 
     const receipt = await preparePlan(fixture, OWN_PLAN, "pin-missing-root-1", undefined);
@@ -931,18 +912,14 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
     const pin = progressed.data.frozenInput!;
     expect(pin).not.toBeNull();
 
-    // A changed blob refuses a fresh progress operation.
     setStoredPin({ commit: pin.commit, inputs: [{ path: pin.inputs[0]!.path, sha256: "0".repeat(64) }] });
     const changed = await refusalOf(() => progressPlan(fixture, OWN_PLAN, "pin-consumer-progress-changed", "InReview"));
     expect(changed.code).toBe("execution.input-pin-conflict");
 
-    // An unavailable commit refuses it too.
     setStoredPin({ commit: "f".repeat(40), inputs: pin.inputs });
     const unavailable = await refusalOf(() => progressPlan(fixture, OWN_PLAN, "pin-consumer-progress-unavailable", "InReview"));
     expect(unavailable.code).toBe("execution.input-pin-conflict");
 
-    // The committed operation still replays its receipt: the proof happens
-    // after the receipt lookup, so a retry never re-runs Git.
     const replay = await planCall(fixture, OWN_PLAN, "pin-consumer-progress", firstToken, progressOperation as unknown as CoordinationOperation);
     expect(replay.replayed).toBe(true);
     expect(replay.data.coordination?.progress).toEqual(progressed.data.coordination?.progress);
@@ -1127,8 +1104,6 @@ describe("execution-residual: §3/§4.1 DB residual-add and residual-close", () 
       });
     };
 
-    // A changed blob and an unavailable commit both refuse BEFORE a reservation
-    // or any collaboration effect: no second issue appears.
     setStoredPin({ commit: pin.commit, inputs: [{ path: pin.inputs[0]!.path, sha256: "0".repeat(64) }] });
     const changed = await refusalOf(() => add("residual-pin-changed", [finding({ occurrenceKey: "occ-changed", rootCauseKey: "rc-changed" })]));
     expect(changed.code).toBe("execution.input-pin-conflict");
@@ -1139,7 +1114,6 @@ describe("execution-residual: §3/§4.1 DB residual-add and residual-close", () 
     expect(unavailable.code).toBe("execution.input-pin-conflict");
     expect(await linkedPlanIssues(context, OWN_PLAN)).toEqual(issuesBefore);
 
-    // Receipt-first: the committed residual still replays its recorded receipt.
     const replay = await residualAddExecutionPlan(domainContext(context, fixture.coordinatorCaller), {
       operationId: "residual-pin-add",
       session: fixture.coordinator,
@@ -1168,8 +1142,6 @@ describe("execution-residual: §3/§4.1 DB residual-add and residual-close", () 
         operation,
       });
 
-    // Interrupt the effect AFTER the reservation: the collaboration write lane
-    // is held, so the composite retains a `prepared` intent with no effect.
     const location = resolveCollaborationLocation(context);
     const lane = new DatabaseSync(location.dbPath);
     lane.exec("begin immediate");
@@ -1183,8 +1155,6 @@ describe("execution-residual: §3/§4.1 DB residual-add and residual-close", () 
     expect(interrupted.code).toBe("collaboration.operation-partial");
     expect(await linkedPlanIssues(context, OWN_PLAN)).toHaveLength(0);
 
-    // The pin becomes unprovable before the retry: the retained reservation
-    // must not apply the effect it never committed.
     const setStoredPin = (stored: unknown): void => {
       withRaw(context, (db) => {
         db.prepare("update execution_inputs set input_pin_json = ? where workflow_id = ? and plan_id = ?")
@@ -1196,7 +1166,6 @@ describe("execution-residual: §3/§4.1 DB residual-add and residual-close", () 
     expect(refused.code).toBe("execution.input-pin-conflict");
     expect(await linkedPlanIssues(context, OWN_PLAN)).toHaveLength(0);
 
-    // Once the pin is provable again the retained reservation applies exactly once.
     setStoredPin(pin);
     const applied = await call();
     expect(applied.replayed).toBe(false);
@@ -1802,7 +1771,6 @@ describe("execution-concurrency: §3.1 concurrent plan operations", () => {
       writers[winner]!.workingBranch,
     );
   });
-
 
 });
 

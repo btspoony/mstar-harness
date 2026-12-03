@@ -327,8 +327,6 @@ async function createStagedApplyFixture(name: string): Promise<Fixture & { manif
   writeRegister(fixture.harness, "engine", {
     entries: { "plan-alpha": [entry({ id: "R1", severity: "medium" })] },
   });
-  // A legacy iteration index is planned but no longer retired: the catalog
-  // registry is gone, so only its register files are reviewed.
   write(
     fixture.harness,
     join("iterations", "README.md"),
@@ -835,7 +833,6 @@ async function stagedApplyWithExecution(name: string): Promise<Fixture & { manif
   return createStagedApplyFixture(name);
 }
 
-/** The execution store's own root revision, read directly: an apply never writes it. */
 async function executionRevision(context: StoreContext): Promise<number> {
   const handle = await openStore(context, "read");
   try {

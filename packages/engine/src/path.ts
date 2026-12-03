@@ -1028,18 +1028,6 @@ Date: <yyyy-mm-dd>
 
 <What this commits the project to, what it costs, and how each risk is mitigated.>
 `;
-/**
- * Register the scaffolded `_default` project in the collaboration domain. The
- * project directory is the canonical location; the roadmap body is explicit
- * project content and remains outside scaffold ownership.
- *
- * The store context uses the already-resolved scaffold harness directory.
- * Its own plans/ child must not cause a second round of root discovery.
- *
- * Registration is not a scaffold precondition: workspaces without an active
- * store defer it to store activation, and an existing `_default` row wins
- * unchanged.
- */
 async function registerScaffoldProject(harnessDir: string): Promise<void> {
   const context: StoreContext = { harnessDir };
   try {

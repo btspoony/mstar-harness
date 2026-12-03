@@ -339,10 +339,6 @@ describe("overview read-model contract", () => {
       milestones: { state: "not-applicable", reason: "no project resolves for this read" },
       issueFlow: { state: "unavailable", reason: "the store answered with an error" },
     } satisfies OverviewDTO;
-    // The type contract only: the arms are named here, and the live reads below
-    // are what pin the behaviour each member answers with.
-    // Five: the prototype's milestones head states the project they belong to,
-    // so the DTO carries it beside the four members.
     expect(Object.keys(overview)).toEqual([
       "projectId",
       "workflows",
@@ -358,12 +354,10 @@ describe("overview read-model contract", () => {
   test("a live iterations read answers from the discovered compass document", async () => {
     const context = await workspace("overview-contract-");
     const empty = await readDashboardView({ context, view: "iterations" });
-    // No compass document exists, so there is no iteration to list.
     expect(empty.data as IterationListDTO).toEqual({ items: [], total: 0 });
 
     writeCompassDocument(context, { iterationId: "iter-contract", status: "active", startDate: "2026-09-01" });
     const detail = await readDashboardView({ context, view: "iteration-detail", id: "iter-contract" });
-    // The compass alone proves Start: no workflow, no plan rows.
     expect((detail.data as IterationDTO).gateStep).toBe(1);
     expect((detail.data as IterationDTO).document).toMatchObject({ documentKind: "compass" });
     const listed = await readDashboardView({ context, view: "iterations" });
@@ -371,19 +365,8 @@ describe("overview read-model contract", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Overview fixture: compass documents, projected workflows, collaboration rows
-// ---------------------------------------------------------------------------
-
 const STARTED_AT = "2026-09-18T00:00:00.000Z";
 
-/**
- * One iteration per store-provable gate step (spec §3): the compass status and
- * the iteration's plan execution status are the only inputs. `iter-done` is the
- * pinned interpretation of the overlapping rows -- a `completed` compass answers
- * step 4 even while a plan row is not `Done` (close writes `completed`; a stale
- * plan row cannot un-close it).
- */
 const GATE_CASES: ReadonlyArray<{
   iterationId: string;
   status: string;
@@ -396,8 +379,6 @@ const GATE_CASES: ReadonlyArray<{
 }> = [
   { iterationId: "iter-open", status: "active", startDate: "2026-09-01", planStatus: "Todo", gateStep: 1 },
   { iterationId: "iter-flight", status: "locked", startDate: "2026-09-20", planStatus: "InProgress", gateStep: 2,
-    // C2 fixture: the compass declares two plans, one with a workflow row and
-    // one declared-only; the read answers both rows exactly once.
     plans: ["p-iter-flight", "p-ghost"] },
   { iterationId: "iter-close", status: "locked", startDate: "2026-09-10", planStatus: "Done", gateStep: 3 },
   { iterationId: "iter-done", status: "completed", startDate: "2026-09-05", endDate: "2026-09-25", planStatus: "InProgress", gateStep: 4 },
@@ -429,7 +410,6 @@ function compassDoc(entry: { iterationId: string; status: string; startDate: str
   ].join("\n");
 }
 
-/** Write one compass document under the iteration root: discovery names it. */
 function writeCompassDocument(
   context: StoreContext,
   entry: { iterationId: string; status: string; startDate: string; endDate?: string; plans?: string[] },
@@ -487,7 +467,6 @@ async function scopedOverviewWorkspace(name: string): Promise<StoreContext> {
 
   for (const entry of GATE_CASES) {
     const plans = entry.plans ?? [`p-${entry.iterationId}`];
-    // The compass frontmatter is the authored plan membership (C2).
     writeCompassDocument(context, { ...entry, plans });
     for (const planId of plans) {
       if (planId === "p-ghost") continue;
@@ -495,9 +474,6 @@ async function scopedOverviewWorkspace(name: string): Promise<StoreContext> {
     }
   }
 
-  // A locked iteration with a compass and ZERO plan links: the normal gap
-  // between Phase 1 and the first plan. It proves Start, not Close --
-  // `plans.every(...)` would be vacuously true here (qc1/qc3 F-002).
   writeCompassDocument(context, { iterationId: "iter-no-plan", status: "locked", startDate: "2026-08-20", plans: [] });
 
   await addMilestone(
@@ -605,9 +581,7 @@ describe("overview read model", () => {
     const listed = await readDashboardView({ context, view: "iterations" });
     const row = ((listed.data as IterationListDTO).items).find((item) => item.iterationId === "iter-flight");
     if (row === undefined) throw new Error("fixture: iter-flight missing");
-    // The compass declares two ids: two rows, each exactly once, sorted.
     expect(row.plans.map((plan) => plan.planId)).toEqual(["p-ghost", "p-iter-flight"]);
-    // A declared id with no execution row is the explicit unavailable arm.
     const ghost = row.plans.find((plan) => plan.planId === "p-ghost");
     expect(ghost?.execution).toBeNull();
     expect(ghost?.badges).toContain("execution-unavailable");
@@ -666,23 +640,18 @@ describe("overview read model", () => {
     } finally {
       handle.close();
     }
-    // A discovered compass with no iteration workflow: the read proves no
-    // execution lifecycle for it.
     await register("iter-none");
 
     const listed = await readDashboardView({ context, view: "iterations" });
     const lifecycle = Object.fromEntries(
       ((listed.data as IterationListDTO).items).map((item) => [item.iterationId, item.executionLifecycle]),
     );
-    // All four literals: the derivation reads the projected workflow row.
     expect(lifecycle).toEqual({
       "iter-active": "active",
       "iter-completed": "completed",
       "iter-stopped": "stopped",
       "iter-none": "none",
     });
-    // The compass document still records `active` while the execution
-    // lifecycle answers `completed`: the two vocabularies stay separate.
     const detail = await readDashboardView({ context, view: "iteration-detail", id: "iter-completed" });
     expect((detail.data as IterationDTO).compass?.status).toBe("active");
     expect((detail.data as IterationDTO).executionLifecycle).toBe("completed");
@@ -720,7 +689,6 @@ describe("overview read model", () => {
     });
     expect(readMember(overview.issueFlow).currentOpen).toBe(0);
 
-    // The unbounded iteration list still answers: nothing here is project-scoped.
     const listed = await readDashboardView({ context, view: "iterations" });
     expect((listed.data as IterationListDTO).items.map((item) => item.iterationId)).toEqual(["iter-loose"]);
   });
@@ -741,7 +709,6 @@ describe("overview read model", () => {
       issues: [],
       unassignedIssues: 0,
     });
-    // The other members still answer from the same read.
     expect(readMember(overview.residuals).open).toBe(0);
   });
 
@@ -806,8 +773,6 @@ describe("overview read model", () => {
     for (const member of [overview.residuals, overview.milestones, overview.issueFlow] as const) {
       expect(member.state).toBe("read");
     }
-    // The workflow member has no project scope and still discloses the
-    // unreadable projection without a project either.
     const unscoped = (await readDashboardView({ context, view: "overview" })).data as OverviewDTO;
     expect(unscoped.workflows.state).toBe("unavailable");
   });

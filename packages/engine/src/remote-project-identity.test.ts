@@ -46,7 +46,6 @@ const MILESTONE = {
 
 const IDENTITY: RemoteProjectIdentityRecord = { title: "Alpha delivery", description: "the alpha project", lifecycle: "active" };
 
-/** One marked open issue, enough for the project roll-up count. */
 function openIssue(projectId: string, issueId: string): Record<string, unknown> {
   return {
     identity: { ...SCOPE, issueId },
@@ -103,7 +102,6 @@ function evidence(
   };
 }
 
-/** One selected project's cache lane; `projectRows` empty means the lane holds no such row (or no table). */
 function view(
   projectRows: ReadonlyMap<string, RemoteProjectIdentity>,
   evidenceRows: RemoteProjectEvidence[] = [evidence(PROJECT)],
@@ -169,7 +167,6 @@ describe("remote project identity", () => {
     const read = view(new Map(), [evidence(PROJECT, { milestones: [MILESTONE] })]);
 
     expect(remoteMilestoneNames(read)).toEqual({ milestones: [{ projectId: PROJECT, name: "First delivery" }] });
-    // The identity stays absent: evidence proves milestones, never a project row.
     expect(remoteProjectListItem(read, PROJECT)).toBeNull();
     expect(remoteProjectIdentities(read, [PROJECT])).toEqual([]);
   });
@@ -211,7 +208,6 @@ describe("remote project identity", () => {
     const parsed = remoteObserveDocumentSchema.parse(submission);
     expect(parsed.snapshot?.project.identity).toEqual({ ...IDENTITY, lifecycle: "archived" });
 
-    // The identity is evidence, so the read derives it when the lane holds no row.
     const derived = projectIdentitiesFromEvidence(new Map([[PROJECT, evidence(PROJECT, { identity: { ...IDENTITY, lifecycle: "archived" } })]]));
     expect(derived.get(PROJECT)).toEqual({
       id: PROJECT,
@@ -221,7 +217,6 @@ describe("remote project identity", () => {
       revision: 3,
     });
 
-    // A project-replace journal subject still carries milestones only: identity is provider-native.
     expect("identity" in parsed.snapshot!.project).toBe(true);
     expect(() => remoteObserveDocumentSchema.parse({ ...submission, snapshot: { ...submission.snapshot, project: { ...submission.snapshot.project, identity: undefined } } })).toThrow();
   });
@@ -251,10 +246,8 @@ describe("remote project identity", () => {
     };
     const read = view(new Map([[PROJECT, retainedActive]]), [evidence(PROJECT, { identity: { ...IDENTITY, lifecycle: "archived" } })]);
 
-    // The merge the read path performs: the current observation wins, archived included.
     expect(projectIdentitiesFromEvidence(read.projects, read.projectRows).get(PROJECT)?.lifecycle).toBe("archived");
     expect(currentProjectIdentity(read, PROJECT)?.lifecycle).toBe("archived");
-    // A retained row proves an identity only where no current observation contradicts it.
     expect(projectIdentitiesFromEvidence(new Map(), new Map([[PROJECT, retainedActive]])).get(PROJECT)?.lifecycle).toBe("active");
   });
 
@@ -263,7 +256,6 @@ describe("remote project identity", () => {
     const read = view(new Map([[PROJECT, retained]]), [evidence(PROJECT, { freshness: "expired" })]);
 
     expect(() => currentProjectIdentity(read, PROJECT)).toThrow(/\[collaboration\.observation-stale\]/);
-    // The expired snapshot's identity is never applied over the retained row.
     expect(projectIdentitiesFromEvidence(read.projects, read.projectRows).get(PROJECT)).toEqual(retained);
   });
 
@@ -277,16 +269,11 @@ describe("remote project identity", () => {
   test("a complete observation admitted before identity existed discloses absence, not the retained row", () => {
     const retained: RemoteProjectIdentity = { id: PROJECT, title: "Alpha delivery", description: null, lifecycle: "active", revision: 4 };
     const loaded = view(new Map([[PROJECT, retained]]), [evidence(PROJECT, { identity: null, issues: [openIssue(PROJECT, "55555555-5555-4555-8555-555555555555")] })]);
-    // The view the read path hands to its consumers: retained rows merged over by current evidence.
     const read: RemoteReadView = { ...loaded, projectRows: projectIdentitiesFromEvidence(loaded.projects, loaded.projectRows) };
 
-    // The merge drops the retained row: a pre-fix snapshot proves scope, never identity.
     expect(projectIdentitiesFromEvidence(read.projects, read.projectRows).has(PROJECT)).toBe(false);
-    // List read discloses absence while keeping the counted id.
     expect(remoteProjectList(read).items).toEqual([{ projectId: PROJECT, project: null, openIssues: 1 }]);
-    // Single-project read answers absence too.
     expect(remoteProjectListItem(read, PROJECT)).toBeNull();
-    // The identity read refuses with its own recovery instead of reporting a retained row.
     expect(() => currentProjectIdentity(read, PROJECT)).toThrow(/\[remote\.unavailable\]/);
     expect(() => currentProjectIdentity(read, PROJECT)).toThrow(/Re-observe the scope/);
   });

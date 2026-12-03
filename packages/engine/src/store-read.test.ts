@@ -145,7 +145,6 @@ function op(operationId: string): { operationId: string; actor: string } {
   return { operationId, actor: "project-manager" };
 }
 
-/** Write one Git-tracked document the read boundary discovers. */
 function writeDocument(harness: string, relative: string, content: string): void {
   writeFile(join(harness, relative), content);
 }
@@ -154,7 +153,6 @@ function planDocument(planId: string, title: string): string {
   return planFrontMatter(planId, `# ${title}\n`, { title });
 }
 
-/** Commit the workspace and answer the commit the documents now belong to. */
 function commitAll(dir: string, message: string): string {
   execFileSync("git", ["add", "-A"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
   execFileSync(
@@ -169,11 +167,6 @@ function sha256OfFile(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
-/**
- * Freeze one plan row to a real Git commit plus the repository-relative plan
- * path and its blob hash — the same facts a prepare writes — so the read join's
- * `inputPinCommit` is proven against a non-null pin.
- */
 function seedGitPin(
   db: StoreDb,
   workflowId: string,
@@ -185,8 +178,6 @@ function seedGitPin(
     | undefined;
   if (row === undefined) throw new Error(`fixture: execution_plans(${workflowId},${planId}) is missing`);
   const state = JSON.parse(row.state_json);
-  // Creation already sealed the selection with a null pin; freezing inputs
-  // replaces the pin on that same row.
   db.prepare(
     "insert into execution_inputs(workflow_id, plan_id, revision, input_json, input_hash, input_pin_json) values (?, ?, 1, ?, ?, ?) " +
       "on conflict(workflow_id, plan_id) do update set input_json = excluded.input_json, input_hash = excluded.input_hash, " +
@@ -201,7 +192,6 @@ function seedGitPin(
   db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
 }
 
-/** A compass document: discovery names it and its frontmatter is the plan membership. */
 function compassDocument(iterationId: string, plans: string[]): string {
   return [
     "---",
@@ -281,10 +271,6 @@ function issueCount(db: StoreDb): number {
   return (db.prepare("select count(*) as n from issues").get() as { n: number }).n;
 }
 
-// ---------------------------------------------------------------------------
-// Projection fixture (one plan workflow, its Git plan document and a compass)
-// ---------------------------------------------------------------------------
-
 const COMPASS_DOC = [
   "---",
   "iteration_id: iter-read",
@@ -308,7 +294,6 @@ const COMPASS_DOC = [
   "",
 ].join("\n");
 
-/** A workspace with a published projection generation 1: one plan workflow whose plan document is on disk, an iteration with a compass document and a collaboration project. */
 async function projectedWorkspace(name: string): Promise<
   Fixture & { generation: number; pin: { commit: string; path: string; sha256: string } }
 > {
@@ -358,7 +343,6 @@ async function projectedWorkspace(name: string): Promise<
       holder: "session-2", claimed_at: STARTED_AT, plan_id: "wf-read",
       source_branch: "feature/wf-read", target_branch: "main",
     }));
-    // A real prepare freezes the plan to its Git commit; the read join discloses it.
     seedGitPin(executionHandle.db, "wf-read", "wf-read", pin);
   } finally { executionHandle.close(); }
 
@@ -1150,8 +1134,6 @@ describe("projection views", () => {
     expect(workflow.badges).toEqual([]);
     expect(workflow.plans.map((plan) => plan.planId)).toEqual(["wf-read"]);
     expect(workflow.plans[0]?.progress).toBe("half way");
-    // The frozen Git input survives the projection/read join as the commit the
-    // prepare froze, never re-read from the working tree.
     expect(pin.commit).toMatch(/^[0-9a-f]{40}$/);
     expect(workflow.plans[0]?.inputPinCommit).toBe(pin.commit);
     expect(workflow.plans[0]?.document).toMatchObject({ title: "Plan wf-read" });
@@ -1183,13 +1165,10 @@ describe("projection views", () => {
 
     const envelope = await withStoreRead(context, queryDashboard("workflows"));
     const workflow = envelope.data.items[0] as WorkflowDTO;
-    // No document exists at the declared path, so the join answers null: a
-    // basename is never proof of a document's identity.
     expect(workflow.document).toBeNull();
     expect(workflow.badges).toEqual([]);
     expect(workflow.plans[0]?.document).toBeNull();
     expect(workflow.plans[0]?.inputPinCommit).toBeNull();
-    // The execution row itself still reads normally.
     expect(workflow.plans[0]?.status).toBe("InProgress");
   });
 
@@ -1198,8 +1177,6 @@ describe("projection views", () => {
     const before = (await withStoreRead(context, queryDashboard("workflows"))).data.items[0] as WorkflowDTO;
     writeDocument(harness, "plans/wf-read.md", planDocument("wf-read", "Renamed plan"));
     const after = (await withStoreRead(context, queryDashboard("workflows"))).data.items[0] as WorkflowDTO;
-    // Identity is the Git path; the bytes are read live, so the edit is visible
-    // without any registration step.
     expect(after.document?.path).toBe(before.document?.path);
     expect(after.document?.title).toBe("Renamed plan");
     expect(after.document?.sha256).not.toBe(before.document?.sha256);
@@ -1223,7 +1200,6 @@ describe("projection views", () => {
     expect(iteration?.plans[0]?.execution?.progress).toBe("half way");
     expect(iteration?.badges).toEqual([]);
 
-    // A compass-only iteration (no execution at all) still exists.
     writeDocument(harness, "iterations/iter-planned/delivery-compass.md", compassDocument("iter-planned", ["plan-planned"]));
     writeDocument(harness, "plans/plan-planned.md", planDocument("plan-planned", "Planned plan"));
     const listed = await withStoreRead(context, queryDashboard("iterations", { limit: 200 }));
@@ -1245,8 +1221,6 @@ describe("projection views", () => {
     const { dir, context, harness } = await workspace("dup-plan-id-");
     writeDocument(harness, "iterations/iter-dup/delivery-compass.md", compassDocument("iter-dup", ["wf-dup"]));
     writeDocument(harness, "plans/wf-dup.md", planDocument("wf-dup", "Plan wf-dup"));
-    // Two distinct commits: each workflow's row freezes its own, so the read
-    // must never serve one workflow's pin for the other's row.
     const firstCommit = commitAll(dir, "fixture: dup documents");
     writeDocument(harness, "notes.txt", "second commit\n");
     const secondCommit = commitAll(dir, "fixture: second commit");
@@ -1307,7 +1281,6 @@ describe("projection views", () => {
     const planWorkflow = envelope.data.items.find((item) => item.id === "wf-dup") as WorkflowDTO;
     const iterationWorkflow = envelope.data.items.find((item) => item.id === "iter-dup") as WorkflowDTO;
 
-    // Each workflow keeps its own row state and its own frozen Git pin.
     expect(planWorkflow.plans[0]?.status).toBe("InProgress");
     expect(planWorkflow.plans[0]?.progress).toBe("plan-workflow progress");
     expect(planWorkflow.plans[0]?.inputPinCommit).toBe(firstCommit);
@@ -1323,7 +1296,6 @@ describe("projection views", () => {
     expect(detail.data?.plans[0]?.execution?.workflowId).toBe("iter-dup");
     expect(detail.data?.plans[0]?.execution?.status).toBe("Blocked");
     expect(detail.data?.plans[0]?.execution?.phase).toBe("phase-3-close");
-    // The iteration's own row carries the second commit, not the plan workflow's.
     expect(detail.data?.plans[0]?.inputPinCommit).toBe(secondCommit);
   });
 
@@ -1379,7 +1351,6 @@ describe("projects view", () => {
       seedIssue(db, { id: "middle-issue", title: "Middle", projectId: "middle" });
     });
     const projects = (await withStoreRead(context, queryDashboard("projects"))).data;
-    // An issue-only id has no project row: it sorts by its own id and never invents a title.
     expect(projects.items.map((item) => item.project?.id ?? item.projectId)).toEqual([
       "registered-first",
       "a-tie",
@@ -1398,8 +1369,6 @@ describe("projects view", () => {
     const projects = (await withStoreRead(context, queryDashboard("projects"))).data;
     const issues = (await withStoreRead(context, queryDashboard("issues", { issue: { projectId: "default", disposition: "open" } }))).data;
     expect(projects.total).toBe(2);
-    // An issue-only id is scope evidence, never an identity: the row names the
-    // id and answers a null project instead of inventing a title.
     expect(projects.items.find((item) => item.projectId === "default")).toEqual({
       projectId: "default",
       project: null,
@@ -1988,8 +1957,6 @@ describe("remote read boundary", () => {
     writeDocument(context.harnessDir, "iterations/iteration-a/delivery-compass.md", compassDocument("iteration-a", []));
     const filtered = () => withStoreRead(context, queryDashboard("iterations", { projectId: REMOTE_IDS.projectId }));
     const expectation = (envelope: ReadEnvelope<IterationListDTO>): void => {
-      // Iterations are Git documents, not project-scoped rows: a remote
-      // project's observation state can never narrow or widen the list.
       expect(envelope.data).toMatchObject({ total: 1, items: [{ iterationId: "iteration-a" }] });
       expect(envelope.collaboration).toBeNull();
     };

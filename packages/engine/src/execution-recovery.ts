@@ -590,11 +590,6 @@ type TableAvailability = {
   tables: ReadonlySet<string>;
 };
 
-/**
- * Which authority tables a store actually carries. The base schema is the only
- * schema generation, so presence is read from the connection and never from a
- * recorded version.
- */
 function availabilityOf(tables: ReadonlySet<string>): TableAvailability {
   return { tables };
 }
@@ -603,7 +598,6 @@ function available(table: AuthorityTable, availability: TableAvailability): bool
   return availability.tables.has(table.table);
 }
 
-/** The columns of one inventory table. */
 function inventoryColumns(table: AuthorityTable): readonly string[] {
   return table.columns;
 }
@@ -1904,8 +1898,6 @@ async function runRestore(
     const safety = await backupStore(context, {
       out: join(root, "archived", "store-migration", "backups", `pre-restore-e${input.preview.liveEpoch}-${randomUUID()}.db`),
     });
-    // Deterministic test seam: the attempt has staged its image and taken its
-    // safety point, and has not opened the owning write transaction yet.
     await hooks.afterSafetyPoint?.();
     // Everything from here on is a fallible step that owns the point just taken:
     // the awaited live-bytes read is OUTSIDE the mutation transaction for the same

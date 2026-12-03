@@ -1222,7 +1222,6 @@ const COLLABORATION_V8_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
-/** The v10 inventory: v8 plus the batch table, its outbox membership column and the batch state. */
 const COLLABORATION_V10_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ...COLLABORATION_V8_COLUMNS,
   remote_outbox: [...COLLABORATION_V8_COLUMNS.remote_outbox!, "batch_id", "migration_key"],
@@ -1813,7 +1812,6 @@ function assertCurrentSchema(db: StoreDb, dbPath: string): void {
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
 }
 
-/** The exact v10 shape an upgrade from v10 proves before the catalog revisions leave the two ledgers. */
 function assertBatchStateSchema(db: StoreDb, dbPath: string): void {
   assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_V10_COLUMNS, true);
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
@@ -2071,8 +2069,6 @@ function readMeta(db: StoreDb): CollaborationMeta {
 }
 
 function validateCollaborationMigrations(applied: AppliedMigration[]): number {
-  // The lane is NOT disposable execution state, so a recorded row that is not this build's migration refuses as
-  // `store.corrupt` here, before the shared validator can read the same mismatch as an unsupported generation.
   for (const row of applied) {
     const compiled = COLLABORATION_MIGRATIONS.find((migration) => migration.version === row.version);
     if (compiled === undefined) continue;

@@ -369,8 +369,6 @@ describe("remote project binding", () => {
     await ingestRemoteObservation(context, submission(commit, check, completeSnapshot(check), 0));
 
     expect(await projectExists(context, REMOTE_IDS.projectId)).toBe(true);
-    // The observation's provider identity is what the read serves, not the
-    // project id standing in for a title.
     expect(await readProjectIdentity(context, REMOTE_IDS.projectId)).toMatchObject({
       projectId: REMOTE_IDS.projectId,
       title: "Fixture project",
@@ -386,8 +384,6 @@ describe("remote project binding", () => {
     const context = fixture.context();
     await bindRemoteAuthority(context, fixture.batch(commit));
 
-    // A selection proves the project is in scope, never what it is: with no
-    // stored observation there is no provider identity to serve.
     await expect(projectExists(context, REMOTE_IDS.projectId)).rejects.toMatchObject({ code: "remote.unavailable" });
     await expect(readProjectIdentity(context, REMOTE_IDS.projectId)).rejects.toMatchObject({ code: "remote.unavailable" });
     expect((await readProjectBinding(context, REMOTE_IDS.projectId)).kind).toBe("bound");
@@ -409,8 +405,6 @@ describe("remote project binding", () => {
       lane.close();
     }
 
-    // The binding survives, but an expired access check can never prove a
-    // current provider identity.
     await expect(projectExists(context, REMOTE_IDS.projectId)).rejects.toMatchObject({
       code: "collaboration.observation-stale",
     });

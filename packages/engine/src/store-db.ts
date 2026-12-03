@@ -1289,10 +1289,6 @@ export function missingBaseAuthorityTables(db: StoreDb): string[] {
   return BASE_AUTHORITY_TABLE_NAMES.filter((name) => !present.has(name));
 }
 
-/**
- * Execution tables the fresh schema must carry. A store that records the base
- * schema and lacks one of them is drift to refuse, not a state to reinterpret.
- */
 const EXECUTION_TABLE_NAMES = [
   "execution_meta",
   "execution_workflows",
@@ -1417,18 +1413,10 @@ export function validateAppliedMigrations(applied: AppliedMigration[], migration
   return max;
 }
 
-/**
- * Apply pending migrations inside ONE exclusive write transaction, record each
- * version row only as it applies, verify the final set, and roll the whole
- * batch back on any failure - no dirty partial schema (contract §2). The fresh
- * schema is the only pending version a build can ever apply; any recorded
- * earlier generation fails validation before this loop is reached.
- */
 function applyPendingMigrations(
   db: StoreDb,
   options: {
     alreadyInTransaction?: boolean;
-    /** Accepted from the upgrade entries; the base schema performs no settlement. */
     attestation?: MigrationContext["attestation"]; operator?: string; processFacts?: ProvisionProcessFacts;
     now?: () => string; busyTimeoutMs?: number;
   } = {},
@@ -1436,8 +1424,6 @@ function applyPendingMigrations(
   const own = !options.alreadyInTransaction;
   if (own) db.exec("begin immediate");
   try {
-    // The applied set belongs to the transaction snapshot: another creator
-    // may have completed while this connection waited for the writer slot.
     const prior = readAppliedMigrations(db, true);
     const priorMax = prior.length === 0 ? 0 : validateAppliedMigrations(prior);
     const pending = MIGRATIONS.filter((m) => m.version > priorMax);
@@ -1728,11 +1714,6 @@ function presentExecutionTables(db: StoreDb): string[] {
   return rows.map((row) => row.name).filter((name): name is string => typeof name === "string");
 }
 
-/**
- * Read the execution metadata singleton. The base schema always carries the
- * execution tables, so a store that records it and lacks any of them is drift
- * to refuse, not a state to reinterpret.
- */
 function readExecutionMeta(db: StoreDb): ExecutionMeta {
   const present = presentExecutionTables(db);
   const missing = EXECUTION_TABLE_NAMES.filter((name) => !present.includes(name));
@@ -2043,8 +2024,6 @@ export function withDshWriteTransaction<T>(
   let db: StoreDb | undefined;
   try {
     db = openConnection(dbPath, "write", loadSqliteDriverSync().DatabaseSync);
-    // An earlier execution generation is refused before any host-state write:
-    // opening the driver must never turn an unsupported store into authority.
     validateAppliedMigrations(readAppliedMigrations(db, false));
     const initial = readStoreMeta(db);
     const execution = readExecutionMeta(db);
@@ -2056,8 +2035,6 @@ export function withDshWriteTransaction<T>(
     }
     db.exec("begin immediate");
     try {
-      // Re-read the generation inside the transaction snapshot: a competitor
-      // may have replaced the store between the pre-check and this write.
       validateAppliedMigrations(readAppliedMigrations(db, false));
       const current = readStoreMeta(db);
       const currentExecution = readExecutionMeta(db);
@@ -2564,9 +2541,6 @@ export async function upgradeStore(
       attestation, operator: options.operator, processFacts: options.processFacts, now: options.now,
     });
     readStoreMeta(db);
-    // The schema application is atomic, so an opened store must carry the
-    // complete execution schema; a recorded-but-incomplete one is drift, not
-    // progress.
     readExecutionMeta(db);
   } catch (error) {
     refuseOpenFailure(error, dbPath);

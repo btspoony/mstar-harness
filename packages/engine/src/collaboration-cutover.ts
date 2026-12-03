@@ -397,12 +397,6 @@ const SOURCE_PROJECT_COLUMNS = [
   "id", "title", "description", "relative_path", "lifecycle", "revision", "registered_at", "updated_at", "source_hash",
 ] as const;
 
-/**
- * The one-time conversion of a combined store's project identity: the legacy identity table the
- * retired relocation created, or the project rows its catalog holds. The rows move into the lane's
- * `projects` and are never read again, so this is the only source-side catalog read, and it refuses
- * rather than staging a target whose projects, milestones and issues could not hold their keys.
- */
 function readSourceProjects(db: StoreDb): unknown[][] {
   if (tableExists(db, "catalog_project_identity_legacy")) {
     return readRows(db, "catalog_project_identity_legacy", SOURCE_PROJECT_COLUMNS);

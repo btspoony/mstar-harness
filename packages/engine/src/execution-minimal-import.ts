@@ -1059,9 +1059,6 @@ export async function upgradeStoreMinimal(input: {
 }): Promise<MinimalStoreUpgradeResult> {
   const { context } = input;
   assertOperationId(input.operationId);
-  // The public entry point owns the pre-write readiness gate: the command
-  // surface runs it before its earlier collaboration migration, and a direct
-  // caller must meet the same refusal before any execution state exists.
   await assertNoOpenCompositeReservations(context);
   await assertCollaborationUpgradeReady(context);
   const attestation: MigrationContext["attestation"] =

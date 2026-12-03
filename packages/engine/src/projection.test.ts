@@ -1,28 +1,3 @@
-/**
- * projection.test.ts -- proof for atomic publication and last-good
- * handling (contract §5/§6).
- *
- * Every case runs against the real projection module, the real store modules,
- * the real document reader and the real `node:sqlite` driver in a per-test
- * temporary harness root -- no mocked database.
- *
- * Covered here (publication half; the pure capture lives in
- * projection-sources.test.ts):
- *
- * - the first refresh publishes generation 1 with the projected workflow,
- *   plan, lease and compass rows, and an unchanged refresh publishes
- *   nothing;
- * - a same-size/same-mtime content change publishes a NEW generation and
- *   names the changed key;
- * - a deleted / invalid / inaccessible / changed-during-read declared source
- *   retains the last good generation and reports `stale` with a named
- *   diagnostic; a successful refresh afterwards clears the error;
- * - a first failure reports `unavailable`, never an empty projection;
- * - a clean unregister is a valid source-set change (inactive);
- * - a competing refresh cannot publish an older capture over a newer one;
- * - a rebuild leaves issue revisions and rows untouched;
- * - a format-version bump discards the old generation and rebuilds.
- */
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
@@ -182,7 +157,6 @@ Narrative summary of ${iterationId}.
 `;
 }
 
-/** The iteration's compass document on disk: Git discovery names it. */
 async function seedIteration(f: Fixture, iterationId: string, compass = compassDoc(iterationId)): Promise<void> {
   write(join(f.iterationsDir, iterationId, "delivery-compass.md"), compass);
 }
@@ -269,7 +243,6 @@ Narrative summary of the iteration.
 | Dev complete | 2026-09-20 | pending |
 `;
 
-/** The project identity and the compass document the live source set reads. */
 async function seedStandard(f: Fixture): Promise<void> {
   await registerProjectIdentity(
     f.context,
@@ -316,7 +289,6 @@ async function projectedRows(f: Fixture): Promise<Omit<Projections, "meta">> {
   return rows;
 }
 
-/** Store facts a projection rebuild must never move (issue authority). */
 async function authorityFacts(f: Fixture): Promise<Record<string, unknown>> {
   const handle = await openStore(f.context, "read");
   try {
@@ -937,9 +909,6 @@ describe("projection publication and last-good handling", () => {
         await seedIteration(f, "iter-fork");
       },
     });
-    // The document appeared after the first capture: the publication re-reads
-    // the corpus and publishes the set it actually found, so a document that
-    // exists is never reported current while missing from the generation.
     expect(report.published).toBe(true);
     expect(report.freshness).toBe("current");
     expect(report.sources.map((source) => source.sourceKey)).toContain(
@@ -956,8 +925,6 @@ describe("projection publication and last-good handling", () => {
     expect(first).toMatchObject({ freshness: "current", published: true, generation: 1, diagnostics: [] });
     expect(first.builtAt).toBe(first.checkedAt);
     expect(first.changedKeys).toEqual(first.sources.map((source) => source.sourceKey));
-    // The ACTIVE source set: the execution registry plus the declared compass
-    // (Git discovery declares the compass and the registry; nothing else.)
     expect(first.sources).toHaveLength(2);
     expect(first.sources.map((source) => source.sourceKey).sort()).toEqual([
       "compass:iterations:.mstar/iterations/iter-a/delivery-compass.md",
@@ -1137,8 +1104,6 @@ describe("projection publication and last-good handling", () => {
     expect(first).toMatchObject({ freshness: "current", published: true });
     expect((await projections(f)).compasses.map((compass) => compass.iteration_id)).toEqual(["iter-a"]);
 
-    // Deleting the document is a discovery change, so the next refresh publishes
-    // the corpus as it is now: no retained compass row survives its deletion.
     rmSync(join(f.iterationsDir, "iter-a/delivery-compass.md"), { force: true });
     const after = await refreshProjections(f.context);
     expect(after).toMatchObject({ freshness: "current", published: true, generation: first.generation! + 1, diagnostics: [] });
@@ -1146,10 +1111,6 @@ describe("projection publication and last-good handling", () => {
   });
 
   test("an invalid compass retains the last good generation", async () => {
-    // Disposition: the retired file route's "inaccessible" arm (a read refused
-    // at the OS level) is platform-specific and not reproducible without fault
-    // injection; projection-sources.test.ts covers an unreadable corpus, which
-    // retains the last good generation through this same capture path.
     const f = await fixture("invalid-");
     await seedStandard(f);
     const first = await refreshProjections(f.context);
@@ -1167,8 +1128,6 @@ describe("projection publication and last-good handling", () => {
 
   test("a first failure reports unavailable instead of an empty projection", async () => {
     const f = await fixture("first-failure-");
-    // The iteration corpus cannot be read at all, so the first refresh has
-    // nothing honest to show.
     const elsewhere = join(f.workspace, "outside-iterations");
     mkdirSync(elsewhere, { recursive: true });
     symlinkSync(elsewhere, f.iterationsDir);
@@ -1276,9 +1235,6 @@ describe("projection publication and last-good handling", () => {
       } finally {
         handle.close();
       }
-      // The capture refuses: a store whose recorded generation predates the
-      // projection schema has no table to project into, and the recovery names
-      // the upgrade verb instead of projecting nothing.
       const actualError = await refreshProjections(f.context).then(() => null, (error: unknown) => error);
       expect(existsSync(join(f.harness, "store.db"))).toBe(true);
       expect(actualError).toMatchObject({

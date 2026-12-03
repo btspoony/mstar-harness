@@ -73,7 +73,6 @@ describe("freezeGitInputs", () => {
     expect(freezeGitInputs(root, ["docs/spec.md"])).toEqual(frozen);
     expect(frozen.commit).toBe(first);
 
-    // The same path over different committed bytes must pin differently.
     const second = commitAll(root);
     const later = freezeGitInputs(root, ["docs/spec.md"]);
     expect(later.commit).toBe(second);
@@ -101,8 +100,6 @@ describe("freezeGitInputs", () => {
     expect(pin.inputs.map((input) => input.path)).toEqual(["docs/link.md", "docs/target.md"]);
     expect(pin.inputs[0]?.sha256).not.toBe(pin.inputs[1]?.sha256);
 
-    // Repointing the working-tree symlink changes no committed object, so the
-    // frozen pin is the same replay.
     rmSync(join(root, "docs/link.md"));
     write(root, "docs/elsewhere.md", "# Elsewhere\n");
     symlinkSync("elsewhere.md", join(root, "docs/link.md"));
@@ -158,10 +155,7 @@ describe("freezeGitInputs", () => {
 
     const canonical = freezeGitInputs(root, ["docs/b.md", "docs/a.md"]);
     expect(freezeGitInputs(alias, ["docs/a.md", "docs/b.md"])).toEqual(canonical);
-    // An absolute input under the alias spelling is rewritten to the checkout,
-    // not refused.
     expect(freezeGitInputs(alias, [join(alias, "docs/b.md"), join(alias, "docs/a.md")])).toEqual(canonical);
-    // An absolute input already under the canonical root stays as written.
     expect(freezeGitInputs(alias, [join(root, "docs/a.md"), "docs/b.md"])).toEqual(canonical);
   });
 
@@ -173,8 +167,6 @@ describe("freezeGitInputs", () => {
     const alias = join(ROOT, "alias-subdir-link");
     symlinkSync(root, alias);
 
-    // `root` is alias/docs, so the checkout alias is derived from it: an
-    // absolute path under alias/other is still this checkout.
     const pin = freezeGitInputs(join(alias, "docs"), [join(alias, "other/spec.md"), "spec.md"]);
     expect(pin.inputs.map((input) => input.path)).toEqual(["docs/spec.md", "other/spec.md"]);
     expect(pin).toEqual(freezeGitInputs(root, ["docs/spec.md", "other/spec.md"]));
@@ -254,8 +246,6 @@ describe("verifyGitInputPin", () => {
     expect(older.sha256).not.toBe(newer.sha256);
     expect(verifyGitInputPin(root, second)).toEqual({ state: "ok" });
 
-    // Pairing the newer commit with the older blob hash is drift, and a path
-    // the newer commit does not hold is missing.
     const drifted: GitInputPin = {
       commit: second.commit,
       inputs: [

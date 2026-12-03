@@ -279,7 +279,6 @@ export type BackupReceipt = {
   revision: number;
   authorityState: "staged" | "active";
   schemaVersion: number;
-  /** The execution identity of the copy; `null` when it carries no execution authority. */
   execution: BackupExecutionMeta | null;
   counts: {
     issues: number;
@@ -333,7 +332,6 @@ export type RetiredRegister = {
   archivedPath: string;
 };
 
-/** The reviewed index section a legacy import proposes to retire. */
 type RetirementSectionSource = {
   rootKind: StoreRootKind;
   relativePath: string;
@@ -467,12 +465,6 @@ function countsOf(db: StoreDb): BackupReceipt["counts"] {
   return counts;
 }
 
-/**
- * Read the execution identity of a COPY (§8 "read metadata from the backup
- * itself"). The single base schema always carries the execution tables, so a
- * copy that records it must hold a well-formed singleton; a copy from another
- * generation is refused earlier by the schema check.
- */
 function readExecutionMetaOfCopy(db: StoreDb): BackupExecutionMeta {
   const row = db
     .prepare(
@@ -668,16 +660,6 @@ function assertCopyIsConsistent(db: StoreDb, backupPath: string): void {
   }
 }
 
-/**
- * §8 "schema/migration checksums": the copy must record exactly THIS build's
- * migration set — the same version ids and recorded names, in the same order.
- * Execution schema is disposable and was reset in place, so an earlier
- * generation can carry the same version id under another name; the name is the
- * discriminator that refuses it. A copy recording a migration this engine does
- * not have was written by a newer build, and neither is accepted, so
- * `store_id` equality alone can never make a foreign or future file look like
- * this store's recovery point.
- */
 function assertCopySchemaIsThisBuild(db: StoreDb, backupPath: string): void {
   const rows = db
     .prepare("select version, name from schema_version order by version")
@@ -778,20 +760,6 @@ function defaultBackupPath(context: StoreContext, meta: LiveMeta, label?: string
   return join(dirname(storeDbPath(context)), "archived", "store-migration", "backups", name);
 }
 
-/**
- * Take (or, for the activation resume path, re-verify) one consistent backup.
- *
- * The copy is ONE native `VACUUM INTO` statement on the live store's own
- * connection — never inside a transaction, never a rename, and without any
- * frozen or quiesced window — so it is one committed generation of the store
- * whatever a concurrent writer commits before or after it. Every fact the
- * receipt records is then read from the image itself (`inspectBackupCopy`):
- * identity, epoch, revision, authority state, schema version, execution
- * identity and row counts. A differently timed live read or
- * row-count snapshot is never compared against the copy, so a real concurrent
- * writer can neither make a coherent copy falsely mismatched nor make the
- * receipt describe a generation the bytes do not hold.
- */
 async function takeVerifiedBackup(
   context: StoreContext,
   options: { out?: string; label?: string; reuseMatchingIdentity: boolean },
@@ -1361,11 +1329,6 @@ export async function backupRepositoryStores(
   context: StoreContext,
   options: {
     out: string;
-    /**
-     * Test-only synchronization seam: it runs after both private images exist
-     * and have been verified, and before the after-copy authority reads. The
-     * default is a no-op.
-     */
     hooks?: { afterImage?: () => void | Promise<void> };
   },
 ): Promise<RepositoryBackupReceipt> {
@@ -1434,8 +1397,6 @@ export async function backupRepositoryStores(
       throw error instanceof StoreError ? error : incompletePair(`The collaboration image could not be verified (${messageOf(error)}).`);
     });
 
-    // Deterministic test seam: both images are taken and verified, the
-    // after-copy authority reads have not run yet.
     await options.hooks?.afterImage?.();
 
     const executionAfter = await openStore(context, "read").then((handle) => {
@@ -2158,9 +2119,6 @@ export async function restoreCollaborationBackup(
       `The collaboration image at ${collaborationImagePath} does not describe the generation the manifest records.`,
     );
   }
-  // A pre-v8 lane is converted by the lane's own migration ladder during the
-  // restore; the execution base schema no longer carries a catalog home, so
-  // there is no cross-image catalog version to compare.
   assertNoPreparedCompositeOnImage(executionImagePath, { ledgerRequired: true });
   assertCausalBoundary(supplied, collaborationInspection, executionCopy);
 
@@ -4230,8 +4188,6 @@ export async function retireStoreSources(
   const meta = lane.authority;
 
   const registers = manifest.retirement.registers;
-  // Document catalogs are read from Git now, so a reviewed import retires its
-  // register files only; there is no catalog index section to retire.
   const sections: readonly RetirementSectionSource[] = [];
   const archiveDir = join(dirname(storeDbPath(context)), "archived", "store-migration", activationReceipt.applyManifestHash);
   const ledgerPath = join(archiveDir, "ledger.json");

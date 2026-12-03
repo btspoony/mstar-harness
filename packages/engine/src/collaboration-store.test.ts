@@ -1463,7 +1463,6 @@ async function bindLaneForLadder(context: StoreContext): Promise<void> {
   });
 }
 
-/** The upgrade needs an execution store beside the lane and a finalized binding on it; the catalog is gone. */
 async function bindLaneForUpgrade(context: StoreContext): Promise<void> {
   if (!existsSync(storeDbPath(context))) {
     const handle = await initializeStore(context);
@@ -2406,11 +2405,6 @@ function positiveCheck(overrides: Partial<ScopeCheck> = {}): ScopeCheck {
   };
 }
 
-/**
- * Retained legacy evidence: the document-catalog wire members a predecessor
- * admitted. Nothing produces them now, but a cache that already holds them is
- * still inspected, so the fixtures state the shape explicitly.
- */
 const LEGACY_CATALOG_ENTITIES = [
   { kind: "project", id: "fixture-project", title: "Fixture project", description: null, documentKind: null, lifecycle: "active", revision: 1 },
   { kind: "plan", id: "plan-1", title: "Plan one", description: "d", documentKind: null, lifecycle: "active", revision: 1 },
@@ -5506,8 +5500,6 @@ describe("remote outbox lifecycle", () => {
     });
     expect(() => remoteProjectListItem(view, SECOND_PROJECT.localProjectId)).toThrow(/\[remote\.scope-mismatch\]/);
 
-    // The identity is provider evidence: a cached observation that carries none
-    // proves no identity, and the read never invents one from the project id.
     const lane = new DatabaseSync(cache.dbPath);
     try {
       const row = lane.prepare("select snapshot_json from remote_observations where project_key = ? limit 1").get(
@@ -5528,8 +5520,6 @@ describe("remote outbox lifecycle", () => {
     expect(remoteProjectList(withoutIdentity).items).toEqual([
       { projectId: SELECTED_PROJECT.localProjectId, project: null, openIssues: 1 },
     ]);
-    // A single-row read has no identity row to answer: `null`, never an
-    // invented one.
     expect(remoteProjectListItem(withoutIdentity, SELECTED_PROJECT.localProjectId)).toBeNull();
   });
 
@@ -6525,7 +6515,6 @@ function compositeKeyOf(context: StoreContext, operationId: string): {
   }
 }
 
-/** The current observation revision and selector commit of the fixture project. */
 function observationState(dbPath: string): { revision: number; selectorCommit: string } {
   const db = new DatabaseSync(dbPath);
   try {
@@ -6542,7 +6531,6 @@ function observationState(dbPath: string): { revision: number; selectorCommit: s
   }
 }
 
-/** Record one Git pin on the remote workflow's plan input row. */
 function setExecutionPin(context: StoreContext, planId: string, pin: unknown): void {
   const db = new DatabaseSync(storeDbPath(context));
   try {
@@ -6637,8 +6625,6 @@ describe("remote composite flows", () => {
       session: workflow.session,
     };
 
-    // The provider lane is unavailable, so the reservation is retained with NO
-    // frozen provider intent: the pre-freeze failure is not durability.
     const lane = new DatabaseSync(cache.dbPath);
     lane.exec("begin immediate");
     let interrupted: { code?: string };
@@ -6651,7 +6637,6 @@ describe("remote composite flows", () => {
     expect(interrupted.code).toBe("collaboration.operation-partial");
     expect(outboxRows(cache.dbPath)).toHaveLength(0);
 
-    // The pin becomes unprovable before the retry: no new intent may be frozen.
     setExecutionPin(cache.context, workflow.planId, { commit: "f".repeat(40), inputs: [] });
     const refused = await refusalOf(() => residualAddExecutionPlan(execution, request));
     expect(refused.code).toBe("execution.input-pin-conflict");
@@ -6676,8 +6661,6 @@ describe("remote composite flows", () => {
     const outboxId = remoteCompositeEntryOperationId(compositeKeyOf(cache.context, "residual-remote-durable"), 0);
     expect(outboxStateOf(cache.dbPath, outboxId)).toBe("enqueued");
 
-    // The frozen provider intent is durable: recovery finalizes it as-is even
-    // though the execution pin is no longer provable, and it is never re-frozen.
     setExecutionPin(cache.context, workflow.planId, { commit: "f".repeat(40), inputs: [] });
     await confirmIntent(cache, outboxId, "77777777-7777-4777-8777-777777777777");
     const completed = await residualAddExecutionPlan(execution, request);
@@ -6699,8 +6682,6 @@ describe("remote composite flows", () => {
       session: workflow.session,
     };
 
-    // Interrupt the second child's freeze: the reservation keeps one durable
-    // intent and one absent child.
     let admissions = 0;
     setRemoteReplayAdmissionGapForTest(() => {
       admissions += 1;
@@ -6719,13 +6700,11 @@ describe("remote composite flows", () => {
     expect(outboxRows(cache.dbPath).map((row) => row.operation_id)).toEqual([first]);
     expect(outboxStateOf(cache.dbPath, first)).toBe("enqueued");
 
-    // The durable first child must not authorize freezing its absent sibling.
     setExecutionPin(cache.context, workflow.planId, { commit: "f".repeat(40), inputs: [] });
     const refused = await refusalOf(() => residualAddExecutionPlan(execution, request));
     expect(refused.code).toBe("execution.input-pin-conflict");
     expect(outboxRows(cache.dbPath).map((row) => row.operation_id)).toEqual([first]);
 
-    // A provable pin lets the same reservation freeze only the absent child.
     setExecutionPin(cache.context, workflow.planId, { commit: cache.commit, inputs: [] });
     const resumed = await refusalOf(() => residualAddExecutionPlan(execution, request));
     expect(resumed.code).toBe("collaboration.operation-partial");
@@ -6752,11 +6731,8 @@ describe("remote composite flows", () => {
     const second = remoteCompositeEntryOperationId(key, 1);
     expect(outboxRows(cache.dbPath)).toHaveLength(2);
 
-    // Every child is durable: the whole batch is recovered and finalized as-is.
     setExecutionPin(cache.context, workflow.planId, { commit: "f".repeat(40), inputs: [] });
     await confirmIntent(cache, first, "77777777-7777-4777-8777-777777777777");
-    // Confirming one child invalidates the project base, so the second dispatch
-    // runs on the next observation a host would record before sending.
     const state = observationState(cache.dbPath);
     await ingestRemoteObservation(
       cache.context,

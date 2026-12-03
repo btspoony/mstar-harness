@@ -36,13 +36,6 @@ async function fixture(name: string): Promise<{ harnessDir: string; context: Sto
   };
 }
 
-/**
- * The registration input the single ACTIVE seam accepts: the workflow identity,
- * not the retired journaled FILE-form request. `registerShippedExecution`
- * derives the root creation token internally and commits through
- * `commitExecutionRegistration`, so the fixture no longer plants a
- * status.json/snapshot write.
- */
 function workflowInput(harnessDir: string, planId: string) {
   return {
     kind: "plan" as const,
@@ -71,8 +64,6 @@ describe("coordinator-bound execution registration (ACTIVE seam)", () => {
     });
 
     expect(receipt).toEqual({ operationId: "op-coordinator", workflowId: "wf-coordinator" });
-    // The committed registration is readable from the ACTIVE authority, and the
-    // root token advanced past the one the registration presented.
     const state = await readExecutionState(context);
     expect(state.data.workflows.map((entry) => entry.state.id)).toEqual(["wf-coordinator"]);
     expect(state.token).not.toEqual(expected);
@@ -93,9 +84,6 @@ describe("coordinator-bound execution registration (ACTIVE seam)", () => {
     };
     await registerShippedExecution(execution, input);
 
-    // A second identical request replays through `readOperationReplay` instead
-    // of committing twice — even though `expected` is now the token its own
-    // first attempt already advanced past.
     await expect(registerShippedExecution(execution, input)).resolves.toEqual({
       operationId: "op-coordinator-progress",
       workflowId: "wf-coordinator",

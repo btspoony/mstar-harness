@@ -498,12 +498,6 @@ export {
 } from "./document-frontmatter.js";
 export type { DocumentField, DocumentFieldType, DocumentKind, DocumentSchema } from "./document-schema.js";
 export { documentSchema, validateDocumentFrontmatter } from "./document-schema.js";
-// Git-backed document discovery: the corpus roots are read directly and metadata
-// is derived from the path and frontmatter, so no registration or cache stands
-// between a document and its listing. `document-schema.ts` already exports its
-// own `DocumentKind` (plan/assignment/sdd-brief/pm-acceptance), so this entry
-// names the corpus vocabulary `CorpusDocumentKind`; documents.ts keeps the
-// brief's `DocumentKind` name for direct module imports.
 export type {
   DocumentDetail,
   DocumentErrorCode,
@@ -515,9 +509,6 @@ export type {
   ListDocumentsOptions,
 } from "./documents.js";
 export { DOCUMENT_KIND_NAMES, DocumentError, getDocument, listDocuments } from "./documents.js";
-// Git input pins: a prepared execution freezes one commit, the
-// repository-relative path of each input and the SHA-256 of its blob, so a
-// later edit is verifiable drift instead of silently substituted bytes.
 export type { GitInputPin, GitInputPinCheck, GitInputPinErrorCode, GitInputRef } from "./git-input-pin.js";
 export { GitInputPinError, freezeGitInputs, readGitInputPin, verifyGitInputPin } from "./git-input-pin.js";
 export {
@@ -1093,14 +1084,6 @@ export {
   type RegistrationWorkflow,
 } from "./execution-registration-request.js";
 export { registerShippedExecution } from "./execution-registration.js";
-// Section 7 the ACTIVE registration route: the ONE verb that publishes the
-// execution lifecycle it registers — header, registry membership, plan rows,
-// sealed frozen inputs and the operation receipt. `registerShippedExecution`
-// (execution-registration.ts) composes onto the atomic
-// `commitExecutionRegistration`, deriving the root creation token internally;
-// identity is transport-resolved. No document registry, delta, binding or
-// revision is written: `prepare` freezes Git inputs and documents are read from
-// Git directly.
 export { commitExecutionRegistration } from "./execution-registration.js";
 // §5 the single source READ adapter: one read transaction, an exact
 // workflow/plan address and the token of the scope that was actually read

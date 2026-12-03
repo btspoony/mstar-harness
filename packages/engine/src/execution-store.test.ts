@@ -250,7 +250,6 @@ function session(db: StoreDb, input: { sessionId: string; state?: string; epoch:
   ).run(input.sessionId, input.epoch, input.state ?? "active", TS);
 }
 
-
 describe("execution-schema: append-only coverage migration", () => {
   describe("migration identity", () => {
     test("keeps the applied v1\u2013v3 checksums unchanged", () => {
@@ -733,7 +732,6 @@ describe("execution-tokens: \u00A73.1 canonical value form and version tokens", 
  * C2 — one-transaction ownership and the empty execution initializer (§3/§4.1)
  * ------------------------------------------------------------------------ */
 
-/** A complete frozen Git input for the read cases. */
 const FROZEN_PIN = {
   commit: "a".repeat(40),
   inputs: [{ path: "docs/specs/spec.md", sha256: "b".repeat(64) }],
@@ -1438,7 +1436,6 @@ describe("execution-read: the branch-doc projection refuses the rows it does rea
  * C3 — workflow creation, sealed inputs and the authoritative read (§3)
  * ------------------------------------------------------------------------ */
 
-/** Plans are discovered from Git now: a creation binds no catalog row. */
 async function registerPlan(_context: StoreContext, _planId: string, _title?: string): Promise<number> {
   return 1;
 }

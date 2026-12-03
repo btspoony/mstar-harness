@@ -66,11 +66,6 @@ import { createFsStore, setArtifactStore } from "../src/store.js";
 
 const ENV_KEY = "MSTAR_HARNESS_DIR";
 
-/**
- * `scaffoldHarness` defers the default project registration to the
- * collaboration authority: a staged or uninitialized store is never activated
- * by the scaffold. Tests pin the filesystem store to the harness being created.
- */
 afterEach(() => {
   setArtifactStore(undefined);
 });
@@ -1504,8 +1499,6 @@ describe("scaffoldHarness", () => {
       setArtifactStore(createFsStore(context.harnessDir));
       await scaffoldHarness(root);
 
-      // `registerScaffoldProject` defers when the collaboration identity cannot
-      // be resolved: it leaves the store staged and writes no project row.
       const staged = await openStore(context, "read");
       expect(readStoreAuthority(staged.db).authorityState).toBe("staged");
       staged.close();
@@ -1519,33 +1512,22 @@ describe("scaffoldHarness", () => {
 
   test("registers _default through the collaboration lane while the execution store stays staged", async () => {
     const root = tmpRoot("path-scaffold-active-lane-");
-    // The declared repo identity puts the collaboration lane under the user
-    // home; that home is a temp directory for the whole case, so the lane is
-    // created and dropped inside the fixture and never in the real home.
     const home = tmpRoot("path-scaffold-active-lane-home-");
     const homeSpy = spyOn(nodeOs, "homedir").mockImplementation(() => home);
     const context = { harnessDir: resolve(root, ".mstar") };
     try {
-      // The declared repo identity is what resolves the collaboration lane, and
-      // it is read from a checkout Git can name — so the fixture is a repo.
       git(["init", "-q"], root);
       writeFileSync(join(root, ".mstarc"), "[collaboration]\nmode=local\nrepo_id=path-scaffold-active-lane\n", "utf8");
       mkdirSync(context.harnessDir, { recursive: true });
       const initialized = await initializeStore(context);
       initialized.close();
-      // An ACTIVE collaboration lane holding no projects: the authority that
-      // answers "is `_default` registered" exists and starts empty.
       await ensureCollaborationAuthority(context);
-      // Stage only the execution store.
       const handle = await openStore(context, "write");
       handle.db.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
       handle.close();
       setArtifactStore(createFsStore(context.harnessDir));
       await scaffoldHarness(root);
 
-      // Project identity is collaboration-owned: with that lane ACTIVE the
-      // scaffold registers `_default` there even though the execution store is
-      // staged, and it never activates that staged store on the way.
       const staged = await openStore(context, "read");
       expect(readStoreAuthority(staged.db).authorityState).toBe("staged");
       staged.close();

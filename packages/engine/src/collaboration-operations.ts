@@ -580,7 +580,6 @@ function readEffect(db: StoreDb, key: CompositeKey): { requestHash: string; outc
   return { requestHash, outcome: { kind: "committed", receipt: parsed.receipt as unknown as CollaborationEffectReceipt } };
 }
 
-/** Whether this operation's collaboration effect is already committed (a resume that only finalizes). */
 async function compositeEffectCommitted(context: StoreContext, key: CompositeKey): Promise<boolean> {
   const handle = await openCollaborationStore(context, "read");
   try {
@@ -925,11 +924,6 @@ export function remoteCompositePreparationPartial(
 export type CollaborationCompositeEffects<T> = Readonly<{
   apply(handle: CollaborationStoreHandle): string;
   finalize(tx: ExecutionTransaction, receipt: CollaborationEffectReceipt): T;
-  /**
-   * Proof of an admitted execution fact before a NOT-yet-committed effect is
-   * applied. It is never consulted for a committed effect (that is only
-   * finalization) or for a served receipt replay.
-   */
   verify?(): void;
   remote?(context: StoreContext, intent: CompositeIntent): Promise<RemoteIntent | readonly RemoteIntent[] | null>;
   remoteIds?(intent: CompositeIntent): readonly string[];
@@ -1146,13 +1140,6 @@ function outstandingRecovery(entry: RemoteIntent, leaf: RemoteIntentRead | undef
   );
 }
 
-/**
- * Whether EVERY identity this composite would freeze already holds a durable
- * remote intent. Only an entirely durable batch is recovery; one durable child
- * never authorizes freezing its absent siblings. An unreadable lane or an empty
- * identity list proves nothing either way, so both report not durable: the
- * freeze attempt itself surfaces the real failure.
- */
 async function remoteIntentsAllFrozen(
   context: StoreContext,
   operationIds: readonly string[],
@@ -1188,11 +1175,6 @@ async function runRemoteComposite<T>(
         `checkout. The reservation is retained; nothing was applied.`,
     });
   }
-  // A retained reservation alone does not prove a provider intent is durable:
-  // it may have failed BEFORE freezing, or after freezing only SOME children of
-  // a batch. The proof therefore runs unless the WHOLE batch is already durable;
-  // a durable child never authorizes freezing its absent siblings. A fully
-  // durable batch is recovered and finalized as-is, never re-frozen.
   if (effects.verify !== undefined && !(await remoteIntentsAllFrozen(context, effects.remoteIds?.(intent) ?? []))) {
     effects.verify();
   }
@@ -1493,9 +1475,6 @@ export async function runCollaborationComposite<T>(
   effects: CollaborationCompositeEffects<T>,
 ): Promise<T> {
   if (resolveCollaborationLocation(context).mode === "remote") return runRemoteComposite(context, intent, effects);
-  // A reservation alone does not prove the effect committed: an interrupted
-  // retry must still prove what the caller promised before it applies. A
-  // committed effect (or declined record) is only finalized and never re-applied.
   if (effects.verify !== undefined && !(await compositeEffectCommitted(context, intent.key))) effects.verify();
   let effect: EffectOutcome;
   try {

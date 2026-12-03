@@ -152,8 +152,6 @@ describe("restore refuses an incomplete recovery point", () => {
     const out = join(context.harnessDir, "archived", "point.db");
     await backupStore(context, { out });
 
-    // The image is still SQLite-consistent, but the base schema always carries
-    // the intent ledger: without it a restore would delete live reservations.
     const copy = new DatabaseSync(out);
     try {
       copy.exec("drop table execution_collaboration_intents");
@@ -315,7 +313,6 @@ async function epochOf(context: StoreContext): Promise<number> {
   }
 }
 
-/** One-shot gate: a test parks the restore and releases it when ready. */
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void;
   const promise = new Promise<void>((r) => {
@@ -376,8 +373,6 @@ describe("restore admission and image integrity", () => {
       handle.close();
     }
 
-    // The supported retry is a fresh preview: the competitor's work is disclosed
-    // as loss, and the restore then replaces it deliberately.
     const current = await previewExecutionRestore(context, out);
     const receipt = await restoreExecutionBackup(context, { preview: current, operator: "operator", authorization: "test" });
     expect(receipt.epoch).toBe(Math.max(liveEpoch, current.backupEpoch) + 1);
@@ -437,8 +432,6 @@ insert into execution_workflows(workflow_id, revision, state_json, created_at, u
     });
     const preview = await previewExecutionRestore(context, out);
 
-    // A regular file where the operator-facing copy directory belongs: the
-    // durable store receipt still commits, and the API must report success.
     mkdirSync(join(context.harnessDir, "archived", "store-migration"), { recursive: true });
     writeFileSync(join(context.harnessDir, "archived", "store-migration", "recovery"), "blocked\n");
 

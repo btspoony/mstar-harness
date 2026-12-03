@@ -531,11 +531,6 @@ function verificationBatch(value: unknown): VerificationBatch {
   };
 }
 
-/**
- * note: The provider-backed project identity one observation carries: a title, an
- * optional description and the closed lifecycle vocabulary. It is evidence of what
- * the provider says, never a local registration.
- */
 function projectIdentity(value: unknown, path: string): RemoteProjectIdentityRecord {
   const body = record(value, path);
   allowOnly(body, path, ["title", "description", "lifecycle"]);

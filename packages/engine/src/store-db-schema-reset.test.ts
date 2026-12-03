@@ -77,7 +77,6 @@ describe("fresh execution base schema", () => {
       for (const table of tables) {
         expect(columnNames(db, table).filter((column) => column.toLowerCase().includes("catalog"))).toEqual([]);
       }
-      // The prepared-plan pin is a Git pin column, never a catalog pin.
       expect(columnNames(db, "execution_inputs")).toContain("input_pin_json");
       expect(columnNames(db, "projection_plans")).not.toContain("catalog_pin_revision");
       expect(columnNames(db, "collaboration_cutover")).not.toContain("source_catalog_revision");
@@ -102,7 +101,6 @@ describe("fresh execution base schema", () => {
       expect(intents.sql).not.toContain("execution-register");
       expect(intents.sql).not.toContain("execution-import");
 
-      // Migration 23's effort estimate replaced the calendar target.
       expect(columnNames(db, "project_milestones")).toContain("effort_sessions");
       expect(columnNames(db, "project_milestones")).not.toContain("target");
     } finally {
@@ -141,7 +139,6 @@ describe("fresh execution base schema", () => {
       expect(uniqueIndexes("issues")).toContain("issues_external_identity");
       expect(indexes("issues")).toContain("issues_milestone_disposition");
 
-      // Retained non-catalog columns that later consumers rely on.
       expect(columnNames(db, "issue_sync_state")).toEqual(
         expect.arrayContaining(["pending_target", "last_request_hash", "last_kind_label"]),
       );

@@ -619,9 +619,7 @@ export function assertExecutionInputPin(root: string, pin: GitInputPin): void {
   });
 }
 
-/** The row fields contract §1 freezes as the execution input selection. */
 const FROZEN_ROW_FIELDS: readonly string[] = ["id", "plan_id", "title", "file"];
-/** The `metadata` keys naming the documents a prepared execution pins alongside the plan file. */
 const FROZEN_METADATA_FIELDS: readonly string[] = ["primary_spec", "spec_refs", "iteration_compass", "iteration_refs"];
 
 /**

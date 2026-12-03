@@ -90,7 +90,6 @@ type Fixture = {
   caller: ExecutionCaller;
 };
 
-/** An ACTIVE, empty execution authority. */
 async function activeFixture(label: string): Promise<Fixture> {
   const workspace = mkdtempSync(join(ROOT, `${label}-`));
   const harnessRoot = join(workspace, ".mstar");
@@ -109,11 +108,6 @@ async function activeFixture(label: string): Promise<Fixture> {
   };
 }
 
-/**
- * The plan document a reviewed registration selects: its `plan_id` header is
- * the identity authority the resolver proves, and its first heading is the
- * title authority the declared title must state.
- */
 function writePlanDocument(harnessDir: string, planId: string, title: string): void {
   const file = join(harnessDir, "plans", `${planId}.md`);
   mkdirSync(dirname(file), { recursive: true });
@@ -121,12 +115,6 @@ function writePlanDocument(harnessDir: string, planId: string, title: string): v
 `));
 }
 
-/**
- * The reviewed delivery compass a registration is proven against: the full
- * mstar-iteration §1.3 field set, declared for THIS iteration. Registration
- * refuses a pointer that names anything else, so every iteration fixture states
- * one.
- */
 function writeReviewedCompass(harnessDir: string, iterationId: string, relativePath = "delivery-compass.md"): string {
   const file = join(harnessDir, relativePath);
   mkdirSync(dirname(file), { recursive: true });
@@ -144,7 +132,6 @@ function writeReviewedCompass(harnessDir: string, iterationId: string, relativeP
   return relativePath;
 }
 
-/** One plan registration request, exactly as a reviewed caller supplies it. */
 type PlanRegistrationRequest = Omit<RegistrationRequest, "workflow"> & {
   workflow: { kind: "plan"; workflowId: string; options: RegisterPlanWorkflowOptions };
 };
@@ -236,7 +223,6 @@ async function all<T>(context: StoreContext, sql: string): Promise<T[]> {
   }
 }
 
-/** Write one fixture row the retired journal would own, on a real handle. */
 async function fixtureWrite(context: StoreContext, sql: string, ...params: Array<string | number | null>): Promise<void> {
   const handle = await openStore(context, "write");
   try {
@@ -246,7 +232,6 @@ async function fixtureWrite(context: StoreContext, sql: string, ...params: Array
   }
 }
 
-/** The exact registration footprint: execution rows only, compared as one value. */
 async function footprint(context: StoreContext): Promise<Record<string, unknown>> {
   return (
     (await one<Record<string, unknown>>(
@@ -296,9 +281,6 @@ async function refusalOf(run: () => Promise<unknown>): Promise<{ code: string; m
 
 describe("execution-registration", () => {
   test("execution-registration-publishes-the-verb-verbatim-on-the-engine-surface", () => {
-    // The published name this route adds, pinned at the type level: a consumer
-    // that reaches the engine entry point gets this verb, never a second
-    // implementation with its own guarantees.
     const surface: (
       context: ExecutionContext,
       request: RegistrationRequest & { expected: ExecutionToken },
@@ -311,8 +293,6 @@ describe("execution-registration", () => {
 
     const receipt = await registerPlanWorkflow(fixture, "op-rows-only");
     expect(receipt).toEqual({ operationId: "op-rows-only", workflowId: WORKFLOW_ID });
-    // Exactly one lifecycle, one plan row, one sealed input, one receipt — and
-    // one store-revision advance for the whole transaction.
     expect(await footprint(fixture.context)).toEqual({
       root_revision: 2,
       store_revision: 1,
@@ -323,8 +303,6 @@ describe("execution-registration", () => {
       operations: 1,
     });
     const sealed = await sealedInput(fixture.context, PLAN_ID);
-    // A creation seals the input selection and its hash; the Git pin is
-    // `prepare`'s, never registration's.
     expect(sealed?.input_pin_json).toBeNull();
     expect(sealed?.input_hash).toMatch(/^[a-f0-9]{64}$/);
     expect(noJsonRegistrationFiles(fixture.workspace)).toBe(true);
@@ -359,8 +337,6 @@ describe("execution-registration", () => {
     });
     const rowId = `${iterationId}-plan`;
     const sealed = await sealedInput(fixture.context, rowId, iterationId);
-    // The sealed input is the FROZEN_ROW_FIELDS selection of the row, not its
-    // stored state: status is execution authority and is never hashed.
     expect(JSON.parse(String(sealed?.input_json))).toMatchObject({
       plan_id: rowId,
       id: rowId,
@@ -482,17 +458,12 @@ describe("execution-registration", () => {
     const committed = await registerShippedExecution(context, { ...shipped, expected: fixture.rootToken });
     const accepted = await footprint(fixture.context);
 
-    // The reviewed documents are removed after the commit: the recorded
-    // operation still replays its receipt instead of re-proving documents the
-    // committed intent already proved (I-000868).
     rmSync(join(fixture.context.harnessDir, "delivery-compass.md"));
     rmSync(join(fixture.context.harnessDir, "plans", `${iterationId}-plan.md`));
     expect(await registerShippedExecution(context, { ...shipped, expected: fixture.rootToken })).toEqual(committed);
     expect(await commitExecutionRegistration(context, { ...request, expected: fixture.rootToken })).toEqual(committed);
     expect(await footprint(fixture.context)).toEqual(accepted);
 
-    // A NEW operation id against the missing documents is still refused, and
-    // the refusal writes nothing.
     const refusal = await refusalOf(() =>
       registerShippedExecution(context, { ...shipped, operationId: "op-deleted-docs-new" }),
     );
@@ -508,9 +479,6 @@ describe("execution-registration", () => {
     const committed = await registerShippedExecution(context, { ...shipped, expected: fixture.rootToken });
     const accepted = await footprint(fixture.context);
 
-    // The lost-response retry arrives after the selected plan document was
-    // removed: the recorded operation still returns its receipt instead of
-    // re-proving a document the committed intent already proved (I-000868).
     rmSync(join(fixture.context.harnessDir, "plans", `${PLAN_ID}.md`));
     expect(await registerShippedExecution(context, { ...shipped, expected: fixture.rootToken })).toEqual(committed);
     expect(
@@ -521,8 +489,6 @@ describe("execution-registration", () => {
     ).toEqual(committed);
     expect(await footprint(fixture.context)).toEqual(accepted);
 
-    // A NEW operation id has no receipt to replay, so it must still prove the
-    // document: the missing file refuses and nothing is written.
     const refusal = await refusalOf(() =>
       registerShippedExecution(context, { ...shipped, operationId: "op-plan-document-deleted-new" }),
     );
@@ -538,15 +504,10 @@ describe("execution-registration", () => {
     const committed = await registerShippedExecution(context, { ...shipped, expected: fixture.rootToken });
     const accepted = await footprint(fixture.context);
 
-    // The document is rewritten after the commit: the committed operation still
-    // replays, because the H1 constraint belongs to new registrations only.
     writePlanDocument(fixture.context.harnessDir, PLAN_ID, "A rewritten heading");
     expect(await registerShippedExecution(context, { ...shipped, expected: fixture.rootToken })).toEqual(committed);
     expect(await footprint(fixture.context)).toEqual(accepted);
 
-    // A NEW operation id against that document is refused as the title
-    // constraint, and it is reported BEFORE the stale root token the retry
-    // still carries (the repair restates the request, not the token).
     const refusal = await refusalOf(() =>
       registerShippedExecution(context, { ...shipped, operationId: "op-plan-document-changed-new", expected: fixture.rootToken }),
     );
@@ -568,9 +529,6 @@ describe("execution-registration", () => {
       { ...withProjects, expected: fixture.rootToken },
     );
 
-    // The execution snapshot is the authority for the declared project set, so
-    // every id must be persisted here and readable through the public state
-    // read.
     const state = await readExecutionState(fixture.context);
     const snapshot = state.data.workflows.find((workflow) => workflow.state.id === iterationId)?.state;
     expect(snapshot?.project).toBe("engine");
@@ -645,14 +603,11 @@ describe("execution-registration", () => {
     const committed = await commitExecutionRegistration(context, { ...request, expected: fixture.rootToken });
     const accepted = await footprint(fixture.context);
 
-    // Deleting the target leaves the committed alias DANGLING: the retry's
-    // identity is its own spelling, and both producers replay the receipt.
     rmSync(compassPath);
     expect(await commitExecutionRegistration(context, { ...request, expected: fixture.rootToken })).toEqual(committed);
     expect(await registerShippedExecution(context, { ...shipped, expected: fixture.rootToken })).toEqual(committed);
     expect(await footprint(fixture.context)).toEqual(accepted);
 
-    // A NEW operation id against the dangling alias is still refused.
     const refusal = await refusalOf(() =>
       registerShippedExecution(context, { ...shipped, operationId: "op-iteration-compass-alias-replay-new" }),
     );
@@ -706,9 +661,6 @@ describe("execution-registration \u2014 recovery-first registration", () => {
       await commitExecutionRegistration({ ...fixture.context, caller: fixture.caller }, { ...sparse, expected: fixture.rootToken }),
     ).toMatchObject({ workflowId: WORKFLOW_ID });
 
-    // The row the DB holds IS the published derivation of the selected document
-    // — this route composes it, it does not read the caller's fields a second
-    // time.
     const derived = derivePlanRegistration({ harnessDir: fixture.context.harnessDir, plan: selection });
     const row = await one<{ state_json: string }>(
       fixture.context,
@@ -741,8 +693,6 @@ describe("execution-registration \u2014 recovery-first registration", () => {
       { ...request, expected: fixture.rootToken },
     );
 
-    // No phase is declared anywhere in this request: the producer derives the
-    // phase a genuinely unstarted iteration factually sits in.
     const header = await one<{ state_json: string }>(
       fixture.context,
       "select state_json from execution_workflows where workflow_id = ?",
@@ -762,9 +712,6 @@ describe("execution-registration \u2014 recovery-first registration", () => {
     );
     const published = await footprint(fixture.context);
 
-    // The retry after a lost response: the caller re-read the store, so it
-    // presents the CURRENT root token. That is transport freshness, not a new
-    // intent, so the retry converges on the recorded receipt.
     const current = await readExecutionState(fixture.context);
     expect(
       await commitExecutionRegistration({ ...fixture.context, caller: fixture.caller }, { ...request, expected: current.token }),
@@ -831,8 +778,6 @@ describe("execution-registration \u2014 recovery-first registration", () => {
     const reviewed = planRequest({ context: fixture.context, operationId: "op-interrupted" });
     const before = await footprint(fixture.context);
 
-    // A refused document proof is the interruption: the reported failure leaves
-    // no half-registered lifecycle behind.
     const missingPlan = join(fixture.context.harnessDir, "plans", `${PLAN_ID}.md`);
     rmSync(missingPlan);
     expect(
@@ -890,8 +835,6 @@ describe("execution-registration \u2014 recovery-first registration", () => {
     const committed = await commitExecutionRegistration(context, { ...request, expected: fixture.rootToken });
     const accepted = await footprint(fixture.context);
 
-    // The identity form hashes the row's CANONICAL absolute pointer, so a retry
-    // that re-spells the same document (absolute) still returns the receipt.
     const absoluteRows: IterationRegistrationRequest = {
       ...request,
       workflow: {
@@ -904,9 +847,6 @@ describe("execution-registration \u2014 recovery-first registration", () => {
     };
     expect(await commitExecutionRegistration(context, { ...absoluteRows, expected: fixture.rootToken })).toEqual(committed);
 
-    // An in-root alias spelling of the SAME compass also replays: the identity
-    // keeps the caller's spelling while the legacy pointer-normalized form
-    // resolves it.
     symlinkSync(join(fixture.context.harnessDir, "delivery-compass.md"), join(fixture.context.harnessDir, "compass-alias.md"));
     const aliased: IterationRegistrationRequest = {
       ...request,
@@ -938,8 +878,6 @@ describe("execution-registration \u2014 recovery-first registration", () => {
     });
     const identityWorkflow = identity.workflow;
     if (identityWorkflow.kind !== "iteration") throw new Error("the fixture registers an iteration");
-    // The row pointer is written in its canonical absolute form, and the compass
-    // keeps the spelling the caller committed.
     expect(identityWorkflow.options.rows[0]!.file).toBe(
       join(realpathSync(fixture.context.harnessDir), "plans", `${iterationId}-plan.md`),
     );
@@ -970,9 +908,6 @@ describe("execution-registration \u2014 recovery-first registration", () => {
     const fixture = await activeFixture("shipped-registration-replay");
     const reviewed = planRequest({ context: fixture.context, operationId: "unused-shipped-replay" });
     const context: ExecutionContext = { ...fixture.context, caller: fixture.caller };
-    // The reviewed constraint the caller held before the lost response: the
-    // registration advances the root, so a retry carrying it is exactly the case
-    // that must replay through the recorded receipt, not be judged stale.
     const constraints = { actor: "project-manager", workflow: reviewed.workflow, expected: fixture.rootToken };
     const accepted = await registerShippedExecution(context, constraints);
     const registered = await footprint(fixture.context);
@@ -1001,7 +936,6 @@ describe("execution-registration \u2014 recovery-first registration", () => {
     expect(staleRoot.code).toBe("execution.stale-token");
     expect(staleRoot.message).toContain("mstar status validate");
 
-    // The current token is the only constraint a new operation needs.
     const current = await readExecutionState(fixture.context);
     const accepted = await registerShippedExecution(secondContext, {
       actor: "project-manager",

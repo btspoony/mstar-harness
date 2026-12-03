@@ -89,7 +89,6 @@ describe("explicit store-root selection", () => {
       own.close();
     }
     writeFileSync(join(selected.harnessDir, "plans", "selected.md"), planFrontMatter("selected", "# Selected plan\n"));
-    // Discovery reads the selected root's own directory, never the alternative's.
     expect(listDocuments(selected, { rootKinds: ["plans"] }).map((document) => document.title)).toEqual(["Selected plan"]);
     expect(await authorityFacts(alternative)).toEqual(before);
   });

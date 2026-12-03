@@ -1,22 +1,3 @@
-/**
- * Shared, bounded Git probes used by the path resolver, the worktree checks and
- * the host write gates. One implementation per question:
- *
- * - `mainWorktreeRoot` — first record of `git worktree list --porcelain -z`
- *   (the main worktree in every checkout: linked worktree, submodule, plain
- *   repo). Parsed with `-z`, so a C-quoted path never becomes a bogus root.
- * - `checkoutRoot` — `git rev-parse --show-toplevel` (the caller's own
- *   checkout; a linked worktree answers itself).
- * - `gitIgnored` — `git check-ignore` verdict with an explicit "Git could not
- *   answer" state.
- * - `gitOutput` — raw, untrimmed stdout (Buffer) of one read-only command, for
- *   `-z` path records and blob bytes that must survive byte-for-byte.
- *
- * Every probe is bounded by `gitProbeTimeoutMs()`. This module imports only
- * Node built-ins: `worktree.ts` re-exports its probes from here, and
- * `path.ts` imports them, so the old `path -> worktree -> workflow -> path`
- * cycle never forms.
- */
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -207,7 +188,6 @@ export function gitIgnored(root: string, target: string): boolean | null {
   }
 }
 
-/** One raw read's output cap (same bound as the coordination Git reader). */
 const GIT_OUTPUT_MAX_BYTES = 16 * 1024 * 1024;
 
 /**

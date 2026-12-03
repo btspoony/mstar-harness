@@ -1,13 +1,3 @@
-/**
- * The registration REQUEST of one execution lifecycle: the shape a producer may
- * supply, the identity form its replay fingerprint is computed over, and the
- * document proofs a NEW registration must pass.
- *
- * Neutral by construction: a registration records execution rows only, so
- * nothing here reads or writes a document registry. The reviewed compass and
- * plan documents are proven from the files themselves, and a committed
- * operation id still replays its receipt after those files change (I-000868).
- */
 import { readFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { CoordinationError, isPlainObject } from "./coordination-write.js";
@@ -43,9 +33,7 @@ export type RegistrationWorkflow =
  * workflow intent, and the replay id that is stable across retries.
  */
 export type RegistrationRequest = {
-  /** Stable across retries: reusing it with a different request refuses. */
   operationId: string;
-  /** Actor attributed to the execution rows and the operation receipt. */
   actor: string;
   workflow: RegistrationWorkflow;
 };
@@ -73,12 +61,6 @@ function requireAbsoluteDir(value: unknown, field: string): string {
   return text;
 }
 
-/**
- * The shared per-kind coherence rule the producers enforce (contract §1): the
- * delivery kind is declared, never inferred, and `development` /
- * `verification/report-only` carry their required evidence. Applied here so an
- * incomplete declaration refuses before the execution transaction begins.
- */
 function assertDeliveryRegistrationFor(options: Record<string, unknown>, at: string): void {
   const deliveryKind = options.deliveryKind;
   if (typeof deliveryKind !== "string" || (deliveryKind !== "development" && deliveryKind !== "verification/report-only")) {
@@ -117,9 +99,6 @@ export function validateRegistrationRequest(request: unknown): RegistrationReque
       if (!isPlainObject(options)) invalid("request.workflow.options (RegisterPlanWorkflowOptions) is required");
       requireAbsoluteDir(options.harnessDir, "request.workflow.options.harnessDir");
       if (!isPlainObject(options.plan)) invalid("request.workflow.options.plan is required (the selected plan document)");
-      // `file` is the selected document; an omitted `id`/`title` is derived
-      // from it (R1) — the resolved producer call still demands both, so the
-      // sparse intent never reaches the snapshot definition undefined.
       requireText((options.plan as Record<string, unknown>).file, "request.workflow.options.plan.file");
       for (const field of ["id", "title"] as const) {
         const value = (options.plan as Record<string, unknown>)[field];
@@ -157,8 +136,6 @@ export function validateRegistrationRequest(request: unknown): RegistrationReque
           );
         }
       }
-      // Iterations declare no delivery kind: their rows carry the delivery
-      // metadata, so the per-kind coherence rule does not apply.
       validated = {
         kind: "iteration",
         workflowId: requireText(workflow.workflowId, "request.workflow.workflowId"),
@@ -173,13 +150,6 @@ export function validateRegistrationRequest(request: unknown): RegistrationReque
   return { operationId, actor, workflow: validated };
 }
 
-/**
- * Canonicalize the iteration plan-row pointers of one workflow, without
- * touching the compass spelling. The row pointer is the one field whose
- * canonical form (an absolute path derived from the plan root) the previous
- * release hashed; keeping it here keeps a retry that re-spells the same
- * document (`plans/x.md` vs its absolute form) on its committed operation id.
- */
 function normalizeIterationRowFiles(workflow: RegistrationWorkflow): RegistrationWorkflow {
   if (!isPlainObject(workflow) || workflow.kind !== "iteration") return workflow;
   const options: unknown = workflow.options;
@@ -262,14 +232,6 @@ export function normalizeIterationPlanPaths(request: RegistrationRequest): Regis
   };
 }
 
-/**
- * Prove the pointer names an actual reviewed compass for THIS iteration before
- * any row is published: a non-empty document whose frontmatter passes the one
- * compass validator and declares this workflow's `iteration_id`. Registration is
- * the one place the pointer is authored, so it is the place a wrong document is
- * caught — never discovered later by a reader that has no way to tell "wrong
- * document" from "wrong base".
- */
 function assertReviewedCompassDocument(workflowId: string, harnessDir: string, compassRef: string): void {
   const path = canonicalizeNearestExisting(join(harnessDir, compassRef));
   let text: string;
@@ -331,7 +293,6 @@ export type RegistrationPlan = {
   kind: RegistrationKind;
   workflowId: string;
   harnessDir: string;
-  /** In-memory snapshot to commit together with the execution rows. */
   snapshot: WorkflowSnapshot;
   request: RegistrationRequest;
 };
@@ -358,10 +319,6 @@ export function resolveRegistrationPlan(context: StoreContext, request: unknown)
     workflow.kind === "plan"
       ? planWorkflowSnapshot(workflowId, workflow.options, startedAt)
       : iterationWorkflowSnapshot(workflowId, workflow.options, startedAt);
-  // The delivery declaration is proven AFTER the document derivation: the
-  // selected document's H1 is the registration authority (R1), so a declared
-  // title that contradicts it is reported as that title constraint rather than
-  // as a missing delivery field.
   if (workflow.kind === "plan") {
     assertDeliveryRegistrationFor(workflow.options as unknown as Record<string, unknown>, "request.workflow");
   }

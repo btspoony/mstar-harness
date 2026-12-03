@@ -1,14 +1,3 @@
-/**
- * git-input-pin.ts -- freeze plan inputs to Git facts.
- *
- * A pin names one commit and, for every input, its repository-relative path and
- * the SHA-256 of the exact `<commit>:<path>` blob. Reading the blob (never the
- * working tree, never trimmed text) is what makes a prepared execution
- * reproducible: an edited input is drift to report, not bytes to pick up.
- *
- * The module imports no store, catalog or execution module. Callers serialize
- * the pin into their own column and hand it back through `readGitInputPin`.
- */
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { sha256Bytes } from "./coordination-write.js";
 import { checkoutRoot, gitOutput, realpathNearest } from "./git-probe.js";
@@ -45,14 +34,8 @@ export type GitInputPinCheck =
 const COMMIT_PATTERN = /^[0-9a-f]{40,64}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 
-/** The canonical start directory plus the caller's spelling of the checkout root; both absolute. */
 type RootSpelling = { start: string; checkoutAlias: string };
 
-/**
- * An absolute input written under the caller's checkout alias maps onto the
- * canonical checkout; an absolute input already under the canonical checkout
- * is kept as written.
- */
 function rebase(repoRoot: string, spelling: RootSpelling, path: string): string {
   const absolute = resolve(path);
   if (absolute === repoRoot || absolute.startsWith(repoRoot + sep)) return absolute;
@@ -60,11 +43,7 @@ function rebase(repoRoot: string, spelling: RootSpelling, path: string): string 
   return join(repoRoot, relative(spelling.checkoutAlias, absolute));
 }
 
-/** A path resolved lexically against the checkout, or a refusal when it leaves `repoRoot`. */
 function repositoryPath(repoRoot: string, spelling: RootSpelling, path: string): string {
-  // Lexical only: a pin names the path Git stored. Rewriting the checkout's own
-  // alias prefix is safe; following an input's working-tree symlink would pin
-  // its target path and blob instead.
   const target = isAbsolute(path) ? rebase(repoRoot, spelling, path) : resolve(spelling.start, path);
   if (path === "" || (target !== repoRoot && !target.startsWith(repoRoot + sep))) {
     throw new GitInputPinError(
@@ -75,11 +54,6 @@ function repositoryPath(repoRoot: string, spelling: RootSpelling, path: string):
   return relative(repoRoot, target);
 }
 
-/**
- * The caller's spelling of the checkout root: the requested start directory
- * minus the canonical subdirectory it names relative to the checkout. A root
- * whose canonical form leaves the checkout keeps that canonical form.
- */
 function rootSpelling(repoRoot: string, root: string): RootSpelling {
   const start = realpathNearest(root);
   const requested = resolve(root);
@@ -89,7 +63,6 @@ function rootSpelling(repoRoot: string, root: string): RootSpelling {
   return { start, checkoutAlias: requested.slice(0, requested.length - suffix.length - sep.length) };
 }
 
-/** The exact bytes of one path at one commit; `undefined` when the commit lacks it. */
 function blobAt(repoRoot: string, commit: string, path: string): Buffer | undefined {
   return gitOutput(repoRoot, ["cat-file", "blob", `${commit}:${path}`]);
 }
@@ -169,8 +142,6 @@ export function readGitInputPin(json: string | null | undefined): GitInputPin | 
     ) {
       throw new GitInputPinError("git-input-pin.malformed", "every pinned input needs a path and a sha256");
     }
-    // A stored path is repository-relative; an absolute or escaping path was
-    // never produced by a freeze, so it is refused before any blob is read.
     if (input.path.startsWith("/") || input.path.split("/").includes("..")) {
       throw new GitInputPinError(
         "git-input-pin.path-refused",
