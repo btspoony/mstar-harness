@@ -16,9 +16,11 @@
  */
 
 /* ------------------------------------------------------------------------- *
- * Host request surface (types only — bind/checkpoint/export live in the
+ * Host request surface (types only — bind/checkpoint live in the
  * extension; these shapes are declared here so the extension and its tests
  * share one contract)
+ *
+ * see skills/mstar-host/references/omp.md
  * ------------------------------------------------------------------------- */
 
 export type CheckpointReason =
@@ -30,7 +32,6 @@ export type CheckpointReason =
 
 export type Phase2Request =
   | { operation: "bind"; workflowId: string }
-  | { operation: "export-history"; workflowId: string }
   | {
     operation: "checkpoint";
     reason: CheckpointReason;

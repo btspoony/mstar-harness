@@ -5,7 +5,7 @@
  * route is retired: the ACTIVE execution authority (store.db) is the only
  * binding, written by `execution-session.ts`. This module keeps only the
  * envelope SHAPE and one byte-witness reader for the migration side
- * (`execution-minimal-import.ts` reads envelopes as import sources) and the
+ * (the retired file-era importers read envelopes as sources) and the
  * not-yet-cut issue-domain authorization surface (`issue.ts`). Nothing here is
  * authority: a file that parses as an envelope authorizes nothing.
  *

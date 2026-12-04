@@ -5,10 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listDocuments } from "../src/documents.js";
 import { resolveProcessHarnessDir } from "../src/coordination.js";
-import { upgradeStoreMinimal } from "../src/execution-minimal-import.js";
 import { readExecutionState } from "../src/execution-store.js";
 import { ensureCollaborationAuthority } from "../src/store-activation.js";
-import { initializeStore, openStore, upgradeStore, type StoreContext } from "../src/store-db.js";
+import { initializeStore, openStore, type StoreContext } from "../src/store-db.js";
 import { planFrontMatter } from "../src/plan-frontmatter.test-support.js";
 
 const roots: string[] = [];
@@ -61,15 +60,14 @@ describe("explicit store-root selection", () => {
       await expect(openStore(selected, mode)).rejects.toMatchObject({ code: "store.not-initialized" });
     }
     await expect(readExecutionState(selected)).rejects.toMatchObject({ code: "store.not-initialized" });
-    await expect(upgradeStore(selected)).rejects.toMatchObject({ code: "store.not-initialized" });
     expect(await authorityFacts(alternative)).toEqual(before);
     expect(existsSync(selected.harnessDir)).toBe(shape === "empty");
     if (shape === "empty") expect(readdirSync(selected.harnessDir)).toEqual([]);
 
-    // The supported empty-workspace upgrade creates even a missing selected
-    // directory, then initializes/activates that store, not the alternative.
-    const recovered = await upgradeStoreMinimal({ context: selected, operator: "fixture-operator", operationId: "recover-selected" });
-    expect(recovered).toMatchObject({ verdict: "upgraded", imported: 0, authorityState: "active" });
+    // The supported empty-workspace entry creates the selected root's own
+    // store, never the alternative's. see packages/engine/src/store-db.ts
+    mkdirSync(selected.harnessDir, { recursive: true });
+    (await initializeStore(selected)).close();
     const own = await readExecutionState(selected);
     expect(own.storeId).not.toBe(alternativeId);
     expect(await authorityFacts(alternative)).toEqual(before);

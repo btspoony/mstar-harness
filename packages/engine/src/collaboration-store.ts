@@ -3938,6 +3938,12 @@ async function assertNoLegacyCollaborationOwner(context: StoreContext, ownership
         error instanceof StoreError &&
         (error.code === "store.schema-unsupported" || error.code === "store.schema-drift")
       ) {
+        // Disposable execution state: when the ACTIVE lane's finalized binding
+        // proves this checkout owns the collaboration domain, an execution
+        // generation this build cannot validate is not a reachable legacy owner.
+        // Without that proof the refuse-and-report path stands.
+        // see packages/engine/src/store-db.ts
+        if (ownershipProven) return;
         throw error;
       }
     }

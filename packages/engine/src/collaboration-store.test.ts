@@ -119,7 +119,6 @@ import {
 } from "./execution-store.js";
 import { deriveResidualEntries, residualAddExecutionPlan, residualCloseExecutionPlan } from "./execution-coordination.js";
 import { commitExecutionRegistration } from "./execution-registration.js";
-import { importExecutionMinimal } from "./execution-minimal-import.js";
 import type { WorkflowEntry } from "./status.js";
 import type { ResidualInput } from "./coordination.js";
 import type { WorkflowSnapshot } from "./workflow.js";
@@ -8018,22 +8017,6 @@ describe("remote composite flows", () => {
 
     rmSync(cache.dbPath, { force: true });
     expect(await commitExecutionRegistration(execution, request)).toEqual(receipt);
-  });
-});
-
-describe("remote execution-import flow", () => {
-  test("a remote import finalizes its execution delta with no provider event", async () => {
-    const cache = await outboxCache("composite-import");
-    (await initializeStore(cache.context)).close();
-    const request = { context: cache.context, operator: "operator-one", operationId: "import-remote-1" };
-    const result = await importExecutionMinimal(request);
-    expect(result.verdict).toBe("upgraded");
-    expect(result.imported).toBe(0);
-    expect(outboxRows(cache.dbPath)).toEqual([]);
-    expect(await intentPhases(cache.context, "import-remote-1")).toEqual([]);
-    const replay = await importExecutionMinimal(request);
-    expect(replay).toEqual(result);
-    expect(await intentPhases(cache.context, "import-remote-1")).toEqual([]);
   });
 });
 

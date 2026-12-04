@@ -75,6 +75,7 @@ import {
 } from "./store-activation.js";
 import { provisionRecoveryDocument } from "./activation-provisioning.js";
 import {
+  legacyRetirementStarted,
   MIGRATIONS,
   openStore,
   readStoreAuthority,
@@ -1244,8 +1245,9 @@ export function withExecutionTransaction<T>(
         throw new ExecutionError(
           "execution.not-active",
           `the store at ${dbPath} predates the execution schema (migration ${handle.schemaVersion} applied). ` +
-            `There is no execution authority to transact against \u2014 upgrade the store and initialize the execution domain ` +
-            `before writing execution state; nothing was written.`,
+            `There is no execution authority to transact against \u2014 a store written by another build is never upgraded: ` +
+            `recover work items from Git and collaboration and initialize a fresh execution store before writing ` +
+            `execution state; nothing was written.`,
         );
       }
       handle.db.exec("begin immediate");
@@ -1360,7 +1362,7 @@ async function withExecutionReadTransaction<T>(
         throw new ExecutionError(
           "execution.not-active",
           `the execution authority is ${meta.authorityState}; ${requires}. ` +
-            `A staged store is inspectable only through migration diagnostics.${authorityActivationPointer(meta.authorityState)}`,
+            `A staged store is inspectable only through migration diagnostics.${authorityActivationPointer({ db } as ExecutionTransaction, meta.authorityState)}`,
         );
       }
       const store = readStoreIdentity(db);
@@ -1386,8 +1388,16 @@ async function withExecutionReadTransaction<T>(
  * across the write and read gates.
  * see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2
  */
-function authorityActivationPointer(authorityState: string): string {
-  return ` Activate the ${authorityState} authority with \`mstar store upgrade --operator <name>\`.`;
+function authorityActivationPointer(tx: ExecutionTransaction, authorityState: string): string {
+  if (authorityState !== "staged") {
+    return " Execution state is never imported: recover work items from Git and collaboration, then initialize a fresh " +
+      "execution store (`mstar harness scaffold` then `mstar store init`); a store written by another build is " +
+      "refused, never upgraded.";
+  }
+  return legacyRetirementStarted(tx.db)
+    ? " This staged store belongs to `mstar store init --discard-legacy`: finish or retry that discard with " +
+        "`mstar store init --discard-legacy --harness <abs>`."
+    : " Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`.";
 }
 
 /**
@@ -1397,7 +1407,7 @@ function authorityActivationPointer(authorityState: string): string {
  */
 export function assertActiveExecutionAuthority(tx: ExecutionTransaction, message: string): void {
   if (tx.execution.authorityState !== "active") {
-    throw new ExecutionError("execution.not-active", `${message}${authorityActivationPointer(tx.execution.authorityState)}`);
+    throw new ExecutionError("execution.not-active", `${message}${authorityActivationPointer(tx, tx.execution.authorityState)}`);
   }
 }
 
@@ -1668,8 +1678,9 @@ function assertNoLegacyExecutionSources(context: StoreContext): void {
     throw new ExecutionError(
       "execution.not-empty",
       `the control harness at ${harnessDir} still holds live execution sources: ${sources.join(", ")}. ` +
-        `Import these sources with the supported \`mstar store upgrade --operator <name>\` operation; the retired ` +
-        `staged migration writer is unavailable. Nothing was created or modified.`,
+        `Execution state is never imported: retire them through the reviewed register migration (\`mstar store migrate\`, ` +
+        `then \`mstar store activate --manifest <path> --operator <name>\`) and \`mstar store init --discard-legacy\`. ` +
+        `Nothing was created or modified.`,
     );
   }
 }
@@ -1682,8 +1693,15 @@ function assertActiveStoreAuthority(db: StoreDb): void {
   if (authority !== "active") {
     throw new ExecutionError(
       "store.not-active",
-      `the execution store is ${authority}; run \`mstar store upgrade --operator <name>\` to import legacy ` +
-        "workspace rows and activate the store and its execution authority; nothing was modified.",
+      `the execution store is ${authority}; ` +
+        (authority === "staged"
+          ? legacyRetirementStarted(db)
+            ? "this staged store belongs to `mstar store init --discard-legacy`, so finish or retry that discard " +
+              "(`mstar store init --discard-legacy --harness <abs>`)"
+            : "finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`"
+          : "a store written by another build is never upgraded - recover work items from Git and collaboration and " +
+            "initialize a fresh execution store") +
+        "; nothing was modified.",
     );
   }
 }
@@ -1693,8 +1711,8 @@ function assertExecutionDomainEmpty(db: StoreDb, meta: ExecutionMeta): void {
   if (meta.authorityState === "staged") {
     throw new ExecutionError(
       "execution.not-active",
-      "the execution authority is staged. Run `mstar store upgrade --operator <name>` to import workspace records " +
-        "and complete the minimal cutover; nothing was modified.",
+      "the execution authority is staged. Finish the reviewed activation with " +
+        "`mstar store activate --manifest <migration.json> --operator <name>`; nothing was modified.",
     );
   }
   if (meta.authorityState === "active") {
@@ -1713,7 +1731,6 @@ function assertExecutionDomainEmpty(db: StoreDb, meta: ExecutionMeta): void {
     "execution_integration_leases",
     "execution_inputs",
     "execution_operations",
-    "execution_migrations",
   ];
   for (const table of tables) {
     const row = db.prepare(`select count(*) as n from ${table}`).get() as { n?: unknown } | undefined;

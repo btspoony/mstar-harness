@@ -181,7 +181,7 @@ export async function commitExecutionRegistration(
     assertActiveExecutionAuthority(
       tx,
       `state: ${tx.execution.authorityState}; registration requires the active execution authority. ` +
-        `Upgrade required: mstar store upgrade --operator <name>.`,
+        `Finish the reviewed activation with \`mstar store activate --manifest <migration.json> --operator <name>\`.`,
     );
     const replayed = readOperationReplay<RegistrationReceipt>(tx, {
       operationId: identity.operationId,

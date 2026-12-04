@@ -1349,13 +1349,17 @@ describe("mstar status validate — disclosed authority state", () => {
     // the fixed root: one checkout holds one process root, so a rebuild happens
     // in a fresh clone, never beside `.mstarc`.
     const recovery = details.selfCheck?.recovery ?? "";
-    expect(recovery).toContain("clone the repository into a fresh directory");
+    expect(recovery).toContain("clone the same repository into a fresh directory");
     expect(recovery).toContain("mstar harness scaffold");
     expect(recovery).toContain("mstar store init");
     expect(recovery).toContain("documents are read from Git directly");
     expect(recovery).toContain("the harness root is fixed at <main worktree>/.mstar");
-    // why: The retired `--harness <root>` pinning is NOT the recovery any more.
-    expect(recovery).not.toContain("--harness");
+    // why: the retired `--harness <root>` control-root pinning is not the
+    // recovery any more; `--harness` survives only on the adoption verb's own
+    // flag, which targets the NEW clone rather than pinning this root.
+    // see packages/commands/src/families/status.ts
+    expect(recovery).not.toContain("--harness <root>");
+    expect(recovery).toContain("mstar store collaboration adopt --harness <new-clone-root>/.mstar");
   });
 });
 

@@ -43,11 +43,6 @@ import {
   type ReminderState,
 } from "../phase2-orchestration";
 import { executionBindingOf } from "../coordinator-identity";
-import {
-  buildExecutionHostInventory,
-  exportExecutionHostInventory,
-  type ExecutionHostInventory,
-} from "../execution-host-inventory";
 import { PHASE2_NOTICE_CUSTOM_TYPE, fallbackNotice, formatNotice, statusNotice } from "../notices";
 
 /** Ledger `customType` of this feature's decision records (the only writer). */
@@ -853,8 +848,7 @@ export default function phase2Orchestration(pi: ExtensionAPI): void {
       if (probe.code === PHASE2_RETIRED_CODE) {
         return refuse(
           probe.code,
-          `${probe.message}. Nothing remains to check in: the workflow this session observes has ended. Export this session's evidence with ` +
-            `{operation:"export-history", workflowId:"${terms.workflowId}"} instead. The checkpoint was not recorded.`,
+          `${probe.message}. Nothing remains to check in: the workflow this session observes has ended. The checkpoint was not recorded.`,
         );
       }
       return refuse(probe.code, `${probe.message}. The checkpoint was not recorded.${staleHint()}`);
@@ -888,55 +882,9 @@ export default function phase2Orchestration(pi: ExtensionAPI): void {
     });
   };
 
-  /**
-   * `export-history` — the §4.2 read-only bounded evidence operation (H2's
-   * producer amendment). It exports THIS carrying session's own hidden history as
-   * one canonical document bound to one workflow, plus the exact H1 export
-   * digest. It binds nothing, stops nothing, adopts nothing, spawns nothing,
-   * writes no file and requires no operator attestation: the coordinator saves
-   * the returned bytes through the existing file-write channel at the explicit
-   * evidence path it chooses, and C3 aggregates one document per named native
-   * session. A carrying leaf may export its own readable history — this grants no
-   * coordinator authority — and a session whose own ledger cannot be read refuses
-   * instead of fabricating a wider scan.
-   */
-  const exportHistory = async (
-    params: Extract<Phase2Request, { operation: "export-history" }>,
-    ctx: ExtensionContext,
-  ): Promise<ToolOutcome> => {
-    const hostSessionId = ctx.sessionManager.getSessionId();
-    if (hostSessionId === "") {
-      return refuse("phase2.task-session", "the host session has no native id, so no inventory can be attributed to it; nothing was exported.");
-    }
-    let entries: readonly SessionEntry[];
-    try {
-      entries = ctx.sessionManager.getEntries();
-    } catch (error) {
-      return refuse(
-        "phase2.ledger-unreadable",
-        `this session's own ledger cannot be read (${String(error)}), so no inventory was exported; a full scan is never fabricated`,
-      );
-    }
-    let inventory: ExecutionHostInventory;
-    try {
-      inventory = buildExecutionHostInventory({ workflowId: params.workflowId, hostSessionId, entries });
-    } catch (error) {
-      const code = (error as { code?: unknown } | null)?.code;
-      return refuse(typeof code === "string" ? code : "inventory.failed", error instanceof Error ? error.message : String(error));
-    }
-    return outcome(true, false, exportExecutionHostInventory(inventory), {
-      code: "exported",
-      workflowId: inventory.workflowId,
-      hostSessionId: inventory.hostSessionId,
-      records: inventory.export.document.records.length,
-      diagnostics: inventory.export.document.diagnostics.length,
-    });
-  };
-
   /* ---------------------------------------------------------------- tool --- */
 
   const bindRequest = z.object({ operation: z.literal("bind"), workflowId: z.string() }).strict();
-  const exportHistoryRequest = z.object({ operation: z.literal("export-history"), workflowId: z.string() }).strict();
   const checkpointRequest = z
     .object({
       operation: z.literal("checkpoint"),
@@ -950,17 +898,15 @@ export default function phase2Orchestration(pi: ExtensionAPI): void {
     name: TOOL_NAME,
     label: "Phase-2 orchestration",
     description:
-      'Morning Star Phase-2 host observation. `{operation:"bind"}` adopts this session\'s identity pointer for one explicitly named workflow from the ACTIVE DB coordinator binding, never from the call. `{operation:"checkpoint"}` acknowledges a run of the shared rescheduling checkpoint against the sample taken at that moment and can assert a block. `{operation:"export-history"}` returns THIS session\'s bounded hidden-history evidence bytes for one workflow (no file is written and no authority is granted). Not a user activation command: nothing is spawned, merged or written to engine state.',
-    parameters: z.union([bindRequest, exportHistoryRequest, checkpointRequest]),
+      'Morning Star Phase-2 host observation. `{operation:"bind"}` adopts this session\'s identity pointer for one explicitly named workflow from the ACTIVE DB coordinator binding, never from the call. `{operation:"checkpoint"}` acknowledges a run of the shared rescheduling checkpoint against the sample taken at that moment and can assert a block. Not a user activation command: nothing is spawned, merged or written to engine state.',
+    parameters: z.union([bindRequest, checkpointRequest]),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       try {
         const request = params as unknown as Phase2Request;
         const result =
           request.operation === "bind"
             ? await bind(request, ctx)
-            : request.operation === "export-history"
-              ? await exportHistory(request, ctx)
-              : await checkpoint(request, ctx);
+            : await checkpoint(request, ctx);
         return {
           content: [{ type: "text", text: result.text }],
           details: { mstarPhase2: result.details, ok: result.ok },

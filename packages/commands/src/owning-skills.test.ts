@@ -20,7 +20,7 @@ const NO_OWNER_COMMANDS: Readonly<Record<string, string>> = {
   // no documented owner
   dashboard: "read-only loopback surface; its help owns the flags",
   doctor: "host environment probe; no topical skill owns its output",
-  migrate: "standalone file-staging migrate is retired; use store upgrade",
+  migrate: "standalone file-staging migrate is retired; execution state is never imported",
   "plugin.validate": "packaging validation; no documented owner",
   "workflow-note.append": "note ledger write; owner spread across lifecycle skills",
   "workflow-note.coverage": "note ledger read; owner spread across lifecycle skills",
@@ -60,9 +60,9 @@ describe("owning-skill table", () => {
     expect(owningSkillFor("plan.complete")).toBe("mstar-artifacts");
     expect(owningSkillFor("plan.progress")).toBe("mstar-sdd");
     expect(owningSkillFor("status.tech-debt")).toBe("mstar-project-governance");
-    // store family default is mstar-conventions; execution commands override.
+    // store family default is mstar-conventions; collaboration commands override.
+    // see skills/mstar-roles/SKILL.md
     expect(owningSkillFor("store.init")).toBe("mstar-conventions");
-    expect(owningSkillFor("store.execution.restore")).toBe("mstar-artifacts");
     expect(owningSkillFor("store.collaboration.remote.outbox-dispatch")).toBe("mstar-remote-collaboration");
     expect(owningSkillFor("store.collaboration.remote.status")).toBe("mstar-remote-collaboration");
     expect(owningSkillFor("store.collaboration.adopt")).toBe("mstar-conventions");

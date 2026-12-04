@@ -2823,8 +2823,8 @@ function assertReservationDispatchable(context: StoreContext, key: RemoteIntentE
         operationId: key.operationId,
         reason: "reservation-absent",
         recovery:
-          "Inspect the intent with `mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>` " +
-          "and the ledger with `mstar store execution export`; a reservation this store cannot prove owns no dispatch.",
+          "Inspect the intent with `mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>`; " +
+          "a reservation this store cannot prove owns no dispatch.",
       },
     );
   }
@@ -2863,7 +2863,7 @@ function assertReservationDispatchable(context: StoreContext, key: RemoteIntentE
       reservation,
       recovery:
         `Inspect the intent and its owner with \`mstar store collaboration remote outbox-show --harness <abs> --operation ` +
-        `${key.operationId}\` and \`mstar store execution export\`; a completed composite needs no send.`,
+        `${key.operationId}\`; a completed composite needs no send.`,
     },
   );
 }

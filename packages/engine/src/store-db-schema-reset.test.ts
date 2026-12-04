@@ -57,8 +57,42 @@ function columnNames(db: DatabaseSync, table: string): string[] {
   return (db.prepare(`pragma table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name);
 }
 
+/** see docs/specs/architecture/store-authority.md - the file's current journal mode, read without asserting a row shape. */
+function journalMode(db: DatabaseSync): string | undefined {
+  const row: unknown = db.prepare("pragma journal_mode").get();
+  return row !== null && typeof row === "object" && "journal_mode" in row && typeof row.journal_mode === "string"
+    ? row.journal_mode
+    : undefined;
+}
+
+/** see docs/specs/architecture/store-authority.md - every table the active-only base schema creates besides `schema_version`. */
+const KEPT_TABLES = [
+  "store_meta",
+  "legacy_input_retirement",
+  "execution_meta",
+  "execution_workflows",
+  "execution_registry",
+  "execution_plans",
+  "execution_sessions",
+  "execution_integration_leases",
+  "execution_inputs",
+  "execution_operations",
+  "execution_collaboration_intents",
+  "projection_meta",
+  "projection_sources",
+  "projection_workflows",
+  "projection_plans",
+  "projection_leases",
+  "projection_compasses",
+  "dsh_ledger_events",
+  "dsh_accepted_identities",
+  "dsh_scan_bounds",
+  "dsh_session_bindings",
+  "dsh_status_emissions",
+];
+
 describe("fresh execution base schema", () => {
-  test("creates one version-1 base schema and no catalog table, column or counter", async () => {
+  test("creates exactly the active-only tables and no catalog table, column or counter", async () => {
     const context = harness();
     await freshStore(context);
     const db = openDb(context);
@@ -68,31 +102,33 @@ describe("fresh execution base schema", () => {
         name: string;
         checksum: string;
       }>;
-      expect(applied).toEqual([{ version: 1, name: "execution-base", checksum: migrationChecksum(MIGRATIONS[0]!) }]);
+      expect(applied).toEqual([
+        { version: 1, name: "execution-base-active-only", checksum: migrationChecksum(MIGRATIONS[0]!) },
+      ]);
       expect(MIGRATIONS).toHaveLength(1);
 
-      const tables = tableNames(db);
+      const tables = tableNames(db).filter((name) => name !== "schema_version" && name !== "sqlite_sequence");
+      // see docs/specs/architecture/store-authority.md
+      // Exact set equality: a fresh store owns the kept set and nothing else.
+      expect([...tables].sort()).toEqual([...KEPT_TABLES].sort());
       expect(tables.filter((name) => name.startsWith("catalog_"))).toEqual([]);
-      expect(tables.some((name) => name.includes("catalog_revision"))).toBe(false);
       for (const table of tables) {
         expect(columnNames(db, table).filter((column) => column.toLowerCase().includes("catalog"))).toEqual([]);
       }
       expect(columnNames(db, "execution_inputs")).toContain("input_pin_json");
       expect(columnNames(db, "projection_plans")).not.toContain("catalog_pin_revision");
-      expect(columnNames(db, "collaboration_cutover")).not.toContain("source_catalog_revision");
     } finally {
       db.close();
     }
   });
 
-  test("keeps the non-catalog migration-24 semantics in the base schema", async () => {
+  test("keeps the active-only semantics in the base schema", async () => {
     const context = harness();
     await freshStore(context);
     const db = openDb(context);
     try {
       expect(columnNames(db, "store_meta")).toContain("legacy_input_retirement");
       expect(tableNames(db)).toContain("legacy_input_retirement");
-      expect(tableNames(db)).toContain("execution_collaboration_intents_legacy");
 
       const intents = db.prepare("select sql from sqlite_master where name = 'execution_collaboration_intents'").get() as {
         sql: string;
@@ -101,24 +137,23 @@ describe("fresh execution base schema", () => {
       expect(intents.sql).not.toContain("execution-register");
       expect(intents.sql).not.toContain("execution-import");
 
-      expect(columnNames(db, "project_milestones")).toContain("effort_sessions");
-      expect(columnNames(db, "project_milestones")).not.toContain("target");
+      // see docs/specs/architecture/store-authority.md
+      // The discard ledger is the only retention contract the base schema keeps.
+      expect(columnNames(db, "legacy_input_retirement")).toEqual(
+        expect.arrayContaining(["from_path", "kind", "to_path", "sha256", "state", "cause", "moved_at"]),
+      );
     } finally {
       db.close();
     }
   });
 
-  test("retains the non-catalog foreign keys and unique guards", async () => {
+  test("retains the active execution foreign keys and unique guards", async () => {
     const context = harness();
     await freshStore(context);
     const db = openDb(context);
     const foreignKeys = (table: string): string[] =>
       (db.prepare(`pragma foreign_key_list(${table})`).all() as Array<{ table: string; from: string }>).map(
         (row) => `${row.from}->${row.table}`,
-      );
-    const indexes = (table: string): string[] =>
-      (db.prepare(`pragma index_list(${table})`).all() as Array<{ name: string; unique: number }>).map(
-        (row) => row.name,
       );
     const uniqueIndexes = (table: string): string[] =>
       (db.prepare(`pragma index_list(${table})`).all() as Array<{ name: string; unique: number }>)
@@ -127,27 +162,18 @@ describe("fresh execution base schema", () => {
     try {
       expect(foreignKeys("execution_plans")).toContain("workflow_id->execution_workflows");
       expect(foreignKeys("execution_sessions")).toContain("workflow_id->execution_workflows");
+      expect(foreignKeys("execution_registry")).toContain("workflow_id->execution_workflows");
+      expect(foreignKeys("execution_integration_leases")).toContain("workflow_id->execution_workflows");
       expect(foreignKeys("execution_inputs")).toContain("workflow_id->execution_plans");
       expect(foreignKeys("execution_inputs")).toContain("plan_id->execution_plans");
-      expect(foreignKeys("issues")).toContain("milestone_id->project_milestones");
-      for (const table of ["occurrences", "provenance", "issue_transitions", "issue_project_moves"]) {
-        expect(foreignKeys(table)).toContain("issue_id->issues");
-      }
-      expect(foreignKeys("issue_sync_state")).toContain("local_id->issues");
       expect(uniqueIndexes("execution_sessions")).toContain("execution_sessions_active_coordinator");
       expect(uniqueIndexes("execution_collaboration_intents")).toContain("execution_collaboration_intents_pending_plan");
-      expect(uniqueIndexes("issues")).toContain("issues_external_identity");
-      expect(indexes("issues")).toContain("issues_milestone_disposition");
 
-      expect(columnNames(db, "issue_sync_state")).toEqual(
-        expect.arrayContaining(["pending_target", "last_request_hash", "last_kind_label"]),
-      );
       expect(columnNames(db, "dsh_ledger_events")).toEqual(
         expect.arrayContaining(["legacy_source_digest", "legacy_line"]),
       );
-      expect(columnNames(db, "execution_migrations")).toContain("coverage_json");
       expect(columnNames(db, "projection_compasses")).toContain("plans_json");
-      expect(columnNames(db, "execution_collaboration_intents_legacy")).toContain("archived_at");
+      expect(columnNames(db, "execution_integration_leases")).toContain("lease_json");
     } finally {
       db.close();
     }
@@ -168,12 +194,12 @@ describe("fresh execution base schema", () => {
 });
 
 describe("earlier execution generations are refused, not upgraded", () => {
-  test("a version-1 store from the retired issue-core generation is unsupported and untouched", async () => {
+  test("a version-1 store from the retired execution-base generation is unsupported and untouched", async () => {
     const context = harness();
     await freshStore(context);
     const db = openDb(context);
     try {
-      db.prepare("update schema_version set name = 'issue-core' where version = 1").run();
+      db.prepare("update schema_version set name = 'execution-base' where version = 1").run();
     } finally {
       db.close();
     }
@@ -181,14 +207,14 @@ describe("earlier execution generations are refused, not upgraded", () => {
     expect(refusal).toBeInstanceOf(StoreError);
     expect(refusal).toMatchObject({
       code: "store.schema-unsupported",
-      details: { recordedName: "issue-core", compiledName: "execution-base" },
+      details: { recordedName: "execution-base", compiledName: "execution-base-active-only" },
     });
 
     const after = openDb(context);
     try {
       const row: unknown = after.prepare("select name from schema_version where version = 1").get();
       const name = row !== null && typeof row === "object" && "name" in row ? row.name : undefined;
-      expect(name).toBe("issue-core");
+      expect(name).toBe("execution-base");
     } finally {
       after.close();
     }
@@ -199,12 +225,11 @@ describe("earlier execution generations are refused, not upgraded", () => {
     await freshStore(context);
     const db = openDb(context);
     try {
-      db.prepare("update schema_version set name = 'issue-core' where version = 1").run();
-      db.prepare(
-        "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key)" +
-          " values ('I-000001', '_default', 'held issue', 'bug', 'high', 'i', 'a', '2026-01-01T00:00:00.000Z'," +
-          " '2026-01-01T00:00:00.000Z', 'held-issue')",
-      ).run();
+      db.prepare("update schema_version set name = 'execution-base' where version = 1").run();
+      // see docs/specs/architecture/store-authority.md
+      // An earlier combined-generation store carried the collaboration tables beside the
+      // execution ones; the current base schema does not create them.
+      db.exec("create table issues(id text primary key); insert into issues(id) values ('I-000001')");
     } finally {
       db.close();
     }
@@ -264,7 +289,7 @@ describe("earlier execution generations are refused, not upgraded", () => {
     const db = openDb(context);
     let revisionBefore: unknown;
     try {
-      db.prepare("update schema_version set name = 'issue-core' where version = 1").run();
+      db.prepare("update schema_version set name = 'execution-base' where version = 1").run();
       const row: unknown = db.prepare("select revision from store_meta where id = 1").get();
       revisionBefore = row !== null && typeof row === "object" && "revision" in row ? row.revision : undefined;
     } finally {
@@ -315,6 +340,44 @@ describe("earlier execution generations are refused, not upgraded", () => {
       code: "store.schema-drift",
       message: expect.stringContaining("execution_inputs"),
     });
+  });
+
+  test("a write open refuses an earlier generation before switching its journal mode", async () => {
+    const context = harness();
+    await freshStore(context);
+    const db = openDb(context);
+    try {
+      // see docs/specs/architecture/store-authority.md
+      // An earlier-generation image in rollback-journal mode: fold the journal
+      // back and record the retired generation name.
+      db.exec("pragma journal_mode=delete");
+      db.prepare("update schema_version set name = 'execution-base' where version = 1").run();
+      expect(journalMode(db)).toBe("delete");
+    } finally {
+      db.close();
+    }
+
+    await expect(openStore(context, "write")).rejects.toMatchObject({
+      code: "store.schema-unsupported",
+      details: { recordedName: "execution-base", compiledName: "execution-base-active-only" },
+    });
+    let ran = false;
+    await expect(
+      Promise.resolve().then(() =>
+        withDshWriteTransaction(context, () => {
+          ran = true;
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "store.schema-unsupported" });
+    expect(ran).toBe(false);
+
+    const after = openDb(context);
+    try {
+      expect(journalMode(after)).toBe("delete");
+      expect(after.prepare("select name from schema_version where version = 1").get()).toEqual({ name: "execution-base" });
+    } finally {
+      after.close();
+    }
   });
 
   test("corrupt bytes at the store path are refused and left in place", async () => {

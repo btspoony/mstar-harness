@@ -723,8 +723,9 @@ function assertProjectionTables(handle: StoreHandle): void {
   if (!row?.n) {
     throw new ProjectionError(
       "projection.schema-outdated",
-      `The store at schema version ${handle.schemaVersion} has no projection tables (migration 3 "execution-projections"). ` +
-        `Import legacy execution state and apply pending schemas with "mstar store upgrade --operator <name>", then retry; nothing was projected.`,
+      `The store at schema version ${handle.schemaVersion} has no projection tables (the fresh execution schema creates them). ` +
+        `A store written by an earlier generation is never upgraded \u2014 recover work items from Git and collaboration, ` +
+        `then initialize a fresh execution store; nothing was projected.`,
     );
   }
 }

@@ -55,7 +55,7 @@ The engine and command/MCP runtime are bundled inline into the hook and extensio
 
 The single primary coordinator uses native background task dispatch for ordinary leaf work. The Phase-2 extension provides a bounded reminder to run the shared rescheduling checkpoint, never a ready list, polling loop or duplicate native completion notification.
 
-At phase-2-entry call `mstar_phase2` with `{operation:"bind",workflowId}`; native identity and authority are derived, no session path is supplied. At each checkpoint call `{operation:"checkpoint",reason,decision,note}` with the shared reason vocabulary. Read-only export-history remains source evidence, not operational quiescence proof.
+At phase-2-entry call `mstar_phase2` with `{operation:"bind",workflowId}`; native identity and authority are derived, no session path is supplied. At each checkpoint call `{operation:"checkpoint",reason,decision,note}` with the shared reason vocabulary.
 
 There is no per-plan primary launch, terminal transport, capacity setting or launch journal. Model-handoff preferences remain unchanged. `/iteration-drive` accepts no arguments and resumes the coordinator's workflow; unsupported input refuses before boot.
 

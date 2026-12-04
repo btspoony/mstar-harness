@@ -98,7 +98,7 @@ function recoveryFor(code: string, verb: OutboxVerb, details?: Record<string, un
       if (details.reason === "reservation-confirmed") {
         return "The composite reservation that owns this intent is confirmed, and a completed composite owns no dispatchable entry. Inspect the intent with `mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>`; no send is required. The concrete reservation id is published in the refusal details.";
       }
-      return "No reservation this store can prove owns this intent, so nothing is sent under an unproven owner. Inspect the intent with mstar store collaboration remote outbox-show --harness <abs> --operation <uuid> and the ledger with mstar store execution export.";
+      return "No reservation this store can prove owns this intent, so nothing is sent under an unproven owner. Inspect the intent with mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>.";
     }
     if (verb === "outbox-dispatch") {
       if (details?.reason === "batch-item") {
