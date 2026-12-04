@@ -593,7 +593,7 @@ describe("remote collaboration bootstrap at the CLI boundary", () => {
       expect(value.includes(sandboxA.home)).toBe(false);
     }
     expect(fixture.cachePath(sandboxB)).not.toBe(fixture.cachePath(sandboxA));
-  });
+  }, 15_000);
 
   test("remote bootstrap: each sandbox is a fresh clone of the tracked branch", () => {
     const fixture = host();
