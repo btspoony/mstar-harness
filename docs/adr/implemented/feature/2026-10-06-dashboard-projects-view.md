@@ -17,13 +17,13 @@ Opening the project destination without a project selected rendered an empty sta
 - The answer is **unpaged and complete**: every project row is returned in one response, `total === items.length`, with no paging call and no `limit`/`offset` consumption. `needsProjection` is false because project and issue rows are base collaboration data, not a published execution projection.
 - `/api/projects` is a param-free list route. Every query parameter, whether known elsewhere (`limit`, `offset`, `project`) or unknown, is a usage refusal with the transport's standard parameter shape. There is no detail route.
 - The no-project branch loads the list and renders a chooser whose rows link to `/?project=<id>`. Loading, an empty project set, refusal and load failure are distinct honest states; a refused read is never flattened into `{ items: [], total: 0 }` or rendered as the no-projects sentence.
-- No generic document-kind query view, paging parameters, pager or truncation hint is added, and no project selector is added to the issues, workflow or iteration views.
+- No generic kind-parameterized list view, paging parameters, pager or truncation hint is added, and no project selector is added to the issues, workflow or iteration views.
 
 ## Alternatives considered
 
 - **Scrape the issues endpoint.** Rejected: it couples the chooser to issue data and hides projects with no issues.
 - **List only registered projects.** Rejected: issues can reference a project with no registered row, so a registered-only list contradicts the Issues page's project count.
-- **A generic document-kind list view.** Rejected as speculative generality: only the project kind has a consumer today.
+- **A generic catalog-kind list view (a catalog-era alternative).** Rejected as speculative generality: the catalog exposed several kinds, but only the project kind had a consumer.
 - **Page the project list like issues/workflows/iterations.** Rejected: those grow without bound with use; the registered-project set is deliberately bounded, and a chooser that hides rows behind a page boundary defeats its only job.
 - **Keep the hand-edit-URL empty state.** Rejected: it asks the reviewer to operate the transport instead of the product.
 - **Collapse a refused read into an empty list.** Rejected: it turns a broken authority into a false "no projects" fact.
