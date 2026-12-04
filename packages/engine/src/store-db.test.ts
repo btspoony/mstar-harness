@@ -2,12 +2,11 @@
  * store-db.test.ts - proof for the issue-store runtime boundary.
  * Run with `bun test packages/engine/src/store-db.test.ts`.
  *
- * The scenario suite below is executed against the REAL store-db.ts
- * implementation and the REAL node:sqlite driver - twice: once in-process
- * under the Bun test runner itself and once per scenario as a child process
- * under the declared Node floor and the same Bun binary, using the test-only
- * `store-test-runtime.ts` helper bundled into a temporary directory. No mock
- * database exists anywhere in this proof. The bundle and all temporary
+ * The suite below runs against the REAL store-db.ts implementation and the
+ * REAL node:sqlite driver: in-process under the Bun test runner, and - for the
+ * interleaving, creation and Node-floor proofs - in child processes whose
+ * scripts import store-db.ts (the floor probe through a fresh bundle). No mock
+ * database exists anywhere in this proof. The bundles and all temporary
  * databases are removed after the run.
  */
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
