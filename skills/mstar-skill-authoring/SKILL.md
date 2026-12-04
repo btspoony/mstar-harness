@@ -29,7 +29,7 @@ description: "Use when creating/rewriting a skill (`SKILL.md`), narrowing a desc
 | 2 | **紧凑程序性** | body 只答 5 问（见下）；详例 / 长文档按「Progressive Disclosure」下沉。体量上限见「Skill 语料门禁」。 |
 | 3 | **路由最小化** | 任务真正需要时才加载；目标 **1–3** 个 skill。description 必须具体到可精准匹配，避免无关激活。 |
 | 4 | **按 model+harness 实测** | 文件可移植 ≠ 行为可移植。在实际使用的模型与宿主（omp / Cursor / Codex / Claude Code 等）分别验证触发、执行、token、回归。 |
-| 5 | **只补模型缺口** | 编码内部约定、受监管流程、脆弱 API、专业判断、反复失败模式。不写模型已会的通用知识。 |
+| 5 | **只补模型缺口** | 编码内部约定、受监管流程、脆弱 API、专业判断、反复失败模式。不写模型已会的通用知识。 借用词汇准入 → [borrowed-vocabulary ADR](../../docs/adr/implemented/process/2026-12-04-borrowed-vocabulary-admission.md)。 |
 | 6 | **每次改动=受控实验** | 必须有 paired 证据（with vs without，或 before/after + 可观察标准）。held-out / 压力场景未提升则拒绝合入。禁止“感觉更好”。 |
 
 ## Skill 语料门禁（Guard 9–11）
