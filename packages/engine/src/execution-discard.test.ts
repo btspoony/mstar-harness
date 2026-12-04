@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { CoordinationError } from "./coordination-write.js";
 import type { ExecutionDiscardFacts, ExecutionDiscardRefusal } from "./execution-discard.js";
-import { discardRefusal } from "./execution-discard.js";
+import { discardRefusal, repairTerminalDeliveryEvidence } from "./execution-discard.js";
+import type { ExecutionContext } from "./execution-store.js";
 import type { PlanRow } from "./status.js";
 import type { WorkflowSnapshot } from "./workflow.js";
 
@@ -265,5 +267,35 @@ describe("discardRefusal: prepared composite intent", () => {
       ),
     );
     expect(missing.some((entry) => entry.startsWith("delivery.compound"))).toBe(true);
+  });
+});
+
+describe("repairTerminalDeliveryEvidence: malformed block", () => {
+  test("refuses with its violations and the repair command before reading the store", async () => {
+    // see packages/engine/src/execution-discard.ts (the delivery contract is validated before the store transaction)
+    const context = {
+      harnessDir: "/nonexistent-harness",
+      caller: { sessionId: "session-1", role: "coordinator", workflowId: WORKFLOW },
+    } as unknown as ExecutionContext;
+    let refused: unknown;
+    try {
+      await repairTerminalDeliveryEvidence(context, {
+        workflowId: WORKFLOW,
+        reason: "repair the missing compound disposition",
+        operationId: "op-malformed",
+        delivery: { compound: { outcome: "skipped" } },
+      });
+    } catch (error) {
+      refused = error;
+    }
+    if (!(refused instanceof CoordinationError)) throw new Error("expected a coordination refusal");
+    expect(refused.code).toBe("coordination.invalid-input");
+    expect(refused.message).toContain("malformed");
+    expect(refused.message).toContain("mstar workflow evidence");
+    const violations = refused.details.violations as string[];
+    expect(Array.isArray(violations)).toBe(true);
+    expect(violations.length).toBeGreaterThan(0);
+    expect(violations.every((entry) => typeof entry === "string" && entry.trim() !== "")).toBe(true);
+    expect(violations.some((entry) => entry.includes("compound"))).toBe(true);
   });
 });
