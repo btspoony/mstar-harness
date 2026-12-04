@@ -8,26 +8,78 @@
  * exactly one commit/path. The planboard grammar validates its captured
  * pointer without any store.
  *
+ * Every production call runs in a child process started with a fixture HOME and
+ * an empty global Git config, so no assertion reads the user's Git
+ * configuration or hooks and no process-global environment is changed.
+ *
  * Run with `bun test packages/engine/test/authority-e2e.test.ts`.
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, test } from "bun:test";
-import { getDocument, listDocuments } from "../src/documents.js";
-import { freezeGitInputs, verifyGitInputPin } from "../src/git-input-pin.js";
-import { PLANBOARD_FILE, checkPlanboard, parsePlanboard } from "../src/planboard.js";
+import type { DocumentDetail, DocumentSummary } from "../src/documents.js";
+import type { GitInputPin, GitInputPinCheck } from "../src/git-input-pin.js";
+import { PLANBOARD_FILE, parsePlanboard, type PlanboardFindings } from "../src/planboard.js";
 import type { StoreContext } from "../src/store-db.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-authority-e2e-"));
+const HOME_DIR = join(ROOT, "home");
+const GLOBAL_GIT_CONFIG = join(ROOT, "gitconfig");
+const RUNNER = join(ROOT, "runner.ts");
+mkdirSync(HOME_DIR, { recursive: true });
+writeFileSync(GLOBAL_GIT_CONFIG, "");
+
+/** The environment every Git subprocess runs under: a fixture home and no user or system config. */
+const GIT_ENV: NodeJS.ProcessEnv = {
+  ...process.env,
+  HOME: HOME_DIR,
+  XDG_CONFIG_HOME: join(HOME_DIR, ".config"),
+  GIT_CONFIG_GLOBAL: GLOBAL_GIT_CONFIG,
+  GIT_CONFIG_NOSYSTEM: "1",
+};
+
+writeFileSync(
+  RUNNER,
+  `import { getDocument, listDocuments } from ${JSON.stringify(sourceUrl("documents.ts"))};
+import { freezeGitInputs, verifyGitInputPin } from ${JSON.stringify(sourceUrl("git-input-pin.ts"))};
+import { checkPlanboard } from ${JSON.stringify(sourceUrl("planboard.ts"))};
+
+const request = JSON.parse(process.argv[2]);
+let result;
+if (request.op === "list") {
+  result = listDocuments(
+    { harnessDir: request.harnessDir },
+    request.rootKinds === undefined ? {} : { rootKinds: request.rootKinds },
+  );
+} else if (request.op === "get") {
+  result = getDocument({ harnessDir: request.harnessDir }, request.ref);
+} else if (request.op === "freeze") {
+  const pin = freezeGitInputs(request.root, request.paths, request.commit);
+  result = { pin, check: verifyGitInputPin(request.root, pin) };
+} else if (request.op === "verify") {
+  result = verifyGitInputPin(request.root, request.pin);
+} else if (request.op === "board") {
+  result = await checkPlanboard({ harnessDir: request.harnessDir });
+} else {
+  throw new Error("unknown authority e2e op " + String(request.op));
+}
+process.stdout.write(JSON.stringify(result));
+`,
+);
 
 afterAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
 });
 
+function sourceUrl(file: string): string {
+  return pathToFileURL(join(import.meta.dir, "..", "src", file)).href;
+}
+
 function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: GIT_ENV }).trim();
 }
 
 function write(root: string, relativePath: string, content: string): void {
@@ -58,12 +110,25 @@ function repository(name: string): { context: StoreContext; root: string } {
   return { context: { harnessDir }, root };
 }
 
+/** One production call in the isolated child process; its stdout is the JSON result. */
+function engine<T>(request: Record<string, unknown>): T {
+  const output = execFileSync("bun", ["run", RUNNER, JSON.stringify(request)], {
+    cwd: ROOT,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: GIT_ENV,
+    timeout: 60_000,
+  });
+  return JSON.parse(output) as T;
+}
+
 describe("direct document discovery", () => {
   test("reads tracked knowledge, spec and ADR documents at the admitted commit", () => {
     const { context, root } = repository("discovery");
     const head = commitAll(root, "seed the corpus");
 
-    expect(listDocuments(context).map(({ rootKind, path, commit }) => ({ rootKind, path, commit }))).toEqual([
+    const documents = engine<DocumentSummary[]>({ op: "list", harnessDir: context.harnessDir });
+    expect(documents.map(({ rootKind, path, commit }) => ({ rootKind, path, commit }))).toEqual([
       { rootKind: "knowledge", path: "docs/knowledge/authority.md", commit: head },
       { rootKind: "specs", path: "docs/specs/architecture.md", commit: head },
       { rootKind: "adr", path: "docs/adr/proposed/decision.md", commit: head },
@@ -74,7 +139,7 @@ describe("direct document discovery", () => {
     const { context, root } = repository("edit");
     const admitted = commitAll(root, "seed the corpus");
     const knowledge = { rootKind: "knowledge" as const, path: "docs/knowledge/authority.md" };
-    const before = getDocument(context, knowledge);
+    const before = engine<DocumentDetail>({ op: "get", harnessDir: context.harnessDir, ref: knowledge });
 
     write(
       root,
@@ -82,20 +147,33 @@ describe("direct document discovery", () => {
       "---\ndescription: edited in the working tree\n---\n\n# Edited authority\n\nDiscovery reads this edit with no registration step.\n",
     );
 
-    const after = getDocument(context, knowledge);
+    const after = engine<DocumentDetail>({ op: "get", harnessDir: context.harnessDir, ref: knowledge });
     expect(after.title).toBe("Edited authority");
     expect(after.description).toBe("edited in the working tree");
     expect(after.body).toContain("Discovery reads this edit with no registration step.");
     expect(after.sha256).not.toBe(before.sha256);
     expect(after.commit).toBeNull();
-    expect(listDocuments(context, { rootKinds: ["knowledge"] }).map(({ path, title, sha256 }) => ({ path, title, sha256 }))).toEqual([
+    const knowledgeOnly = engine<DocumentSummary[]>({
+      op: "list",
+      harnessDir: context.harnessDir,
+      rootKinds: ["knowledge"],
+    });
+    expect(knowledgeOnly.map(({ path, title, sha256 }) => ({ path, title, sha256 }))).toEqual([
       { path: "docs/knowledge/authority.md", title: "Edited authority", sha256: after.sha256 },
     ]);
-    // Only the edited document left its admitted commit; the untouched roots still report it.
-    expect(listDocuments(context, { rootKinds: ["specs"] }).map(({ commit }) => commit)).toEqual([admitted]);
+    // Only the edited document left its admitted commit; both untouched roots still report it.
+    const untouched = engine<DocumentSummary[]>({
+      op: "list",
+      harnessDir: context.harnessDir,
+      rootKinds: ["specs", "adr"],
+    });
+    expect(untouched.map(({ rootKind, commit }) => ({ rootKind, commit }))).toEqual([
+      { rootKind: "specs", commit: admitted },
+      { rootKind: "adr", commit: admitted },
+    ]);
 
     const committed = commitAll(root, "record the edit");
-    const admittedAgain = getDocument(context, knowledge);
+    const admittedAgain = engine<DocumentDetail>({ op: "get", harnessDir: context.harnessDir, ref: knowledge });
     expect(admittedAgain.commit).toBe(committed);
     expect(admittedAgain.sha256).toBe(after.sha256);
     expect(admittedAgain.body).toBe(after.body);
@@ -108,23 +186,51 @@ describe("Git input pins", () => {
     const spec = "docs/specs/architecture.md";
     const admitted = commitAll(root, "admit the spec");
 
-    const pin = freezeGitInputs(root, [spec], admitted);
-    expect(pin.commit).toBe(admitted);
-    expect(pin.inputs.map((input) => input.path)).toEqual([spec]);
-    expect(pin.inputs[0]?.sha256).toMatch(/^[0-9a-f]{64}$/);
-    expect(verifyGitInputPin(root, pin)).toEqual({ state: "ok" });
+    const initial = engine<{ pin: GitInputPin; check: GitInputPinCheck }>({
+      op: "freeze",
+      root,
+      paths: [spec],
+      commit: admitted,
+    });
+    expect(initial.pin.commit).toBe(admitted);
+    expect(initial.pin.inputs.map((input) => input.path)).toEqual([spec]);
+    expect(initial.pin.inputs[0]?.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(initial.check).toEqual({ state: "ok" });
 
     // The pin reads the frozen blob: the working tree and later commits never invalidate it.
     write(root, spec, "# Architecture\n\nThe working tree moved on.\n");
-    expect(verifyGitInputPin(root, pin)).toEqual({ state: "ok" });
+    expect(engine<GitInputPinCheck>({ op: "verify", root, pin: initial.pin })).toEqual({ state: "ok" });
     const next = commitAll(root, "move the spec on");
-    expect(verifyGitInputPin(root, pin)).toEqual({ state: "ok" });
+    expect(engine<GitInputPinCheck>({ op: "verify", root, pin: initial.pin })).toEqual({ state: "ok" });
 
-    const advanced = freezeGitInputs(root, [spec], next);
-    expect(advanced.commit).toBe(next);
-    expect(advanced.inputs.map((input) => input.path)).toEqual([spec]);
-    expect(advanced.inputs[0]?.sha256).not.toBe(pin.inputs[0]?.sha256);
-    expect(verifyGitInputPin(root, advanced)).toEqual({ state: "ok" });
+    // Re-freezing the original admitted commit reproduces the original pin exactly.
+    const refrozen = engine<{ pin: GitInputPin; check: GitInputPinCheck }>({
+      op: "freeze",
+      root,
+      paths: [spec],
+      commit: admitted,
+    });
+    expect(refrozen.pin).toEqual(initial.pin);
+    expect(refrozen.check).toEqual({ state: "ok" });
+
+    const advanced = engine<{ pin: GitInputPin; check: GitInputPinCheck }>({
+      op: "freeze",
+      root,
+      paths: [spec],
+      commit: next,
+    });
+    expect(advanced.pin.commit).toBe(next);
+    expect(advanced.pin.inputs.map((input) => input.path)).toEqual([spec]);
+    expect(advanced.pin.inputs[0]?.sha256).not.toBe(initial.pin.inputs[0]?.sha256);
+    expect(advanced.check).toEqual({ state: "ok" });
+
+    // The original commit/path with the later blob's hash must name the changed input.
+    const mismatch = engine<GitInputPinCheck>({
+      op: "verify",
+      root,
+      pin: { commit: admitted, inputs: [{ path: spec, sha256: advanced.pin.inputs[0]!.sha256 }] },
+    });
+    expect(mismatch).toEqual({ state: "changed", changed: [spec], missing: [] });
   });
 });
 
@@ -149,7 +255,7 @@ describe("planboard pointers", () => {
       join(harnessDir, PLANBOARD_FILE),
       ["review_after: 2099-01-01", "## Captured", "- [ ] I-000001 \u2014 todo"].join("\n"),
     );
-    const findings = await checkPlanboard({ harnessDir });
+    const findings = engine<PlanboardFindings>({ op: "board", harnessDir });
     expect(findings.path).toBe(join(harnessDir, PLANBOARD_FILE));
     expect(findings.captured).toEqual([]);
     expect(findings.findings.map(({ code, line }) => ({ code, line }))).toEqual([{ code: "malformed", line: 3 }]);
