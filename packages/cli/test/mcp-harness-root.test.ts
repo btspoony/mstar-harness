@@ -1093,6 +1093,7 @@ describe("MCP control-root admission class", () => {
       // that named a ROOT selector would contradict that; a `harness` that only
       // names an operation target (`store.collaboration.*`) does not, because the
       // command executes against the target itself.
+      // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
       const rootInputs = definition.rootInputs
         ?? (Object.hasOwn(properties, "harness") || definition.cli.options.some((option) => option.key === "harness") ? ["harness"] : []);
       expect([id, rootInputs]).toEqual([id, []]);

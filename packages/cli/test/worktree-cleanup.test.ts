@@ -277,7 +277,10 @@ function completedHandoff(sourceBranch: string, worktreePath: string, integratio
   };
 }
 
-/** The canonical stored completion record a completed handoff yields. */
+/**
+ * The canonical stored completion record a completed handoff yields.
+ * see skills/mstar-branch-worktree/references/worktree-cleanup.md
+ */
 function storedCompletion(
   handoff: ReturnType<typeof completedHandoff>,
   reviewBase: string | null = handoff.review_base,
@@ -388,6 +391,8 @@ async function registerTerminalWorkflow(context: StoreContext, doc: Record<strin
  * Patch ONE stored plan row to the exact retained shape a case needs. The
  * execution store is the only authority, so a historical shape is written
  * there directly instead of through a deleted file-era importer.
+ *
+ * see skills/mstar-branch-worktree/references/worktree-cleanup.md
  */
 function patchStoredPlan(
   root: string,
@@ -1334,6 +1339,7 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
     try {
       // A real merge of an unrelated branch into the delivery line: the recorded
       // completion, never the delivery history, decides branch/worktree ownership.
+      // see skills/mstar-branch-worktree/references/worktree-cleanup.md
       writeFileSync(join(fx.foreignWt, "historical-a.txt"), "separate historical source\n");
       git(["add", "-A"], fx.foreignWt);
       git(["commit", "-q", "-m", "historical source A"], fx.foreignWt);
@@ -1396,6 +1402,7 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
       const handoff = completedHandoff("feature/done-a", fx.doneWt, fx.deliveryWt);
       patchStoredPlan(fx.root, "wf-1", "plan-a", { completion: storedCompletion(handoff) });
       // A sibling plan-only workflow records the SAME worktree as its own.
+      // see skills/mstar-branch-worktree/references/worktree-cleanup.md
       await registerWorkflowDoc(fx.context, {
         schema_version: 1,
         id: "wf-other",
@@ -2546,6 +2553,8 @@ describe("mstar worktree cleanup — ACTIVE execution authority", () => {
  * from a canonical one in exactly ONE member. The baseline is taken first; a
  * genuinely invalid value still refuses; repair is the retained one — preserve
  * the bytes and initialize a fresh execution store from Git.
+ *
+ * see skills/mstar-branch-worktree/references/worktree-cleanup.md
  * ------------------------------------------------------------------------ */
 
 function legacyCleanup(root: string, workflowId: string, extra: string[] = []): RunResult {
@@ -2620,6 +2629,7 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
       patchStoredPlan(fx.root, "wf-1", "plan-a", { completion: legacyCompletion(handoff, null) });
 
       // BASELINE (stored-row read): the legacy row is served.
+      // see skills/mstar-branch-worktree/references/worktree-cleanup.md
       expect((await storedCleanupCompletion(fx.root, "wf-1", "plan-a"))?.review_base).toBeNull();
 
       // BASELINE (public verb): cleanup answers the row, not a whole-store refusal.
@@ -2641,6 +2651,7 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
       // The refusal names the SUPPORTED same-repository recovery, and adoption
       // precedes init: `store init` never adopts an active collaboration
       // authority, so an unbound checkout refuses there.
+      // see skills/mstar-branch-worktree/references/worktree-cleanup.md
       const refusedRecovery = String((JSON.parse(refused.stdout) as { details?: { recovery?: unknown } }).details?.recovery);
       expect(refusedRecovery).toContain("Preserve the store.db exactly where it is");
       expect(refusedRecovery).toContain("mstar harness scaffold");
@@ -2653,6 +2664,7 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
       // The refusal changed nothing, BEHAVIOURALLY: the recorded worktree and
       // branch are still there, the store file is still in place, and the same
       // cleanup refuses again for the same corrupt row. No bytes are compared.
+      // see skills/mstar-branch-worktree/references/worktree-cleanup.md
       expect(existsSync(storePath)).toBe(true);
       expect(git(["worktree", "list", "--porcelain"], fx.root).split("\n")).toContain(`worktree ${fx.doneWt}`);
       expect(git(["for-each-ref", "refs/heads/feature/done-a"], fx.root)).not.toBe("");
@@ -2665,6 +2677,7 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
       // same collaboration authority — then adopt, scaffold, init. Adoption
       // precedes `harness scaffold` because an unbound checkout refuses there,
       // and both adoption and init name the harness directory.
+      // see skills/mstar-branch-worktree/references/worktree-cleanup.md
       const cloneHome = tmpRoot("mstar-cleanup-fresh-clone-");
       try {
         const clone: string = join(cloneHome, "repo");
@@ -2673,10 +2686,12 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
         // The clone's origin is a local path, which repository identity refuses.
         // Removing it leaves the committed `.mstarc` repo_id — the same identity
         // the original checkout resolves, so the same collaboration authority.
+        // see skills/mstar-branch-worktree/references/worktree-cleanup.md
         git(["remote", "remove", "origin"], clone);
 
         // The harness directory is the adoption target; a plain clone has none
         // (the tracked `.mstarc` is configuration, not the harness root).
+        // see skills/mstar-branch-worktree/references/worktree-cleanup.md
         mkdirSync(join(clone, ".mstar"), { recursive: true });
         const adopted = runCli(
           ["store", "collaboration", "adopt", "--harness", join(clone, ".mstar"), "--expect-store", originalAuthority.storeId],
@@ -2700,6 +2715,7 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
         rmSync(cloneHome, { recursive: true, force: true });
       }
       // The original checkout still holds its store exactly where it was.
+      // see skills/mstar-branch-worktree/references/worktree-cleanup.md
       expect(existsSync(storePath)).toBe(true);
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
@@ -2714,6 +2730,7 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
 
       // The stored row keeps the omission and must read as optional provenance:
       // the reader validates with the same stored-row validator.
+      // see skills/mstar-branch-worktree/references/worktree-cleanup.md
       expect((await storedCleanupCompletion(fx.root, "wf-1", "plan-a")) ?? {}).not.toHaveProperty("review_base");
       const dry = legacyCleanup(fx.root, "wf-1");
       expect(dry.exitCode, dry.stdout).toBe(0);

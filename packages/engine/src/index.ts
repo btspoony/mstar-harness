@@ -1289,6 +1289,7 @@ export {
 } from "./execution-ledgers.js";
 // The verified-copy inspection of a store backup image, shared by the
 // collaboration backup and its restore validation.
+// see docs/specs/architecture/collaboration-authority.md
 export type { BackupInspection } from "./store-activation.js";
 export type {
   ProjectMilestoneStatus,

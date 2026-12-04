@@ -61,6 +61,7 @@ describe("owning-skill table", () => {
     expect(owningSkillFor("plan.progress")).toBe("mstar-sdd");
     expect(owningSkillFor("status.tech-debt")).toBe("mstar-project-governance");
     // store family default is mstar-conventions; collaboration commands override.
+    // see skills/mstar-roles/SKILL.md
     expect(owningSkillFor("store.init")).toBe("mstar-conventions");
     expect(owningSkillFor("store.collaboration.remote.outbox-dispatch")).toBe("mstar-remote-collaboration");
     expect(owningSkillFor("store.collaboration.remote.status")).toBe("mstar-remote-collaboration");

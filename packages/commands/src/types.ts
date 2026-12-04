@@ -166,6 +166,8 @@ export interface CommandDefinition<I = unknown, O = unknown> {
    * from (`store.collaboration.*` name the collaboration store they operate on,
    * not their own store). The MCP connection pin governs these fields: a pinned
    * connection overwrites a root selector and leaves a target untouched.
+   *
+   * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
    */
   readonly rootInputs?: readonly string[];
   readonly payloads?: Readonly<Record<string, PayloadDescriptor>>;

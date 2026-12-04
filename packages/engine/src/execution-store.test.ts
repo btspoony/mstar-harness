@@ -2669,6 +2669,7 @@ describe("execution-domain: the optional review_base of a completed row", () => 
     // The stored-omission shape, not the submission boundary: a historical
     // `coordination.completion` block without the key must read as optional
     // provenance exactly like an explicit null.
+    // see docs/specs/architecture/store-authority.md
     const fixture = await completedLegacyPlan("legacy-review-base-stored-omission");
 
     rewriteStoredReviewBase(fixture.context, LEGACY_PLAN, "absent");

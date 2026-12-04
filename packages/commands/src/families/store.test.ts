@@ -552,6 +552,7 @@ test("default registration exposes no execution recovery verb", () => {
   expect(ids).not.toContain("store.safe-upgrade");
   // The staged protocol faces and the independent restore/export trio all went:
   // execution state is disposable, so no verb recovers it.
+  // see docs/specs/architecture/store-authority.md
   expect(ids.filter((id) => id.startsWith("store.execution."))).toEqual([]);
 });
 

@@ -152,6 +152,7 @@ describe("store and execution command surface", () => {
     expect(existsSync(manifest)).toBe(true);
     expect(existsSync(join(dirname(manifest), receipt.collaboration.path))).toBe(true);
     // Execution state is disposable: the receipt publishes the collaboration image only.
+    // see docs/specs/architecture/store-authority.md
     expect(existsSync(`${manifest}.execution.db`)).toBe(false);
   });
   test("backs up the explicitly selected control-root store without changing its content", async () => {

@@ -56,6 +56,8 @@ const NULL_ROOT_BOOTSTRAP_COMMANDS = new Set(["harness.scaffold"]);
  * - `pr-review.worktree-setup`, which runs its Git discovery in the invocation
  *   workspace and exposes no workspace field of its own: with a null root it
  *   would either fail outside a checkout or review the host's repository.
+ *
+ * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
  */
 const ROOT_FREE_COMMANDS: ReadonlySet<string> = new Set([
   "schema",

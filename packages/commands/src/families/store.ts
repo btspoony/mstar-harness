@@ -282,7 +282,10 @@ function preflightLegacyInputs(harnessDir: string): LegacyWorkspaceInput[] {
   return inputs;
 }
 
-/** Plan the retirement destinations for already-preflighted inputs. */
+/**
+ * Plan the retirement destinations for already-preflighted inputs.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
 function planLegacyInputs(
   harnessDir: string,
   epoch: number,
@@ -394,6 +397,7 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
           // collaboration data. They may publish a fresh lane, or reuse the
           // ACTIVE lane this checkout already has, with no register activation.
           // A store this same discard left staged is the retry anchor.
+          // see docs/specs/architecture/collaboration-authority.md
           const storePresent = existsSync(storeDbPath(context));
           let stagedBootstrap = false;
           if (storePresent) {
@@ -410,6 +414,7 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
               }
             } catch {
               // An unreadable store is the gate's refusal to make.
+              // see docs/specs/architecture/collaboration-authority.md
               stagedBootstrap = false;
             }
           }
@@ -418,11 +423,13 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
           if (!storePresent || stagedBootstrap) {
             // Every legacy input is enumerated and proven readable BEFORE any
             // lane is published, so a refused layout strands nothing.
+            // see docs/specs/architecture/collaboration-authority.md
             preflighted = preflightLegacyInputs(context.harnessDir);
             // A retried bootstrap may have moved its last input already: the
             // staged store's own retirement ledger then records the original
             // facts, so an empty file set is not reclassified as a register
             // migration. Only execution-era kinds can come from that bootstrap.
+            // see docs/specs/architecture/collaboration-authority.md
             const ledger = stagedBootstrap ? await readLegacyRetirement(context) : [];
             const executionOnlyKind = (kind: string): boolean =>
               kind === "status" || kind === "workflow-snapshot";
@@ -440,6 +447,7 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
             // or the one this discard itself published) is reused. A lane staged
             // with register evidence, or bound elsewhere, still refuses from the
             // initializer.
+            // see docs/specs/architecture/collaboration-authority.md
             ({ epoch: laneEpoch } = await ensureCollaborationAuthority(context));
             resumed = storePresent;
             needsPlan = storePresent ? (await readLegacyRetirement(context)).length === 0 : true;
@@ -526,6 +534,7 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
       case "store.upgrade": {
         // The collaboration schema ladder only: execution state is disposable
         // and is never upgraded or imported.
+        // see docs/specs/architecture/store-authority.md
         requireInputs(input, ["operator"]);
         const operator = required(input.operator, "--operator");
         await assertCollaborationUpgradeReady(context);
