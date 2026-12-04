@@ -31,9 +31,9 @@ import { createContextResolver, resolveContext } from "../src/mcp/stdio";
 async function operationRowCount(harnessDir: string): Promise<number> {
   const handle = await openStore({ harnessDir }, "read");
   try {
-    const row: unknown = handle.db.prepare("select count(*) as n from store_operations").get();
+    const row: unknown = handle.db.prepare("select count(*) as n from execution_operations").get();
     if (row === null || typeof row !== "object" || !("n" in row) || typeof row.n !== "number") {
-      throw new Error("store_operations count returned no numeric n");
+      throw new Error("execution_operations count returned no numeric n");
     }
     return row.n;
   } finally {
