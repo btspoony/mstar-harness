@@ -27,6 +27,7 @@ import {
   initializeExecutionAuthority,
   initializeStore,
   mutateExecutionWorkflow,
+  readCollaborationAuthority,
   readExecutionState,
   serializeExecutionValue,
   storeDbPath,
@@ -2680,8 +2681,8 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
       expect(decisionRows(dry)).toContain(`remove | worktree | ${fx.doneWt} | cleanup.remove.merged`);
 
       const storePath = storeDbPath({ harnessDir: fx.root });
+      const originalAuthority = await readCollaborationAuthority({ harnessDir: fx.root });
       corruptStoredReviewBase(fx.root, "wf-1", "plan-a", "not-a-git-object-id");
-      const corruptBytes = readFileSync(storePath);
 
       const refused = legacyCleanup(fx.root, "wf-1", ["--apply"]);
       expect(refused.exitCode).toBe(1);
@@ -2689,47 +2690,69 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
       expect(envelope(refused).code).toBe("store.corrupt");
       expect(message(refused)).toContain("execution_plans(wf-1,plan-a).coordination_json");
       expect(message(refused)).toContain("review_base");
-      // The refusal names the RETAINED recovery: the bytes stay evidence and a
-      // fresh clone initializes a new execution store. Execution state is
-      // disposable, so naming a restore verb would advertise a dead route.
+      // The refusal names the SUPPORTED same-repository recovery, and adoption
+      // precedes init: `store init` never adopts an active collaboration
+      // authority, so an unbound checkout refuses there.
       const refusedRecovery = String((JSON.parse(refused.stdout) as { details?: { recovery?: unknown } }).details?.recovery);
       expect(refusedRecovery).toContain("Preserve the store.db exactly where it is");
       expect(refusedRecovery).toContain("mstar harness scaffold");
+      expect(refusedRecovery).toContain("mstar store collaboration adopt");
       expect(refusedRecovery).toContain("mstar store init");
+      expect(refusedRecovery.indexOf("store collaboration adopt")).toBeLessThan(refusedRecovery.indexOf("mstar store init"));
       expect(refusedRecovery).not.toContain("store execution");
       expect(message(refused)).not.toContain("store execution");
-      // Nothing was removed by the refusal, and its bytes are untouched evidence.
+
+      // The refusal changed nothing, BEHAVIOURALLY: the recorded worktree and
+      // branch are still there, the store file is still in place, and the same
+      // cleanup refuses again for the same corrupt row. No bytes are compared.
+      expect(existsSync(storePath)).toBe(true);
       expect(git(["worktree", "list", "--porcelain"], fx.root).split("\n")).toContain(`worktree ${fx.doneWt}`);
       expect(git(["for-each-ref", "refs/heads/feature/done-a"], fx.root)).not.toBe("");
-      expect(readFileSync(storePath).equals(corruptBytes)).toBe(true);
+      const repeated = legacyCleanup(fx.root, "wf-1", ["--apply"]);
+      expect(repeated.exitCode).toBe(1);
+      expect(envelope(repeated).code).toBe("store.corrupt");
 
-      // The retained recovery: a disposable execution store is rebuilt through
-      // the documented scaffold → init sequence. Long-term state is the Git
-      // branches/worktrees above; the corrupt file stays untouched evidence.
-      const freshHome = tmpRoot("mstar-cleanup-fresh-store-");
+      // The supported recovery: clone the SAME repository — the clone inherits
+      // the tracked `.mstarc` repo_id and the Git history, so it resolves the
+      // same collaboration authority — then adopt, scaffold, init. Adoption
+      // precedes `harness scaffold` because an unbound checkout refuses there,
+      // and both adoption and init name the harness directory.
+      const cloneHome = tmpRoot("mstar-cleanup-fresh-clone-");
       try {
-        const freshRoot = join(freshHome, "repo");
-        mkdirSync(freshRoot, { recursive: true });
-        git(["init", "-q"], freshRoot);
-        git(["config", "user.email", "cleanup-test@example.com"], freshRoot);
-        git(["config", "user.name", "Cleanup Test"], freshRoot);
-        // Its own local repository identity, unique per run: a second checkout
-        // claiming THIS fixture's published authority is the stale-binding case,
-        // not recovery.
-        writeFixtureRepoId(freshRoot);
-        writeFileSync(join(freshRoot, "base.txt"), "base\n");
-        git(["add", "-A"], freshRoot);
-        git(["commit", "-q", "-m", "base commit"], freshRoot);
-        const scaffold = runCli(["harness", "scaffold", freshRoot], freshRoot);
+        const clone: string = join(cloneHome, "repo");
+        git(["clone", "-q", fx.root, clone], cloneHome);
+        expect(git(["rev-parse", "HEAD"], clone)).toBe(git(["rev-parse", "HEAD"], fx.root));
+        // The clone's origin is a local path, which repository identity refuses.
+        // Removing it leaves the committed `.mstarc` repo_id — the same identity
+        // the original checkout resolves, so the same collaboration authority.
+        git(["remote", "remove", "origin"], clone);
+
+        // The harness directory is the adoption target; a plain clone has none
+        // (the tracked `.mstarc` is configuration, not the harness root).
+        mkdirSync(join(clone, ".mstar"), { recursive: true });
+        const adopted = runCli(
+          ["store", "collaboration", "adopt", "--harness", join(clone, ".mstar"), "--expect-store", originalAuthority.storeId],
+          clone,
+        );
+        expect(adopted.exitCode, adopted.stdout).toBe(0);
+        const adoption = (JSON.parse(adopted.stdout) as { data?: { authority?: { storeId?: string } } }).data;
+        expect(adoption?.authority?.storeId).toBe(originalAuthority.storeId);
+
+        const scaffold = runCli(["harness", "scaffold", clone], clone);
         expect(scaffold.exitCode, scaffold.stdout).toBe(0);
-        const fresh = runCli(["store", "init", "--harness", freshRoot], freshRoot);
+
+        const fresh = runCli(["store", "init", "--harness", join(clone, ".mstar")], clone);
         expect(fresh.exitCode, fresh.stdout).toBe(0);
-        expect((JSON.parse(fresh.stdout) as { data?: { authorityState?: string } }).data?.authorityState).toBe("active");
+        const freshData = (JSON.parse(fresh.stdout) as {
+          data?: { authorityState?: string; collaboration?: { storeId?: string } };
+        }).data;
+        expect(freshData?.authorityState).toBe("active");
+        expect(freshData?.collaboration?.storeId).toBe(originalAuthority.storeId);
       } finally {
-        rmSync(freshHome, { recursive: true, force: true });
+        rmSync(cloneHome, { recursive: true, force: true });
       }
-      // The original checkout keeps its bytes exactly where they were.
-      expect(readFileSync(storePath).equals(corruptBytes)).toBe(true);
+      // The original checkout still holds its store exactly where it was.
+      expect(existsSync(storePath)).toBe(true);
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
     }

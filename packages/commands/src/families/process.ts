@@ -32,8 +32,8 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
         : id === "worktree.cleanup" && code === "store.corrupt"
           // A malformed stored row is evidence, never something a live edit
           // repairs: preserve the bytes and rebuild the disposable execution
-          // store in a fresh clone.
-          ? "Preserve the store.db exactly where it is and inspect it with the release that wrote it; execution state is disposable. To continue work, clone the repository into a fresh directory, run mstar harness scaffold <new-clone-root>, then mstar store init. Leave the original checkout and its store.db untouched."
+          // store in a clone of the SAME repository.
+          ? "Preserve the store.db exactly where it is and inspect it with the release that wrote it; execution state is disposable. To continue work, clone the same repository into a fresh directory, create <new-clone-root>/.mstar, adopt the published collaboration authority with mstar store collaboration adopt --harness <new-clone-root>/.mstar --expect-store <store-id> (adoption precedes init, which never adopts an active authority), then run mstar harness scaffold <new-clone-root> and mstar store init --harness <new-clone-root>/.mstar. Leave the original checkout and its store.db untouched."
           : id === "worktree.cleanup"
             ? "Correct the reported ownership, merge-evidence, checkout, or worktree-state blocker before cleanup. Run mstar worktree cleanup --workflow <workflow-id>."
             : "Verify the base ref and source checkout are reachable and correct the worktree setup inputs. Run mstar pr-review worktree-setup --path <worktree-path> --branch <branch>."});
