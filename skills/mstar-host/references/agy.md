@@ -6,7 +6,7 @@ Parallel PM dispatch: **`parallel-dispatch.md`** (read in dispatch rounds).
 
 ## Antigravity-only context
 
-- Plugin manifest: **`.antigravity-plugin/plugin.json`** (repo root = plugin root; skills `./skills/`, role agents `./agents/`, MCP `./mcp_config.json`, hooks `./hooks.json`).
+- Plugin manifest: **`.antigravity-plugin/plugin.json`** (repo root = plugin root; skills `./skills/`, role agents `./agents/`, MCP `./mcp_config.json`).
 - Native install (global): `agy plugin install https://github.com/btspoony/mstar-harness` (or local checkout path), landing under `~/.gemini/config/plugins/morning-star-harness/`.
 - CLI install: `npx @mstar-harness/cli init --target agy --scope <global|project>`. `--scope project` additionally symlinks the 9 `commands/*.md` entrypoints under `.agents/skills/<name>/SKILL.md` because Antigravity native plugins load `skills/` and `agents/`, not `commands/`.
 - **`/pm`** or **`pm` skill**: the lead entry. **`drt` skill** (`/skill:drt`): direct entry — one View completes one bounded unit and ends. Project-linked command skills expose the lead commands `/iteration-start`, `/iteration-drive`, `/iteration-loop` and the direct commands `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`.
@@ -18,7 +18,7 @@ An entry is **skill-form** (**`/pm`** or **`pm` skill** → lead; **`drt` skill*
 
 ## Runtime and upgrade
 
-- **Runtime**: `agy` loads skills, rules and agents as text, while bundled plugin hooks (`hooks.json`) execute via `node` and inherit the Node floor → `_shared/host-runtime-contract.md` § Node floor.
+- **Runtime**: `agy` loads skills, rules, and agents as text with no bundled store-backed entrypoint or hooks, so the runtime floor belongs to whatever executes → `_shared/host-runtime-contract.md` § Node floor.
 - **Upgrade / reload**: re-run `mstar-harness init --target agy --scope <global|project>` (or `agy plugin install https://github.com/btspoony/mstar-harness`) to refresh `~/.gemini/config/plugins/morning-star-harness/`, then start a new `agy` session. Verify with `mstar-harness doctor --target agy --scope <global|project>`. Readiness semantics → same file § Readiness, not an action.
 
 ## MCP delivery
@@ -72,17 +72,9 @@ Plugin `agents/*.md` shells load into `agy` as custom subagent `TypeName`s (alon
 - **QC default**: `Execution mode: sdd` → **N=3** (`qc-specialist`, `qc-specialist-2`, `qc-specialist-3`); `inline` → **N=1** (`qc-specialist`). Cannot emit required N → **`Blocked`**.
 - **SDD implement / sticky**: fresh `invoke_subagent` per independent ready task (or `send_message` to an existing live `conversationId` when `SDD implementer session: sticky` is active); task reviewer is always a **new** `invoke_subagent` with `TypeName: "code-reviewer"`.
 
-## Bundled hooks (`hooks.json`)
-
-Root `hooks.json` registers three command hooks run via `node` with `--host agy`:
-
-- **`SessionStart`** (`hooks/session-context.mjs --host agy`): injects ACTIVE execution authority summary and `mstar-harness-core` load reminder via `injectSteps[].systemMessage`.
-- **`PreToolUse` (`run_command`)** (`hooks/git-guard.mjs --host agy`): blocks direct `git commit` on the default protected branch (override with `MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1`) and bare `git push --force`; disable with `MSTAR_BRANCH_GUARD=off`.
-- **`PreToolUse` (`write_file|edit_file`)** (`hooks/mstar-write-gate.mjs --host agy`): enforces issue/execution store authority invariants unconditionally and hard-mode coordination-document checks via `{"decision": "deny", "reason": "..."}`; disable with `MSTAR_WRITE_GATE=off`.
-
 ## Host hooks (anchor contract)
 
-All four shared anchors (`direction-lock`, `phase-1-lock`, `phase-2-entry`, `rescheduling-checkpoint`) are **no-op** for host-specific actions; shared gates and checkpoints still run.
+All four shared anchors (`direction-lock`, `phase-1-lock`, `phase-2-entry`, `rescheduling-checkpoint`) are **no-op** for host-specific actions; shared gates and checkpoints still run. No Antigravity `hooks.json` lifecycle hooks ship (skills, agents, MCP, and the CLI carry the workflow).
 
 ## Gotchas
 
