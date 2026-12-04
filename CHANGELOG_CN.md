@@ -6,6 +6,64 @@
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-04
+
+### Breaking
+
+- **文档 catalog 已删除**：`mstar catalog` 成为未知命令，`catalog_entities`、`catalog_links`、`catalog_operations`、`catalog_execution_bindings`、`store_meta.catalog_revision`、catalog pin 与 catalog 关系不再出现在新的执行或协作存储中。不保留任何兼容别名、回退或旧数据读取路径。
+- **文档直接从 Git 发现**：`listDocuments` / `getDocument` 扫描解析后的 knowledge、specs、adr、plan 与 iteration 根目录，从工作区文件推导路径、标题、文档类型与内容哈希；新增、修改、移动或删除文档无需登记即可反映到发现结果。README 表格只是导航，不是登记表。
+- **计划输入冻结 Git 事实**：prepare 或注册时以 `GitInputPin`（commit、仓库相对路径与 blob SHA-256）写入 `execution_inputs.input_pin_json`；catalog revision、binding 与关系哈希被移除，校验以 `changed` 或 `commit-unavailable` 报告漂移，不再静默接受。
+- **执行状态可丢弃**：新的执行存储直接使用单一 version-1 基础 schema。旧的执行存储按不支持拒绝且不再升级；catalog 搬迁、共享 catalog archive、延后 catalog delta 与 catalog journal 恢复路径全部删除。issues、milestones 与 projects 仍归协作权威。
+- **消费方直接读取权威**：dashboard、dsh、UI、hooks、remote 快照与命令恢复文案不再携带 catalog DTO、badge、revision 计数器或登记规则；`catalogRevision` 从读取信封与 remote observation 中移除。
+- **迭代 prompt 面不再有 integration 分支**：`mstar-iteration`（Phase 1/2/3、PR stack、compass 模板）、`mstar-branch-worktree`、`mstar-artifacts`、`mstar-conventions`、`mstar-use-cli`、`mstar-dispatch-gates`、`mstar-pr-loop` 与项目经理参考文件现在只注册 `branch.base` / `branch.target`，把记录的 `delivery.head_ref` 当作串行集成点，并把交付工作区描述为 detached 的 `delivery_worktree_path`（HEAD 跟随该交付线）。Phase 1 只创建并记录该 checkout、不做任何 push；每次串行 merge 都发生在交付线上，每个 plan completion 发布自己的 `iteration-stack/<workflow-id>/sNN` layer ref。
+- **layer ref 是唯一的 PR head**：aggregate PR 路线从运行中的正文退役——它的 head 是 `branch.integration`，该分支已不存在——因此 PR stack、修复边界、merge 冲突与 review 路径一律针对 layer ref。按旧模型注册的迭代在上一发布版完成，或停止后重新注册。
+- **completion 与 close 改用交付事实**：`plan complete` 的交付组（`--delivery-base-sha` / `--delivery-result-sha` / `--delivery-layer-ref`）、detached checkout 证明与 `mstar iteration gate --delivery-head` 取代 integration 对、分支检出探测与 `--integration`；`mstar workflow delivery-worktree` 取代 `mstar workflow integration-worktree`，不提供别名。
+- **宿主面报告交付事实**：dsh status payload 把 `specIntegrationBranch` / `integrationWorktreePath` 更名为 `deliveryHeadRef` / `deliveryWorktreePath`；omp 的 Phase 1 就绪判定删除 required-push witness（与 `push-unverified`），并发布 `deliveryHead` 取代 `integrationHead`；UI 分支链删除退役的 Integration 锚点及其标签。
+- **注册在每种模式下都是单个执行事务**：`mstar workflow register` 与 `mstar iteration register` 把 workflow/plan 行、catalog delta、pin、binding 与回执一并提交，任一步拒绝则整体回滚；`local`、`mirror`、`remote` 检出都不再为注册打开 collaboration lane 或冻结 provider intent。
+- **三种结果，没有半完成状态**：相同请求重放已记录的回执（`replayed: true`）；同一 operation id 下的不同请求以 `execution.operation-conflict` 拒绝；过期的 catalog 期望以 `catalog.revision-conflict` 拒绝。`prepare` 在自己的事务内读取 catalog 事实与未结算 journal 状态。
+- **composite 机制已删除**：注册与 execution-import 预留、split journal、remote 注册恢复全部移除；`execution-import` 只写执行存储；collaboration composite 仅保留写入 issue 的三类（`residual-add`、`residual-close`、`issue-move`）。
+- **旧版 prepared 注册不再恢复**：`store upgrade` 以 `store.upgrade-composite-open` 拒绝并逐行点名每个 prepared `execution-register`/`execution-import` 行。用 `mstar store composite-abandon --harness <abs> --operation <id> --operator <name> --reason <text>` 逐条释放（已 declined 时幂等，已 confirmed 时拒绝），v24 把终态旧行作为证据归档到 `execution_collaboration_intents_legacy`。
+
+### Added
+
+- 提出彻底的权威模型：Git 负责长期文档，collaboration 负责 issues/milestones，plan/workflow 在 promotion 后丢弃。
+- 新增 baseline ADR：`docs/adr/proposed/architecture/2026-12-03-git-collaboration-authority-disposable-execution.md`。
+- **提交边界就绪检查。** `mstar worktree check --commit-boundary <json>` 校验有界的 `base..head` 区间：每个 commit 都在独立临时 detached worktree 中检出，并须通过调用方指定的 scoped `testCommand`；任何 payload 成员都不得包含 NUL——CLI/MCP schema 在引擎运行前以 usage（exit 2）拒绝，直接调用引擎时则以边界违规（exit 1）拒绝。区间只做一次有界的 reverse-topological 遍历（`rev-list --topo-order --reverse`）：Git probe 上限即遍历上限，遍历（或 ancestry 检查）超过它返回 `worktree.commit.range-timeout`（缩小范围或提高 probe 上限）；`maxCommits` 在枚举完成后约束被检查的边界数量，`worktree.commit.range-too-large` 按原因恢复——遍历 count 超过 1500 上限时只能缩小或拆分，count 在 1500 以内但超过 `maxCommits` 时可提高该上限至至少 count（≤1500）或拆分 range；而 Git id 预算溢出只能缩小或拆分，因为提高 `maxCommits` 不会扩大固定的 id 预算。首个 red boundary（或 cleanup 失败）即停止运行，并给出失败的 commit、命令与退出/信号；终止仅是 attempt（POSIX process group，win32 仅直接子进程），未收到信号的子进程状态为 unconfirmed，`setsid` 逃逸后代仅由 grace 定时器保证返回有界，因此有界返回不代表已终止。`maxCommits` 为 1..1500 整数（默认 50），`timeoutMs` 为 1..2147483647 毫秒整数（默认 10000，独立于 `MSTAR_GIT_PROBE_TIMEOUT_MS`）；取消不再调度后续边界、尝试终止活动命令树并返回 `worktree.commit.cancelled`，有界返回不确认后代已退出，清理仅尝试执行且遗留物单独报告；`--harness` 仍是传输根上下文而非冲突选择器。
+- **派发与层发布。** L2 就绪现为 worktree/分支隔离与提交边界全绿的合取：仅路径/分支对齐不构成就绪，新 wave 在其 commit 存在前把边界记为 pending，显式串行执行仍受支持但不豁免检查；red boundary 或 cleanup 失败会阻断层 ref 创建及其推送——非空的迭代 close-delta range 同样如此（`Build: pass` 须同时通过 build probe 与边界检查）。
+- **本地 issue 原子批处理**：`mstar issue batch --file <manifest|-> --actor <role> [--operation-id <id>]` 在一个事务内应用最多 100 个变更，只推进一次 store revision。`add`、`occurrence`、`triage`、`close`、`reopen`、`move`、`link`、`assign-milestone` 按顺序组合，任一步拒绝则回滚全部条目与该批回执。
+- **两种诊断结构**：结构非法的 manifest 在任何写入之前被拒绝，每个失败项对应一条 `details.errors` —— `{index, op, path, code, message}` —— 外层 code 取第一条（`issue.invalid-payload` 或更具体的处置码）；事务内条目自身抛出的编码拒绝（`IssueError` 或 `StoreError`，后者也承接车道 `issue.move-in-progress` 原始中止归一出的 `collaboration.operation-partial`）保留其 code 与 details，并追加 `details.index`、`details.op`（以及其 issue id）。缺失的 store pin 只在 manifest 根路径 `expectStore` 报告一次。
+- **批内引用与 store CAS**：条目可用 `$<index>` 或可移植的 `mstar:issue:<uuid>` id 引用更早的条目；包含 move 或 assign-milestone 的 manifest 必须携带 `expectStore`，与批处理进入时读到的 revision 比较，因此前面条目的推进不会让后面的 move 失效。
+- **重放而非再次订阅**：相同 manifest 重放已记录的回执（`replayed: true`）；同一 operation id 下的不同 manifest 以 `store.operation-conflict` 拒绝；删除 issue 由 `close` + `obsolete` 处置表达 —— 追加写入、需要移除证据、可重新打开 —— 而不是单独的 delete 操作。
+- **仅限本地权威**：`issue batch` 在 `remote` 下以 `collaboration.mode-unavailable` 拒绝；manifest 结构通过 `mstar schema --command issue.batch` 发布，payload 与 scope 类的 batch 拒绝 recovery 指向同一 schema 命令。
+- **有界 remote 批量迁移**：所有迁移标识按项目隔离——派生 operation id 与所有 `migration_key` 读取、放弃、重绑、重冻与结算都带 `projectKey`，共享同一 migration id 与引用的两个项目各有独立的 intent、attempt 与批次，dispatch/receipt 响应报告 `projectKey`（跨项目或非成员信封被拒绝）。`mstar store collaboration migrate-export --harness <abs> --project <id> --migration-id <uuid> --out <abs>` 从一次读快照导出单个项目的 issues、其五项历史成员与 milestones，以 create-only 方式发布可移植 manifest，并披露摘要与条目计数（修复 #938）。
+- **分窗准入冻结、dispatch 授权**：在 `remote bind` 与一次 `remote observe` 之后，`mstar store collaboration remote migrate-admit --harness <abs> --project <id> --input <manifest> [--from <i>]` 每个窗口最多冻结 100 项，全部以 `enqueued` 且无 attempt id 写入，且不签发 permit，因此准入响应丢失时该窗口可证明未发送。`mstar store collaboration remote migrate-dispatch --harness <abs> --operation <uuid>`（或 `--batch <uuid> --next`）每次只派发该窗口中的一项：仅该项转为 `unconfirmed` 并记录自己的 attempt id，且只有这第一次派发返回单项 permit（frozen request 与剩余未派发数量），后缀保持可继续派发。之后对同一项的任何派发只返回 `{operationId, attemptId, state, requestHash}`，即使仍在窗口内也不再返回 permit。派发 `enqueued` 项前先核验准入观测——revision 变化以 `collaboration.observation-stale` 拒绝、窗口关闭以 `reason: permit-expired` 拒绝（含批次、观测、过期时刻与已派发 attempt id，不含 frozen request）、访问被撤销以 `remote.revoked`（`reason: access-revoked`）拒绝，且拒绝不改动任何行。重新观测后的重新准入会先复核新观测：只有本地 confirmed 行才能证明观测中的 issue 引用（`replayed`）；其余状态一律以 `observed-binding` 停止该键的全部未发送行（所有 enqueued 行置为 abandoned、不再冻结第二个身份，owner 仅由 confirmed 证据得出，否则 `ownerProven: false`）；journal head 已移动的 milestone `project-replace` 以 attempt + 1 `rebased`（head 未变则 `rebound`，来源 milestone id 已存在以 `remote.scope-mismatch` 拒绝），多 head journal 下需要新请求的 milestone 集报告 `journal-fork` 且该行保持不变、同窗口的 issue 继续处理；未变化的 enqueued 项 `rebound` 到新批次（保留 operation id、attempt 与 frozen request）、`content-changed` 项改为 attempt + 1、在途项列入 `leftBehind`、已排空的旧批次标记 `superseded`（lane v10），且同一观测下幂等；宿主在最后一次 append 后提交一次 `migrate-receipt`。`outbox-dispatch` 对批内项以 `remote.dispatch-refused`、`reason: batch-item` 拒绝。准入在自身事务内重新核验观测的新鲜度与共享 writer，dispatch 在标记批次前再核验一次。milestone 集合计为一项：带 milestone 的 manifest 在 `--from 0` 取 99 个 issue 加该集合，下一窗口从 `--from 99` 开始；不带 milestone 的 manifest 每窗口 100 个 issue。只有无关的未结算工作会阻断准入：其他归属的 `enqueued`、`unconfirmed` 或 `conflict` intent 以 `remote.dispatch-refused`（含 `{ahead, aheadState}`）拒绝；同一迁移的其它窗口、以及观测中唯一 head 为 confirmed 修复（或该修复的 confirmed 子事件）的 conflict 不受阻断。外部身份冲突会指出实际持有绑定的 operation，仅由 abandoned intent 携带该引用时报告 `owner: null`。
+- **单事务回执，逐项恢复**：`mstar store collaboration remote migrate-receipt --harness <abs> --input <receipts>` 在一个事务内结算整个窗口，并使观测基线至多失效一次；部分回执合法，每一项仍是普通 `remote_outbox` intent，可用 `outbox-reconcile`、`outbox-resolve` 或 `outbox-abandon` 恢复。可证明未发送的项以新的 attempt 与新的 operation id 重新准入。
+- **lane v9/v10 与公开文档**：collaboration lane 新增 `remote_outbox_batches` 以及 `remote_outbox.batch_id`、`migration_key`，v10 增加批次 `state`（`admitted|superseded`）；准入 manifest 与回执结构通过 `mstar schema --command store.collaboration.remote.migrate-admit|migrate-receipt` 发布。
+
+### Changed
+
+- **借词准入规则**：外来词只有在命名一个当前靠主观判断的分歧、并附带可从 diff、一次阅读或一次 grep 判定的测试时，才进入模型可见文本；没有测试的词只作报告标签。
+- 清理四处 `liveness`，使每句只指一个事实：结算、席位进展、宿主进程状态或操作者声明。
+- 通过基线**抑制** HOL 扫描规则 **`HARDCODED_SECRET`**：当前所有命中都是测试断言（CLI 参数 token 与工作流生命周期 token），并非凭据。该规则仍会执行，仅通过 `.plugin-scanner-baseline.txt` 过滤其命中；plugin-scanner 工作流现会读取 `.plugin-scanner.toml`（`trust_repository_policy: true`）。
+- 将 omp 宿主基线升至 `@oh-my-pi/pi-coding-agent` **19.4.2**（根与 `@mstar-harness/omp` 开发依赖），并把可选 omp peer 升至 `^19.4.2`，使打包插件冒烟测试校验的宿主版本范围与包声明一致。`bun.lock` 将 `@oh-my-pi/*` 栈重新解析到 19.4.2。无需适配层改动：19.2.1 到 19.4.2 之间声明的破坏性变更（`maxInFlightRequests` 改为进程内作用域 / `ProviderSlotBroker`、`KnownProvider`/`OAuthProvider` 重命名、OpenAI `promptCache.breakpoint`、`SPEECH_FORMATS` 导入路径、`CursorExecHandlers.mcpEffect`、`withThinkingLoopGuard` 的 request context，以及 `complete`/`completeSimple` 的 thinking-loop 重试行为）未被插件的加载器、session manager、event bus、MCP 工具桥或 shim 面使用。
+- **Phase 1 host checkpoint 与 compass 镜像跟随交付模型**：`phase-1-lock` 现在在 detached delivery checkout 登记后触发一次（不再等待分支 push），其就绪事实删除 remote-tip 比对。就绪校验的是该 checkout 的 HEAD 而非推送：`delivery.head_ref` 存在时等于其解析出的提交，否则等于 pin 下的 `delivery.base_sha`，再无则等于注册 `branch.base` 的提交。authored compass 只继续镜像 `iteration_base_branch` / `target_branch`；integration 分支与 checkout 镜像随其校验的锚点一起退役，宿主改为校验 ACTIVE workflow 的 `delivery_worktree_path` 与 `delivery.head_ref`，而不是正文副本。
+- **审查报告门槛提高**：L2 任务审查、L3 计划 QC、审计与 PR 审查现在只报告具备具体、可达正常路径触发条件与可观察错误结果（或单独证实的 security / 数据丢失 / 公共契约失败）的缺陷。极罕见边界情形、理论竞态窗口、无当前生产者的外部状态损坏、假设的未来调用方与防御性加固请求一律省略或仅作提示，除非 Assignment 显式限定边界/并发加固；理论上可构造不再使候选成为 Critical/Warning/Important/must-fix，被拒候选不触发自动修复循环。规则 SSOT → `mstar-review-qc/references/review-responsibility-boundaries.md` § Default finding bar。
+- **Layer PR 尺寸改为三档**：迭代 layer 在 2,500 行以下直接发布；2,500–5,000 行需记录显式拆分评估后再发布；超过 5,000 行停止发布并拆分，除非记录了 owner 的书面尺寸例外。compass `PR stack` 行新增 `Size` 单元承载档位与评估记录；审查深度的 `adviseSplit`（~1,000 行）保持独立，不再作为发布门禁，以 `mstar-iteration/references/pr-stack.md`「Sizing」为准。
+
+### Fixed
+
+- **Dashboard 模块入口**：页面 shell 现在以 `type="module"` 加载 `/assets/app.js`，与产出的 ESM bundle 一致，避免 classic script 因 `export` 语法错误而无法挂载 dashboard。
+- 按成因拆分**选择器缺失恢复**文案：已观测选择器的检出保留原观测措辞，由 v3 绑定记录的检出改为指明该绑定，不再声称存在观测文件。
+- **`remote` 注册不再需要 collaboration lane**：`plan prepare --execution`、`mstar workflow register` 与 `mstar iteration register` 在没有 collaboration 数据库的 `remote` 检出中成功，不产生 `project-replace` intent，catalog delta 在同一事务内本地提交（修复 #939）。
+- **catalog 动词在 `remote` 下可用**：`catalog register|update|link|list|show|discover|import|export` 与 `local` 完全一致 —— 执行存储读写、不产生 provider intent、不再返回 `remote.unavailable`；`plan prepare --execution` 此前以 `collaboration.mode-unavailable` 拒绝。
+- **remote 项目写入拒绝 catalog 载荷**：携带 `catalogEntities` 或 `catalogLinks` 的 `project-replace` 在该成员路径以 `remote.input-invalid` 拒绝，并与其它同级缺陷一并报告；remote 项目读取只暴露项目身份（id、title、description、lifecycle）。
+- 移除随仓库分发的 Antigravity（`agy`）根级 `hooks.json` 及共享 hook 产物中的 `--host agy` 分支，使 `agy` 插件以纯 `skills/`、`agents/` 与 `mcp_config.json` 形态运行，不再因跨平台 `PATH` 或 `PreToolUse` 返回契约问题阻塞工具调用。
+- 移除 `mstar-harness doctor --target agy` 对 `hooks.json` 的强校验，并同步更新 `mstar-host/references/agy.md` 与 `INSTALL.md`。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode`、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude 插件清单、便携式 Agent Plugins 清单及两份 marketplace 清单：**→ 5.2.0**。
+
 ## [5.1.0] - 2026-12-02
 
 ### Added
