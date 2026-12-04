@@ -574,9 +574,18 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
       sources.push({ sourceKey, kind: "compass", rootKind: compassRootKind, relativePath: failure.path, sha256: null, state: "inaccessible", diagnostic: message, declared: true });
       diagnostics.push({ sourceKey, reason: "inaccessible", message });
     }
+    // see docs/knowledge/architecture-patterns/stored-authority-pointer-traps.md
+    const registeredCompassRefs = new Map<string, string>();
+    for (const iterationId of registeredIterations) {
+      const compassRef = text(servedWorkflowById.get(iterationId)?.state.compass_ref);
+      if (compassRef !== null) registeredCompassRefs.set(iterationId, compassRef);
+    }
+    const discoveredCompassPaths = new Set<string>();
+    const discoveredCompasses: ProjectedCompass[] = [];
     for (const document of compassDocuments) {
       if (document.documentKind !== "compass") continue;
       const iterationId = document.iterationId ?? iterationOf(document.path);
+      discoveredCompassPaths.add(document.path);
       const sourceKey = sourceKeyOf("compass", compassRootKind, document.path);
       const baseSource = { sourceKey, kind: "compass" as const, rootKind: compassRootKind, relativePath: document.path, declared: true };
       let detail: DocumentDetail;
@@ -596,14 +605,11 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
         diagnostics.push({ sourceKey, reason: "invalid", message: parsed.diagnostic });
         continue;
       }
-      rows.compasses.push(parsed);
+      discoveredCompasses.push(parsed);
       sources.push({ ...baseSource, sha256: detail.sha256, state: "ok", diagnostic: null });
     }
-    const discoveredIterations = new Set(rows.compasses.map((compass) => compass.iterationId));
-    for (const iterationId of registeredIterations) {
-      if (discoveredIterations.has(iterationId)) continue;
-      const compassRef = text(servedWorkflowById.get(iterationId)?.state.compass_ref);
-      if (compassRef === null) continue;
+    const registeredCompasses: ProjectedCompass[] = [];
+    for (const [iterationId, compassRef] of registeredCompassRefs) {
       const sourceKey = sourceKeyOf("compass", compassRootKind, compassRef);
       const baseSource = { sourceKey, kind: "compass" as const, rootKind: compassRootKind, relativePath: compassRef, declared: true };
       let detail: DocumentDetail;
@@ -628,9 +634,15 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
         diagnostics.push({ sourceKey, reason: "invalid", message: parsed.diagnostic });
         continue;
       }
-      rows.compasses.push(parsed);
-      sources.push({ ...baseSource, sha256: detail.sha256, state: "ok", diagnostic: null });
+      registeredCompasses.push(parsed);
+      if (!discoveredCompassPaths.has(detail.path)) {
+        sources.push({ ...baseSource, sha256: detail.sha256, state: "ok", diagnostic: null });
+      }
     }
+    rows.compasses.push(
+      ...registeredCompasses,
+      ...discoveredCompasses.filter((compass) => !registeredCompassRefs.has(compass.iterationId)),
+    );
     const integrationLeases = servedWorkflowIds.length === 0
       ? []
       : selectWhereIn<{ workflow_id: string; lease_json: string }>(
