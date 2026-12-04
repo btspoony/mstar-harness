@@ -136,7 +136,7 @@ const scenarios: Record<string, (rootDir: string) => Promise<string>> = {
     return "missing store read created nothing";
   },
 
-  /** The full migration list + shared metadata initialize; reads are query-only. */
+  /** The full migration list + shared metadata initialize; reads are query-only. see packages/engine/src/store-db.ts */
   async "initialize-schema"(rootDir) {
     const created = await initializeStore({ harnessDir: rootDir });
     if (created.epoch !== 1) throw new Error(`expected epoch 1, got ${created.epoch}`);

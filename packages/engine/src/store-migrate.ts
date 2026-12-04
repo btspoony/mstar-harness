@@ -943,7 +943,7 @@ export async function applyStoreMigration(
     }
     // A bare tree has no collaboration target yet: create ONE fresh staged lane
     // for this reviewed import. An existing lane is never overwritten, adopted or
-    // retargeted by this step.
+    // retargeted by this step. see packages/engine/src/collaboration-store.ts
     await initializeCollaborationStore(location);
   }
 

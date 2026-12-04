@@ -65,7 +65,7 @@ describe("explicit store-root selection", () => {
     if (shape === "empty") expect(readdirSync(selected.harnessDir)).toEqual([]);
 
     // The supported empty-workspace entry creates the selected root's own
-    // store, never the alternative's.
+    // store, never the alternative's. see packages/engine/src/store-db.ts
     mkdirSync(selected.harnessDir, { recursive: true });
     (await initializeStore(selected)).close();
     const own = await readExecutionState(selected);

@@ -1,5 +1,6 @@
 /**
- * Execution routing — the ACTIVE-only read authority and its refusals.
+ * see packages/engine/src/store-read.ts — execution routing, the ACTIVE-only
+ * read authority and its refusals.
  *
  * Authority: primary spec §4.3/§5 on the landed execution authority. Issue #428
  * retired the pre-activation FILE route, so the discrimination this suite
