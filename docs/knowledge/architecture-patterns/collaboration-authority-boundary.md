@@ -65,10 +65,10 @@ Mode qualifies collaboration authority, never execution authority:
   `mstar project register|update` are collaboration writes and are the only registration surface;
   no other verb registers a project.
 - **Ordinary execution verbs open `store.db` only.** `plan prepare|progress|complete|bind|show`,
-  `workflow|iteration register`, `session *` and `worktree *` never open `collaboration.db`. Two
-  operation classes open the lane on purpose: read-only project-existence lookups, and the
-  issue-writing composites (`residual-add`, `residual-close`, `issue-move`, plus `store upgrade`'s
-  collaboration-stage move).
+  `workflow|iteration register`, `session *` and `worktree *` never open `collaboration.db`. Three
+  operation classes open the lane on purpose: read-only project-existence lookups, the issue-writing
+  composites (`residual-add`, `residual-close`, `issue-move`) and `store upgrade --operator <name>`,
+  which advances only the lane's own schema ladder and never reads or upgrades execution state.
 - **Registration is one execution transaction, not a cross-domain composite.** A workflow or
   iteration registration commits its workflow rows, plan rows, the sealed registration input and the
   receipt in one ACTIVE `store.db` transaction; document inputs are frozen by prepare as a
@@ -201,14 +201,15 @@ Mode qualifies collaboration authority, never execution authority:
   Replay reads receipts before CAS. A failed acknowledgement or decline settlement is an explicit
   `operation-partial` with the original cause and a same-identity recovery; it is never a clean terminal result.
   Keep operation-id namespaces and revision/CAS lanes separate; a shared `store_meta.revision` is not a cross-domain
-  token. A registration is not one of these composites: a legacy registration journal or prepared import row is
-  released or settled through its named cleanup verb, never resumed.
-- **Backups are verified pairs.** Publish an execution image and a collaboration image with a manifest only after
-  each image is re-verified against its own bytes and the causal boundary is quiescent (no prepared intent, no
-  unacknowledged effect, no lane mutation during copy). Attempt-owned create-only credentials and private images
-  prevent a failed attempt from deleting or adopting a winner's files; resume reuses a verified private image and
-  never re-copies an unpublished side from the live authority. A missing original refuses rather than inventing a
-  pair.
+  token. A registration is not one of these composites: it commits execution rows in one transaction and reserves no
+  collaboration intent.
+- **A backup is one verified collaboration image.** `mstar store backup --out <abs-manifest>` publishes the lane's
+  image and a manifest only after the image is re-verified against its own bytes and row counts and the causal
+  boundary is quiescent (an ACTIVE lane with no pending cutover claim, no prepared intent, no unacknowledged effect
+  and no lane mutation during the copy). Execution state is not part of the image: it is disposable, and this build
+  has no execution backup, export or restore. Attempt-owned create-only credentials and a private image prevent a
+  failed attempt from deleting or adopting a winner's files; resume reuses a verified private image and never
+  re-copies an unpublished side from the live authority. A missing original refuses rather than inventing an image.
 - **Restore is scoped and create-only.** Restore only into an absent target, verify the runtime's exact schema,
   migration inventory and lineage before staging, run the target checkout/canonical private-path guard first, and
   publish with a fresh authority identity/epoch. A post-publication binding/sync failure returns a named partial
