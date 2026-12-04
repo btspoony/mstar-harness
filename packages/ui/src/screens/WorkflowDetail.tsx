@@ -1,14 +1,11 @@
-import { Fragment } from "react";
 import { DataTable, type DataTableColumn } from "../components/DataTable.tsx";
 import { EmptyState } from "../components/EmptyState.tsx";
 import { Field } from "../components/Field.tsx";
-import { FieldGroup } from "../components/FieldGroup.tsx";
 import { Notice } from "../components/Notice.tsx";
 import { StatusDot } from "../components/StatusDot.tsx";
 import { TruncatedText } from "../components/TruncatedText.tsx";
 import type { WorkflowDetailModel, WorkflowPlanRow } from "../view-model/workflows.ts";
 import type { Resolved } from "../view-model/state.ts";
-import type { Tone } from "../view-model/status.ts";
 
 /** Every visible string this screen needs. Task 5 supplies them. */
 export type WorkflowDetailCopy = {

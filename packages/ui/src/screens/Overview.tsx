@@ -31,7 +31,6 @@ import { IssueFlowChart } from "../components/IssueFlowChart.tsx";
 import { Notice } from "../components/Notice.tsx";
 import { Panel, PanelBody, PanelHead } from "../components/Panel.tsx";
 import { ProgressBar } from "../components/ProgressBar.tsx";
-import { Row } from "../components/Row.tsx";
 import { StatusDot } from "../components/StatusDot.tsx";
 import { TruncatedText } from "../components/TruncatedText.tsx";
 import type {
@@ -41,7 +40,6 @@ import type {
   OverviewPlanRow,
   OverviewWorkflowRow,
 } from "../view-model/overview.ts";
-import type { Tone } from "../view-model/status.ts";
 
 /** Every visible string this screen needs. Task 5 supplies them. */
 export type OverviewCopy = {
