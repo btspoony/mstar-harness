@@ -1163,6 +1163,61 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     expect(envelope(refused).message).toContain("--session-ref");
     expect(await storedDelivery(fixture)).toEqual({});
   }, 30_000);
+
+  test("a discard receipt anchors an old retry across a newer lifecycle's prune", async () => {
+    const fixture = await closedFixture("mstar-discard-old-retry");
+    const first = runCli(discardArgs(fixture, ["--reason", "post-merge cleanup", "--operation", "discard-1"]), { cwd: fixture.root, env: identityEnv() });
+    expect(first.exitCode, first.stdout).toBe(0);
+    expect((await executionInventory(fixture)).workflows).toBe(0);
+
+    // The id is reusable: a NEW lifecycle is registered and closed under it.
+    // see packages/engine/src/execution-discard.ts
+    await registerAndBind(fixture);
+    await driveToDone(fixture);
+    const closed = runCli(closeArgs(fixture, ["--reason", "second delivery"]), { cwd: fixture.root, env: identityEnv() });
+    expect(closed.exitCode, closed.stdout).toBe(0);
+    const secondRow = await storedRow(fixture);
+    const secondInventory = await executionInventory(fixture);
+    expect(secondInventory.workflows).toBe(1);
+
+    // The original retry replays its recorded receipt; the newer lifecycle's
+    // close must not have pruned that anchor.
+    // see packages/engine/src/execution-discard.ts
+    const retry = runCli(discardArgs(fixture, ["--reason", "post-merge cleanup", "--operation", "discard-1"]), { cwd: fixture.root, env: identityEnv() });
+    expect(retry.exitCode, retry.stdout).toBe(0);
+    expect(dataOf(retry).replayed).toBe(true);
+    expect(await storedRow(fixture)).toEqual(secondRow);
+    expect(await executionInventory(fixture)).toEqual(secondInventory);
+  }, 30_000);
+
+  test("a valid legacy qa completion record satisfies the discard promotion gate", async () => {
+    const fixture = await closedFixture("mstar-discard-qa-completion");
+    await rewriteCompletionAcceptanceToQa(fixture);
+
+    const discarded = runCli(discardArgs(fixture, ["--reason", "legacy completion cleanup"]), { cwd: fixture.root, env: identityEnv() });
+    expect(discarded.exitCode, discarded.stdout).toBe(0);
+    expect((await executionInventory(fixture)).workflows).toBe(0);
+  }, 30_000);
+
+  test("a second discard counts only the receipts it prunes, not retained discard anchors", async () => {
+    const fixture = await closedFixture("mstar-discard-receipt-count");
+    expect(runCli(discardArgs(fixture, ["--reason", "first cleanup", "--operation", "discard-1"]), { cwd: fixture.root, env: identityEnv() }).exitCode).toBe(0);
+
+    await registerAndBind(fixture);
+    await driveToDone(fixture);
+    const closed = runCli(closeArgs(fixture, ["--reason", "second delivery"]), { cwd: fixture.root, env: identityEnv() });
+    expect(closed.exitCode, closed.stdout).toBe(0);
+    // The retained discard anchor plus the new lifecycle's own close receipt.
+    // see packages/engine/src/execution-discard.ts
+    expect((await executionInventory(fixture)).operations).toBe(2);
+
+    const second = runCli(discardArgs(fixture, ["--reason", "second cleanup", "--operation", "discard-2"]), { cwd: fixture.root, env: identityEnv() });
+    expect(second.exitCode, second.stdout).toBe(0);
+    // Only the close receipt is pruned; the older discard anchor is retained.
+    // see packages/engine/src/execution-discard.ts
+    expect(dataOf(second).data).toMatchObject({ workflowId: WORKFLOW_ID, status: "completed", discarded: { receipts: 1 } });
+    expect((await storedOperationIds(fixture)).sort()).toEqual(["discard-1", "discard-2"]);
+  }, 30_000);
 });
 
 /**
@@ -1199,6 +1254,36 @@ async function storedDelivery(fixture: Fixture): Promise<Record<string, unknown>
     return typeof delivery === "object" && delivery !== null && !Array.isArray(delivery)
       ? Object.fromEntries(Object.entries(delivery))
       : {};
+  } finally {
+    handle.close();
+  }
+}
+
+/** Replace the stored completion's `acceptance` with the legacy `qa` spelling; see packages/engine/src/coordination-write.ts. */
+async function rewriteCompletionAcceptanceToQa(fixture: Fixture): Promise<void> {
+  const handle = await openStore(fixture.context, "write");
+  try {
+    const row = handle.db.prepare("select coordination_json from execution_plans where workflow_id = ? and plan_id = ?").get(WORKFLOW_ID, PLAN_ID);
+    if (typeof row !== "object" || row === null || !("coordination_json" in row) || typeof row.coordination_json !== "string") {
+      throw new Error(`fixture: execution_plans(${WORKFLOW_ID},${PLAN_ID}) has no coordination_json`);
+    }
+    const coordination: unknown = JSON.parse(row.coordination_json);
+    if (typeof coordination !== "object" || coordination === null || !("completion" in coordination)) {
+      throw new Error(`fixture: the completed row ${PLAN_ID} carries no completion record`);
+    }
+    const completion = coordination.completion;
+    if (typeof completion !== "object" || completion === null) throw new Error("fixture: the completion record is not an object");
+    const record = Object.fromEntries(Object.entries(completion));
+    if (record.qa !== undefined || record.acceptance === undefined) {
+      throw new Error("fixture: the completion record has no single acceptance member");
+    }
+    record.qa = record.acceptance;
+    delete record.acceptance;
+    const nextCoordination = Object.fromEntries(Object.entries(coordination));
+    nextCoordination.completion = record;
+    handle.db.prepare(
+      "update execution_plans set coordination_json = ? where workflow_id = ? and plan_id = ?",
+    ).run(JSON.stringify(nextCoordination), WORKFLOW_ID, PLAN_ID);
   } finally {
     handle.close();
   }

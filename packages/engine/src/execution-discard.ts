@@ -16,7 +16,7 @@
  */
 import { provisionRecoveryDocument } from "./activation-provisioning.js";
 import { rowCoordinationOf, rowStatusOf } from "./coordination-transitions.js";
-import { CoordinationError, isNonEmptyString, isPlainObject } from "./coordination-write.js";
+import { CoordinationError, isNonEmptyString, isPlainObject, storedAcceptanceOf } from "./coordination-write.js";
 import {
   ExecutionError,
   assertActiveExecutionAuthority,
@@ -216,19 +216,26 @@ function promotionMissing(header: WorkflowSnapshot, rows: readonly PlanRow[]): s
 
 function hasCompletionRecord(row: PlanRow): boolean {
   const completion = rowCoordinationOf(row)?.completion;
-  return isPlainObject(completion) && isPlainObject(completion.qc) && isPlainObject(completion.acceptance);
+  // The ONE stored-completion reader recognises both the current `acceptance`
+  // spelling and the legacy `qa` one, so discard never rewrites a valid history.
+  // see packages/engine/src/coordination-write.ts (storedAcceptanceOf)
+  return isPlainObject(completion) && isPlainObject(completion.qc) && storedAcceptanceOf(completion) !== undefined;
 }
 
 /**
  * One committed discard: the promotion boundary of `discardRefusal` re-read
  * from the store, then one transaction that deletes the workflow's own
- * execution rows and keeps nothing but this operation's receipt.
+ * execution rows and keeps this operation's receipt plus any earlier DISCARD
+ * anchors (a later lifecycle's prune preserves them as replay anchors). Only a
+ * receipt the prune actually removes is counted in `discarded.receipts`.
  *
  * Replay is resolved BEFORE the header read, because the successful delete
  * removes the very header a retry would address: an identical retry replays the
  * recorded receipt, and a different operation id meets `workflow.discard-unknown`.
  * The terminal header revision is the CAS `--expect` names; when omitted the
  * revision this transaction locked is used.
+ *
+ * see packages/engine/src/execution-store.ts (pruneWorkflowOperationReceipts)
  */
 export async function discardExecutionWorkflow(
   context: ExecutionContext,
@@ -327,7 +334,8 @@ export async function discardExecutionWorkflow(
       inputs: countRows(tx, "select count(*) as n from execution_inputs where workflow_id = ?", workflowId),
       receipts: countRows(
         tx,
-        "select count(*) as n from execution_operations where workflow_id = ? and (epoch != ? or operation_id != ?)",
+        "select count(*) as n from execution_operations where workflow_id = ? and (epoch != ? or operation_id != ?) " +
+          "and json_extract(result_json, '$.data.discarded') is null",
         workflowId,
         tx.epoch,
         operationId,
