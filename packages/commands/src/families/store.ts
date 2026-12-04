@@ -539,11 +539,17 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
         const operator = required(input.operator, "--operator");
         await assertCollaborationUpgradeReady(context);
         const collaborationUpgrade = await upgradeExistingCollaborationStore(context, operator);
+        if (collaborationUpgrade !== null) {
+          // The verified existing-lane path: the read gate above proved the lane
+          // ACTIVE and current, and the upgrade (or its replay) already returned.
+          // Never open the disposable execution store here - a lane beside an
+          // earlier execution generation is not a reason to refuse, and the
+          // combined-source safeguard belongs only to establishing a missing lane.
+          // see packages/engine/src/collaboration-store.ts
+          return ok(id, { authorityState: "active", collaboration: collaborationUpgrade });
+        }
         const authority = await ensureCollaborationAuthority(context);
-        return ok(id, {
-          authorityState: authority.state,
-          ...(collaborationUpgrade === null ? {} : { collaboration: collaborationUpgrade }),
-        });
+        return ok(id, { authorityState: authority.state });
       }
       case "store.backup": {
         const out = outputPath(input.out, invocation.cwd) ?? defaultBackupManifestPath(context.harnessDir);

@@ -706,6 +706,46 @@ function v1LaneState(dbPath: string): { versions: number[]; issueRef: boolean; i
   }
 }
 
+test("store.upgrade returns from the admitted lane without opening an unsupported execution store", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-lane-only-"));
+  try {
+    identify(root);
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    const initialized = await executeCommand("store.init", { harness }, invocation(root));
+    expect(initialized.status).toBe("ok");
+
+    // An execution generation this build refuses, beside the admitted lane. see packages/engine/src/store-db.ts
+    const rawPath = join(harness, "store.db");
+    const tamper = new DatabaseSync(rawPath);
+    try {
+      tamper.prepare("update schema_version set name = 'issue-core' where version = 1").run();
+    } finally {
+      tamper.close();
+    }
+    await expect(openStore({ harnessDir: harness }, "read")).rejects.toMatchObject({ code: "store.schema-unsupported" });
+
+    const upgraded = await executeCommand("store.upgrade", { harness, operator: "fixture-operator" }, invocation(root));
+    expect(upgraded).toMatchObject({ status: "ok", code: "store.upgrade.ok" });
+    if (upgraded.status !== "ok") throw new Error(JSON.stringify(upgraded));
+    expect(upgraded.data).toMatchObject({
+      authorityState: "active",
+      collaboration: { version: 1, fromVersion: LANE_CURRENT_VERSION, toVersion: LANE_CURRENT_VERSION },
+    });
+
+    // The refused execution store was never opened, repaired or rewritten. see packages/commands/src/families/store.ts
+    const after = new DatabaseSync(rawPath);
+    try {
+      expect(after.prepare("select name from schema_version where version = 1").get()).toEqual({ name: "issue-core" });
+      expect(after.prepare("select count(*) as n from schema_version").get()).toEqual({ n: 1 });
+    } finally {
+      after.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("store.upgrade refuses a v1 lane this checkout is not bound to and leaves it untouched", async () => {
   const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-stale-binding-"));
   try {

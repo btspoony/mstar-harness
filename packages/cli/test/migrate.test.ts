@@ -341,6 +341,36 @@ describe("mstar migrate — retired verb", () => {
     }
   });
 
+  test("the retired refusal targets the explicitly selected root on every advertised step", () => {
+    const a = fixtureTree();
+    const b = fixtureTree();
+    const spacedParent = mkdtempSync(join(tmpdir(), "migrate-cli-two-root-"));
+    const spaced = join(spacedParent, "root with space");
+    cpSync(V1_FIXTURE, spaced, { recursive: true });
+    identifyFixture(spaced);
+    try {
+      for (const [root, other] of [[a, b], [b, a], [spaced, a]] as const) {
+        const result = runCli(["migrate", "--path", root]);
+        const envelope = envelopeOf(result, "refused", "migrate.verb-retired");
+        const structured = JSON.parse(result.stdout) as { next?: string[][] };
+        expect(structured.next).toHaveLength(4);
+        for (const argv of structured.next!) {
+          const index = argv.indexOf("--harness");
+          expect(index).toBeGreaterThan(-1);
+          expect(argv[index + 1]).toBe(root);
+        }
+        // The message renders the same steps shell-quoted for the selected root. see packages/commands/src/envelope.ts
+        expect(envelope.message).toContain(root);
+        expect(envelope.message).not.toContain(other);
+        if (root === spaced) expect(envelope.message).toContain(`'${spaced}'`);
+      }
+    } finally {
+      rmSync(spacedParent, { recursive: true, force: true });
+      rmSync(a, { recursive: true, force: true });
+      rmSync(b, { recursive: true, force: true });
+    }
+  });
+
   test("an unreadable or directory legacy input refuses before any lane exists", () => {
     const root = mkdtempSync(join(tmpdir(), "migrate-cli-preflight-"));
     const home = mkdtempSync(join(tmpdir(), "migrate-cli-preflight-home-"));

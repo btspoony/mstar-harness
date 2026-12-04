@@ -61,21 +61,31 @@ export function getCoordinationChecksCommandDefinitions(): readonly CommandDefin
       input: z.object({ dryRun: z.boolean().optional(), path: z.string().optional(), json: z.boolean().optional(), deliveryKind: z.string().optional(), branchSource: z.string().optional(), branchTarget: z.string().optional(), completionPolicy: z.string().optional() }),
       output, effects: [], description: "Retired command; refuses without mutation.",
       async execute(input) {
-        const controlRoot = input.path === undefined ? "<control-root>" : `'${input.path.replace(/'/g, "'\\''")}'`;
+        // Every advertised step carries the explicitly selected control root, so
+        // two checkouts on one machine never share a destination. The steps are
+        // published as structured argv (the message renders them shell-quoted)
+        // and the recovery text stays statically provable for the help gate.
+        // see packages/commands/src/envelope.ts
+        const selectedRoot = input.path === undefined ? "<control-root>" : input.path;
+        const next: string[][] = [
+          ["mstar", "store", "migrate", "--harness", selectedRoot, "--out", "<path>"],
+          ["mstar", "store", "migrate", "--harness", selectedRoot, "--apply", "--manifest", "<path>"],
+          ["mstar", "store", "activate", "--harness", selectedRoot, "--manifest", "<path>", "--operator", "<name>"],
+          ["mstar", "store", "init", "--discard-legacy", "--harness", selectedRoot],
+        ];
         return refusalEnvelope({
           command: "migrate",
           status: "refused",
           code: "migrate.verb-retired",
           exitCode: 1,
+          next,
           message:
-            "migrate: removed \u2014 the v1-to-v2 file-staging route is retired, and execution state is never imported. " +
-            "Execution-only history is retired directly by `mstar store init --discard-legacy`, which publishes a fresh " +
-            "collaboration lane; inputs that also hold a project register or an iterations README are collaboration-bearing " +
-            "and need the reviewed register migration first (`mstar store migrate --out <path>`, review the manifest, then " +
-            "`mstar store migrate --apply --manifest <path>`, then `mstar store activate --manifest <path> --operator <name>`), " +
-            "then the same discard. Every command above applies to the selected control root " + controlRoot + ". " +
-            "This verb writes nothing.",
-          recovery: "Run `mstar store migrate --out <path>` and review the manifest, then `mstar store migrate --apply --manifest <path>`, then `mstar store activate --manifest <path> --operator <name>`, then `mstar store init --discard-legacy --harness <abs>`; execution-only history needs only `mstar store init --discard-legacy --harness <abs>`. The commands quoted in the message target the selected control root, and the historical files move unchanged with their bytes and sha256 reported.",
+            "migrate: removed — the v1-to-v2 file-staging route is retired, and execution state is never imported. " +
+            "Execution-only history is retired directly by `mstar store init --discard-legacy`; inputs that also hold a " +
+            "project register or an iterations README are collaboration-bearing and need the reviewed register migration " +
+            "first (`mstar store migrate`, review the manifest, then `mstar store migrate --apply` and " +
+            "`mstar store activate`), then the same discard. Every advertised step targets the selected control root.",
+          recovery: "Run `mstar store migrate --out <path>` and review the manifest, then `mstar store migrate --apply --manifest <path>`, then `mstar store activate --manifest <path> --operator <name>`, then `mstar store init --discard-legacy --harness <abs>`; execution-only history needs only `mstar store init --discard-legacy --harness <abs>`. The steps in Next target the selected control root, and the historical files move unchanged with their bytes and sha256 reported.",
         });
       },
     }),
