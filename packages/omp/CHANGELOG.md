@@ -6,6 +6,24 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [5.1.1] - 2026-12-04
+
+### Breaking
+
+- **The document catalog is gone**: `mstar catalog` is an unknown command, and `catalog_entities`, `catalog_links`, `catalog_operations`, `catalog_execution_bindings`, `store_meta.catalog_revision`, catalog pins and catalog relations no longer exist in a fresh execution or collaboration store. No compatibility alias, fallback or legacy reader remains.
+- **Documents are discovered from Git**: `listDocuments` / `getDocument` read the resolved knowledge, specs, ADR, plan and iteration roots and derive path, title, document kind and content hash from the working tree, so adding, editing, moving or deleting a document changes discovery with no registration step. README tables are navigation, never a registry.
+- **Plan inputs freeze Git facts**: a prepared plan or registration stores a `GitInputPin` (commit, repository-relative path and blob SHA-256) in `execution_inputs.input_pin_json`; catalog revision, binding and relation hashes are removed, and verification reports `changed` or `commit-unavailable` rather than silently accepting drift.
+- **Execution state is disposable**: a fresh execution store starts at the single version-1 base schema. Older execution stores are refused as unsupported and are not upgraded; the catalog relocation, shared catalog archive, deferred catalog delta and catalog journal recovery paths are deleted. Issues, milestones and projects remain in the collaboration authority.
+- **Consumers read authority directly**: dashboard, dsh, UI, hooks, remote snapshots and command recovery text no longer carry catalog DTOs, badges, revision counters or registration rules; `catalogRevision` leaves read envelopes and remote observations.
+
+### Changed
+
+- Raised the omp host baseline to `@oh-my-pi/pi-coding-agent` **19.4.2** in the root and `@mstar-harness/omp` devDependencies, and moved the optional omp peer to `^19.4.2` so the packaged-plugin smoke test validates against the host range the package declares. `bun.lock` re-resolves the `@oh-my-pi/*` stack to 19.4.2. No adapter change was required: the advertised breaks between 19.2.1 and 19.4.2 (`maxInFlightRequests` process scoping / `ProviderSlotBroker`, `KnownProvider`/`OAuthProvider` renames, OpenAI `promptCache.breakpoint`, `SPEECH_FORMATS` import path, `CursorExecHandlers.mcpEffect`, `withThinkingLoopGuard` request context, and `complete`/`completeSimple` thinking-loop retry) are not used by the plugin's loader, session manager, event bus, MCP tool bridge or shim surfaces.
+
+- Version alignment with harness **5.1.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **5.1.1**.
+
 ## [5.1.0] - 2026-12-02
 
 - Version alignment with harness **5.1.0**.

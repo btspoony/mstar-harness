@@ -1,6 +1,6 @@
 {
   "name": "@mstar-harness/commands",
-  "version": "5.1.0",
+  "version": "5.1.1",
   "description": "Canonical command contracts for the Morning Star harness.",
   "private": true,
   "license": "MIT",
