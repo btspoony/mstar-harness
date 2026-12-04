@@ -58,7 +58,7 @@ INI 子集、目录键、`enforcement` 优先级、相邻配置查找与 engine-
 
 ## Execution / issue store 路径与权威分界
 
-四条 authority lane：Git documents（knowledge/specs/ADR/changelog）、collaboration/provider work items（issues/milestones/project identity）、`planboard.md`（短期指针，无状态权威）、disposable execution store。字段权威与 registration transaction → **`mstar-artifacts`**；missing store 拒绝 `store.not-initialized` → **`mstar-use-cli/references/checks-and-lints.md`**；staged store 只提供只读 execution reads、mutation 拒绝 `store.not-active` → **`mstar-use-cli/references/status-and-registers.md`**；issue/milestone/project 规则 → **`mstar-project-governance`**。
+四条 authority lane：Git documents（knowledge/specs/ADR/changelog）、collaboration/provider work items（issues/milestones/project identity）、`planboard.md`（短期指针，无状态权威）、disposable execution store。字段权威与 registration transaction → **`mstar-artifacts`**；missing store 拒绝 `store.not-initialized` → **`mstar-use-cli/references/checks-and-lints.md`**；staged store 拒绝 ordinary mutations 与 authority-shaped reads（`store.not-active`），仅展示 authority state → **`mstar-use-cli/references/status-and-registers.md`**；issue/milestone/project 规则 → **`mstar-project-governance`**。
 
 ### Markdown 索引退役（contract §4）
 
