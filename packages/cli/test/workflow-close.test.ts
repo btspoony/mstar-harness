@@ -1198,6 +1198,26 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     expect(discarded.exitCode, discarded.stdout).toBe(0);
     expect((await executionInventory(fixture)).workflows).toBe(0);
   }, 30_000);
+
+  test("a second discard counts only the receipts it prunes, not retained discard anchors", async () => {
+    const fixture = await closedFixture("mstar-discard-receipt-count");
+    expect(runCli(discardArgs(fixture, ["--reason", "first cleanup", "--operation", "discard-1"]), { cwd: fixture.root, env: identityEnv() }).exitCode).toBe(0);
+
+    await registerAndBind(fixture);
+    await driveToDone(fixture);
+    const closed = runCli(closeArgs(fixture, ["--reason", "second delivery"]), { cwd: fixture.root, env: identityEnv() });
+    expect(closed.exitCode, closed.stdout).toBe(0);
+    // The retained discard anchor plus the new lifecycle's own close receipt.
+    // see packages/engine/src/execution-discard.ts
+    expect((await executionInventory(fixture)).operations).toBe(2);
+
+    const second = runCli(discardArgs(fixture, ["--reason", "second cleanup", "--operation", "discard-2"]), { cwd: fixture.root, env: identityEnv() });
+    expect(second.exitCode, second.stdout).toBe(0);
+    // Only the close receipt is pruned; the older discard anchor is retained.
+    // see packages/engine/src/execution-discard.ts
+    expect(dataOf(second).data).toMatchObject({ workflowId: WORKFLOW_ID, status: "completed", discarded: { receipts: 1 } });
+    expect((await storedOperationIds(fixture)).sort()).toEqual(["discard-1", "discard-2"]);
+  }, 30_000);
 });
 
 /**
