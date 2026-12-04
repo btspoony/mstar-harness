@@ -43,11 +43,16 @@ The lifecycle end is the only bound; each terminal mutation keeps exactly its ow
 2. **Terminal adoption** — the same helper with its own receipt kept, immediately after
    `adoptTerminalWorkflow` writes it (`execution-store.ts`).
 3. **Discard** — `discardExecutionWorkflow` deletes the workflow's execution rows and prunes the
-   workflow-scoped receipts to its own (`execution-discard.ts`). It is admitted only on a terminal
-   header whose stored promotion facts it re-reads (`workflow.discard-promotion-missing` names each
-   absent fact); the discard receipt itself is a small facts envelope (what it deleted), not a graph
-   copy. An identical retry replays it; any other operation id for that workflow meets
-   `workflow.discard-unknown`.
+   workflow-scoped receipts to its own (`execution-discard.ts`). It is admitted on a terminal header
+   with no `execution_registry` residue and no prepared collaboration intent naming it
+   (`workflow.discard-not-terminal` / `workflow.discard-composite-open`); the promotion check is per
+   status: a `completed` header must have promoted everything the deletion takes with it
+   (`workflow.discard-promotion-missing` names each absent fact), while a `failed`/`stopped` header is
+   asked for no promotion evidence at all. Discarding an abandoned workflow therefore takes the only
+   local record of what it attempted with it — Git documents and the collaboration lane are the whole
+   surviving evidence, because this build has no execution backup, export or history. The discard
+   receipt itself is a small facts envelope (what it deleted), not a graph copy. An identical retry
+   replays it; any other operation id for that workflow meets `workflow.discard-unknown`.
 4. **Activation purge** — the `initializeExecutionAuthority` bump deletes `epoch < current` receipts.
    It runs on an execution domain it has just proven empty (`assertExecutionDomainEmpty`), so it
    removes nothing today; it is kept as the invariant that an epoch advance never leaves stale
