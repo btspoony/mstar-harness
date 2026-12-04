@@ -16,7 +16,7 @@
  */
 import { provisionRecoveryDocument } from "./activation-provisioning.js";
 import { rowCoordinationOf, rowStatusOf } from "./coordination-transitions.js";
-import { CoordinationError, isNonEmptyString, isPlainObject } from "./coordination-write.js";
+import { CoordinationError, isNonEmptyString, isPlainObject, storedAcceptanceOf } from "./coordination-write.js";
 import {
   ExecutionError,
   assertActiveExecutionAuthority,
@@ -216,7 +216,10 @@ function promotionMissing(header: WorkflowSnapshot, rows: readonly PlanRow[]): s
 
 function hasCompletionRecord(row: PlanRow): boolean {
   const completion = rowCoordinationOf(row)?.completion;
-  return isPlainObject(completion) && isPlainObject(completion.qc) && isPlainObject(completion.acceptance);
+  // The ONE stored-completion reader recognises both the current `acceptance`
+  // spelling and the legacy `qa` one, so discard never rewrites a valid history.
+  // see packages/engine/src/coordination-write.ts (storedAcceptanceOf)
+  return isPlainObject(completion) && isPlainObject(completion.qc) && storedAcceptanceOf(completion) !== undefined;
 }
 
 /**
