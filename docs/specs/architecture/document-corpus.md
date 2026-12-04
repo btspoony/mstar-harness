@@ -6,7 +6,9 @@ This page describes the tracked document corpora the harness maintains, what eac
 
 ## Current state
 
-### Authority model
+### Authority model: four lanes
+
+Four lanes hold authority — Git documents, collaboration work items, the short-term planboard queue and disposable execution — and any cache or projection over them is derived. Each lane owns only the facts in its row:
 
 | Time horizon | Authority | Owns |
 | --- | --- | --- |
@@ -84,6 +86,7 @@ README files in any corpus (including this one) are prose navigation only — no
 - **Process local, results shared.** Tracked corpora and collaboration records are the cross-clone handoff; the execution store, plans, iterations and review trees stay local.
 - **Declared config wins.** A `.mstarc` directory key is authoritative and skips the candidate chain for that corpus.
 - **Inputs freeze Git facts.** A prepared plan's inputs are a commit, repository-relative paths and blob hashes; no catalog revision, binding or relation hash is involved.
+- **Execution is disposable after promotion.** Workflows and plans are authoritative only while active; their durable results are promoted into Git or collaboration before the execution rows are discarded, so the execution store never becomes long-term memory.
 - **The planboard is a pointer queue.** It names collaboration issue identities and ordering evidence only; it holds no document or issue state.
 
 ## Where it lives

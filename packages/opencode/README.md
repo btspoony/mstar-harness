@@ -50,7 +50,7 @@ The plugin registers a `tool.execute.before` hook for `write`/`edit` tools that 
 
 Everything else keeps the original behaviour — `{HARNESS_DIR}/status.json` / snapshot writes are validated against the engine schema and reported as warnings, soft-enforced writes pass silently, and the hook never modifies a write.
 
-Hook coverage follows the engine `resolveHarnessDir` resolution — the fixed `<git main worktree root>/.mstar`. `harness_dir` in `.mstarc` and `MSTAR_HARNESS_DIR` are retired and refused, and a repository whose only harness is a legacy directory is refused with the scaffold/upgrade recovery. The store API is loaded lazily, so the plugin still mounts on an engine that predates it.
+Hook coverage follows the engine `resolveHarnessDir` resolution — the fixed `<git main worktree root>/.mstar`. `harness_dir` in `.mstarc` and `MSTAR_HARNESS_DIR` are retired and refused; legacy `.agents/` / `.plans/` / `plans/` directories are never probed for the root, and a repository that carries only one resolves no harness root (no error). `mstar harness scaffold` followed by `mstar store init` is the path to creating the fixed root — a legacy tree whose execution-era inputs would block the init retires them with `store init --discard-legacy` — and `store upgrade` is the collaboration lane's schema ladder, never an execution one. The store API is loaded lazily, so the plugin still mounts on an engine that predates it.
 
 ## Dispatch presence lint (hook coverage)
 

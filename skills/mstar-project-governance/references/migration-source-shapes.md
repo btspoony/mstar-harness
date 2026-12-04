@@ -1,10 +1,10 @@
 # Migration-source shapes
 
-`mstar store upgrade` reads recognized v1/v2 execution sources directly and preserves original source bytes; standalone `mstar migrate` staging is retired, so every mention below describes a historical migration, never a command to run. **No execution route and no live writer exists for these files.** ACTIVE execution and open findings belong to `{HARNESS_DIR}/store.db`; project-register import uses the separate reviewed `mstar store migrate` flow. This reference is the migration map a `mstar store upgrade` operator reviews before converting a workspace.
+Every mention below describes a historical file shape, never a command to run: no execution route, importer or live writer exists for these files, and the removed execution upgrade/import is not coming back. **ACTIVE execution belongs to the active-only `{HARNESS_DIR}/store.db`; open findings are collaboration issues.** Project-register import uses the separate reviewed `mstar store migrate` flow. This reference is the migration map a reviewer reads to understand the retired shapes.
 
 ## v1 root `status.json`
 
-v1 held `{HARNESS_DIR}/status.json` as the SSOT for `plans[]` row status and open residual findings, with closed residuals archived to `{HARNESS_DIR}/archived/residuals/<plan-id>.json`. `mstar store upgrade` converts a recognized v1 root in memory (`discoverV1`); the legacy tree is never rewritten.
+v1 held `{HARNESS_DIR}/status.json` as the SSOT for `plans[]` row status and open residual findings, with closed residuals archived to `{HARNESS_DIR}/archived/residuals/<plan-id>.json`. No command converts a recognized v1 root any more — `discoverV1` is retired with the execution import; the legacy tree is never rewritten.
 
 ### v1 `plans[]` row fields
 
@@ -84,7 +84,7 @@ The v2 file transport itself is retired: these facts now live in `{HARNESS_DIR}/
 | `archived/residuals/<plan-id>.json` | register **close in place** (lifecycle/closed_at/closure_note on the entry) |
 | `metadata.tech_debt_summary` | derived `mstar status tech-debt <project-dir>` rollup (v1 stored drift path dead) |
 | root `version: 1` | root `version: 2` + `workflows[]` (active-only registry; terminal rows removed after snapshot write) |
-| v1 root `plans[]` / `residual_findings` trees | converted in memory by `mstar store upgrade`; the legacy tree is never rewritten |
+| v1 root `plans[]` / `residual_findings` trees | never converted (the execution importer is removed); the legacy tree is never rewritten |
 
 ## v2 root `status.json`
 
@@ -132,7 +132,7 @@ Lifecycle and row status fields are scalar enums. Terminal statuses (`completed`
 
 ### Historical notes versus the runtime ledger
 
-`plans[].notes` is a per-plan timeline preserved verbatim at migration, read-only and never a dual-write target. `{WORKFLOW_DIR}/<id>/notes.jsonl` is the plain append-only runtime ledger; new notes append there only. Direct execution import does not seed or rewrite note files from legacy arrays, and the earlier `{HARNESS_DIR}/notes.json` cross-plan timeline is historical.
+`plans[].notes` is a per-plan timeline preserved verbatim at migration, read-only and never a dual-write target. `{WORKFLOW_DIR}/<id>/notes.jsonl` is the plain append-only runtime ledger; new notes append there only. No execution import exists to seed or rewrite note files from legacy arrays, and the earlier `{HARNESS_DIR}/notes.json` cross-plan timeline is historical.
 
 ## `projects/<id>/residuals.json` register
 
@@ -156,7 +156,7 @@ Migration history only: entries are keyed by plan id and each value is an **arra
 
 ### Document validation and severity history
 
-`validateResidual(entry)` validates each entry and `validateProjectRegister(doc)` validates the register. The v2 root and migration-source snapshot use `validateStatus` / `validateWorkflowSnapshot` inside migration tooling, not a file-path argument to `mstar status validate` (which reads ACTIVE authority only).
+`validateResidual(entry)` validates each entry and `validateProjectRegister(doc)` validates the register. The v2 root and migration-source snapshot use `validateStatus` / `validateWorkflowSnapshot` in engine validation, not a file-path argument to `mstar status validate` (which reads ACTIVE authority only).
 
 The nine required entry fields mirror `RESIDUAL_REQUIRED_FIELDS`: `id`, `title`, `severity`, `source`, `scope`, `decision`, `owner`, `target`, `tracking`. Non-object entries, missing required fields, or values outside the severity/decision enums are rejected (`ok:false` + violation; `status.residual.invalid-severity` / `status.residual.invalid-decision`), never silently passed through, downgraded or written then patched. A lifecycle value such as `resolved` in `decision` invalidates the whole register. dsh-derived finding keys were mapped before validation; they never entered the schema.
 

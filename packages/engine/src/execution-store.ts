@@ -134,6 +134,18 @@ export type ExecutionErrorCode =
   | "workflow.reopen-completed"
   | "workflow.reopen-not-terminal"
   | "workflow.reopen-retired-anchor"
+  // `workflow.discard` refusals: one code per documented reason (plan
+  // section "Discard contract"). `workflow.discard-unknown` is the transactional
+  // caller's, because the pure validator only sees an existing header.
+  // see packages/commands/src/families/workflow.ts
+  | "workflow.discard-not-terminal"
+  | "workflow.discard-promotion-missing"
+  | "workflow.discard-composite-open"
+  | "workflow.discard-unknown"
+  // The narrow terminal-safe `workflow evidence --reason` repair: one code, with
+  // `details.cause` naming which disposition refused it.
+  // see packages/engine/src/execution-discard.ts
+  | "workflow.evidence-terminal-refused"
   | "collaboration.operation-partial"
   | "store.not-active"
   | "store.stale-epoch"
@@ -3461,10 +3473,23 @@ export function writeOperationReceipt(
  * terminal receipt is the durable replay anchor that lets a caller that lost
  * the success response replay the exact close/adoption instead of hitting a
  * refusal (contract: an exact same request replays its recorded receipt).
+ *
+ * A DISCARD receipt outlives the workflow row itself and is never pruned by a
+ * LATER lifecycle that reuses the same id: its payload carries
+ * `data.discarded`, so it stays the replay anchor an old retry resolves before
+ * the header read. Without that exemption a re-registered lifecycle's close
+ * would delete the anchor, and the same old retry would then act on the newer
+ * header instead of replaying. No new table or schema is involved: the receipt
+ * payload is the discriminator.
+ *
+ * see packages/engine/src/execution-discard.ts
  */
 export function pruneWorkflowOperationReceipts(tx: ExecutionTransaction, workflowId: string, keepOperationId: string): void {
   tx.db
-    .prepare("delete from execution_operations where workflow_id = ? and (epoch != ? or operation_id != ?)")
+    .prepare(
+      "delete from execution_operations where workflow_id = ? and (epoch != ? or operation_id != ?) " +
+        "and json_extract(result_json, '$.data.discarded') is null",
+    )
     .run(workflowId, tx.epoch, keepOperationId);
 }
 
