@@ -141,6 +141,9 @@ export type ExecutionErrorCode =
   | "workflow.discard-promotion-missing"
   | "workflow.discard-composite-open"
   | "workflow.discard-unknown"
+  // The narrow terminal-safe `workflow evidence --reason` repair: one code, with
+  // `details.cause` naming which disposition refused it.
+  | "workflow.evidence-terminal-refused"
   | "collaboration.operation-partial"
   | "store.not-active"
   | "store.stale-epoch"

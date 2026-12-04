@@ -37,7 +37,9 @@ import { StoreError } from "./store-db.js";
 import { validateRecoveryAttestation } from "./store-activation.js";
 import {
   consultDeliveryEvidence,
+  deliveryEvidenceViolations,
   isTerminalSnapshot,
+  type WorkflowDeliveryEvidence,
   type WorkflowLifecycleStatus,
   type WorkflowSnapshot,
 } from "./workflow.js";
@@ -123,12 +125,17 @@ export function discardRefusal(facts: ExecutionDiscardFacts): ExecutionDiscardRe
   const missing = promotionMissing(header, facts.rows);
   if (missing.length > 0) {
     const kind = header.type === "iteration" ? "iteration" : header.delivery_kind ?? header.type;
+    const repair = promotionGapDisposition(missing) === "delivery-block"
+      ? `Record the missing delivery block with \`mstar workflow evidence --workflow ${header.id} --reason <text> ` +
+        "--file <payload.json> (positive header revision CAS), then retry the discard."
+      : "No mutating repair exists for a terminal lifecycle's row, kind or registration gap: the header is history and " +
+        "its rows are never rewritten, reopened or completed after the fact. Preserve the execution store as evidence " +
+        "and escalate to the operator or PM; the discard stays refused.";
     return {
       code: "workflow.discard-promotion-missing",
       message:
         `Workflow '${header.id}' completed without the promotion its '${kind}' lifecycle requires - missing: ` +
-        `${missing.join("; ")}. Record the absent facts and retry: \`mstar workflow evidence --workflow <id> --file ` +
-        "<payload.json>` for the delivery block, and the ordinary plan operation for a row that is not Done.",
+        `${missing.join("; ")}. ${repair}`,
       details: { workflow_id: header.id, missing },
     };
   }
@@ -143,6 +150,20 @@ export function discardRefusal(facts: ExecutionDiscardFacts): ExecutionDiscardRe
     };
   }
   return undefined;
+}
+
+/**
+ * The ONE disposition a promotion gap earns. Only the development delivery
+ * block can still be recorded on a terminal header; a row status/completion
+ * record, a delivery kind, a branch anchor or a completion policy is history or
+ * registration and is never rewritten after the close.
+ */
+export type PromotionGapDisposition = "delivery-block" | "preserve-and-escalate";
+
+export function promotionGapDisposition(missing: readonly string[]): PromotionGapDisposition {
+  return missing.length > 0 && missing.every((entry) => entry.startsWith("delivery.compound"))
+    ? "delivery-block"
+    : "preserve-and-escalate";
 }
 
 /**
@@ -399,4 +420,213 @@ function storedObject(text: unknown, what: string): Record<string, unknown> {
 function countRows(tx: ExecutionTransaction, sql: string, ...params: readonly unknown[]): number {
   const row = tx.db.prepare(sql).get(...params) as { n?: unknown } | undefined;
   return typeof row?.n === "number" ? row.n : 0;
+}
+
+/**
+ * The narrow terminal-safe half of `workflow evidence`: record ONLY the missing
+ * `delivery.compound` (and its optional `merge`) of a completed development
+ * plan header. The close already left the registry; this path never recreates
+ * membership, never reopens the lifecycle and never touches a plan row. It is
+ * the repair the discard promotion gate names, under the header revision CAS and
+ * one auditable receipt, because a hand-built or imported terminal header can
+ * carry Done rows without the delivery block the close would have required.
+ *
+ * Every other promotion gap (a row status/completion record, a delivery kind, a
+ * branch anchor, a completion policy) is refused as history or registration:
+ * preserving the store as evidence and escalating is the honest disposition.
+ */
+export async function repairTerminalDeliveryEvidence(
+  context: ExecutionContext,
+  input: {
+    workflowId: string;
+    expectedRevision?: number;
+    reason: string;
+    operationId: string;
+    delivery: WorkflowDeliveryEvidence;
+  },
+): Promise<ExecutionReceipt<WorkflowSnapshot>> {
+  const caller = context.caller;
+  const callerSessionId = caller?.sessionId;
+  if (caller?.role !== "coordinator" || caller.workflowId !== input?.workflowId || !isNonEmptyString(callerSessionId)) {
+    throw new ExecutionError(
+      "execution.scope-mismatch",
+      `terminal delivery evidence requires an acquired coordinator identity addressing the selected workflow, and the caller ` +
+        `is role ${JSON.stringify(caller?.role)} of workflow ${JSON.stringify(caller?.workflowId ?? null)} (session ` +
+        `${isNonEmptyString(callerSessionId) ? JSON.stringify(callerSessionId) : "none"}) - rerun from the acquired ` +
+        `coordinator session of ${JSON.stringify(input?.workflowId)}`,
+    );
+  }
+  const { workflowId } = input;
+  const expectedRevision = input.expectedRevision;
+  if (
+    !isNonEmptyString(workflowId) || !isNonEmptyString(input.reason) || !isNonEmptyString(input.operationId) ||
+    !isPlainObject(input.delivery) ||
+    (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1))
+  ) {
+    throw new CoordinationError(
+      "coordination.invalid-input",
+      "workflowId, a non-empty reason, an operationId, a delivery object, and an optional positive expectedRevision are " +
+        "required - supply them and rerun the terminal delivery repair",
+    );
+  }
+  // Only the two members the development delivery rule consults are admitted:
+  // a terminal plan records no iteration delivery line, so head_ref/base_sha/
+  // head_sha/delivery_close have no meaning here.
+  const unexpected = Object.keys(input.delivery).filter((member) => member !== "compound" && member !== "merge");
+  if (unexpected.length > 0) {
+    throw terminalEvidenceRefusal(
+      "unexpected-member",
+      `a terminal delivery repair accepts only 'compound' and 'merge' - refusing member(s) ${unexpected.join(", ")}. ` +
+        "Nothing was written.",
+    );
+  }
+  const violations = deliveryEvidenceViolations(input.delivery, `workflow ${workflowId} terminal delivery evidence`);
+  if (violations.length > 0) {
+    throw new CoordinationError(
+      "coordination.invalid-input",
+      `the supplied delivery block is malformed: ${violations.map((entry) => entry.message).join("; ")}`,
+    );
+  }
+  if (input.delivery.compound === undefined) {
+    throw terminalEvidenceRefusal(
+      "missing-compound",
+      "a terminal delivery repair must record the missing compound disposition (`compound: { outcome, reason? }`); " +
+        "nothing was written.",
+    );
+  }
+  const requestHash = semanticRequestHash({
+    operation: "workflow.evidence",
+    address: { workflowId },
+    caller,
+    intent: { expectedRevision: expectedRevision ?? "current", reason: input.reason, delivery: input.delivery },
+  });
+  return withExecutionTransaction(context, (tx) => {
+    assertActiveExecutionAuthority(
+      tx,
+      `the execution authority is ${tx.execution.authorityState}; terminal delivery evidence requires an active authority.`,
+    );
+    const replay = readOperationReplay<WorkflowSnapshot>(tx, {
+      operationId: input.operationId,
+      requestHash,
+      workflowId,
+      planId: null,
+      token: { kind: "root", key: [] },
+    });
+    if (replay !== null) {
+      const { operationRecovery, ...recorded } = replay;
+      return { ...recorded, ...(operationRecovery === undefined ? {} : { recovery: operationRecovery }) };
+    }
+    const header = requireWorkflowState(tx, workflowId);
+    const state = header.state;
+    const snapshot = state as unknown as WorkflowSnapshot;
+    if (!isTerminalSnapshot(snapshot) || tx.db.prepare("select 1 as present from execution_registry where workflow_id = ?").get(workflowId) !== undefined) {
+      throw terminalEvidenceRefusal(
+        "not-terminal",
+        `workflow ${workflowId} is not a terminal, unregistered lifecycle. Record delivery evidence through the ordinary ` +
+          "ACTIVE coordinator route (omit --reason), or finish the lifecycle with `mstar status workflow-close`.",
+      );
+    }
+    if (state.status !== "completed") {
+      throw terminalEvidenceRefusal(
+        "not-completed",
+        `workflow ${workflowId} is '${String(state.status)}': a failed or stopped lifecycle promoted nothing, so it needs no ` +
+          "delivery evidence and is discarded directly. Nothing was written.",
+      );
+    }
+    if (state.type !== "plan" || state.delivery_kind !== "development") {
+      throw terminalEvidenceRefusal(
+        "unrepairable",
+        `workflow ${workflowId} completed without a registered 'development' delivery kind, so there is no delivery block to ` +
+          "repair. Preserve the execution store as evidence and escalate; the discard stays refused.",
+      );
+    }
+    if (expectedRevision !== undefined && header.revision !== expectedRevision) {
+      throw new ExecutionError(
+        "execution.header-revision-conflict",
+        `workflow ${workflowId} header revision is ${header.revision}, not expected revision ${expectedRevision}; ` +
+          "re-read `mstar status validate` and retry with its listed revision",
+      );
+    }
+    const storedDelivery = isPlainObject(state.delivery) ? state.delivery : {};
+    const recorded = ["compound", "merge"].filter((member) => storedDelivery[member] !== undefined);
+    if (recorded.length > 0) {
+      throw terminalEvidenceRefusal(
+        "already-recorded",
+        `workflow ${workflowId} already records ${recorded.join(", ")}; a terminal delivery repair fills only a missing ` +
+          "block and never rewrites recorded evidence. Nothing was written.",
+      );
+    }
+    // The repair is admissible only while the delivery block is the WHOLE gap:
+    // a row status/completion record, a delivery kind or a branch anchor is
+    // history/registration, so filling the block would not promote the lifecycle
+    // and the honest disposition is preserve-and-escalate.
+    const rows = readDiscardRows(tx, workflowId);
+    const openGaps = promotionMissing(snapshot, rows);
+    if (promotionGapDisposition(openGaps) !== "delivery-block") {
+      throw terminalEvidenceRefusal(
+        "unrepairable",
+        `workflow ${workflowId} has non-delivery promotion gaps: ${openGaps.join("; ")}. The delivery block alone would ` +
+          "not promote a terminal header. Preserve the execution store as evidence and escalate; the discard stays refused. " +
+          "Nothing was written.",
+        { missing: openGaps },
+      );
+    }
+    const now = new Date().toISOString();
+    const nextState: Record<string, unknown> = {
+      ...state,
+      delivery: { ...storedDelivery, compound: input.delivery.compound, ...(input.delivery.merge === undefined ? {} : { merge: input.delivery.merge }) },
+      updated_at: now,
+    };
+    const remaining = promotionMissing(nextState as unknown as WorkflowSnapshot, rows);
+    if (remaining.length > 0) {
+      throw terminalEvidenceRefusal(
+        "unrepairable",
+        `the delivery block alone does not promote workflow ${workflowId} - remaining: ${remaining.join("; ")}. These are ` +
+          "registration or lifecycle facts a terminal header never rewrites. Preserve the execution store as evidence and " +
+          "escalate; the discard stays refused. Nothing was written.",
+        { missing: remaining },
+      );
+    }
+    tx.db
+      .prepare("update execution_workflows set revision = revision + 1, state_json = ?, updated_at = ? where workflow_id = ? and revision = ?")
+      .run(JSON.stringify(nextState), now, workflowId, header.revision);
+    tx.db.prepare("update execution_meta set revision = revision + 1, root_updated_at = ? where id = 1").run(now);
+    tx.db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
+    const provenance: ExecutionReceiptRecovery = {
+      outcome: "applied",
+      target: { workflowId },
+      applied: [`execution_workflows(${workflowId}) delivery.compound recorded on the terminal header`],
+      unresolved: [],
+      resolvedFrom: [],
+      warnings: [],
+      commitState: "committed",
+    };
+    const receipt: ExecutionRead<WorkflowSnapshot> = {
+      data: nextState as unknown as WorkflowSnapshot,
+      token: executionRootTokenOf(tx),
+      storeId: tx.storeId,
+      epoch: tx.epoch,
+      actor_session_id: callerSessionId,
+      reason: input.reason,
+      operationRecovery: provenance,
+    };
+    // NOT slim: the recorded snapshot is what an identical retry replays, and
+    // the retention stays lifecycle-bounded (the discard prunes these later).
+    writeOperationReceipt(tx, { operationId: input.operationId, requestHash, workflowId, planId: null, receipt, now });
+    const { operationRecovery, ...recordedReceipt } = receipt;
+    return {
+      ...recordedReceipt,
+      operationId: input.operationId,
+      replayed: false,
+      ...(operationRecovery === undefined ? {} : { recovery: operationRecovery }),
+    };
+  });
+}
+
+function terminalEvidenceRefusal(
+  cause: "not-terminal" | "not-completed" | "unrepairable" | "already-recorded" | "unexpected-member" | "missing-compound",
+  message: string,
+  details: Record<string, unknown> = {},
+): ExecutionError {
+  return new ExecutionError("workflow.evidence-terminal-refused", message, { cause, ...details });
 }

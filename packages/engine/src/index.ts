@@ -880,7 +880,7 @@ export { mutateExecutionWorkflow, recoverExecutionCoordinator, reopenExecutionWo
 // Terminal-workflow discard: the promotion-before-delete boundary and its one
 // transactional delete.
 export type { ExecutionDiscardReceipt } from "./execution-discard.js";
-export { discardExecutionWorkflow } from "./execution-discard.js";
+export { discardExecutionWorkflow, promotionGapDisposition, repairTerminalDeliveryEvidence } from "./execution-discard.js";
 export type {
   CaptureInput,
   ClosureEvidence,
