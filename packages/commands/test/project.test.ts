@@ -269,23 +269,34 @@ describe("QC fix wave", () => {
     expect(recoveryOf(refused)).toContain("true/1/yes/on");
   });
 
-  test("F5: an unreadable store keeps its own code and never answers with 'retry'", async () => {
+  test("F5: project binding is collaboration-only and never opens a disposable execution store", async () => {
     const context = await repo(LINEAR_BLOCK);
-    // A store whose schema this build cannot read.
+    // An execution generation this build cannot read, beside the collaboration
+    // authority. Project binding owns collaboration state only.
+    // see packages/engine/src/store-db.ts
     const { openStore } = await import("@mstar-harness/engine");
     const handle = await openStore({ harnessDir: context.controlRoot }, "write");
     try {
-      // A migration row this build has never heard of → schema-unsupported.
       handle.db.prepare("insert into schema_version(version, name, checksum, applied_at) values (999, 'future', 'x', 'now')").run();
     } finally {
       handle.close();
     }
-    const refused = await bind({ project: "proj-a", provider: "linear", remoteProject: "Team Roadmap", operation: "op-1" }, context);
-    expect(refused.status).toBe("refused");
-    expect(String(refused.code).startsWith("store.")).toBe(true);
-    const recovery = recoveryOf(refused);
-    expect(recovery.toLowerCase()).not.toContain("retry project.bind");
-    expect(recovery).toMatch(/upgrade|release|schema/i);
+    await expect(openStore({ harnessDir: context.controlRoot }, "read")).rejects.toMatchObject({
+      code: "store.schema-unsupported",
+    });
+
+    const bound = await bind({ project: "proj-a", provider: "linear", remoteProject: "Team Roadmap", operation: "op-1" }, context);
+    expect(bound.status).toBe("ok");
+
+    // The refused execution store was never opened, repaired or rewritten.
+    // see packages/commands/src/families/project.ts
+    const raw = new DatabaseSync(path.join(context.controlRoot, "store.db"));
+    try {
+      expect(raw.prepare("select name from schema_version where version = 999").get()).toEqual({ name: "future" });
+      expect(raw.prepare("select count(*) as n from schema_version").get()).toEqual({ n: 2 });
+    } finally {
+      raw.close();
+    }
   });
 });
 
