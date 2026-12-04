@@ -484,7 +484,9 @@ export async function repairTerminalDeliveryEvidence(
   if (violations.length > 0) {
     throw new CoordinationError(
       "coordination.invalid-input",
-      `the supplied delivery block is malformed: ${violations.map((entry) => entry.message).join("; ")}`,
+      "The supplied terminal delivery block is malformed: correct the file and rerun " +
+        "`mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>`.",
+      { violations: violations.map((entry) => entry.message) },
     );
   }
   if (input.delivery.compound === undefined) {

@@ -431,6 +431,12 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
   const holderList = holders.map((sessionId) => JSON.stringify(sessionId)).join(", ");
   const posixReadFailure = /^E[A-Z0-9]+$/.test(code);
   const proofIncomplete = adoptionRefusal === "active-session-proof-incomplete";
+  // A discard promotion refusal has one repairable gap: the terminal delivery
+  // block. Every row, kind or registration gap has no mutating repair.
+  // see packages/engine/src/execution-discard.ts (promotionGapDisposition)
+  const discardPromotionRepairable = code === "workflow.discard-promotion-missing" && details !== undefined
+    && Array.isArray(details.missing)
+    && promotionGapDisposition(details.missing.filter((entry): entry is string => typeof entry === "string")) === "delivery-block";
   const recovery = proofIncomplete
     ? `Omit --attestation and the engine GENERATES the settlement document from the addressed holder rows itself, naming the listed ACTIVE ` +
       `coordinator session(s) ${holderList}, and records it with the adoption — that is the supported default. Alternatively, add each listed ` +
@@ -443,14 +449,9 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
           ? code === "workflow.discard-not-terminal"
             ? "Finish the lifecycle through `mstar status workflow-close --workflow <id> --reason <text>`, then retry the discard once the header is terminal and unregistered."
             : code === "workflow.discard-promotion-missing"
-              ? (() => {
-                  const missing = Array.isArray(details?.missing)
-                    ? details.missing.filter((entry): entry is string => typeof entry === "string")
-                    : [];
-                  return promotionGapDisposition(missing) === "delivery-block"
-                    ? "Record the missing development delivery block with `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>` (positive header revision CAS), then retry the discard."
-                    : "No mutating repair exists for a terminal lifecycle's row, delivery-kind or registration gap: its rows are history and are never reopened or completed after the fact. Preserve the execution store as evidence and escalate to the operator or PM; the discard stays refused.";
-                })()
+              ? discardPromotionRepairable
+                ? "Record the missing development delivery block with `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>` (positive header revision CAS), then retry the discard."
+                : "No mutating repair exists for a terminal lifecycle's row, delivery-kind or registration gap: its rows are history and are never reopened or completed after the fact. Preserve the execution store as evidence and escalate to the operator or PM; the discard stays refused."
               : code === "workflow.discard-composite-open"
                 ? "Abandon each listed prepared composite operation through `mstar store composite-abandon --operation <id> --operator <name> --reason <text>`, then retry the discard."
                 : "No execution header remains under that id: an identical retry of a committed discard replays its recorded receipt, and a different operation id has nothing to remove. Confirm the id with `mstar status validate`."
