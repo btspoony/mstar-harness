@@ -102,7 +102,7 @@ export function discardRefusal(facts: ExecutionDiscardFacts): ExecutionDiscardRe
   }
   const missing = promotionMissing(header, facts.rows);
   if (missing.length > 0) {
-    const kind = header.type === "iteration" ? "iteration" : String(header.delivery_kind);
+    const kind = header.type === "iteration" ? "iteration" : header.delivery_kind ?? header.type;
     return {
       code: "workflow.discard-promotion-missing",
       message:
@@ -134,7 +134,18 @@ function promotionMissing(header: WorkflowSnapshot, rows: readonly PlanRow[]): s
   const missing: string[] = [];
   if (header.status !== "completed") return missing;
   if (header.type === "plan") {
-    for (const entry of consultDeliveryEvidence(header)) missing.push(...(entry.missing ?? [entry.message]));
+    // The close consulted the same rule, which stays silent on a terminal header
+    // without a recognized kind (accepted legacy history). Discard cannot inherit
+    // that silence: the deletion would take a lifecycle whose delivery never
+    // declared what it was, so the kind itself is the missing fact.
+    const kind = header.delivery_kind;
+    if (kind !== "development" && kind !== "verification/report-only") {
+      missing.push(
+        `delivery_kind (a registered 'development' or 'verification/report-only' kind, got ${kind === undefined ? "none" : `'${String(kind)}'`})`,
+      );
+    } else {
+      for (const entry of consultDeliveryEvidence(header)) missing.push(...(entry.missing ?? [entry.message]));
+    }
   }
   // A development close proves its delivery block at S3; the row completion
   // record (QC + acceptance) is demanded by the iteration and report-only kinds.
@@ -142,9 +153,11 @@ function promotionMissing(header: WorkflowSnapshot, rows: readonly PlanRow[]): s
   for (const row of rows) {
     const name = `plans[${String(row.id ?? row.plan_id ?? "?")}]`;
     const status = rowStatusOf(row);
+    // Independent facts: an unfinished row and a row the close never recorded are
+    // two gaps, and an operator who fixes the status must not meet the second one
+    // on the next attempt.
     if (status !== "Done") {
       missing.push(`${name}.status is ${status === "" ? "absent" : `'${status}'`}, not 'Done'`);
-      continue;
     }
     if (requiresCompletion && !hasCompletionRecord(row)) {
       missing.push(`${name}.completion (qc + acceptance) is absent`);

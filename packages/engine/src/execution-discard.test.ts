@@ -56,6 +56,12 @@ function row(status: string, id = "1a"): PlanRow {
   return { id, status };
 }
 
+/** A row in any status that already carries the completion record the close writes. */
+function rowWithCompletion(status: string, id = "1a"): PlanRow {
+  const completed = doneRow(id);
+  return { ...completed, status };
+}
+
 function facts(
   overrides: Partial<ExecutionDiscardFacts> & Pick<ExecutionDiscardFacts, "header">,
 ): ExecutionDiscardFacts {
@@ -113,7 +119,9 @@ describe("discardRefusal: per-kind promotion", () => {
 
   test("refuses a completed iteration with a row that is not Done, naming the row fact", () => {
     const missing = promotionMissing(
-      discardRefusal(facts({ header: header({ type: "iteration" }), rows: [doneRow(), row("InReview", "2")] })),
+      discardRefusal(
+        facts({ header: header({ type: "iteration" }), rows: [doneRow(), rowWithCompletion("InReview", "2")] }),
+      ),
     );
     expect(missing).toHaveLength(1);
     expect(missing[0]).toContain("plans[2].status");
@@ -126,6 +134,15 @@ describe("discardRefusal: per-kind promotion", () => {
     );
     expect(missing).toHaveLength(1);
     expect(missing[0]).toContain("plans[1a].completion");
+  });
+
+  test("names an iteration row's status and completion gaps independently", () => {
+    const missing = promotionMissing(
+      discardRefusal(facts({ header: header({ type: "iteration" }), rows: [row("InReview", "2")] })),
+    );
+    expect(missing.some((entry) => entry.includes("plans[2].status"))).toBe(true);
+    expect(missing.some((entry) => entry.includes("plans[2].completion"))).toBe(true);
+    expect(missing).toHaveLength(2);
   });
 
   test("allows a completed development workflow with complete delivery evidence", () => {
@@ -152,6 +169,7 @@ describe("discardRefusal: per-kind promotion", () => {
       discardRefusal(facts({ header: development(), rows: [row("InProgress", "1b")] })),
     );
     expect(missing.some((entry) => entry.includes("plans[1b].status"))).toBe(true);
+    expect(missing.some((entry) => entry.includes("completion"))).toBe(false);
   });
 
   test("does not demand a completion record from a development row", () => {
@@ -187,6 +205,27 @@ describe("discardRefusal: per-kind promotion", () => {
       discardRefusal(facts({ header: reportOnly(), rows: [row("Done")] })),
     );
     expect(missing.some((entry) => entry.includes("completion"))).toBe(true);
+  });
+
+  test("names a report-only row's status and completion gaps independently", () => {
+    const missing = promotionMissing(
+      discardRefusal(facts({ header: reportOnly(), rows: [row("Blocked", "2")] })),
+    );
+    expect(missing.some((entry) => entry.includes("plans[2].status") && entry.includes("Blocked"))).toBe(true);
+    expect(missing.some((entry) => entry.includes("plans[2].completion"))).toBe(true);
+  });
+});
+
+describe("discardRefusal: registered delivery kind", () => {
+  test("refuses a completed plan that registered no delivery kind", () => {
+    const missing = promotionMissing(discardRefusal(facts({ header: header(), rows: [doneRow()] })));
+    expect(missing.some((entry) => entry.startsWith("delivery_kind"))).toBe(true);
+  });
+
+  test("refuses a completed plan whose delivery kind is unrecognized", () => {
+    const stored = { ...header(), delivery_kind: "catalog" } as unknown as WorkflowSnapshot;
+    const missing = promotionMissing(discardRefusal(facts({ header: stored, rows: [doneRow()] })));
+    expect(missing.some((entry) => entry.startsWith("delivery_kind") && entry.includes("catalog"))).toBe(true);
   });
 });
 
