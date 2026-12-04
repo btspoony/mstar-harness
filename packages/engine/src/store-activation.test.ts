@@ -141,7 +141,22 @@ describe("a receipt is evidence only for the store it describes", () => {
     await fresh(context);
     const receipt = await receiptOf(context);
     editStore(context, (db) => {
+      // see docs/specs/architecture/store-authority.md
+      // The active-only schema carries no issue table, so the fixture states the
+      // historical combined-source shape this coverage rule was written for.
       db.exec(`
+create table issues(
+  id text primary key,
+  project_id text not null,
+  title text not null,
+  kind text not null,
+  severity text not null,
+  impact text not null,
+  acceptance text not null,
+  created_at text not null,
+  updated_at text not null,
+  identity_key text not null unique
+);
 insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key)
   values ('I-000001', 'p', 'after the point', 'bug', 'high', 'i', 'a', 'now', 'now', 'after-point');
 `);

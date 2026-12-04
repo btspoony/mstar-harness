@@ -371,7 +371,7 @@ describe("store-db L2 fix round", () => {
     }
   });
 
-  test("migration-1 keeps the execution key and phase guards", async () => {
+  test("migration-1 keeps the execution key guards", async () => {
     const dir = mkdtempSync(join(ROOT, "invariants-"));
     const handle = await initializeStore({ harnessDir: dir });
     try {
@@ -388,9 +388,6 @@ describe("store-db L2 fix round", () => {
               " values ('wf-1', 'p-1', 0, 0, '{}', '{}')",
           )
           .run(),
-      ).toThrow();
-      expect(() =>
-        handle.db.prepare("insert into execution_collaboration_intents_legacy default values").run(),
       ).toThrow();
     } finally {
       handle.close();

@@ -533,6 +533,7 @@ function openConnection(
       }
     } else {
       if (options.keepJournalMode !== true) {
+        assertRecordedGenerationBeforeWal(db);
         const wal = db.prepare("pragma journal_mode=wal").get() as { journal_mode?: string } | undefined;
         if (wal?.journal_mode !== "wal") fail("WAL journal mode was not applied");
       }
@@ -555,6 +556,26 @@ function openConnection(
     refuseOpenFailure(error, dbPath, timeout);
   }
   return busyAware(db, dbPath, timeout);
+}
+
+/**
+ * see docs/specs/architecture/store-authority.md
+ *
+ * A write open of an EXISTING store verifies the recorded generation on the
+ * same connection BEFORE enabling WAL: `journal_mode=wal` is a persistent file
+ * change, so an earlier-generation image must be refused while its bytes are
+ * still untouched. A file with no `schema_version` table or no applied rows is a
+ * store being created, not a generation to refuse, so initialization keeps its
+ * current order.
+ */
+function assertRecordedGenerationBeforeWal(db: StoreDb): void {
+  const present = db
+    .prepare("select count(*) as n from sqlite_master where type='table' and name='schema_version'")
+    .get() as { n?: number } | undefined;
+  if (!present?.n) return;
+  const applied = readAppliedMigrations(db, true);
+  if (applied.length === 0) return;
+  validateAppliedMigrations(applied, MIGRATIONS, db);
 }
 
 // ---------------------------------------------------------------------------
@@ -2162,16 +2183,17 @@ export async function initializeStore(
     const published = discard
       ? "complete but STAGED, with its legacy-input retirement recorded as started and not yet complete"
       : "complete and ACTIVE";
+    const recovery = discard
+      ? `Retry the same discard with "mstar store init --discard-legacy --harness <control-root>"; ` +
+        `it resumes the staged store and its recorded retirement.`
+      : `Open and validate the published store with "mstar status validate"; ` +
+        `rerunning create-only "mstar store init" here refuses.`;
     throw new StoreError(
       "store.created-handle-failed",
       `The store was created and published at ${dbPath} and is ${published}, but this attempt could not open ` +
         `its handle afterwards (${cause}). The published store is complete and was NOT modified, rolled back or removed. ` +
-        (discard
-          ? `Retry the same discard with "mstar store init --discard-legacy --harness <control-root>"; ` +
-            `it resumes the staged store and its recorded retirement.`
-          : `Open and validate the published store with "mstar status validate"; ` +
-            `rerunning create-only "mstar store init" here refuses.`),
-      { path: dbPath, published: true, cause, causeCode },
+        recovery,
+      { path: dbPath, published: true, cause, causeCode, recovery },
     );
   }
 }

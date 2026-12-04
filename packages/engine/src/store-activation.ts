@@ -1977,7 +1977,19 @@ export async function assertDiscardLegacyApplicable(
       } finally {
         handle.close();
       }
-    } catch {
+    } catch (error) {
+      // see docs/specs/architecture/collaboration-authority.md
+      // A typed generation/durability refusal keeps its own code, retention
+      // facts and handoff recovery; the generic gate covers only state that was
+      // positively read as inapplicable.
+      if (
+        error instanceof StoreError &&
+        (error.code === "store.schema-unsupported" ||
+          error.code === "store.schema-drift" ||
+          error.code === "store.corrupt")
+      ) {
+        throw error;
+      }
       throw notApplicable("the existing execution store cannot be read");
     }
     if (state !== "staged") throw notApplicable(`the execution store is ${state ?? "unreadable"}, not staged`);

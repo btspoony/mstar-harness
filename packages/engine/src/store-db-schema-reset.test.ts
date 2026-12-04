@@ -57,6 +57,14 @@ function columnNames(db: DatabaseSync, table: string): string[] {
   return (db.prepare(`pragma table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name);
 }
 
+/** see docs/specs/architecture/store-authority.md - the file's current journal mode, read without asserting a row shape. */
+function journalMode(db: DatabaseSync): string | undefined {
+  const row: unknown = db.prepare("pragma journal_mode").get();
+  return row !== null && typeof row === "object" && "journal_mode" in row && typeof row.journal_mode === "string"
+    ? row.journal_mode
+    : undefined;
+}
+
 /** see docs/specs/architecture/store-authority.md - every table the active-only base schema creates besides `schema_version`. */
 const KEPT_TABLES = [
   "store_meta",
@@ -83,28 +91,6 @@ const KEPT_TABLES = [
   "dsh_status_emissions",
 ];
 
-/** see docs/specs/architecture/store-authority.md - collaboration, journal and terminal-history tables the base schema no longer creates. */
-const REMOVED_TABLES = [
-  "issues",
-  "issue_counter",
-  "occurrences",
-  "relations",
-  "provenance",
-  "issue_transitions",
-  "issue_project_moves",
-  "issue_sync_state",
-  "sync_cursor",
-  "sync_runs",
-  "project_bindings",
-  "project_milestones",
-  "project_roadmaps",
-  "store_operations",
-  "migration_receipts",
-  "execution_migrations",
-  "execution_collaboration_intents_legacy",
-  "collaboration_cutover",
-];
-
 describe("fresh execution base schema", () => {
   test("creates exactly the active-only tables and no catalog table, column or counter", async () => {
     const context = harness();
@@ -121,9 +107,10 @@ describe("fresh execution base schema", () => {
       ]);
       expect(MIGRATIONS).toHaveLength(1);
 
-      const tables = tableNames(db).filter((name) => name !== "schema_version");
-      expect(tables).toEqual(expect.arrayContaining(KEPT_TABLES));
-      expect(tables.filter((name) => REMOVED_TABLES.includes(name))).toEqual([]);
+      const tables = tableNames(db).filter((name) => name !== "schema_version" && name !== "sqlite_sequence");
+      // see docs/specs/architecture/store-authority.md
+      // Exact set equality: a fresh store owns the kept set and nothing else.
+      expect([...tables].sort()).toEqual([...KEPT_TABLES].sort());
       expect(tables.filter((name) => name.startsWith("catalog_"))).toEqual([]);
       for (const table of tables) {
         expect(columnNames(db, table).filter((column) => column.toLowerCase().includes("catalog"))).toEqual([]);
@@ -353,6 +340,44 @@ describe("earlier execution generations are refused, not upgraded", () => {
       code: "store.schema-drift",
       message: expect.stringContaining("execution_inputs"),
     });
+  });
+
+  test("a write open refuses an earlier generation before switching its journal mode", async () => {
+    const context = harness();
+    await freshStore(context);
+    const db = openDb(context);
+    try {
+      // see docs/specs/architecture/store-authority.md
+      // An earlier-generation image in rollback-journal mode: fold the journal
+      // back and record the retired generation name.
+      db.exec("pragma journal_mode=delete");
+      db.prepare("update schema_version set name = 'execution-base' where version = 1").run();
+      expect(journalMode(db)).toBe("delete");
+    } finally {
+      db.close();
+    }
+
+    await expect(openStore(context, "write")).rejects.toMatchObject({
+      code: "store.schema-unsupported",
+      details: { recordedName: "execution-base", compiledName: "execution-base-active-only" },
+    });
+    let ran = false;
+    await expect(
+      Promise.resolve().then(() =>
+        withDshWriteTransaction(context, () => {
+          ran = true;
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "store.schema-unsupported" });
+    expect(ran).toBe(false);
+
+    const after = openDb(context);
+    try {
+      expect(journalMode(after)).toBe("delete");
+      expect(after.prepare("select name from schema_version where version = 1").get()).toEqual({ name: "execution-base" });
+    } finally {
+      after.close();
+    }
   });
 
   test("corrupt bytes at the store path are refused and left in place", async () => {

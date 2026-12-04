@@ -1019,3 +1019,101 @@ test("store.upgrade keeps a non-combined store's execution rows and demands no a
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a staged discard whose published handle cannot be opened keeps the discard recovery", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-handle-"));
+  try {
+    identify(root);
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    // see docs/specs/architecture/store-authority.md
+    // An execution-only legacy input routes the discard through the fresh staged
+    // bootstrap, the entry whose published handle this case contends.
+    writeFileSync(join(harness, "status.json"), '{"version":2}\n');
+    const storePath = join(harness, "store.db");
+    // see docs/specs/architecture/store-authority.md
+    // REAL contention, no injected fault: the rival takes the published store's
+    // write lock the moment the canonical name appears, so the creator's own
+    // reopen runs the native driver's busy path.
+    const competitorDone = Promise.withResolvers<void>();
+    const competitor = (async () => {
+      for (let turn = 0; turn < 200000 && !existsSync(storePath); turn++) await Promise.resolve();
+      if (!existsSync(storePath)) return;
+      const rival = new DatabaseSync(storePath);
+      try {
+        rival.exec("begin immediate");
+        await competitorDone.promise;
+        rival.exec("rollback");
+      } finally {
+        rival.close();
+      }
+    })();
+    const refused = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root)).finally(() => {
+      competitorDone.resolve();
+    });
+    await competitor;
+    expect(refused).toMatchObject({ status: "refused", code: "store.created-handle-failed", exitCode: 1 });
+    if (refused.status === "ok" || refused.status === "usage") throw new Error(`expected a refusal, got ${refused.status}`);
+    const recovery = typeof refused.details?.recovery === "string" ? refused.details.recovery : "";
+    // see docs/specs/architecture/store-authority.md
+    // The staged discard continuation, never the plain-ACTIVE one.
+    expect(recovery).toContain("mstar store init --discard-legacy");
+    expect(recovery).not.toContain("mstar status validate");
+    // see docs/specs/architecture/store-authority.md
+    // The published staged store is the state that continuation resumes.
+    const staged = await openStore({ harnessDir: harness }, "read");
+    try {
+      expect(
+        staged.db.prepare("select authority_state, legacy_input_retirement from store_meta where id = 1").get(),
+      ).toEqual({ authority_state: "staged", legacy_input_retirement: "started" });
+    } finally {
+      staged.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("store init --discard-legacy surfaces a prior-generation refusal with its retention recovery", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-old-generation-"));
+  try {
+    identify(root);
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    const initialized = await initializeStore({ harnessDir: harness, checkoutRoot: root });
+    addCombinedSourceTables(initialized.db);
+    initialized.db
+      .prepare(
+        "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, " +
+          "identity_key) values ('I-000001', '_default', 'Held finding', 'bug', 'high', 'open', 'i', 'a', ?, ?, 'held-key')",
+      )
+      .run("2026-11-21T00:00:00.000Z", "2026-11-21T00:00:00.000Z");
+    initialized.db.prepare("update schema_version set name = 'execution-base' where version = 1").run();
+    initialized.close();
+
+    const refused = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    // see docs/specs/architecture/store-authority.md
+    // The typed generation refusal is preserved, not flattened into the gate.
+    expect(refused).toMatchObject({ status: "refused", code: "store.schema-unsupported", exitCode: 1 });
+    if (refused.status === "ok" || refused.status === "usage") throw new Error(`expected a refusal, got ${refused.status}`);
+    expect(refused.message).toContain("execution-base-active-only");
+    const recovery = typeof refused.details?.recovery === "string" ? refused.details.recovery : "";
+    // see docs/specs/architecture/store-authority.md
+    // The refusal keeps the retention/handoff fact of the rows only this file holds.
+    expect(recovery).toContain("exist only in this file");
+    expect(refused.details?.reason).toBeUndefined();
+
+    // see docs/specs/architecture/store-authority.md
+    // Nothing was mutated: same recorded generation, same held rows, no lane.
+    const raw = new DatabaseSync(join(harness, "store.db"));
+    try {
+      expect(raw.prepare("select name from schema_version where version = 1").get()).toEqual({ name: "execution-base" });
+      expect(raw.prepare("select count(*) as n from issues").get()).toEqual({ n: 1 });
+    } finally {
+      raw.close();
+    }
+    expect(existsSync(resolveCollaborationLocation({ harnessDir: harness, checkoutRoot: root }).dbPath)).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
