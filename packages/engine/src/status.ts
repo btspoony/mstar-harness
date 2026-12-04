@@ -513,7 +513,8 @@ export function validateStatusV2(
   }
   const discardLegacy = `mstar store init --discard-legacy --harness ${harnessDir === undefined ? "<control-root>" : `'${harnessDir.replace(/'/g, "'\\''")}'`}`;
   const registerLadder =
-    "the reviewed register migration (`mstar store migrate`, then `mstar store activate --manifest <path> --operator <name>`), ";
+    "the reviewed register migration (`mstar store migrate --out <path>`, then `mstar store migrate --apply --manifest <path>`, " +
+    "then `mstar store activate --manifest <path> --operator <name>`), ";
 
 
  // Hard cutover (): a root file with `version !== 2` is the

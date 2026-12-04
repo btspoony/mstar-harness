@@ -163,6 +163,20 @@ describe("execution-route \u2014 every non-ACTIVE store is a typed refusal with 
     }
   });
 
+  test("a staged store from --discard-legacy names the discard retry, never the register activation", async () => {
+    const fx = tracked(workspace("exec-route-staged-discard-"));
+    (await initializeStore(fx.context, { authorityState: "staged", legacyInputRetirement: "started" })).close();
+    for (const { run, code } of [
+      { run: () => resolveCurrentAuthority(fx.context), code: "execution.not-active" },
+      { run: () => readExecutionSource(fx.context), code: "execution.not-active" },
+    ]) {
+      const refusal = await refusalOf(run);
+      expect(refusal.code).toBe(code);
+      expect(refusal.message).toContain("mstar store init --discard-legacy");
+      expect(refusal.message).not.toContain("mstar store activate --manifest");
+    }
+  });
+
   test("a store that EXISTS and cannot be read refuses store.corrupt, never leftover JSON", async () => {
     const fx = tracked(workspace("exec-route-corrupt-"));
     await activeStore(fx);

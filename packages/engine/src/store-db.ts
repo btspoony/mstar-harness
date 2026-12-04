@@ -1409,6 +1409,19 @@ export type StoreAuthorityRead = {
   missing: boolean;
 };
 
+/** Whether this staged store was created by `store init --discard-legacy` and
+ * still owes that retirement; the marker is the only retry anchor for it. */
+export function legacyRetirementStarted(db: StoreDb): boolean {
+  try {
+    const row = db.prepare("select legacy_input_retirement from store_meta where id = 1").get() as
+      | { legacy_input_retirement?: unknown }
+      | undefined;
+    return row?.legacy_input_retirement === "started";
+  } catch {
+    return false;
+  }
+}
+
 /**
  * One read of the `store_meta` singleton's authority columns. It never throws
  * and never checks a domain rule: every caller keeps its own refusal type, code

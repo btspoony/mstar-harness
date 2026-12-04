@@ -75,6 +75,7 @@ import {
 } from "./store-activation.js";
 import { provisionRecoveryDocument } from "./activation-provisioning.js";
 import {
+  legacyRetirementStarted,
   MIGRATIONS,
   openStore,
   readStoreAuthority,
@@ -1360,7 +1361,7 @@ async function withExecutionReadTransaction<T>(
         throw new ExecutionError(
           "execution.not-active",
           `the execution authority is ${meta.authorityState}; ${requires}. ` +
-            `A staged store is inspectable only through migration diagnostics.${authorityActivationPointer(meta.authorityState)}`,
+            `A staged store is inspectable only through migration diagnostics.${authorityActivationPointer({ db } as ExecutionTransaction, meta.authorityState)}`,
         );
       }
       const store = readStoreIdentity(db);
@@ -1386,12 +1387,16 @@ async function withExecutionReadTransaction<T>(
  * across the write and read gates.
  * see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2
  */
-function authorityActivationPointer(authorityState: string): string {
-  return authorityState === "staged"
-    ? " Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`."
-    : " Execution state is never imported: recover work items from Git and collaboration, then initialize a fresh " +
-        "execution store (`mstar harness scaffold` then `mstar store init`); a store written by another build is " +
-        "refused, never upgraded.";
+function authorityActivationPointer(tx: ExecutionTransaction, authorityState: string): string {
+  if (authorityState !== "staged") {
+    return " Execution state is never imported: recover work items from Git and collaboration, then initialize a fresh " +
+      "execution store (`mstar harness scaffold` then `mstar store init`); a store written by another build is " +
+      "refused, never upgraded.";
+  }
+  return legacyRetirementStarted(tx.db)
+    ? " This staged store belongs to `mstar store init --discard-legacy`: finish or retry that discard with " +
+        "`mstar store init --discard-legacy --harness <abs>`."
+    : " Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`.";
 }
 
 /**
@@ -1401,7 +1406,7 @@ function authorityActivationPointer(authorityState: string): string {
  */
 export function assertActiveExecutionAuthority(tx: ExecutionTransaction, message: string): void {
   if (tx.execution.authorityState !== "active") {
-    throw new ExecutionError("execution.not-active", `${message}${authorityActivationPointer(tx.execution.authorityState)}`);
+    throw new ExecutionError("execution.not-active", `${message}${authorityActivationPointer(tx, tx.execution.authorityState)}`);
   }
 }
 
@@ -1689,7 +1694,10 @@ function assertActiveStoreAuthority(db: StoreDb): void {
       "store.not-active",
       `the execution store is ${authority}; ` +
         (authority === "staged"
-          ? "finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`"
+          ? legacyRetirementStarted(db)
+            ? "this staged store belongs to `mstar store init --discard-legacy`, so finish or retry that discard " +
+              "(`mstar store init --discard-legacy --harness <abs>`)"
+            : "finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`"
           : "a store written by another build is never upgraded - recover work items from Git and collaboration and " +
             "initialize a fresh execution store") +
         "; nothing was modified.",

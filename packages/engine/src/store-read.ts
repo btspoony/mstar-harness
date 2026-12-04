@@ -51,7 +51,7 @@ import { resolveCollaborationLocation, type CollaborationLocation } from "./coll
 import { DocumentError, getDocument, listDocuments, type DocumentFailure, type DocumentSummary } from "./documents.js";
 import { ProjectionError, refreshProjections, type ProjectionFreshness, type SourceDiagnostic } from "./projection.js";
 import { SddScriptError } from "./sdd.js";
-import { openStore, readStoreAuthority, StoreError, type StoreContext, type StoreDb, type StoreHandle } from "./store-db.js";
+import { legacyRetirementStarted, openStore, readStoreAuthority, StoreError, type StoreContext, type StoreDb, type StoreHandle } from "./store-db.js";
 import { ExecutionError } from "./execution-store.js";
 import type { AuthorityVerdict } from "./recovery-intent.js";
 import { isAbsolute, join } from "node:path";
@@ -578,8 +578,11 @@ function readExecutionObservation(handle: StoreHandle): ExecutionObservation {
     throw new StoreReadError(
       "store.not-active",
       `The execution authority is ${state}; a non-active execution store is not read authority. ` +
-        "Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`, " +
-        "or initialize a fresh execution store and recover work items from Git and collaboration; then retry.",
+        (state === "staged" && legacyRetirementStarted(handle.db)
+          ? "This staged store belongs to `mstar store init --discard-legacy`: finish or retry that discard " +
+            "(`mstar store init --discard-legacy --harness <abs>`), then retry."
+          : "Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`, " +
+            "or initialize a fresh execution store and recover work items from Git and collaboration; then retry."),
     );
   }
   const row = handle.db.prepare("select revision from store_meta where id = 1").get() as { revision?: unknown } | undefined;
@@ -848,9 +851,11 @@ export async function resolveCurrentAuthority(context: StoreContext): Promise<Au
         "execution.not-active",
         `The control harness at ${context.harnessDir} records no ACTIVE execution authority ` +
           `(recorded state: ${handle.execution === null ? "absent \u2014 the schema predates the execution domain" : handle.execution.authorityState}). ` +
-          "The pre-activation file route is retired, so there is no second authority to fall back to: finish the reviewed " +
-          "activation with `mstar store activate --manifest <migration.json> --operator <name>` for a staged store, or " +
-          "retire the file-era inputs and initialize a fresh execution store, then retry.",
+          "The pre-activation file route is retired, so there is no second authority to fall back to: " +
+          (handle.execution?.authorityState === "staged" && legacyRetirementStarted(handle.db)
+            ? "this staged store belongs to `mstar store init --discard-legacy`, so finish or retry that discard, then retry."
+            : "finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>` for a " +
+              "staged store, or retire the file-era inputs and initialize a fresh execution store, then retry."),
       );
     }
     return { route: "execution", handle: { storeId: handle.storeId, epoch: handle.epoch } };

@@ -63,7 +63,7 @@ export function getCoordinationChecksCommandDefinitions(): readonly CommandDefin
       async execute(input) {
         const controlRoot = input.path === undefined ? "<control-root>" : `'${input.path.replace(/'/g, "'\\''")}'`;
         const discardLegacy = `mstar store init --discard-legacy --harness ${controlRoot}`;
-        const ladder = `mstar store migrate --harness ${controlRoot}, then mstar store activate --harness ${controlRoot} --manifest <path> --operator <name>`;
+        const ladder = `mstar store migrate --harness ${controlRoot} --out <path>, then mstar store migrate --harness ${controlRoot} --apply --manifest <path>, then mstar store activate --harness ${controlRoot} --manifest <path> --operator <name>`;
         return refusalEnvelope({
           command: "migrate",
           status: "refused",

@@ -2,20 +2,21 @@
  * CLI `mstar migrate` — the RETIRED verb.
  *
  * The v1-to-v2 file-staging writer is gone. `migrate` is now a mutation-free
- * refusal that names the supported replacement (`mstar store upgrade
- * --operator <name>`), so the CLI surface stays discoverable instead of
- * dropping the verb silently.
+ * refusal that names the supported replacement (fresh-store initialization and,
+ * for collaboration-bearing inputs, the reviewed register migration), so the CLI
+ * surface stays discoverable instead of dropping the verb silently.
  *
  * The v1 fixture is the ENGINE's committed snapshot fixture
  * (`packages/engine/test/fixtures/migrate-real/` — the repo's single v1
  * fixture; CLI tests must not fork a second one).
  */
 import { execFileSync } from "node:child_process";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { validateStatusV2 } from "@mstar-harness/engine";
+import { ACTIVATION_PROTOCOL_VERSION, validateStatusV2 } from "@mstar-harness/engine";
 import { runCli as spawnCli, type RunResult } from "./harness";
 
 /**
@@ -34,8 +35,93 @@ import { runCli as spawnCli, type RunResult } from "./harness";
 /** Reuse the engine's committed v1 snapshot fixture (single v1 source). */
 const V1_FIXTURE = join(import.meta.dir, "..", "..", "engine", "test", "fixtures", "migrate-real");
 
-function runCli(args: string[], opts: { cwd?: string } = {}): RunResult {
+function runCli(args: string[], opts: { cwd?: string; env?: Record<string, string> } = {}): RunResult {
   return spawnCli(args, opts);
+}
+
+/** Every collaboration lane under one isolated HOME (the initializer stores them
+ * outside the checkout). */
+function laneDbsUnder(home: string): string[] {
+  const found: string[] = [];
+  const walk = (dir: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name === "collaboration.db") found.push(full);
+    }
+  };
+  walk(home);
+  return found;
+}
+
+function laneStoreId(dbPath: string): string {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    return String((db.prepare("select store_id from collaboration_meta where id = 1").get() as { store_id?: unknown }).store_id);
+  } finally {
+    db.close();
+  }
+}
+
+function stagedMarkerOf(storePath: string): string | null {
+  const db = new DatabaseSync(storePath, { readOnly: true });
+  try {
+    const row = db.prepare("select authority_state, legacy_input_retirement from store_meta where id = 1").get() as
+      | { authority_state?: unknown; legacy_input_retirement?: unknown }
+      | undefined;
+    return `${String(row?.authority_state)}:${row?.legacy_input_retirement === null || row?.legacy_input_retirement === undefined ? "none" : String(row.legacy_input_retirement)}`;
+  } finally {
+    db.close();
+  }
+}
+
+function writeFileAt(path: string, content: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content);
+}
+
+/** A register-bearing v1 tree: the reviewed register migration's input shape. */
+function registerBearingTree(): string {
+  const root = fixtureTree();
+  writeFileAt(
+    join(root, "projects", "_default", "residuals.json"),
+    JSON.stringify({
+      entries: {
+        "plan-alpha": [{
+          id: "R1", title: "Legacy finding", severity: "high", impact: "it broke", acceptance: "fixed",
+          source: "qc1.md", scope: "plan", decision: "defer", owner: "pm", target: "next-iteration",
+          tracking: "issue", source_plan: "plan-1", registered_at: "2026-09-01",
+        }],
+      },
+    }),
+  );
+  writeFileAt(
+    join(root, "iterations", "README.md"),
+    "# Iterations\n\n| Iteration | Path | Description | Status |\n|-----------|------|-------------|--------|\n" +
+      "| `iter-one` | `iter-one/` | First iteration | `active` |\n",
+  );
+  writeFileAt(join(root, "iterations", "iter-one", "delivery-compass.md"), "# iter-one compass\n");
+  return root;
+}
+
+/** The operator stop evidence the reviewed activation requires. */
+function attestationDocument(): string {
+  return JSON.stringify({
+    version: ACTIVATION_PROTOCOL_VERSION,
+    attestedAt: "2026-12-04T04:00:00Z",
+    operator: { actor: "fix-operator", authorizationRef: "fixture-authorization" },
+    consumers: [{
+      entryId: "coordinator-cli", kind: "coordinator", entrypoint: "packages/cli/src/index.ts",
+      runtime: "node", runtimeVersion: "26.0.0", version: "0.0.0-synthetic", current: true, disposition: "reloaded",
+    }],
+    stoppedSessions: [],
+  });
 }
 
 function fixtureTree(): string {
@@ -117,8 +203,6 @@ describe("mstar migrate — retired verb", () => {
     const root = fixtureTree();
     const home = mkdtempSync(join(tmpdir(), "migrate-cli-exec-only-home-"));
     try {
-      // The v1 fixture holds execution-era inputs only: no project register and
-      // no iterations README, so nothing collaboration-bearing can be lost.
       const beforeRefs = execFileSync("git", ["for-each-ref", "--format=%(refname)"], { cwd: root, encoding: "utf8" });
       const beforeBranch = execFileSync("git", ["branch", "--show-current"], { cwd: root, encoding: "utf8" });
       const init = runCli(["store", "init", "--discard-legacy", "--harness", root], { cwd: root, env: { HOME: home } });
@@ -143,6 +227,9 @@ describe("mstar migrate — retired verb", () => {
       }
       expect(existsSync(join(root, "status.json"))).toBe(false);
       expect(existsSync(join(root, "store.db"))).toBe(true);
+      // The isolated HOME is the only place the fresh lane was published.
+      expect(laneDbsUnder(home)).toHaveLength(1);
+      expect(laneDbsUnder(root)).toEqual([]);
       // Git is preserved: the discard creates no commit and moves no ref.
       expect(execFileSync("git", ["for-each-ref", "--format=%(refname)"], { cwd: root, encoding: "utf8" })).toBe(beforeRefs);
       expect(execFileSync("git", ["branch", "--show-current"], { cwd: root, encoding: "utf8" })).toBe(beforeBranch);
@@ -153,54 +240,151 @@ describe("mstar migrate — retired verb", () => {
     }
   });
 
-  test("a collaboration-bearing legacy tree still refuses the discard without the register migration", () => {
+  test("an execution-only tree whose ACTIVE lane an upgrade already published retires without a register activation", () => {
     const root = fixtureTree();
-    const home = mkdtempSync(join(tmpdir(), "migrate-cli-collab-bearing-home-"));
+    const home = mkdtempSync(join(tmpdir(), "migrate-cli-upgraded-lane-home-"));
     try {
-      // A project register is collaboration-bearing: those rows are never
-      // discarded, so the register-migration precondition stands.
-      const registerPath = join(root, "projects", "_default", "residuals.json");
-      mkdirSync(dirname(registerPath), { recursive: true });
-      writeFileSync(registerPath, JSON.stringify({ entries: {} }));
+      const upgrade = runCli(["store", "upgrade", "--harness", root, "--operator", "fix-operator"], { cwd: root, env: { HOME: home } });
+      expect(upgrade.exitCode, upgrade.stdout).toBe(0);
+      const lanes = laneDbsUnder(home);
+      expect(lanes).toHaveLength(1);
+      const laneId = laneStoreId(lanes[0]!);
 
       const init = runCli(["store", "init", "--discard-legacy", "--harness", root], { cwd: root, env: { HOME: home } });
-      expect(init.exitCode).toBe(1);
-      const envelope = JSON.parse(init.stdout) as {
+      expect(init.exitCode, init.stdout).toBe(0);
+      const envelope = JSON.parse(init.stdout) as { data: { authorityState: string } };
+      expect(envelope.data.authorityState).toBe("active");
+      // The existing lane is reused, never replaced or re-published.
+      expect(laneDbsUnder(home)).toHaveLength(1);
+      expect(laneStoreId(lanes[0]!)).toBe(laneId);
+      expect(existsSync(join(root, "store.db"))).toBe(true);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a collaboration-bearing tree refuses the discard, and the reviewed register migration then makes it succeed", () => {
+    const root = registerBearingTree();
+    const home = mkdtempSync(join(tmpdir(), "migrate-cli-collab-bearing-home-"));
+    try {
+      const refused = runCli(["store", "init", "--discard-legacy", "--harness", root], { cwd: root, env: { HOME: home } });
+      expect(refused.exitCode).toBe(1);
+      const refusedEnvelope = JSON.parse(refused.stdout) as {
         command: string;
         status: string;
         code: string;
         details?: { reason?: string };
       };
-      expect(envelope).toMatchObject({ command: "store.init", status: "refused", code: "store.upgrade-state-changed" });
-      expect(envelope.details?.reason).toBe("discard-legacy-not-applicable");
+      expect(refusedEnvelope).toMatchObject({ command: "store.init", status: "refused", code: "store.upgrade-state-changed" });
+      expect(refusedEnvelope.details?.reason).toBe("discard-legacy-not-applicable");
+      // Nothing collaboration-bearing was discarded, moved or initialized.
+      expect(existsSync(join(root, "projects", "_default", "residuals.json"))).toBe(true);
+      expect(existsSync(join(root, "store.db"))).toBe(false);
+      expect(existsSync(join(root, "retired-legacy"))).toBe(false);
+      expect(laneDbsUnder(home)).toEqual([]);
 
-      // The ladder's own first write step refuses here too: the register import
-      // applies to a STAGED collaboration authority, and a bare tree has none.
+      // The reviewed ladder: preview, apply (which creates the staged target on a
+      // bare tree), activate, then the same discard.
       const manifestPath = join(root, "manifest.json");
       const preview = runCli(["store", "migrate", "--harness", root, "--out", manifestPath], { cwd: root, env: { HOME: home } });
       expect(preview.exitCode, preview.stdout).toBe(0);
+      const previewEnvelope = JSON.parse(preview.stdout) as { data: { blocksApply: boolean; mappings: number } };
+      expect(previewEnvelope.data.blocksApply).toBe(false);
+      expect(previewEnvelope.data.mappings).toBeGreaterThan(0);
+
       const apply = runCli(["store", "migrate", "--harness", root, "--apply", "--manifest", manifestPath], { cwd: root, env: { HOME: home } });
-      expect(apply.exitCode).toBe(1);
-      expect(JSON.parse(apply.stdout)).toMatchObject({ command: "store.migrate", status: "refused", code: "collaboration.not-initialized" });
+      expect(apply.exitCode, apply.stdout).toBe(0);
+      expect(laneDbsUnder(home)).toHaveLength(1);
 
-      // Nothing collaboration-bearing was discarded, moved or initialized.
-      expect(existsSync(registerPath)).toBe(true);
-      expect(existsSync(join(root, "status.json"))).toBe(true);
-      expect(existsSync(join(root, "store.db"))).toBe(false);
-      expect(existsSync(join(root, "retired-legacy"))).toBe(false);
+      const attestationPath = join(root, "attestation.json");
+      writeFileSync(attestationPath, attestationDocument());
+      const activate = runCli([
+        "store", "activate", "--harness", root, "--manifest", manifestPath,
+        "--operator", "fix-operator", "--attestation", attestationPath,
+      ], { cwd: root, env: { HOME: home } });
+      expect(activate.exitCode, activate.stdout).toBe(0);
 
-      // Both producers state the two-case rule: execution-only history is
-      // retired directly, and collaboration-bearing inputs name the ladder.
+      const retired = runCli(["store", "init", "--discard-legacy", "--harness", root], { cwd: root, env: { HOME: home } });
+      expect(retired.exitCode, retired.stdout).toBe(0);
+      const retiredEnvelope = JSON.parse(retired.stdout) as {
+        data: { authorityState: string; discardedInputs: Array<{ kind: string }> };
+      };
+      expect(retiredEnvelope.data.authorityState).toBe("active");
+      expect(retiredEnvelope.data.discardedInputs.map((row) => row.kind).sort()).toEqual([
+        "iteration-index", "project-register", "status",
+      ]);
+      expect(existsSync(join(root, "store.db"))).toBe(true);
+
+      // Both producers state the two-case rule and name the apply step of the ladder.
       const migrateRefusal = envelopeOf(runCli(["migrate", "--path", root]), "refused", "migrate.verb-retired");
       const validation = validateStatusV2(join(root, "status.json"));
       const migrationRequired = validation.violations.find((entry) => entry.code === "status.migration-required");
       expect(migrationRequired).toBeDefined();
       for (const text of [migrateRefusal.message ?? "", `${migrationRequired!.message} ${migrationRequired!.recovery ?? ""}`]) {
         expect(text.toLowerCase()).toContain("execution-only");
-        expect(text).toContain("mstar store migrate");
-        expect(text).toContain("mstar store init --discard-legacy");
+        expect(text).toContain("--apply --manifest");
+        expect(text).toMatch(/store activate .*--manifest/);
+        expect(text).toContain("store init --discard-legacy");
         expect(text.toLowerCase()).toContain("project register");
       }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("an unreadable or directory legacy input refuses before any lane exists", () => {
+    const root = mkdtempSync(join(tmpdir(), "migrate-cli-preflight-"));
+    const home = mkdtempSync(join(tmpdir(), "migrate-cli-preflight-home-"));
+    try {
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
+      writeFileSync(join(root, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=fixture-preflight-${process.pid}\n`);
+      writeFileSync(join(root, "status.json"), JSON.stringify({ version: 1, updated_at: "2026-08-19", plans: [] }));
+      // A DIRECTORY where the snapshot file must be: enumerable, unreadable as input.
+      mkdirSync(join(root, "workflows", "wf-legacy", "snapshot.json"), { recursive: true });
+
+      const refused = runCli(["store", "init", "--discard-legacy", "--harness", root], { cwd: root, env: { HOME: home } });
+      expect(refused.exitCode).toBe(1);
+      const envelope = JSON.parse(refused.stdout) as { status: string; code: string; details?: { reason?: string } };
+      expect(envelope).toMatchObject({ status: "refused", code: "store.upgrade-state-changed" });
+      expect(envelope.details?.reason).toBe("discard-legacy-preflight-failed");
+      // The preflight runs BEFORE the lane: nothing was published or created.
+      expect(laneDbsUnder(home)).toEqual([]);
+      expect(existsSync(join(root, "store.db"))).toBe(false);
+      expect(existsSync(join(root, "status.json"))).toBe(true);
+      expect(existsSync(join(root, "workflows", "wf-legacy", "snapshot.json"))).toBe(true);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("an interrupted execution-only retirement keeps its staged store and resumes on retry", () => {
+    const root = fixtureTree();
+    const home = mkdtempSync(join(tmpdir(), "migrate-cli-retry-home-"));
+    try {
+      // A regular file where the retirement directory must be created makes the
+      // move fail after the fresh lane was published.
+      writeFileSync(join(root, "retired-legacy"), "not a directory");
+
+      const failed = runCli(["store", "init", "--discard-legacy", "--harness", root], { cwd: root, env: { HOME: home } });
+      expect(failed.exitCode).toBe(1);
+      expect(laneDbsUnder(home)).toHaveLength(1);
+      // The staged store plus its started marker are the retry anchor.
+      expect(existsSync(join(root, "store.db"))).toBe(true);
+      expect(stagedMarkerOf(join(root, "store.db"))).toBe("staged:started");
+      expect(existsSync(join(root, "status.json"))).toBe(true);
+
+      rmSync(join(root, "retired-legacy"), { force: true });
+      const retried = runCli(["store", "init", "--discard-legacy", "--harness", root], { cwd: root, env: { HOME: home } });
+      expect(retried.exitCode, retried.stdout).toBe(0);
+      const envelope = JSON.parse(retried.stdout) as { data: { authorityState: string; discardedInputs: unknown[] } };
+      expect(envelope.data.authorityState).toBe("active");
+      expect(envelope.data.discardedInputs).toHaveLength(1);
+      expect(existsSync(join(root, "status.json"))).toBe(false);
+      expect(laneDbsUnder(home)).toHaveLength(1);
+      expect(stagedMarkerOf(join(root, "store.db"))).toBe("active:complete");
     } finally {
       rmSync(home, { recursive: true, force: true });
       rmSync(root, { recursive: true, force: true });
