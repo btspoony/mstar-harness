@@ -1,6 +1,6 @@
 # Migrating to Morning Star 5.0
 
-This page is the operator path from a 4.9.x harness to the 5.0 collaboration authority: what breaks, the exact ladder, a worked cutover with synthetic receipts, how to bind and observe a provider-selected repository, how to declare document front matter, how to rebind, how to back up and restore the split authority, and how to recover from the refusals these flows return. It states the behaviour this build implements; the durable contract is [collaboration-authority.md](specs/architecture/collaboration-authority.md) and the decision record is [the collaboration authority ADR](adr/implemented/architecture/2026-11-21-collaboration-state-authority.md).
+This page is the operator path from a 4.9.x harness to the 5.0 collaboration authority: what breaks, the exact ladder, a worked cutover with synthetic receipts, how to bind and observe a provider-selected repository, how to declare document front matter, how to rebind, how to back up and restore the split authority, how the execution store starts fresh under the active-only model, and how to recover from the refusals these flows return. It states the behaviour this build implements; the durable contract is [collaboration-authority.md](specs/architecture/collaboration-authority.md) and the decision record is [the collaboration authority ADR](adr/implemented/architecture/2026-11-21-collaboration-state-authority.md).
 
 Every step below is a command an operator runs; none needs source knowledge, and none edits a database by hand.
 
@@ -9,26 +9,28 @@ Every step below is a command an operator runs; none needs source knowledge, and
 | Breaking item | Consequence | Section |
 | --- | --- | --- |
 | Split state | Collaboration rows live in a user-level `collaboration.db`; `{HARNESS_DIR}/store.db` keeps execution state. | [The ladder](#the-ladder) |
-| Reviewed cutover | `plan`, `apply` and `activate` replace an in-place upgrade; `store upgrade` alone stops at `collaboration.cutover-required`. | [The ladder](#the-ladder) |
+| Reviewed cutover | `plan`, `apply` and `activate` replace an in-place upgrade; `store upgrade` moves no collaboration row and never touches execution state. | [The ladder](#the-ladder) |
 | Required mode | No `[collaboration]` mode in `.mstarc` refuses repository-scoped store verbs. | [What breaks in 5.0](#what-breaks-in-50) |
 | 4.9.x access ends | The released 4.9.x build refuses the fenced store with `store.schema-unsupported`. | [What breaks in 5.0](#what-breaks-in-50) |
 | Milestone effort | `effort_sessions` replaces `target`; an existing date becomes unestimated and never comes back. | [What breaks in 5.0](#what-breaks-in-50) |
 | Roadmap removed | `mstar roadmap export` must run on 4.9.x, once per project; 5.0 drops the domain. | [What breaks in 5.0](#what-breaks-in-50) |
-| No rollback | Publication leaves no dual-write window; recover from your own verified pre-cutover point or the fence's retained pre-fence image. | [Backup and restore](#backup-and-restore) |
+| Execution not carried | No execution upgrade, import, export, backup or restore exists; a fresh `store init` starts the active-only execution store. | [Execution state is not migrated](#execution-state-is-not-migrated) |
+| Catalog removed | Documents are read from the configured roots; a prepared plan freezes Git input pins instead of catalog revisions. | [The document catalog is gone](#the-document-catalog-is-gone) |
+| No rollback | Publication leaves no dual-write window; recover from your own copy of the combined store or the fence's retained pre-fence image. | [Backup and restore](#backup-and-restore) |
 
 ## What breaks in 5.0
 
-**Collaboration state moves out of `{HARNESS_DIR}/store.db`.** Issues, findings, occurrences, transitions, relations, provenance, projects, project bindings, milestones, mirror ledgers, and portable catalog identity move to one user-level SQLite database per canonical repository at `<user home>/.mstar/repos/<host>/<owner>/<repo>/collaboration.db`. `{HARNESS_DIR}/store.db` keeps execution state, projections, host state, execution-side catalog pins, the composite reservations, and the cutover fence ledger.
+**Collaboration state moves out of `{HARNESS_DIR}/store.db`.** Issues, findings, occurrences, transitions, relations, provenance, projects, project bindings, milestones and mirror ledgers move to one user-level SQLite database per canonical repository at `<user home>/.mstar/repos/<host>/<owner>/<repo>/collaboration.db`. `{HARNESS_DIR}/store.db` keeps execution state, projections, host state, the composite reservations and the cutover fence ledger.
 
-**The move is a reviewed cutover, not an upgrade.** `store upgrade` advances the execution schema; it never moves collaboration rows. A combined store that still owns those rows refuses runtime collaboration traffic, `store init`, and a fresh `store upgrade` with `collaboration.cutover-required` until the three-verb cutover (`plan`, `apply`, `activate`) publishes the split lane.
+**The move is a reviewed cutover, not an upgrade.** `store upgrade` is the collaboration lane's own schema ladder: it advances an admitted lane, and it never moves a row out of a combined store or touches execution state. A combined store that still owns collaboration rows refuses runtime collaboration traffic, `store init` and `store upgrade` with `collaboration.cutover-required` until the three-verb cutover (`plan`, `apply`, `activate`) publishes the split lane.
 
 **A mode is declared only to leave the local default.** `.mstarc` may carry a `[collaboration]` section with `mode=local`, `mode=mirror`, or `mode=remote` on its own line. An absent section or `mode` selects `local`; an empty `mode=` or an unknown mode refuses repository-scoped store verbs rather than guessing. An origin-less repository also declares `repo_id`.
 
-**The last released 4.9.x build loses repository issue access during the transition.** That build admits execution schemas up to version 19 and reads collaboration rows from `store.db`; after the fence the execution store is at a later schema and holds no collaboration rows, so the old build refuses the store with `store.schema-unsupported` and never opens the separate collaboration database. Issue, catalog, project, roadmap, milestone, and findings reads are unavailable there until a 5.0 build is installed. Keep the CLI you will run next installed and reloaded before activation.
+**The last released 4.9.x build loses repository issue access during the transition.** That build admits execution schemas up to version 19 and reads collaboration rows from `store.db`; after the fence the execution store is at a later schema and holds no collaboration rows, so the old build refuses the store with `store.schema-unsupported` and never opens the separate collaboration database. Issue, project, roadmap, milestone and findings reads are unavailable there until a 5.0 build is installed. Keep the CLI you will run next installed and reloaded before activation.
 
 **Project milestones lose their calendar date.** The `target` column is replaced by `effort_sessions` — null ("unestimated") or a count of standard sessions of at least 1. An existing target becomes **unestimated**: a date is not a measure of work, so it is neither converted nor recoverable from the new column. A `local` or `mirror` lane reaches the new shape through `store upgrade`; a `remote` cache is derived observation state and follows the reviewed `remote bind` ([Remote binding](#remote-binding-and-first-observation)). Timelines order by `ordinal`, and no surface states a calendar target.
 
-**The roadmap domain is gone.** Run the export on 4.9.x first: the 5.0 `mstar store upgrade` removes the domain, nothing reads or writes a roadmap afterwards, and the 4.9.x build refuses the upgraded store. That build requires `--project`, so export every project you need, one invocation each:
+**The roadmap domain is gone.** Run the export on 4.9.x first: `mstar store upgrade` runs the collaboration lane's schema ladder that removes the domain, and no verb reads or writes a roadmap afterwards. That build requires `--project`, so export every project you need, one invocation each:
 
 ```bash
 mstar roadmap export --harness <abs> --project <project-id>
@@ -36,7 +38,17 @@ mstar roadmap export --harness <abs> --project <project-id>
 
 Its facts have other owners — open work in the issue store, goals as milestone records, the iteration position in the compass, planning order in the local, gitignored `{HARNESS_DIR}/planboard.md`, whose drift `mstar planboard check` reports. The board is never mirrored or sent to a provider, and dies with the control checkout.
 
-**There is no automatic rollback and no dual-write window.** After publication the source's collaboration rows survive only in the fence's recorded pre-fence image and in any verified pre-cutover point the operator took. Reverting to the old layout is a manual operator decision made from one of those, not a verb.
+**There is no automatic rollback and no dual-write window.** After publication the source's collaboration rows survive only in the fence's recorded pre-fence image and in any copy of the combined store the operator took. Reverting to the old layout is a manual operator decision made from one of those, not a verb.
+
+### Execution state is not migrated
+
+A fresh execution store is the only execution state this line creates: `mstar store init` writes the active working set at the single `execution-base-active-only` schema, and a store recorded at another execution generation refuses `store.schema-unsupported` instead of being read, imported or upgraded.
+
+No execution recovery verb exists: the execution export/restore-preview/restore family, the execution half of `store upgrade`, the pre-cutover backup form and file-era execution import are all gone. Execution state is disposable — work promoted into Git or the collaboration lane survives the store — and the terminal rows it leaves behind are deleted with `mstar workflow discard --workflow <id> --reason <text>`, which re-reads the promotion the close proved and refuses a completed lifecycle whose promotion facts are missing (`workflow.discard-promotion-missing`).
+
+### The document catalog is gone
+
+Tracked documents are discovered by reading the configured roots: there is no registration step, catalog row or revision counter, and the `catalog` command family no longer exists. A prepared plan, workflow or iteration freezes a **Git input pin** instead — the admitted commit plus each input's repository-relative path and blob SHA-256 — so the evidence a registration used to carry is the commit itself.
 
 ## Before you start
 
@@ -45,8 +57,8 @@ Every verb below that takes a target names it explicitly: pass an absolute `--ha
 - Node.js >= 24.18.0 must be the runtime (the CLI needs native `node:sqlite`).
 - Read access to the canonical Git origin is required: identity, mode, and — in `remote` mode — the protected selector ref `refs/heads/mstar-collaboration-authority` are resolved from the live remote.
 - Stop every writer before the reviewed cutover: other CLI invocations, host sessions, hooks, dashboards, and any editor plugin that opens the store. The fence asserts that you did.
-- Keep your own recovery point of the combined store. The verified pair belongs to a store whose collaboration authority is `ACTIVE`; a combined store has none, so its point is the pre-cutover one.
-- Take that point with every handle stopped: `mstar store backup --harness <abs> --pre-cutover --out <abs-manifest>` snapshots `{HARNESS_DIR}/store.db`, re-opens the copy against its own bytes and row counts, proves the generation held still across the copy, and publishes the image beside the manifest as `<manifest>.execution.db`. A generation that moves during the copy refuses instead of publishing a point that describes another one. The point is a snapshot of the generation it copied, so it proves that generation only: writes after it are not in it, and further writes call for a new point. Keep it until the cutover is published; `activate` additionally retains its own verified pre-fence image ([Backup and restore](#backup-and-restore)).
+- Keep your own copy of the combined store if you want a recovery point older than the fence. `store backup --out` publishes only the verified image of an `ACTIVE` collaboration lane, and a combined store has none.
+- There is no verb for that copy: take it with every handle stopped, as a plain file copy of `{HARNESS_DIR}/store.db`, and keep it until the cutover is published. `activate` additionally retains its own verified pre-fence image ([Backup and restore](#backup-and-restore)).
 
 Confirm the resolved scope before doing anything irreversible:
 
@@ -60,21 +72,17 @@ The `collaboration` block names the repository key, the mode, and the database p
 
 Run the rungs in order and read each result before taking the next action. An accepted step is exit 0 with a receipt; a refusal is exit 1 with a code and a recovery line; a malformed or unreadable `--input`/`--attestation` document is usage (exit 2) and mutates nothing.
 
-### Rung 1 — advance the execution schema
+The three cutover verbs read a combined source only at the execution generation this build compiles. The active-only build behind this page compiles one base schema, so it refuses a combined store written by an earlier generation with `store.schema-unsupported` before any cutover verb runs: the ladder runs on the release that wrote that store, and this line continues from the split authority it publishes (rung 5) with a fresh `store init` ([Execution state is not migrated](#execution-state-is-not-migrated)).
+
+### Rung 1 — confirm the release that owns the source
+
+`mstar store upgrade --operator <name>` is the collaboration lane's schema ladder, not an execution one:
 
 ```bash
 mstar store upgrade --harness <abs> --operator <name>
 ```
 
-On a combined store this advances the execution schema to this build's version and then refuses `collaboration.cutover-required`, naming the cutover route. That refusal is the expected outcome, not a failure: the execution half must reach the cutover's source floor before `plan` can read it. The collaboration rows are untouched and still belong to `store.db`.
-
-If a retired held claim requires the operator's full stop document, the upgrade refuses `store.upgrade-attestation-missing`; build that document with `mstar schema --command store.upgrade`, then rerun:
-
-```bash
-mstar store upgrade --harness <abs> --operator <name> --attestation <abs-json>
-```
-
-If the combined store still holds an open mirror run, the advance refuses `store.upgrade-sync-run-open` before the schema passes the last version the released 4.9.x build admits — only that build settles a run in a combined store. Settle or take over the named run(s) with the 4.9.x build's `mstar issue-sync apply --harness <abs> --project <project-id> --results <file|->` against this same control root (`--take-run` with an empty result list for a dead holder), then rerun this rung. Nothing was modified.
+On a combined store it refuses `collaboration.cutover-required` before any write, because the collaboration rows still belong to `store.db`; that refusal is the expected pointer at the cutover route, not a failure, and it advances no execution schema. An earlier execution generation is refused when the store is opened (`store.schema-unsupported`), and this build never upgrades, imports or restores execution state.
 
 A lane recorded at an older version than this build admits refuses `collaboration.upgrade-required` on an ordinary read, write, or `store init`; one written by a newer build refuses `store.schema-unsupported` instead. For a `local` or `mirror` lane the recovery is this same verb; for a `remote` lane it is the reviewed bind (see [Remote binding](#remote-binding-and-first-observation)), because a cache is derived observation state and is never upgraded in place. A newer lane has no recovery here but the matching newer build (see [Rebind and rebind refusal](#rebind-and-rebind-refusal)).
 
@@ -84,19 +92,19 @@ A lane recorded at an older version than this build admits refuses `collaboratio
 mstar store collaboration plan --harness <abs> --out <abs-manifest>
 ```
 
-The verb inspects the combined source read-only and writes a manifest: `version`, `manifestId` (a digest of the body), the frozen source generation (`storeId`, `epoch`, `schemaVersion`, `revision`, `catalogRevision`), `repoKey`, `mode`, `sourceDigest`, per-table row counts, and `blockers`. It creates nothing else. The same document is printed in the envelope as `data`, and with `--out` it is also written to the path named by `data.manifestFile`.
+The verb inspects the combined source read-only and writes a manifest: `version`, `manifestId` (a digest of the body), the frozen source generation (`storeId`, `epoch`, `schemaVersion`, `revision`), `repoKey`, `mode`, `sourceDigest`, per-table row counts, and `blockers`. It creates nothing else. The same document is printed in the envelope as `data`, and with `--out` it is also written to the path named by `data.manifestFile`.
 
 Exit 0 covers two different outcomes, so read the envelope before you trust a file. `--out` is create-only: an existing file is never overwritten, and the operation itself still succeeds. In that case the envelope carries the fresh manifest as `data` with `manifestFile: null` and `reportError.code: "store.report-not-published"`; an older manifest stays untouched at the path you named, and applying it would apply the old review.
 
 Use a fresh `--out` path for every plan, and before reviewing or applying, open the written file and confirm its `manifestId` equals the envelope's `data.manifestId`. When `manifestFile` is null, nothing was written — never fall back to a file that happens to be at the path.
 
-Review the manifest as the record of what will move. `blockers` is not advisory, and it is frozen into the manifest: an open mirror run or an unsettled catalog journal entry appears there, and `apply` and `activate` refuse that manifest with `collaboration.cutover-not-quiescent` before they read the source's current state — so clearing the blocker does not make the reviewed manifest usable. Settle each named blocker with its own verb, then plan again and review the new manifest:
+Review the manifest as the record of what will move. `blockers` is not advisory, and it is frozen into the manifest: an open mirror run appears there, and `apply` and `activate` refuse that manifest with `collaboration.cutover-not-quiescent` before they read the source's current state — so settling the blocker does not make the reviewed manifest usable. Settle each named blocker with its own verb, then plan again and review the new manifest:
 
 ```bash
 mstar store collaboration plan --harness <abs> --out <abs-manifest-2>
 ```
 
-The recovered route is always a fresh plan. A source below the cutover floor refuses `collaboration.cutover-required` and names rung 1; a source that already fenced refuses `collaboration.cutover-conflict` and points at its recorded pre-fence image, because there is nothing left to plan.
+The recovered route is always a fresh plan. A source that is not a complete pre-cutover source refuses `collaboration.cutover-required` and names the release to run the cutover with — this build never upgrades an earlier combined source; a source that already fenced refuses `collaboration.cutover-conflict` and points at its recorded pre-fence image, because there is nothing left to plan.
 
 ### Rung 3 — apply
 
@@ -163,11 +171,11 @@ Field rules that the validator enforces, so a refused document is diagnosable wi
 - `stoppedSessions` entries use `state` `stopped` or `reloaded`, and each named session must exist in the source; a live source session the document does not stop refuses.
 - `cutover` is required for this verb. Its `repoKey`, `mode`, `controlRoot`, `sourceStoreId`, `sourceEpoch`, and `schemaVersion` must match the manifest and the running checkout exactly. `stoppedHandles` must name at least one handle of kind `process`, `session`, `host`, or `consumer`, and `allHandlesStopped` must be the literal `true` — the fence has no OS-level handle inventory, so this sentence is the operator's own statement.
 
-`activate` is two durable steps, not one transaction. The first is the **source fence**: it takes or verifies the retained pre-fence image of the combined source before any fence work, then commits, in one source transaction under SQLite write exclusion, the re-proved reviewed manifest and snapshot, the source schema advance if needed, the fence row in the execution store, and the drop of the moved collaboration tables.
+`activate` is two durable steps, not one transaction. The first is the **source fence**: it takes or verifies the retained pre-fence image of the combined source before any fence work, then commits, in one source transaction under SQLite write exclusion, the re-proved reviewed manifest and snapshot, the fence row in the execution store, and the drop of the moved collaboration tables.
 
 The second is **target publication**, its own step. A crash between them leaves a durable intermediate state: the source is fenced and no target is active. The receipt moves `verified` → `source-fenced` → `active`.
 
-A crash before the fence leaves a restageable attempt. A crash after a committed fence is finished by re-running the same `activate`, which reuses the persisted fence and commits only the missing publication. There is no rollback to infer from the receipt: once the fence commits, the source no longer owns the collaboration rows, and they survive only in the verified pre-fence image and in any verified pre-cutover point the operator took.
+A crash before the fence leaves a restageable attempt. A crash after a committed fence is finished by re-running the same `activate`, which reuses the persisted fence and commits only the missing publication. There is no rollback to infer from the receipt: once the fence commits, the source no longer owns the collaboration rows, and they survive only in the verified pre-fence image and in any copy of the combined store the operator took.
 
 `collaboration.cutover-unconfirmed` means the fence outcome itself could not be proven — inspect the persisted fence record, the retained image, and the source's schema and tables; never retry blindly and never treat the source as unchanged.
 
@@ -179,7 +187,7 @@ After a successful activation the checkout is bound: `{HARNESS_DIR}/collaboratio
 
 - execution state is `{HARNESS_DIR}/store.db`;
 - collaboration state is the user-level `collaboration.db` printed by `mstar path resolve`;
-- the source's collaboration rows live only in the pre-fence image under the harness `archived/` tree and in any verified pre-cutover point the operator took, and no runtime path reads them.
+- the source's collaboration rows live only in the pre-fence image under the harness `archived/` tree and in any copy of the combined store the operator took, and no runtime path reads them.
 
 A fresh clone or a replacement checkout may read the resolved authority before it is bound, but every write refuses until it is. Bind it deliberately:
 
@@ -195,9 +203,9 @@ A bound checkout admits only the generation it recorded: a different repository 
 
 The receipts below follow the shape of this repository's own cutover, with every identifier, digest and timestamp replaced by a synthetic placeholder of the same form, and the row counts made illustrative and abbreviated. They are what the corresponding rung returned, so you can compare your own run against a known shape; they are not a second cutover and not a template to replay.
 
-**Rung 1 refused with `collaboration.cutover-required` after advancing the execution schema.** That refusal is the expected progress marker, not a failure: the collaboration rows still belonged to `store.db`, and no cutover verb had run yet.
+**Rung 1 refused with `collaboration.cutover-required`.** That refusal is the expected progress marker, not a failure: the collaboration rows still belonged to `store.db`, and no cutover verb had run yet.
 
-**The first plan was blocked, and the recovery was a fresh plan.** The first manifest named an unsettled catalog journal entry in `blockers` (`collaboration.cutover-not-quiescent`). Settling that blocker did not make the manifest usable, because `blockers` is frozen into the reviewed document; the next command was a new `plan` to a new `--out` path, not a re-run of `apply`. The reviewed result was:
+**The first plan was blocked, and the recovery was a fresh plan.** The first manifest named an open mirror run in `blockers` (`collaboration.cutover-not-quiescent`). Settling that run did not make the manifest usable, because `blockers` is frozen into the reviewed document; the next command was a new `plan` to a new `--out` path, not a re-run of `apply`. The reviewed result was:
 
 ```json
 {
@@ -207,8 +215,7 @@ The receipts below follow the shape of this repository's own cutover, with every
     "storeId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
     "epoch": 2,
     "schemaVersion": 21,
-    "revision": 1204,
-    "catalogRevision": 57
+    "revision": 1204
   },
   "repoKey": "github.com/btspoony/mstar-harness",
   "mode": "local",
@@ -224,7 +231,7 @@ The receipts below follow the shape of this repository's own cutover, with every
 {
   "manifestId": "1f2e3d4c5b6a79880a1b2c3d4e5f6071",
   "phase": "verified",
-  "source": { "storeId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "epoch": 2, "schemaVersion": 21, "revision": 1204, "catalogRevision": 57 },
+  "source": { "storeId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "epoch": 2, "schemaVersion": 21, "revision": 1204 },
   "target": { "repoKey": "github.com/btspoony/mstar-harness", "mode": "local", "storeId": "4d3c2b1a-0f9e-4d8c-8b7a-6f5e4d3c2b1a", "epoch": 1 },
   "verifiedAt": "2026-01-15T10:00:00.000Z",
   "replayed": false
@@ -237,7 +244,7 @@ The receipts below follow the shape of this repository's own cutover, with every
 {
   "manifestId": "1f2e3d4c5b6a79880a1b2c3d4e5f6071",
   "phase": "active",
-  "source": { "storeId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "epoch": 2, "schemaVersion": 21, "revision": 1204, "catalogRevision": 57 },
+  "source": { "storeId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "epoch": 2, "schemaVersion": 21, "revision": 1204 },
   "target": { "repoKey": "github.com/btspoony/mstar-harness", "mode": "local", "storeId": "4d3c2b1a-0f9e-4d8c-8b7a-6f5e4d3c2b1a", "epoch": 1 },
   "verifiedAt": "2026-01-15T10:00:00.000Z",
   "fencedAt": "2026-01-15T10:00:42.185Z",
@@ -246,7 +253,7 @@ The receipts below follow the shape of this repository's own cutover, with every
 }
 ```
 
-Read the three documents as one story. The `manifestId` is identical in all three, so the document that was reviewed is the one that was staged and published. The source generation (`storeId`, `epoch`, `schemaVersion`, `revision`, `catalogRevision`) is identical in all three, so nothing moved underneath the fence. The target is one new store id at epoch 1, created by this cutover.
+Read the three documents as one story. The `manifestId` is identical in all three, so the document that was reviewed is the one that was staged and published. The source generation (`storeId`, `epoch`, `schemaVersion`, `revision`) is identical in all three, so nothing moved underneath the fence. The target is one new store id at epoch 1, created by this cutover.
 
 `replayed: false` on both receipts records that each half wrote its own record; `replayed: true` means the verb reused the record already held for that same manifest digest — a resumed activation, or a repeated `apply` of an identical manifest — and the reused `verifiedAt` is the original one, not the time of the second run.
 
@@ -327,11 +334,9 @@ Remote writes are durable intents, and the CLI performs no provider call. The ou
 
 Ordinary business verbs in a remote checkout freeze their normalized event and refuse `remote.effect-pending` with the operation id, state, and confirmed components; a composite reports `collaboration.operation-partial` while its provider half is unconfirmed. Replaying the identical business verb under the same operation id returns its recorded result once the intent is `confirmed`. `issue-sync` refuses a remote checkout.
 
-### Execution registration is local only
+### Execution registration writes no collaboration fact
 
-Registration writes execution state, so a `remote` checkout registers without touching the provider. `mstar workflow register` and `mstar iteration register` commit the workflow or iteration row, its plan rows and the receipt (`catalogRevision: 0`) in one ACTIVE execution transaction, with no catalog delta, no `execution_collaboration_intents` reservation, no catalog binding and no provider intent. An empty outbox and no collaboration database are enough, and registration consults no provider access or authorization. Catalog rows stay provider-owned and are published only by the explicit catalog verbs above, which keep their outbox path.
-
-A workflow that still holds prepared registration reservations from an earlier release keeps them, and they settle oldest first. Only the oldest prepared reservation's operation id may resume: when it froze a provider intent, that operation id resumes it through the composite path until the confirmed effect is recorded and then finalizes the local lifecycle; when it froze no provider effect, that same operation id settles it inside the execution-only transaction that creates the local lifecycle, with no provider call. A sibling reservation's operation id refuses `collaboration.operation-partial` and creates no lifecycle until the older reservation is settled, and confirming a settlement while another reservation is still enqueued, unconfirmed or conflicted also refuses until it is settled. A `local` or `mirror` checkout is unchanged: registration remains the collaboration + execution composite, committing its catalog effect and execution rows in separate transactions and reporting `collaboration.operation-partial` for an outstanding half.
+Registration writes execution state only, in every mode. `mstar workflow register` and `mstar iteration register` commit the workflow or iteration row, its plan rows and the receipt in one ACTIVE execution transaction: no collaboration intent, no provider intent, and no document registry row. A `remote` checkout therefore registers without touching the provider, and an empty outbox with no collaboration database is enough; registration consults no provider access or authorization.
 
 ### Switching local or mirror to remote
 
@@ -393,26 +398,20 @@ A lane recorded at a version **older** than this build admits refuses `collabora
 
 ## Backup and restore
 
-**Before the cutover there is no pair to take.** `mstar store backup` proves it is copying one stable generation of both domains, so it needs both to exist: a combined store has no collaboration lane, and the unflagged verb refuses `collaboration.not-initialized` there, while a lane that exists but is only `staged` refuses `collaboration.not-active`. Its pre-cutover form takes the one image that store actually has, and `activate` retains a second one:
+**A combined store has no backup.** `mstar store backup` publishes the verified image of one `ACTIVE` collaboration lane, so it needs that lane to exist: a combined store has none, and the verb refuses `collaboration.not-initialized` there, while a lane that is only `staged` refuses `collaboration.not-active`. Before the cutover, the only points are the copy you take of the combined `{HARNESS_DIR}/store.db` yourself and the image `activate` retains:
 
-```bash
-mstar store backup --harness <abs> --pre-cutover --out <abs-manifest>
-```
+- the copy you take: a plain file copy of `{HARNESS_DIR}/store.db` with every handle stopped, as described in [Before you start](#before-you-start). No `store collaboration restore` accepts it — that verb takes a verified collaboration backup, never an execution image;
+- the image `activate` retains for you: before it fences, it takes or verifies a pre-fence image of the combined source under `{HARNESS_DIR}/archived/store-migration/backups/collaboration-cutover-<manifestId>.db`, verifies it against the frozen manifest's generation and rows, and records it on the fence. After the fence, the moved collaboration rows survive in that image and in any copy of the combined store you kept, which are independent — the fence's image is not the operator's only recovery path.
 
-- the pre-cutover point the verb just published: one verified image of the combined `{HARNESS_DIR}/store.db`, proved against its own bytes and row counts and against a generation that held still across the copy, named beside the manifest as `<manifest>.execution.db` under a manifest whose `kind` is `pre-cutover`, taken with every handle stopped as described in [Before you start](#before-you-start). No `store collaboration restore` accepts that manifest — it is the operator's own copy of the combined store;
-- the image `activate` retains for you: before it fences, it takes or verifies a pre-fence image of the combined source under `{HARNESS_DIR}/archived/store-migration/backups/collaboration-cutover-<manifestId>.db`, verifies it against the frozen manifest's generation and rows, and records it on the fence. After the fence, the moved collaboration rows survive in that image and in the pre-cutover point above, which are independent copies — the fence's image is not the operator's only recovery path.
+A combined-store copy is a snapshot of the generation it copied: it proves that generation, later changes are not in it, and further writes call for a new copy.
 
-The pre-cutover form has its own refusals, all `collaboration.backup-incomplete` — these are the cases it is known to name, not an exhaustive list: it refuses once the collaboration authority is `ACTIVE` (that store's point is the pair) or `STAGED` (publish it with the reviewed activation, then take the pair), because neither state is a combined store; it refuses a source that already records the cutover fence, or whose store holds no collaboration ROWS at all — an allocator still at its initial value and no issue, catalog, sync or binding row, which a binding file beside an empty store does not change — because none of those can be shown to own data the point would preserve; it refuses an image that still holds a prepared composite or cannot be read as this build's schema, because a recovery point is only taken of a settled, readable root; and it refuses a copy window in which the source becomes fenced or advances, so an execution-only or stale image is never published under `kind: pre-cutover`. A destination already holding a manifest or an image is left exactly as it was found — this attempt adopts and deletes nothing of another attempt's, and never removes a public path at all: when its image link succeeded but the manifest was not published, its own image stays at `<manifest>.execution.db` with no manifest, which is an interrupted attempt and not a recovery point (pass a new `--out`), whereas a failed image link publishes neither name and a post-link directory-sync refusal retains both.
-
-A pre-cutover point is a snapshot of the generation it copied: it proves that generation, later changes are not in it, and the operator takes a new point after further writes.
-
-**After activation, a repository backup is a verified pair**, never one image sold as a backup:
+**After activation, a repository backup is the collaboration authority's verified image**, never one image sold as a whole-repository backup:
 
 ```bash
 mstar store backup --harness <abs> --out <abs-manifest>
 ```
 
-The verb refuses (`collaboration.backup-incomplete`) when a composite reservation is prepared, an effect in the lane is unacknowledged or mid-activation, or a generation moves; a lane that is not yet `active` refuses `collaboration.not-active` before any copy. An occupied destination refuses in two cases only: a manifest already sits at `--out`, or images exist there without the pair claim that recorded them. Images left by this verb's OWN interrupted attempt are not occupied — rerun the SAME `--out` and the verb resumes that attempt from its durable pair claim instead of copying again; a new `--out` would abandon it and is what the refusal cases require. It copies both domains with their own SQLite snapshots into private files beside the manifest, re-opens and verifies each against its own bytes and row counts, proves each generation held still across its own snapshot window, and publishes the manifest last. An image without a manifest and without its pair claim is an interrupted attempt, never a pair.
+The verb refuses (`collaboration.backup-incomplete`) when a composite reservation is prepared, an effect in the lane is unacknowledged or mid-activation, or a generation moves; a lane that is not yet `active` refuses `collaboration.not-active` before any copy. An occupied destination refuses in two cases only: a manifest already sits at `--out`, or an image exists there without the claim that recorded it. Images left by this verb's OWN interrupted attempt are not occupied — rerun the SAME `--out` and the verb resumes that attempt from its durable claim instead of copying again; a new `--out` would abandon it and is what the refusal cases require. It copies the collaboration lane with its own SQLite snapshot into a private file beside the manifest, re-opens and verifies the image against its own bytes and row counts, proves the generation held still across its snapshot window, and publishes the manifest last. Execution state is not part of the image: it is disposable, and this build has no execution backup, export or restore. An image without a manifest and without its claim is an interrupted attempt, never a backup.
 
 Restore is create-only and addresses an absent target:
 
@@ -421,11 +420,11 @@ mstar store collaboration restore --harness <abs> --backup <abs-manifest> \
   --operator <name> --attestation <abs-attestation>
 ```
 
-The supplied manifest is the pair's authority: the receipt must equal it, each image must still describe the generation the manifest records, the same causal and quiescence boundary must hold, and the addressed checkout must be able to own the authority.
+The supplied manifest is the backup's authority: the receipt must equal it, the image must still describe the generation the manifest records, the same causal and quiescence boundary must hold, and the addressed checkout must be able to own the authority.
 
 The verb stages a private copy, advances an image older than this build on that copy only, bumps the restored epoch, records the restore receipt in the same transaction, and publishes create-only. An existing live, staged, corrupt, or foreign authority refuses `collaboration.cutover-conflict` — it is never overwritten, quarantined, or deleted. When a previous attempt of the same restore already published, that generation is repaired and served instead of reported as a conflict.
 
-A `remote` checkout cannot restore provider authority from a local image: the verb refuses `collaboration.mode-unavailable` and points at the reviewed bind and a complete observation. `mstar store execution export`, `restore-preview`, and `restore` remain explicitly execution-only and never touch collaboration.
+A `remote` checkout cannot restore provider authority from a local image: the verb refuses `collaboration.mode-unavailable` and points at the reviewed bind and a complete observation. This build has no execution backup, export or restore — the execution export/restore-preview/restore family is gone — so a refused or discarded execution store is replaced by a fresh `mstar store init` ([Execution state is not migrated](#execution-state-is-not-migrated)).
 
 The attestation for a restore is the same document without the `cutover` block: `version`, `attestedAt`, `operator.actor` matching `--operator`, at least one consumer with exactly one `current` coordinator, and `stoppedSessions`.
 
@@ -439,29 +438,26 @@ Exit 1 is a domain refusal with a code, a message naming the disagreed fact, and
 | `collaboration.config-unreadable` | `.mstarc` is a symlink, a directory, non-regular, unreadable, or has an unusable parent. | Make it a readable regular file, then rerun the same verb. |
 | `collaboration.mode-required` / `collaboration.mode-invalid` | An empty mode (`mode=`) or an unsupported mode. | Remove the line to keep the `local` default, or write `mode=local`, `mode=mirror`, or `mode=remote` on its own line in `[collaboration]`. |
 | `collaboration.mode-unavailable` | The verb is a local-domain entry in a `remote` checkout, or a restore in `remote` mode. | Use the remote boundary (`remote status|bind|observe`) or the reviewed bind; local rows never stand in for provider authority. |
-| `collaboration.not-initialized` | No collaboration database at the resolved path. | `remote`: complete a fresh access check and observation for the selected scope, then the reviewed `remote bind`; `store init` and `store upgrade` never repair or create a remote cache. `local`/`mirror`: `mstar store init --harness <abs>` for a fresh scope, `mstar store upgrade --harness <abs> --operator <name>` for file-era state, or `store collaboration restore` from a verified pair. |
+| `collaboration.not-initialized` | No collaboration database at the resolved path. | `remote`: complete a fresh access check and observation for the selected scope, then the reviewed `remote bind`; `store init` and `store upgrade` never repair or create a remote cache. `local`/`mirror`: `mstar store init --harness <abs>` for a fresh scope, `mstar store upgrade --harness <abs> --operator <name>` for an existing lane below this build, or `store collaboration restore` from a verified backup. |
 | `collaboration.not-active` | The lane is `staged`, not published. | `remote`: recovery carries current verification, never a stale document — re-verify the scope (a fresh access check per selected project, and a fresh complete observation where the scope or revision moved) and run the reviewed `remote bind` with it, which publishes a fresh staged lane and resumes its own interrupted one; where the scope was never published, run the reviewed `store collaboration apply` then `activate` sequence for that manifest, then `bind`. `store init` never publishes an authority. `local`/`mirror`: run `store collaboration activate` for its reviewed activation; adoption also refuses a staged authority. |
 | `collaboration.upgrade-required` | The lane is older than this build admits. | `mstar store upgrade --operator <name>` for a local/mirror lane; the reviewed `remote bind` for a pre-current remote cache. |
-| `collaboration.unreadable` | The file is present but invalid, corrupt, inaccessible, or another store's. | Re-resolve with `mstar path resolve`; repair access or restore a verified pair into an absent target rather than editing bytes. |
+| `collaboration.unreadable` | The file is present but invalid, corrupt, inaccessible, or another store's. | Re-resolve with `mstar path resolve`; repair access or restore a verified backup into an absent target rather than editing bytes. |
 | `collaboration.stale-binding` | The recorded binding, the lane metadata, or the checked selector disagrees with the resolved scope. | Re-resolve and correct the origin or mode; adopt an existing authority with `store collaboration adopt --expect-store <store-id>` when the selector agrees. When the origin publishes no selector, re-publish the reviewed selector — the reviewed `remote bind` cannot bind a ref that is absent. The fence then follows the state this checkout holds: one that observed the selector keeps that observation, and one recorded as bound by a v3 binding keeps the binding fence; neither is cleared by a mode change. A bound checkout is never retargeted by editing its mode. |
-| `store.schema-unsupported` | The store or cache's schema is newer than this build reads — the normal state for a released 4.9.x build after the fence, and for any lane a newer build wrote. | Install the build that wrote it and rerun; nothing was modified, and a reviewed `bind` never replaces a newer cache. |
-| `store.upgrade-attestation-missing` | A retired held claim needs an explicit stop document. | Build it with `mstar schema --command store.upgrade` and rerun with `--attestation`. |
-| `store.upgrade-sync-run-open` | The advance would pass the last schema the released 4.9.x build admits while the combined store still holds an open mirror run, and only that build settles a run there. | Settle or take over the named run(s) with the 4.9.x build's `mstar issue-sync apply --harness <abs> --project <project-id> --results <file|->` naming this same control root (`--take-run` with an empty result list for a dead holder), confirm the store holds no `sync_runs` row, then retry `mstar store upgrade --harness <abs> --operator <name>`. Nothing was modified; after this build's advance neither build can settle the run. |
+| `store.schema-unsupported` | The store records an execution generation this build does not compile (an earlier generation, or the normal state for a released 4.9.x build after the fence), or the store or cache's schema is newer than this build reads. | For an earlier execution generation, recover work items from Git and collaboration, move the store aside and run `mstar store init`; for a newer store or lane, install the build that wrote it and rerun — nothing was modified, and a reviewed `bind` never replaces a newer cache. |
 | `store.report-not-published` | The operation completed, but the `--out` report was not published — most often because a file already exists at that path, since reports are create-only. | The operation's own result stands; nothing was lost. Re-run only to obtain a file, with a fresh `--out` path, and check that `manifestFile`/`receiptFile` is non-null. Never apply a manifest that was already sitting at the path. |
 | `store.runtime-unsupported` | The running runtime does not provide native `node:sqlite` (Node.js below 24.18.0, or another runtime). | Rerun with Node.js >= 24.18.0 on `PATH`; retrying on the same runtime reproduces the refusal, and nothing was modified. |
 | `store.attestation-invalid` | The attestation document cannot be used: wrong version, missing or ill-typed field, undeclared field, two current consumers, a non-coordinator current consumer, a build/version or cutover-block disagreement, or a live source session the document does not stop. | Fix the document as named; no byte was written. Build through `mstar schema --command store.collaboration.activate`. |
 | `store.activation-blocked` | The document is well-formed but the barrier is incomplete: no attested consumer, no current coordinator, a consumer below the Node floor, a consumer whose disposition is not `reloaded`/`upgraded`/an explicit exclusion, or a session the document itself declares as running or queued. | Stop and reload the named consumers, and declare each stopped session as `stopped` or `reloaded`. An omitted live session is a document error (`store.attestation-invalid`), not this code. The previous authority remains sole authority. |
 | `store.activation-blocked` (`discard-legacy-pending`) | The execution store still carries the started legacy-input retirement marker, so its discard has not finished. | Nothing was activated or applied; complete `mstar store init --discard-legacy --harness <abs>`, then re-run `mstar store activate` with the same manifest. |
-| `store.activation-catalog-pending` | The collaboration authority is already ACTIVE, but the deferred catalog delta did not land in the execution store (including a missing execution store). | No row from that delta is visible yet; for a missing store, run `mstar store init --harness <abs>` to recreate the execution store — when legacy migration inputs block it, run `mstar store init --discard-legacy --harness <abs>`, which retires them through the `legacy_input_retirement` ledger (a staged store carries the `store_meta.legacy_input_retirement = 'started'` marker from its creation transaction and is marked `complete` only after every input retires) to `<harness>/retired-legacy/<epoch>/` (bytes and sha256 reported, `executionRowsRestored: 0`) and is applicable only while the store is missing or staged with that ledger beside an ACTIVE lane with a recorded activation; a partial retirement leaves the store staged and reports the moved and remaining inputs (a failure before any ledger row removes the staged store that attempt created, and a moved row whose archive is missing or changed refuses for operator intervention), and the retry returns the full `discardedInputs` with `resumed: true` — then re-run `mstar store activate` with the same manifest: the recorded activation is replayed and the delta applied exactly once. An execution image of the lost store is not this route: `store execution restore-preview` refuses a recovery point that belongs to another store identity, and `store init` deliberately mints a new one. |
-| `collaboration.cutover-required` | A combined store still owns collaboration rows. | Rung 1 (`store upgrade`) then `plan`, `apply`, `activate`. |
-| `collaboration.cutover-not-quiescent` | Open mirror work or an unsettled catalog journal entry is frozen into the reviewed manifest. | Settle each named blocker with its own verb, then `mstar store collaboration plan` again and review the new manifest — `apply`/`activate` refuse the old one before reading current state. |
+| `collaboration.cutover-required` | A combined store still owns collaboration rows. | Run the cutover with the release that admits that source: `plan`, then `apply`, then `activate`. This build never upgrades an earlier combined source. |
+| `collaboration.cutover-not-quiescent` | An open mirror run is frozen into the reviewed manifest. | Settle each named blocker with its own verb, then `mstar store collaboration plan` again and review the new manifest — `apply`/`activate` refuse the old one before reading current state. |
 | `collaboration.cutover-conflict` | Another activation owns the target, the manifest was already fenced or restaged, a manifest is not this build's plan output, or the local cutover lock is held or malformed. | Preserve both sides; finish or recover the owning activation, confirm no cutover process runs on the host named by the lock, or re-plan with a correct manifest. |
 | `collaboration.cutover-unconfirmed` | The fence transaction did not complete cleanly or its rollback could not be proven. | Do not retry blindly and do not treat the source as unchanged: inspect the persisted fence record, the retained pre-fence image, and the source's schema and tables. |
 | `collaboration.operation-partial` | A composite operation's execution half or provider half is outstanding. | Replay the same operation id to finish the outstanding delta; never start a second id for the same work. |
 | `collaboration.acknowledgement-pending` (warning) | The effect committed but its acknowledgement never landed. | Replay the same operation id to repair the acknowledgement only. |
 | `collaboration.observation-incomplete` | The admitted snapshot does not cover the required scope, or a verified check carried no snapshot. | Complete the provider traversal and re-observe. |
 | `collaboration.observation-stale` | The access check or traversal start is outside the 60-second window, or dated in the future. | Recheck access with the host and re-observe from a fresh traversal. |
-| `collaboration.backup-incomplete` | The pair is not one verified snapshot window: a manifest exists at `--out`, images lack a pair claim, a generation moved during the copy, or the supplied receipt is not the manifest. The pre-cutover point shares the code: a combined store whose lane cannot be proven absent, a destination already holding a manifest or an image, or a generation that moved during the copy. | Settle open work, confirm the collaboration authority is `ACTIVE`, then take a new pair with `mstar store backup --harness <abs> --out <abs-manifest>` naming a new path. A combined (pre-cutover) store has no pair to take — take its point with `mstar store backup --harness <abs> --pre-cutover --out <abs-manifest>` naming a new destination, as described in [Backup and restore](#backup-and-restore). A lane that is still `staged` refuses `collaboration.not-active` instead: publish it first. |
+| `collaboration.backup-incomplete` | The image is not one verified snapshot window: a manifest exists at `--out`, an image lacks its claim, a generation moved during the copy, or the supplied receipt is not the manifest. | Settle open work, confirm the collaboration authority is `ACTIVE`, then take a new backup with `mstar store backup --harness <abs> --out <abs-manifest>` naming a new path. A lane that is still `staged` refuses `collaboration.not-active` instead: publish it first. A combined store has no backup to take — see [Backup and restore](#backup-and-restore). |
 | `remote.selector-unavailable` | The origin could not be asked, or published no readable selector. | Restore Git access to the canonical origin and to the protected selector ref, then re-check `remote status` and continue with `bind`/`observe`. Read access alone does not create a ref the origin never published; that requires the authorized selector publication described above. |
 | `remote.unavailable` | No usable admitted observation for the required scope. | Establish the reviewed bind if missing, traverse the bound scope, and submit `remote observe`. |
 | `remote.scope-mismatch` | A verified scope disagrees with the binding, a check is missing or duplicated, or an adoption targets a marked issue or an already-bound reference. | Correct the scope, or use the exact observed unmarked identity and an unbound reference; never title-match. |
@@ -472,8 +468,8 @@ Exit 1 is a domain refusal with a code, a message naming the disagreed fact, and
 | `remote.intent-not-found` | Unknown operation id. | Read `outbox-pending` and address the id it names; never invent one. |
 | `remote.dispatch-refused` | The intent is not dispatchable in its recorded state. | Read it with `outbox-show`; supply a reviewed resolution's fork observation, reconcile an uncertain send, or re-observe a moved base. Never reuse a dispatched id. |
 | `remote.operation-conflict` | The operation id already holds a different request, kind, or generation. | Inspect with `outbox-show`; for a conflicted fork prepare the replacement with `outbox-resolve`. |
-| `remote.effect-abandoned` | The provider intent was abandoned, so a composite can never complete as admitted. | The reservation is declined, not paused: confirmed components are durable and never re-sent. Correct the named cause and reissue the write under a NEW operation id; a legacy execution-registration reservation releases its workflow, and the reissued registration takes the execution-only local path and publishes no catalog delta — provider rows it still needs are settled by the explicit catalog verbs — while any other composite carries only the entries that did not settle. |
-| `remote.effect-mismatch` | The confirmed provider effect does not carry what the frozen request asked for — the reviewed catalog rows and links for a legacy prepared execution registration, the disposition for an issue closure — so no execution binding or plan acknowledgement was recorded from it. | `outbox-show` the settled replacement; a terminal settlement stands and is never re-sent. A legacy registration's reservation is declined durably by the mismatch, so the reissued registration under a NEW operation id takes the execution-only local path: it publishes no catalog delta and needs no provider catalog repair, re-observation or `catalog.duplicate` precondition, and provider rows the journal still needs are settled by the explicit catalog verbs that own them. A closure is checked on its disposition: an open settlement is retried with the issue's current revision, while a terminal one stands and the issue must be deliberately reopened before a new closure is admissible. Any other verb re-observes the project and reissues under a NEW operation id against that current revision. |
+| `remote.effect-abandoned` | The provider intent was abandoned, so a composite can never complete as admitted. | The reservation is declined, not paused: confirmed components are durable and never re-sent. Correct the named cause and reissue the write under a NEW operation id, carrying only the entries that did not settle. |
+| `remote.effect-mismatch` | The confirmed provider effect does not carry what the frozen request asked for — the disposition for an issue closure — so no plan acknowledgement was recorded from it. | `outbox-show` the settled replacement; a terminal settlement stands and is never re-sent. A closure is checked on its disposition: an open settlement is retried with the issue's current revision, while a terminal one stands and the issue must be deliberately reopened before a new closure is admissible. Any other verb re-observes the project and reissues under a NEW operation id against that current revision. |
 
 ## Limits you must plan around
 
@@ -500,7 +496,7 @@ A relation whose target cannot be resolved across authorities stays visible as u
 
 **Live provider behaviour is unverified.** The remote lane, the private cache, the outbox, and the sandbox handoff are proven against a controlled host fixture — two sandboxes with separate `HOME` and workspace, a local bare Git origin, and in-process provider state. Live Linear permissions, field-fidelity and privacy limits, exact event round-tripping, Git server protection of the selector ref, and operational sender exclusion remain unverified until a separately authorized release or operational acceptance. Do not treat this page as a claim about a specific workspace.
 
-**Durability is per mode, and only `remote` is rebuildable from the provider.** In `local` and `mirror` the user-level `collaboration.db` is the authority: untracked, machine-local, and not carried by a clone, so neither a provider record nor a Git commit can rebuild it. Its durability is the `store backup` pair and a restore into an absent target; if that database and every pair copy are lost, the authority is gone. `mirror` delivery does not change that: a confirmed delivery is a separate outcome from the local commit, not a second copy.
+**Durability is per mode, and only `remote` is rebuildable from the provider.** In `local` and `mirror` the user-level `collaboration.db` is the authority: untracked, machine-local, and not carried by a clone, so neither a provider record nor a Git commit can rebuild it. Its durability is the `store backup` image and a restore into an absent target; if that database and every backup image are lost, the authority is gone. `mirror` delivery does not change that: a confirmed delivery is a separate outcome from the local commit, not a second copy.
 
 In `remote` the authority is the bound provider project, and durability is exactly two surviving copies: the provider's confirmed records and pushed Git. A remote checkout's private cache is a rebuildable observation, never a backup, and the recovery sequence is the ordinary bootstrap — clone the tracked branch, `remote status`, verified `remote bind`, `store init` for a fresh execution lane, then a complete `observe`.
 
