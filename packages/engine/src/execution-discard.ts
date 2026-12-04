@@ -506,7 +506,7 @@ export async function repairTerminalDeliveryEvidence(
   if (violations.length > 0) {
     throw new CoordinationError(
       "coordination.invalid-input",
-      "the supplied delivery block is malformed; supply a valid 'compound' (and the optional 'merge') block and rerun " +
+      "the supplied delivery block is malformed; a valid 'compound' (and the optional 'merge') block is required: " +
         "`mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>`",
       { violations: violations.map((entry) => entry.message) },
     );
