@@ -1,13 +1,13 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as nodeFs from "node:fs";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, chmodSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, chmodSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { COLLABORATION_MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, captureIssue, createExecutionWorkflow, initializeStore, migrationChecksum, openStore, readExecutionState, resolveCollaborationLocation } from "@mstar-harness/engine";
-import { getCommandDefinitions, getExecutionCommandDefinitions, getStoreCommandDefinitions } from "../src/index.js";
+import { getCommandDefinitions, getStoreCommandDefinitions } from "../src/index.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../src/types.js";
 
 const roots: string[] = [];
@@ -92,7 +92,7 @@ async function storeSnapshot(harnessDir: string): Promise<{ revision: number; ep
 }
 
 describe("store and execution command surface", () => {
-  test("registers the store, collaboration and remote operator verbs plus three independent execution utilities", () => {
+  test("registers the store, collaboration and remote operator verbs", () => {
     expect(getStoreCommandDefinitions().map(({ id }) => id)).toEqual([
       "store.init", "store.upgrade", "store.migrate", "store.backup", "store.activate", "store.retire",
       "store.composite-abandon",
@@ -108,10 +108,8 @@ describe("store and execution command surface", () => {
       "store.collaboration.remote.outbox-reconcile", "store.collaboration.remote.outbox-resolve",
       "store.collaboration.remote.outbox-abandon",
     ]);
-    expect(getExecutionCommandDefinitions().map(({ id }) => id)).toEqual([
-      "store.execution.restore-preview", "store.execution.restore", "store.execution.export",
-    ]);
   });
+
   test("a collaboration verb refuses an omitted or relative target before any store is touched", async () => {
     const root = fixture("collab-target");
     const missing = await invoke(definition("store.collaboration.plan"), {}, root);
@@ -121,97 +119,6 @@ describe("store and execution command surface", () => {
     const noBackup = await invoke(definition("store.collaboration.restore"), { harness: join(root, ".mstar"), operator: "ops" }, root);
     expect(noBackup).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });
     expect(noBackup.status === "usage" ? noBackup.message : "").toContain("--backup");
-  });
-  test("execution restore-preview preserves usage code, status, and authored message", async () => {
-    const root = fixture("execution-usage");
-    const harness = join(root, ".mstar");
-    // The guard refuses a target it cannot resolve, so the fixture harness is a
-    // real directory and the missing `--backup` is the first usage refusal.
-    mkdirSync(harness, { recursive: true });
-    const result = await invoke(definition("store.execution.restore-preview"), { harness }, root);
-    expect(result).toMatchObject({
-      status: "usage",
-      code: "usage",
-      exitCode: 2,
-      message: "--backup is required",
-    });
-  });
-
-  test("the control-root refusal names the observed fact, both admitted invocations and the sanctioned route", async () => {
-    const root = fixture("execution-control-root");
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    // The invocation's control root IS the resolved target: the guard exists to
-    // keep a control root's own store out of the execution family, and all three
-    // verbs share `executionContext`, so all three must explain the refusal.
-    for (const id of ["store.execution.export", "store.execution.restore", "store.execution.restore-preview"]) {
-      const result = await invoke(definition(id), { harness }, root, harness);
-      expect(result).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });
-      const message = result.status === "usage" ? result.message : "";
-      // `harness` is already absolute, so it is exactly what the guard resolves.
-      expect(message).toContain(`the resolved target ${harness} is this invocation's control root`);
-      expect(message).toContain("--harness <absolute-path>");
-      expect(message).toContain("no control root is discovered");
-      expect(message).toContain("mstar store backup");
-    }
-  });
-
-  test("the control-root guard decides by filesystem identity, not by spelling", async () => {
-    const root = fixture("execution-identity");
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    const store = await initializeStore({ harnessDir: harness });
-    store.close();
-
-    // 1. A symlink whose target IS the invocation's control root is refused by
-    // every verb: the spelling differs, the live directory does not.
-    const alias = join(root, "alias-harness");
-    symlinkSync(harness, alias);
-    for (const id of ["store.execution.export", "store.execution.restore-preview", "store.execution.restore"]) {
-      const refused = await invoke(definition(id), { harness: alias }, root, harness);
-      expect(refused).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });
-      const message = refused.status === "usage" ? refused.message : "";
-      expect(message).toContain(`the resolved target ${alias} resolves to ${realpathSync(harness)}, which is this invocation's control root`);
-      expect(message).toContain("mstar store backup");
-    }
-
-    // 2. The plain same-path case keeps its own refusal.
-    const plain = await invoke(definition("store.execution.export"), { harness }, root, harness);
-    expect(plain).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });
-    expect(plain.status === "usage" ? plain.message : "")
-      .toContain(`the resolved target ${harness} is this invocation's control root`);
-
-    // 3. A genuinely different harness stays admitted and exports its own store.
-    const other = fixture("execution-identity-other");
-    const otherHarness = join(other, ".mstar");
-    mkdirSync(otherHarness, { recursive: true });
-    const otherStore = await initializeStore({ harnessDir: otherHarness });
-    otherStore.close();
-    const exported = await invoke(definition("store.execution.export"), { harness: otherHarness }, root, harness);
-    expect(exported.status).toBe("ok");
-
-    // 4. A target this guard cannot resolve is refused, never admitted.
-    const unresolved = await invoke(definition("store.execution.export"), { harness: join(root, "absent-harness") }, root, harness);
-    expect(unresolved).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });
-    expect(unresolved.status === "usage" ? unresolved.message : "").toContain("does not resolve to a readable path");
-
-    // 5. An ABSENT control root protects no live store: an explicit harness_dir
-    //    that has not been scaffolded is admitted, and the target reaches its
-    //    own store (which answers for itself).
-    const admitted = await invoke(definition("store.execution.export"), { harness: otherHarness }, root, join(root, "absent-control-root"));
-    expect(admitted.status).toBe("ok");
-
-    // 6. A control root that fails to resolve for a reason other than absence
-    //    still refuses. A self-referential symlink yields ELOOP for every uid,
-    //    unlike a permission-denied directory root would simply traverse.
-    const looped = join(root, "looped");
-    mkdirSync(looped);
-    const controlLoop = join(looped, "control-loop");
-    symlinkSync("control-loop", controlLoop);
-    const blocked = await invoke(definition("store.execution.export"), { harness }, root, controlLoop);
-    expect(blocked).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });
-    expect(blocked.status === "usage" ? blocked.message : "")
-      .toContain("cannot be resolved for identity comparison (ELOOP)");
   });
 
   test("initializes despite symlinked project residuals, previews migration, upgrades and backs up an explicitly named fixture store", async () => {
@@ -312,8 +219,6 @@ describe("store and execution command surface", () => {
     }
   });
 
-
-
   test("refuses activation of an unapplied migration at the control-root store", async () => {
     const root = fixture("store-barriers");
     const control = join(root, "control");
@@ -336,132 +241,6 @@ describe("store and execution command surface", () => {
     expect(await storeSnapshot(control)).toEqual(before);
   });
 
-  test("restore preview exports redacted state and a preview whose recovery point is gone refuses without mutation", async () => {
-    const root = fixture("execution-recovery");
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    const initialized = await invoke(definition("store.init"), { harness }, root);
-    expect(initialized.status).toBe("ok");
-    const backupPath = join(harness, "point.db");
-    const backup = await invoke(definition("store.backup"), { harness, out: backupPath }, root);
-    if (backup.status !== "ok") throw new Error(JSON.stringify(backup));
-    const executionReceipt = dataOf(backup).execution;
-    if (
-      executionReceipt === null
-      || typeof executionReceipt !== "object"
-      || !("backupPath" in executionReceipt)
-      || typeof executionReceipt.backupPath !== "string"
-    ) {
-      throw new Error("the pair receipt names no execution image");
-    }
-    const executionImage = join(dirname(backupPath), executionReceipt.backupPath);
-    await captureIssue({ harnessDir: harness }, {
-      projectId: "_default",
-      title: "A finding created after the recovery point",
-      kind: "bug",
-      severity: "high",
-      impact: "The restore preview must include this lost row.",
-      acceptance: "The preview reports the loss the replacement would cause.",
-      sourceIdentity: "fixture/post-backup.md",
-      rootCauseKey: "post-backup-loss",
-      acceptanceKey: "restore-loss-test",
-      occurrenceKey: "post-backup-occurrence",
-      sourceKind: "qc",
-      location: "fixture/post-backup.md:1",
-      observedBehavior: "A later row would be lost by restore.",
-      evidence: ["fixture evidence"],
-      discoveredAt: "2026-09-26T00:00:00.000Z",
-    }, { operationId: "post-backup-issue", actor: "project-manager" });
-
-    const previewPath = join(root, "loss-preview.json");
-    const restorePreview = await invoke(definition("store.execution.restore-preview"), { harness, backup: executionImage, out: previewPath }, root);
-    if (restorePreview.status !== "ok") throw new Error(JSON.stringify(restorePreview));
-    const previewData = dataOf(restorePreview);
-    expect(typeof previewData.lossDigest).toBe("string");
-    expect(previewData.previewFile).toBe(previewPath);
-
-    const exported = await invoke(definition("store.execution.export"), { harness }, root);
-    expect(exported.status).toBe("ok");
-    const exportData = dataOf(exported);
-    expect(exportData.format).toBe("execution-diagnostic-v1");
-    expect(typeof exportData.sha256).toBe("string");
-    const artifact = JSON.parse(String(exportData.canonicalJson)) as { redactedKeys?: unknown };
-    expect(Array.isArray(artifact.redactedKeys)).toBe(true);
-
-    const before = await storeSnapshot(harness);
-    const orphanedPreview = join(root, "loss-preview-orphaned.json");
-    writeJson(orphanedPreview, {
-      ...(JSON.parse(readFileSync(previewPath, "utf8")) as Record<string, unknown>),
-      backupPath: join(harness, "absent-point.db"),
-    });
-    const rejected = await invoke(definition("store.execution.restore"), {
-      harness,
-      preview: orphanedPreview,
-      operator: "fixture-operator",
-      authorization: "fixture-audit-reference",
-    }, root);
-    expect(rejected.status).toBe("refused");
-    expect(rejected.message.split("\n", 1)[0]).toBe(
-      `[store.activation-stale] no recovery point exists at ${join(realpathSync(harness), "absent-point.db")}. Select an existing recovery point or create one with store backup --out <path> inside ${realpathSync(harness)}; run store execution restore-preview against that point before retrying restore.`,
-    );
-    expect(rejected.details).toHaveProperty("helpRoute");
-    if (rejected.status === "refused") expect(rejected.code).toBe("store.activation-stale");
-    expect(await storeSnapshot(harness)).toEqual(before);
-  });
-  test("old loss payload refusal points to public preview regeneration", async () => {
-    const root = fixture("execution-old-preview");
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    expect((await invoke(definition("store.init"), { harness }, root)).status).toBe("ok");
-    const backupPath = join(harness, "point.db");
-    const backup = await invoke(definition("store.backup"), { harness, out: backupPath }, root);
-    if (backup.status !== "ok") throw new Error(JSON.stringify(backup));
-    const executionReceipt = dataOf(backup).execution;
-    if (
-      executionReceipt === null
-      || typeof executionReceipt !== "object"
-      || !("backupPath" in executionReceipt)
-      || typeof executionReceipt.backupPath !== "string"
-    ) {
-      throw new Error("the pair receipt names no execution image");
-    }
-    const executionImage = join(dirname(backupPath), executionReceipt.backupPath);
-    const firstPreview = join(root, "first-preview.json");
-    const first = await invoke(definition("store.execution.restore-preview"), { harness, backup: executionImage, out: firstPreview }, root);
-    expect(first.status).toBe("ok");
-    expect(dataOf(first).version).toBe(3);
-    // An older loss-payload generation than the build's own protocol: the
-    // public refusal must name the cause and the same-root verb that
-    // regenerates a current preview, never the unrelated status self-check.
-    const oldPreview = join(root, "old-preview.json");
-    writeJson(oldPreview, { ...(JSON.parse(readFileSync(firstPreview, "utf8")) as Record<string, unknown>), version: 2 });
-    const before = await storeSnapshot(harness);
-    const refused = await invoke(definition("store.execution.restore"), {
-      harness, preview: oldPreview, operator: "fixture-operator", authorization: "fixture-audit-reference",
-    }, root);
-    expect(refused).toMatchObject({ status: "refused", code: "execution.migration-conflict" });
-    expect(refused.message).toContain("loss-payload version 2");
-    const recovery = refused.status === "refused" ? refused.details?.recovery : undefined;
-    // The target is a required field, so a recovery that omits `--harness`
-    // would name a command this build refuses.
-    expect(recovery).toContain("mstar store execution restore-preview --harness <path> --backup <backup> --out <preview>");
-    expect(recovery).not.toContain("status validate");
-    // The refusal changed nothing.
-    expect(await storeSnapshot(harness)).toEqual(before);
-
-    // The recovery the refusal names is a real public verb on this build: it
-    // regenerates a current preview that a retry accepts.
-    const regenerated = await invoke(definition("store.execution.restore-preview"), {
-      harness, backup: executionImage, out: join(root, "regenerated-preview.json"),
-    }, root);
-    expect(regenerated.status).toBe("ok");
-    expect(dataOf(regenerated).version).toBe(3);
-    const retried = await invoke(definition("store.execution.restore"), {
-      harness, preview: join(root, "regenerated-preview.json"), operator: "fixture-operator", authorization: "fixture-audit-reference",
-    }, root);
-    expect(retried.status).toBe("ok");
-    expect(typeof dataOf(retried).restoredFromSha256).toBe("string");
-  });
   test("store upgrade exposes source-scoped DSH recovery and reports the acknowledged loss", async () => {
     const root = fixture("store-upgrade-dsh-recovery");
     const harness = join(root, ".mstar");

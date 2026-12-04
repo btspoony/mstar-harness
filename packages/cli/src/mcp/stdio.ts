@@ -24,9 +24,7 @@ const NULL_ROOT_BOOTSTRAP_COMMANDS = new Set(["harness.scaffold"]);
  * a complete answer for them, so admitting one is not a misresolution — refusing
  * it would deny discovery and validation over a shared connection, and for most
  * of them the refusal's own recovery (`pass the call's harness selector`) is
- * unavailable, since they publish no such field. The one exception, the
- * `store.execution.*` family, publishes a `harness` that names the operation
- * TARGET: the target is the object, not the root the command executes against.
+ * unavailable, since they publish no such field.
  *
  * The classification is a CONTRACT fact, not a handler accident, so it cannot be
  * derived from a definition: a command's handler is the only place that knows
@@ -87,13 +85,6 @@ const ROOT_FREE_COMMANDS: ReadonlySet<string> = new Set([
   "pr-review.post",
   "pr.merge-gate",
   "pr-review.worktree-cleanup",
-  // Their only `harness` field is the operation TARGET they export or restore,
-  // not a root they execute against: with no connection root they still have
-  // every fact their contract needs, and the family's own target==control-root
-  // guard simply has no control root to protect on such a connection.
-  "store.execution.export",
-  "store.execution.restore-preview",
-  "store.execution.restore",
   "store.collaboration.plan",
   "store.collaboration.apply",
   "store.collaboration.activate",

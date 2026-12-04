@@ -672,16 +672,12 @@ test("store init --discard-legacy refuses an inapplicable state before any write
   }
 });
 
-test("default registration removes only staged protocol faces and keeps independent restore/export", () => {
-  const definitions = getCommandDefinitions();
-  const ids = new Set(definitions.map(({ id }) => id));
-  expect(ids.has("store.safe-upgrade")).toBe(false);
-  for (const verb of ["preview", "apply", "activate", "retire", "abort"]) {
-    expect(ids.has(`store.execution.${verb}`)).toBe(false);
-  }
-  expect(ids.has("store.execution.restore-preview")).toBe(true);
-  expect(ids.has("store.execution.restore")).toBe(true);
-  expect(ids.has("store.execution.export")).toBe(true);
+test("default registration exposes no execution recovery verb", () => {
+  const ids = getCommandDefinitions().map(({ id }) => id);
+  expect(ids).not.toContain("store.safe-upgrade");
+  // The staged protocol faces and the independent restore/export trio all went:
+  // execution state is disposable, so no verb recovers it.
+  expect(ids.filter((id) => id.startsWith("store.execution."))).toEqual([]);
 });
 
 test("a retired execution generation refuses before mutation and keeps its rows in place", async () => {

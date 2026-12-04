@@ -56,8 +56,6 @@ import { mutateExecutionWorkflow } from "./execution-workflow.js";
 import type { WorkflowEntry } from "./status.js";
 import { initializeStore, openStore, type StoreContext, type StoreDb } from "./store-db.js";
 import type { WorkflowSnapshot } from "./workflow.js";
-import { backupStore } from "./store-activation.js";
-import { previewExecutionRestore } from "./execution-recovery.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-execution-store-"));
 
@@ -2805,21 +2803,4 @@ describe("execution-composite-intents: the reservation ledger", () => {
     }
   });
 
-  test("the reservation ledger is part of the whole-store loss inventory", async () => {
-    const { context, epoch } = await freshStore("composite-inventory");
-    const backup = await backupStore(context, { out: join(context.harnessDir, "recovery", "composite.db") });
-    const db = rawDb(storePath(context));
-    try {
-      seedExecutionGraph(db);
-      reservation(db, epoch, { operationId: "op-inventory", planId: "p-1", phase: "prepared" });
-    } finally {
-      db.close();
-    }
-    const preview = await previewExecutionRestore(context, backup.backupPath);
-    expect(preview.authorityDifferences).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ domain: "execution", key: `composite:${epoch}/op-inventory`, backupRevision: null }),
-      ]),
-    );
-  });
 });

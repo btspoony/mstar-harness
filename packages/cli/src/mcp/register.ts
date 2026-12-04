@@ -152,8 +152,8 @@ function mcpInputContract(
 /**
  * The input fields that select this command's ROOT: the command's own
  * `rootInputs` when it declares them, else the `harness` field it publishes.
- * A command that only NAMES a harness (`store.execution.*`) declares an empty
- * list, so its target is never mistaken for the connection's root.
+ * A command that only NAMES a harness (`store.collaboration.*`) declares an
+ * empty list, so its target is never mistaken for the connection's root.
  */
 function rootInputsOf(definition: CommandDefinition, descriptor: CommandSchemaDescriptor): readonly string[] {
   if (definition.rootInputs !== undefined) return definition.rootInputs;
@@ -716,7 +716,7 @@ export function registerMcpCommands(
   // (`rootInputs`), not on a field named `harness` — `sdd.workspace` resolves
   // its root from `controlRoot`, and advertising that as optional while the
   // resolver refuses its omission is a contract bug. A `harness` that is an
-  // operation TARGET (`store.execution.*`, `rootInputs: []`) is not a root
+  // operation TARGET (`store.collaboration.*`, `rootInputs: []`) is not a root
   // selector and gains no such requirement.
   const unpinnedRootRequired = resolveContext.defaultHarness === undefined;
   // The launcher's explicit opt-in is the ONLY channel through which a

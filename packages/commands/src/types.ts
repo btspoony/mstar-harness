@@ -163,7 +163,7 @@ export interface CommandDefinition<I = unknown, O = unknown> {
    * Name a different field when a family resolves its own root from it
    * (`sdd.workspace` takes `controlRoot`), and declare an EMPTY list when the
    * field only names an operation TARGET rather than the root the command runs
-   * from (`store.execution.*` take the foreign harness they export or restore,
+   * from (`store.collaboration.*` name the collaboration store they operate on,
    * not their own store). The MCP connection pin governs these fields: a pinned
    * connection overwrites a root selector and leaves a target untouched.
    */

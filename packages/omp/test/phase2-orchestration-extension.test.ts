@@ -178,7 +178,6 @@ describe("phase2 extension ACTIVE authority", () => {
     expect(checkpoint.isError).toBe(true);
     expect(checkpoint.details.mstarPhase2?.code).toBe("phase2.workflow-retired");
     expect(checkpoint.content[0]!.text).toContain("ended");
-    expect(checkpoint.content[0]!.text).toContain(`{operation:"export-history", workflowId:"${WORKFLOW_ID}"}`);
     expect(checkpoint.content[0]!.text).not.toContain('re-run {operation:"bind"');
     expect(host.entries.filter((entry) => entry.type === "custom" && entry.customType === PHASE2_CUSTOM_TYPE)).toHaveLength(1);
   });
@@ -202,17 +201,6 @@ describe("phase2 extension ACTIVE authority", () => {
     expect(bound.details.mstarPhase2?.code).toBe("coordination.workflow-not-found");
     expect(bound.content[0]!.text).toContain("no active lifecycle");
     expect(bound.content[0]!.text).toContain("mstar status validate");
-  });
-
-  test("export-history returns this session's canonical digest without changing ACTIVE binding state", async () => {
-    const { fixture } = await activeFixture();
-    const host = phase2Host(fixture.root);
-    await host.call({ operation: "bind", workflowId: WORKFLOW_ID });
-    const before = host.entries.length;
-    const result = await host.call({ operation: "export-history", workflowId: WORKFLOW_ID });
-    expect(result.details.mstarPhase2).toMatchObject({ code: "exported", workflowId: WORKFLOW_ID, hostSessionId: "active-coordinator" });
-    expect(JSON.parse(result.content[0]!.text)).toMatchObject({ workflowId: WORKFLOW_ID, hostSessionId: "active-coordinator" });
-    expect(host.entries).toHaveLength(before);
   });
 });
 

@@ -112,9 +112,6 @@ describe("command definitions", () => {
         ? properties as Record<string, unknown>
         : {};
     };
-    // `harness` is a required TARGET (an absolute path) on `store execution *`,
-    // not a root selector: those verbs refuse an omitted one by contract, so
-    // the rule under test covers exactly the optional selector surface.
     const ids = [...definitions.values()]
       .filter((entry) => {
         const contract = getCommandSchemas([entry])[0]!;

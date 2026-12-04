@@ -1297,13 +1297,8 @@ export {
   normalizeWorkflowNotesCoverage,
   workflowNotesLedgerPath,
 } from "./execution-ledgers.js";
-// Execution disaster recovery: standalone store-backup inspection, explicit
-// whole-store restore from that image, and live-state diagnostic export.
-// `previewExecutionRestore` is read-only; `restoreExecutionBackup` verifies
-// the operator-approved loss digest and backup before replacing the store;
-// `exportExecutionState` emits canonical reporting data without session
-// identity or credential paths. `inspectBackupCopy` is shared by backup and
-// restore validation. The package export map is the public surface.
+// The verified-copy inspection of a store backup image, shared by the
+// collaboration backup and its restore validation.
 export type { BackupInspection } from "./store-activation.js";
 export type {
   ProjectMilestoneStatus,
@@ -1326,20 +1321,6 @@ export {
   queryMilestones,
   queryMilestoneNames,
 } from "./milestone-store.js";
-export type {
-  ExecutionDiagnosticExport,
-  ExecutionRecoveryAuthorityDifference,
-  ExecutionRecoveryErrorCode,
-  ExecutionRecoveryPreview,
-  ExecutionRestoreReceipt,
-} from "./execution-recovery.js";
-export {
-  ExecutionRecoveryError,
-  EXECUTION_RECOVERY_PROTOCOL_VERSION,
-  exportExecutionState,
-  previewExecutionRestore,
-  restoreExecutionBackup,
-} from "./execution-recovery.js";
 // Recovery-first intent contract (S1): the sparse `IntentContext` a public
 // lifecycle operation accepts, the `RecoveryProblem`/`RecoveryDetails`
 // sidecar it reports (`recovery` on success, `error.details.recoveryFacts` on a

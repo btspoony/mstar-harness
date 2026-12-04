@@ -394,13 +394,7 @@ const report = await (async () => {
   };
   const parsedBind = parameters.parse({ operation: "bind", workflowId: "probe-iteration" });
   const parsedCheckpoint = parameters.parse({ operation: "checkpoint", reason: "before-wait", decision: "wait", note: "probe" });
-  const parsedExportHistory = parameters.parse({ operation: "export-history", workflowId: "probe-iteration" });
   const rejectsWrongTypeWorkflowId = rejectionOf({ operation: "bind", workflowId: 7 });
-  const rejectsExportHistoryExtraKey = rejectionOf({
-    operation: "export-history",
-    workflowId: "probe-iteration",
-    evidencePath: join(project, "evidence.txt"),
-  });
   const rejectsCheckpointExtraKey = rejectionOf({
     operation: "checkpoint",
     reason: "before-wait",
@@ -482,9 +476,7 @@ const report = await (async () => {
     schema: {
       parsedBind,
       parsedCheckpoint,
-      parsedExportHistory,
       rejectsWrongTypeWorkflowId,
-      rejectsExportHistoryExtraKey,
       rejectsCheckpointExtraKey,
       rejectsUnknownOperation,
       rejectsUnknownKey,
@@ -740,11 +732,9 @@ describe("@mstar-harness/omp packed artifact", () => {
         decision: "wait",
         note: "probe",
       });
-      expect(report.schema.parsedExportHistory).toEqual({ operation: "export-history", workflowId: "probe-iteration" });
       expect(report.schema.rejectsWrongTypeWorkflowId).toContain("workflowId must be a string");
-      // The §4.2 producer is read-only: it has no evidence-path or attestation
-      // parameter, so the strict schema refuses one instead of accepting it.
-      expect(report.schema.rejectsExportHistoryExtraKey).toBeTruthy();
+      // The tool has no evidence-path or attestation parameter, so the strict
+      // schema refuses one instead of accepting it.
       expect(report.schema.rejectsCheckpointExtraKey).toBeTruthy();
       expect(report.schema.rejectsUnknownOperation).toContain("operation must be");
       expect(report.schema.rejectsUnknownKey).toBeTruthy();

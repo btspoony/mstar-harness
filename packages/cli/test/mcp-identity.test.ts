@@ -568,7 +568,7 @@ describe("MCP surface — store-level commands stay on the CLI", () => {
 
       const leaf = await client.callTool({
         name: "mstar_schema",
-        arguments: { action: "schema", command: "store.execution.export" },
+        arguments: { action: "schema", command: "store.backup" },
       });
       expect((JSON.parse(String((leaf.content[0] as { text: string }).text)) as { data: { transport?: string } })
         .data.transport).toBe("cli");

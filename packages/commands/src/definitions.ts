@@ -9,7 +9,6 @@ import { getPlanCommandDefinitions, PROGRESS_RECOVERY } from "./families/plan.js
 import { getSessionCommandDefinitions } from "./families/session.js";
 import { getWorkflowCommandDefinitions } from "./families/workflow.js";
 import { getStoreCommandDefinitions } from "./families/store.js";
-import { getExecutionCommandDefinitions } from "./families/execution.js";
 import { getIssueCommandDefinitions } from "./families/issue.js";
 import { getMilestoneCommandDefinitions } from "./families/milestone.js";
 import { getPlanboardCommandDefinitions } from "./families/planboard.js";
@@ -152,7 +151,6 @@ const canonicalDefinitions: readonly CommandDefinition[] = [
   ...getIssueSyncCommandDefinitions(),
   ...getStoreCommandDefinitions(),
   ...getExecutionLedgerCommandDefinitions(),
-  ...getExecutionCommandDefinitions(),
   ...getSddCommandDefinitions(),
   ...getAuditCommandDefinitions(),
   ...getValidationCommandDefinitions(),
