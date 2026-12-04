@@ -485,7 +485,7 @@ function freezeMoveCopy(db: StoreDb, issueId: string): { copy: MoveCopy; counts:
     )
     .get(issueId) as Record<string, unknown> | undefined;
   if (issue === undefined) throw corruptMove(`${issueId} disappeared while its move was being frozen`);
-  const { occurrences, transitions, provenance, projectMoves, relations } = carriedRowsOf(db, issueId);
+  const { occurrences, transitions, provenance, projectMoves } = carriedRowsOf(db, issueId);
   const outgoing = db
     .prepare(
       "select relation, coalesce(to_ref, (select i.issue_ref from issues i where i.id = to_issue)) as toRef " +
@@ -2522,7 +2522,7 @@ export async function exchangeRemoteDestination(
       },
     );
   }
-  const row = await writeDestinationRow(context, request, handoff);
+  await writeDestinationRow(context, request, handoff);
   const { prepareRemoteIssueWrite, pendingRemoteEffect, frozenIntent } = await import("./collaboration-remote.js");
   const copy = JSON.parse(handoff.payloadJson) as MoveCopy;
   const operationId = remoteMoveOperationId(request.operationId, "create");

@@ -24,7 +24,7 @@
 import { existsSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { realpathNearest } from "./git-probe.js";
-import { canonicalizeNearestExisting, resolveHarnessDir, resolveProjectDir, resolveWorkflowDir } from "./path.js";
+import { resolveHarnessDir, resolveProjectDir, resolveWorkflowDir } from "./path.js";
 import { validateStatus, type StatusV2Doc } from "./status.js";
 import { readJson, type ValidationResult } from "./core.js";
 import { validateWorkflowSnapshot } from "./workflow.js";

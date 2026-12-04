@@ -41,7 +41,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { readJson, SEVERITY_ORDER, type GateResult, type Severity, type ValidationResult } from "./core.js";
 import { resolveIterationDir } from "./path.js";
-import { CoordinationError, isNonEmptyString, isPlainObject } from "./coordination-write.js";
+import { isNonEmptyString, isPlainObject } from "./coordination-write.js";
 import { extractFrontmatterAndBody, parseDocumentFrontmatterEntries } from "./document-frontmatter.js";
 import { parseEnforcementFlagFromFrontmatter, type EnforcementFlag } from "./dispatch.js";
 import { ISSUE_DISPOSITIONS } from "./issue.js";
@@ -159,7 +159,6 @@ const RESIDUAL_DECISIONS = ["defer", "accept", "risk-accepted"] as const;
 function residualLifecycles(): readonly string[] {
   return ISSUE_DISPOSITIONS;
 }
-const RESIDUAL_REQUIRED_FIELDS = ["id", "title", "severity", "source", "scope", "decision", "owner", "target", "tracking"] as const;
 
 function violation(severity: Severity, code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity, code, message, fix };

@@ -5,7 +5,6 @@ import type {
   ClosureEvidence,
   IssueLink,
   IssueTriage,
-  MilestoneAssignment,
   OccurrenceInput,
 } from "./issue.js";
 
