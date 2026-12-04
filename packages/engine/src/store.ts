@@ -82,7 +82,7 @@ const PLAN_SHAPED_KEY_RE = /^[0-9]{8}-[a-z0-9-]+$/;
 function assertKindAdmitted(kind: string): void {
   if (kind === "residuals") {
     throw new Error(
-      "ArtifactStore no longer persists project registers \u2014 the issue store (store.db) is the only findings authority; a residuals.json is migration history",
+      "ArtifactStore no longer persists project registers \u2014 the collaboration issue authority is the only findings authority; a residuals.json is migration history",
     );
   }
   if (kind === "status" || kind === "snapshot") {
@@ -214,7 +214,7 @@ function assertNotRetiredRegisterTarget(root: string, ref: ArtifactRef, filePath
     const projectDir = canonicalTarget(resolveProjectDir(root, { harnessDir: root }));
     if (canonical.startsWith(`${projectDir}${sep}`)) {
       throw new Error(
-        `refusing to persist ${canonical} through a json alias \u2014 project registers are retired migration history; the issue store (store.db) is the only findings authority`,
+        `refusing to persist ${canonical} through a json alias \u2014 project registers are retired migration history; the collaboration issue authority is the only findings authority`,
       );
     }
   }

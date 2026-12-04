@@ -657,8 +657,9 @@ function refusalCodeOf(action: () => unknown): string {
  */
 describe("retained evidence path checks across the authority switch", () => {
   test("completion evidence stays in files and path containment remains enforced", async () => {
-    // A store that holds an issue/catalog authority and no execution authority
-    // yet: the evidence bodies are created before activation.
+    // A store that holds collaboration rows and no execution authority yet:
+    // the evidence bodies are created before activation.
+    // see docs/specs/architecture/store-authority.md
     const context = await legacyStore("retained-evidence-switch");
     await seedCollaboration(context);
     const bodies = retainedBodies(context.harnessDir);

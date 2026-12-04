@@ -3,7 +3,7 @@ import { basename, dirname, relative, resolve } from "node:path";
 import { isHarnessRootDir, type HarnessDocKind } from "./gates.js";
 import { resolveProjectDir, resolveWorkflowDir } from "./path.js";
 
-/** The issue/catalog authority database and its SQLite sidecars, directly at a
+/** The execution store database and its SQLite sidecars, directly at a
  * harness root. The rollback journal is included: it is the same bytes under
  * the same names. */
 export const STORE_AUTHORITY_FILES: readonly string[] = [

@@ -634,7 +634,7 @@ describe("execution-initialize: \u00A73 create-only empty execution authority", 
     }
   });
 
-  test("refuses initialization on a staged issue/catalog store", async () => {
+  test("refuses initialization on a staged execution store", async () => {
     const { context, epoch } = await freshStore("initialize-staged-store");
     const writer = await openStore(context, "write");
     try {
@@ -646,8 +646,9 @@ describe("execution-initialize: \u00A73 create-only empty execution authority", 
 
     const raw = rawDb(storePath(context));
     try {
-      // The staged issue/catalog flag refuses initialization; the execution
+      // The staged execution-store flag refuses initialization; the execution
       // authority itself stays at the ACTIVE state the store init created.
+      // see docs/specs/architecture/store-authority.md
       expect(scalar(raw, "select authority_state from execution_meta where id = 1")).toBe("active");
       expect(scalar(raw, "select authority_epoch from store_meta where id = 1")).toBe(epoch);
     } finally {

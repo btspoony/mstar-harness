@@ -1275,7 +1275,7 @@ test("an execution acknowledgement naming a trusted, unknown or v1 registration 
   expect(trustedRefusal.code).toBe("execution.workflow-skip-unmatched");
   expect(trustedRefusal.message).toContain("matched no workflow source this run refuses");
   expect(trustedRefusal.message).toContain("Schema version");
-  expect(trustedRefusal.message).toContain("issue/catalog authority active, execution authority active");
+  expect(trustedRefusal.message).toContain("store authority active, execution authority active");
   expect(trustedRefusal.message).toContain("The failed import transaction committed no rows, and existing execution rows remain unchanged");
   expect(trustedRefusal.message).toContain("retry `mstar store upgrade --operator <name>`");
   const trustedStore = await openStore(trusted.context, "read");
@@ -1891,7 +1891,7 @@ test("an active standalone v1 plan without a declared delivery kind refuses befo
   expect(refusal.message).toContain("--delivery");
   expect(refusal.message).toContain("legacy source bytes are unchanged");
   expect(refusal.message).toContain("Schema version");
-  expect(refusal.message).toContain("issue/catalog authority active, execution authority active");
+  expect(refusal.message).toContain("store authority active, execution authority active");
   expect(refusal.message).toContain("The failed import transaction committed no rows, and existing execution rows remain unchanged");
   expect(refusal.message).toContain("retry `mstar store upgrade --operator <name>`");
   const refusedStore = await openStore(context, "read");
@@ -2103,7 +2103,7 @@ test("a v1 root whose lift is unacceptable reports the committed schema and auth
   const refusal = await upgradeStoreMinimal({ context, operator: "operator", operationId: "op-v1-refusal", deliveryDeclarations: V1_STANDALONE_DECLARATION })
     .then(() => { throw new Error("unsafe v1 plan unexpectedly imported"); }, (error: Error & { code?: string }) => error);
   expect(refusal.message).toContain("Schema version");
-  expect(refusal.message).toContain("issue/catalog authority active, execution authority active");
+  expect(refusal.message).toContain("store authority active, execution authority active");
   expect(refusal.message).toContain("The failed import transaction committed no rows, and existing execution rows remain unchanged");
   expect(refusal.message).toContain("retry `mstar store upgrade --operator <name>`");
   expect(refusal.code).toBe("execution.migration-conflict");
