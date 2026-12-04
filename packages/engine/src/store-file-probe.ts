@@ -4,6 +4,9 @@
  * Shared by the store suites, so this module acquires no SQLite driver at import
  * time and imports no test APIs: the caller passes the driver's constructor in
  * (`DatabaseSync`).
+ *
+ * see docs/specs/architecture/store-authority.md — the clean-close shape and its
+ * `-wal`/`-shm` sidecars are the file contract this probe reads.
  */
 import { existsSync, readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
