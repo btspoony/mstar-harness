@@ -347,6 +347,16 @@ describe("mstar migrate — retired verb", () => {
         expect(envelope.message).not.toContain(other);
         if (root === spaced) expect(envelope.message).toContain(`'${spaced}'`);
 
+        // The engine's v1 status diagnostic carries the same selected root on
+        // every step (migrate/apply/activate/discard).
+        // see packages/engine/src/status.ts
+        const statusViolation = validateStatusV2(join(root, "status.json")).violations.find(
+          (entry) => entry.code === "status.migration-required",
+        );
+        expect(statusViolation?.message).toContain(`--harness '${root}'`);
+        expect(statusViolation?.message).not.toContain(other);
+        expect(String(statusViolation?.fix ?? "")).toContain(`--harness '${root}'`);
+
         // The recovery points at those steps and prints no command without the
         // selected harness: at most the first statically provable migrate step.
         // see packages/commands/src/families/coordination-checks.ts
@@ -453,6 +463,59 @@ describe("mstar migrate — retired verb", () => {
       expect(envelope.data.discardedInputs.map((row) => row.kind)).toEqual(["status"]);
       expect(stagedMarkerOf(join(root, "store.db"))).toBe("active:complete");
       expect(laneDbsUnder(home)).toHaveLength(1);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  test("a retry retires a newly appearing execution-era input before activation", () => {
+    const root = fixtureTree();
+    const home = mkdtempSync(join(tmpdir(), "migrate-cli-new-input-home-"));
+    try {
+      writeFileSync(join(root, "retired-legacy"), "not a directory");
+      const failed = runCli(["store", "init", "--discard-legacy", "--harness", root], { cwd: root, env: { HOME: home } });
+      expect(failed.exitCode).toBe(1);
+      expect(stagedMarkerOf(join(root, "store.db"))).toBe("staged:started");
+
+      // Simulate the interrupted attempt's last move, then let a NEW workflow
+      // snapshot appear before the retry. The retry must retire it too.
+      // see packages/engine/src/store-activation.ts
+      rmSync(join(root, "retired-legacy"), { force: true });
+      const original = join(root, "status.json");
+      const bytes = readFileSync(original);
+      const lanes = laneDbsUnder(home);
+      expect(lanes).toHaveLength(1);
+      const laneDb = new DatabaseSync(lanes[0]!, { readOnly: true });
+      let laneEpoch = 0;
+      try {
+        const row = laneDb.prepare("select authority_epoch from collaboration_meta where id = 1").get() as { authority_epoch?: number };
+        laneEpoch = Number(row.authority_epoch);
+      } finally {
+        laneDb.close();
+      }
+      const archived = join(root, "retired-legacy", String(laneEpoch), "status.json");
+      mkdirSync(dirname(archived), { recursive: true });
+      renameSync(original, archived);
+      const store = new DatabaseSync(join(root, "store.db"));
+      try {
+        store.prepare(
+          "update legacy_input_retirement set to_path = ?, sha256 = ?, state = 'moved', moved_at = ? where from_path = ?",
+        ).run(archived, createHash("sha256").update(bytes).digest("hex"), "2026-12-04T00:00:00.000Z", original);
+      } finally {
+        store.close();
+      }
+      const lateSnapshot = join(root, "workflows", "wf-late", "snapshot.json");
+      mkdirSync(dirname(lateSnapshot), { recursive: true });
+      writeFileSync(lateSnapshot, JSON.stringify({ schema_version: 1, id: "wf-late" }));
+
+      const retried = runCli(["store", "init", "--discard-legacy", "--harness", root], { cwd: root, env: { HOME: home } });
+      expect(retried.exitCode, retried.stdout).toBe(0);
+      const envelope = JSON.parse(retried.stdout) as { data: { authorityState: string; discardedInputs: Array<{ kind: string }> } };
+      expect(envelope.data.authorityState).toBe("active");
+      expect(envelope.data.discardedInputs.map((row) => row.kind).sort()).toEqual(["status", "workflow-snapshot"]);
+      expect(existsSync(lateSnapshot)).toBe(false);
+      expect(stagedMarkerOf(join(root, "store.db"))).toBe("active:complete");
     } finally {
       rmSync(home, { recursive: true, force: true });
       rmSync(root, { recursive: true, force: true });

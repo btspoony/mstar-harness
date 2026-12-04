@@ -511,10 +511,12 @@ export function validateStatusV2(
   if (!isPlainObject(doc)) {
     return { ok: false, violations: [violation("high", "status.invalid-doc", "status document must be an object")] };
   }
-  const discardLegacy = `mstar store init --discard-legacy --harness ${harnessDir === undefined ? "<control-root>" : `'${harnessDir.replace(/'/g, "'\\''")}'`}`;
+  const harnessArg = harnessDir === undefined ? "<control-root>" : `'${harnessDir.replace(/'/g, "'\\''")}'`;
+  const discardLegacy = `mstar store init --discard-legacy --harness ${harnessArg}`;
   const registerLadder =
-    "the reviewed register migration (`mstar store migrate --out <path>`, then `mstar store migrate --apply --manifest <path>`, " +
-    "then `mstar store activate --manifest <path> --operator <name>`), ";
+    `the reviewed register migration (\`mstar store migrate --harness ${harnessArg} --out <path>\`, ` +
+    `then \`mstar store migrate --harness ${harnessArg} --apply --manifest <path>\`, ` +
+    `then \`mstar store activate --harness ${harnessArg} --manifest <path> --operator <name>\`), `;
 
 
  // Hard cutover (): a root file with `version !== 2` is the
