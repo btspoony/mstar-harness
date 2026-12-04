@@ -49,6 +49,9 @@ type Call = Readonly<{
   /** The absolute document the caller supplied on an adoption; its retry re-presents it.
    * see packages/engine/src/execution-store.ts (adoptTerminalWorkflow) */
   attestation?: string;
+  /** The caller selected the terminal `workflow evidence --reason` repair; its retry keeps the route.
+   * see packages/engine/src/execution-discard.ts (repairTerminalDeliveryEvidence) */
+  terminalEvidence?: boolean;
 }>;
 
 // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity): a flag-supplied identity does not survive into the next process.
@@ -261,12 +264,17 @@ async function workflowRefusedNext(
       "--file", "<absolute-json>"]], call);
   }
   if (code === "workflow.evidence-terminal-refused") {
-    // Only a still-ACTIVE header has a mutating continuation; every terminal
-    // gap is preserve-and-escalate and offers no next command.
+    // Only still-ACTIVE headers have another route, and only payload errors are
+    // retryable on the same terminal route; lifecycle gaps stop here.
     // see packages/engine/src/execution-discard.ts
-    return details?.cause === "not-terminal"
-      ? scopedNext([["mstar", "workflow", "evidence", "--workflow", workflow, "--file", "<absolute-json>"]], call)
-      : undefined;
+    const cause = details?.cause;
+    if (cause === "not-terminal") {
+      return scopedNext([["mstar", "workflow", "evidence", "--workflow", workflow, "--file", "<absolute-json>"]], call);
+    }
+    if (cause === "already-recorded" || cause === "unexpected-member" || cause === "missing-compound") {
+      return scopedNext([["mstar", "workflow", "evidence", "--workflow", workflow, "--reason", "<text>", "--file", "<absolute-json>"]], call);
+    }
+    return undefined;
   }
   if (code === "workflow.discard-composite-open") {
     const prepared = Array.isArray(details?.prepared_operations)
@@ -349,7 +357,11 @@ async function workflowRefusedNext(
     return scopedNext([prior === undefined ? bindArgv(workflow) : recoverArgv(workflow, prior)], call);
   }
   const readFailure = /^E[A-Z0-9]+$/.test(code);
-  if (code === "workflow.evidence.file-malformed" || (readFailure && id === "workflow.evidence")) return scopedNext(evidenceArgv("evidence"), call);
+  if (code === "workflow.evidence.file-malformed" || (readFailure && id === "workflow.evidence")) {
+    return scopedNext(call.terminalEvidence
+      ? [["mstar", "workflow", "evidence", "--workflow", workflow, "--reason", "<text>", "--file", "<absolute-json>"]]
+      : evidenceArgv("evidence"), call);
+  }
   if (code === "workflow.execution-policy.file-malformed" || (readFailure && id === "workflow.execution-policy")) return scopedNext(evidenceArgv("execution-policy"), call);
   // The engine refused the SUPPLIED attestation or blocked the activation on
   // it; the same verb without --attestation lets the engine generate the
@@ -381,9 +393,15 @@ async function workflowRefusedNext(
       ...(call.attestation === undefined ? [] : ["--attestation", call.attestation])]], call);
   }
   if (code === "execution.header-revision-conflict") {
-    // Both terminal-header verbs take the same positive revision CAS; the retry
-    // that drops it lets the guard derive the current revision.
+    // Terminal-header revisions are shared by discard, adoption and the
+    // terminal evidence repair; the retry is the verb that was attempted.
     // see packages/engine/src/execution-discard.ts
+    if (id === "workflow.evidence") {
+      return scopedNext([
+        ["mstar", "status", "validate"],
+        ["mstar", "workflow", "evidence", "--workflow", workflow, "--reason", "<text>", "--file", "<absolute-json>"],
+      ], call);
+    }
     return scopedNext([id === "workflow.discard"
       ? ["mstar", "workflow", "discard", "--workflow", workflow, "--reason", "<text>"]
       : ["mstar", "workflow", "adopt-terminal", "--workflow", workflow, "--reason", "<text>"]], call);
@@ -460,11 +478,17 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
           : code === "workflow.evidence-terminal-refused"
             ? details?.cause === "not-terminal"
               ? "This header is still running or still registered: omit --reason to record delivery evidence through the ordinary ACTIVE coordinator route, or close the lifecycle first."
-              : "Preserve the execution store as evidence and escalate to the operator or PM. A terminal header's row, delivery-kind or registration gap has no mutating repair, and the discard stays refused."
+              : details?.cause === "already-recorded"
+                ? "Remove the recorded field(s) the refusal names from the --file payload and retry the same `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>` with only the missing fields; recorded evidence is preserved."
+                : details?.cause === "unexpected-member" || details?.cause === "missing-compound"
+                  ? "Correct the --file payload and retry the same `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>`: only `compound` (and the optional `merge`) is accepted, and `compound` is required."
+                  : "Preserve the execution store as evidence and escalate to the operator or PM. A terminal header's row, delivery-kind or registration gap has no mutating repair, and the discard stays refused."
           : code === "workflow.register.title-constraint"
           ? "Use the title in the selected plan document's H1, or correct that document before registering."
           : code === "execution.header-revision-conflict"
-            ? "Run `mstar status validate` and retry with its current header revision, or omit --expect to derive the current revision inside the guarded transaction."
+            ? id === "workflow.evidence"
+              ? "Re-read `mstar status validate` for the current header revision and retry the same `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>`, or omit --expect so the engine derives the locked revision."
+              : "Run `mstar status validate` and retry with its current header revision, or omit --expect to derive the current revision inside the guarded transaction."
             : code === "execution.adoption-refused" && message.includes("has no header to adopt")
               ? "The missing header cannot be adopted; create/register a new workflow through `mstar workflow register` with a plan document it can read."
               : code === "execution.adoption-refused" && message.includes("already registered")
@@ -480,7 +504,9 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
                     : (id === "workflow.evidence" || id === "workflow.execution-policy") &&
                       (code === `${id}.file-malformed` || posixReadFailure)
                       ? (id === "workflow.evidence"
-                        ? "Correct the absolute JSON path supplied with --file, then retry mstar workflow evidence --workflow <id> --file <absolute-json>."
+                        ? call.terminalEvidence
+                          ? "Correct the absolute JSON path supplied with --file, then retry the same terminal repair: `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>` (positive header revision CAS)."
+                          : "Correct the absolute JSON path supplied with --file, then retry mstar workflow evidence --workflow <id> --file <absolute-json>."
                         : "Correct the absolute JSON path supplied with --file, then retry mstar workflow execution-policy --workflow <id> --file <absolute-json>.")
                       : code === "store.attestation-invalid" || code === "store.activation-blocked"
                         ? "The engine refused this supplied attestation. Omit --attestation to use the document the verb generates from its own recorded facts, or correct the file: `mstar schema --command workflow.adopt-terminal` publishes the structural contract and semantic rules; the engine validator remains authoritative. Do not invent operator, consumer-readiness, or stop facts."
@@ -699,7 +725,7 @@ function makeDefinition(
         { name: "file", ownership: "caller" as const, route: "mcp" as const, required: true, constraint: "absolute path to UTF-8 JSON file containing delivery evidence" },
         ...(["cli", "mcp"] as const).flatMap((route) => [
           { name: "sessionRef", ownership: "caller" as const, route, required: false, tokenKind: "workflow" as const, constraint: "when supplied, exec-session-v1 coordinator reference for this workflow; ACTIVE writes always require the acquired current operator identity" },
-          { name: "expect", ownership: "caller" as const, route, required: false, tokenKind: "workflow" as const, constraint: "optional workflow CAS token on the ACTIVE operation route; on the terminal delivery repair (`--reason`) a positive header revision instead" },
+          { name: "expect", ownership: "caller" as const, route, required: false, constraint: "optional CAS: the ACTIVE workflow token on the running route; a positive header revision on the terminal delivery repair (`--reason`). Omit it to let the engine derive the locked revision" },
           { name: "operation", ownership: "caller" as const, route, required: false, constraint: "ACTIVE write replay id; omitted creates one fresh id for this invocation; explicit values are preserved" },
           { name: "reason", ownership: "caller" as const, route, required: false, constraint: "required to repair a completed terminal workflow's missing development delivery block; selects that narrow route and records the operator decision. Omitted for the ordinary ACTIVE evidence route" },
         ]),
@@ -1007,6 +1033,9 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
           // the header revision CAS. A running lifecycle is refused here and
           // continues through the ACTIVE route below.
           // see packages/engine/src/execution-discard.ts (repairTerminalDeliveryEvidence)
+          if (ref !== undefined) {
+            return refusalEnvelope({ command: "workflow.evidence", status: "usage", code: "command.invalid-input", exitCode: 2, message: "the terminal delivery repair takes no --session-ref: it uses the acquired coordinator identity and the header revision CAS; omit --session-ref and retry" });
+          }
           if (input.expect !== undefined && (!/^[1-9]\d*$/.test(input.expect) || !Number.isSafeInteger(Number(input.expect)))) {
             return refusalEnvelope({ command: "workflow.evidence", status: "usage", code: "command.invalid-input", exitCode: 2, message: "--expect on a terminal delivery repair must be a positive header revision" });
           }
@@ -1027,7 +1056,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
           operation: { kind: "delivery", delivery: evidence },
         });
         return ok("workflow.evidence", applied, await workflowNext("workflow.evidence", input.workflow, applied, { context, harness: input.harness }));
-      } catch (error) { return await engineRefusal("workflow.evidence", error, { context, harness: input.harness }, input.workflow); }
+      } catch (error) { return await engineRefusal("workflow.evidence", error, { context, harness: input.harness, ...(input.reason === undefined ? {} : { terminalEvidence: true }) }, input.workflow); }
     }, [{ key: "sessionId", context: "sessionId" }], {
       expect: `Optional CAS expectation: ${TOKEN_SUPPLIES.workflow}; on the terminal delivery repair (\`--reason\`) a positive header revision instead.`,
       sessionRef: `session transport: ${SESSION_REF_SUPPLIES}`,

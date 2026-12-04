@@ -33,6 +33,7 @@ import { dirname, join } from "node:path";
 import {
 
   ensureCollaborationAuthority,
+  encodeExecutionSessionRef,
   initializeStore,
   openStore,
   readCollaborationAuthority,
@@ -86,6 +87,19 @@ function recoveryOf(result: RunResult): string {
 function missingFacts(result: RunResult): string[] {
   const missing = envelope(result).details?.missing;
   return Array.isArray(missing) ? missing.filter((entry): entry is string => typeof entry === "string") : [];
+}
+
+/** The receipt's recorded stop-list fact, read from its recovery sidecar; see packages/commands/src/envelope.ts. */
+function stoppedSessionsSource(result: RunResult): string {
+  const recovery = dataOf(result).recovery;
+  if (typeof recovery !== "object" || recovery === null || !("resolvedFrom" in recovery) || !Array.isArray(recovery.resolvedFrom)) return "";
+  for (const entry of recovery.resolvedFrom) {
+    if (typeof entry !== "object" || entry === null || !("path" in entry) || !("source" in entry)) continue;
+    if (typeof entry.path === "string" && entry.path.endsWith("attestation.stoppedSessions")) {
+      return typeof entry.source === "string" ? entry.source : "";
+    }
+  }
+  return "";
 }
 
 function writeText(path: string, text: string): void {
@@ -855,10 +869,16 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
       { cwd: fixture.root, env: identityEnv() },
     );
     expect(stopped.exitCode, stopped.stdout).toBe(0);
+    expect((await executionInventory(fixture)).sessions).toBe(1);
 
     const discarded = runCli(discardArgs(fixture, ["--reason", "abandoned cleanup"]), { cwd: fixture.root, env: identityEnv() });
     expect(discarded.exitCode, discarded.stdout).toBe(0);
     expect(dataOf(discarded).data).toMatchObject({ workflowId: WORKFLOW_ID, status: "stopped" });
+    // The generated authorization names the coordinator row the transaction
+    // deleted; it never claims an empty stop list while deleting a real row.
+    // see packages/engine/src/execution-discard.ts
+    expect(stoppedSessionsSource(discarded)).toContain(COORDINATOR_ID);
+    expect(stoppedSessionsSource(discarded)).not.toBe("none");
     expect((await executionInventory(fixture)).workflows).toBe(0);
   }, 30_000);
 
@@ -931,6 +951,25 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     const schema = runCli(["schema", "--command", "workflow.discard"], fixture.root);
     expect(schema.exitCode, schema.stdout).toBe(0);
     expect(schema.stdout).toContain("workflow.discard");
+
+    // `workflow.evidence --expect` is dual-form (ACTIVE token vs terminal
+    // revision): discovery must not declare one unconditional kind.
+    // see packages/commands/src/families/workflow.ts
+    const evidenceSchema = runCli(["schema", "--command", "workflow.evidence"], fixture.root);
+    expect(evidenceSchema.exitCode, evidenceSchema.stdout).toBe(0);
+    const descriptor = dataOf(evidenceSchema).descriptor;
+    if (typeof descriptor !== "object" || descriptor === null || !("requirements" in descriptor) || !Array.isArray(descriptor.requirements)) {
+      throw new Error("workflow.evidence schema carries no requirements");
+    }
+    const expectRequirements = descriptor.requirements.filter(
+      (entry: unknown): entry is { name?: unknown; tokenKind?: unknown } =>
+        typeof entry === "object" && entry !== null && "name" in entry && entry.name === "expect",
+    );
+    expect(expectRequirements.length).toBeGreaterThan(0);
+    expect(expectRequirements.every((entry) => entry.tokenKind === undefined)).toBe(true);
+    const evidenceHelp = runCli(["workflow", "evidence", "--help"], fixture.root).stdout.replace(/\s+/g, " ");
+    expect(evidenceHelp).toContain("--expect <value>");
+    expect(evidenceHelp).toContain("positive header revision");
   }, 30_000);
 
   test("a terminal delivery gap is repaired by workflow evidence --reason and then discarded", async () => {
@@ -944,6 +983,23 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     expect(missing.every((entry) => entry.startsWith("delivery.compound"))).toBe(true);
     const next = jsonOf(refused).next;
     expect(Array.isArray(next) && next.some((argv) => Array.isArray(argv) && argv.includes("evidence") && argv.includes("--reason"))).toBe(true);
+
+    // A malformed file is a repairable payload error: its recovery keeps the
+    // terminal route (and --reason) instead of falling back to the ACTIVE one.
+    // see packages/commands/src/families/workflow.ts
+    const malformed = join(fixture.root, "terminal-delivery-malformed.json");
+    writeText(malformed, "{ not json");
+    const refusedMalformed = runCli(
+      ["workflow", "evidence", "--workflow", WORKFLOW_ID, "--reason", "record the missing delivery block",
+        "--file", malformed, "--harness", fixture.harness],
+      { cwd: fixture.root, env: identityEnv() },
+    );
+    expect(refusedMalformed.exitCode).toBe(1);
+    expect(envelope(refusedMalformed).code).toBe("workflow.evidence.file-malformed");
+    const malformedNext = jsonOf(refusedMalformed).next;
+    expect(Array.isArray(malformedNext) && malformedNext.some((argv) => Array.isArray(argv) && argv.includes("--reason"))).toBe(true);
+    expect(recoveryOf(refusedMalformed)).toContain("terminal repair");
+    expect(await storedDelivery(fixture)).toEqual({});
 
     const payload = join(fixture.root, "terminal-delivery.json");
     writeJson(payload, { compound: { outcome: "skipped", reason: "hand-built terminal header" } });
@@ -1027,6 +1083,11 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     expect(refusedOverwrite.exitCode).toBe(1);
     expect(envelope(refusedOverwrite).code).toBe("workflow.evidence-terminal-refused");
     expect(envelope(refusedOverwrite).details?.cause).toBe("already-recorded");
+    // A recorded-field payload error is repairable on the same terminal route.
+    // see packages/commands/src/families/workflow.ts
+    const overwriteNext = jsonOf(refusedOverwrite).next;
+    expect(Array.isArray(overwriteNext) && overwriteNext.some((argv) => Array.isArray(argv) && argv.includes("--reason") && argv.includes("evidence"))).toBe(true);
+    expect(recoveryOf(refusedOverwrite)).toContain("Remove the recorded field");
     expect(await storedDelivery(fixture)).toEqual({ merge });
 
     // A compound-only payload fills the absent field and keeps the recorded merge.
@@ -1043,6 +1104,64 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     const discarded = runCli(discardArgs(fixture, ["--reason", "post-promotion cleanup"]), { cwd: fixture.root, env: identityEnv() });
     expect(discarded.exitCode, discarded.stdout).toBe(0);
     expect((await executionInventory(fixture)).workflows).toBe(0);
+  }, 30_000);
+
+  test("a stale terminal repair CAS points at status validate and the same evidence route", async () => {
+    const fixture = await closedFixture("mstar-discard-terminal-cas");
+    await handBuiltDevelopmentTerminal(fixture);
+    const terminal = await storedRow(fixture);
+    const payload = join(fixture.root, "terminal-cas.json");
+    writeJson(payload, { compound: { outcome: "skipped", reason: "hand-built terminal header" } });
+
+    const stale = runCli(
+      ["workflow", "evidence", "--workflow", WORKFLOW_ID, "--reason", "record the missing block",
+        "--expect", String(terminal.revision + 1), "--file", payload, "--harness", fixture.harness],
+      { cwd: fixture.root, env: identityEnv() },
+    );
+    expect(stale.exitCode).toBe(1);
+    expect(envelope(stale).code).toBe("execution.header-revision-conflict");
+    expect(recoveryOf(stale)).toContain("mstar status validate");
+    expect(recoveryOf(stale)).not.toContain("adopt-terminal");
+    const next = jsonOf(stale).next;
+    const rows = Array.isArray(next) ? next : [];
+    expect(rows.some((argv) => Array.isArray(argv) && argv.includes("validate"))).toBe(true);
+    expect(rows.some((argv) => Array.isArray(argv) && argv.includes("evidence") && argv.includes("--reason"))).toBe(true);
+    expect(rows.every((argv) => !Array.isArray(argv) || !argv.includes("adopt-terminal"))).toBe(true);
+    expect(await storedDelivery(fixture)).toEqual({});
+
+    // Omitting the CAS lets the engine derive the locked revision.
+    // see packages/engine/src/execution-discard.ts
+    const repaired = runCli(
+      ["workflow", "evidence", "--workflow", WORKFLOW_ID, "--reason", "record the missing block", "--file", payload, "--harness", fixture.harness],
+      { cwd: fixture.root, env: identityEnv() },
+    );
+    expect(repaired.exitCode, repaired.stdout).toBe(0);
+    expect(await storedDelivery(fixture)).toMatchObject({ compound: { outcome: "skipped" } });
+  }, 30_000);
+
+  test("a terminal repair refuses an explicit session reference without writing", async () => {
+    const fixture = await closedFixture("mstar-discard-terminal-session-ref");
+    await handBuiltDevelopmentTerminal(fixture);
+    const authority = await readExecutionAuthority(fixture.context);
+    const staleRef = encodeExecutionSessionRef({
+      storeId: authority.storeId,
+      epoch: authority.epoch,
+      workflowId: WORKFLOW_ID,
+      role: "coordinator",
+      sessionId: "coord-stale",
+    });
+    const payload = join(fixture.root, "session-ref-delivery.json");
+    writeJson(payload, { compound: { outcome: "skipped", reason: "must not write" } });
+
+    const refused = runCli(
+      ["workflow", "evidence", "--workflow", WORKFLOW_ID, "--reason", "record", "--session-ref", staleRef,
+        "--file", payload, "--harness", fixture.harness],
+      { cwd: fixture.root, env: identityEnv() },
+    );
+    expect(refused.exitCode).toBe(2);
+    expect(envelope(refused).code).toBe("command.invalid-input");
+    expect(envelope(refused).message).toContain("--session-ref");
+    expect(await storedDelivery(fixture)).toEqual({});
   }, 30_000);
 });
 

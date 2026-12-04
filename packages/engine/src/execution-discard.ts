@@ -309,6 +309,18 @@ export async function discardExecutionWorkflow(
     if (refusal !== undefined) throw new ExecutionError(refusal.code, refusal.message, refusal.details);
     const status = header.state.status as WorkflowLifecycleStatus;
     const now = new Date().toISOString();
+    // The rows this transaction disposes are the stop evidence: a terminal
+    // header holds no ACTIVE coordinator row to STOP, but every recorded
+    // coordinator session row is deleted with it, so the generated
+    // authorization names exactly those ids instead of claiming none.
+    // see packages/engine/src/execution-workflow.ts
+    const disposedSessionIds = (
+      tx.db
+        .prepare("select session_id from execution_sessions where workflow_id = ? order by bound_at, session_id")
+        .all(workflowId) as Array<{ session_id?: unknown }>
+    )
+      .map((row) => row.session_id)
+      .filter((sessionId): sessionId is string => typeof sessionId === "string");
     const discarded = {
       plans: countRows(tx, "select count(*) as n from execution_plans where workflow_id = ?", workflowId),
       sessions: countRows(tx, "select count(*) as n from execution_sessions where workflow_id = ?", workflowId),
@@ -333,16 +345,16 @@ export async function discardExecutionWorkflow(
     recordRootMembershipLoss(tx, { workflowId, now });
     tx.db.prepare("delete from execution_workflows where workflow_id = ?").run(workflowId);
     tx.db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
-    // A terminal header holds no ACTIVE coordinator row to stop, so the
-    // recovery-scope authorization is operator + reason, exactly as reopen
-    // records it.
+    // The authorization names the session rows this transaction disposed, so a
+    // stopped/failed workflow's discard never claims an empty stop list while
+    // deleting real coordinator rows.
     // see packages/engine/src/execution-workflow.ts
     const attestation = validateRecoveryAttestation(
       provisionRecoveryDocument({
         actor: callerSessionId,
         authorizationRef: operationId,
         attestedAt: now,
-        stoppedSessions: [],
+        stoppedSessions: disposedSessionIds.map((sessionId) => ({ sessionId, host: "local", state: "stopped" as const })),
       }),
     );
     const provenance: ExecutionReceiptRecovery = {
@@ -356,7 +368,7 @@ export async function discardExecutionWorkflow(
       resolvedFrom: [
         { path: "attestation.operator", source: `${attestation.operator.actor} (${attestation.operator.authorizationRef})` },
         { path: "attestation.attestedAt", source: attestation.attestedAt },
-        { path: "attestation.stoppedSessions", source: "none" },
+        { path: "attestation.stoppedSessions", source: disposedSessionIds.length === 0 ? "none" : disposedSessionIds.join(", ") },
       ],
       warnings: [],
       commitState: "committed",
@@ -494,8 +506,8 @@ export async function repairTerminalDeliveryEvidence(
   if (violations.length > 0) {
     throw new CoordinationError(
       "coordination.invalid-input",
-      "The supplied terminal delivery block is malformed: correct the file and rerun " +
-        "`mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>`.",
+      "the supplied delivery block is malformed; supply a valid 'compound' (and the optional 'merge') block and rerun " +
+        "`mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>`",
       { violations: violations.map((entry) => entry.message) },
     );
   }
@@ -571,7 +583,9 @@ export async function repairTerminalDeliveryEvidence(
       throw terminalEvidenceRefusal(
         "already-recorded",
         `workflow ${workflowId} already records ${overwritten.join(", ")}; a terminal delivery repair fills only absent ` +
-          "fields and never overwrites recorded evidence. Nothing was written.",
+          "fields and never overwrites recorded evidence. Remove the recorded field(s) from the payload and retry the " +
+          "same `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>` command with only the " +
+          "missing fields. Nothing was written.",
       );
     }
     // The repair is admissible only while the delivery block is the WHOLE gap:
