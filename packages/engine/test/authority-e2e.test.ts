@@ -32,7 +32,7 @@ const RUNNER = join(ROOT, "runner.ts");
 mkdirSync(HOME_DIR, { recursive: true });
 writeFileSync(GLOBAL_GIT_CONFIG, "");
 
-/** The environment every Git subprocess runs under: a fixture home and no user or system config. */
+/** The environment every Git subprocess runs under: a fixture home and no user or system config; see packages/engine/src/git-probe.ts. */
 const GIT_ENV: NodeJS.ProcessEnv = {
   ...process.env,
   HOME: HOME_DIR,
@@ -94,7 +94,7 @@ function commitAll(root: string, message: string): string {
   return git(root, "rev-parse", "HEAD");
 }
 
-/** A real repository whose tracked knowledge, spec and ADR documents live under declared roots. */
+/** A real repository whose tracked knowledge, spec and ADR documents live under declared roots; see packages/engine/src/documents.ts. */
 function repository(name: string): { context: StoreContext; root: string } {
   const root = realpathSync(mkdtempSync(join(ROOT, name)));
   const harnessDir = join(root, ".mstar");
@@ -110,7 +110,7 @@ function repository(name: string): { context: StoreContext; root: string } {
   return { context: { harnessDir }, root };
 }
 
-/** One production call in the isolated child process; its stdout is the JSON result. */
+/** One production call in the isolated child process; its stdout is the JSON result; see packages/engine/src/git-probe.ts. */
 function engine<T>(request: Record<string, unknown>): T {
   const output = execFileSync("bun", ["run", RUNNER, JSON.stringify(request)], {
     cwd: ROOT,
@@ -161,7 +161,7 @@ describe("direct document discovery", () => {
     expect(knowledgeOnly.map(({ path, title, sha256 }) => ({ path, title, sha256 }))).toEqual([
       { path: "docs/knowledge/authority.md", title: "Edited authority", sha256: after.sha256 },
     ]);
-    // Only the edited document left its admitted commit; both untouched roots still report it.
+    // Only the edited document left its admitted commit; both untouched roots still report it (see packages/engine/src/documents.ts).
     const untouched = engine<DocumentSummary[]>({
       op: "list",
       harnessDir: context.harnessDir,
@@ -197,13 +197,13 @@ describe("Git input pins", () => {
     expect(initial.pin.inputs[0]?.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(initial.check).toEqual({ state: "ok" });
 
-    // The pin reads the frozen blob: the working tree and later commits never invalidate it.
+    // The pin reads the frozen blob: the working tree and later commits never invalidate it (see packages/engine/src/git-input-pin.ts).
     write(root, spec, "# Architecture\n\nThe working tree moved on.\n");
     expect(engine<GitInputPinCheck>({ op: "verify", root, pin: initial.pin })).toEqual({ state: "ok" });
     const next = commitAll(root, "move the spec on");
     expect(engine<GitInputPinCheck>({ op: "verify", root, pin: initial.pin })).toEqual({ state: "ok" });
 
-    // Re-freezing the original admitted commit reproduces the original pin exactly.
+    // Re-freezing the original admitted commit reproduces the original pin exactly (see packages/engine/src/git-input-pin.ts).
     const refrozen = engine<{ pin: GitInputPin; check: GitInputPinCheck }>({
       op: "freeze",
       root,
@@ -224,7 +224,7 @@ describe("Git input pins", () => {
     expect(advanced.pin.inputs[0]?.sha256).not.toBe(initial.pin.inputs[0]?.sha256);
     expect(advanced.check).toEqual({ state: "ok" });
 
-    // The original commit/path with the later blob's hash must name the changed input.
+    // The original commit/path with the later blob's hash must name the changed input (see packages/engine/src/git-input-pin.ts).
     const mismatch = engine<GitInputPinCheck>({
       op: "verify",
       root,
