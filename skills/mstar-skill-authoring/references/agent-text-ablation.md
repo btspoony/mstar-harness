@@ -48,7 +48,7 @@ Without one of these the prose is the remaining copy: it stays, and the round re
 Keep the prose, and report a gap with its owner, when the stronger carrier is one of these:
 
 - **Advisory only** — the check reports and never fails.
-- **Predicate blind spot** — the matcher misses the requirement's shape. `hasRuleSignal` in `scripts/rule-duplication.ts` forms a duplicate group only for a line carrying a `NEVER` / `MUST` / `HARD` token or an all-uppercase line, so a standalone duplicated rule, or a duplicated block with no signal anywhere, is undetected and its prose is the only copy.
+- **Predicate blind spot** — the matcher misses the requirement's shape. `hasRuleSignal` in `scripts/rule-duplication.ts` forms a duplicate group only for a line carrying a `NEVER` / `MUST` / `HARD` token or an all-uppercase line, so a duplicated standalone rule with no signal, or a duplicated block with no signal anywhere, is undetected and its prose is the only copy.
 - **Not on the named path** — the check the text cites does not inspect this requirement. `mstar skill lint` runs the frontmatter, five-question and ephemeral-citation checks and nothing else, and `resolveAssetPath` in `packages/engine/src/skill-authoring.ts` formats a path without validating it, so asset-path guidance is unenforced there.
 - **Engine-owned table with an unproven duty** — the alias table and classifier (`RUNTIME_HEADING_ALIASES`, `classifySkillLint`) exist in `packages/engine/src/skill-authoring.ts`, but no probe covers alias acceptance or the duty to keep the table, its tests and the skill corpus in step, so the sentence naming that duty stays.
 
