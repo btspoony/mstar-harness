@@ -575,12 +575,13 @@ export const SCHEMA_VERSION_TABLE_SQL =
  * unsupported rather than upgraded, so this DDL carries the current shape
  * directly instead of replaying the historical ladder.
  *
- * It keeps the non-catalog semantics the retired migration 24 introduced:
- * `store_meta.legacy_input_retirement`, the archived
- * `execution_collaboration_intents_legacy` evidence table and the surviving
- * composite kinds (`residual-add`, `residual-close`, `issue-move`). Catalog
- * tables, the catalog revision counter, catalog bindings and catalog pins are
- * gone; a prepared plan freezes its inputs in `execution_inputs.input_pin_json`.
+ * It creates only the active execution authority, its current inputs and
+ * in-flight operation receipts, the derived `projection_*` tables, the host
+ * state the runtime requires and the `--discard-legacy` ledger, including the
+ * surviving composite kinds (`residual-add`, `residual-close`, `issue-move`).
+ * Collaboration domains (issues, milestones, projects, sync and the cutover
+ * fence) live in the collaboration lane and are never created here; a prepared
+ * plan freezes its inputs in `execution_inputs.input_pin_json`.
  */
 export const EXECUTION_BASE_SCHEMA_SQL = `
 create table store_meta(
@@ -592,135 +593,6 @@ create table store_meta(
   created_at text not null,
   activated_at text,
   legacy_input_retirement text check (legacy_input_retirement in ('started','complete'))
-);
-create table issue_counter(
-  id integer primary key check (id = 1),
-  next_value integer not null check (next_value > 0)
-);
-create table issues(
-  id text primary key,
-  project_id text not null,
-  title text not null,
-  kind text not null check (kind in ('bug','risk','improvement','request','decision','review-obligation')),
-  severity text not null check (severity in ('critical','high','medium','low','nit')),
-  disposition text not null default 'open' check (disposition in ('open','resolved','waived','duplicate','superseded','obsolete')),
-  impact text not null,
-  acceptance text not null,
-  owner text,
-  registered_at text,
-  closed_at text,
-  closure_note text,
-  created_at text not null,
-  updated_at text not null,
-  revision integer not null default 1,
-  provider text not null default 'local',
-  external_id text,
-  url text,
-  identity_key text not null unique,
-  milestone_id text references project_milestones(milestone_id)
-);
-create unique index issues_external_identity on issues(provider, external_id) where external_id is not null;
-create index issues_disposition on issues(project_id, disposition, severity);
-create index issues_milestone_disposition
-  on issues(project_id, milestone_id, disposition)
-  where milestone_id is not null;
-create trigger issues_milestone_project_insert
-before insert on issues
-when new.milestone_id is not null and not exists (
-  select 1 from project_milestones m
-  where m.milestone_id = new.milestone_id and m.project_id = new.project_id
-)
-begin
-  select raise(abort, 'milestone.project-mismatch');
-end;
-create trigger issues_milestone_project_update
-before update of project_id, milestone_id on issues
-when new.milestone_id is not null and not exists (
-  select 1 from project_milestones m
-  where m.milestone_id = new.milestone_id and m.project_id = new.project_id
-)
-begin
-  select raise(abort, 'milestone.project-mismatch');
-end;
-create table occurrences(
-  id integer primary key,
-  issue_id text not null references issues(id),
-  occurrence_key text not null unique,
-  source_kind text not null,
-  source_identity text not null,
-  root_cause_key text not null,
-  acceptance_key text not null,
-  location text not null,
-  observed_behavior text not null,
-  evidence_json text not null,
-  discovered_at text,
-  recorded_at text not null,
-  imported integer not null default 0 check (imported in (0, 1))
-);
-create index occurrences_issue_activity on occurrences(issue_id, discovered_at, id);
-create table relations(
-  from_issue text not null references issues(id),
-  relation text not null check (relation in ('related','blocks','duplicate-of','superseded-by')),
-  to_issue text not null references issues(id),
-  primary key (from_issue, relation, to_issue),
-  check (from_issue != to_issue),
-  check (relation != 'related' or from_issue < to_issue)
-);
-create table provenance(
-  id integer primary key,
-  issue_id text not null references issues(id),
-  kind text not null,
-  target text not null,
-  source_hash text not null,
-  legacy_project text,
-  legacy_bucket text,
-  legacy_entry_id text,
-  legacy_json text,
-  imported_at text,
-  origin text not null default 'scoped' check (origin in ('scoped','unscoped'))
-);
-create index provenance_lookup on provenance(kind, target, issue_id);
-create table issue_transitions(
-  id integer primary key,
-  issue_id text not null references issues(id),
-  from_disposition text not null,
-  to_disposition text not null,
-  actor text,
-  occurred_at text,
-  recorded_at text not null,
-  reason text not null,
-  evidence_json text not null,
-  imported integer not null default 0 check (imported in (0, 1)),
-  issue_revision integer not null
-);
-create table issue_project_moves(
-  id integer primary key,
-  issue_id text not null references issues(id),
-  from_project_id text not null,
-  to_project_id text not null,
-  actor text not null,
-  reason text not null,
-  occurred_at text not null,
-  recorded_at text not null,
-  issue_revision integer not null
-);
-create index issue_project_moves_issue on issue_project_moves(issue_id, id);
-create table store_operations(
-  operation_id text primary key,
-  request_hash text not null,
-  result_json text not null,
-  committed_at text not null
-);
-create table migration_receipts(
-  id integer primary key,
-  manifest_hash text not null unique,
-  phase text not null check (phase in ('applied','activated','retired')),
-  manifest_json text not null,
-  mapping_json text not null,
-  source_counts_json text not null,
-  applied_at text not null,
-  activated_at text,
-  retired_at text
 );
 create table projection_meta(
   id integer primary key check (id = 1),
@@ -861,94 +733,6 @@ create table execution_operations(
   committed_at text not null,
   primary key (epoch, operation_id)
 );
-create table execution_migrations(
-  manifest_id text primary key,
-  manifest_hash text not null,
-  phase text not null check (phase in ('staged','active','retired','aborted')),
-  manifest_json text not null,
-  activation_receipt_json text,
-  retirement_json text,
-  created_at text not null,
-  updated_at text not null,
-  coverage_json text
-);
-create table project_roadmaps(
-  project_id text primary key,
-  project_kind text not null default 'project' check (project_kind = 'project'),
-  content_markdown text not null,
-  content_hash text not null,
-  revision integer not null check (revision > 0),
-  updated_at text not null
-);
-create table project_milestones(
-  milestone_id text primary key not null,
-  project_id text not null,
-  project_kind text not null default 'project' check (project_kind = 'project'),
-  name text not null check (length(trim(name)) > 0),
-  status text not null default 'planned'
-    check (status in ('planned','active','delivered','dropped')),
-  ordinal integer not null check (typeof(ordinal) = 'integer' and ordinal >= 0),
-  revision integer not null default 1 check (revision > 0),
-  created_at text not null,
-  updated_at text not null,
-  effort_sessions integer check (
-    effort_sessions is null or
-    (typeof(effort_sessions) = 'integer' and effort_sessions >= 1)
-  )
-);
-create index project_milestones_order
-  on project_milestones(project_id, ordinal, milestone_id);
-create trigger project_milestones_identity_immutable
-before update of milestone_id, project_id on project_milestones
-when new.milestone_id != old.milestone_id or new.project_id != old.project_id
-begin
-  select raise(abort, 'milestone.identity-immutable');
-end;
-create table project_bindings(
-  project_id text primary key,
-  provider text not null,
-  workspace text not null,
-  team text not null,
-  remote_project text not null,
-  revision integer not null,
-  updated_at text not null
-);
-create unique index project_bindings_remote on project_bindings(provider, workspace, remote_project);
-create table issue_sync_state(
-  binding_id text not null,
-  direction text not null,
-  local_id text not null references issues(id),
-  external_id text,
-  item_state text not null check (item_state in ('unbound','pending','applied','failed','skipped')),
-  last_remote_updated_at text,
-  last_error text,
-  last_skip_reason text,
-  revision integer not null,
-  updated_at text not null,
-  pending_target text,
-  last_request_hash text,
-  last_kind_label text,
-  primary key (binding_id, direction, local_id)
-);
-create unique index issue_sync_state_external on issue_sync_state(binding_id, direction, external_id) where external_id is not null;
-create index issue_sync_state_last_error on issue_sync_state(binding_id, updated_at desc, revision desc) where last_error is not null;
-create table sync_cursor(
-  binding_id text not null,
-  direction text not null,
-  cursor text not null,
-  updated_at text not null,
-  primary key (binding_id, direction)
-);
-create table sync_runs(
-  binding_id text not null,
-  direction text not null,
-  run_id text not null,
-  holder_pid integer not null,
-  holder_host text not null,
-  started_at text not null,
-  reason text not null,
-  primary key (binding_id, direction)
-);
 create table dsh_ledger_events(
   seq_rowid integer primary key autoincrement,
   workflow_id text not null,
@@ -993,19 +777,6 @@ create table dsh_status_emissions(
   payload_json text not null,
   primary key(session_id, cwd)
 );
-create table collaboration_cutover(
-  id integer primary key check (id = 1),
-  manifest_id text not null,
-  manifest_digest text not null,
-  source_store_id text not null,
-  source_epoch integer not null,
-  source_schema_version integer not null,
-  source_revision integer not null,
-  target_store_id text not null,
-  target_epoch integer not null,
-  backup_path text not null,
-  fenced_at text not null
-);
 create table execution_collaboration_intents(
   execution_store_id text not null,
   execution_epoch integer not null check (execution_epoch > 0),
@@ -1031,31 +802,6 @@ create table execution_collaboration_intents(
 create unique index execution_collaboration_intents_pending_plan
   on execution_collaboration_intents(execution_epoch, workflow_id, plan_id)
   where phase = 'prepared' and plan_id is not null;
-create table execution_collaboration_intents_legacy(
-  execution_store_id text not null,
-  execution_epoch integer not null check (execution_epoch > 0),
-  operation_id text not null,
-  kind text not null,
-  request_hash text not null,
-  workflow_id text,
-  plan_id text,
-  actor text not null,
-  expected_token text not null,
-  reserved_revision integer not null check (reserved_revision > 0),
-  target_json text not null,
-  frozen_payload text not null,
-  phase text not null check (phase in ('prepared','declined','confirmed')),
-  receipt_json text,
-  cause_code text,
-  cause_message text,
-  cause_details_json text,
-  created_at text not null,
-  updated_at text not null,
-  archived_at text not null,
-  primary key (execution_store_id, execution_epoch, operation_id)
-);
-create index execution_collaboration_intents_legacy_kind_phase
-  on execution_collaboration_intents_legacy(kind, phase);
 create table legacy_input_retirement(
   from_path text primary key,
   kind text not null check (kind in ('project-register','status','workflow-snapshot','iteration-index')),
@@ -1076,7 +822,6 @@ values (
   0,
   strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 );
-insert into issue_counter(id, next_value) values (1, 1);
 insert into execution_meta(id, protocol_version, authority_state, revision, root_updated_at)
 values (1, 1, 'legacy', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 insert into projection_meta(id, generation, format_version, source_set_hash, built_at, checked_at, freshness, last_error_json)
@@ -1132,20 +877,18 @@ export function readExecutionReservationRowsSync(
 
 /** Ordered immutable migrations. Never mutate an applied entry - append only. */
 export const MIGRATIONS: readonly Migration[] = [
-  { version: 1, name: "execution-base", sql: EXECUTION_BASE_SCHEMA_SQL },
+  { version: 1, name: "execution-base-active-only", sql: EXECUTION_BASE_SCHEMA_SQL },
 ];
 
 /**
- * The authority tables the single base schema always creates. Recovery and
- * backup verification treat these as REQUIRED: a SQLite-consistent image that
- * lacks one of them is not a recovery point, because restoring it would delete
- * live rows of a table it cannot restore (for example a prepared composite
+ * The authority tables the single base schema always creates. Backup
+ * verification treats these as REQUIRED: a SQLite-consistent image that lacks
+ * one of them is not a recovery point, because restoring it would delete live
+ * rows of a table it cannot restore (for example a prepared composite
  * reservation).
  */
 export const BASE_AUTHORITY_TABLE_NAMES = [
   "store_meta",
-  "store_operations",
-  "migration_receipts",
   "legacy_input_retirement",
   "execution_meta",
   "execution_workflows",
@@ -1156,8 +899,6 @@ export const BASE_AUTHORITY_TABLE_NAMES = [
   "execution_inputs",
   "execution_operations",
   "execution_collaboration_intents",
-  "execution_collaboration_intents_legacy",
-  "execution_migrations",
   "dsh_ledger_events",
   "dsh_accepted_identities",
   "dsh_scan_bounds",
@@ -1180,7 +921,6 @@ const EXECUTION_TABLE_NAMES = [
   "execution_integration_leases",
   "execution_inputs",
   "execution_operations",
-  "execution_migrations",
 ] as const;
 
 /** SHA-256 of the compiled migration SQL - what every applied row must match. */
@@ -2214,15 +1954,28 @@ export function syncDirectoryEntry(dir: string): void {
  * the real barrier cause is preserved and only the facts this boundary actually
  * established are stated.
  */
-function publicationBarrierRefusal(error: unknown, dbPath: string): StoreError {
+function publicationBarrierRefusal(
+  error: unknown,
+  dbPath: string,
+  published: { authorityState: "active" | "staged"; legacyInputRetirement: "started" | null },
+): StoreError {
   const cause = publicationCause(error);
+  const state =
+    published.authorityState === "active"
+      ? "complete and ACTIVE"
+      : published.legacyInputRetirement === "started"
+        ? "complete but STAGED, with its legacy-input retirement recorded as started and not yet complete"
+        : "complete but STAGED, and its execution authority is not active yet";
   return new StoreError(
     "store.publication-barrier-failed",
-    `The store at ${dbPath} is complete and ACTIVE and was neither rolled back nor removed; this attempt's own ` +
+    `The store at ${dbPath} is ${state} and was neither rolled back nor removed; this attempt's own ` +
       `staging name is retained beside it as a fallback reference to those same bytes. ` +
       `The synchronization of its containing directory entry failed (${cause}), so that name is not CONFIRMED ` +
       `durable: a power loss could lose it. Directory synchronization (open + fsync) is a platform/filesystem ` +
-      `capability; resolve that condition on the control root's filesystem.`,
+      `capability; resolve that condition on the control root's filesystem.` +
+      (published.authorityState === "active"
+        ? ""
+        : ` Then resume the discard with "mstar store init --discard-legacy --harness <control-root>".`),
     { path: dbPath, published: true, barrier: "creation", cause },
   );
 }
@@ -2230,9 +1983,9 @@ function publicationBarrierRefusal(error: unknown, dbPath: string): StoreError {
 /**
  * Create-only initialization for a genuinely empty workspace (contract §2).
  *
- * The complete store - every migration, the shared metadata and the ACTIVE
- * epoch-1 authority flip in ONE transaction - is built in a private staging
- * file beside the canonical path and only then PUBLISHED there with a single
+ * The complete store - every migration, the shared metadata and the
+ * ACTIVE-or-STAGED epoch-1 authority flip in ONE transaction - is built in a
+ * private staging file beside the canonical path and only then PUBLISHED there with a single
  * create-only hard link. The canonical path therefore never names a
  * half-built store: it is either absent, or a complete, committed,
  * self-contained database. That removes the first-creator window an observer
@@ -2250,11 +2003,12 @@ function publicationBarrierRefusal(error: unknown, dbPath: string): StoreError {
  * corrupt, because none was created. After the link, a failed DIRECTORY
  * SYNCHRONIZATION reports `store.publication-barrier-failed`: the store is
  * published and complete but its name is not confirmed durable, so the
- * attempt's staging name is RETAINED as the fallback reference to those bytes.
- * After a successful barrier, a failed handle acquisition reports
- * `store.created-handle-failed`: the PARTIAL outcome that it is - the store is
- * created, activated and retained - with the real cause and the supported
- * same-entry continuation.
+ * attempt's staging name is RETAINED as the fallback reference to those bytes;
+ * the refusal names the authority state and retirement status actually
+ * published (a discard initializes a STAGED store). After a successful
+ * barrier, a failed handle acquisition reports `store.created-handle-failed`:
+ * the PARTIAL outcome that it is - the store is created and retained - with the
+ * real cause and the supported same-entry continuation.
  */
 export async function initializeStore(
   context: StoreContext,
@@ -2384,7 +2138,10 @@ export async function initializeStore(
   try {
     syncDirectoryEntry(dirname(dbPath));
   } catch (error) {
-    throw publicationBarrierRefusal(error, dbPath);
+    throw publicationBarrierRefusal(error, dbPath, {
+      authorityState: options.authorityState === "staged" ? "staged" : "active",
+      legacyInputRetirement: options.legacyInputRetirement ?? null,
+    });
   }
   removeStagingFiles(stagingPath);
   // The store is now committed, complete, ACTIVE and durable at the canonical
@@ -2399,9 +2156,13 @@ export async function initializeStore(
     const causeCode = error instanceof StoreError ? error.code : "";
     throw new StoreError(
       "store.created-handle-failed",
-      `The store was created, activated and published at ${dbPath}, but this attempt could not open its handle ` +
+      `The store was created and published at ${dbPath}, but this attempt could not open its handle ` +
         `afterwards (${cause}). The published store is complete and was NOT modified, rolled back or removed. ` +
-        `Rerunning "mstar store init" here refuses create-only. Retry this command once the condition clears.`,
+        (options.authorityState === "staged" || options.legacyInputRetirement === "started"
+          ? `Retry the same discard with "mstar store init --discard-legacy --harness <control-root>"; ` +
+            `it resumes the staged store and its recorded retirement.`
+          : `Open and validate the published store with "mstar status validate"; ` +
+            `rerunning create-only "mstar store init" here refuses.`),
       { path: dbPath, published: true, cause, causeCode },
     );
   }

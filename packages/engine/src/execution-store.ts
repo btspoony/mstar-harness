@@ -1245,8 +1245,9 @@ export function withExecutionTransaction<T>(
         throw new ExecutionError(
           "execution.not-active",
           `the store at ${dbPath} predates the execution schema (migration ${handle.schemaVersion} applied). ` +
-            `There is no execution authority to transact against \u2014 upgrade the store and initialize the execution domain ` +
-            `before writing execution state; nothing was written.`,
+            `There is no execution authority to transact against \u2014 a store written by another build is never upgraded: ` +
+            `recover work items from Git and collaboration and initialize a fresh execution store before writing ` +
+            `execution state; nothing was written.`,
         );
       }
       handle.db.exec("begin immediate");
@@ -1730,7 +1731,6 @@ function assertExecutionDomainEmpty(db: StoreDb, meta: ExecutionMeta): void {
     "execution_integration_leases",
     "execution_inputs",
     "execution_operations",
-    "execution_migrations",
   ];
   for (const table of tables) {
     const row = db.prepare(`select count(*) as n from ${table}`).get() as { n?: unknown } | undefined;

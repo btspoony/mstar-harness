@@ -738,7 +738,7 @@ describe("read envelope and transaction", () => {
     await expect(withStoreRead(context, queryDashboard("issues"))).rejects.toMatchObject({ code: "collaboration.not-active" });
   });
 
-  test("a store without the projection schema refuses with the upgrade path", async () => {
+  test("a store without the projection schema refuses with the fresh-store recovery", async () => {
     const { context } = await workspace("pre-projection-");
     await withExecutionWrite(context, (db) => {
       for (const table of [
@@ -754,7 +754,7 @@ describe("read envelope and transaction", () => {
     });
     const failure = await withStoreRead(context, queryDashboard("workflows")).catch((error: unknown) => error);
     expect(failure).toMatchObject({ code: "projection.schema-outdated" });
-    expect((failure as Error).message).toContain("mstar store upgrade --operator <name>");
+    expect((failure as Error).message).toContain("initialize a fresh execution store");
     expect(await withStoreRead(context, queryDashboard("issues"))).toMatchObject({ data: { total: 0 } });
   });
 

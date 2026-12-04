@@ -81,7 +81,6 @@ const EXECUTION_TABLES = [
   "execution_integration_leases",
   "execution_inputs",
   "execution_operations",
-  "execution_migrations",
 ];
 
 type Row = Record<string, unknown>;
@@ -284,15 +283,6 @@ describe("execution-schema: the fresh base schema", () => {
         ).toThrow();
         expect(() => handle.db.prepare("update execution_meta set authority_state = 'active-ish' where id = 1").run()).toThrow();
         expect(() => handle.db.prepare("update execution_meta set protocol_version = 2 where id = 1").run()).toThrow();
-        // Migration provenance uses the closed phase set.
-        expect(() =>
-          handle.db
-            .prepare(
-              "insert into execution_migrations(manifest_id, manifest_hash, phase, manifest_json, created_at, updated_at) " +
-                "values ('m-1', 'manifest-hash', 'half', ?, ?, ?)",
-            )
-            .run("{}", TS, TS),
-        ).toThrow();
       } finally {
         handle.close();
       }

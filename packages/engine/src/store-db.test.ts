@@ -370,44 +370,30 @@ describe("store-db L2 fix round", () => {
     }
   });
 
-  test("migration-1 forbids self-edges, sorts related endpoints, and constrains imported 0/1", async () => {
+  test("migration-1 keeps the execution key and phase guards", async () => {
     const dir = mkdtempSync(join(ROOT, "invariants-"));
     const handle = await initializeStore({ harnessDir: dir });
-    handle.db
-      .prepare(
-        "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key)" +
-          " values ('I-000001', 'p', 't', 'bug', 'high', 'i', 'a', '2026-09-18T00:00:00.000Z', '2026-09-18T00:00:00.000Z', 'k1')",
-      )
-      .run();
-    handle.db
-      .prepare(
-        "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key)" +
-          " values ('I-000002', 'p', 't', 'bug', 'high', 'i', 'a', '2026-09-18T00:00:00.000Z', '2026-09-18T00:00:00.000Z', 'k2')",
-      )
-      .run();
-    expect(() =>
-      handle.db
-        .prepare("insert into relations(from_issue, relation, to_issue) values ('I-000001', 'blocks', 'I-000001')")
-        .run(),
-    ).toThrow();
-    expect(() =>
-      handle.db
-        .prepare("insert into relations(from_issue, relation, to_issue) values ('I-000002', 'related', 'I-000001')")
-        .run(),
-    ).toThrow();
-    handle.db
-      .prepare("insert into relations(from_issue, relation, to_issue) values ('I-000001', 'related', 'I-000002')")
-      .run();
-    expect(() =>
+    try {
       handle.db
         .prepare(
-          "insert into occurrences(issue_id, occurrence_key, source_kind, source_identity, root_cause_key," +
-            " acceptance_key, location, observed_behavior, evidence_json, recorded_at, imported) values" +
-            " ('I-000001', 'ok1', 'test', 's', 'rc', 'ac', 'loc', 'ob', '[]', '2026-09-18T00:00:00.000Z', 2)",
+          "insert into execution_workflows(workflow_id, revision, state_json, created_at, updated_at)" +
+            " values ('wf-1', 1, '{}', '2026-09-18T00:00:00.000Z', '2026-09-18T00:00:00.000Z')",
         )
-        .run(),
-    ).toThrow();
-    handle.close();
+        .run();
+      expect(() =>
+        handle.db
+          .prepare(
+            "insert into execution_plans(workflow_id, plan_id, revision, ordinal, state_json, coordination_json)" +
+              " values ('wf-1', 'p-1', 0, 0, '{}', '{}')",
+          )
+          .run(),
+      ).toThrow();
+      expect(() =>
+        handle.db.prepare("insert into execution_collaboration_intents_legacy default values").run(),
+      ).toThrow();
+    } finally {
+      handle.close();
+    }
   });
 });
 /* ------------------------------------------------------------------------ *
@@ -426,13 +412,10 @@ describe("store-db read-open converges across the writer-close window", () => {
   // writer close and the read opens it deterministically enough to make a
   // regression (a single-shot open) fail instead of flaking; without it the
   // read happens to succeed and the case would prove nothing.
-  /** A store with one committed issue, so convergence is proven by a real read. */
+  /** A store with one committed row, so convergence is proven by a real read. */
   const seedStoreWithIssue = async (dir: string): Promise<void> => {
     const writer = await initializeStore({ harnessDir: dir });
-    writer.db.prepare(
-      "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key)" +
-        " values ('I-000901', 'p', 'window issue', 'bug', 'high', 'i', 'a', '2026-09-18T00:00:00.000Z', '2026-09-18T00:00:00.000Z', 'read-open-window')",
-    ).run();
+    writer.db.prepare("update store_meta set revision = 1 where id = 1").run();
     writer.close();
   };
 
@@ -444,7 +427,7 @@ describe("store-db read-open converges across the writer-close window", () => {
     expect(reader.epoch).toBe(1);
     expect(reader.schemaVersion).toBe(MIGRATIONS.length);
     // Convergence is a real readable store, not merely an opened handle.
-    expect(reader.db.prepare("select title from issues where id = 'I-000901'").get()).toEqual({ title: "window issue" });
+    expect(reader.db.prepare("select revision from store_meta where id = 1").get()).toEqual({ revision: 1 });
     reader.close();
   });
 
@@ -454,7 +437,7 @@ describe("store-db read-open converges across the writer-close window", () => {
       await seedStoreWithIssue(dir);
       Bun.gc(false);
       const reader = await openStore({ harnessDir: dir }, "read");
-      expect(reader.db.prepare("select count(*) as n from issues").get()).toEqual({ n: 1 });
+      expect(reader.db.prepare("select count(*) as n from store_meta").get()).toEqual({ n: 1 });
       reader.close();
     }
   });
@@ -705,16 +688,11 @@ try {
     // The published store is complete and holds real domain state: a real row
     // written through a write-open survives into a fresh read-only open.
     const writer = await openStore({ harnessDir: dir }, "write");
-    writer.db
-      .prepare(
-        "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key)" +
-          " values ('I-000001', 'p', 'race issue', 'bug', 'high', 'impact', 'acceptance', 'now', 'now', 'race-issue')",
-      )
-      .run();
+    writer.db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
     writer.close();
     const reader = await openStore({ harnessDir: dir }, "read");
     try {
-      expect(reader.db.prepare("select title from issues where id = 'I-000001'").get()).toEqual({ title: "race issue" });
+      expect(reader.db.prepare("select revision from store_meta where id = 1").get()).toEqual({ revision: 1 });
       expect(reader.db.prepare("select authority_state from store_meta where id = 1").get()).toEqual({ authority_state: "active" });
       expect(reader.db.prepare("select authority_state from execution_meta where id = 1").get()).toEqual({ authority_state: "active" });
     } finally {
@@ -829,30 +807,26 @@ try {
     );
     competitorDone.resolve();
     await competitor;
-    // The partial outcome is disclosed as one: created, activated, published -
+    // The partial outcome is disclosed as one: created and published -
     // and this attempt's handle acquisition failed on the real busy path -
     // with the actual cause and the supported continuation.
     expect(refusal).toMatchObject({ code: "store.created-handle-failed" });
     const message = refusal instanceof Error ? refusal.message : "";
-    expect(message).toContain("created, activated and published");
+    expect(message).toContain("created and published");
     expect(message).toContain("NOT modified, rolled back or removed");
     expect(message).toMatch(/store\.busy|bounded wait/);
     expect(message).toContain("create-only");
+    expect(message).toContain("mstar status validate");
     // The published image survives intact: a complete ACTIVE store that real
     // domain writes survive into.
     const writer = await openStore({ harnessDir: dir }, "write");
-    writer.db
-      .prepare(
-        "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key)" +
-          " values ('I-000001', 'p', 'partial outcome', 'bug', 'high', 'impact', 'acceptance', 'now', 'now', 'partial-outcome')",
-      )
-      .run();
+    writer.db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
     writer.close();
     const reader = await openStore({ harnessDir: dir }, "read");
     try {
       expect(reader.epoch).toBe(1);
       expect(reader.schemaVersion).toBe(MIGRATIONS.length);
-      expect(reader.db.prepare("select title from issues where id = 'I-000001'").get()).toEqual({ title: "partial outcome" });
+      expect(reader.db.prepare("select revision from store_meta where id = 1").get()).toEqual({ revision: 1 });
       expect(reader.db.prepare("select authority_state from store_meta where id = 1").get()).toEqual({ authority_state: "active" });
     } finally {
       reader.close();
@@ -954,18 +928,52 @@ describe("store-db publication makes the canonical directory entry durable", () 
 
     // The published store keeps its committed native data.
     const writer = await openStore({ harnessDir: dir }, "write");
-    writer.db
-      .prepare(
-        "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key)" +
-          " values ('I-000001', 'p', 'barrier survivor', 'bug', 'high', 'impact', 'acceptance', 'now', 'now', 'barrier-survivor')",
-      )
-      .run();
+    writer.db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
     writer.close();
     const reader = await openStore({ harnessDir: dir }, "read");
     try {
-      expect(reader.db.prepare("select title from issues where id = 'I-000001'").get()).toEqual({ title: "barrier survivor" });
+      expect(reader.db.prepare("select revision from store_meta where id = 1").get()).toEqual({ revision: 1 });
     } finally {
       reader.close();
+    }
+  }, 60_000);
+
+  test("a staged discard init reports its published authority and unfinished retirement", async () => {
+    const dir = mkdtempSync(join(ROOT, "barrier-staged-"));
+    const storePath = join(dir, "store.db");
+    const instrument = failDirectoryBarriers();
+    let refusal: unknown;
+    try {
+      refusal = await initializeStore(
+        { harnessDir: dir },
+        { authorityState: "staged", legacyInputRetirement: "started" },
+      ).then(
+        () => null,
+        (error) => error,
+      );
+    } finally {
+      instrument.restore();
+    }
+    expect(refusal).toMatchObject({
+      code: "store.publication-barrier-failed",
+      details: { path: storePath, published: true, barrier: "creation" },
+    });
+    const message = refusal instanceof Error ? refusal.message : "";
+    // The refusal names the state the publication actually has - a discard
+    // initializes a STAGED store - never the ACTIVE state of the plain path.
+    expect(message).toContain("STAGED");
+    expect(message).toContain("retirement recorded as started");
+    expect(message).not.toContain("ACTIVE");
+    expect(message).toContain("mstar store init --discard-legacy");
+    // The published bytes are the staged store the refusal named.
+    const db = new DatabaseSync(storePath, { readOnly: true });
+    try {
+      expect(db.prepare("select authority_state, legacy_input_retirement from store_meta where id = 1").get()).toEqual({
+        authority_state: "staged",
+        legacy_input_retirement: "started",
+      });
+    } finally {
+      db.close();
     }
   }, 60_000);
 });
