@@ -147,7 +147,8 @@ describe('engine-status store — pre-activation refusal with public recovery', 
     expect(read.kind).toBe('unavailable')
     if (read.kind !== 'unavailable') throw new Error('unreachable')
     expect(read.reason).toContain('mstar store init')
-    expect(read.reason).toContain('mstar store upgrade')
+    expect(read.reason).toContain('mstar store init --discard-legacy')
+    expect(read.reason).not.toContain('mstar store upgrade')
 
     const written = updateWorkflowSessionBinding(harnessDir, 's', '/proj/a', { excludedBeforeSeq: 1 })
     expect(written.kind).toBe('degraded')
