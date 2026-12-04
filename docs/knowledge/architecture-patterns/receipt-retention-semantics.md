@@ -48,16 +48,18 @@ The lifecycle end is the only bound; each terminal mutation keeps exactly its ow
    (`workflow.discard-not-terminal` / `workflow.discard-composite-open`). The promotion check applies
    to `completed` only and reads just the minimum stored facts the close already wrote — never the Git
    merge proof, and never the other rows the delete takes:
-   - `delivery_kind: development` — the delivery branch anchor, `branch.target` and a stored
-     `delivery.compound` are present; the optional `delivery.merge` member is not demanded and no Git
-     proof is re-run.
-   - `delivery_kind: verification/report-only` — a non-empty recorded `completion_policy`.
-   - any other or absent kind — the kind itself is the missing fact: the close tolerated an undeclared
-     legacy terminal header, discard will not delete an undeclared lifecycle.
-   - every plan row — status `Done`, plus a stored `completion` record carrying `qc` and `acceptance`
-     when the header is an iteration or the kind is `verification/report-only`.
-   - `failed`/`stopped` — no promotion evidence at all: only the terminal status, no registry residue
-     and no prepared composite are required.
+   - **plan header, `delivery_kind: development`** — the delivery branch anchor, `branch.target` and a
+     stored `delivery.compound` are present; the optional `delivery.merge` member is not demanded and
+     no Git proof is re-run. Rows need only status `Done`.
+   - **plan header, `delivery_kind: verification/report-only`** — a non-empty recorded
+     `completion_policy`; every row is `Done` with a stored `completion` record carrying `qc` and
+     `acceptance`.
+   - **plan header, any other or absent kind** — the kind itself is the missing fact: the close
+     tolerated an undeclared legacy terminal header, discard will not delete an undeclared lifecycle.
+   - **iteration header** — no `delivery_kind` and no delivery fact are required; every plan row is
+     `Done` with the same `qc`/`acceptance` completion record.
+   - **`failed`/`stopped`** — no promotion evidence at all: only the terminal status, no registry
+     residue and no prepared composite are required.
 
    These checks are the stored minimum, not a preservation guarantee. A successful discard proves
    those facts were present, not that every deleted byte was independently proven promoted: the
