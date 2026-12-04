@@ -6,7 +6,7 @@ import {
   PLAN_PARALLELISM_VALUES,
   WORKFLOW_COMPOUND_OUTCOMES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES,
   adoptTerminalWorkflow, createFsStore, decodeExecutionSessionRef, derivePlanRegistration,
-  executionContextFor, mutateExecutionWorkflow, readExecutionAuthority, readInactiveCoordinatorSessions,
+  discardExecutionWorkflow, executionContextFor, mutateExecutionWorkflow, readExecutionAuthority, readInactiveCoordinatorSessions,
   registerShippedExecution,
   reopenExecutionWorkflow, resolveProcessHarnessDir, setArtifactStore,
   type ActivationAttestation,
@@ -244,6 +244,28 @@ async function workflowRefusedNext(
   const workflow = typeof details?.workflow_id === "string" && details.workflow_id !== ""
     ? details.workflow_id
     : typeof addressedWorkflow === "string" && addressedWorkflow !== "" ? addressedWorkflow : "<workflow-id>";
+  // The discard's own refusals: each names a different recovery surface, and
+  // none of them is a generic retry of the same verb.
+  // see packages/engine/src/execution-discard.ts (discardRefusal)
+  if (code === "workflow.discard-not-terminal") {
+    return scopedNext([["mstar", "status", "workflow-close", "--workflow", workflow, "--reason", "<text>"]], call);
+  }
+  if (code === "workflow.discard-promotion-missing") {
+    const missing = Array.isArray(details?.missing) ? details.missing.filter((entry): entry is string => typeof entry === "string") : [];
+    // A row gap continues at that row; a delivery gap is recorded as evidence.
+    if (missing.some((entry) => entry.startsWith("plans["))) {
+      return scopedNext([["mstar", "plan", "show", "--workflow", workflow, "--plan", "<plan-id>"]], call);
+    }
+    return scopedNext([["mstar", "workflow", "evidence", "--workflow", workflow, "--file", "<absolute-json>"]], call);
+  }
+  if (code === "workflow.discard-composite-open") {
+    const prepared = Array.isArray(details?.prepared_operations)
+      ? details.prepared_operations.filter((entry): entry is string => typeof entry === "string")
+      : [];
+    return scopedNext([["mstar", "store", "composite-abandon", "--operation", prepared[0] ?? "<operation-id>",
+      "--operator", "<name>", "--reason", "<text>"]], call);
+  }
+  if (code === "workflow.discard-unknown") return undefined;
   const evidenceArgv = (verb: "evidence" | "execution-policy"): string[][] =>
     [["mstar", "workflow", verb, "--workflow", workflow, "--file", "<absolute-json>"]];
   if (code === "workflow.reopen-completed") {
@@ -349,7 +371,11 @@ async function workflowRefusedNext(
       ...(call.attestation === undefined ? [] : ["--attestation", call.attestation])]], call);
   }
   if (code === "execution.header-revision-conflict") {
-    return scopedNext([["mstar", "workflow", "adopt-terminal", "--workflow", workflow, "--reason", "<text>"]], call);
+    // Both terminal-header verbs take the same positive revision CAS; the retry
+    // that drops it lets the guard derive the current revision.
+    return scopedNext([id === "workflow.discard"
+      ? ["mstar", "workflow", "discard", "--workflow", workflow, "--reason", "<text>"]
+      : ["mstar", "workflow", "adopt-terminal", "--workflow", workflow, "--reason", "<text>"]], call);
   }
   if (code === "collaboration.mode-unavailable") return undefined;
   // A running lifecycle's token is published; a terminal header's is not, so the
@@ -404,7 +430,15 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
     : adoptionRefusal === "self-settlement"
         ? "Run the adoption from a distinct operator identity — an acquired session id other than the ACTIVE holder row this " +
           "adoption settles; the settlement must come from an observer other than the identity being settled."
-        : code === "workflow.register.title-constraint"
+        : code.startsWith("workflow.discard-")
+          ? code === "workflow.discard-not-terminal"
+            ? "Finish the lifecycle through `mstar status workflow-close --workflow <id> --reason <text>`, then retry the discard once the header is terminal and unregistered."
+            : code === "workflow.discard-promotion-missing"
+              ? "Record the promotion facts the refusal names: `mstar workflow evidence --workflow <id> --file <absolute-json>` for the delivery block, or complete an unfinished row through the ordinary plan operation."
+              : code === "workflow.discard-composite-open"
+                ? "Abandon each listed prepared composite operation through `mstar store composite-abandon --operation <id> --operator <name> --reason <text>`, then retry the discard."
+                : "No execution header remains under that id: an identical retry of a committed discard replays its recorded receipt, and a different operation id has nothing to remove. Confirm the id with `mstar status validate`."
+          : code === "workflow.register.title-constraint"
           ? "Use the title in the selected plan document's H1, or correct that document before registering."
           : code === "execution.header-revision-conflict"
             ? "Run `mstar status validate` and retry with its current header revision, or omit --expect to derive the current revision inside the guarded transaction."
@@ -716,6 +750,22 @@ function makeDefinition(
             "authorizationRef = the replay id, empty stops because nothing is revoked). A supplied document is SELF-REPORTED " +
             "operator authorization — structure is validated, host liveness is not",
         },
+      ]),
+    } : {}),
+    ...(id === "workflow.discard" ? {
+      requirements: (["cli", "mcp"] as const).flatMap((route) => [
+        {
+          name: "expect",
+          ownership: "caller" as const,
+          route,
+          required: false,
+          tokenKind: "revision" as const,
+          constraint:
+            "optional positive terminal header revision CAS; `mstar status validate` lists that closed header as an identity row " +
+            "(id, status, revision), and when omitted the engine derives the current addressed revision inside the discard transaction",
+        },
+        { name: "operation", ownership: "caller" as const, route, required: false, constraint: "optional replay identifier; when omitted, one operation id is generated for this invocation" },
+        { name: "reason", ownership: "caller" as const, route, required: true, constraint: "recorded with the discard: the operator-facing justification for the irreversible delete, never generated from the request" },
       ]),
     } : {}),
     cli: {
@@ -1174,6 +1224,49 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
         operation: "Optional idempotency/replay id; when omitted one id is generated for this invocation.",
         reason: "Required. Why the terminal lifecycle is reopened; recorded with the transition as the operator-facing justification.",
         attestation: "Optional explicit override: an absolute JSON path to the operator's recovery-scope document (version, attestedAt, operator.actor, operator.authorizationRef and a stoppedSessions array, possibly empty; consumers is optional and ignored). When omitted the reopen generates that document from its own recorded facts. A supplied document is SELF-REPORTED operator authorization — the structure is validated, host liveness is never verified.",
+      },
+    ),
+    makeDefinition(
+      "workflow.discard",
+      "Discard one terminal workflow's execution rows. The header must be completed, failed or stopped and must have left the ACTIVE registry; a completed lifecycle is deleted only after the promotion its kind requires is re-read from the store (the close's own delivery evidence, the seven-lane model leaves documents and collaboration work items untouched). A failed or stopped lifecycle needs no promotion. The delete and the discard's own replay receipt commit in one transaction: an identical retry replays that receipt, and a different operation id answers workflow.discard-unknown once the header is gone. An optional --expect is a positive terminal-header revision CAS; if omitted, the engine derives the current revision inside the transaction. --operation is the replay id and --reason records the operator decision.",
+      "write",
+      ["workflow", "harness", "expect", "operation", "reason"],
+      async (input, context) => {
+        const id = "workflow.discard";
+        try {
+          if (context.sessionId === undefined || context.sessionId.trim() === "") {
+            return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: `discarding a workflow requires an acquired coordinator identity (${IDENTITY_RECOVERY})` });
+          }
+          const acquired = context.executionIdentity;
+          const workflowId = input.workflow ?? acquired?.workflowId;
+          if (workflowId === undefined || input.reason === undefined) {
+            return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "workflow and reason are required; expect and operation may be omitted safely" });
+          }
+          if (input.expect !== undefined && (!/^[1-9]\d*$/.test(input.expect) || !Number.isSafeInteger(Number(input.expect)))) {
+            return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "--expect must be a positive integer header revision" });
+          }
+          if (acquired !== undefined && (acquired.workflowId !== workflowId || acquired.role !== "coordinator")) {
+            return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "acquired caller identity does not address the selected coordinator workflow" });
+          }
+          const harnessDir = resolveProcessHarnessDir(context.cwd, input.harness);
+          if (harnessDir === null) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "no control harness resolved; supply an absolute harness" });
+          const identity = withLeafSeat((acquired ?? { source: context.host === undefined ? "local" : "host", sessionId: context.sessionId, workflowId, role: "coordinator" as const }), context);
+          const discarded = await discardExecutionWorkflow(executionContextFor({ harnessDir }, identity), {
+            workflowId,
+            ...(input.expect === undefined ? {} : { expectedRevision: Number(input.expect) }),
+            reason: input.reason,
+            operationId: input.operation ?? randomUUID(),
+          });
+          return ok(id, discarded);
+        } catch (error) {
+          return await engineRefusal(id, error, { context, harness: input.harness }, input.workflow);
+        }
+      },
+      [{ key: "sessionId", context: "sessionId" }],
+      {
+        expect: "Optional positive terminal-header revision CAS, as `mstar status validate` lists that identity row; when omitted the engine derives the current revision inside the discard transaction.",
+        operation: "Optional idempotency/replay id; when omitted one id is generated for this invocation. An identical retry replays the recorded discard receipt.",
+        reason: "Required. Why the terminal lifecycle's execution rows are discarded; recorded with the operation as the operator-facing justification for an irreversible delete.",
       },
     ),
   ];

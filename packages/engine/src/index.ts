@@ -877,6 +877,10 @@ export {
 } from "./collaboration-operations.js";
 export type { WorkflowExecutionOperation } from "./execution-workflow.js";
 export { mutateExecutionWorkflow, recoverExecutionCoordinator, reopenExecutionWorkflow, workflowExecutionPolicyViolations } from "./execution-workflow.js";
+// Terminal-workflow discard: the promotion-before-delete boundary and its one
+// transactional delete.
+export type { ExecutionDiscardReceipt } from "./execution-discard.js";
+export { discardExecutionWorkflow } from "./execution-discard.js";
 export type {
   CaptureInput,
   ClosureEvidence,

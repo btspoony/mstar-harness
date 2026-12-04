@@ -35,6 +35,7 @@ import {
   ensureCollaborationAuthority,
   initializeStore,
   openStore,
+  readCollaborationAuthority,
   readExecutionAuthority,
   serializeExecutionValue,
   type ExecutionIdentity,
@@ -712,5 +713,207 @@ describe("mstar workflow reopen — the explicit operator route back from a term
     expect(text).toContain("SELF-REPORTED operator evidence");
     expect(text).toContain("never verified against host liveness");
     expect(text).toContain("never reopened");
+  }, 30_000);
+});
+
+/* ------------------------------------------------------------------------ *
+ * `mstar workflow discard` — the promotion-guarded terminal cleanup
+ *
+ * The close leaves a terminal header outside the registry; discard re-reads the
+ * stored promotion facts, deletes the execution rows in one transaction and
+ * keeps its own receipt as the replay anchor. The cases below drive the real
+ * CLI against the same ACTIVE fixture; the pure per-kind promotion table is
+ * pinned separately in `packages/engine/src/execution-discard.test.ts`.
+ * ------------------------------------------------------------------------ */
+
+/** The discard argv with the harness every case names. */
+function discardArgs(fixture: Fixture, extra: string[] = []): string[] {
+  return ["workflow", "discard", "--workflow", WORKFLOW_ID, "--harness", fixture.harness, ...extra];
+}
+
+interface DiscardInventory {
+  workflows: number;
+  plans: number;
+  sessions: number;
+  inputs: number;
+  registry: number;
+  operations: number;
+}
+
+/** The addressed workflow's row counts, read through its own store. */
+async function executionInventory(fixture: Fixture): Promise<DiscardInventory> {
+  const handle = await openStore(fixture.context, "read");
+  try {
+    const count = (sql: string): number =>
+      Number((handle.db.prepare(sql).get(WORKFLOW_ID) as { n?: unknown } | undefined)?.n ?? 0);
+    return {
+      workflows: count("select count(*) as n from execution_workflows where workflow_id = ?"),
+      plans: count("select count(*) as n from execution_plans where workflow_id = ?"),
+      sessions: count("select count(*) as n from execution_sessions where workflow_id = ?"),
+      inputs: count("select count(*) as n from execution_inputs where workflow_id = ?"),
+      registry: count("select count(*) as n from execution_registry where workflow_id = ?"),
+      operations: count("select count(*) as n from execution_operations where workflow_id = ?"),
+    };
+  } finally {
+    handle.close();
+  }
+}
+
+async function storedOperationIds(fixture: Fixture): Promise<string[]> {
+  const handle = await openStore(fixture.context, "read");
+  try {
+    return (handle.db.prepare("select operation_id from execution_operations where workflow_id = ? order by rowid").all(WORKFLOW_ID) as Array<{ operation_id?: unknown }>)
+      .map((row) => String(row.operation_id));
+  } finally {
+    handle.close();
+  }
+}
+
+/** The terminal, unregistered lifecycle every completed-discard case starts from. */
+async function closedFixture(label: string): Promise<Fixture> {
+  const fixture = await activeFixture(label);
+  await registerAndBind(fixture);
+  await driveToDone(fixture);
+  const closed = runCli(closeArgs(fixture, ["--reason", "delivery complete"]), { cwd: fixture.root, env: identityEnv() });
+  if (closed.exitCode !== 0) throw new Error(`close failed: ${closed.stdout}${closed.stderr}`);
+  return fixture;
+}
+
+describe("mstar workflow discard — promotion-guarded terminal cleanup", () => {
+  test("deletes a completed lifecycle's execution rows and keeps only its own receipt", async () => {
+    const fixture = await closedFixture("mstar-discard-completed");
+    const before = await executionInventory(fixture);
+    const collaboration = await readCollaborationAuthority(fixture.context);
+    expect(before.workflows).toBe(1);
+
+    const discarded = runCli(discardArgs(fixture, ["--reason", "post-merge cleanup", "--operation", "discard-1"]), { cwd: fixture.root, env: identityEnv() });
+    expect(discarded.exitCode, discarded.stdout).toBe(0);
+    expect(jsonOf(discarded)).toMatchObject({ command: "workflow.discard", status: "ok", code: "workflow.discard.ok" });
+    const receipt = dataOf(discarded);
+    expect(receipt).toMatchObject({ operationId: "discard-1", replayed: false });
+    expect(receipt.data).toMatchObject({
+      workflowId: WORKFLOW_ID,
+      status: "completed",
+      discarded: { plans: before.plans, sessions: before.sessions, inputs: before.inputs, receipts: before.operations },
+    });
+
+    expect(await executionInventory(fixture)).toEqual({ workflows: 0, plans: 0, sessions: 0, inputs: 0, registry: 0, operations: 1 });
+    expect(await storedOperationIds(fixture)).toEqual(["discard-1"]);
+    // Long-term authority is untouched by the execution delete.
+    expect((await readCollaborationAuthority(fixture.context)).storeId).toBe(collaboration.storeId);
+  }, 30_000);
+
+  test("an identical retry replays the recorded receipt instead of meeting the unknown id", async () => {
+    const fixture = await closedFixture("mstar-discard-replay");
+    const args = discardArgs(fixture, ["--reason", "post-merge cleanup", "--operation", "discard-1"]);
+    const first = runCli(args, { cwd: fixture.root, env: identityEnv() });
+    expect(first.exitCode, first.stdout).toBe(0);
+    const recorded = dataOf(first).data;
+
+    const retry = runCli(args, { cwd: fixture.root, env: identityEnv() });
+    expect(retry.exitCode, retry.stdout).toBe(0);
+    const replayed = dataOf(retry);
+    expect(replayed).toMatchObject({ operationId: "discard-1", replayed: true });
+    expect(replayed.data).toEqual(recorded);
+    expect(await storedOperationIds(fixture)).toEqual(["discard-1"]);
+  }, 30_000);
+
+  test("a different operation id answers workflow.discard-unknown once the header is gone", async () => {
+    const fixture = await closedFixture("mstar-discard-unknown");
+    expect(runCli(discardArgs(fixture, ["--reason", "cleanup", "--operation", "discard-1"]), { cwd: fixture.root, env: identityEnv() }).exitCode).toBe(0);
+
+    const other = runCli(discardArgs(fixture, ["--reason", "cleanup", "--operation", "discard-2"]), { cwd: fixture.root, env: identityEnv() });
+    expect(other.exitCode).toBe(1);
+    expect(envelope(other)).toMatchObject({ status: "refused", code: "workflow.discard-unknown" });
+    expect(envelope(other).data).toBeUndefined();
+  }, 30_000);
+
+  test("a running lifecycle refuses with the close route and is left untouched", async () => {
+    const fixture = await activeFixture("mstar-discard-running");
+    await registerAndBind(fixture);
+    const before = await storedRow(fixture);
+
+    const refused = runCli(discardArgs(fixture, ["--reason", "too early"]), { cwd: fixture.root, env: identityEnv() });
+    expect(refused.exitCode).toBe(1);
+    expect(envelope(refused)).toMatchObject({ status: "refused", code: "workflow.discard-not-terminal" });
+    expect(envelope(refused).details).toMatchObject({ status: "running", registry_present: true });
+    expect(await storedRow(fixture)).toEqual(before);
+  }, 30_000);
+
+  test("a stopped lifecycle is discarded without promotion evidence", async () => {
+    const fixture = await activeFixture("mstar-discard-stopped");
+    await registerAndBind(fixture);
+    const stopped = runCli(
+      ["workflow", "lifecycle", "--workflow", WORKFLOW_ID, "--status", "stopped", "--reason", "abandoned", "--harness", fixture.harness],
+      { cwd: fixture.root, env: identityEnv() },
+    );
+    expect(stopped.exitCode, stopped.stdout).toBe(0);
+
+    const discarded = runCli(discardArgs(fixture, ["--reason", "abandoned cleanup"]), { cwd: fixture.root, env: identityEnv() });
+    expect(discarded.exitCode, discarded.stdout).toBe(0);
+    expect(dataOf(discarded).data).toMatchObject({ workflowId: WORKFLOW_ID, status: "stopped" });
+    expect((await executionInventory(fixture)).workflows).toBe(0);
+  }, 30_000);
+
+  test("a stale --expect refuses with the header-revision conflict and writes nothing", async () => {
+    const fixture = await closedFixture("mstar-discard-cas");
+    const terminal = await storedRow(fixture);
+
+    const refused = runCli(discardArgs(fixture, ["--reason", "cleanup", "--expect", String(terminal.revision + 1)]), { cwd: fixture.root, env: identityEnv() });
+    expect(refused.exitCode).toBe(1);
+    expect(envelope(refused)).toMatchObject({ status: "refused", code: "execution.header-revision-conflict" });
+    expect(await storedRow(fixture)).toEqual(terminal);
+  }, 30_000);
+
+  test("a prepared composite intent refuses, names its abandon route, and deletes nothing", async () => {
+    const fixture = await closedFixture("mstar-discard-composite");
+    const handle = await openStore(fixture.context, "write");
+    try {
+      const now = new Date().toISOString();
+      handle.db.prepare(
+        "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, " +
+          "workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, phase, created_at, updated_at) " +
+          "values ((select store_id from store_meta where id = 1), (select authority_epoch from store_meta where id = 1), " +
+          "'composite-1', 'residual-add', 'fixture-hash', ?, ?, 'fixture', 'fixture-token', 1, '{}', '{}', 'prepared', ?, ?)",
+      ).run(WORKFLOW_ID, PLAN_ID, now, now);
+    } finally {
+      handle.close();
+    }
+
+    const refused = runCli(discardArgs(fixture, ["--reason", "cleanup"]), { cwd: fixture.root, env: identityEnv() });
+    expect(refused.exitCode).toBe(1);
+    expect(envelope(refused)).toMatchObject({ status: "refused", code: "workflow.discard-composite-open" });
+    expect(envelope(refused).details).toMatchObject({ prepared_operations: ["composite-1"] });
+    expect(recoveryOf(refused)).toContain("mstar store composite-abandon");
+    expect((await executionInventory(fixture)).workflows).toBe(1);
+  }, 30_000);
+
+  test("a completed lifecycle missing its row completion refuses with the named fact", async () => {
+    const fixture = await closedFixture("mstar-discard-promotion");
+    const handle = await openStore(fixture.context, "write");
+    try {
+      handle.db.prepare("update execution_plans set coordination_json = '{}' where workflow_id = ? and plan_id = ?").run(WORKFLOW_ID, PLAN_ID);
+    } finally {
+      handle.close();
+    }
+
+    const refused = runCli(discardArgs(fixture, ["--reason", "cleanup"]), { cwd: fixture.root, env: identityEnv() });
+    expect(refused.exitCode).toBe(1);
+    expect(envelope(refused)).toMatchObject({ status: "refused", code: "workflow.discard-promotion-missing" });
+    const details = envelope(refused).details as { missing?: unknown };
+    const missing = Array.isArray(details.missing) ? details.missing.filter((entry): entry is string => typeof entry === "string") : [];
+    expect(missing.some((entry) => entry.includes("completion"))).toBe(true);
+    expect((await executionInventory(fixture)).workflows).toBe(1);
+  }, 30_000);
+
+  test("the help and the schema publish the discard contract", async () => {
+    const fixture = await activeFixture("mstar-discard-help");
+    const help = runCli(["workflow", "discard", "--help"], fixture.root).stdout.replace(/\s+/g, " ");
+    for (const flag of ["--workflow <value>", "--reason <value>", "--expect <value>", "--operation <value>"]) {
+      expect(help).toContain(flag);
+    }
+    const schema = runCli(["schema", "--command", "workflow.discard"], fixture.root);
+    expect(schema.exitCode, schema.stdout).toBe(0);
+    expect(schema.stdout).toContain("workflow.discard");
   }, 30_000);
 });

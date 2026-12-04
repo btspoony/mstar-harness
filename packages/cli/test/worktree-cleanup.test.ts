@@ -2657,6 +2657,10 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
       expect(refusedRecovery).toContain("mstar harness scaffold");
       expect(refusedRecovery).toContain("mstar store collaboration adopt");
       expect(refusedRecovery).toContain("mstar store init");
+      // The same guidance names the supported disposal of a READABLE store's
+      // terminal execution rows, so an operator never edits the file instead.
+      expect(refusedRecovery).toContain("mstar workflow discard --workflow <id> --reason <text>");
+      expect(refusedRecovery).toContain("after its promotion is proven");
       expect(refusedRecovery.indexOf("store collaboration adopt")).toBeLessThan(refusedRecovery.indexOf("mstar store init"));
       expect(refusedRecovery).not.toContain("store execution");
       expect(message(refused)).not.toContain("store execution");

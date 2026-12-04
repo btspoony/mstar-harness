@@ -134,6 +134,13 @@ export type ExecutionErrorCode =
   | "workflow.reopen-completed"
   | "workflow.reopen-not-terminal"
   | "workflow.reopen-retired-anchor"
+  // `workflow.discard` refusals: one code per documented reason (plan
+  // section "Discard contract"). `workflow.discard-unknown` is the transactional
+  // caller's, because the pure validator only sees an existing header.
+  | "workflow.discard-not-terminal"
+  | "workflow.discard-promotion-missing"
+  | "workflow.discard-composite-open"
+  | "workflow.discard-unknown"
   | "collaboration.operation-partial"
   | "store.not-active"
   | "store.stale-epoch"
