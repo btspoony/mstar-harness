@@ -182,10 +182,10 @@ describe("the list read", () => {
     expect(iterationsOutcome(result).kind).toBe("failed");
   });
 
-  test("the list carries no catalog inventory, project membership or counters", () => {
+  test("the list carries no catalog attribution, revision or document/project sections", () => {
     const html = renderList([iteration()], 1);
-    for (const removed of ["<th", "data-ms-attribution", "revision"]) {
-      if (removed !== "<th") expect(html).not.toContain(removed);
+    for (const removed of ["data-ms-attribution", "revision"]) {
+      expect(html).not.toContain(removed);
     }
     expect(html).not.toContain(">Documents<");
     expect(html).not.toContain(">Projects<");
