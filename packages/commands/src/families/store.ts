@@ -419,7 +419,17 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
             // Every legacy input is enumerated and proven readable BEFORE any
             // lane is published, so a refused layout strands nothing.
             preflighted = preflightLegacyInputs(context.harnessDir);
-            executionOnlyInputs = preflighted.length > 0 && preflighted.every((entry) => entry.execution);
+            // A retried bootstrap may have moved its last input already: the
+            // staged store's own retirement ledger then records the original
+            // facts, so an empty file set is not reclassified as a register
+            // migration. Only execution-era kinds can come from that bootstrap.
+            const ledger = stagedBootstrap ? await readLegacyRetirement(context) : [];
+            const executionOnlyKind = (kind: string): boolean =>
+              kind === "status" || kind === "workflow-snapshot";
+            executionOnlyInputs =
+              (preflighted.length > 0 || ledger.length > 0) &&
+              preflighted.every((entry) => entry.execution) &&
+              ledger.every((row) => executionOnlyKind(row.kind));
           }
           let laneEpoch: number;
           let resumed: boolean;

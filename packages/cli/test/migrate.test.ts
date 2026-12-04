@@ -11,9 +11,10 @@
  * fixture; CLI tests must not fork a second one).
  */
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ACTIVATION_PROTOCOL_VERSION, validateStatusV2 } from "@mstar-harness/engine";
@@ -284,6 +285,13 @@ describe("mstar migrate — retired verb", () => {
       expect(existsSync(join(root, "retired-legacy"))).toBe(false);
       expect(laneDbsUnder(home)).toEqual([]);
 
+      // Capture the producer diagnostics while the v1 file still exists: the
+      // discard below moves it.
+      const migrateRefusal = envelopeOf(runCli(["migrate", "--path", root]), "refused", "migrate.verb-retired");
+      const validation = validateStatusV2(join(root, "status.json"));
+      const migrationRequired = validation.violations.find((entry) => entry.code === "status.migration-required");
+      expect(migrationRequired).toBeDefined();
+
       // The reviewed ladder: preview, apply (which creates the staged target on a
       // bare tree), activate, then the same discard.
       const manifestPath = join(root, "manifest.json");
@@ -317,10 +325,6 @@ describe("mstar migrate — retired verb", () => {
       expect(existsSync(join(root, "store.db"))).toBe(true);
 
       // Both producers state the two-case rule and name the apply step of the ladder.
-      const migrateRefusal = envelopeOf(runCli(["migrate", "--path", root]), "refused", "migrate.verb-retired");
-      const validation = validateStatusV2(join(root, "status.json"));
-      const migrationRequired = validation.violations.find((entry) => entry.code === "status.migration-required");
-      expect(migrationRequired).toBeDefined();
       for (const text of [migrateRefusal.message ?? "", `${migrationRequired!.message} ${migrationRequired!.recovery ?? ""}`]) {
         expect(text.toLowerCase()).toContain("execution-only");
         expect(text).toContain("--apply --manifest");
@@ -359,6 +363,63 @@ describe("mstar migrate — retired verb", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  test("a bootstrap interrupted after its last input moved resumes from the staged ledger", () => {
+    const root = fixtureTree();
+    const home = mkdtempSync(join(tmpdir(), "migrate-cli-last-move-home-"));
+    try {
+      // First attempt: the retirement directory cannot be created, so the
+      // command publishes the lane and the staged store, then stops before any
+      // move. That is the anchor this fixture continues from.
+      writeFileSync(join(root, "retired-legacy"), "not a directory");
+      const failed = runCli(["store", "init", "--discard-legacy", "--harness", root], { cwd: root, env: { HOME: home } });
+      expect(failed.exitCode).toBe(1);
+      expect(stagedMarkerOf(join(root, "store.db"))).toBe("staged:started");
+      const lanes = laneDbsUnder(home);
+      expect(lanes).toHaveLength(1);
+
+      // Advance the fixture to the crash window the review names: the lane and
+      // the staged anchor exist, the LAST (only) input has moved, and the file
+      // set is empty. Only the staged ledger remembers the bootstrap.
+      rmSync(join(root, "retired-legacy"), { force: true });
+      const original = join(root, "status.json");
+      const bytes = readFileSync(original);
+      const laneDb = new DatabaseSync(lanes[0]!, { readOnly: true });
+      let laneEpoch = 0;
+      try {
+        const row = laneDb.prepare("select authority_epoch from collaboration_meta where id = 1").get() as { authority_epoch?: number };
+        laneEpoch = Number(row.authority_epoch);
+      } finally {
+        laneDb.close();
+      }
+      const archived = join(root, "retired-legacy", String(laneEpoch), "status.json");
+      mkdirSync(dirname(archived), { recursive: true });
+      renameSync(original, archived);
+      const store = new DatabaseSync(join(root, "store.db"));
+      try {
+        // The failed attempt already recorded this input's ledger row; finish
+        // exactly the move it would have performed.
+        const updated = store.prepare(
+          "update legacy_input_retirement set to_path = ?, sha256 = ?, state = 'moved', moved_at = ? where from_path = ?",
+        ).run(archived, createHash("sha256").update(bytes).digest("hex"), "2026-12-04T00:00:00.000Z", original);
+        expect(Number(updated.changes)).toBe(1);
+      } finally {
+        store.close();
+      }
+      expect(existsSync(original)).toBe(false);
+
+      const retried = runCli(["store", "init", "--discard-legacy", "--harness", root], { cwd: root, env: { HOME: home } });
+      expect(retried.exitCode, retried.stdout).toBe(0);
+      const envelope = JSON.parse(retried.stdout) as { data: { authorityState: string; discardedInputs: Array<{ kind: string }> } };
+      expect(envelope.data.authorityState).toBe("active");
+      expect(envelope.data.discardedInputs.map((row) => row.kind)).toEqual(["status"]);
+      expect(stagedMarkerOf(join(root, "store.db"))).toBe("active:complete");
+      expect(laneDbsUnder(home)).toHaveLength(1);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 60000);
 
   test("an interrupted execution-only retirement keeps its staged store and resumes on retry", () => {
     const root = fixtureTree();
