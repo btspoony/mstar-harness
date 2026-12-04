@@ -45,14 +45,28 @@ The lifecycle end is the only bound; each terminal mutation keeps exactly its ow
 3. **Discard** — `discardExecutionWorkflow` deletes the workflow's execution rows and prunes the
    workflow-scoped receipts to its own (`execution-discard.ts`). It is admitted on a terminal header
    with no `execution_registry` residue and no prepared collaboration intent naming it
-   (`workflow.discard-not-terminal` / `workflow.discard-composite-open`); the promotion check is per
-   status: a `completed` header must have promoted everything the deletion takes with it
-   (`workflow.discard-promotion-missing` names each absent fact), while a `failed`/`stopped` header is
-   asked for no promotion evidence at all. Discarding an abandoned workflow therefore takes the only
-   local record of what it attempted with it — Git documents and the collaboration lane are the whole
-   surviving evidence, because this build has no execution backup, export or history. The discard
-   receipt itself is a small facts envelope (what it deleted), not a graph copy. An identical retry
-   replays it; any other operation id for that workflow meets `workflow.discard-unknown`.
+   (`workflow.discard-not-terminal` / `workflow.discard-composite-open`). The promotion check applies
+   to `completed` only and reads just the minimum stored facts the close already wrote — never the Git
+   merge proof, and never the other rows the delete takes:
+   - `delivery_kind: development` — the delivery branch anchor, `branch.target` and a stored
+     `delivery.compound` are present; the optional `delivery.merge` member is not demanded and no Git
+     proof is re-run.
+   - `delivery_kind: verification/report-only` — a non-empty recorded `completion_policy`.
+   - any other or absent kind — the kind itself is the missing fact: the close tolerated an undeclared
+     legacy terminal header, discard will not delete an undeclared lifecycle.
+   - every plan row — status `Done`, plus a stored `completion` record carrying `qc` and `acceptance`
+     when the header is an iteration or the kind is `verification/report-only`.
+   - `failed`/`stopped` — no promotion evidence at all: only the terminal status, no registry residue
+     and no prepared composite are required.
+
+   These checks are the stored minimum, not a preservation guarantee. A successful discard proves
+   those facts were present, not that every deleted byte was independently proven promoted: the
+   inputs, sessions, integration leases and pruned receipts go without a promotion fact of their own.
+   Discarding an abandoned workflow likewise takes the only local record of what it attempted with it
+   — Git documents and the collaboration lane are the whole surviving evidence, because this build has
+   no execution backup, export or history. The discard receipt itself is a small facts envelope (what
+   it deleted), not a graph copy. An identical retry replays it; any other operation id for that
+   workflow meets `workflow.discard-unknown`.
 4. **Activation purge** — the `initializeExecutionAuthority` bump deletes `epoch < current` receipts.
    It runs on an execution domain it has just proven empty (`assertExecutionDomainEmpty`), so it
    removes nothing today; it is kept as the invariant that an epoch advance never leaves stale
