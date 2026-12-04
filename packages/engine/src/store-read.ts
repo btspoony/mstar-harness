@@ -157,10 +157,17 @@ async function registeredIterationCompasses(context: StoreContext): Promise<Arra
 
 async function discoverDocuments(context: StoreContext): Promise<DocumentSnapshot> {
   const failures: DocumentFailure[] = [];
-  const documents = listDocuments(context, { onFailure: (failure) => failures.push(failure) });
-  const discovered = new Set(documents.map(compassIterationId));
-  for (const declared of await registeredIterationCompasses(context)) {
-    if (discovered.has(declared.iterationId)) continue;
+  const listed = listDocuments(context, { onFailure: (failure) => failures.push(failure) });
+  const registered = await registeredIterationCompasses(context);
+  // see docs/knowledge/architecture-patterns/stored-authority-pointer-traps.md
+  const registeredRefs = new Map(registered.map((declared) => [declared.iterationId, declared.compassRef]));
+  const documents = registeredRefs.size === 0
+    ? listed
+    : listed.filter((document) => {
+        const iterationId = compassIterationId(document);
+        return iterationId === null || !registeredRefs.has(iterationId);
+      });
+  for (const declared of registered) {
     try {
       const detail = getDocument(context, { rootKind: "iterations", path: declared.compassRef, declared: true });
       if (detail.iterationId !== declared.iterationId) {

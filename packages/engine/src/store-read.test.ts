@@ -1379,6 +1379,97 @@ describe("projection views", () => {
     });
   });
 
+  test("a registered iteration reads its own compass pointer over a discovered compass with the same id", async () => {
+    const { harness, context } = await workspace("registered-compass-priority-");
+    writeDocument(
+      harness,
+      "iterations/package/delivery-compass.md",
+      compassDocument("release-a", []).replace("Reading the issue store is the whole point of this iteration.", "Registered pointer narrative."),
+    );
+    writeDocument(
+      harness,
+      "iterations/archive/delivery-compass.md",
+      compassDocument("release-a", []).replace("Reading the issue store is the whole point of this iteration.", "Discovered duplicate narrative."),
+    );
+    const seeded = await readExecutionState(context);
+    await createExecutionWorkflow(
+      { harnessDir: harness, caller: { sessionId: "release-a-coordinator", role: "coordinator", workflowId: "release-a" } },
+      {
+        entry: { id: "release-a", type: "iteration", started_at: STARTED_AT, dir: "workflows/release-a" },
+        snapshot: {
+          schema_version: 1, id: "release-a", type: "iteration", status: "running", started_at: STARTED_AT, updated_at: STARTED_AT,
+          phase: "phase-2-execute", branch: { base: "main", target: "main" },
+          plans: [], compass_ref: "iterations/package/delivery-compass.md",
+        } as never,
+        expected: seeded.token,
+        operationId: "create-release-a",
+      },
+    );
+
+    const listed = await withStoreRead(context, queryDashboard("iterations", { limit: 200 }));
+    expect(listed.data.items.map((item) => [item.iterationId, item.document?.path, item.compass?.summary])).toEqual([
+      ["release-a", ".mstar/iterations/package/delivery-compass.md", "Registered pointer narrative."],
+    ]);
+  });
+
+  test("a registered compass outside the iterations root stays authoritative over a same-id discovered compass", async () => {
+    const { harness, context } = await workspace("registered-compass-outside-");
+    writeDocument(
+      harness,
+      "delivery-compass.md",
+      compassDocument("release-b", []).replace("Reading the issue store is the whole point of this iteration.", "Harness root narrative."),
+    );
+    writeDocument(
+      harness,
+      "iterations/archive/delivery-compass.md",
+      compassDocument("release-b", []).replace("Reading the issue store is the whole point of this iteration.", "Discovered duplicate narrative."),
+    );
+    const seeded = await readExecutionState(context);
+    await createExecutionWorkflow(
+      { harnessDir: harness, caller: { sessionId: "release-b-coordinator", role: "coordinator", workflowId: "release-b" } },
+      {
+        entry: { id: "release-b", type: "iteration", started_at: STARTED_AT, dir: "workflows/release-b" },
+        snapshot: {
+          schema_version: 1, id: "release-b", type: "iteration", status: "running", started_at: STARTED_AT, updated_at: STARTED_AT,
+          phase: "phase-2-execute", branch: { base: "main", target: "main" },
+          plans: [], compass_ref: "delivery-compass.md",
+        } as never,
+        expected: seeded.token,
+        operationId: "create-release-b",
+      },
+    );
+
+    const listed = await withStoreRead(context, queryDashboard("iterations", { limit: 200 }));
+    expect(listed.data.items.map((item) => [item.iterationId, item.document?.path, item.compass?.summary])).toEqual([
+      ["release-b", ".mstar/delivery-compass.md", "Harness root narrative."],
+    ]);
+  });
+
+  test("a broken registered compass pointer refuses instead of serving a same-id discovered compass", async () => {
+    const { harness, context } = await workspace("registered-compass-broken-");
+    writeDocument(harness, "iterations/archive/delivery-compass.md", compassDocument("release-a", []));
+    const seeded = await readExecutionState(context);
+    await createExecutionWorkflow(
+      { harnessDir: harness, caller: { sessionId: "release-a-coordinator", role: "coordinator", workflowId: "release-a" } },
+      {
+        entry: { id: "release-a", type: "iteration", started_at: STARTED_AT, dir: "workflows/release-a" },
+        snapshot: {
+          schema_version: 1, id: "release-a", type: "iteration", status: "running", started_at: STARTED_AT, updated_at: STARTED_AT,
+          phase: "phase-2-execute", branch: { base: "main", target: "main" },
+          plans: [], compass_ref: "iterations/package/delivery-compass.md",
+        } as never,
+        expected: seeded.token,
+        operationId: "create-release-a",
+      },
+    );
+
+    const failure = await withStoreRead(context, queryDashboard("iterations", { limit: 200 })).catch(
+      (error: unknown) => error,
+    );
+    expect(failure).toMatchObject({ code: "store.read-corpus-unavailable" });
+    expect(String((failure as Error).message)).toContain("iterations/package/delivery-compass.md");
+  });
+
   test("a plan id shared by two workflows keeps each dashboard row's own execution state", async () => {
     const { dir, context, harness } = await workspace("dup-plan-id-");
     writeDocument(harness, "iterations/iter-dup/delivery-compass.md", compassDocument("iter-dup", ["wf-dup"]));

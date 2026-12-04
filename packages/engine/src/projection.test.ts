@@ -944,6 +944,73 @@ describe("projection publication and last-good handling", () => {
     });
   });
 
+  test("a registered iteration reads its own compass pointer over a discovered compass with the same id", async () => {
+    const f = await fixture("registered-compass-priority-");
+    await seedIterationWorkflow(f, "release-a", "running", { compassRef: "iterations/package/delivery-compass.md" });
+    write(
+      join(f.iterationsDir, "package", "delivery-compass.md"),
+      compassDoc("release-a").replace("Narrative summary of release-a.", "Registered pointer summary."),
+    );
+    write(
+      join(f.iterationsDir, "archive", "delivery-compass.md"),
+      compassDoc("release-a").replace("Narrative summary of release-a.", "Discovered duplicate summary."),
+    );
+
+    const report = await refreshProjections(f.context);
+    expect(report).toMatchObject({ freshness: "current", published: true, diagnostics: [] });
+    expect(report.sources.map((source) => source.sourceKey).sort()).toEqual([
+      "compass:iterations:.mstar/iterations/archive/delivery-compass.md",
+      "compass:iterations:.mstar/iterations/package/delivery-compass.md",
+      "root:harness:execution/registry",
+      "workflow:harness:execution/workflows/release-a",
+    ]);
+    expect((await projections(f)).compasses).toEqual([
+      expect.objectContaining({ iteration_id: "release-a", summary: "Registered pointer summary." }),
+    ]);
+  });
+
+  test("a registered compass outside the iterations root stays authoritative over a same-id discovered compass", async () => {
+    const f = await fixture("registered-compass-outside-");
+    await seedIterationWorkflow(f, "release-b", "running", { compassRef: "delivery-compass.md" });
+    write(
+      join(f.harness, "delivery-compass.md"),
+      compassDoc("release-b").replace("Narrative summary of release-b.", "Harness root summary."),
+    );
+    write(
+      join(f.iterationsDir, "archive", "delivery-compass.md"),
+      compassDoc("release-b").replace("Narrative summary of release-b.", "Discovered duplicate summary."),
+    );
+
+    const report = await refreshProjections(f.context);
+    expect(report).toMatchObject({ freshness: "current", published: true, diagnostics: [] });
+    expect((await projections(f)).compasses).toEqual([
+      expect.objectContaining({ iteration_id: "release-b", summary: "Harness root summary." }),
+    ]);
+
+    const detail = await withStoreRead(f.context, queryDashboard("iteration-detail", { id: "release-b" }));
+    expect(detail.data).toMatchObject({
+      iterationId: "release-b",
+      document: { path: ".mstar/delivery-compass.md", documentKind: "compass" },
+      compass: { iterationId: "release-b", summary: "Harness root summary." },
+    });
+  });
+
+  test("a broken registered compass pointer reports its own failure instead of a same-id discovered compass", async () => {
+    const f = await fixture("registered-compass-broken-");
+    await seedIterationWorkflow(f, "release-a", "running", { compassRef: "iterations/package/delivery-compass.md" });
+    write(join(f.iterationsDir, "archive", "delivery-compass.md"), compassDoc("release-a"));
+
+    const report = await refreshProjections(f.context);
+    expect(report.published).toBe(false);
+    expect(report.diagnostics).toEqual([
+      expect.objectContaining({
+        sourceKey: "compass:iterations:iterations/package/delivery-compass.md",
+        reason: "inaccessible",
+      }),
+    ]);
+    expect((await projections(f)).compasses).toEqual([]);
+  });
+
   test("an unchanged refresh writes nothing at all", async () => {
     const f = await fixture("publish-");
     await seedStandard(f);
