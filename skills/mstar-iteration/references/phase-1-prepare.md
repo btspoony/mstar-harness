@@ -186,7 +186,7 @@ Allowed owners are `product-manager`, `architect`, `writing-specialist` or `PM` 
 
 ## 1.5 登记执行状态（formal iteration 必填）
 
-iteration 正式全流程**必须**经 **`mstar iteration register`** 注册到当前权威（登记要求各 plan 行文档已就绪）。完成注册后先取得本 session 的 coordinator 席位 —— **席位绑定是各宿主自己的入口，不是 `## Host hooks` 锚点**：托管宿主 omp 用 `mstar_coordinator {operation:"bind", workflowId}`（→ **`mstar-host`** `mstar-host/references/omp.md` § Coordinator identity and session association），dsh 用原生 `mstar_plan_bind`（→ `mstar-host/references/dsh.md` § Tools map），其余本地操作者用短形式 `mstar plan bind --workflow <id>`（形状 → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后再执行下面的 `direction-lock` host action，最后进入 §1.6 Review & Edit；该 ACTIVE arm 不支持未注册 workflow 的预留。
+iteration 正式全流程**必须**经 **`mstar iteration register`** 注册到当前权威（登记要求各 plan 行文档已就绪）。完成注册后先取得本 session 的 coordinator 席位 —— **席位绑定是各宿主自己的入口，不是 `## Host hooks` 锚点**：托管宿主 omp 用 `mstar_coordinator {operation:"bind", workflowId}`（→ **`mstar-host`** `mstar-host/references/omp-runtime.md` § Coordinator identity and session association），dsh 用原生 `mstar_plan_bind`（→ `mstar-host/references/dsh.md` § Tools map），其余本地操作者用短形式 `mstar plan bind --workflow <id>`（形状 → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后再执行下面的 `direction-lock` host action，最后进入 §1.6 Review & Edit；该 ACTIVE arm 不支持未注册 workflow 的预留。
 <!-- host-hook: direction-lock -->
 > Execute the active host reference's `## Host hooks` declaration for `direction-lock`; this file defines no host action.
 

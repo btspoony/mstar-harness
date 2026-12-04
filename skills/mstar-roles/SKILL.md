@@ -95,7 +95,7 @@ PM consolidated (tri mode): `{SDD_DIR}/review/qc-consolidated.md` (same folder; 
 
 ## Workflow
 
-加载顺序：Read 本 skill（角色映射 + 参数表；本 skill 即角色选择权威）→ 解析对应 `references/<role>.md`（身份优先：mission / NEVER / responsibilities 在前）+ 非 PM 角色读取其链接的 leaf 边界 → 按 § Load Order 的 `Skill presets:` 决策加载专题 skill（解释权只在 § Load Order；角色 ref 只列成员名单）。映射 / 参数表与磁盘 `references/*.md` 布局不符时先修再继续。
+Follow **§ Load Order** above; it is the single procedure for identity, preset and resume selection.
 
 ## Evidence
 
