@@ -13,7 +13,6 @@
  * — the same module the keyed `main` panel mounts, so the two seats cannot drift.
  */
 
-import * as React from 'react'
 import type { PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { PropsStore } from '@deepseek-ai/dsh-client-store'

@@ -237,23 +237,19 @@ import {
   WorkflowDetail,
   IterationDetail,
   ProjectDetail,
-  Iterations as IterationsScreen,
-  iterationListModel as iterationListModelFor,
   milestonesArm,
   projectIdentity,
   projectIdentityFor,
-  resolveRead,
   issueDetailModel,
   workflowDetailModel,
   iterationDetailModel,
-  type AssignableIssue,
   type AssignableIssuesRead,
   type MilestoneDraftStore,
   type MilestoneWriteSurface,
   type ProjectFeature,
   type ProjectIdentity,
 } from '@mstar-harness/ui'
-import type { IssueDetail as IssueDetailDTO, MilestoneRead, OverviewDTO, WorkflowDTO, IterationDTO } from '@mstar-harness/engine'
+import type { IssueDetail as IssueDetailDTO, MilestoneRead, WorkflowDTO, IterationDTO } from '@mstar-harness/engine'
 
 /** The four detail views a destination can open. */
 export type DetailView = 'issue-detail' | 'workflow-detail' | 'iteration-detail' | 'project-detail'

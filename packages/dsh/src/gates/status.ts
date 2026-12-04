@@ -16,7 +16,6 @@
  * relative path; public exports (`StatusGateAdvisory`) are re-exported
  * verbatim by the entry.
  */
-import { existsSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
 import { type Context } from '@deepseek-ai/cordis'
 import {

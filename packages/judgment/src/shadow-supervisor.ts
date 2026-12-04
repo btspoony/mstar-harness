@@ -9,7 +9,7 @@ import { createEvaluatorMailbox, SUPERVISOR_OUTPUT_MOUNT, SUPERVISOR_REQUESTS_MO
 import { evaluateNative, type EvaluatorContext, type JudgmentResult } from "./runtime.js";
 import { validatePack, validatePilot, type JudgmentPilot, type ReviewDecisionPack } from "./contracts.js";
 import { MAX_ARTIFACT_BYTES, assessShadowRun, digest, freezeBaseline, recordWorkUnitDisposition } from "./shadow-receipts.js";
-import type { EvidenceClass, FrozenBaseline, FrozenShadowEvidence, ProbeEvent, ShadowRunAssessment, WorkUnitReceipt } from "./shadow-receipts.js";
+import type { EvidenceClass, ProbeEvent, ShadowRunAssessment, WorkUnitReceipt } from "./shadow-receipts.js";
 import type { NativeTransportInput, NativeTransportResult } from "./typesafe.js";
 export { assessShadowRun, freezeBaseline, recordWorkUnitDisposition } from "./shadow-receipts.js";
 export type { BaselineFreezeInput, EvidenceClass, FrozenBaseline, FrozenShadowEvidence, ProbeEvent, ShadowRunAssessment, WorkUnitDispositionInput, WorkUnitReceipt } from "./shadow-receipts.js";
