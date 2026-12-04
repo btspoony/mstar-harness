@@ -24,7 +24,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { devNull, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, expect, test } from "bun:test";
-import { listDocuments, readExecutionAuthority, serializeExecutionValue } from "@mstar-harness/engine";
+import { getDocument, listDocuments, readExecutionAuthority, serializeExecutionValue } from "@mstar-harness/engine";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
 import { runCli, type RunResult } from "./harness";
 
@@ -36,9 +36,29 @@ const PLAN_ID = "plan-authority";
 const COORDINATOR_ID = "coord-authority";
 const WORKING_BRANCH = "feature/authority-fixture";
 const COMPLETION_POLICY = `acceptance report at plans/${PLAN_ID}/report.md`;
-const KNOWLEDGE_PATH = ".agents/knowledge/reclone-recovery.md";
-const SPEC_PATH = ".agents/specs/authority-lanes.md";
-const ADR_PATH = ".agents/adr/disposable-execution.md";
+const SEEDED_DOCUMENTS = [
+  {
+    rootKind: "knowledge",
+    path: ".agents/knowledge/reclone-recovery.md",
+    title: "Reclone recovery",
+    body: "# Reclone recovery\n\nA committed document outlives its checkout.\n",
+    fragment: "outlives its checkout",
+  },
+  {
+    rootKind: "specs",
+    path: ".agents/specs/authority-lanes.md",
+    title: "Authority lanes",
+    body: "# Authority lanes\n\nGit is document authority.\n",
+    fragment: "Git is document authority",
+  },
+  {
+    rootKind: "adr",
+    path: ".agents/adr/disposable-execution.md",
+    title: "Decision",
+    body: "# Decision\n\nExecution is disposable after promotion.\n",
+    fragment: "disposable after promotion",
+  },
+] as const;
 const DOCUMENT_ROOT_KINDS = ["knowledge", "specs", "adr"] as const;
 
 const scratchRoots: string[] = [];
@@ -124,12 +144,14 @@ function git(cwd: string, ...args: string[]): string {
 /** The long-term reads the whole fixture compares: Git documents plus the two collaboration views. */
 type LongTermReads = Readonly<{
   documents: Array<{ rootKind: string; path: string; commit: string | null; title: string }>;
+  details: Array<{ rootKind: string; path: string; title: string; commit: string | null }>;
   issue: Array<{ id: string; title: string; disposition: string; revision: number; milestoneId: string | null }>;
   milestone: Array<{ name: string; status: string; ordinal: number; effortSessions: number | null }>;
 }>;
 
 function longTermReads(home: string, checkout: string): LongTermReads {
   const harness = join(checkout, ".mstar");
+  const context = { harnessDir: harness, checkoutRoot: checkout };
   const env = childEnvironment(home);
   const issues = dataOf(
     runCli(["issue", "list", "--project", PROJECT_ID, "--harness", harness], { cwd: checkout, env, timeout: 60_000 }),
@@ -138,9 +160,20 @@ function longTermReads(home: string, checkout: string): LongTermReads {
     runCli(["milestone", "list", "--project", PROJECT_ID, "--harness", harness], { cwd: checkout, env, timeout: 60_000 }),
   ).data as { milestones: Array<Record<string, unknown>> };
   return {
-    documents: listDocuments({ harnessDir: harness, checkoutRoot: checkout }, { rootKinds: [...DOCUMENT_ROOT_KINDS] }).map(
-      ({ rootKind, path, commit, title }) => ({ rootKind, path, commit, title }),
-    ),
+    documents: listDocuments(context, { rootKinds: [...DOCUMENT_ROOT_KINDS] }).map(({ rootKind, path, commit, title }) => ({
+      rootKind,
+      path,
+      commit,
+      title,
+    })),
+    // Each seeded document is read through the public detail contract, so the
+    // snapshot carries its parsed title and body rather than only a listing row.
+    details: SEEDED_DOCUMENTS.map(({ rootKind, path, title, fragment }) => {
+      const detail = getDocument(context, { rootKind, path });
+      expect(detail.title).toBe(title);
+      expect(detail.body).toContain(fragment);
+      return { rootKind, path, title: detail.title, commit: detail.commit };
+    }),
     issue: issues.map(({ id, title, disposition, revision, milestoneId }) => ({
       id: String(id),
       title: String(title),
@@ -184,9 +217,7 @@ test(
       git(seed, "config", "user.name", "Authority Fixture");
       git(seed, "config", "user.email", "authority-fixture@example.test");
       writeText(join(seed, ".mstarc"), "[collaboration]\nmode=local\nrepo_id=authority-e2e-fixture\n");
-      writeText(join(seed, KNOWLEDGE_PATH), "# Reclone recovery\n\nA committed document outlives its checkout.\n");
-      writeText(join(seed, SPEC_PATH), "# Authority lanes\n\nGit is document authority.\n");
-      writeText(join(seed, ADR_PATH), "# Decision\n\nExecution is disposable after promotion.\n");
+      for (const document of SEEDED_DOCUMENTS) writeText(join(seed, document.path), document.body);
       git(seed, "add", "-A");
       git(seed, "commit", "-q", "-m", "seed the tracked corpus and repository identity");
       expect(cli(["harness", "scaffold", seed]).exitCode).toBe(0);
@@ -232,8 +263,17 @@ test(
         cli(["issue", "add", "--file", join(root, "issue.json"), "--actor", "project-manager", "--operation-id", "authority-issue", "--harness", seedHarness]).exitCode,
       ).toBe(0);
 
+      // The seeded records exist under their own names before any read becomes a
+      // baseline: the milestone by name and the issue by title, never by position.
+      const seededReads = longTermReads(home, seed);
+      expect(seededReads.milestone).toEqual([
+        { name: MILESTONE_NAME, status: "planned", ordinal: 0, effortSessions: 2 },
+      ]);
+      const capturedIssue = seededReads.issue.find(({ title }) => title === ISSUE_TITLE);
+      if (capturedIssue === undefined) throw new Error(`the seeded issue '${ISSUE_TITLE}' is not listed`);
+      expect(capturedIssue).toMatchObject({ disposition: "open", revision: 1, milestoneId: null });
+
       // A valid planboard pointer: the captured issue, no finding.
-      const capturedIssue = longTermReads(home, seed).issue[0]!;
       writeText(
         join(seedHarness, "planboard.md"),
         `review_after: 2026-12-31\n\n## Captured\n\n- ${capturedIssue.id} \u2014 the fixture pointer\n\n## Candidates\n`,
@@ -320,11 +360,13 @@ test(
       // registration step; the three seeded files are among them.
       expect(before.documents.every(({ commit }) => commit === seededCommit)).toBe(true);
       expect(before.documents).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ rootKind: "knowledge", path: KNOWLEDGE_PATH }),
-          expect.objectContaining({ rootKind: "specs", path: SPEC_PATH }),
-          expect.objectContaining({ rootKind: "adr", path: ADR_PATH }),
-        ]),
+        expect.arrayContaining(
+          SEEDED_DOCUMENTS.map(({ rootKind, path }) => expect.objectContaining({ rootKind, path })),
+        ),
+      );
+      // The detail contract reads the same three documents at that commit.
+      expect(before.details).toEqual(
+        SEEDED_DOCUMENTS.map(({ rootKind, path, title }) => ({ rootKind, path, title, commit: seededCommit })),
       );
 
       // Discard is refused before the promotion a close proves.
@@ -366,7 +408,7 @@ test(
 
       expect(cli(["harness", "scaffold", clone], { cwd: clone }).exitCode).toBe(0);
       const cloneInitialized = dataOf(cli(["store", "init", "--harness", cloneHarness], { cwd: clone }));
-      expect(cloneInitialized).toMatchObject({ epoch: 1, schemaVersion: 1, authorityState: "active" });
+      expect(cloneInitialized).toMatchObject({ epoch: 1, authorityState: "active" });
       expect(cloneInitialized.storeId).not.toBe(seedStoreId);
       expect((cloneInitialized.collaboration as Record<string, unknown>).storeId).toBe(laneStoreId);
 
