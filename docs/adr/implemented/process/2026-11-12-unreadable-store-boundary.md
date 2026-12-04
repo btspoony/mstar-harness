@@ -2,7 +2,7 @@
 
 Status: implemented — no online recovery path exists for a store no reader can inventory, and inventing one would trade evidence for silent data loss.
 Date: 2026-11-12
-Scope: the `store.corrupt` refusal on the `project` and `status` family surfaces; the `store execution restore-preview`/`restore` boundary.
+Scope: the `store.corrupt` refusal on the `project` and `status` family surfaces; the boundary between a store that cannot be inventoried and any online restore path.
 
 ## Problem
 
@@ -16,10 +16,10 @@ The remaining question the text never answered: with authority unreachable, what
 
 The unreadable-store boundary is by design, and both refusal surfaces state it:
 
-- **The bytes are preserved, untouched.** The text never instructs deleting or renaming `store.db`, never changes global configuration, and never mentions `mstar store restore`. It names the boundary — a store that cannot be inventoried is not restorable online, because preview and restore both need a successful inventory of the live store — and makes `store execution restore-preview` the operation that settles whether the live store can still be inventoried at all. Preserving the bytes is the accepted answer either way.
-- **Continuation happens in a fresh clone of the repository.** The harness root is fixed at `<main worktree>/.mstar`, so one checkout holds one process root and a second harness cannot sit beside `.mstarc` inside the same checkout. Clone the repository, scaffold the fixed root there, and leave the unreadable bytes untouched in the original checkout — no rename, no delete, no global configuration change.
-- **Bootstrap runs through the public interface, in one published sequence:** `mstar harness scaffold <new-clone-root>` (the scaffold takes the **repository root**) → `mstar store init` → `mstar catalog discover` and any reviewed `mstar catalog import`. There is no launch override: a `.mstarc` `harness_dir`, `MSTAR_HARNESS_DIR` and the `mstar mcp --harness` pin are all retired and ignored, so the fixed root is the only placement.
-- **The rebuild recovers no authority.** The text says plainly that the fresh root holds no original authority, issues or execution history; the preserved bytes stay unverified evidence, never "recovered" and never "permanently lost".
+- **The bytes are preserved, untouched.** The text never instructs deleting or renaming `store.db`, never changes global configuration, and never mentions `mstar store restore`. It names the boundary — a store that cannot be inventoried is not restorable online, because every restore path needs a successful inventory of the live store — and leaves the preserved bytes as the only evidence. Preserving the bytes is the accepted answer either way.
+- **Continuation happens in a fresh clone of the repository.** The harness root is fixed at `<main worktree>/.mstar`, so one checkout holds one process root and a second harness cannot sit beside `.mstarc` inside the same checkout. Clone the repository and continue there, leaving the unreadable bytes untouched in the original checkout — no rename, no delete, no global configuration change.
+- **Bootstrap runs through the public interface, in one published sequence:** create `<new-clone-root>/.mstar`, adopt the published collaboration authority with `mstar store collaboration adopt --harness <new-clone-root>/.mstar --expect-store <store-id>` (adoption precedes `store init`, which never adopts an active authority), then `mstar harness scaffold <new-clone-root>` (the scaffold takes the **repository root**) and `mstar store init --harness <new-clone-root>/.mstar`. Document discovery reads Git directly, so no catalog import runs. There is no launch override: a `.mstarc` `harness_dir`, `MSTAR_HARNESS_DIR` and the `mstar mcp --harness` pin are all retired and ignored, so the fixed root is the only placement.
+- **The rebuild recovers no execution history.** The text says plainly that the rebuilt execution store recovers no original execution history, and that the preserved bytes stay evidence while any later salvage is unverified — never "recovered" and never "permanently lost".
 
 No new verb and no product mechanism was added: the whole answer is composed from catalogued commands, so the refusal lint can prove every advertised route exists.
 
@@ -37,8 +37,8 @@ No new verb and no product mechanism was added: the whole answer is composed fro
 
 ## Consequences
 
-- **No history recovery, and that limitation is the answer.** An operator continuing after an unreadable store starts from an empty authority and re-registers what they need. The text states this instead of implying the rebuild restores prior state.
+- **No history recovery, and that limitation is the answer.** An operator continuing after an unreadable store starts from an empty execution authority, recovers documents from Git and work items from collaboration, and re-establishes whatever else they need. The text states this instead of implying the rebuild restores prior state.
 - **Salvage stays an unverified later effort.** The bytes remain where they are for a future attempt; the project claims neither that salvage succeeds nor that the data is gone.
-- **Two surfaces must stay in step.** `project.ts` (`RECOVERY["store.corrupt"]`) and `status.ts` (`authorityRecoveryHint`) carry the same statement in their own voice; a change to the boundary belongs on both.
+- **Two surfaces must stay in step.** `packages/commands/src/families/project.ts` (`RECOVERY["store.corrupt"]`) and `packages/commands/src/families/status.ts` (`authorityRecoveryHint`) carry the same statement in their own voice; a change to the boundary belongs on both.
 - **The text is long, and that is deliberate.** The refusal is the only place an operator meets this boundary, and the ADR is not where they look mid-failure; the operational command forms live in the text, the why lives here.
-- **The boundary is covered behaviourally.** `packages/cli/test/unreadable-store-recovery.test.ts` proves, in one isolated fixture, that the refusal keeps its code and the verbs it advertises, that the published fresh-clone sequence bootstraps a usable harness which still resolves a declared corpus layout, and that the corrupt bytes are byte-identical afterwards. Only those contract points are pinned, never the prose around them.
+- **The boundary is covered behaviourally.** `packages/cli/test/unreadable-store-recovery.test.ts` proves, in one isolated fixture, that the refusal keeps its code, names the bootstrap verbs and the direct Git document read, advertises neither `mstar store restore` nor a harness-dir override, and leaves the corrupt store's bytes untouched. Only those contract points are pinned, never the prose around them.

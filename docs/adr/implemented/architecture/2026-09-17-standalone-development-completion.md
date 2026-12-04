@@ -20,7 +20,7 @@ Completion is selected by route, and each route has exactly one predicate:
 - There is no `source ?? integration` fallback. Route-aware row validation (`RowValidationRoute = "integration" | "standalone-development" | "standalone-report-only"`) refuses an integration record on a standalone row and requires one on an integration row.
 - A report-only row consults no Git and records no fulfilment payload; its completion policy is declared at registration.
 - `Done` is acceptance, not proof of PR submission or merge. Delivery evidence ordering, close gates and the separate evidence operation are unchanged.
-- Wrong registered anchors are corrected through the ordinary `workflow delivery-anchors` CAS operation, or declared during a v1 lift with `store upgrade --delivery`. There is no general snapshot editor, no import-`Done` path, and no automatic anchor derivation from Git truth.
+- Wrong registered anchors are corrected through the ordinary `workflow delivery-anchors` CAS operation. There is no general snapshot editor, no import-`Done` path, and no automatic anchor derivation from Git truth.
 
 ## Alternatives considered
 
@@ -35,5 +35,5 @@ Completion is selected by route, and each route has exactly one predicate:
 - Future registrations must record their true delivery source; a default/protected branch in `branch.work` is normally wrong.
 - A development plan may complete before any delivery PR exists. Closing the workflow still requires the registered delivery evidence.
 - Iteration delivery keeps every existing guard; the two routes cannot be confused by a missing field.
-- Legacy v1 lifts declare their delivery kind at import. A misregistered anchor is repaired through the ordinary CAS operation, so the repair is revisable and repeatable while the workflow runs, and a closed lifecycle refuses it.
+- A misregistered anchor is repaired through the ordinary `workflow delivery-anchors` CAS operation, so the repair is revisable and repeatable while the workflow runs, and a closed lifecycle refuses it.
 - Tests must exercise the public coordination writer, not a permissive private predicate; route-specific negative arms are part of the contract.
