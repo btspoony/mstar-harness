@@ -12,7 +12,7 @@
  * Pure by construction - no store handle, no transaction, no Git read. The
  * transactional caller reads the facts and raises the returned refusal.
  *
- * see docs/specs/architecture/store-authority.md
+ * see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
  */
 import { provisionRecoveryDocument } from "./activation-provisioning.js";
 import { rowCoordinationOf, rowStatusOf } from "./coordination-transitions.js";
