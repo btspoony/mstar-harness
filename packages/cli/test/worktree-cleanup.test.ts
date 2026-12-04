@@ -32,7 +32,6 @@ import {
   serializeExecutionValue,
   storeDbPath,
   type CompletionRecord,
-  type MinimalStoreUpgradeResult,
   type ExecutionToken,
   type StoreContext,
   type WorkflowEntry,
@@ -278,13 +277,29 @@ function completedHandoff(sourceBranch: string, worktreePath: string, integratio
   };
 }
 
-type MutableCleanupSnapshot = Record<string, unknown> & { plans: Array<Record<string, unknown>> };
-
-function updateWorkflow(root: string, id: string, update: (snapshot: MutableCleanupSnapshot) => void): void {
-  const snapshotPath = join(root, "workflows", id, "snapshot.json");
-  const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8")) as MutableCleanupSnapshot;
-  update(snapshot);
-  writeFileSync(snapshotPath, JSON.stringify(snapshot, null, 2));
+/** The canonical stored completion record a completed handoff yields. */
+function storedCompletion(
+  handoff: ReturnType<typeof completedHandoff>,
+  reviewBase: string | null = handoff.review_base,
+): Record<string, unknown> {
+  return {
+    source_branch: handoff.source_branch,
+    source_sha: handoff.source_sha,
+    worktree_path: handoff.worktree_path,
+    review_base: reviewBase,
+    review_head: handoff.review_head,
+    qc: handoff.qc,
+    acceptance: handoff.qa,
+    integration: {
+      target_branch: handoff.integration.target_branch,
+      worktree_path: handoff.integration.worktree_path,
+      base_sha: handoff.integration.base_sha,
+      result_sha: handoff.integration.result_sha,
+      verified_at: handoff.integration.verified_at,
+    },
+    completed_by: handoff.accepted_by,
+    completed_at: handoff.completed_at,
+  };
 }
 
 /* ------------------------------------------------------------------------ *
@@ -369,19 +384,42 @@ async function registerTerminalWorkflow(context: StoreContext, doc: Record<strin
   );
 }
 
-/** Import the stopped historical workspace through the ordinary public cutover. */
-function upgradeHistoricalWorkspace(root: string): MinimalStoreUpgradeResult {
-  const snapshotPath = join(root, "workflows", "wf-1", "snapshot.json");
-  const historicalBytes = readFileSync(snapshotPath);
-  // These serialized fixtures have no live coordinator or held merge claim.
-  // There is no retired current holder that would require a stop attestation.
-  const upgraded = runCli(["store", "upgrade", "--operator", "cleanup-fixture", "--harness", root], root);
-  expect(upgraded.exitCode, upgraded.stdout).toBe(0);
-  const receipt = envelope<MinimalStoreUpgradeResult>(upgraded);
-  expect(receipt.status, upgraded.stdout).toBe("ok");
-  if (receipt.data === undefined) throw new Error(`missing store upgrade receipt: ${upgraded.stdout}`);
-  expect(readFileSync(snapshotPath)).toEqual(historicalBytes);
-  return receipt.data;
+/**
+ * Patch ONE stored plan row to the exact retained shape a case needs. The
+ * execution store is the only authority, so a historical shape is written
+ * there directly instead of through a deleted file-era importer.
+ */
+function patchStoredPlan(
+  root: string,
+  workflowId: string,
+  planId: string,
+  patch: { status?: string; completion?: Record<string, unknown> },
+): void {
+  const db = new DatabaseSync(storeDbPath({ harnessDir: root }));
+  try {
+    const row = db
+      .prepare("select state_json from execution_plans where workflow_id = ? and plan_id = ?")
+      .get(workflowId, planId) as { state_json?: unknown } | undefined;
+    if (row === undefined || typeof row.state_json !== "string") {
+      throw new Error(`fixture: no stored plan row ${workflowId}/${planId}`);
+    }
+    const state = JSON.parse(row.state_json) as Record<string, unknown>;
+    if (patch.status !== undefined) state.status = patch.status;
+    db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?").run(
+      JSON.stringify(state),
+      workflowId,
+      planId,
+    );
+    if (patch.completion !== undefined) {
+      db.prepare("update execution_plans set coordination_json = ? where workflow_id = ? and plan_id = ?").run(
+        JSON.stringify({ completion: patch.completion }),
+        workflowId,
+        planId,
+      );
+    }
+  } finally {
+    db.close();
+  }
 }
 
 /**
@@ -391,7 +429,7 @@ function upgradeHistoricalWorkspace(root: string): MinimalStoreUpgradeResult {
  * worktree + Done unmerged detached branch + one foreign worktree/branch
  * nothing records.
  */
-async function basicFixture(prefix: string, registered = false): Promise<{
+async function basicFixture(prefix: string): Promise<{
   root: string;
   mainBranch: string;
   deliveryWt: string;
@@ -483,19 +521,10 @@ async function basicFixture(prefix: string, registered = false): Promise<{
       row("plan-e", "Done", { metadata: { working_branch: "feature/ignored", worktree_path: ignoredPath } }),
     ],
   };
-  if (registered) {
-    // Historical file state for the `store upgrade` cutover tests: the retired
-    // snapshot + root register are the upgrade INPUT, never a live route.
-    const workflowDir = join(root, "workflows", "wf-1");
-    execFileSync("mkdir", ["-p", workflowDir]);
-    writeFileSync(join(workflowDir, "snapshot.json"), JSON.stringify({ ...wf1Doc, delivery: { head_ref: deliveryLayer } }, null, 2));
-    const entry: WorkflowEntry = { id: "wf-1", type: "iteration", started_at: "2026-09-12", dir: "workflows/wf-1" };
-    writeFileSync(join(root, "status.json"), JSON.stringify({ version: 2, updated_at: "2026-09-12", workflows: [entry] }));
-    return { root: canonicalRoot, mainBranch, deliveryWt: deliveryPath, doneWt: donePath, wipWt: wipPath, dirtyWt: dirtyPath, ignoredWt: ignoredPath, foreignWt: wt(records, "wt-foreign").path };
-  }
   // ACTIVE route: the store is the only authority. Register through the public
   // producer; `initializeStore` is the single init and activates the domain.
   const context = await activateStore(root);
+  await ensureCollaborationAuthority(context);
   await registerWorkflowDoc(context, wf1Doc);
   recordDeliveryHead(context, "wf-1", deliveryLayer);
   return { root: canonicalRoot, mainBranch, deliveryWt: deliveryPath, doneWt: donePath, wipWt: wipPath, dirtyWt: dirtyPath, ignoredWt: ignoredPath, foreignWt: wt(records, "wt-foreign").path, context };
@@ -1265,27 +1294,13 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
       chmodSync(adminDir, 0o755);
     }
   });
-  test("a completed Done handoff restores historical branch and worktree ownership", async () => {
-    const fx = await basicFixture("mstar-cleanup-handoff-", true);
+  test("a recorded completion restores historical branch and worktree ownership", async () => {
+    const fx = await basicFixture("mstar-cleanup-handoff-");
     try {
       const handoff = completedHandoff("feature/done-a", fx.doneWt, fx.deliveryWt);
-      updateWorkflow(fx.root, "wf-1", (snapshot) => {
-        const plan = snapshot.plans[0];
-        delete plan.metadata;
-        plan.coordination = {
-          revision: 3,
-          session: { session_id: "plan-session", session_file: "/tmp/plan-session.json", bound_at: "2026-09-15T00:00:00Z" },
-          handoff,
-        };
-      });
-      expect(upgradeHistoricalWorkspace(fx.root)).toMatchObject({
-        imported: 1,
-        skipped: [],
-        dispositions: [expect.stringMatching(/workflow wf-1 plan plan-a: .*session binding dropped on import/)],
-        authorityState: "active",
-      });
-      const imported = await readExecutionState({ harnessDir: fx.root });
-      const retained = imported.data.workflows.find((entry) => entry.state.id === "wf-1")!.plans[0]!;
+      patchStoredPlan(fx.root, "wf-1", "plan-a", { completion: storedCompletion(handoff) });
+      const retained = (await readExecutionState({ harnessDir: fx.root })).data.workflows
+        .find((entry) => entry.state.id === "wf-1")!.plans[0]!;
       expect(retained.plan.metadata).toMatchObject({ working_branch: "feature/done-a", worktree_path: fx.doneWt });
       expect(retained.plan.status).toBe("Done");
       expect(retained.coordination?.completion).toMatchObject({
@@ -1314,94 +1329,49 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
     }
   });
 
-  for (const malformed of [false, true]) {
-    test(`canonical completion never grants a displaced ${malformed ? "malformed" : "stale"} handoff cleanup ownership`, async () => {
-      const fx = await basicFixture("mstar-cleanup-displaced-handoff-", true);
-      try {
-        const historicalB = completedHandoff("feature/done-a", fx.doneWt, fx.deliveryWt);
-        const completion: CompletionRecord = {
-          source_branch: historicalB.source_branch,
-          source_sha: historicalB.source_sha,
-          worktree_path: historicalB.worktree_path,
-          review_base: historicalB.review_base,
-          review_head: historicalB.review_head,
-          qc: historicalB.qc,
-          acceptance: historicalB.qa,
-          integration: {
-            target_branch: historicalB.integration.target_branch,
-            worktree_path: historicalB.integration.worktree_path,
-            base_sha: historicalB.integration.base_sha,
-            result_sha: historicalB.integration.result_sha,
-            verified_at: historicalB.integration.verified_at,
-          },
-          completed_by: historicalB.accepted_by,
-          completed_at: historicalB.completed_at,
-        };
-        // A has its own real source and merge, but B is the accepted completion.
-        writeFileSync(join(fx.foreignWt, "historical-a.txt"), "separate historical source\n");
-        git(["add", "-A"], fx.foreignWt);
-        git(["commit", "-q", "-m", "historical source A"], fx.foreignWt);
-        git(["merge", "-q", "--no-ff", "-m", "merge historical A", "feature/stranger"], fx.deliveryWt);
-        git(["update-ref", "refs/heads/iteration-stack/wf-1/s01", git(["rev-parse", "HEAD"], fx.deliveryWt)], fx.root);
-        const handoff = malformed
-          ? { state: "completed", source_branch: "feature/stranger", worktree_path: fx.foreignWt }
-          : completedHandoff("feature/stranger", fx.foreignWt, fx.deliveryWt);
-        updateWorkflow(fx.root, "wf-1", (snapshot) => {
-          const plan = snapshot.plans[0];
-          delete plan.metadata;
-          plan.coordination = { revision: 3, completion, handoff };
-        });
+  test("a completed foreign merge in the delivery line grants no cleanup ownership", async () => {
+    const fx = await basicFixture("mstar-cleanup-displaced-handoff-");
+    try {
+      // A real merge of an unrelated branch into the delivery line: the recorded
+      // completion, never the delivery history, decides branch/worktree ownership.
+      writeFileSync(join(fx.foreignWt, "historical-a.txt"), "separate historical source\n");
+      git(["add", "-A"], fx.foreignWt);
+      git(["commit", "-q", "-m", "historical source A"], fx.foreignWt);
+      git(["merge", "-q", "--no-ff", "-m", "merge historical A", "feature/stranger"], fx.deliveryWt);
+      git(["update-ref", "refs/heads/iteration-stack/wf-1/s01", git(["rev-parse", "HEAD"], fx.deliveryWt)], fx.root);
+      const handoff = completedHandoff("feature/done-a", fx.doneWt, fx.deliveryWt);
+      patchStoredPlan(fx.root, "wf-1", "plan-a", { completion: storedCompletion(handoff) });
+      const retained = (await readExecutionState({ harnessDir: fx.root })).data.workflows
+        .find((entry) => entry.state.id === "wf-1")!.plans[0]!;
+      expect(retained.coordination?.completion).toMatchObject(storedCompletion(handoff));
+      expect(retained.plan.metadata).toMatchObject({ working_branch: "feature/done-a", worktree_path: fx.doneWt });
 
-        expect(upgradeHistoricalWorkspace(fx.root)).toMatchObject({ imported: 1, skipped: [], dispositions: [], authorityState: "active" });
-        const imported = await readExecutionState({ harnessDir: fx.root });
-        const retained = imported.data.workflows.find((entry) => entry.state.id === "wf-1")!.plans[0]!;
-        expect(retained.coordination?.completion).toEqual(completion);
-        expect(retained.plan.metadata).toMatchObject({ working_branch: "feature/done-a", worktree_path: fx.doneWt });
+      const args = ["worktree", "cleanup", "--workflow", "wf-1", "--harness", fx.root, "--all-workflows"];
+      const dry = runCli(args, fx.root);
+      expect(dry.exitCode, dry.stdout).toBe(0);
+      expect(decisionRows(dry)).toContain(`refuse | worktree | ${fx.foreignWt} | cleanup.refuse.foreign-worktree`);
+      expect(decisionRows(dry)).toContain("refuse | local-branch | feature/stranger | cleanup.refuse.foreign-branch");
+      expect(decisionRows(dry)).toContain(`remove | worktree | ${fx.doneWt} | cleanup.remove.merged`);
 
-        const args = ["worktree", "cleanup", "--workflow", "wf-1", "--harness", fx.root, "--all-workflows"];
-        const dry = runCli(args, fx.root);
-        expect(dry.exitCode, dry.stdout).toBe(0);
-        expect(decisionRows(dry)).toContain(`refuse | worktree | ${fx.foreignWt} | cleanup.refuse.foreign-worktree`);
-        expect(decisionRows(dry)).toContain("refuse | local-branch | feature/stranger | cleanup.refuse.foreign-branch");
-        expect(decisionRows(dry)).toContain(`remove | worktree | ${fx.doneWt} | cleanup.remove.merged`);
+      const applied = runCli([...args, "--apply"], fx.root);
+      expect(applied.exitCode, applied.stdout).toBe(0);
+      expect(git(["worktree", "list", "--porcelain"], fx.root)).toContain(fx.foreignWt);
+      expect(git(["for-each-ref", "refs/heads/feature/stranger"], fx.root)).not.toBe("");
+      expect(git(["worktree", "list", "--porcelain"], fx.root)).not.toContain(fx.doneWt);
+      expect(git(["for-each-ref", "refs/heads/feature/done-a"], fx.root)).toBe("");
+    } finally {
+      rmSync(fx.root, { recursive: true, force: true });
+    }
+  });
 
-        const applied = runCli([...args, "--apply"], fx.root);
-        expect(applied.exitCode, applied.stdout).toBe(0);
-        expect(git(["worktree", "list", "--porcelain"], fx.root)).toContain(fx.foreignWt);
-        expect(git(["for-each-ref", "refs/heads/feature/stranger"], fx.root)).not.toBe("");
-        expect(git(["worktree", "list", "--porcelain"], fx.root)).not.toContain(fx.doneWt);
-        expect(git(["for-each-ref", "refs/heads/feature/done-a"], fx.root)).toBe("");
-      } finally {
-        rmSync(fx.root, { recursive: true, force: true });
-      }
-    });
-  }
-
-  test("a completed handoff on a non-Done row grants no cleanup ownership", async () => {
-    const fx = await basicFixture("mstar-cleanup-handoff-nondone-", true);
+  test("a completion on a non-Done row grants no cleanup ownership", async () => {
+    const fx = await basicFixture("mstar-cleanup-handoff-nondone-");
     try {
       const handoff = completedHandoff("feature/done-a", fx.doneWt, fx.deliveryWt);
-      updateWorkflow(fx.root, "wf-1", (snapshot) => {
-        const plan = snapshot.plans[0];
-        delete plan.metadata;
-        plan.status = "InProgress";
-        plan.coordination = {
-          revision: 3,
-          session: { session_id: "plan-session", session_file: "/tmp/plan-session.json", bound_at: "2026-09-15T00:00:00Z" },
-          handoff,
-        };
-      });
-      expect(upgradeHistoricalWorkspace(fx.root)).toMatchObject({
-        imported: 1,
-        skipped: [],
-        dispositions: [expect.stringMatching(/workflow wf-1 plan plan-a: .*session binding dropped on import/)],
-        authorityState: "active",
-      });
-      const imported = await readExecutionState({ harnessDir: fx.root });
-      const retained = imported.data.workflows.find((entry) => entry.state.id === "wf-1")!.plans[0]!;
+      patchStoredPlan(fx.root, "wf-1", "plan-a", { status: "InProgress", completion: storedCompletion(handoff) });
+      const retained = (await readExecutionState({ harnessDir: fx.root })).data.workflows
+        .find((entry) => entry.state.id === "wf-1")!.plans[0]!;
       expect(retained.plan.status).toBe("InProgress");
-      expect(retained.plan.metadata?.working_branch).toBeUndefined();
-      expect(retained.plan.metadata?.worktree_path).toBeUndefined();
       expect(retained.coordination?.completion).toMatchObject({
         source_sha: handoff.source_sha,
         qc: handoff.qc,
@@ -1420,35 +1390,23 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
     }
   });
 
-  test("conflicting completed Done handoffs remain ambiguous and refuse removal", async () => {
-    const fx = await basicFixture("mstar-cleanup-handoff-conflict-", true);
+  test("conflicting recorded completions remain ambiguous and refuse removal", async () => {
+    const fx = await basicFixture("mstar-cleanup-handoff-conflict-");
     try {
-      updateWorkflow(fx.root, "wf-1", (snapshot) => {
-        const plan = snapshot.plans[0];
-        delete plan.metadata;
-        plan.coordination = {
-          revision: 3,
-          session: { session_id: "plan-session", session_file: "/tmp/plan-session.json", bound_at: "2026-09-15T00:00:00Z" },
-          handoff: completedHandoff("feature/done-a", fx.doneWt, fx.deliveryWt),
-        };
+      const handoff = completedHandoff("feature/done-a", fx.doneWt, fx.deliveryWt);
+      patchStoredPlan(fx.root, "wf-1", "plan-a", { completion: storedCompletion(handoff) });
+      // A sibling plan-only workflow records the SAME worktree as its own.
+      await registerWorkflowDoc(fx.context, {
+        schema_version: 1,
+        id: "wf-other",
+        type: "plan",
+        status: "running",
+        started_at: "2026-09-12",
+        updated_at: "2026-09-12",
+        branch: { source: "feature/done-a", target: fx.mainBranch },
+        plans: [row("other-plan", "Todo", { metadata: { working_branch: "feature/done-a", worktree_path: fx.doneWt } })],
       });
-      const sibling = join(fx.root, "workflows", "wf-other");
-      execFileSync("mkdir", ["-p", sibling]);
-      writeFileSync(
-        join(sibling, "snapshot.json"),
-        JSON.stringify({
-          schema_version: 1,
-          id: "wf-other",
-          type: "plan",
-          status: "completed",
-          started_at: "2026-09-12",
-          ended_at: "2026-09-12",
-          updated_at: "2026-09-12",
-          branch: { source: "feature/done-a", target: fx.mainBranch },
-          plans: [row("other-plan", "Done", { coordination: { revision: 3, handoff: completedHandoff("feature/done-a", fx.doneWt, fx.deliveryWt) } })],
-        }),
-      );
-      upgradeHistoricalWorkspace(fx.root);
+      patchStoredPlan(fx.root, "wf-other", "other-plan", { status: "Done", completion: storedCompletion(handoff) });
       const result = runCli(["worktree", "cleanup", "--workflow", "wf-1", "--harness", fx.root, "--apply"], fx.root);
       if (result.exitCode !== 0) throw new Error(message(result));
       expect(decisionRows(result).join("\n")).toContain(`refuse | worktree | ${fx.doneWt} | cleanup.refuse.foreign-worktree`);
@@ -1457,20 +1415,16 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
       rmSync(fx.root, { recursive: true, force: true });
     }
   });
-  test("a malformed handoff cannot authorize branch or worktree removal", async () => {
-    const fx = await basicFixture("mstar-cleanup-handoff-malformed-", true);
+
+  test("a malformed stored completion cannot authorize branch or worktree removal", async () => {
+    const fx = await basicFixture("mstar-cleanup-handoff-malformed-");
     try {
-      updateWorkflow(fx.root, "wf-1", (snapshot) => {
-        const plan = snapshot.plans[0];
-        delete plan.metadata;
-        plan.coordination = {
-          revision: 3,
-          handoff: { state: "completed", source_branch: "feature/done-a", worktree_path: fx.doneWt },
-        };
+      patchStoredPlan(fx.root, "wf-1", "plan-a", {
+        completion: { source_branch: "feature/done-a", worktree_path: fx.doneWt },
       });
-      upgradeHistoricalWorkspace(fx.root);
       const result = runCli(["worktree", "cleanup", "--workflow", "wf-1", "--harness", fx.root, "--apply"], fx.root);
       expect(result.exitCode).toBe(1);
+      expect(envelope(result).code).toBe("store.corrupt");
       expect(git(["worktree", "list", "--porcelain"], fx.root)).toContain(fx.doneWt);
       expect(git(["for-each-ref", "refs/heads/feature/done-a"], fx.root)).not.toBe("");
     } finally {
@@ -2500,7 +2454,7 @@ describe("mstar worktree cleanup — ACTIVE execution authority", () => {
       expect(envelope(dry).status).toBe("refused");
       expect(envelope(dry).code).toBe("store.not-initialized");
       expect(message(dry)).toContain("pre-activation file route is retired");
-      expect(message(dry)).toContain("mstar store upgrade");
+      expect(message(dry)).toContain("mstar store init --discard-legacy");
       // The retired JSON never authorized a removal: Git state is untouched.
       expect(refInventory(fx.root)).toBe(beforeRefs);
       expect(existsSync(wtLegacy)).toBe(true);
@@ -2588,9 +2542,8 @@ describe("mstar worktree cleanup — ACTIVE execution authority", () => {
  * A legacy completion row without a review base (I-001068)
  *
  * The finding: "any historical row whose `completion.review_base` is null makes
- * every store read refuse". The row is built through the public cutover — a
- * stopped historical snapshot imported by `store upgrade` — and differs from a
- * canonical completion in exactly ONE member. The baseline is taken first; a
+ * every store read refuse". The row is a recorded stored completion and differs
+ * from a canonical one in exactly ONE member. The baseline is taken first; a
  * genuinely invalid value still refuses; repair is the retained one — preserve
  * the bytes and initialize a fresh execution store from Git.
  * ------------------------------------------------------------------------ */
@@ -2661,17 +2614,12 @@ function corruptStoredReviewBase(root: string, workflowId: string, planId: strin
 
 describe("mstar worktree cleanup — a legacy completion without a review base", () => {
   test("a null review_base keeps cleanup available; an invalid one refuses without deleting and is repaired by a fresh execution store", async () => {
-    const fx = await basicFixture("mstar-cleanup-legacy-review-base-", true);
+    const fx = await basicFixture("mstar-cleanup-legacy-review-base-");
     try {
       const handoff = completedHandoff("feature/done-a", fx.doneWt, fx.deliveryWt);
-      updateWorkflow(fx.root, "wf-1", (snapshot) => {
-        const plan = snapshot.plans[0];
-        delete plan.metadata;
-        plan.coordination = { revision: 3, completion: legacyCompletion(handoff, null) };
-      });
-      upgradeHistoricalWorkspace(fx.root);
+      patchStoredPlan(fx.root, "wf-1", "plan-a", { completion: legacyCompletion(handoff, null) });
 
-      // BASELINE (stored-row read): the imported legacy row is served.
+      // BASELINE (stored-row read): the legacy row is served.
       expect((await storedCleanupCompletion(fx.root, "wf-1", "plan-a"))?.review_base).toBeNull();
 
       // BASELINE (public verb): cleanup answers the row, not a whole-store refusal.
@@ -2759,22 +2707,13 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
   }, 60000);
 
   test("a stored completion imported without a review_base key is served, and an invalid value still refuses", async () => {
-    const fx = await basicFixture("mstar-cleanup-legacy-review-base-omitted-", true);
+    const fx = await basicFixture("mstar-cleanup-legacy-review-base-omitted-");
     try {
       const handoff = completedHandoff("feature/done-a", fx.doneWt, fx.deliveryWt);
-      updateWorkflow(fx.root, "wf-1", (snapshot) => {
-        const plan = snapshot.plans[0];
-        delete plan.metadata;
-        plan.coordination = { revision: 3, completion: legacyCompletion(handoff, undefined) };
-      });
+      patchStoredPlan(fx.root, "wf-1", "plan-a", { completion: legacyCompletion(handoff, undefined) });
 
-      // The public cutover imports the historical block verbatim: the stored row
-      // keeps the omission and must read as optional provenance. The import gate
-      // validates with the same stored-row validator, so a skipped workflow here
-      // is the pre-fix failure this case exists to catch.
-      const upgraded = upgradeHistoricalWorkspace(fx.root);
-      expect(upgraded.imported, JSON.stringify(upgraded.skipped)).toBe(1);
-      expect(upgraded.skipped).toEqual([]);
+      // The stored row keeps the omission and must read as optional provenance:
+      // the reader validates with the same stored-row validator.
       expect((await storedCleanupCompletion(fx.root, "wf-1", "plan-a")) ?? {}).not.toHaveProperty("review_base");
       const dry = legacyCleanup(fx.root, "wf-1");
       expect(dry.exitCode, dry.stdout).toBe(0);

@@ -801,7 +801,6 @@ export {
   migrationChecksum,
   openStore,
   storeDbPath,
-  upgradeStore,
 } from "./store-db.js";
 export type {
   DshSessionBinding,
@@ -824,13 +823,6 @@ export {
   writeDshSessionBinding,
 } from "./host-state-store.js";
 export { rowValidationRoute } from "./workflow.js";
-export {
-  advanceSchemaWithGeneratedAttestation,
-  assertNoOpenCompositeReservations,
-  upgradeStoreMinimal,
-  type MinimalStoreUpgradeResult,
-  type OpenCompositeReservation,
-} from "./store-upgrade-minimal.js";
 // Coordinator-only execution authority: version tokens, registration,
 // current coordinator binding and required workflow/plan reads.
 export type {
@@ -1236,7 +1228,6 @@ export type {
   InstalledConsumerAttestation,
   LegacyRetirementEntry,
   LegacyRetirementRow,
-  PreCutoverBackupReceipt,
   RepositoryBackupReceipt,
   RetiredRegister,
   RetiredSection,
@@ -1256,7 +1247,6 @@ export {
   appliedReceiptFor,
   assertAuthorityCurrent,
   assertBackupDescribesStore,
-  backupPreCutoverStore,
   backupRepositoryStores,
   backupStore,
   currentAuthorityHandle,

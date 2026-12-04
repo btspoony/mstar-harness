@@ -740,14 +740,6 @@ export async function inspectBackupCopy(backupPath: string): Promise<BackupInspe
   }
 }
 
-function executionCountsMatch(
-  image: Readonly<Record<string, number | undefined>>,
-  recorded: Readonly<Record<string, number | undefined>>,
-): boolean {
-  const keys = new Set([...Object.keys(image), ...Object.keys(recorded)]);
-  return [...keys].every((key) => image[key] === recorded[key]);
-}
-
 function sameCounts(a: BackupReceipt["counts"], b: BackupReceipt["counts"]): boolean {
   const keys = Object.keys(a) as Array<keyof BackupReceipt["counts"]>;
   return (
@@ -880,39 +872,20 @@ export type CollaborationBackupImage = Readonly<{
 }>;
 
 /**
- * The verified pair one `store backup` publishes. A single image is never
- * called a repository backup: both domains are copied, verified against their
- * own bytes, and only then named together by this receipt and its manifest.
+ * The verified collaboration image one `store backup` publishes. Execution
+ * state is disposable and is never a recovery point, so the manifest names the
+ * collaboration image only.
  *
- * `execution.backupPath` and `collaboration.path` are SAFE SIBLING BASENAMES:
- * the two images are published beside the manifest, and a restore resolves them
- * against the manifest location the operator supplied. `manifestPath` records
- * where the manifest was published (provenance), never the locator a restore
- * depends on — a moved, intact pair therefore restores from its new directory.
+ * `collaboration.path` is a SAFE SIBLING BASENAME: the image is published
+ * beside the manifest, and a restore resolves it against the manifest location
+ * the operator supplied. `manifestPath` records where the manifest was
+ * published (provenance), never the locator a restore depends on — a moved,
+ * intact image therefore restores from its new directory.
  */
 export type RepositoryBackupReceipt = Readonly<{
   version: 1;
   manifestPath: string;
-  execution: BackupReceipt;
   collaboration: CollaborationBackupImage;
-}>;
-
-/**
- * One verified image of a COMBINED store, published before the cutover.
- *
- * A combined store has one domain: the execution `store.db` still holds the
- * collaboration rows, so there is no second image to take and no pair to
- * verify. `kind` is what marks the difference for every reader of a manifest:
- * `store collaboration restore` refuses it by name instead of reading an
- * execution image as a collaboration one, and a pair manifest never carries
- * this member. `execution.backupPath` is the same safe sibling basename a pair
- * records, resolved against the manifest the operator supplied.
- */
-export type PreCutoverBackupReceipt = Readonly<{
-  version: 1;
-  kind: "pre-cutover";
-  manifestPath: string;
-  execution: BackupReceipt;
 }>;
 
 type CollaborationCounts = Readonly<Record<string, number>>;
@@ -988,7 +961,7 @@ function assertNoPendingClaim(operations: readonly LaneOperation[], where: strin
   if (claim !== undefined) {
     throw incompletePair(
       `The collaboration authority ${where} holds a pending cutover claim, so it was frozen mid-activation. Resume or ` +
-        `abandon that activation before taking a pair.`,
+        `abandon that activation before taking a backup.`,
     );
   }
 }
@@ -1000,7 +973,7 @@ function assertLaneQuiescent(operations: readonly LaneOperation[], where: string
     throw incompletePair(
       `The collaboration authority ${where} holds ${outstanding.length} composite effect(s) that are not settled ` +
         `(${outstanding.map((row) => `${row.operationId}: ${row.state}`).join(", ")}). Replay each owning verb so its ` +
-        `acknowledgement lands (or its refusal is recorded), then take the pair against a quiescent authority.`,
+        `acknowledgement lands (or its refusal is recorded), then take the backup against a quiescent authority.`,
     );
   }
 }
@@ -1077,7 +1050,7 @@ async function inspectCollaborationImage(path: string, expected: Readonly<{ repo
       throw incompletePair(
         `The collaboration image ${path} records schema version ${String(maxVersion)}, which this build does not have; ` +
           `it is not a recovery point for this build. Restore it with a build that supports schema version ` +
-          `${String(maxVersion)}, or select another verified pair this build can admit.`,
+          `${String(maxVersion)}, or select another verified backup this build can admit.`,
       );
     }
     const inventory = collaborationInventoryOf(maxVersion);
@@ -1161,21 +1134,6 @@ async function liveCollaborationAuthority(context: StoreContext): Promise<Collab
   return handle.authority;
 }
 
-function assertNoOutstandingComposite(handle: { db: StoreDb }): void {
-  const tables = tableNamesOn(handle.db);
-  if (!tables.has("execution_collaboration_intents")) return;
-  const pending = handle.db
-    .prepare("select operation_id from execution_collaboration_intents where phase = 'prepared' order by operation_id")
-    .all() as Array<{ operation_id?: unknown }>;
-  if (pending.length > 0) {
-    throw incompletePair(
-      `This execution root holds ${pending.length} accepted composite operation(s) that are still pending ` +
-        `(${pending.map((row) => String(row.operation_id)).join(", ")}). Settle each with its own domain verb first, then ` +
-        `take the pair against a quiescent root.`,
-    );
-  }
-}
-
 async function repairOwnRestorePublication(
   context: StoreContext,
   dbPath: string,
@@ -1248,84 +1206,21 @@ async function repairOwnRestorePublication(
   }
 }
 
-const COMPOSITE_LEDGER_SCHEMA = MIGRATIONS[0]!.version;
-
-function assertStillCombined(handle: { db: StoreDb }, where: string): void {
-  const fence = readCollaborationFence(handle.db);
-  if (fence !== null) {
-    throw incompletePair(
-      `The execution store at ${where} already records the cutover fence for manifest ${fence.manifestId} (fenced at ` +
-        `${fence.fencedAt}), so its collaboration rows have moved to the separate authority and this store is no longer ` +
-        `combined. A pre-cutover point of it would preserve nothing the collaboration domain owns. Take the recovery point ` +
-        `of the CUT OVER store with \`mstar store backup --out <abs-manifest>\`, or return to the retained pre-fence image the ` +
-        `fence records at ${fence.backupPath} for the combined generation.`,
-    );
-  }
-  const held = heldCollaborationSourceTables(handle.db);
-  if (held.length > 0) return;
-  throw incompletePair(
-    `The execution store at ${where} holds none of the collaboration data a pre-cutover point preserves (no issue, catalog, ` +
-      `sync or binding row, and its issue-id allocator still stands at its initial value), so it is an execution-only store ` +
-      `rather than a combined one; a binding file beside an otherwise empty store does not make it combined. A store created ` +
-      `fresh with \`mstar store init\` is not a combined store. Take the point of a store that still owns collaboration rows, ` +
-      `or of a cut over one with \`mstar store backup --out <abs-manifest>\`.`,
-  );
-}
-
-function assertNoPreparedCompositeOnImage(path: string, options: { ledgerRequired: boolean }): void {
-  assertStoreRuntimeSupported();
-  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
-    DatabaseSync: new (p: string, options?: { readOnly?: boolean }) => StoreDb;
-  };
-  const db = new DatabaseSync(path, { readOnly: true });
-  try {
-    db.exec("pragma query_only=ON");
-    if (!tableNamesOn(db).has("execution_collaboration_intents")) {
-      if (!options.ledgerRequired) return;
-      throw incompletePair(
-        `The execution image ${path} records this build's schema but carries no composite reservation ledger, so a pending ` +
-          `reservation cannot be ruled out; no recovery point is taken from an unreadable authority.`,
-      );
-    }
-    const prepared = db
-      .prepare("select operation_id from execution_collaboration_intents where phase = 'prepared' order by operation_id")
-      .all() as Array<{ operation_id?: unknown }>;
-    if (prepared.length > 0) {
-      throw incompletePair(
-        `The execution image ${path} holds ${prepared.length} prepared composite operation(s) ` +
-          `(${prepared.map((row) => String(row.operation_id)).join(", ")}); a recovery point is only taken of a settled root.`,
-      );
-    }
-  } finally {
-    db.close();
-  }
-}
-
-async function assertNoPreparedCompositeLive(context: StoreContext): Promise<void> {
-  const handle = await openStore(context, "read");
-  try {
-    assertNoOutstandingComposite(handle);
-  } finally {
-    handle.close();
-  }
-}
-
 /**
- * `backupRepositoryStores` — the verified PAIR.
+ * `backupRepositoryStores` — the verified collaboration image.
  *
- * Preconditions, all proved before anything is published: the selected execution
- * root holds no prepared composite; the live lane holds no pending cutover claim
- * and no composite effect whose execution half never acknowledged it; and the
- * collaboration authority is ACTIVE. Both domains are then copied with their own
- * SQLite snapshot (`VACUUM INTO`) into PRIVATE, uniquely owned image files, each
- * re-opened and verified against its own bytes. Both authorities must hold the
+ * Preconditions, all proved before anything is published: the live lane holds
+ * no pending cutover claim and no composite effect whose execution half never
+ * acknowledged it, and the collaboration authority is ACTIVE. The image is then
+ * copied with SQLite's own snapshot (`VACUUM INTO`) into a PRIVATE, uniquely
+ * owned file and re-opened against its own bytes. The authority must hold the
  * SAME generation — identity, epoch, revision AND catalog revision — before and
- * after the copies, and the verified images must describe exactly that
- * generation. Only then are the two images linked into their canonical names and
- * the manifest published, both create-only. A concurrent attempt that wins any
- * of those names is refused; this attempt removes only the files it created and
- * never another attempt's image. Every refusal is `collaboration.backup-incomplete`
- * with nothing named as a backup.
+ * after the copy, and the verified image must describe exactly that generation.
+ * Only then is the image linked into its canonical name and the manifest
+ * published, both create-only. A concurrent attempt that wins either name is
+ * refused; this attempt removes only the files it created and never another
+ * attempt's image. Every refusal is `collaboration.backup-incomplete` with
+ * nothing named as a backup.
  */
 export async function backupRepositoryStores(
   context: StoreContext,
@@ -1338,7 +1233,6 @@ export async function backupRepositoryStores(
     throw incompletePair("A repository backup needs the absolute manifest path it publishes (--out <abs-manifest>).");
   }
   const manifestPath = resolve(options.out);
-  const executionImagePath = `${manifestPath}.execution.db`;
   const collaborationImagePath = `${manifestPath}.collaboration.db`;
   const location = resolveCollaborationLocation(context);
 
@@ -1348,446 +1242,170 @@ export async function backupRepositoryStores(
         `overwriting a recorded recovery point.`,
     );
   }
-  const claimPath = `${manifestPath}.pair-attempt.json`;
-  if (existsSync(executionImagePath) || existsSync(collaborationImagePath) || existsSync(claimPath)) {
+  const claimPath = `${manifestPath}.backup-attempt.json`;
+  if (existsSync(collaborationImagePath) || existsSync(claimPath)) {
     if (!existsSync(claimPath)) {
       throw incompletePair(
-        `Image names exist at ${executionImagePath} / ${collaborationImagePath} without a manifest and without this attempt's ` +
-          `durable pair claim, so they never belonged to one verified snapshot window. Remove them or pass --out <path> ` +
-          `naming a new destination; nothing was published.`,
+        `An image name exists at ${collaborationImagePath} without a manifest and without this attempt's durable claim, so it ` +
+          `never belonged to a verified snapshot window. Remove it or pass --out <path> naming a new destination; nothing ` +
+          `was published.`,
       );
     }
-    return resumeInterruptedPair(context, location, {
-      manifestPath,
-      claimPath,
-      executionImagePath,
-      collaborationImagePath,
-    });
+    return resumeInterruptedBackup(context, location, { manifestPath, claimPath, collaborationImagePath });
   }
 
-  const executionBefore = await openStore(context, "read").then((handle) => {
-    try {
-      const meta = readMetaRow(handle.db);
-      assertNoOutstandingComposite(handle);
-      return meta;
-    } finally {
-      handle.close();
-    }
-  });
   const collaborationBefore = await liveCollaborationAuthority(context);
   if (collaborationBefore.state !== "active") {
     throw incompletePair(
-      `The collaboration authority at ${location.dbPath} is ${collaborationBefore.state}; a repository pair is taken of the ` +
-        `ACTIVE authority only. Publish it with its own activation first.`,
+      `The collaboration authority at ${location.dbPath} is ${collaborationBefore.state}; a repository backup is taken of ` +
+        `the ACTIVE authority only. Publish it with its own activation first.`,
     );
   }
   assertLaneQuiescent(await liveLaneOperations(context), `at ${location.dbPath}`);
 
   const attempt = `${process.pid}-${randomUUID()}`;
-  const privateExecutionImage = join(dirname(executionImagePath), `.${basename(executionImagePath)}.${attempt}.tmp`);
-  const privateCollaborationImage = join(dirname(collaborationImagePath), `.${basename(collaborationImagePath)}.${attempt}.tmp`);
-  const privatePaths = [privateExecutionImage, privateCollaborationImage];
+  const privateImage = join(dirname(collaborationImagePath), `.${basename(collaborationImagePath)}.${attempt}.tmp`);
   const linked: string[] = [];
   let claimWritten = false;
+  let inspection: CollaborationImageInspection | undefined;
 
-  let execution: BackupReceipt | undefined;
-  let collaborationInspection: CollaborationImageInspection | undefined;
   try {
-    execution = await backupStore(context, { out: privateExecutionImage });
-    await writeCollaborationImage(location.dbPath, privateCollaborationImage);
-    collaborationInspection = await inspectCollaborationImage(privateCollaborationImage, location).catch((error: unknown) => {
+    await writeCollaborationImage(location.dbPath, privateImage);
+    inspection = await inspectCollaborationImage(privateImage, location).catch((error: unknown) => {
       throw error instanceof StoreError ? error : incompletePair(`The collaboration image could not be verified (${messageOf(error)}).`);
     });
 
     await options.hooks?.afterImage?.();
 
-    const executionAfter = await openStore(context, "read").then((handle) => {
-      try {
-        return readMetaRow(handle.db);
-      } finally {
-        handle.close();
-      }
-    });
     const collaborationAfter = await liveCollaborationAuthority(context).catch((error: unknown) => {
       throw incompletePair(`The collaboration authority changed during the copy and cannot be re-read (${messageOf(error)}).`);
     });
-    if (
-      executionBefore.storeId !== executionAfter.storeId ||
-      executionBefore.epoch !== executionAfter.epoch ||
-      executionBefore.revision !== executionAfter.revision
-    ) {
-      throw incompletePair(
-        `The execution authority advanced while the pair was copied (revision ${executionBefore.revision} -> ` +
-          `${executionAfter.revision}); a pair is only published against one stable generation. Stop the writers and retry.`,
-      );
-    }
-    const sameCollaborationGeneration = (generation: CollaborationAuthority): boolean =>
+    const sameGeneration = (generation: CollaborationAuthority): boolean =>
       generation.storeId === collaborationBefore.storeId &&
       generation.epoch === collaborationBefore.epoch &&
       generation.revision === collaborationBefore.revision;
-    if (!sameCollaborationGeneration(collaborationAfter) || !sameCollaborationGeneration(collaborationInspection.authority)) {
+    if (!sameGeneration(collaborationAfter) || !sameGeneration(inspection.authority)) {
       throw incompletePair(
-        `The collaboration authority moved while the pair was copied (store ${collaborationBefore.storeId} epoch ` +
+        `The collaboration authority moved while the image was copied (store ${collaborationBefore.storeId} epoch ` +
           `${collaborationBefore.epoch} revision ${collaborationBefore.revision} -> revision ${collaborationAfter.revision}, ` +
-          `image revision ${collaborationInspection.authority.revision}); a pair is only published against one stable ` +
-          `generation. Stop the writers and retry.`,
-      );
-    }
-    assertLaneQuiescent(collaborationInspection.operations, `at ${privateCollaborationImage}`);
-
-    assertNoPreparedCompositeOnImage(privateExecutionImage, { ledgerRequired: true });
-    await assertNoPreparedCompositeLive(context);
-
-    const claim: PairAttemptClaim = {
-      version: 1,
-      attempt,
-      takenAt: new Date().toISOString(),
-      execution: {
-        name: basename(executionImagePath),
-        privatePath: privateExecutionImage,
-        sha256: sha256Bytes(readFileSync(privateExecutionImage)),
-        storeId: execution!.storeId,
-        epoch: execution!.epoch,
-        revision: execution!.revision,
-      },
-      collaboration: {
-        name: basename(collaborationImagePath),
-        privatePath: privateCollaborationImage,
-        sha256: sha256Bytes(readFileSync(privateCollaborationImage)),
-        storeId: collaborationInspection!.authority.storeId,
-        epoch: collaborationInspection!.authority.epoch,
-        revision: collaborationInspection!.authority.revision,
-      },
-    };
-    publishPairClaim(claimPath, claim);
-    claimWritten = true;
-
-    linkSync(privateExecutionImage, executionImagePath);
-    linked.push(executionImagePath);
-    linkSync(privateCollaborationImage, collaborationImagePath);
-    linked.push(collaborationImagePath);
-  } catch (error) {
-    if (linked.length === 0) removeOwnedPairClaim(claimPath, attempt);
-    for (const path of linked) rmSync(path, { force: true });
-    for (const path of privatePaths) {
-      rmSync(`${path}-wal`, { force: true });
-      rmSync(`${path}-shm`, { force: true });
-    }
-    throw error instanceof StoreError
-      ? error
-      : incompletePair(`The pair could not be published (${messageOf(error)}).`);
-  } finally {
-    if (!claimWritten || existsSync(manifestPath)) {
-      for (const path of privatePaths) rmSync(path, { force: true });
-    }
-  }
-
-  const collaborationImage: CollaborationBackupImage = {
-    path: basename(collaborationImagePath),
-    authority: collaborationInspection!.authority,
-    takenAt: new Date().toISOString(),
-    counts: collaborationInspection!.counts,
-  };
-  const receipt: RepositoryBackupReceipt = {
-    version: 1,
-    manifestPath,
-    execution: { ...execution!, backupPath: basename(executionImagePath) },
-    collaboration: collaborationImage,
-  };
-  publishPairManifest(manifestPath, receipt);
-  rmSync(claimPath, { force: true });
-  for (const path of privatePaths) rmSync(path, { force: true });
-  return receipt;
-}
-
-/**
- * `backupPreCutoverStore` — the verified recovery point of a COMBINED store.
- *
- * A combined store has ONE database: the execution `store.db` still owns the
- * collaboration rows, so there is no second image and no pair to verify. This
- * verb takes the same single-image proof the pair takes of its execution half —
- * `backupStore` snapshots the store with `VACUUM INTO` into a private, uniquely
- * owned file and reopens it against its own bytes and row counts — and then
- * proves the generation it describes is still the live one: store id, epoch,
- * revision and catalog revision read before and after the copy must agree, and
- * the root must hold no prepared composite before it and its image none after
- * it. Only then is the private file linked to `<manifest>.execution.db` and the
- * manifest published last, create-only.
- *
- * The gate is the INVERSE of the pair's: the lane must be absent. An `ACTIVE`
- * authority means this store is not combined, and the pair is its verb; any
- * other lane state means the collaboration rows may already have moved, so the
- * point is not taken. Every refusal is `collaboration.backup-incomplete`.
- */
-export async function backupPreCutoverStore(
-  context: StoreContext,
-  options: { out: string },
-): Promise<PreCutoverBackupReceipt> {
-  if (typeof options?.out !== "string" || options.out.trim() === "") {
-    throw incompletePair("A pre-cutover backup needs the absolute manifest path it publishes (--out <abs-manifest>).");
-  }
-  const manifestPath = resolve(options.out);
-  const executionImagePath = `${manifestPath}.execution.db`;
-
-  const lane = await probeCollaborationAuthority(context);
-  if (lane.kind === "active") {
-    throw incompletePair(
-      `The collaboration authority for this scope is ACTIVE (store ${lane.authority.storeId}, epoch ` +
-        `${String(lane.authority.epoch)}), so this store is not a combined one and its recovery point is the verified pair. ` +
-        `Take it with \`mstar store backup --out <abs-manifest>\`, without --pre-cutover.`,
-    );
-  }
-  if (lane.kind === "staged") {
-    throw incompletePair(
-      `The collaboration authority for this scope is STAGED, not yet published, so this store is neither a combined store ` +
-        `nor a cut over one: a pre-cutover point of it would describe a state no verb can use. Publish the staged authority ` +
-        `first with \`mstar store collaboration activate --harness <abs> --manifest <abs-manifest> --operator <name> ` +
-        `--attestation <abs-json>\`, then take the verified pair; a staged lane is never a combined store's recovery point.`,
-    );
-  }
-  if (lane.kind === "unavailable") {
-    throw incompletePair(
-      `The collaboration lane cannot be proven absent (${lane.message}), so this store cannot be shown to still own its ` +
-        `collaboration rows. Settle the named condition, then retry the same command with --pre-cutover.`,
-    );
-  }
-
-  if (existsSync(manifestPath)) {
-    throw incompletePair(
-      `A manifest already exists at ${manifestPath}; pass --out <path> naming a new destination instead of overwriting a ` +
-        `recorded recovery point.`,
-    );
-  }
-  if (existsSync(executionImagePath)) {
-    throw incompletePair(
-      `An image already exists at ${executionImagePath} without a manifest, so it is an interrupted attempt, never a backup. ` +
-        `Remove it or pass --out <path> naming a new destination; nothing was overwritten.`,
-    );
-  }
-
-  const attempt = `${process.pid}-${randomUUID()}`;
-  const privateImage = join(dirname(executionImagePath), `.${basename(executionImagePath)}.${attempt}.tmp`);
-  let cleanupFailure: unknown;
-  const discardPrivate = (): void => {
-    for (const path of [privateImage, `${privateImage}-wal`, `${privateImage}-shm`, `${privateImage}-journal`]) {
-      try {
-        rmSync(path, { force: true });
-      } catch (error) {
-        cleanupFailure = error;
-      }
-    }
-  };
-
-  let execution: BackupReceipt;
-  try {
-    const before = await openStore(context, "read").then((handle) => {
-      try {
-        assertNoOutstandingComposite(handle);
-        assertStillCombined(handle, storeDbPath(context));
-        return { meta: readMetaRow(handle.db), schemaVersion: handle.schemaVersion };
-      } finally {
-        handle.close();
-      }
-    });
-    execution = await backupStore(context, { out: privateImage });
-    const after = await openStore(context, "read").then((handle) => {
-      try {
-        assertStillCombined(handle, storeDbPath(context));
-        return { meta: readMetaRow(handle.db), schemaVersion: handle.schemaVersion };
-      } finally {
-        handle.close();
-      }
-    });
-    if (
-      before.meta.storeId !== after.meta.storeId ||
-      before.meta.epoch !== after.meta.epoch ||
-      before.meta.revision !== after.meta.revision ||
-      before.schemaVersion !== after.schemaVersion
-    ) {
-      throw incompletePair(
-        `The execution authority advanced while the pre-cutover image was copied (schema ${before.schemaVersion} -> ` +
-          `${after.schemaVersion}, revision ${before.meta.revision} -> ${after.meta.revision}); this point was NOT published. ` +
+          `image revision ${inspection.authority.revision}); a backup is only published against one stable generation. ` +
           `Stop the writers and retry.`,
       );
     }
-    assertNoPreparedCompositeOnImage(privateImage, { ledgerRequired: before.schemaVersion >= COMPOSITE_LEDGER_SCHEMA });
-    try {
-      linkSync(privateImage, executionImagePath);
-    } catch (error) {
-      if (error !== null && typeof error === "object" && "code" in error && error.code === "EEXIST") {
-        throw incompletePair(
-          `The image name ${executionImagePath} is already taken, so this attempt published no image there and left that ` +
-            `file exactly as it found it. An image without a manifest is an interrupted attempt, never a backup. Pass ` +
-            `--out <path> naming a new destination.`,
-        );
-      }
-      throw incompletePair(
-        `The verified pre-cutover image could not be published at ${executionImagePath} (${messageOf(error)}); this attempt ` +
-          `published neither name, so nothing here is a recovery point. Choose a destination on a filesystem that supports ` +
-          `hard links.`,
-      );
-    }
+    assertLaneQuiescent(inspection.operations, `at ${privateImage}`);
+
+    const claim: BackupAttemptClaim = {
+      version: 1,
+      attempt,
+      takenAt: new Date().toISOString(),
+      collaboration: {
+        name: basename(collaborationImagePath),
+        privatePath: privateImage,
+        sha256: sha256Bytes(readFileSync(privateImage)),
+        storeId: inspection.authority.storeId,
+        epoch: inspection.authority.epoch,
+        revision: inspection.authority.revision,
+      },
+    };
+    publishBackupClaim(claimPath, claim);
+    claimWritten = true;
+
+    linkSync(privateImage, collaborationImagePath);
+    linked.push(collaborationImagePath);
   } catch (error) {
+    if (!claimWritten) removeOwnedClaim(claimPath, attempt);
+    for (const path of linked) rmSync(path, { force: true });
+    rmSync(`${privateImage}-wal`, { force: true });
+    rmSync(`${privateImage}-shm`, { force: true });
     throw error instanceof StoreError
-      ? new StoreError(
-          "collaboration.backup-incomplete",
-          messageOf(error).replace(/^\[[^\]]+\]\s*/, ""),
-          error.details,
-        )
-      : incompletePair(`The pre-cutover image could not be published (${messageOf(error)}).`);
+      ? error
+      : incompletePair(`The backup image could not be published (${messageOf(error)}).`);
   } finally {
-    discardPrivate();
-  }
-  if (cleanupFailure !== undefined) {
-    throw new StoreError(
-      "collaboration.backup-incomplete",
-      `The verified pre-cutover image exists at ${executionImagePath}, but this attempt's private copy could not be removed ` +
-        `(${messageOf(cleanupFailure)}) and NO manifest was published. An image without a manifest is an interrupted attempt ` +
-        `and never a recovery point; nothing at a public path was removed. Pass --out <path> naming a new destination.`,
-    );
+    if (!claimWritten || existsSync(manifestPath)) rmSync(privateImage, { force: true });
   }
 
-  const receipt: PreCutoverBackupReceipt = {
+  const receipt: RepositoryBackupReceipt = {
     version: 1,
-    kind: "pre-cutover",
     manifestPath,
-    execution: { ...execution, backupPath: basename(executionImagePath) },
+    collaboration: {
+      path: basename(collaborationImagePath),
+      authority: inspection!.authority,
+      takenAt: new Date().toISOString(),
+      counts: inspection!.counts,
+    },
   };
-  const outcome = publishPreCutoverManifest(manifestPath, `${JSON.stringify(receipt, null, 2)}\n`);
-  if (outcome.state === "linked" && outcome.syncFailure !== undefined) {
-    throw new StoreError(
-      "collaboration.backup-incomplete",
-      `The pre-cutover point was published at ${manifestPath} but its directory entry could not be synchronized ` +
-        `(${messageOf(outcome.syncFailure)}); the manifest and its image are RETAINED with UNCERTAIN durability. Verify ` +
-        `them from a second process before relying on this point for recovery.`,
-    );
-  }
-  if (outcome.state === "linked") return receipt;
-  if (outcome.state === "occupied") {
-    throw new StoreError(
-      "collaboration.backup-incomplete",
-      `A manifest already exists at ${manifestPath} and this attempt did not write it, so this pre-cutover point was not ` +
-        `published there and that manifest is left exactly as it was found. This attempt's own verified image remains at ` +
-        `${executionImagePath} and NO manifest was published beside it, so the destination is an interrupted attempt and ` +
-        `never a recovery point. Pass --out <path> naming a new destination.`,
-    );
-  }
-  throw new StoreError(
-    "collaboration.backup-incomplete",
-    `The pre-cutover manifest could not be published at ${manifestPath} (${messageOf(outcome.cause)}). This attempt's ` +
-      `verified image exists at ${executionImagePath} and NO manifest was published, so the destination is an interrupted ` +
-      `attempt and never a recovery point; nothing at a public path was removed. Pass --out <path> naming a new destination.`,
-  );
+  publishBackupManifest(manifestPath, receipt);
+  rmSync(claimPath, { force: true });
+  rmSync(privateImage, { force: true });
+  return receipt;
 }
 
-
-async function resumeInterruptedPair(
+async function resumeInterruptedBackup(
   context: StoreContext,
   location: CollaborationLocation,
-  paths: { manifestPath: string; claimPath: string; executionImagePath: string; collaborationImagePath: string },
+  paths: { manifestPath: string; claimPath: string; collaborationImagePath: string },
 ): Promise<RepositoryBackupReceipt> {
-  const claim = requirePairAttemptClaim(paths.claimPath);
-  if (claim.execution.name !== basename(paths.executionImagePath) || claim.collaboration.name !== basename(paths.collaborationImagePath)) {
+  const claim = requireBackupAttemptClaim(paths.claimPath);
+  const side = claim.collaboration;
+  if (side.name !== basename(paths.collaborationImagePath)) {
     throw incompletePair(
-      `The pair attempt at ${paths.claimPath} names ${claim.execution.name} / ${claim.collaboration.name}, not this ` +
-        `destination's images; nothing was published.`,
+      `The backup attempt at ${paths.claimPath} names ${side.name}, not this destination's image; nothing was published.`,
     );
   }
-  for (const side of [claim.execution, claim.collaboration]) {
-    const path = side === claim.execution ? paths.executionImagePath : paths.collaborationImagePath;
-    if (!existsSync(path)) continue;
+  const imageDir = dirname(paths.collaborationImagePath);
+  if (existsSync(paths.collaborationImagePath)) {
     let stats: ReturnType<typeof lstatSync>;
     try {
-      stats = lstatSync(path);
+      stats = lstatSync(paths.collaborationImagePath);
     } catch (error) {
-      throw incompletePair(`The pair attempt's image ${path} cannot be inspected (${messageOf(error)}); nothing was published.`);
+      throw incompletePair(
+        `The backup attempt's image ${paths.collaborationImagePath} cannot be inspected (${messageOf(error)}); nothing was published.`,
+      );
     }
     if (!stats.isFile() || stats.size === 0) {
       throw incompletePair(
-        `The pair attempt's image ${path} is not a complete regular file, so this attempt never verified it; re-copying over it ` +
-          `would adopt unverified bytes. Remove it and retry, or pass --out <path> naming a new destination. Nothing was published.`,
+        `The backup attempt's image ${paths.collaborationImagePath} is not a complete regular file, so this attempt never ` +
+          `verified it; re-copying over it would adopt unverified bytes. Remove it and retry, or pass --out <path> naming a ` +
+          `new destination. Nothing was published.`,
       );
     }
-    // hash-gate: authorized — Reuse the destination image only when its bytes equal the digest this pair attempt verified; a replaced image never shared the attempt's snapshot window.
-    if (sha256Bytes(readFileSync(path)) !== side.sha256) {
+    // hash-gate: authorized — Reuse the destination image only when its bytes equal the digest this attempt verified; a replaced image never shared the attempt's snapshot window.
+    if (sha256Bytes(readFileSync(paths.collaborationImagePath)) !== side.sha256) {
       throw incompletePair(
-        `The image at ${path} is not the one this attempt copied (its bytes differ from the recorded attempt), so the two ` +
-          `names never shared a verified snapshot window. Remove the images or pass --out <path> naming a new destination; ` +
+        `The image at ${paths.collaborationImagePath} is not the one this attempt copied (its bytes differ from the recorded ` +
+          `attempt), so it never shared a verified snapshot window. Remove it or pass --out <path> naming a new destination; ` +
           `nothing was published.`,
       );
     }
-  }
-  for (const [side, path, what] of [
-    [claim.execution, paths.executionImagePath, "execution"],
-    [claim.collaboration, paths.collaborationImagePath, "collaboration"],
-  ] as const) {
-    if (existsSync(path)) continue;
-    if (!reusePrivateImage(side, path, claim.attempt, dirname(paths.executionImagePath))) {
-      throw incompletePair(
-        `The interrupted attempt's ${what} image ${path} is missing and its own retained verified image ` +
-        `(${side.privatePath}) is gone, so the attempt cannot be completed. A pair is never re-copied from the live ` +
-        `authority; pass --out <path> naming a new destination and take a fresh backup.`,
-      );
-    }
-  }
-  const pairDir = dirname(paths.executionImagePath);
-  for (const side of [claim.execution, claim.collaboration]) {
-    if (ownsPrivateImage(side, claim.attempt, pairDir)) rmSync(side.privatePath, { force: true });
-  }
-  const executionCopy = await inspectBackupCopy(paths.executionImagePath).catch((error: unknown) => {
+  } else if (!reusePrivateImage(side, paths.collaborationImagePath, claim.attempt, imageDir)) {
     throw incompletePair(
-      `The interrupted pair's execution image ${paths.executionImagePath} cannot be verified (${messageOf(error)}); nothing ` +
-        `was published.`,
+      `The interrupted attempt's image ${paths.collaborationImagePath} is missing and its own retained verified image ` +
+        `(${side.privatePath}) is gone, so the attempt cannot be completed. An image is never re-copied from the live ` +
+        `authority; pass --out <path> naming a new destination and take a fresh backup.`,
     );
-  });
-  const collaborationInspection = await inspectCollaborationImage(paths.collaborationImagePath, location);
-  assertLaneQuiescent(collaborationInspection.operations, `at ${paths.collaborationImagePath}`);
-  assertNoPreparedCompositeOnImage(paths.executionImagePath, { ledgerRequired: true });
-  assertCausalBoundary(
-    {
-      version: 1,
-      manifestPath: paths.manifestPath,
-      execution: { ...executionCopy, receiptVersion: BACKUP_RECEIPT_VERSION, backupPath: basename(paths.executionImagePath), walPending: false, bytes: statSync(paths.executionImagePath).size, takenAt: new Date().toISOString() },
-      collaboration: { path: basename(paths.collaborationImagePath), authority: collaborationInspection.authority, takenAt: new Date().toISOString(), counts: collaborationInspection.counts },
-    },
-    collaborationInspection,
-    executionCopy,
-  );
+  }
+  if (ownsPrivateImage(side, claim.attempt, imageDir)) rmSync(side.privatePath, { force: true });
+  const inspection = await inspectCollaborationImage(paths.collaborationImagePath, location);
+  assertLaneQuiescent(inspection.operations, `at ${paths.collaborationImagePath}`);
   const receipt: RepositoryBackupReceipt = {
     version: 1,
     manifestPath: paths.manifestPath,
-    execution: {
-      receiptVersion: BACKUP_RECEIPT_VERSION,
-      backupPath: basename(paths.executionImagePath),
-      ...executionCopy,
-      walPending: false,
-      bytes: statSync(paths.executionImagePath).size,
-      takenAt: new Date().toISOString(),
-    },
     collaboration: {
       path: basename(paths.collaborationImagePath),
-      authority: collaborationInspection.authority,
+      authority: inspection.authority,
       takenAt: new Date().toISOString(),
-      counts: collaborationInspection.counts,
+      counts: inspection.counts,
     },
   };
-  publishPairManifest(paths.manifestPath, receipt);
+  publishBackupManifest(paths.manifestPath, receipt);
   rmSync(paths.claimPath, { force: true });
   return receipt;
 }
 
-type PairAttemptClaim = {
+type BackupAttemptClaim = {
   version: 1;
   attempt: string;
   takenAt: string;
-  execution: {
-    name: string;
-    privatePath: string;
-    sha256: string;
-    storeId: string;
-    epoch: number;
-    revision: number;
-  };
   collaboration: {
     name: string;
     privatePath: string;
@@ -1798,11 +1416,11 @@ type PairAttemptClaim = {
   };
 };
 
-function ownsPrivateImage(side: PairAttemptClaim["execution"], attempt: string, pairDir: string): boolean {
+function ownsPrivateImage(side: BackupAttemptClaim["collaboration"], attempt: string, imageDir: string): boolean {
   if (basename(side.privatePath) !== `.${side.name}.${attempt}.tmp`) return false;
-  if (dirname(side.privatePath) !== pairDir) return false;
+  if (dirname(side.privatePath) !== imageDir) return false;
   try {
-    if (realpathSync(dirname(side.privatePath)) !== realpathSync(pairDir)) return false;
+    if (realpathSync(dirname(side.privatePath)) !== realpathSync(imageDir)) return false;
   } catch {
     return false;
   }
@@ -1818,12 +1436,12 @@ function ownsPrivateImage(side: PairAttemptClaim["execution"], attempt: string, 
 }
 
 function reusePrivateImage(
-  side: PairAttemptClaim["execution"],
+  side: BackupAttemptClaim["collaboration"],
   publicPath: string,
   attempt: string,
-  pairDir: string,
+  imageDir: string,
 ): boolean {
-  if (!ownsPrivateImage(side, attempt, pairDir)) return false;
+  if (!ownsPrivateImage(side, attempt, imageDir)) return false;
   if (!existsSync(side.privatePath)) return false;
   let stats: ReturnType<typeof statSync>;
   try {
@@ -1847,15 +1465,15 @@ function reusePrivateImage(
   return true;
 }
 
-function removeOwnedPairClaim(path: string, attempt: string): void {
+function removeOwnedClaim(path: string, attempt: string): void {
   try {
-    const claimed = requirePairAttemptClaim(path);
+    const claimed = requireBackupAttemptClaim(path);
     if (claimed.attempt === attempt) rmSync(path, { force: true });
   } catch {
   }
 }
 
-function publishPairClaim(path: string, claim: PairAttemptClaim): void {
+function publishBackupClaim(path: string, claim: BackupAttemptClaim): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
   try {
@@ -1864,24 +1482,24 @@ function publishPairClaim(path: string, claim: PairAttemptClaim): void {
   } catch (error) {
     if (error !== null && typeof error === "object" && "code" in error && error.code === "EEXIST") {
       throw incompletePair(
-        `Another attempt already claims the pair destination ${path}; inspect it before retrying, or pass --out <path> ` +
+        `Another attempt already claims the backup destination ${path}; inspect it before retrying, or pass --out <path> ` +
           `naming a new destination.`,
       );
     }
-    throw incompletePair(`The pair attempt evidence could not be recorded at ${path} (${messageOf(error)}).`);
+    throw incompletePair(`The backup attempt evidence could not be recorded at ${path} (${messageOf(error)}).`);
   } finally {
     rmSync(tmp, { force: true });
   }
 }
 
-function requirePairAttemptClaim(path: string): PairAttemptClaim {
+function requireBackupAttemptClaim(path: string): BackupAttemptClaim {
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
-    throw incompletePair(`The pair attempt evidence at ${path} cannot be read (${messageOf(error)}); nothing was published.`);
+    throw incompletePair(`The backup attempt evidence at ${path} cannot be read (${messageOf(error)}); nothing was published.`);
   }
-  const isSide = (value: unknown): value is PairAttemptClaim["execution"] => {
+  const isSide = (value: unknown): value is BackupAttemptClaim["collaboration"] => {
     if (value === null || typeof value !== "object") return false;
     const side = value as Record<string, unknown>;
     return (
@@ -1900,23 +1518,22 @@ function requirePairAttemptClaim(path: string): PairAttemptClaim {
     typeof record !== "object" ||
     record.version !== 1 ||
     typeof record.attempt !== "string" ||
-    !isSide(record.execution) ||
     !isSide(record.collaboration)
   ) {
-    throw incompletePair(`The pair attempt evidence at ${path} is malformed; nothing was published.`);
+    throw incompletePair(`The backup attempt evidence at ${path} is malformed; nothing was published.`);
   }
-  return record as PairAttemptClaim;
+  return record as BackupAttemptClaim;
 }
 
-function publishPairManifest(manifestPath: string, receipt: RepositoryBackupReceipt): void {
+function publishBackupManifest(manifestPath: string, receipt: RepositoryBackupReceipt): void {
   try {
     publishTextCreateOnly(manifestPath, `${JSON.stringify(receipt, null, 2)}\n`);
   } catch (error) {
     if (existsSync(manifestPath)) {
       throw incompletePair(
-        `The pair was published at ${manifestPath} but its directory entry could not be synchronized ` +
-          `(${messageOf(error)}); the manifest and both images are retained with UNCERTAIN durability. Verify the pair from a ` +
-          `second process before relying on it for recovery.`,
+        `The backup was published at ${manifestPath} but its directory entry could not be synchronized ` +
+          `(${messageOf(error)}); the manifest and its image are retained with UNCERTAIN durability. Verify the backup from ` +
+          `a second process before relying on it for recovery.`,
       );
     }
     throw error instanceof StoreError
@@ -1976,44 +1593,6 @@ async function writeCollaborationImage(dbPath: string, out: string): Promise<voi
 }
 
 
-type PublishOutcome =
-  | Readonly<{ state: "occupied" }>
-  | Readonly<{ state: "unpublished"; cause: unknown }>
-  | Readonly<{ state: "linked"; syncFailure: unknown }>;
-
-function publishPreCutoverManifest(path: string, text: string): PublishOutcome {
-  try {
-    mkdirSync(dirname(path), { recursive: true });
-  } catch (error) {
-    return { state: "unpublished", cause: error };
-  }
-  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.${Date.now()}.tmp`);
-  try {
-    writeFileSync(tmp, text, "utf8");
-    const fd = openSync(tmp, "r+");
-    try {
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    linkSync(tmp, path);
-  } catch (error) {
-    const taken = error !== null && typeof error === "object" && "code" in error && error.code === "EEXIST";
-    return taken ? { state: "occupied" } : { state: "unpublished", cause: error };
-  } finally {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {
-    }
-  }
-  try {
-    syncDirectoryEntry(dirname(path));
-    return { state: "linked", syncFailure: undefined };
-  } catch (error) {
-    return { state: "linked", syncFailure: error };
-  }
-}
-
 function publishTextCreateOnly(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
@@ -2034,28 +1613,20 @@ function publishTextCreateOnly(path: string, text: string): void {
 /**
  * `restoreCollaborationBackup` — the scoped collaboration restore.
  *
- * It validates BOTH images of the supplied pair (and the manifest they were
- * published under), the repository/mode they belong to, and the causal
- * boundary between the two generations; then it stages a private copy, bumps
- * the restored authority's epoch, records the restore receipt in the same
- * transaction and publishes the canonical path create-only. An absent target is
- * the only admitted destination: a live, corrupt or foreign collaboration
- * authority is never overwritten, quarantined or deleted. Execution sessions,
- * leases and rows are neither copied nor changed.
+ * It validates the collaboration image (and the manifest it was published
+ * under), the repository/mode it belongs to, and the lane's settled effect
+ * boundary; then it stages a private copy, bumps the restored authority's
+ * epoch, records the restore receipt in the same transaction and publishes the
+ * canonical path create-only. An absent target is the only admitted
+ * destination: a live, corrupt or foreign collaboration authority is never
+ * overwritten, quarantined or deleted. Execution sessions, leases and rows are
+ * neither copied nor changed.
  */
 export async function restoreCollaborationBackup(
   context: StoreContext,
   receipt: RepositoryBackupReceipt,
   options: { operator: string; attestation: ActivationAttestation; manifestPath?: string },
 ): Promise<CollaborationAuthority> {
-  if (receipt !== null && typeof receipt === "object" && (receipt as Record<string, unknown>).kind === "pre-cutover") {
-    throw incompletePair(
-      `The manifest at ${String((receipt as Record<string, unknown>).manifestPath)} is a PRE-CUTOVER single image of a single ` +
-        `store, not a verified pair; it holds no collaboration image, so there is nothing for this restore to rebuild and ` +
-        `nothing was written. Recover that image as the operator's own store copy, or take a verified pair after the cutover ` +
-        `with \`mstar store backup --out <abs-manifest>\`.`,
-    );
-  }
   const location = resolveCollaborationLocation(context);
   if (location.mode === "remote") {
     throw new StoreError(
@@ -2070,9 +1641,7 @@ export async function restoreCollaborationBackup(
   assertCollaborationTargetAdmission(location);
 
   const manifestFile = resolve(options?.manifestPath ?? supplied.manifestPath);
-  const pairDir = dirname(manifestFile);
-  const executionImagePath = join(pairDir, supplied.execution.backupPath);
-  const collaborationImagePath = join(pairDir, supplied.collaboration.path);
+  const collaborationImagePath = join(dirname(manifestFile), supplied.collaboration.path);
 
   let manifestText: string;
   try {
@@ -2088,26 +1657,11 @@ export async function restoreCollaborationBackup(
   }
   if (canonicalJsonOf(manifest) !== canonicalJsonOf(supplied)) {
     throw incompletePair(
-      `The supplied receipt is not the manifest published at ${manifestFile}; supply the verified pair's own ` +
+      `The supplied receipt is not the manifest published at ${manifestFile}; supply the verified backup's own ` +
         `manifest rather than images assembled by hand.`,
     );
   }
 
-  const executionCopy = await inspectBackupCopy(executionImagePath).catch((error: unknown) => {
-    throw incompletePair(`The execution image ${executionImagePath} cannot be verified (${messageOf(error)}).`);
-  });
-  if (
-    executionCopy.storeId !== supplied.execution.storeId ||
-    executionCopy.epoch !== supplied.execution.epoch ||
-    executionCopy.revision !== supplied.execution.revision ||
-    executionCopy.schemaVersion !== supplied.execution.schemaVersion ||
-    executionCopy.authorityState !== supplied.execution.authorityState ||
-    !executionCountsMatch(executionCopy.counts, supplied.execution.counts)
-  ) {
-    throw incompletePair(
-      `The execution image at ${executionImagePath} does not describe the generation the manifest records.`,
-    );
-  }
   const collaborationInspection = await inspectCollaborationImage(collaborationImagePath, location);
   const recorded = supplied.collaboration.authority;
   if (
@@ -2121,8 +1675,7 @@ export async function restoreCollaborationBackup(
       `The collaboration image at ${collaborationImagePath} does not describe the generation the manifest records.`,
     );
   }
-  assertNoPreparedCompositeOnImage(executionImagePath, { ledgerRequired: true });
-  assertCausalBoundary(supplied, collaborationInspection, executionCopy);
+  assertCausalBoundary(supplied, collaborationInspection);
 
   const attestation = validateActivationAttestation(options?.attestation);
   const operator = options?.operator;
@@ -2233,14 +1786,13 @@ export async function restoreCollaborationBackup(
           `restore:${nextEpoch}:${imageSha}`,
           imageSha,
           JSON.stringify({
-            version: 2,
+            version: 3,
             imagePath: basename(collaborationImagePath),
             imageSha256: imageSha,
             restoredFrom: { storeId: recorded.storeId, epoch: recorded.epoch, revision: recorded.revision },
             lineage: { generation: lineage.generation, previousEpoch: lineage.previousEpoch },
             authority: { storeId: newStoreId, epoch: nextEpoch, repoKey: location.repoKey, mode: location.mode },
             operator,
-            executionImage: { path: basename(executionImagePath), storeId: supplied.execution.storeId, epoch: supplied.execution.epoch },
             restoredAt,
           }),
           restoredAt,
@@ -2319,18 +1871,9 @@ function requireRepositoryBackupReceipt(value: unknown): RepositoryBackupReceipt
     if (typeof name !== "string" || name.trim() === "") bad(`its ${what} names no image`);
     const imageName = name as string;
     if (imageName !== basename(imageName) || imageName === "." || imageName === "..") {
-      bad(`its ${what} is ${JSON.stringify(imageName)}, not a sibling file name (a pair is resolved beside its manifest)`);
+      bad(`its ${what} is ${JSON.stringify(imageName)}, not a sibling file name (an image is resolved beside its manifest)`);
     }
   };
-  const execution = receipt.execution;
-  if (
-    execution === null ||
-    typeof execution !== "object" ||
-    typeof (execution as Record<string, unknown>).storeId !== "string"
-  ) {
-    bad("it carries no execution image receipt");
-  }
-  requireSibling((execution as Record<string, unknown>).backupPath, "execution image");
   const collaboration = receipt.collaboration;
   if (collaboration === null || typeof collaboration !== "object") bad("it carries no collaboration image");
   const image = collaboration as Record<string, unknown>;
@@ -2344,11 +1887,7 @@ function requireRepositoryBackupReceipt(value: unknown): RepositoryBackupReceipt
   return value as RepositoryBackupReceipt;
 }
 
-function assertCausalBoundary(
-  receipt: RepositoryBackupReceipt,
-  collaboration: CollaborationImageInspection,
-  execution: BackupInspection,
-): void {
+function assertCausalBoundary(receipt: RepositoryBackupReceipt, collaboration: CollaborationImageInspection): void {
   assertNoPendingClaim(collaboration.operations, `at ${receipt.collaboration.path}`);
   for (const row of collaboration.operations) {
     if (row.keySpace !== "composite") continue;
@@ -2361,14 +1900,7 @@ function assertCausalBoundary(
     if (row.state === "unacknowledged") {
       throw incompletePair(
         `The collaboration image records composite effect ${row.operationId} (execution store ${String(row.executionStoreId)}) ` +
-          `without its acknowledgement; that root's owning verb must replay it before this pair can be restored over it.`,
-      );
-    }
-    if (row.executionStoreId !== execution.storeId) continue;
-    if (row.executionEpoch !== null && row.executionEpoch > execution.epoch) {
-      throw incompletePair(
-        `The collaboration image records a composite effect from execution epoch ${row.executionEpoch}, which is AHEAD of the ` +
-          `paired execution image's epoch ${execution.epoch}; the pair is out of causal order.`,
+          `without its acknowledgement; that root's owning verb must replay it before this image can be restored over it.`,
       );
     }
   }

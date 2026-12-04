@@ -11,8 +11,7 @@ import { appendOccurrence, captureIssue, computeIdentityKey, getIssue, IssueErro
 import { registerProject } from "./project.js";
 import { addMilestone, updateMilestone } from "./milestone-store.js";
 import { ensureCollaborationAuthority } from "./store-activation.js";
-import { historicalStore } from "./store-migration-fixtures.js";
-import { initializeStore, MIGRATIONS, openStore, upgradeStore, type StoreContext, type StoreDb } from "./store-db.js";
+import { initializeStore, openStore, type StoreContext, type StoreDb } from "./store-db.js";
 
 const root = mkdtempSync(join(tmpdir(), "issue-move-"));
 const context: StoreContext = { harnessDir: join(root, ".mstar") };
@@ -316,29 +315,6 @@ describe("issue project move", () => {
     // The project never changed, so no history row is appended: the earlier
     // real move remains the only one.
     expect(db.prepare("select count(*) as n from issue_project_moves where issue_id = ?").get(movedIssue.issueId)).toEqual({ n: 1 });
-  });
-
-  test("a schema-12 store gains the empty project-move ledger on upgrade and keeps its issues", async () => {
-    const legacy: StoreContext = { harnessDir: join(root, "v12-harness") };
-    mkdirSync(legacy.harnessDir, { recursive: true });
-    const legacyHandle = historicalStore(legacy.harnessDir, 12);
-    legacyHandle.prepare(
-      "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key) " +
-        "values('I-900001', 'legacy-project', 'Legacy finding', 'bug', 'high', 'impact', 'acceptance', 'now', 'now', 'legacy-identity')",
-    ).run();
-    legacyHandle.close();
-
-    expect(await upgradeStore(legacy)).toEqual({ schemaVersion: MIGRATIONS.length });
-    const upgraded = await openStore(legacy, "read");
-    try {
-      expect(upgraded.schemaVersion).toBe(MIGRATIONS.length);
-      expect(upgraded.db.prepare("select count(*) as n from issue_project_moves").get()).toEqual({ n: 0 });
-      expect(upgraded.db.prepare("select id, project_id from issues order by id").all()).toEqual([
-        { id: "I-900001", project_id: "legacy-project" },
-      ]);
-    } finally {
-      upgraded.close();
-    }
   });
 
   test("clears a dropped milestone even though its status blocks assignment", async () => {

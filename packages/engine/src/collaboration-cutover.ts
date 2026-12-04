@@ -408,8 +408,8 @@ function readSourceProjects(db: StoreDb): unknown[][] {
     "collaboration.cutover-required",
     `The combined store carries no project identity: it has neither the legacy project identity table nor a ` +
       `catalog with project rows, so the collaboration projects its milestones and issues reference cannot be ` +
-      `staged. Run "mstar store upgrade --operator <name>" to reach the schema that carries them, then re-plan. ` +
-      `Nothing was written.`,
+      `staged. This build never upgrades an earlier combined source: run the cutover with the release that wrote that ` +
+      `store, then re-plan here. Nothing was written.`,
   );
 }
 
@@ -423,8 +423,8 @@ function readCutoverRows(db: StoreDb, role: "source" | "target"): Record<string,
     if (!tableExists(db, table)) {
       throw new StoreError(
         "collaboration.cutover-required",
-        `The combined store has no ${table} table, so it is not a complete pre-cutover source. Run ` +
-          `"mstar store upgrade --operator <name>" to reach the current combined schema, then re-plan. Nothing was written.`,
+        `The combined store has no ${table} table, so it is not a complete pre-cutover source. This build never upgrades ` +
+          `an earlier combined source: run the cutover with the release that wrote that store, then re-plan here. Nothing was written.`,
       );
     }
     const columns = COLLABORATION_COLUMNS[table]!;
@@ -436,7 +436,8 @@ function readCutoverRows(db: StoreDb, role: "source" | "target"): Record<string,
       throw new StoreError(
         "collaboration.cutover-required",
         `The combined store's ${table} table cannot be copied exactly (missing columns: ${missing.join(", ")}). ` +
-          `Run "mstar store upgrade --operator <name>" to reach the current combined schema, then re-plan. Nothing was written.`,
+          `This build never upgrades an earlier combined source: run the cutover with the release that wrote that store, ` +
+          `then re-plan here. Nothing was written.`,
       );
     }
     rows[table] = readRows(db, table, columns);
@@ -716,8 +717,9 @@ function readSourceSnapshot(db: StoreDb): SourceSnapshot {
   if (schemaVersion < SOURCE_SCHEMA_FLOOR) {
     throw new StoreError(
       "collaboration.cutover-required",
-      `The combined store is at schema ${schemaVersion}, below the cutover source floor ${SOURCE_SCHEMA_FLOOR}. Run ` +
-        `"mstar store upgrade --operator <name>" first, then re-plan. Nothing was written.`,
+      `The combined store is at schema ${schemaVersion}, below the cutover source floor ${SOURCE_SCHEMA_FLOOR}. This ` +
+        `build never upgrades an earlier combined source: run the cutover with the release that wrote that store, then ` +
+        `re-plan here. Nothing was written.`,
     );
   }
   // shortcut: one source snapshot is held in memory while it is copied, which
@@ -1213,8 +1215,8 @@ function ensureFenceSchema(db: StoreDb): number {
   if (max < SOURCE_SCHEMA_FLOOR) {
     throw new StoreError(
       "store.schema-drift",
-      `The combined store is at schema ${max}, below the cutover source floor ${SOURCE_SCHEMA_FLOOR}. Run ` +
-        `"mstar store upgrade --operator <name>" to reach the current schema; nothing was fenced.`,
+      `The combined store is at schema ${max}, below the cutover source floor ${SOURCE_SCHEMA_FLOOR}. This build never ` +
+        `upgrades an earlier combined source: run the cutover with the release that wrote that store; nothing was fenced.`,
     );
   }
   return max;

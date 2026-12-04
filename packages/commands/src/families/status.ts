@@ -55,7 +55,7 @@ function authorityRecoveryHint(code: string): string {
   if (code === "store.runtime-unsupported") return "Run this command with a runtime that provides native node:sqlite: the published CLI entrypoint needs Node.js >=24.18.0 on PATH, and a retry that does not change the executing runtime reproduces this refusal.";
   if (code === "store.schema-unsupported") return "The store's schema belongs to an execution generation this build cannot upgrade: preserve the file, and when the refusal says the store still holds collaboration rows, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration. Use a newer harness build only when the refusal names this build as older than the store.";
   if (code === "store.schema-drift") return "Use the harness build that owns the applied schema and retry `status validate`.";
-  if (code === "execution.not-active") return "Run `mstar store upgrade --operator <name>` to import legacy state and activate authority, then retry `status validate`.";
+  if (code === "execution.not-active") return "Create the ACTIVE execution authority with `mstar harness scaffold` then `mstar store init` (add `--discard-legacy` when file-era inputs must be retired), then retry `status validate`. Execution state is never imported.";
   return "Restore the store file, schema, or runtime capability indicated by the cause, then retry `status validate`.";
 }
 
@@ -80,7 +80,7 @@ function isDetailsRecord(value: unknown): value is Record<string, unknown> {
  */
 export function workflowCloseRecovery(code: string, details: Record<string, unknown> | undefined): string {
   if (code === "execution.not-active" || code === "store.not-initialized" || code === "store.not-active") {
-    return "Select the control root that holds the workflow's ACTIVE execution authority, or create one with mstar harness scaffold then mstar store init (or mstar store upgrade to import historical file state); the file close route is retired and never falls back.";
+    return "Select the control root that holds the workflow's ACTIVE execution authority, or create one with mstar harness scaffold then mstar store init (or mstar store init --discard-legacy to retire file-era inputs); the file close route is retired and never falls back.";
   }
   if (code === "coordination.git-scratch-unavailable") {
     return "Point TMPDIR at a writable directory so the delivery-diff scratch file can be written, then rerun mstar status workflow-close.";
@@ -127,7 +127,7 @@ const RETIRED_FILE_CLOSE_HELP =
 /** The one recovery sentence every retired-file-input refusal carries. */
 const ACTIVE_CLOSE_RECOVERY =
   "Close through the ACTIVE execution authority: bind the workflow's coordinator (mstar plan bind --workflow <id>), " +
-  "then run mstar status workflow-close --workflow <id> --reason <text>. A control root with no ACTIVE authority is created with mstar harness scaffold then mstar store init (or mstar store upgrade to import historical file state).";
+  "then run mstar status workflow-close --workflow <id> --reason <text>. A control root with no ACTIVE authority is created with mstar harness scaffold then mstar store init (or mstar store init --discard-legacy to retire file-era inputs).";
 
 function command<I, O>(definition: CommandDefinition<I, O>): CommandDefinition<I, O> {
   return definition;
@@ -157,7 +157,7 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
             "status.file-route-retired",
             "status validate reads the ACTIVE execution authority only; the pre-activation status.json / snapshot file route is retired (issue #428). Nothing was read.",
             { path: parsed.data.path },
-            "Run mstar status validate with no path to read the control root's ACTIVE execution authority; a control root with no ACTIVE store is created with mstar harness scaffold then mstar store init (or mstar store upgrade to import historical file state).",
+            "Run mstar status validate with no path to read the control root's ACTIVE execution authority; a control root with no ACTIVE store is created with mstar harness scaffold then mstar store init (or mstar store init --discard-legacy to retire file-era inputs).",
           );
         }
         try {

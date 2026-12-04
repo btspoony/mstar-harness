@@ -23,7 +23,6 @@ import type { StoreError as StoreErrorClass } from "./store-db.js";
 const {
   initializeStore,
   openStore,
-  upgradeStore,
   assertStoreRuntimeSupported,
   detectStoreRuntime,
   StoreError,
@@ -72,7 +71,7 @@ const scenarios: Record<string, (rootDir: string) => Promise<string>> = {
   /** Importing the module acquires no SQLite driver and creates no file. */
   async "import-lazy"(rootDir) {
     const mod = await import("./store-db.js");
-    for (const name of ["openStore", "initializeStore", "upgradeStore", "StoreError", "MIGRATIONS"] as const) {
+    for (const name of ["openStore", "initializeStore", "StoreError", "MIGRATIONS"] as const) {
       if (!(name in mod)) throw new Error(`store-db is missing export ${name}`);
     }
     const nodeLoads = (process as { moduleLoadList?: string[] }).moduleLoadList;
@@ -137,7 +136,7 @@ const scenarios: Record<string, (rootDir: string) => Promise<string>> = {
     return "missing store read created nothing";
   },
 
-  /** The full migration list + shared metadata initialize; reads are query-only; upgrade is idempotent. */
+  /** The full migration list + shared metadata initialize; reads are query-only. */
   async "initialize-schema"(rootDir) {
     const created = await initializeStore({ harnessDir: rootDir });
     if (created.epoch !== 1) throw new Error(`expected epoch 1, got ${created.epoch}`);
@@ -164,10 +163,6 @@ const scenarios: Record<string, (rootDir: string) => Promise<string>> = {
     if (meta.authority_state !== "active") throw new Error(`init must produce an active empty store, got ${meta.authority_state}`);
     writer.close();
 
-    const upgraded = await upgradeStore({ harnessDir: rootDir });
-    if (upgraded.schemaVersion !== MIGRATIONS.length) {
-      throw new Error(`idempotent upgrade changed the version: ${upgraded.schemaVersion}`);
-    }
     return `init created active empty store (epoch 1, schema ${MIGRATIONS.length}); reads are query-only`;
   },
 
@@ -213,7 +208,6 @@ const scenarios: Record<string, (rootDir: string) => Promise<string>> = {
       .run(MIGRATIONS.length + 1, "future", "f".repeat(64), "2026-09-18T00:00:00.000Z");
     created.close();
     await expectStoreErrorAsync("store.schema-unsupported", () => openStore({ harnessDir: rootDir }, "write"));
-    await expectStoreErrorAsync("store.schema-unsupported", () => upgradeStore({ harnessDir: rootDir }));
     const { DatabaseSync } = await import("node:sqlite");
     const rows = withRawRead(DatabaseSync, join(rootDir, "store.db"), (raw) =>
       raw.prepare("select version from schema_version order by version").all(),
@@ -295,10 +289,6 @@ const scenarios: Record<string, (rootDir: string) => Promise<string>> = {
     check.close();
     if (meta.revision !== 2) throw new Error(`expected both accepted writes committed (revision 2), got ${meta.revision}`);
     return "second writer received a bounded busy refusal with no lost accepted write";
-  },
-  async "upgrade-pending"(rootDir) {
-    const result = await upgradeStore({ harnessDir: rootDir });
-    return `public upgrade returned schemaVersion=${result.schemaVersion}`;
   },
 };
 

@@ -12,20 +12,29 @@
  */
 import { execFileSync } from "node:child_process";
 import { describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
-import { readExecutionState, validateStatusV2 } from "@mstar-harness/engine";
-import { resolveActiveWorkflow, resolveReadWorkflow } from "../../dsh/src/gates/workflow-selection.js";
-import { CLI_ROOT, cliEnv, runCli as spawnCli, SRC_ENTRY, type RunResult } from "./harness";
+import { join } from "node:path";
+import { validateStatusV2 } from "@mstar-harness/engine";
+import { runCli as spawnCli, type RunResult } from "./harness";
 
-/** Entry the shared runner spawns, for the shell recipe that fakes `mstar`. */
-const CLI_ENTRY = process.env.MSTAR_CLI_ENTRY ?? SRC_ENTRY;
+/**
+ * CLI `mstar migrate` — the RETIRED verb.
+ *
+ * The v1-to-v2 file-staging writer is gone. `migrate` is now a mutation-free
+ * refusal that names the supported replacement (`mstar store init
+ * --discard-legacy`), so the CLI surface stays discoverable instead of
+ * dropping the verb silently.
+ *
+ * The v1 fixture is the ENGINE's committed snapshot fixture
+ * (`packages/engine/test/fixtures/migrate-real/` — the repo's single v1
+ * fixture; CLI tests must not fork a second one).
+ */
 
 /** Reuse the engine's committed v1 snapshot fixture (single v1 source). */
-const V1_FIXTURE = join(CLI_ROOT, "..", "engine", "test", "fixtures", "migrate-real");
+const V1_FIXTURE = join(import.meta.dir, "..", "..", "engine", "test", "fixtures", "migrate-real");
 
-function runCli(args: string[], opts: { cwd?: string; env?: Record<string, string> } = {}): RunResult {
+function runCli(args: string[], opts: { cwd?: string } = {}): RunResult {
   return spawnCli(args, opts);
 }
 
@@ -42,20 +51,6 @@ function identifyFixture(root: string): void {
 }
 
 let fixtureSequence = 0;
-const LANE_HOME = mkdtempSync(join(tmpdir(), "migrate-cli-home-"));
-
-function treeFiles(root: string): string[] {
-  const out: string[] = [];
-  const walk = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else out.push(full.slice(root.length + 1));
-    }
-  };
-  walk(root);
-  return out.sort();
-}
 
 interface CliEnvelope {
   version: number;
@@ -79,58 +74,13 @@ function envelopeOf(result: RunResult, status?: string, code?: string): CliEnvel
   return envelope;
 }
 
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
-function recoveryRecipe(message: string): string {
-  const start = message.indexOf("mstar store upgrade --operator <name> --harness ");
-  if (start < 0) throw new Error(`missing store-upgrade recipe in recovery message: ${message}`);
-  const suffix = message.lastIndexOf(" for the control root");
-  const end = suffix >= start ? suffix : message.lastIndexOf("`");
-  if (end <= start) throw new Error(`missing complete store-upgrade recipe in recovery message: ${message}`);
-  return message.slice(start, end).replace("<name>", "test-operator");
-}
-
-function runRecoveryRecipe(recipe: string): CliEnvelope {
-  const result = execFileSync("/bin/sh", ["-c",
-    `mstar() { ${shellQuote(process.execPath)} run ${shellQuote(CLI_ENTRY)} "$@"; }; ${recipe}`,
-  ], { cwd: CLI_ROOT, env: cliEnv({ HOME: LANE_HOME }), encoding: "utf8" });
-  return JSON.parse(result) as CliEnvelope;
-}
-
-function legacyStatusBytes(root: string): Map<string, Buffer> {
-  return new Map([["status.json", readFileSync(join(root, "status.json"))]]);
-}
-
-const LEGACY_ACTIVE_ITERATION = "v3.0.0";
-
-function hostileRoot(parent: string): string {
-  return join(parent, "root $USER 'quote' $(printf injected) `printf injected`");
-}
-
-async function expectRecoveredFixture(root: string, original: Map<string, Buffer>, recipe: string, imported: boolean): Promise<void> {
-  const envelope = runRecoveryRecipe(recipe);
-  expect(envelope.status).toBe("ok");
-  expect(envelope.command).toBe("store.upgrade");
-  expect(envelope.data?.authorityState).toBe("active");
-
-  const state = await readExecutionState({ harnessDir: root });
-  expect(state.data.workflows).toHaveLength(0);
-  if (imported) {
-    const legacy = JSON.parse(original.get("status.json")!.toString("utf8")) as {
-      metadata: { iteration_refs: string[] };
-    };
-    const receipt = envelope.data as { importedIds: string[] };
-    expect(receipt.importedIds).toEqual(expect.arrayContaining(legacy.metadata.iteration_refs));
-  } else {
-    expect(envelope.data?.imported).toBe(0);
-  }
-  const substitutedRoot = join(
-    dirname(root),
-    basename(root).replace("$USER", process.env.USER ?? "").replace("$(printf injected) `printf injected`", "injected injected"),
-  );
-  expect(existsSync(join(substitutedRoot, "store.db"))).toBe(false);
+/** The one discard-legacy recipe a retired file-era refusal must name. */
+function discardRecipe(message: string): string {
+  const start = message.indexOf("mstar store init --discard-legacy --harness ");
+  if (start < 0) throw new Error(`missing discard-legacy recipe in recovery message: ${message}`);
+  const end = message.indexOf("`", start);
+  if (end <= start) throw new Error(`missing complete discard-legacy recipe in recovery message: ${message}`);
+  return message.slice(start, end);
 }
 
 describe("mstar migrate — retired verb", () => {
@@ -139,7 +89,8 @@ describe("mstar migrate — retired verb", () => {
     try {
       const result = runCli(["migrate", "--path", root]);
       expect(result.exitCode).toBe(1);
-      envelopeOf(result, "refused", "migrate.verb-retired");
+      const envelope = envelopeOf(result, "refused", "migrate.verb-retired");
+      expect(discardRecipe(envelope.message!)).toContain(root);
       expect(existsSync(join(root, "archived", "status.v1.json"))).toBe(false);
       expect(existsSync(join(root, "workflows"))).toBe(false);
       expect(existsSync(join(root, "store.db"))).toBe(false);
@@ -162,64 +113,30 @@ describe("mstar migrate — retired verb", () => {
     }
   });
 
-  test("recovery recipes from retirement, engine, and Dsh consumers run the real CLI on their selected roots", async () => {
-    const cases = [
-      "retired-entry",
-      "engine legacy-status",
-      "Dsh legacy-status",
-      "Dsh no-snapshot",
-    ] as const;
-    for (const recoveryCase of cases) {
-      const parent = mkdtempSync(join(tmpdir(), `migrate-cli-${recoveryCase.replaceAll(" ", "-")}-`));
-      const root = hostileRoot(parent);
-      mkdirSync(root);
-      try {
-        if (recoveryCase === "Dsh no-snapshot") {
-          writeFileSync(join(root, "status.json"), JSON.stringify({ version: 2, updated_at: "2026-10-13", workflows: [] }));
-        } else {
-          cpSync(V1_FIXTURE, root, { recursive: true });
-          // see docs/adr/implemented/process/2026-12-03-delivery-head-ref.md — a live legacy lifecycle is finished on the previous release before its tree upgrades.
-          const compass = join(root, "iterations", LEGACY_ACTIVE_ITERATION, "delivery-compass.md");
-          writeFileSync(compass, readFileSync(compass, "utf8").replace(/^status: .*$/m, "status: completed"));
-        }
-        identifyFixture(root);
-        const original = legacyStatusBytes(root);
-        let recipe: string;
-        if (recoveryCase === "retired-entry") {
-          const refusal = runCli([
-            "migrate",
-            "--delivery-kind", "development",
-            "--branch-source", "source",
-            "--branch-target", "target",
-            "--completion-policy", "complete",
-            "--path", root,
-          ]);
-          expect(refusal.exitCode).toBe(1);
-          const envelope = envelopeOf(refusal, "refused", "migrate.verb-retired");
-          recipe = recoveryRecipe(envelope.message!);
-        } else if (recoveryCase === "engine legacy-status") {
-          const result = validateStatusV2(join(root, "status.json"));
-          expect(result.ok).toBe(false);
-          const violation = result.violations.find((entry) => entry.code === "status.migration-required");
-          expect(violation).toBeDefined();
-          recipe = recoveryRecipe(violation!.message);
-        } else if (recoveryCase === "Dsh legacy-status") {
-          const result = resolveActiveWorkflow(root);
-          expect(result.kind).toBe("error");
-          if (result.kind !== "error") throw new Error("expected legacy-status selection refusal");
-          expect(result.code).toBe("status.migration-required");
-          recipe = recoveryRecipe(result.message);
-        } else {
-          const result = resolveReadWorkflow(root);
-          expect(result.kind).toBe("error");
-          if (result.kind !== "error") throw new Error("expected missing-snapshot selection refusal");
-          expect(result.code).toBe("workflow.selection.no-snapshot");
-          recipe = recoveryRecipe(result.message);
-        }
-        await expectRecoveredFixture(root, original, recipe, recoveryCase !== "Dsh no-snapshot");
-      } finally {
-        rmSync(parent, { recursive: true, force: true });
-      }
+  test("the retirement and engine status refusals name the SAME discard-legacy recipe and write nothing", () => {
+    const root = fixtureTree();
+    try {
+      const refusal = runCli(["migrate", "--path", root]);
+      expect(refusal.exitCode).toBe(1);
+      const envelope = envelopeOf(refusal, "refused", "migrate.verb-retired");
+      const recipe = discardRecipe(envelope.message!);
+
+      // The engine's own v1 status refusal must name the same supported route:
+      // execution state is discarded, never imported.
+      const statusPath = join(root, "status.json");
+      const statusBytes = readFileSync(statusPath);
+      const validation = validateStatusV2(statusPath);
+      expect(validation.ok).toBe(false);
+      const migrationRequired = validation.violations.find((entry) => entry.code === "status.migration-required");
+      expect(migrationRequired).toBeDefined();
+      expect(discardRecipe(migrationRequired!.message)).toBe(recipe);
+
+      // Neither refusal imported or created anything on the tree.
+      expect(readFileSync(statusPath)).toEqual(statusBytes);
+      expect(existsSync(join(root, "store.db"))).toBe(false);
+      expect(existsSync(join(root, "workflows"))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

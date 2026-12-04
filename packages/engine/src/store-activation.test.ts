@@ -415,8 +415,8 @@ describe("pair backup and collaboration restore", () => {
     const { context, location } = await pairFixture("pair-restore-");
     const out = join(context.harnessDir, "archived", "pair.json");
     const receipt: RepositoryBackupReceipt = await backupRepositoryStores(context, { out });
-    expect(receipt.execution.schemaVersion).toBe(1);
     expect(receipt.collaboration.authority.state).toBe("active");
+    expect(existsSync(`${out}.execution.db`)).toBe(false);
     const before = await laneSnapshot(location);
     expect(before.projects).toEqual([{ project_id: "pair-project" }]);
     expect(before.issues).toEqual([{ title: "Pair issue" }]);
@@ -495,7 +495,7 @@ describe("pair generation stability", () => {
     const refusal = await withTimeout(backingUp, "pair backup never left its copy window");
 
     expect(refusal).toMatchObject({ code: "collaboration.backup-incomplete" });
-    expect((refusal as Error).message).toContain("moved while the pair was copied");
+    expect((refusal as Error).message).toContain("moved while the image was copied");
     expect(existsSync(out)).toBe(false);
     expect(existsSync(`${out}.execution.db`)).toBe(false);
     expect(existsSync(`${out}.collaboration.db`)).toBe(false);

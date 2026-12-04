@@ -50,9 +50,9 @@ export function getCoordinationChecksCommandDefinitions(): readonly CommandDefin
       // their use is the named retirement refusal instead of commander's
       // generic unknown-option usage.
       cli: { path: ["migrate"], aliases: [], arguments: [], options: [
-        { key: "dryRun", flags: "--dry-run", required: false, help: "retired file-route input: the v1-to-v2 staging preview is gone; the refusal names the supported store upgrade" },
-        { key: "path", flags: "--path <root>", required: false, help: "retired file-route input: pass the control root to `mstar store upgrade --harness <path> --operator <name>` instead" },
-        { key: "json", flags: "--json", required: false, help: "retired file-route input: `mstar store upgrade` reports the imported/retained facts as JSON" },
+        { key: "dryRun", flags: "--dry-run", required: false, help: "retired file-route input: the v1-to-v2 staging preview is gone; the refusal names the supported fresh-store route" },
+        { key: "path", flags: "--path <root>", required: false, help: "retired file-route input: pass the control root to `mstar store init --discard-legacy --harness <path>` instead" },
+        { key: "json", flags: "--json", required: false, help: "retired file-route input: `mstar store init` reports the created authority as JSON" },
         { key: "deliveryKind", flags: "--delivery-kind <kind>", required: false, help: "ignored retired input; the file-staging migration is gone" },
         { key: "branchSource", flags: "--branch-source <branch>", required: false, help: "ignored retired input; the file-staging migration is gone" },
         { key: "branchTarget", flags: "--branch-target <branch>", required: false, help: "ignored retired input; the file-staging migration is gone" },
@@ -62,14 +62,14 @@ export function getCoordinationChecksCommandDefinitions(): readonly CommandDefin
       output, effects: [], description: "Retired command; refuses without mutation.",
       async execute(input) {
         const controlRoot = input.path === undefined ? "<control-root>" : `'${input.path.replace(/'/g, "'\\''")}'`;
-        const upgrade = `mstar store upgrade --operator <name> --harness ${controlRoot}`;
+        const discardLegacy = `mstar store init --discard-legacy --harness ${controlRoot}`;
         return refusalEnvelope({
           command: "migrate",
           status: "refused",
           code: "migrate.verb-retired",
           exitCode: 1,
-          message: `migrate: removed — the v1-to-v2 file-staging route is retired. The supported route is \`${upgrade}\`, which imports recognizable v1/v2 execution sources into that control root's store.db and leaves every legacy file untouched. This verb writes nothing.`,
-          recovery: "The quoted command in this diagnostic targets the selected control root. Supported form: mstar store upgrade --operator <name> --harness '<control-root>'; recognized legacy sources are imported without changing their original file bytes.",
+          message: `migrate: removed — the v1-to-v2 file-staging route is retired, and execution state is never imported. The supported route is \`${discardLegacy}\`, which moves the file-era inputs to that control root's retired-legacy archive and creates the fresh execution store. This verb writes nothing.`,
+          recovery: "The quoted command in this diagnostic targets the selected control root. Supported form: mstar store init --discard-legacy --harness '<control-root>'; the historical files are moved unchanged and their bytes and sha256 are reported.",
         });
       },
     }),

@@ -20,7 +20,7 @@ const NO_OWNER_COMMANDS: Readonly<Record<string, string>> = {
   // no documented owner
   dashboard: "read-only loopback surface; its help owns the flags",
   doctor: "host environment probe; no topical skill owns its output",
-  migrate: "standalone file-staging migrate is retired; use store upgrade",
+  migrate: "standalone file-staging migrate is retired; execution state is never imported",
   "plugin.validate": "packaging validation; no documented owner",
   "workflow-note.append": "note ledger write; owner spread across lifecycle skills",
   "workflow-note.coverage": "note ledger read; owner spread across lifecycle skills",
