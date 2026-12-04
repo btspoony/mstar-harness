@@ -20,19 +20,6 @@ import { dirname, join } from "node:path";
 import { ACTIVATION_PROTOCOL_VERSION, validateStatusV2 } from "@mstar-harness/engine";
 import { runCli as spawnCli, type RunResult } from "./harness";
 
-/**
- * CLI `mstar migrate` — the RETIRED verb.
- *
- * The v1-to-v2 file-staging writer is gone. `migrate` is now a mutation-free
- * refusal that names the supported replacement (`mstar store init
- * --discard-legacy`), so the CLI surface stays discoverable instead of
- * dropping the verb silently.
- *
- * The v1 fixture is the ENGINE's committed snapshot fixture
- * (`packages/engine/test/fixtures/migrate-real/` — the repo's single v1
- * fixture; CLI tests must not fork a second one).
- */
-
 /** Reuse the engine's committed v1 snapshot fixture (single v1 source). */
 const V1_FIXTURE = join(import.meta.dir, "..", "..", "engine", "test", "fixtures", "migrate-real");
 
