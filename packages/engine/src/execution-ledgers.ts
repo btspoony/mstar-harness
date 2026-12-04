@@ -209,7 +209,7 @@ export class ExecutionLedgerError extends Error {
 /**
  * The canonical control harness root that owns `context`'s store — resolved
  * from the store's own path (never from a caller-supplied root) and
- * canonicalized, exactly as `execution-minimal-import.ts`/`execution-store.ts`
+ * canonicalized, exactly as `execution-store.ts`
  * resolve theirs, so every recorded path and every comparison is one spelling.
  */
 function controlRootOf(context: StoreContext): string {

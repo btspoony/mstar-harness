@@ -660,7 +660,7 @@ export function scanSource(rel: string, text: string): HashGateFinding[] {
  *   establishes — which recorded bytes/hash are being identified and why
  *   refusing on mismatch is correct for that fact. A restatement of the code
  *   ("check the hash") does not meet the bar. Model: the authorized comments in
- *   `packages/engine/src/host-state-import.ts`.
+ *   `packages/engine/src/store-activation.ts`.
  * - Review path: a newly authorized gate lands only as part of a change that
  *   adds the marker *and* reviews that site. The durable exception class and
  *   the evidence bar for exemptions are recorded in

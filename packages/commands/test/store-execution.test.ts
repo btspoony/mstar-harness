@@ -121,7 +121,7 @@ describe("store and execution command surface", () => {
     expect(noBackup.status === "usage" ? noBackup.message : "").toContain("--backup");
   });
 
-  test("initializes despite symlinked project residuals, previews migration, upgrades and backs up an explicitly named fixture store", async () => {
+  test("initializes despite symlinked project residuals, previews migration and backs up an explicitly named fixture store", async () => {
     const root = fixture("store-lifecycle");
     const harness = join(root, ".mstar");
     mkdirSync(harness, { recursive: true });
@@ -141,22 +141,18 @@ describe("store and execution command surface", () => {
     expect(dataOf(migrate).blocksApply).toBe(false);
     expect(dataOf(migrate).manifestFile).toBe(null);
 
-    const upgraded = await invoke(definition("store.upgrade"), { harness, operator: "fixture-operator" }, root);
-    expect(upgraded.status).toBe("ok");
-    expect(dataOf(upgraded)).toMatchObject({ verdict: "upgraded", authorityState: "active" });
-
     const manifest = join(root, "recovery.json");
     const backup = await invoke(definition("store.backup"), { harness, out: manifest }, root);
     if (backup.status !== "ok") throw new Error(JSON.stringify(backup));
-    const pair = dataOf(backup) as {
+    const receipt = dataOf(backup) as {
       version: number;
-      execution: { backupPath: string };
       collaboration: { path: string; counts: Record<string, number> };
     };
-    expect(pair.version).toBe(1);
+    expect(receipt.version).toBe(1);
     expect(existsSync(manifest)).toBe(true);
-    expect(existsSync(join(dirname(manifest), pair.execution.backupPath))).toBe(true);
-    expect(existsSync(join(dirname(manifest), pair.collaboration.path))).toBe(true);
+    expect(existsSync(join(dirname(manifest), receipt.collaboration.path))).toBe(true);
+    // Execution state is disposable: the receipt publishes the collaboration image only.
+    expect(existsSync(`${manifest}.execution.db`)).toBe(false);
   });
   test("backs up the explicitly selected control-root store without changing its content", async () => {
     const root = fixture("store-admin-backup");
@@ -188,17 +184,14 @@ describe("store and execution command surface", () => {
     if (backup.status !== "ok") throw new Error(JSON.stringify(backup));
     expect(await storeSnapshot(harness)).toEqual(before);
 
-    const pair = dataOf(backup) as {
+    const receipt = dataOf(backup) as {
       manifestPath: string;
-      execution: { backupPath: string; counts: { issues: number } };
       collaboration: { path: string; counts: Record<string, number> };
     };
-    expect(pair.manifestPath).toBe(out);
-    expect(pair.collaboration.counts.issues).toBe(1);
+    expect(receipt.manifestPath).toBe(out);
+    expect(receipt.collaboration.counts.issues).toBe(1);
     expect(finding.issueId).toMatch(/^I-\d+$/);
-    expect(pair.execution.counts.issues).toBe(0);
-    expect(existsSync(join(dirname(out), pair.execution.backupPath))).toBe(true);
-    expect(existsSync(join(dirname(out), pair.collaboration.path))).toBe(true);
+    expect(existsSync(join(dirname(out), receipt.collaboration.path))).toBe(true);
   });
 
   test("store init refuses catalog migration inputs", async () => {
@@ -239,392 +232,6 @@ describe("store and execution command surface", () => {
     expect(activation.status).toBe("refused");
     if (activation.status === "refused") expect(activation.code).toBe("store.activation-stale");
     expect(await storeSnapshot(control)).toEqual(before);
-  });
-
-  test("store upgrade exposes source-scoped DSH recovery and reports the acknowledged loss", async () => {
-    const root = fixture("store-upgrade-dsh-recovery");
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    const initialized = await initializeStore({ harnessDir: harness });
-    initialized.close();
-    const workflowDir = join(harness, "workflows", "wf-recovery");
-    mkdirSync(workflowDir, { recursive: true });
-    const identityPath = join(workflowDir, "agent-flow-ids.jsonl");
-    const source = '{"id":"accepted","d":"digest"}\\nmalformed\\n';
-    writeFileSync(identityPath, source);
-    const command = definition("store.upgrade");
-    const refused = await invoke(command, { harness, operator: "fixture" }, root);
-    expect(refused).toMatchObject({ status: "refused", code: "store.upgrade-dsh-source-refused", exitCode: 1 });
-    expect(refused.message).toContain("dsh-ledger:wf-recovery");
-    expect(refused.message).toContain("Recovery:");
-    // The structured recovery must describe the COMPLETE retry: an execution
-    // phase that already committed ids makes them collisions for the retry.
-    const recovery = String(refused.details?.recovery ?? "");
-    expect(recovery).toContain("--ack-skip-dsh");
-    expect(recovery).toContain("--ack-skip-workflow");
-    // ...and the delivery declarations: an unchanged v1 root still needs one
-    // per active standalone lift on the retry, so a recovery that named only
-    // the acknowledgements would not be reachable in one invocation.
-    expect(recovery).toContain("--delivery");
-    expect(recovery).toContain("--ack-skip-compass");
-    const unmatched = await invoke(command, { harness, operator: "fixture", ackSkipDsh: ["dsh-status"] }, root);
-    expect(unmatched).toMatchObject({ status: "usage", code: "store.upgrade-dsh-ack-unmatched", exitCode: 2 });
-    // A compass acknowledgement addresses no compass on this root: it is caller
-    // input (exit 2), never a silent no-op.
-    const compassUnmatched = await invoke(command, { harness, operator: "fixture", ackSkipCompass: ["iter-never-refused"] }, root);
-    expect(compassUnmatched).toMatchObject({ status: "usage", code: "execution.compass-skip-unmatched", exitCode: 2 });
-    const recovered = await invoke(command, { harness, operator: "fixture", ackSkipDsh: ["dsh-ledger:wf-recovery"] }, root);
-    expect(recovered.status).toBe("ok");
-    const result = dataOf(recovered);
-    expect(result.dsh).toMatchObject({ verdict: "partially-imported" });
-    expect(JSON.parse(JSON.stringify(result.dsh))).toMatchObject({
-      findings: [expect.objectContaining({ kind: "dropped-by-ack", selector: "dsh-ledger:wf-recovery" })],
-    });
-    expect(readFileSync(identityPath, "utf8")).toBe(source);
-  });
-  test("store upgrade settles caller-input usage before it advances an existing v1 lane", async () => {
-    const root = fixture("store-upgrade-usage-first");
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    const lane = resolveCollaborationLocation({ harnessDir: harness }).dbPath;
-    mkdirSync(dirname(lane), { recursive: true, mode: 0o700 });
-    const v1 = COLLABORATION_MIGRATIONS[0]!;
-    const seeded = new DatabaseSync(lane);
-    try {
-      seeded.exec(SCHEMA_VERSION_TABLE_SQL);
-      seeded.exec(v1.sql);
-      seeded.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)")
-        .run(v1.version, v1.name, migrationChecksum(v1), "2026-11-21T00:00:00.000Z");
-      seeded.prepare(
-        "insert into collaboration_meta(id, repository_key, mode, store_id, authority_state, authority_epoch, revision, " +
-          "catalog_revision, created_at, activated_at) values (1, ?, 'local', 'usage-first-store', 'active', 1, 2, 0, ?, ?)",
-      ).run(resolveCollaborationLocation({ harnessDir: harness }).repoKey, "2026-11-21T00:00:00.000Z", "2026-11-21T00:00:00.000Z");
-    } finally {
-      seeded.close();
-    }
-    chmodSync(lane, 0o600);
-    const laneVersions = (): number[] => {
-      const db = new DatabaseSync(lane);
-      try { return (db.prepare("select version from schema_version order by version").all() as Array<{ version: number }>).map((row) => row.version); }
-      finally { db.close(); }
-    };
-    expect(laneVersions()).toEqual([1]);
-
-    const command = definition("store.upgrade");
-    const badSelector = await invoke(command, { harness, operator: "fixture", ackSkipDsh: ["dsh-ledger:../escape"] }, root);
-    expect(badSelector).toMatchObject({ status: "usage", code: "store.upgrade-dsh-ack-unmatched", exitCode: 2 });
-    expect(laneVersions()).toEqual([1]);
-
-    const absentAttestation = await invoke(command, { harness, operator: "fixture", attestation: join(root, "absent-attestation.json") }, root);
-    expect(absentAttestation).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });
-    expect(laneVersions()).toEqual([1]);
-    expect(existsSync(join(harness, "store.db"))).toBe(false);
-  });
-  test("a refused DSH phase leaves the earlier execution import committed with its real workflow rows and reports it truthfully", async () => {
-    const root = fixture("store-upgrade-dsh-partial");
-    const harness = join(root, ".mstar");
-    const workflowId = "wf-partial";
-    const planId = `${workflowId}-plan`;
-    const workflowDir = join(harness, "workflows", workflowId);
-    const sessionsDir = join(workflowDir, "sessions");
-    mkdirSync(sessionsDir, { recursive: true });
-    // A minimal recognizable legacy execution fixture (the store-upgrade-minimal
-    // pattern): a registered workflow with a snapshot and plan the execution
-    // importer commits in its own earlier transaction.
-    writeFileSync(join(harness, `${planId}.md`), `# ${planId}\n`);
-    writeFileSync(join(sessionsDir, "plan-pm.json"), JSON.stringify({
-      schema_version: 1, role: "plan-pm", session_id: "session-partial", workflow_id: workflowId, plan_id: planId, harness_root: harness,
-    }));
-    writeFileSync(join(harness, "status.json"), JSON.stringify({
-      version: 2, updated_at: "2026-10-04", workflows: [{ id: workflowId, type: "plan", started_at: "2026-10-04", dir: `workflows/${workflowId}` }],
-    }));
-    writeFileSync(join(workflowDir, "snapshot.json"), JSON.stringify({
-      schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: "2026-10-04", updated_at: "2026-10-04",
-      delivery_kind: "development", branch: { source: `feature/${workflowId}`, target: "main" },
-      plans: [{ id: planId, title: "Partial fixture plan", file: `${planId}.md`, status: "Todo",
-        coordination: { revision: 1, session: { session_id: "session-partial", session_file: join(sessionsDir, "plan-pm.json"), bound_at: "2026-10-04T00:00:00Z" } },
-        execution_lease: { holder: "session-partial", claimed_at: "2026-10-04T00:00:00Z", worktree_path: `${root}/worktree-partial`, working_branch: `feature/${workflowId}` } }],
-    }));
-    // The DSH source refuses: a malformed identity index line.
-    writeFileSync(join(workflowDir, "agent-flow-ids.jsonl"), '{"id":"accepted","d":"digest"}\nmalformed\n');
-    const command = definition("store.upgrade");
-    const refused = await invoke(command, { harness, operator: "fixture" }, root);
-    expect(refused).toMatchObject({ status: "refused", code: "store.upgrade-dsh-source-refused", exitCode: 1 });
-    expect(refused.message).toContain("Execution-state import committed");
-    expect(refused.message).toContain("dsh-ledger:wf-partial");
-    const initialized = await openStore({ harnessDir: harness }, "read");
-    try {
-      // The execution phase's real workflow/plan rows and its receipt survive; the
-      // DSH phase wrote nothing and left no DSH receipt.
-      expect(initialized.db.prepare("select count(*) as n from execution_workflows where workflow_id = ?").get(workflowId)).toEqual({ n: 1 });
-      expect(initialized.db.prepare("select count(*) as n from execution_plans where workflow_id = ? and plan_id = ?").get(workflowId, planId)).toEqual({ n: 1 });
-      expect(initialized.db.prepare("select count(*) as n from dsh_accepted_identities").get()).toEqual({ n: 0 });
-      expect(initialized.db.prepare("select count(*) as n from store_operations where operation_id not like '%#dsh-host-state'").get()).toEqual({ n: 1 });
-      expect(initialized.db.prepare("select count(*) as n from store_operations where operation_id like '%#dsh-host-state'").get()).toEqual({ n: 0 });
-    } finally { initialized.close(); }
-  });
-  test("store upgrade exposes the execution-specific registered-source skip and keeps the DSH domain separate", async () => {
-    const root = fixture("store-upgrade-workflow-skip");
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    const initialized = await initializeStore({ harnessDir: harness });
-    initialized.close();
-    const workflowId = "wf-skip-command";
-    const planId = `${workflowId}-plan`;
-    const workflowDir = join(harness, "workflows", workflowId);
-    const sessionsDir = join(workflowDir, "sessions");
-    mkdirSync(sessionsDir, { recursive: true });
-    writeFileSync(join(harness, `${planId}.md`), `# ${planId}\n`);
-    writeFileSync(join(sessionsDir, "plan-pm.json"), JSON.stringify({
-      schema_version: 1, role: "plan-pm", session_id: "session-skip", workflow_id: workflowId, plan_id: planId, harness_root: harness,
-    }));
-    writeFileSync(join(harness, "status.json"), JSON.stringify({
-      version: 2, updated_at: "2026-10-04", workflows: [{ id: workflowId, type: "plan", started_at: "2026-10-04", dir: `workflows/${workflowId}` }],
-    }));
-    const snapshot = {
-      schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: "2026-10-04", updated_at: "2026-10-04",
-      delivery_kind: "development", branch: { source: `feature/${workflowId}`, target: "main" },
-      plans: [{ id: planId, title: "Skip fixture plan", file: `${planId}.md`, status: "Todo" }],
-    };
-    writeFileSync(join(workflowDir, "snapshot.json"), JSON.stringify(snapshot));
-    // The registered workflow's directory becomes a symlink to an out-of-root
-    // tree: nothing under it may be read, including by the DSH phase.
-    const target = join(root, "outside-command-tree", workflowId);
-    mkdirSync(target, { recursive: true });
-    writeFileSync(join(target, "snapshot.json"), JSON.stringify(snapshot));
-    const linkedSnapshot = readFileSync(join(target, "snapshot.json"));
-    rmSync(workflowDir, { recursive: true, force: true });
-    symlinkSync(target, workflowDir);
-
-    const command = definition("store.upgrade");
-    // Default refuses and names the exact supported recovery on the same entry.
-    const refused = await invoke(command, { harness, operator: "fixture" }, root);
-    expect(refused).toMatchObject({ status: "refused", code: "execution.migration-conflict", exitCode: 1 });
-    expect(refused.message).toContain(`--ack-skip-workflow ${workflowId}`);
-    // An acknowledgement that names no refused source is a caller-input error,
-    // never a silent skip of a trusted source.
-    const unmatched = await invoke(command, { harness, operator: "fixture", ackSkipWorkflow: ["wf-never-registered"] }, root);
-    expect(unmatched).toMatchObject({ status: "usage", code: "execution.workflow-skip-unmatched", exitCode: 2 });
-    // The execution skip does not dispose the DSH domain: the same linked child
-    // is independently a DSH source, so it still refuses there under its own
-    // selector even after the execution acknowledgement is supplied.
-    const dshRefused = await invoke(command, { harness, operator: "fixture", ackSkipWorkflow: [workflowId] }, root);
-    expect(dshRefused).toMatchObject({ status: "refused", code: "store.upgrade-dsh-source-refused" });
-    expect(dshRefused.message).toContain("--ack-skip-dsh");
-    expect(dshRefused.message).toContain(`dsh-ledger:${workflowId}`);
-    // Both domains acknowledged: the registered source is skipped importing with
-    // a truthful receipt, and the DSH source is dropped as its own acknowledged loss.
-    const recovered = await invoke(command, {
-      harness, operator: "fixture", ackSkipWorkflow: [workflowId], ackSkipDsh: [`dsh-ledger:${workflowId}`],
-    }, root);
-    expect(recovered.status).toBe("ok");
-    const result = dataOf(recovered);
-    expect(result.skipped).toContainEqual({
-      path: `workflows/${workflowId}`,
-      reason: `registered workflow ${workflowId} skipped by --ack-skip-workflow; its registered legacy source is not a real in-root directory, so it was not read and no execution row was imported for it`,
-    });
-    expect(result.dispositions).toContainEqual(expect.stringContaining(`workflow ${workflowId}: skipped by --ack-skip-workflow`));
-    expect(JSON.parse(JSON.stringify(result.dsh))).toMatchObject({
-      findings: [expect.objectContaining({ kind: "dropped-by-ack", selector: `dsh-ledger:${workflowId}` })],
-    });
-    const store = await openStore({ harnessDir: harness }, "read");
-    try { expect(store.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 0 }); }
-    finally { store.close(); }
-    // The link and its target bytes are untouched — this proves no REWRITE. The
-    // no-read / no-probe ordering for an acknowledged linked source is defended
-    // by the engine regressions (the acknowledgement is honoured before any
-    // child lstat or snapshot read).
-    expect(lstatSync(workflowDir).isSymbolicLink()).toBe(true);
-    expect([...readFileSync(join(target, "snapshot.json"))]).toEqual([...linkedSnapshot]);
-  });
-  test("store upgrade refuses a native/legacy ID collision by default and recovers through the same acknowledgement", async () => {
-    const root = fixture("store-upgrade-native-collision");
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    const store = await initializeStore({ harnessDir: harness });
-    store.close();
-    const workflowId = "wf-native-command-collision";
-    const planId = `${workflowId}-plan`;
-    const caller = { sessionId: "fixture-collision-coordinator", role: "coordinator" as const, workflowId };
-    const rootToken = (await readExecutionState({ harnessDir: harness })).token;
-    await createExecutionWorkflow({ harnessDir: harness, caller }, {
-      entry: { id: workflowId, type: "plan", started_at: "2026-10-04", dir: `workflows/${workflowId}` },
-      snapshot: {
-        schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: "2026-10-04", updated_at: "2026-10-04",
-        delivery_kind: "development", branch: { source: `feature/native-${workflowId}`, target: "main" },
-        plans: [{ id: planId, title: "Native command plan", file: `${planId}.md`, status: "Todo" }],
-      } as never,
-      expected: rootToken,
-      operationId: "create-native-command-collision",
-    });
-    // The retained legacy source for the SAME id, with a DIFFERENT branch so the
-    // preserved native row is distinguishable from what the legacy import holds.
-    const workflowDir = join(harness, "workflows", workflowId);
-    mkdirSync(workflowDir, { recursive: true });
-    writeFileSync(join(workflowDir, "snapshot.json"), JSON.stringify({
-      schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: "2026-10-04", updated_at: "2026-10-04",
-      delivery_kind: "development", branch: { source: `feature/legacy-${workflowId}`, target: "main" },
-      plans: [{ id: planId, title: "Legacy command plan", file: `${planId}.md`, status: "InProgress" }],
-    }));
-    writeFileSync(join(harness, "status.json"), JSON.stringify({
-      version: 2, updated_at: "2026-10-04", workflows: [{ id: workflowId, type: "plan", started_at: "2026-10-04", dir: `workflows/${workflowId}` }],
-    }));
-    const legacyBytes = readFileSync(join(workflowDir, "snapshot.json"));
-    const command = definition("store.upgrade");
-
-    // Default: refused (exit 1) with the exact id and same-entry recovery named;
-    // the native row and the legacy bytes are untouched.
-    const refused = await invoke(command, { harness, operator: "fixture" }, root);
-    expect(refused).toMatchObject({ status: "refused", code: "execution.migration-conflict", exitCode: 1 });
-    expect(refused.message).toContain(`--ack-skip-workflow ${workflowId}`);
-    const afterRefusal = await openStore({ harnessDir: harness }, "read");
-    try {
-      expect(JSON.parse((afterRefusal.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(workflowId) as { state_json: string }).state_json))
-        .toMatchObject({ branch: { source: `feature/native-${workflowId}` } });
-      expect(afterRefusal.db.prepare("select count(*) as n from execution_plans where workflow_id = ?").get(workflowId)).toEqual({ n: 1 });
-    } finally { afterRefusal.close(); }
-    expect([...readFileSync(join(workflowDir, "snapshot.json"))]).toEqual([...legacyBytes]);
-
-    // The acknowledgement is the supported recovery: usage-class exit 0 with a
-    // named lost-import receipt, native row still authoritative.
-    const recovered = await invoke(command, { harness, operator: "fixture", ackSkipWorkflow: [workflowId] }, root);
-    expect(recovered.status).toBe("ok");
-    const result = dataOf(recovered);
-    expect(result.skipped).toContainEqual({
-      path: `workflows/${workflowId}`,
-      reason: `legacy source for workflow ${workflowId} skipped by --ack-skip-workflow; the native execution authority already holds that id, so its native rows were kept and its legacy IMPORT was skipped`,
-    });
-    expect(result.dispositions).toContainEqual(
-      expect.stringContaining(`workflow ${workflowId}: skipped by --ack-skip-workflow; the native execution authority already holds that id`),
-    );
-    const store2 = await openStore({ harnessDir: harness }, "read");
-    try {
-      expect(JSON.parse((store2.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(workflowId) as { state_json: string }).state_json))
-        .toMatchObject({ branch: { source: `feature/native-${workflowId}` } });
-      expect(store2.db.prepare("select count(*) as n from execution_plans where workflow_id = ?").get(workflowId)).toEqual({ n: 1 });
-    } finally { store2.close(); }
-    expect([...readFileSync(join(workflowDir, "snapshot.json"))]).toEqual([...legacyBytes]);
-  });
-  test("an acknowledged DSH import replays its receipt without a second write", async () => {
-    const root = fixture("store-upgrade-dsh-replay");
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    const initialized = await initializeStore({ harnessDir: harness });
-    initialized.close();
-    const workflowDir = join(harness, "workflows", "wf-replay");
-    mkdirSync(workflowDir, { recursive: true });
-    writeFileSync(join(workflowDir, "agent-flow.jsonl"), '{"eventId":"wfc1:s:c:tool"}\n');
-    const command = definition("store.upgrade");
-    const first = await invoke(command, { harness, operator: "fixture" }, root);
-    expect(first.status).toBe("ok");
-    const replay = await invoke(command, { harness, operator: "fixture" }, root);
-    expect(replay.status).toBe("ok");
-    expect(dataOf(replay).dsh).toMatchObject({ verdict: "nothing-to-import", imported: { ledgerRows: 0 } });
-    const store = await openStore({ harnessDir: harness }, "read");
-    try {
-      // A repeat upgrade reuses provenance (zero new tail rows) and, because the
-      // fresh invocation mints a new operation id, adds one new receipt.
-      expect(store.db.prepare("select count(*) as n from dsh_ledger_events where workflow_id = ?").get("wf-replay")).toEqual({ n: 1 });
-      expect(store.db.prepare("select revision from store_meta where id=1").get()).toEqual({ revision: 1 });
-    } finally { store.close(); }
-  });
-
-  test("a repeat store.upgrade over an unchanged legacy source reports the proven replay as ordinary success, not a refusal", async () => {
-    const root = fixture("store-upgrade-proven-replay");
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    const workflowId = "wf-proven-command-replay";
-    const planId = `${workflowId}-plan`;
-    const workflowDir = join(harness, "workflows", workflowId);
-    const sessionsDir = join(workflowDir, "sessions");
-    mkdirSync(sessionsDir, { recursive: true });
-    writeFileSync(join(harness, `${planId}.md`), `# ${planId}\n`);
-    writeFileSync(join(sessionsDir, "plan-pm.json"), JSON.stringify({
-      schema_version: 1, role: "plan-pm", session_id: "session-proven", workflow_id: workflowId, plan_id: planId, harness_root: harness,
-    }));
-    writeFileSync(join(harness, "status.json"), JSON.stringify({
-      version: 2, updated_at: "2026-10-04", workflows: [{ id: workflowId, type: "plan", started_at: "2026-10-04", dir: `workflows/${workflowId}` }],
-    }));
-    writeFileSync(join(workflowDir, "snapshot.json"), JSON.stringify({
-      schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: "2026-10-04", updated_at: "2026-10-04",
-      delivery_kind: "development", branch: { source: `feature/${workflowId}`, target: "main" },
-      plans: [{ id: planId, title: "Proven replay plan", file: `${planId}.md`, status: "Todo",
-        coordination: { revision: 1, session: { session_id: "session-proven", session_file: join(sessionsDir, "plan-pm.json"), bound_at: "2026-10-04T00:00:00Z" } },
-        execution_lease: { holder: "session-proven", claimed_at: "2026-10-04T00:00:00Z", worktree_path: `${root}/worktree-proven`, working_branch: `feature/${workflowId}` } }],
-    }));
-    const legacyBytes = readFileSync(join(workflowDir, "snapshot.json"));
-    const command = definition("store.upgrade");
-
-    // First invocation imports through the public entry (its operation id is
-    // minted inside the command and never reported back).
-    const first = await invoke(command, { harness, operator: "fixture" }, root);
-    expect(first.status).toBe("ok");
-    expect(dataOf(first)).toMatchObject({ verdict: "upgraded", imported: 1, importedIds: [workflowId] });
-
-    const nativeBefore = await openStore({ harnessDir: harness }, "read");
-    let nativeHeader: { state_json: string; revision: number };
-    try {
-      nativeHeader = nativeBefore.db.prepare("select state_json, revision from execution_workflows where workflow_id = ?").get(workflowId) as { state_json: string; revision: number };
-    } finally { nativeBefore.close(); }
-
-    // The repeat run is a NEW operation id over UNCHANGED bytes: the store's own
-    // retained import receipt proves the same-source replay, so the command
-    // returns exit code 0 with the replay signal instead of the former
-    // `execution.migration-conflict` refusal demanding --ack-skip-workflow.
-    const replay = await invoke(command, { harness, operator: "fixture" }, root);
-    expect(replay.status).toBe("ok");
-    expect(replay.exitCode).toBe(0);
-    expect(replay.code).not.toBe("execution.migration-conflict");
-    const replayData = dataOf(replay);
-    expect(replayData).toMatchObject({ verdict: "nothing-to-import", imported: 0, importedIds: [], authorityState: "active" });
-    expect(replayData.dispositions).toContainEqual(
-      expect.stringContaining(`workflow ${workflowId}: proven replay`),
-    );
-
-    // AC5: the native row and the retained legacy bytes are unchanged by the replay.
-    const store = await openStore({ harnessDir: harness }, "read");
-    try {
-      expect(store.db.prepare("select state_json, revision from execution_workflows where workflow_id = ?").get(workflowId)).toEqual(nativeHeader);
-      expect(store.db.prepare("select count(*) as n from execution_workflows").get()).toEqual({ n: 1 });
-    } finally { store.close(); }
-    expect(readFileSync(join(workflowDir, "snapshot.json"))).toEqual(legacyBytes);
-  });
-
-  test("an upgrade that loses the create-only publication race is told to finish the upgrade", async () => {
-    const root = fixture("store-upgrade-race");
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    const initialized = await initializeStore({ harnessDir: harness });
-    initialized.close();
-    const dbPath = join(harness, "store.db");
-    // Deterministic race: the competing initializer's store is already published
-    // while this run's existence check still reports nothing, which is how
-    // `store.already-exists` reaches the upgrade path.
-    const realExists = nodeFs.existsSync;
-    const spy = spyOn(nodeFs, "existsSync").mockImplementation(((path: unknown) => path === dbPath ? false : realExists(path as never)) as never);
-    let refused: CommandEnvelope;
-    try {
-      refused = await invoke(definition("store.upgrade"), { harness, operator: "fixture-operator" }, root);
-    } finally { spy.mockRestore(); }
-    expect(refused).toMatchObject({ status: "refused", code: "store.already-exists", exitCode: 1 });
-    const recovery = refused.status === "refused" ? String(refused.details?.recovery ?? "") : "";
-    // The upgrade loser must be pointed back at the upgrade instead of being told
-    // to leave an unfinished import alone.
-    expect(recovery).toContain("store upgrade");
-    expect(recovery).not.toContain("do not initialize or migrate");
-    // Initialization by contrast still refuses to touch an existing store.
-    const init = await invoke(definition("store.init"), { harness }, root);
-    expect(init).toMatchObject({ status: "refused", code: "store.already-exists" });
-    expect(init.status === "refused" ? String(init.details?.recovery ?? "") : "").toContain("do not initialize or migrate");
-  });
-
-  test("the upgrade description lists every workflow-skip source the importer accepts", () => {
-    const description = String(definition("store.upgrade").description ?? "");
-    // An agent reading help must be able to discover the supported recovery
-    // classes without first failing an upgrade.
-    for (const phrase of ["not a real in-root directory", "linked entry", "non-regular snapshot", "duplicated or unconvertible", "converted v1 lifecycle", "native authority already holds"]) {
-      expect({ phrase, present: description.includes(phrase) }).toEqual({ phrase, present: true });
-    }
   });
 
 });

@@ -63,13 +63,14 @@ export function getCoordinationChecksCommandDefinitions(): readonly CommandDefin
       async execute(input) {
         const controlRoot = input.path === undefined ? "<control-root>" : `'${input.path.replace(/'/g, "'\\''")}'`;
         const discardLegacy = `mstar store init --discard-legacy --harness ${controlRoot}`;
+        const ladder = `mstar store migrate --harness ${controlRoot}, then mstar store activate --harness ${controlRoot} --manifest <path> --operator <name>`;
         return refusalEnvelope({
           command: "migrate",
           status: "refused",
           code: "migrate.verb-retired",
           exitCode: 1,
-          message: `migrate: removed — the v1-to-v2 file-staging route is retired, and execution state is never imported. The supported route is \`${discardLegacy}\`, which moves the file-era inputs to that control root's retired-legacy archive and creates the fresh execution store. This verb writes nothing.`,
-          recovery: "The quoted command in this diagnostic targets the selected control root. Supported form: mstar store init --discard-legacy --harness '<control-root>'; the historical files are moved unchanged and their bytes and sha256 are reported.",
+          message: `migrate: removed — the v1-to-v2 file-staging route is retired, and execution state is never imported. The file-era inputs can be retired only beside an ACTIVE collaboration lane with a recorded register activation: run the reviewed register migration (\`${ladder}\`), then \`${discardLegacy}\`. A bare execution-only tree keeps its files and starts a fresh harness. This verb writes nothing.`,
+          recovery: "The quoted commands in this diagnostic target the selected control root: the reviewed register migration first, then store init --discard-legacy. The historical files move unchanged and their bytes and sha256 are reported.",
         });
       },
     }),

@@ -628,7 +628,7 @@ export function assertIssueProvenanceSchema(db: StoreDb): void {
   if ((schema?.version ?? 0) < MIGRATIONS.length) {
     throw new IssueError(
       "issue.schema-outdated",
-      `Issue provenance requires schema ${MIGRATIONS.length}; run "mstar store upgrade --operator <name>" first.`,
+      `Issue provenance requires schema ${MIGRATIONS.length}; execution schemas are never upgraded - use the release that wrote this store, or initialize a fresh execution store and recover work items from Git and collaboration.`,
     );
   }
 }

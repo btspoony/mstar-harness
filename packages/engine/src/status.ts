@@ -512,6 +512,8 @@ export function validateStatusV2(
     return { ok: false, violations: [violation("high", "status.invalid-doc", "status document must be an object")] };
   }
   const discardLegacy = `mstar store init --discard-legacy --harness ${harnessDir === undefined ? "<control-root>" : `'${harnessDir.replace(/'/g, "'\\''")}'`}`;
+  const registerLadder =
+    "the reviewed register migration (`mstar store migrate`, then `mstar store activate --manifest <path> --operator <name>`), ";
 
 
  // Hard cutover (): a root file with `version !== 2` is the
@@ -525,8 +527,8 @@ export function validateStatusV2(
         violation(
           "high",
           "status.migration-required",
-          `status.json schema version 2 required \u2014 got ${JSON.stringify(doc.version)} (v1 or unknown version); retire the file-era inputs with \`${discardLegacy}\``,
-          `run \`${discardLegacy}\``,
+          `status.json schema version 2 required \u2014 got ${JSON.stringify(doc.version)} (v1 or unknown version); execution state is never imported, and the file-era inputs can be retired only beside an ACTIVE collaboration lane with a recorded register activation: ` + registerLadder + `, then \`${discardLegacy}\``,
+          `run ` + registerLadder + `, then \`${discardLegacy}\`; a bare execution-only tree keeps its files and starts a fresh harness`,
         ),
       ],
     };
@@ -538,8 +540,8 @@ export function validateStatusV2(
         violation(
           "high",
           "status.migration-required",
-          `v1-shaped status.json (root plans[]) is not a v2 document \u2014 retire the file-era inputs with \`${discardLegacy}\``,
-          `run \`${discardLegacy}\``,
+          `v1-shaped status.json (root plans[]) is not a v2 document \u2014 execution state is never imported, and the file-era inputs can be retired only beside an ACTIVE collaboration lane with a recorded register activation: ` + registerLadder + `, then \`${discardLegacy}\``,
+          `run ` + registerLadder + `, then \`${discardLegacy}\`; a bare execution-only tree keeps its files and starts a fresh harness`,
         ),
       ],
     };
@@ -556,8 +558,8 @@ export function validateStatusV2(
         violation(
           "high",
           "status.migration-required",
-          `v1-shaped status.json (root residual_findings) is not a v2 document \u2014 retire the file-era inputs with \`${discardLegacy}\``,
-          `run \`${discardLegacy}\``,
+          `v1-shaped status.json (root residual_findings) is not a v2 document \u2014 execution state is never imported, and the file-era inputs can be retired only beside an ACTIVE collaboration lane with a recorded register activation: ` + registerLadder + `, then \`${discardLegacy}\``,
+          `run ` + registerLadder + `, then \`${discardLegacy}\`; a bare execution-only tree keeps its files and starts a fresh harness`,
         ),
       ],
     };

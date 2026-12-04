@@ -113,25 +113,49 @@ describe("mstar migrate — retired verb", () => {
     }
   });
 
-  test("the retirement and engine status refusals name the SAME discard-legacy recipe and write nothing", () => {
+  test("both refusals state the register-migration precondition, and the bare tree has no one-shot route", () => {
     const root = fixtureTree();
     try {
-      const refusal = runCli(["migrate", "--path", root]);
-      expect(refusal.exitCode).toBe(1);
-      const envelope = envelopeOf(refusal, "refused", "migrate.verb-retired");
-      const recipe = discardRecipe(envelope.message!);
-
-      // The engine's own v1 status refusal must name the same supported route:
-      // execution state is discarded, never imported.
       const statusPath = join(root, "status.json");
       const statusBytes = readFileSync(statusPath);
+
+      const migrateRefusal = envelopeOf(runCli(["migrate", "--path", root]), "refused", "migrate.verb-retired");
       const validation = validateStatusV2(statusPath);
       expect(validation.ok).toBe(false);
       const migrationRequired = validation.violations.find((entry) => entry.code === "status.migration-required");
       expect(migrationRequired).toBeDefined();
-      expect(discardRecipe(migrationRequired!.message)).toBe(recipe);
 
-      // Neither refusal imported or created anything on the tree.
+      // Both producers state the same ordering: the reviewed register migration
+      // publishes the collaboration lane BEFORE --discard-legacy can retire the
+      // file-era inputs. No producer promises a one-shot replacement.
+      for (const text of [migrateRefusal.message ?? "", `${migrationRequired!.message} ${migrationRequired!.recovery ?? ""}`]) {
+        const ladder = text.indexOf("mstar store migrate");
+        const activate = text.indexOf("mstar store activate");
+        const discard = text.indexOf("mstar store init --discard-legacy");
+        expect(ladder).toBeGreaterThan(-1);
+        expect(activate).toBeGreaterThan(ladder);
+        expect(discard).toBeGreaterThan(activate);
+      }
+
+      // Executable precondition: the register import applies to a STAGED
+      // collaboration authority, and a bare execution-only tree has none, so
+      // `store migrate --apply` is the ladder's first refusal here.
+      const manifestPath = join(root, "manifest.json");
+      const preview = runCli(["store", "migrate", "--harness", root, "--out", manifestPath]);
+      expect(preview.exitCode, preview.stdout).toBe(0);
+      const apply = runCli(["store", "migrate", "--harness", root, "--apply", "--manifest", manifestPath]);
+      expect(apply.exitCode).toBe(1);
+      expect(JSON.parse(apply.stdout)).toMatchObject({ command: "store.migrate", status: "refused", code: "collaboration.not-initialized" });
+
+      // And --discard-legacy refuses while no ACTIVE collaboration lane with a
+      // recorded register activation exists: it never implies it works alone.
+      const discard = runCli(["store", "init", "--discard-legacy", "--harness", root]);
+      expect(discard.exitCode).toBe(1);
+      const discardEnvelope = JSON.parse(discard.stdout) as { command: string; status: string; code: string; message: string };
+      expect(discardEnvelope).toMatchObject({ command: "store.init", status: "refused", code: "store.upgrade-state-changed" });
+      expect(discardEnvelope.message).toMatch(/collaboration lane|activation/i);
+
+      // Nothing imported, created or moved on the tree.
       expect(readFileSync(statusPath)).toEqual(statusBytes);
       expect(existsSync(join(root, "store.db"))).toBe(false);
       expect(existsSync(join(root, "workflows"))).toBe(false);

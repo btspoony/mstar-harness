@@ -169,7 +169,7 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
           // disposable-execution route rather than an impossible upgrade.
           ? "Preserve the store file. When the refusal says it still holds collaboration rows, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration; use a newer mstar release only when the refusal names this build as older than the store."
           : id === "store.init" && (message.includes("legacy execution state exists at ") || message.includes("legacy issue data exists at "))
-          ? "For a fresh workspace, run mstar harness scaffold then mstar store init; to retire historical files, run mstar store init --discard-legacy --harness <control-root>."
+          ? "For a fresh workspace, run mstar harness scaffold then mstar store init. Execution state is never imported: historical files can be retired only beside an ACTIVE collaboration lane with a recorded register activation - run the reviewed register migration (mstar store migrate, then mstar store activate --manifest <path> --operator <name>), then mstar store init --discard-legacy --harness <control-root>. A bare execution-only tree keeps its files and starts a fresh harness."
           : code === "store.already-exists"
             ? "Inspect the existing execution authority with mstar status validate; do not initialize an existing store and do not migrate it."
             : code === "store.created-handle-failed"
@@ -237,8 +237,11 @@ function findLegacyWorkspaceFact(harnessDir: string): string | null {
   if (!first.execution) return `legacy issue data exists at ${first.path} and prevents store initialization`;
   return (
     `legacy execution state exists at ${first.path} and prevents store initialization. For a fresh workspace, run ` +
-    `"mstar harness scaffold" then "mstar store init"; to retire historical file state, run ` +
-    `"mstar store init --discard-legacy --harness <control-root>"`
+    `"mstar harness scaffold" then "mstar store init". Execution state is never imported: historical files can be ` +
+    `retired only beside an ACTIVE collaboration lane with a recorded register activation - run the reviewed register ` +
+    `migration ("mstar store migrate", then "mstar store activate --manifest <path> --operator <name>"), then ` +
+    `"mstar store init --discard-legacy --harness <control-root>". A bare execution-only tree keeps its files and ` +
+    `starts a fresh harness.`
   );
 }
 

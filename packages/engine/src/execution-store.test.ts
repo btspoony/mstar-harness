@@ -640,7 +640,7 @@ describe("execution-initialize: \u00A73 create-only empty execution authority", 
     } finally {
       writer.close();
     }
-    await expect(initializeExecutionAuthority(context)).rejects.toThrow(/mstar store upgrade --operator/);
+    await expect(initializeExecutionAuthority(context)).rejects.toThrow(/mstar store activate --manifest/);
 
     const raw = rawDb(storePath(context));
     try {
@@ -2677,9 +2677,8 @@ describe("execution-domain: the optional review_base of a completed row", () => 
 
   test("a stored completion whose review_base key is absent is served", async () => {
     // The stored-omission shape, not the submission boundary: a historical
-    // `coordination.completion` block without the key is imported verbatim
-    // (execution-import-rows.ts `projectLegacyRowCoordination`) and must read as
-    // optional provenance exactly like an explicit null.
+    // `coordination.completion` block without the key must read as optional
+    // provenance exactly like an explicit null.
     const fixture = await completedLegacyPlan("legacy-review-base-stored-omission");
 
     rewriteStoredReviewBase(fixture.context, LEGACY_PLAN, "absent");

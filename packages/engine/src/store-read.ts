@@ -578,7 +578,8 @@ function readExecutionObservation(handle: StoreHandle): ExecutionObservation {
     throw new StoreReadError(
       "store.not-active",
       `The execution authority is ${state}; a non-active execution store is not read authority. ` +
-        "Run `mstar store upgrade --operator <name>` to import legacy state and activate it, then retry.",
+        "Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`, " +
+        "or initialize a fresh execution store and recover work items from Git and collaboration; then retry.",
     );
   }
   const row = handle.db.prepare("select revision from store_meta where id = 1").get() as { revision?: unknown } | undefined;
@@ -806,7 +807,8 @@ function readProjectionFor(handle: StoreHandle): ReadProjection {
     throw new ProjectionError(
       "projection.schema-outdated",
       `The store at schema version ${handle.schemaVersion} has no projection tables (migration 3 "execution-projections"). ` +
-        "Import legacy execution state and apply pending schemas with `mstar store upgrade --operator <name>`, then retry; nothing was read.",
+        "Execution schemas are never upgraded: use the release that wrote these projection tables, or initialize a fresh " +
+        "execution store and recover work items from Git and collaboration; nothing was read.",
     );
   }
   return readProjectionBlock(handle.db);
@@ -834,7 +836,7 @@ export type ExecutionReadRoute = "execution";
  * There is no second arm (the pre-activation file route is retired). A store
  * that is ABSENT refuses `store.not-initialized` with the two-path bootstrap
  * recovery, and a store that EXISTS but records a non-active authority refuses
- * `execution.not-active` naming `mstar store upgrade`. Serving leftover JSON
+ * `execution.not-active` naming its activation or fresh-store recovery. Serving leftover JSON
  * because the authority could not be established is exactly the fallback §5
  * forbids.
  */
@@ -846,8 +848,9 @@ export async function resolveCurrentAuthority(context: StoreContext): Promise<Au
         "execution.not-active",
         `The control harness at ${context.harnessDir} records no ACTIVE execution authority ` +
           `(recorded state: ${handle.execution === null ? "absent \u2014 the schema predates the execution domain" : handle.execution.authorityState}). ` +
-          "The pre-activation file route is retired, so there is no second authority to fall back to: run " +
-          "`mstar store upgrade --operator <name>` to import historical file state and activate the authority, then retry.",
+          "The pre-activation file route is retired, so there is no second authority to fall back to: finish the reviewed " +
+          "activation with `mstar store activate --manifest <migration.json> --operator <name>` for a staged store, or " +
+          "retire the file-era inputs and initialize a fresh execution store, then retry.",
       );
     }
     return { route: "execution", handle: { storeId: handle.storeId, epoch: handle.epoch } };

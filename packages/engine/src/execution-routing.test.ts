@@ -10,10 +10,11 @@
  *   / `readExecutionSource` from the execution DB;
  * - a store that is ABSENT refuses `store.not-initialized` with the TWO-path
  *   bootstrap recovery (`mstar harness scaffold` + `mstar store init` for a
- *   genuinely empty workspace, or `mstar store upgrade` for a workspace holding
- *   historical file state) — never leftover JSON;
+ *   genuinely empty workspace, or `mstar store init --discard-legacy` for a
+ *   workspace holding historical file state) — never leftover JSON;
  * - a store that is PRESENT but not ACTIVE (`legacy`/`staged`) refuses
- *   `execution.not-active` naming `mstar store upgrade`;
+ *   `execution.not-active`: a staged authority names its reviewed activation,
+ *   and a legacy one names Git/collaboration recovery plus a fresh store;
  * - a store that EXISTS and cannot be read refuses through its own frozen
  *   `store.*` code (`store.corrupt` / `store.busy`) instead of degrading;
  * - the read-only MIGRATION importer entry points stay reachable, so a workspace
@@ -140,7 +141,7 @@ describe("execution-route \u2014 every non-ACTIVE store is a typed refusal with 
     }
   });
 
-  test("a PRESENT but non-ACTIVE store refuses execution.not-active naming `mstar store upgrade`", async () => {
+  test("a PRESENT but non-ACTIVE store refuses execution.not-active naming its activation or fresh-store recovery", async () => {
     for (const state of ["legacy", "staged"] as const) {
       const fx = tracked(workspace(`exec-route-${state}-`));
       await activeStore(fx);
@@ -154,7 +155,7 @@ describe("execution-route \u2014 every non-ACTIVE store is a typed refusal with 
         const refusal = await refusalOf(run);
         expect(refusal.code).toBe("execution.not-active");
         expect(refusal.message).toContain(state);
-        expect(refusal.message).toContain("mstar store upgrade");
+        expect(refusal.message).toContain(state === "staged" ? "mstar store activate --manifest" : "fresh execution store");
         expect(refusal.message).toContain("pre-activation file route is retired");
       }
       // The DB adapter keeps its own authority-state vocabulary.

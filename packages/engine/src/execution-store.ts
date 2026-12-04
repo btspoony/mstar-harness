@@ -1387,7 +1387,11 @@ async function withExecutionReadTransaction<T>(
  * see docs/adr/proposed/architecture/2026-12-01-engine-output-as-agent-navigation.md rule 2
  */
 function authorityActivationPointer(authorityState: string): string {
-  return ` Activate the ${authorityState} authority with \`mstar store upgrade --operator <name>\`.`;
+  return authorityState === "staged"
+    ? " Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`."
+    : " Execution state is never imported: recover work items from Git and collaboration, then initialize a fresh " +
+        "execution store (`mstar harness scaffold` then `mstar store init`); a store written by another build is " +
+        "refused, never upgraded.";
 }
 
 /**
@@ -1668,8 +1672,9 @@ function assertNoLegacyExecutionSources(context: StoreContext): void {
     throw new ExecutionError(
       "execution.not-empty",
       `the control harness at ${harnessDir} still holds live execution sources: ${sources.join(", ")}. ` +
-        `Import these sources with the supported \`mstar store upgrade --operator <name>\` operation; the retired ` +
-        `staged migration writer is unavailable. Nothing was created or modified.`,
+        `Execution state is never imported: retire them through the reviewed register migration (\`mstar store migrate\`, ` +
+        `then \`mstar store activate --manifest <path> --operator <name>\`) and \`mstar store init --discard-legacy\`. ` +
+        `Nothing was created or modified.`,
     );
   }
 }
@@ -1682,8 +1687,12 @@ function assertActiveStoreAuthority(db: StoreDb): void {
   if (authority !== "active") {
     throw new ExecutionError(
       "store.not-active",
-      `the execution store is ${authority}; run \`mstar store upgrade --operator <name>\` to import legacy ` +
-        "workspace rows and activate the store and its execution authority; nothing was modified.",
+      `the execution store is ${authority}; ` +
+        (authority === "staged"
+          ? "finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`"
+          : "a store written by another build is never upgraded - recover work items from Git and collaboration and " +
+            "initialize a fresh execution store") +
+        "; nothing was modified.",
     );
   }
 }
@@ -1693,8 +1702,8 @@ function assertExecutionDomainEmpty(db: StoreDb, meta: ExecutionMeta): void {
   if (meta.authorityState === "staged") {
     throw new ExecutionError(
       "execution.not-active",
-      "the execution authority is staged. Run `mstar store upgrade --operator <name>` to import workspace records " +
-        "and complete the minimal cutover; nothing was modified.",
+      "the execution authority is staged. Finish the reviewed activation with " +
+        "`mstar store activate --manifest <migration.json> --operator <name>`; nothing was modified.",
     );
   }
   if (meta.authorityState === "active") {
