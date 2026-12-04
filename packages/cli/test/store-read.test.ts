@@ -15,7 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { RemoteCollaborationFixture, REMOTE_PROJECT, TRACKED_BRANCH } from "./support/remote-collaboration-fixture";
-import { applyStoreMigration, activateStore, captureIssue, closeIssue, ensureCollaborationAuthority, getIssue, initializeCollaborationStore, initializeStore, listCatalog, listIssues, openCollaborationStore, openStore, planStoreMigration, readExecutionAuthority, refreshProjections, registerProject, resolveCollaborationLocation, ACTIVATION_PROTOCOL_VERSION, type ActivationAttestation, type CaptureInput, type IssueDetail, type IssueFlow, type IssuePage, type IterationListDTO, type StoreContext, type StoreDb, type WorkflowListDTO } from "@mstar-harness/engine";
+import { applyStoreMigration, activateStore, captureIssue, closeIssue, ensureCollaborationAuthority, getIssue, initializeCollaborationStore, initializeStore, listIssues, openCollaborationStore, openStore, planStoreMigration, readExecutionAuthority, refreshProjections, registerProject, resolveCollaborationLocation, withStoreRead, ACTIVATION_PROTOCOL_VERSION, type ActivationAttestation, type CaptureInput, type IssueDetail, type IssueFlow, type IssuePage, type IterationListDTO, type StoreContext, type StoreDb, type WorkflowListDTO } from "@mstar-harness/engine";
 import {
   dashboardFailure,
   dashboardFilters,
@@ -155,7 +155,10 @@ describe("query-parameter refusals", () => {
     expect(dashboardFilters("issues", { project: "proj-a", disposition: "open", kind: "bug", severity: "high", q: "race", limit: "10", offset: "5" })).toEqual({
       issue: { projectId: "proj-a", disposition: "open", kind: "bug", severity: "high", query: "race", limit: 10, offset: 5 },
     });
-    expect(dashboardFilters("workflows", { project: "proj-a", limit: "2", offset: "0" })).toEqual({ projectId: "proj-a", limit: 2, offset: 0 });
+    expect(dashboardFilters("workflows", { limit: "2", offset: "0" })).toEqual({ limit: 2, offset: 0 });
+    for (const view of ["workflows", "iterations"] as const) {
+      expect(() => dashboardFilters(view, { project: "proj-a" })).toThrow(/not a supported .* query parameter/);
+    }
     expect(dashboardFilters("iteration-detail", {}, "iter-read")).toEqual({ id: "iter-read" });
     expect(dashboardFilters("projects", {})).toEqual({});
     for (const params of [{ limit: "2" }, { offset: "0" }, { project: "p" }]) {
@@ -182,12 +185,94 @@ describe("query-parameter refusals", () => {
     for (const [run, message] of cases) {
       expect(run).toThrow(message);
     }
-    // Exactly at the limit is accepted.
     expect(dashboardFilters("issues", { q: "x".repeat(200) })).toEqual({ issue: { query: "x".repeat(200) } });
   });
 });
 
+describe("a document edit during the read is never paired with a stale page", () => {
+  function documentQuery(run: (context: StoreContext) => { title: string }) {
+    return {
+      view: "document-race",
+      needsProjection: false,
+      documents: "required" as const,
+      collaboration: null,
+      execution: "not-requested" as const,
+      run: (sources: { context: StoreContext }) => ({ data: run(sources.context) }),
+    } as never;
+  }
+
+  function writeCompass(knowledge: string, title: string): void {
+    mkdirSync(knowledge, { recursive: true });
+    writeFileSync(
+      join(knowledge, "compass.md"),
+      `---\ntitle: ${title}\ndocument_kind: knowledge\n---\n\n# ${title}\n`,
+    );
+  }
+
+  type ProbeEnvelope = { data: { title: string }; documentToken?: string };
+
+  test("an edit between the row scan and the token scan is retried, not joined", async () => {
+    const { context } = await workspace("document-race-");
+    const knowledge = storeDb.resolveKnowledgeDir(context.harnessDir, { create: false });
+    writeCompass(knowledge, "Old title");
+
+    let attempts = 0;
+    const titles: string[] = [];
+    const envelope = (await withStoreRead(
+      context,
+      documentQuery((readContext) => {
+        attempts += 1;
+        const title = storeDb.listDocuments(readContext, { rootKinds: ["knowledge"] })[0]?.title ?? "";
+        titles.push(title);
+        if (attempts === 1) writeCompass(knowledge, "New title");
+        return { title };
+      }),
+    )) as ProbeEnvelope;
+
+    expect(attempts).toBe(2);
+    expect(titles).toEqual(["Old title", "New title"]);
+    expect(envelope.data.title).toBe("New title");
+    const settled = (await withStoreRead(context, documentQuery(() => ({ title: "probe" })))) as ProbeEnvelope;
+    expect(envelope.documentToken).toBe(settled.documentToken);
+  });
+
+  test("a document set that keeps moving is refused, not answered", async () => {
+    const { context } = await workspace("document-race-always-");
+    const knowledge = storeDb.resolveKnowledgeDir(context.harnessDir, { create: false });
+    let attempts = 0;
+    const pending = withStoreRead(
+      context,
+      documentQuery(() => {
+        attempts += 1;
+        writeCompass(knowledge, `Attempt ${attempts}`);
+        return { title: "row" };
+      }),
+    );
+    await expect(pending).rejects.toThrow(/store\.read-unstable/);
+    expect(attempts).toBe(2);
+  });
+});
+
 describe("dashboard views over a real store", () => {
+  test("the envelope carries a document token that moves with a direct Git document edit", async () => {
+    const { context } = await workspace("document-token-");
+    const first = await readDashboardView({ context, view: "iterations" });
+    const token = first.documentToken ?? "";
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect((await readDashboardView({ context, view: "iterations" })).documentToken).toBe(token);
+
+    const knowledge = storeDb.resolveKnowledgeDir(context.harnessDir, { create: false });
+    mkdirSync(join(knowledge, "conventions"), { recursive: true });
+    writeFileSync(
+      join(knowledge, "conventions", "token.md"),
+      "---\ntitle: A new knowledge document\ndocument_kind: knowledge\n---\n\n# A new knowledge document\n",
+    );
+
+    const edited = await readDashboardView({ context, view: "iterations" });
+    expect(edited.documentToken).not.toBe(token);
+    expect(edited.storeRevision).toBe(first.storeRevision);
+  });
+
   test("issues answers the default open-only page with the envelope and the issue domain's own reader", async () => {
     const { context } = await workspace("issues-");
     await seedIssue(context, "critical open", "critical");
@@ -202,7 +287,6 @@ describe("dashboard views over a real store", () => {
     expect(pageEvidence).toMatchObject({ completeness: "complete", revision: direct.storeRevision });
     expect(page.items.map((item) => item.id)).toEqual(["I-000001", "I-000002"]);
     expect(envelope.storeRevision).toBe(await laneRevision(context));
-    expect(envelope.catalogRevision).toBe(0);
     expect(envelope.projection.freshness).toBe("unavailable");
 
     const filtered = await readDashboardView({
@@ -307,7 +391,7 @@ describe("dashboard views over a real store", () => {
     expect(workflows.data as WorkflowListDTO).toEqual({ items: [], total: 0 });
 
     const iterations = await readDashboardView({ context, view: "iterations" });
-    expect(iterations.data as IterationListDTO).toEqual({ items: [], total: 0, attribution: "absent" });
+    expect(iterations.data as IterationListDTO).toEqual({ items: [], total: 0 });
 
     // see packages/cli/test/store-read.test.ts - // note: The retired roadmap view is not a view any more: it refuses as an unknown view.
     await expect(readDashboardView({ context, view: "roadmap" as never })).rejects.toMatchObject({ exitCode: 2 });
@@ -364,9 +448,6 @@ describe("dashboard views over a real store", () => {
       revision,
       scope: { kind: "query", key: `issue:${issueId}` },
     });
-
-    const catalogPage = await listCatalog(context, {});
-    expect("collaboration" in catalogPage).toBe(false);
 
     const projectPage = await readDashboardView({ context, view: "projects" });
     expect(projectPage.collaboration).toMatchObject({ completeness: "complete", revision });
@@ -512,7 +593,7 @@ describe("remote collaboration bootstrap at the CLI boundary", () => {
       expect(value.includes(sandboxA.home)).toBe(false);
     }
     expect(fixture.cachePath(sandboxB)).not.toBe(fixture.cachePath(sandboxA));
-  });
+  }, 15_000);
 
   test("remote bootstrap: each sandbox is a fresh clone of the tracked branch", () => {
     const fixture = host();

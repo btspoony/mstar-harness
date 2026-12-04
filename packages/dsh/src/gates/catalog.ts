@@ -1,14 +1,16 @@
 /** see packages/dsh/src/gates/catalog.ts - Engine-status pre-step catalog — the ONE unified `mstar-engine` row appended at `agent/pre-step`. * `preStepCatalogListener` delegates through `next()` and appends the unified catalog message (ONE compact lifecycle delta line) to the composed step messages, change-gated per session+workspace: first emission, then a rendered-text change only. The panel projection is compared separately, so a panel-only change still persists the payload without spending a model row on it. The block is a PROJECTION of the payload — the open-item rollup (counts and detail rows), the branch policy, plan row scopes, the knowledge digest, the compass direction and the agent-flow ledger stay payload-only (the panel renders them from the persisted emission), and each dropped fact is read on demand from its own authority: `mstar status tech-debt` for the open-issue rollup, the compass document for direction and branch policy, `{KNOWLEDGE_DIR}` for the knowledge documents. There is no single `status` command that serves them. ONE exception keeps a line: when the issue authority could not be READ at all, the row renders a fixed failure disclosure (`issues: unavailable (…)`), because "no open issues" and "the rollup was never read" are different states and the on-demand command cannot distinguish them for a model that has no reason to run it. Counts never return: a readable authority renders nothing. The version / harness-dir / enforcement watermark stays in the payload and in the always-on system prompt — never in the row text. A workspace with no resolved `{HARNESS_DIR}` composes no row at all. The per-workspace TTL cache (`buildCatalogPayload` / `catalogPayloadFor`, Config `catalogTtlMs`) keeps the hot path a timestamp compare + Map lookup between refreshes. v3 per-lifecycle aggregation : the state + iteration sections aggregate the SELECTED workflow lifecycle (compass v3.0.0 § Catalog selection rule — `resolveReadWorkflow` in `workflow-selection.ts`): the session's scope/cwd/durable pick, else the only active entry, else the latest terminal snapshot by mtime for an EMPTY active registry; N>1 with no binding is the picker error, never first entry. verbatim, `agentFlow` from the selected workflow's native event rows, open issues from the issue authority, and milestone names from the store milestone rollup — never from retired root or workflow files. The direction one-liner and the iteration gate come from the SELECTED snapshot's own `compass_ref` (harness-relative, its frontmatter `iteration_id` matching the snapshot id, `status` active|locked) — never a directory-wide first-active compass scan. Session-scoped catalog identity (D4): the cache key is `harnessDir + session.header.id + cwd + effective hint`, so two sessions in one workspace (even the same cwd) can never share a payload; a session with no stable id is built UNCACHED rather than served another session's selection. The apply-scoped invalidation keeps every current session key per harness dir and evicts them all on a ledger change; a picker commit additionally drops that session's key (and its re-emission digest). Module boundary: no barrel — the entry imports by explicit relative path; the wiring exports (`preStepCatalogListener`, `buildCatalogPayload`, `DEFAULT_CATALOG_TTL_MS`, `CatalogCacheEntry` / `EmissionDigest`, `PreStepCatalogOptions`, `panelDigestOf`, `renderEngineStatusCatalog`, `createCatalogInvalidation` / `CatalogInvalidation`) are entry-internal, and the two renderers/projections — plus the `gateSegment` and `plansSegment` they share with the always-on digest — are exported so both modes are unit-testable. */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { basename, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { type Context } from '@deepseek-ai/cordis'
 import {
   evaluatePhaseGate,
-  listCatalog,
+  listDocuments,
   parseCompassFrontmatter,
   queryMilestoneNames,
   queryOpenIssueRollup,
+  resolveKnowledgeDir,
   resolveRepoEnforcement,
+  resolveRepoRoot,
   withStoreRead,
 } from '@mstar-harness/engine'
 import type { DshSelectedGeneration } from '@mstar-harness/engine'
@@ -50,8 +52,6 @@ export const DEFAULT_CATALOG_TTL_MS = 60_000
  * digest reads critical→nit regardless of which bucket arrived first.
  */
 const ISSUE_SEVERITIES = ['critical', 'high', 'medium', 'low', 'nit'] as const
-
-const ISSUE_PAGE_LIMIT = 200
 
 /** The plugin's own manifest version (single-version invariant; own manifest first). */
 function pluginVersion(): string {
@@ -99,34 +99,7 @@ function syncAuthoritySelection(_harnessDir: string, _hint?: SessionHint): Workf
   }
 }
 
-/**
- * The payload the ONE unified engine-status catalog row renders from (the
- * renderer projects the iteration gate + workspace-state digest out of it; the
- * version / harness-dir / enforcement watermark stays payload + panel data).
- * Every field is
- * boot/workspace-resolved — the unified mstar version is a
- * process-immutable manifest read, the compass enforcement resolves like
- * the gates themselves, and the iteration/state sections come from the
- * same per-workspace cached build. With an explicit `harnessDir` config
- * the payload is built ONCE at `apply()`; without one it is built on the
- * FIRST pre-step of each workspace. The whole cache entry is then
- * TTL-refreshed (Config `catalogTtlMs`, default 60000 — a mid-session
- * status/compass/issue change lands within one interval). The documented
- * staleness tradeoff keeps disk/DB I/O off the agent-loop hot path: a
- * timestamp compare + Map lookup per step between refreshes.
- * @param harnessDir - the resolved `{HARNESS_DIR}` (null when none found).
- * @param hint - the carrying session's structural identity + durable pick
- *   (D4): the ONE selection resolves the state and iteration sections
- *   together, so the read path can never aggregate two different lifecycles.
- * @param facts - the store-backed open-item facts (issues rollup + knowledge
- *   catalog digest) the async pre-read produced. Omitted only by the
- *   synchronous callers (the `mstar:engine-status` context provider and
- *   direct tool/test calls): the state then discloses that the authority was
- *   not read rather than showing an empty rollup as if it were a finding of
- *   "none open", and the route decision falls to the synchronous authority
- *   guard ({@link syncAuthoritySelection}) — never a file-derived selection
- *   while the execution authority is ACTIVE.
- */
+/** see packages/dsh/README.md § Engine-status catalog for the payload contract. */
 function engineStatusPayload(harnessDir: string | null, hint?: SessionHint, facts?: StoreFacts): MstarEngineStatusPayload {
   // The pre-read's ACTIVE/error/unavailable verdict is the sole route. A
   // synchronous consumer can only apply the direct-file veto and report that
@@ -344,8 +317,8 @@ export function buildCatalogPayload(
  */
 /**
  * The wired ASYNC build: the store-backed pre-read ({@link readStoreFacts} —
- * the issue rollup, the knowledge catalog digest and the selected workflow's
- * catalog-registration verdict) followed by the synchronous payload assembly.
+ * the issue rollup, the knowledge document digest and the selected workflow's
+ * registration verdict) followed by the synchronous payload assembly.
  * This is what the pre-step listener serves, and the only way to get a payload
  * whose open-item facts came from the authority; `buildCatalogPayload` without
  * facts is the synchronous path whose state discloses that no store read
@@ -680,39 +653,6 @@ export function panelDigestOf(payload: MstarEngineStatusPayload): string {
   })
 }
 
-/**
- * The workspace-state catalog source: the plan registry, open-issue counts,
- * branch/policy anchors, per-row recorded scope, knowledge catalog digest and the
- * steering compass direction one-liner — the "where are we" facts the model
- * would otherwise have to read status.json / the compass / the catalog for.
- * Built from the SAME cached cycle as the sibling rows (one status.json +
- * compass read per cache refresh; the issue/catalog facts arrive as the
- * async pre-read's {@link StoreFacts}). A resolved `{HARNESS_DIR}` ALWAYS
- * yields a section: a selection verdict — `status.missing` included — is an
- * operator-visible reason and keeps it PRESENT with its code, message and
- * recovery, even after the execution authority retired the file registry.
- * The caller is the one that answers `state: null`, and only for an
- * unresolved harness dir.
- *
- * v3 per-lifecycle aggregation (compass v3.0.0 § Catalog selection rule):
- * the state section aggregates the SELECTED workflow lifecycle — resolved
- * ONCE by the caller (D4: the same selection the iteration gate consumes).
- * `state.plans[]` / `rowScopes` come from the selected snapshot's `plans[]` rows
- * verbatim (root action JSON stays the execution authority), `agentFlow` from
- * the selected workflow's native SQLite ledger window, and open-item facts
- * from `{HARNESS_DIR}/store.db` (the issue/catalog authority). Never a root v1
- * `plans[]` read, and never a project register: retired registers are not
- * consulted here. Direction and branch fallbacks come from the selected
- * snapshot's `compass_ref`.
- * @param harnessDir - the resolved `{HARNESS_DIR}` (null when none found).
- * @param selection - the ONE read-path selection for this build.
- * @param facts - the store-backed open-item facts (see {@link StoreFacts}).
- * @param authoritySnapshot - §5 (plan S4) the selected lifecycle's state as the
- *   execution authority materialized it. Present exactly when the route was
- *   `execution`: the retired `status.json` / snapshot documents are then NOT
- *   consulted (the authority is the source), and the section is built even
- *   though no `status.json` needs to exist.
- */
 function harnessStateSource(
   harnessDir: string,
   selection: WorkflowSelectionView,
@@ -867,14 +807,6 @@ function projectRollupSource(milestones: ProjectMilestoneFacts, residuals: reado
   }
 }
 
-/**
- * The open-item facts the state section renders: the issue rollup, its detail
- * rows and the knowledge catalog digest — ALL read from the issue/catalog
- * authority (`{HARNESS_DIR}/store.db`), plus the disclosure of how that read
- * went (`source`). Collected by {@link readStoreFacts} on the async pre-step
- * path; the synchronous builders fall back to {@link UNREAD_STORE_FACTS},
- * which says so instead of pretending the rollup is empty.
- */
 interface ProjectMilestoneFacts {
   readonly names: readonly string[]
   readonly source: MilestoneSourceView
@@ -974,7 +906,7 @@ async function readStoreFacts(harnessDir: string): Promise<StoreFacts> {
       residuals,
       milestones,
       residualFindings,
-      knowledge: await readKnowledgeDigest(context),
+      knowledge: readKnowledgeDigest(context),
     }
   } catch (error) {
     return {
@@ -1022,24 +954,32 @@ function storeRefusalText(error: unknown): string {
   return typeof code === 'string' && code !== '' ? `[${code}] ${message}` : message
 }
 
-/**
- * Knowledge catalog digest from the DB catalog (state-projection contract §1:
- * document identity lives in `store.db`, bodies stay files — the retired
- * `{KNOWLEDGE_DIR}/README.md` index is NOT read). `docCount` counts every
- * registered knowledge document (archived/superseded rows stay registered)
- * and `categories` are the distinct first path segments of their
- * catalog-relative paths. Throws when the catalog cannot be read — the caller
- * has already proven the authority active, and a failed catalog read must
- * reach {@link readStoreFacts}'s catch instead of reporting an empty digest.
- */
-async function readKnowledgeDigest(context: StoreContext): Promise<{ docCount: number; categories: string[] }> {
-  const page = await listCatalog(context, { kind: 'document', documentKind: 'knowledge', limit: ISSUE_PAGE_LIMIT })
+function readKnowledgeDigest(context: StoreContext): { docCount: number; categories: string[] } | null {
+  // see packages/engine/src/documents.ts — a corpus inspection discovery refuses is UNAVAILABLE, never empty:
+  // `docCount: 0` would state an absent corpus for a root that could not be listed, and the payload reserves
+  // null for exactly that.
+  let failed = false
+  const documents = listDocuments(context, {
+    rootKinds: ['knowledge'],
+    onFailure: () => {
+      failed = true
+    },
+  })
+  if (failed) return null
+  const knowledgeDir = resolve(resolveKnowledgeDir(context.harnessDir, { create: false }))
+  const repoRoot = resolveRepoRoot(knowledgeDir)
+  const prefix = repoRoot === null ? '' : relative(repoRoot, knowledgeDir).split(sep).join('/')
   const categories = new Set<string>()
-  for (const item of page.items) {
-    const category = item.relativePath.split('/')[0]
-    if (category !== undefined && category !== '' && item.relativePath.includes('/')) categories.add(category)
+  for (const document of documents) {
+    const inside = isAbsolute(document.path)
+      ? relative(knowledgeDir, document.path)
+      : prefix !== '' && document.path.startsWith(`${prefix}/`)
+        ? document.path.slice(prefix.length + 1)
+        : document.path
+    const category = inside.split('/')[0]
+    if (category !== undefined && category !== '' && inside.includes('/')) categories.add(category)
   }
-  return { docCount: page.total, categories: [...categories].sort() }
+  return { docCount: documents.length, categories: [...categories].sort() }
 }
 
 /**

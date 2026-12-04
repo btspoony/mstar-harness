@@ -25,16 +25,16 @@
 ## `{ITERATION_DIR}` 与 `{PROJECT_DIR}/<id>/references/`
 
 - **`{ITERATION_DIR}/<iteration-id>/`**：`delivery-compass.md`（authored 迭代范围输入，非运行状态权威）、`guides/`、`specs/`、`prototypes/`、可选 package `README.md`。ACTIVE 运行状态在 store `execution_*` 行。**不放**已锁定的仓库级规范（→ `{SPECS_DIR}/`）、已提升的跨迭代经验（→ `{KNOWLEDGE_DIR}/`）、单 plan 原始 QC 报告（→ `{SDD_DIR}/review/`）。
-- **登记**：迭代 identity、compass 位置、description 与 package 内文档关系是 catalog 行（execution store 的 `catalog_entities` / `catalog_links`）；project 归属是 catalog `belongs-to` link 指向 collaboration `projects` 行，项目身份本身不是 catalog 行。根 `README.md` 与 package `README.md` 保留为**散文**，不维护「一行 = 一次迭代」的登记行。
+- **身份**：迭代 identity 是 ACTIVE workflow 行加其 compass（`delivery-compass.md` frontmatter `iteration_id`）；compass 位置、description 与 package 内文档由文件路径与 frontmatter 决定，`listDocuments` / `getDocument` 直接发现，无登记行。project 身份是 collaboration `projects` 行，不从文档登记。根 `README.md` 与 package `README.md` 保留为**散文**，不维护「一行 = 一次迭代」的登记行。
 - **Compass 路径**：canonical `{ITERATION_DIR}/<iteration-id>/delivery-compass.md`；legacy flat `{ITERATION_DIR}/<iteration-id>-delivery-compass.md` 仅兼容读，**不要**新写。
 - **`{PROJECT_DIR}/<id>/references/`**：主题化研究（surveys、epic roadmaps、第三方 notes），与项目绑定（项目缺失用 `_default`）。**不放**当前状态规格 / ADR、compound 经验、迭代草稿；研究**不**迁入三层语料，三层内容也**不**迁入此处。
 - **engine 边界**：`listProjectReferenceFiles(projectDir)` 只返回文件名（相对路径、`/` 分隔、code-unit 排序；跳过根级 `roadmap.md` / `residuals.json`；缺失目录 → `[]`），**不**读正文、**不**做 markdown schema 校验——归属语义是本 reference 的契约。harness 根 `.mstar/references/` 已退役。
 
-## 与执行 plan 行及 catalog 的链接
+## 与执行 plan 行及文档发现的链接
 
-- plan 的**权威设计输入**在规格或迭代 compass 中时，经公共 prepare 域边界冻结到 store 执行 plan 行的 `metadata`：**`primary_spec` / `spec_refs`** → 优先 `{SPECS_DIR}/`；**`iteration_compass` / `iteration_refs`** → `{ITERATION_DIR}/`。知识关联载体是 catalog relations（`catalog link`）；snapshot `plans[].metadata.knowledge_refs` 仅迁移源只读，不推定新的 engine 行为。
-- implement 前：先查 catalog（`mstar catalog list`，按 kind / document kind / lifecycle 过滤）发现当轮相关 `active` 文档（发现式阅读，不要求通读全库）；再按 metadata 读取已登记路径；均与主 plan 核对。不得在未读链接文档的情况下**静默偏离**其中已写明的决策（需偏离时先回写 knowledge 或 plan 并走 PM/architect 门禁）。
-- catalog 与文件同步：文件删除或迁入本地归档时，对应行置 `superseded` / `archived` 或移除；**不允许**「文件已删而 catalog 行仍 active」。
+- plan 的**权威设计输入**在规格或迭代 compass 中时，经公共 prepare 域边界冻结为 `execution_inputs.input_pin_json` 的 `GitInputPin`（commit + repository-relative path + sha256），`metadata` 记录 **`primary_spec` / `spec_refs`**（优先 `{SPECS_DIR}/`）与 **`iteration_compass` / `iteration_refs`**（`{ITERATION_DIR}/`）。知识关联用 frontmatter 来源引用与正文指针；snapshot `plans[].metadata.knowledge_refs` 仅迁移源只读。
+- implement 前：先直接发现当轮相关 `active` 文档——`listDocuments` 读解析后的 knowledge / specs / ADR 根并按 `documentKind` 与 frontmatter `lifecycle` 过滤（发现式阅读，不要求通读全库）；再按 metadata 的输入路径读取冻结输入；均与主 plan 核对。不得在未读链接文档的情况下**静默偏离**其中已写明的决策（需偏离时先回写 knowledge 或 plan 并走 PM/architect 门禁）。
+- 文件即权威：删除或归档时只改文件（迁入归档树或删除，git history 保留）；没有需要同步的登记行，因此不存在「文件已删而登记仍 active」的漂移。
 
 ## 与 review bundle、residuals 的区分
 

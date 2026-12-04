@@ -18,10 +18,7 @@
  */
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
-import {
-  assertCatalogExecutionCommittedOn,
-  pendingRegistrationOf,
-} from "./catalog-registration.js";
+import { DocumentError, getDocument, type DocumentDetail, type DocumentRef, type DocumentRootKind } from "./documents.js";
 import {
   CoordinationError,
   assertExactKeys,
@@ -38,28 +35,24 @@ import {
 } from "./coordination-write.js";
 import { earlierLayerObligation } from "./lint.js";
 import {
-  ExecutionPinConflictError,
   assertEvidenceInsidePlanArea,
+  assertExecutionInputPin,
   assertFeatureCheckout,
   assertDetachedDeliveryCheckout,
   assertViolationFree,
   canonicalLayerRef,
   captureGitProofWitness,
-  catalogFactsOn,
   gitIsAncestor,
   gitObjectExists,
   gitRead,
   localLayerRefCommit,
   integrationProof,
-  pinIdentityIsProven,
   planAreaRoots,
   revalidateGitProofWitness,
-  shortBranchName,
-  selectCatalogPinOn,
-  type CatalogExecutionPin,
-  type CatalogFacts,
   type GitProofWitness,
 } from "./coordination.js";
+import { freezeGitInputs, type GitInputPin } from "./git-input-pin.js";
+import { checkoutRoot } from "./git-probe.js";
 import {
   IMPLEMENTED_OPERATIONS,
   assertCompletionReviewDecision,
@@ -219,6 +212,95 @@ function resolvePlanAddress(stated: string | undefined, kind: string): string {
  */
 function controlHarnessRoot(context: ExecutionContext): string {
   return canonicalizeNearestExisting(dirname(storeDbPath(context)));
+}
+
+function planCheckoutRoot(context: ExecutionContext, plan: PlanRow): string {
+  const metadata = isPlainObject(plan.metadata) ? plan.metadata : {};
+  const recorded = isNonEmptyString(metadata.worktree_path) ? canonicalTarget(metadata.worktree_path) : undefined;
+  return recorded ?? context.checkoutRoot ?? controlHarnessRoot(context);
+}
+
+function declaredInputRefs(context: ExecutionContext, plan: PlanRow): DocumentRef[] {
+  const refs: DocumentRef[] = [];
+  const harnessRoot = controlHarnessRoot(context);
+  const addHarness = (rootKind: DocumentRootKind, value: unknown): void => {
+    if (isNonEmptyString(value)) refs.push({ rootKind, path: isAbsolute(value) ? value : join(harnessRoot, value) });
+  };
+  const add = (rootKind: DocumentRootKind, value: unknown): void => {
+    if (isNonEmptyString(value)) refs.push({ rootKind, path: value });
+  };
+  const addAll = (rootKind: DocumentRootKind, value: unknown): void => {
+    if (Array.isArray(value)) for (const entry of value) add(rootKind, entry);
+  };
+  const metadata = isPlainObject(plan.metadata) ? plan.metadata : {};
+  addHarness("plans", plan.file);
+  add("specs", metadata.primary_spec);
+  addAll("specs", metadata.spec_refs);
+  addHarness("iterations", metadata.iteration_compass);
+  if (Array.isArray(metadata.iteration_refs)) for (const entry of metadata.iteration_refs) addHarness("iterations", entry);
+  return refs;
+}
+
+// Process-local roots (docs/specs/architecture/document-corpus.md "Process-local artifacts"); the three corpora are Git inputs.
+const PROCESS_INPUT_ROOTS: Record<DocumentRootKind, boolean> = {
+  knowledge: false,
+  specs: false,
+  adr: false,
+  plans: true,
+  iterations: true,
+};
+
+function unpinnableInput(planId: string, ref: DocumentRef, reason: string): CoordinationError {
+  return new CoordinationError(
+    "coordination.invalid-input",
+    `Prepare cannot pin the declared ${ref.rootKind} input ${ref.path}: ${reason}. A pin freezes one commit of the prepared checkout, ` +
+      "so commit the document there or remove it from the plan's inputs.",
+    { plan_id: planId, path: ref.path, root_kind: ref.rootKind },
+  );
+}
+
+function freezePlanInputs(
+  context: ExecutionContext,
+  planId: string,
+  plan: PlanRow,
+  worktreePath: string | undefined,
+): GitInputPin | null {
+  const root = worktreePath ?? context.checkoutRoot ?? controlHarnessRoot(context);
+  const refs = declaredInputRefs(context, plan);
+  const repoRoot = checkoutRoot(root);
+  const head = repoRoot === null ? undefined : gitRead(repoRoot, ["rev-parse", "--verify", "HEAD^{commit}"]);
+  if (repoRoot === null || head === undefined) {
+    const unpinnable = refs.find((ref) => !PROCESS_INPUT_ROOTS[ref.rootKind]);
+    if (unpinnable === undefined) return null;
+    throw unpinnableInput(planId, unpinnable, `${root} is not a Git worktree with a commit to pin against`);
+  }
+  const discovery = { harnessDir: context.harnessDir, checkoutRoot: root };
+  const paths: string[] = [];
+  for (const ref of refs) {
+    const processLocal = PROCESS_INPUT_ROOTS[ref.rootKind];
+    let document: DocumentDetail;
+    try {
+      document = getDocument(discovery, ref);
+    } catch (error) {
+      if (processLocal && error instanceof DocumentError && error.code === "document.missing") continue;
+      throw error;
+    }
+    // docs/specs/architecture/document-corpus.md "Plan and workflow input pins": a pin has ONE commit root, so the
+    // resolved document proves its own bytes only while it is tracked, clean and at that commit in the pin checkout.
+    if (!isAbsolute(document.path) && document.commit === head) {
+      paths.push(join(repoRoot, document.path));
+      continue;
+    }
+    if (processLocal) continue;
+    throw unpinnableInput(
+      planId,
+      ref,
+      document.commit === null
+        ? "it is not a tracked, clean file of the prepared checkout"
+        : `it belongs to the Git checkout at commit ${document.commit}`,
+    );
+  }
+  return paths.length === 0 ? null : freezeGitInputs(repoRoot, paths, head);
 }
 
 async function assertSparseExecutionAuthority(context: ExecutionContext, what: string): Promise<void> {
@@ -648,6 +730,10 @@ function withExecutionPlanOperation<T>(
     // write. A served replay returns above and never reaches it, so a retry does
     // not re-run Git or re-hash evidence.
     preflight?.(witness, tx);
+    if (request.operation.kind !== "prepare") {
+      const pin = readExecutionSealedInput(tx, witness.workflowId, witness.planId).pin;
+      if (pin !== null) assertExecutionInputPin(planCheckoutRoot(context, witness.view.plan as PlanRow), pin);
+    }
     // §4.1 an operation whose requested state the row ALREADY holds is decided
     // HERE — after admission, receipt conflict and freshness, but BEFORE the
     // shared revision advance and before the body: nothing about the plan row,
@@ -799,12 +885,12 @@ function assertWorkingBranchIsFeature(context: ExecutionContext, workingBranch: 
 
 /**
  * §3 `prepare` records the ordinary revisable execution configuration — the
- * explicit scope facts, the acceptance gate and the findings-cleanup mode — in one
- * transaction, and selects the frozen catalog input the registration pinned. It
- * is OPTIONAL: a row with no prior record completes on the same defaults, so
- * nothing downstream requires a prepare first. A later prepare revises the
- * recorded configuration, including while the row is active; the row's status,
- * progress and completion are never reset.
+ * explicit scope facts, the acceptance gate and the findings-cleanup mode — in
+ * one transaction, and freezes that plan's Git-proven inputs. It is OPTIONAL: a
+ * row with no prior record completes on the same defaults, so nothing
+ * downstream requires a prepare first. A later prepare revises the recorded
+ * configuration, including while the row is active; the row's status, progress
+ * and completion are never reset.
  *
  * §4.1 the transaction preflight validates the EFFECTIVE scope — the row's
  * recorded worktree/branch with supplied members applied — against actual
@@ -840,7 +926,7 @@ export async function prepareExecutionPlan(
       }
     },
     (witness, tx, at) => writePreparedConfig(context, resolved.read, inputs, witness, tx, at),
-    (witness, tx) => alreadyPrepared(witness.view, inputs, witness.token, tx, resolved.read),
+    (witness, tx) => alreadyPrepared(context, witness.view, inputs, witness.token, tx, resolved.read),
   );
 }
 
@@ -855,21 +941,20 @@ export async function prepareExecutionPlan(
  * preflight's, and both have already run by the time this is consulted.
  */
 function alreadyPrepared(
+  context: ExecutionContext,
   view: ExecutionPlanView,
   inputs: PreparedInputs,
   token: ExecutionToken,
   tx: ExecutionTransaction,
   read: ResolvedPlanRead,
 ): ExecutionRead<ExecutionPlanView> | undefined {
-  assertCatalogExecutionCommittedOn(tx.db, read.workflowId, pendingRegistrationOf(tx.db, read.workflowId));
   const prior = view.coordination?.prepared;
   if (prior === undefined) return undefined;
-  assertPinIdentityProven(
-    read.planId,
-    read.workflowId,
-    readExecutionSealedInput(tx, read.workflowId, read.planId).pin,
-    catalogFactsOn(tx.db, read.planId),
-  );
+  const pin = readExecutionSealedInput(tx, read.workflowId, read.planId).pin;
+  if (pin !== null) {
+    const checkout = effectiveScope(view, inputs.config).worktreePath ?? context.checkoutRoot ?? controlHarnessRoot(context);
+    assertExecutionInputPin(checkout, pin);
+  }
   if (prior.qa_gate !== inputs.config.acceptanceGate || (inputs.findingsCleanupSupplied && prior.findings_cleanup !== inputs.config.findingsCleanup)) {
     return undefined;
   }
@@ -904,25 +989,6 @@ function effectiveScope(
   };
 }
 
-function assertPinIdentityProven(
-  planId: string,
-  workflowId: string,
-  pin: CatalogExecutionPin | null,
-  catalogFacts: CatalogFacts,
-): void {
-  if (pin === null || catalogFacts.store !== "active" || catalogFacts.storeId === null) return;
-  if (pinIdentityIsProven(pin, catalogFacts)) return;
-  throw new ExecutionPinConflictError(
-    `plan ${planId}'s recorded catalog identity names a store that is not the active catalog`,
-    {
-      workflow_id: workflowId,
-      plan_id: planId,
-      pin_store_id: pin.store_id,
-      catalog_store_id: catalogFacts.storeId,
-    },
-  );
-}
-
 /** The writing half of `prepare`, once the preflight admitted it. */
 function writePreparedConfig(
   context: ExecutionContext,
@@ -940,21 +1006,7 @@ function writePreparedConfig(
     : canonicalTarget(inputs.config.worktreePath);
   const nextBranch = inputs.config.workingBranch ??
     (isNonEmptyString(storedMetadata.working_branch) ? storedMetadata.working_branch : undefined);
-  assertCatalogExecutionCommittedOn(tx.db, workflowId, pendingRegistrationOf(tx.db, workflowId));
-  const catalogFacts = catalogFactsOn(tx.db, planId);
-  const sealed = readExecutionSealedInput(tx, workflowId, planId);
-  const catalogActive = catalogFacts.store === "active" && catalogFacts.storeId !== null;
-  assertPinIdentityProven(planId, workflowId, sealed.pin, catalogFacts);
-  const selected = catalogActive
-    ? selectCatalogPinOn(catalogFacts, sealed.inputHash)
-    : sealed.pin;
-  if (catalogActive && selected === null && sealed.pin !== null) {
-    throw new ExecutionPinConflictError(
-      `plan ${planId} is pinned to catalog store ${sealed.pin.store_id}, but the active catalog no longer holds that plan entity`,
-      { workflow_id: workflowId, plan_id: planId, pin: sealed.pin, catalog_store_id: catalogFacts.storeId },
-    );
-  }
-  const pin = selected;
+  const pin = freezePlanInputs(context, planId, plan, nextWorktree);
   const metadata: Record<string, unknown> = { ...storedMetadata };
   if (nextWorktree !== undefined) metadata.worktree_path = nextWorktree;
   if (nextBranch !== undefined) metadata.working_branch = nextBranch;
@@ -1298,6 +1350,13 @@ async function runResidualComposite(
     const resuming = hasPreparedCompositeIntent(tx, key);
     if (!resuming) assertRunningWorkflow(witness);
     if (!freshness.current) throw stalePlanRowRefusal(witness, freshness, composite.kind);
+    const pin = readExecutionSealedInput(tx, witness.workflowId, witness.planId).pin;
+    let pinProof: { root: string; pin: GitInputPin } | null = null;
+    if (pin !== null) {
+      const root = planCheckoutRoot(context, witness.view.plan as PlanRow);
+      if (resuming) pinProof = { root, pin };
+      else assertExecutionInputPin(root, pin);
+    }
     const intent: CompositeIntent = {
       key,
       kind: composite.kind,
@@ -1313,11 +1372,14 @@ async function runResidualComposite(
       kind: "reserved" as const,
       intent: { ...intent, requestHash: reservation.requestHash },
       reservedRevision: reservation.reservedRevision,
+      pinProof,
     };
   });
   if (prepared.kind === "replay") return replayWithRepair(prepared.receipt);
+  const pinProof = prepared.pinProof;
   return runCollaborationComposite<ExecutionReceipt<ExecutionPlanView>>(context, prepared.intent, {
     apply: composite.apply,
+    ...(pinProof === null ? {} : { verify: () => assertExecutionInputPin(pinProof.root, pinProof.pin) }),
     ...(composite.remote === undefined ? {} : { remote: composite.remote }),
     ...(composite.remoteIds === undefined ? {} : { remoteIds: composite.remoteIds }),
     finalize: (tx, receipt) =>

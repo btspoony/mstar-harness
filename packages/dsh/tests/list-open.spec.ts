@@ -43,7 +43,7 @@ function render(destination: string, detail: unknown): string {
     select: null,
     reads: {
       workflows: envelope({ items: [], total: 0 }),
-      iterations: envelope({ items: [], total: 0, attribution: 'present' }),
+      iterations: envelope({ items: [], total: 0 }),
     } as never,
     detail,
     onOpen: () => {},
@@ -59,7 +59,7 @@ describe('list → detail — the remaining lists open their record', () => {
       state: envelope({
         id: 'wf-1', type: 'plan', status: 'running', phase: null,
         branch: { base: 'main', source: 's', target: 'main' },
-        startedAt: null, updatedAt: null, plans: [], catalog: null, badges: [],
+        startedAt: null, updatedAt: null, plans: [], document: null, badges: [],
       } satisfies Partial<WorkflowDTO>),
     })
     expect(open).toContain('data-ms-screen="workflow-detail"')
@@ -70,7 +70,7 @@ describe('list → detail — the remaining lists open their record', () => {
     const open = render('iterations', {
       view: 'iteration-detail',
       id: 'iter-1',
-      state: envelope({ iterationId: 'iter-1', catalog: null, compass: null, workflow: null, executionLifecycle: 'active', projects: [], plans: [], documents: [], gateStep: 2, badges: [] }),
+      state: envelope({ iterationId: 'iter-1', document: null, compass: null, workflow: null, executionLifecycle: 'active', plans: [], gateStep: 2, badges: [] }),
     })
     expect(open).toContain('data-ms-screen="iteration-detail"')
     expect(open).not.toContain('data-ms-screen="iterations"')
@@ -82,7 +82,7 @@ describe('the Iterations destination never caps silently', () => {
   const envelope = (data: unknown) => ({ kind: 'ok' as const, envelope: { data, projection } })
 
   function renderIterations(items: number, total: number): string {
-    const one = { iterationId: 'iter-1', catalog: null, compass: null, workflow: null, executionLifecycle: 'active', projects: [], plans: [], documents: [], gateStep: 2, badges: [] }
+    const one = { iterationId: 'iter-1', document: null, compass: null, workflow: null, executionLifecycle: 'active', plans: [], gateStep: 2, badges: [] }
     return renderToStaticMarkup(createElement(PanelShell, {
       snapshot: SNAPSHOT,
       workflow: { state: 'read', data: WORKFLOW as never },
@@ -91,7 +91,7 @@ describe('the Iterations destination never caps silently', () => {
       navLabel: 'Morning Star Workflow',
       onSelect: () => {},
       select: null,
-      reads: { iterations: envelope({ items: Array.from({ length: items }, (_, index) => ({ ...one, iterationId: `iter-${index + 1}` })), total, attribution: 'present' }) } as never,
+      reads: { iterations: envelope({ items: Array.from({ length: items }, (_, index) => ({ ...one, iterationId: `iter-${index + 1}` })), total }) } as never,
     } as never))
   }
 

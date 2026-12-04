@@ -15,15 +15,13 @@ import { escapeTarget, parentAddress, parseRoute } from "./route";
 const mainSource = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "main.tsx"), "utf8");
 
 describe("F4: the breadcrumb and Escape are the same move", () => {
-  test("from a non-default feature both answer the project's default feature", () => {
-    // `onBack` hardcoded the `projects` destination while Escape walked `parentOf`,
-    // so the two controls disagreed: the breadcrumb left the project entirely.
-    const address = parseRoute("#project/engine/iterations");
+  test("from a project page both leave the project the same way", () => {
+    const address = parseRoute("#project/engine?severity=high");
     const escape = escapeTarget(address);
     const breadcrumb = parentAddress(address);
     expect(escape).not.toBeNull();
     expect(escape).toEqual(breadcrumb);
-    expect(escape?.route).toEqual({ name: "project", id: "engine", feature: "issues" });
+    expect(escape?.route).toEqual({ name: "projects" });
   });
 
   test("the project detail's back handler uses that same function", () => {

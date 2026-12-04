@@ -67,7 +67,7 @@ Findings from `simplify` / removal passes must state **behavior-preservation ver
 
 ### Audit index (`README.md`)
 
-**This index is a report artifact, not a registration.** It stays the run's human-readable findings / direction / coverage record, and a candidate source for `mstar catalog discover` (read-only proposal with explicit `unknowns`; register the reviewed mapping with `mstar catalog import`). `README.md` and the finding bodies remain files: a document's **identity, title, path and lifecycle** are `{HARNESS_DIR}/store.db` catalog rows (`mstar catalog show`), never read off this index, and no promotion step reads the report to register anything.
+**This index is a report artifact, not a registration.** It stays the run's human-readable findings / direction / coverage record. `README.md` and the finding bodies remain files: a document's identity is its repository-relative path under a discovered root, and title / kind / lifecycle come from the file and its frontmatter (`listDocuments` / `getDocument`), never from this index, and no promotion step reads the report to register anything.
 
 ```markdown
 # Audit Report — <repo> @ <short-sha> (<date>)

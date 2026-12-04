@@ -224,13 +224,14 @@ function mstarIssue(check: ScopeCheck, overrides: Record<string, unknown> = {}):
   };
 }
 
-/** note: A complete fixture scope: project binding, milestone, roadmap, portable catalog and both issues. */
+/** note: A complete fixture scope: project binding, milestone and both issues. */
 export function completeSnapshot(check: ScopeCheck = positiveCheck()): RemoteSnapshot {
   return {
     asOf: new Date(Date.parse(check.checkedAt) - 5_000).toISOString(),
     coverage: { kind: "complete" },
     project: {
       projectId: check.projectId,
+      identity: { title: "Fixture project", description: null, lifecycle: "active" },
       head: ["1".repeat(64)],
       binding: check.scope,
       milestones: [
@@ -244,13 +245,6 @@ export function completeSnapshot(check: ScopeCheck = positiveCheck()): RemoteSna
           createdAt: FIXTURE_AT,
           updatedAt: FIXTURE_AT,
         },
-      ],
-      catalogEntities: [
-        { kind: "project", id: REMOTE_IDS.projectId, title: "Fixture project", description: null, documentKind: null, lifecycle: "active", revision: 1 },
-        { kind: "plan", id: "plan-1", title: "Plan one", description: "d", documentKind: null, lifecycle: "active", revision: 1 },
-      ],
-      catalogLinks: [
-        { fromKind: "plan", fromId: "plan-1", relation: "belongs-to", toKind: "project", toId: REMOTE_IDS.projectId, ordinal: 0 },
       ],
     },
     issues: [
@@ -303,11 +297,8 @@ export function secondSnapshot(check: ScopeCheck, coverage: "complete" | "partia
     coverage: coverage === "complete" ? { kind: "complete" } : { kind: "partial", stream: "issues", nextCursor: "cursor-2", code: "remote.observation.partial" },
     project: {
       ...base.project,
+      identity: { title: "Fixture project two", description: null, lifecycle: "active" },
       milestones: [],
-      catalogEntities: [
-        { kind: "project", id: check.projectId, title: "Fixture project two", description: null, documentKind: null, lifecycle: "active", revision: 1 },
-      ],
-      catalogLinks: [],
     },
     issues: [
       {

@@ -41,7 +41,7 @@ import type {
   OverviewPlanRow,
   OverviewWorkflowRow,
 } from "../view-model/overview.ts";
-import type { GateStepId, GateStepPosition, Tone } from "../view-model/status.ts";
+import type { Tone } from "../view-model/status.ts";
 
 /** Every visible string this screen needs. Task 5 supplies them. */
 export type OverviewCopy = {
@@ -103,11 +103,6 @@ export type OverviewCopy = {
   residualsHeading: string;
   /** The residuals panel's meta: a grouping descriptor, as the prototype's is. */
   residualsTotal: () => string;
-  iterationHeading: string;
-  iterationNoIteration: string;
-  gateStep: (step: number, of: number) => string;
-  /** One label per gate step, as the prototype names them. */
-  gateStepLabels: Record<GateStepId, string>;
   milestonesHeading: string;
   /** The short-container summary: `n milestones · m open`. */
   milestonesSummary: (milestones: number, open: number) => string;
@@ -632,72 +627,6 @@ export function Overview(props: OverviewProps) {
 
         </div>
 
-        <div className="ov-iteration" data-ms-ov-spanning="">
-        <Panel labelledBy="ms-overview-iteration">
-          <PanelHead id="ms-overview-iteration" title={copy.iterationHeading} />
-          <PanelBody>
-          {model.latestIteration.kind === "populated" ? (
-            model.latestIteration.value === null ? (
-              <Absence arm="empty" copy={copy} heading={copy.iterationNoIteration} />
-            ) : (
-              <div className="milestone-block" data-ms-iteration="">
-                <div className="ov-iter-id">
-                  <TruncatedText text={model.latestIteration.value.iterationId} />
-                </div>
-                <div className="gate-track" role="list" data-ms-gate-steps="">
-                  {model.latestIteration.value.steps.map((step) => (
-                    <div
-                      key={step.id}
-                      role="listitem"
-                      className={
-                        step.position === "reached"
-                          ? "gate-step is-done"
-                          : step.position === "current"
-                            ? "gate-step is-current"
-                            : "gate-step"
-                      }
-                      data-ms-step={step.id}
-                      data-ms-step-position={step.position satisfies GateStepPosition}
-                      {...(step.position === "current" ? { "aria-current": "step" as const } : {})}
-                    >
-                      {/* The prototype's own three glyphs: a tick for done, a dot for
-                          current, the step number for what is still ahead. */}
-                      <span className="glyph" aria-hidden="true">
-                        {step.position === "reached"
-                          ? "✓"
-                          : step.position === "current"
-                            ? "●"
-                            : String(step.step)}
-                      </span>
-                      <span className="gate-label">{copy.gateStepLabels[step.id]}</span>
-                    </div>
-                  ))}
-                </div>
-                {model.latestIteration.value.gatePosition === null ? null : (
-                  // A span, as the prototype has it: `.gate-meta` is inline-flex and does
-                  // not reset margin, so a `<p>` would carry the document's paragraph
-                  // margin into the track.
-                  <span className="gate-meta">
-                    {copy.gateStep(
-                      model.latestIteration.value.gatePosition.step,
-                      model.latestIteration.value.gatePosition.of,
-                    )}
-                  </span>
-                )}
-              </div>
-            )
-          ) : (
-            <Absence
-              arm={model.latestIteration.kind as AbsenceArm}
-              copy={copy}
-              heading={copy.iterationHeading}
-              reason={model.latestIteration.kind === "unavailable" ? model.latestIteration.reason : undefined}
-              detail={model.latestIteration.kind === "not-applicable" ? model.latestIteration.reason : undefined}
-            />
-          )}
-          </PanelBody>
-        </Panel>
-        </div>
       </div>
 
       {/* 6 — the one page-validity fact. Never dropped, and stated in the prototype's

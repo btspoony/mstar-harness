@@ -32,7 +32,7 @@ Check what already exists and note its condition:
 |----------|-------|-----------|
 | `STRATEGY.md` | Exists? Is it current/accurate? | `absent` / `stale` / `partial` / `current` |
 | `CONCEPTS.md` | Exists? Covers core domain nouns? | `absent` / `stale` / `partial` / `current` |
-| `{KNOWLEDGE_DIR}/README.md` | Exists as prose navigation? Check registration completeness through `mstar catalog list` only when an active store exists, not README rows; with no store the document set is its own registry, so judge it from the files alone. | `absent` / `empty` / `partial` / `current` |
+| `{KNOWLEDGE_DIR}/README.md` | Exists as prose navigation? Judge it from the files alone — no README row is a registry, and discovery reads paths + frontmatter (`listDocuments`). | `absent` / `empty` / `partial` / `current` |
 | `{KNOWLEDGE_DIR}/**/*.md` | Any knowledge docs? Are they still accurate? | `none` / `few` / `some` / `many` |
 | `{ITERATION_DIR}/README.md` | Exists? Any past iteration artifacts? | `absent` / `present` |
 | `{SPECS_DIR}/` or `designs/` | Any specs or ADRs? | `absent` / `present` |
@@ -131,7 +131,7 @@ Apply `## Workflow — Maintain` logic: keep accurate docs, update stale referen
 
 ## Phase 5: Indexing & discoverability
 
-1. With an active store, discover and register knowledge through reviewed `mstar catalog discover` + `mstar catalog import` (or `register`); with no store the document set is its own registry and this step is a no-op. README is prose, with no registration-row obligation
+1. Knowledge documents are discovered from their tracked paths and frontmatter (`listDocuments` / `getDocument`); there is no registration step, with or without a store. README is prose, with no registration-row obligation
 2. Create or update `{ITERATION_DIR}/README.md` index table (if iteration artifacts exist)
 3. Check AGENTS.md references all knowledge artifacts:
    - If missing `{KNOWLEDGE_DIR}/` → propose adding
@@ -141,11 +141,11 @@ Apply `## Workflow — Maintain` logic: keep accurate docs, update stale referen
 
 ## Phase 6: Initialize harness — opt-in only
 
-Opt in only when the project wants lifecycle tracking (plans, iterations, a store-backed catalog, issue capture); the default standalone outcome needs none of it, the Phase 2–5 artifacts being a complete bootstrap committed with no `{HARNESS_DIR}` and no store.
+Opt in only when the project wants lifecycle tracking (plans, iterations, issue capture); the default standalone outcome needs none of it, the Phase 2–5 artifacts being a complete bootstrap committed with no `{HARNESS_DIR}` and no store.
 
 With **no active store**, scaffold per **`mstar-conventions`**（`.mstar/` + subdirectories via `mstar harness scaffold`）then create the authority with `mstar store init`（scaffold writes no `status.json`；without an ACTIVE store there is no execution authority and work uses conversation tracking）. With an **active store already present**, initialize nothing — `mstar store init` refuses against an existing store.
 
-Either way, before Phase 7, register every bootstrap artifact the catalog does not have yet: reviewed `mstar catalog discover`（dry-run proposal）then `mstar catalog import`，scoped to `STRATEGY.md`, `CONCEPTS.md` and the Phase 4 knowledge docs, so catalog searches and the completeness check see them instead of failing while bootstrap reports success.
+Either way, before Phase 7, make sure every bootstrap artifact sits where discovery reads it: `STRATEGY.md` and `CONCEPTS.md` at the repository root, knowledge docs under the resolved `{KNOWLEDGE_DIR}`. There is no registration step; `listDocuments` / `getDocument` see these files directly.
 
 ## Phase 7: Commit
 

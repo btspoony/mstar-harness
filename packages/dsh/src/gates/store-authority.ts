@@ -9,8 +9,7 @@
  * semantics.
  *
  * Refusals (UNCONDITIONAL — an authority invariant, not the document-validity
- * axis the hard/soft enforcement flag governs, the dsh
- * `catalogRegistrationVeto` precedent):
+ * axis the hard/soft enforcement flag governs):
  * - `store.direct-write-refused` — a hand write of `{HARNESS_DIR}/store.db`
  *   (or its `-wal`/`-shm` sidecars) directly at a harness root: those bytes
  *   are owned by the runtime;
@@ -150,17 +149,16 @@ function authorityViolation(code: string, message: string): ValidationResult {
 function storeDirectWriteRefusal(targetPath: string): ValidationResult {
   return authorityViolation(
     STORE_DIRECT_WRITE_CODE,
-    `${targetPath} is the issue/catalog authority database and is owned by the runtime — a direct ` +
+    `${targetPath} is the execution store database and is owned by the runtime — a direct ` +
       'hand write is refused (the schema and its WAL are managed in-process). Schema changes go through ' +
-      '`mstar store init|upgrade|migrate`, findings through `mstar issue add|close`, catalog rows through ' +
-      '`mstar catalog register|update`',
+      '`mstar store init|upgrade|migrate`, workflow/plan state through the public `mstar` verbs',
   )
 }
 
 function registerRetiredRefusal(storeRevision: number | null): ValidationResult {
   return authorityViolation(
     REGISTER_RETIRED_CODE,
-    'project registers are retired migration history — the issue store ({HARNESS_DIR}/store.db, revision ' +
+    'project registers are retired migration history — the repository collaboration database (revision ' +
       `${storeRevision === null ? "unobserved" : storeRevision}) is the only findings authority; capture and close through \`mstar plan ` +
       'issue-add|issue-close` (plan-scoped) or `mstar issue add|close` (unscoped). This write is refused',
   )
@@ -284,5 +282,5 @@ export async function storeAuthorityRefusals(input: StoreAuthorityInput): Promis
 
   const route = await readAuthorityRoute(landedRegisterDirOf(resolved, landed) ?? registerDir)
   if (route.kind === 'retired') return [registerRetiredRefusal(route.storeRevision)]
-  return [authorityUnavailableRefusal(route, 'the issue authority', 'register write')]
+  return [authorityUnavailableRefusal(route, 'the harness authority', 'register write')]
 }

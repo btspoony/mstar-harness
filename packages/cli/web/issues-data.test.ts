@@ -58,7 +58,6 @@ const summary = (over: Partial<IssuePage["items"][number]> = {}): IssuePage["ite
 const listEnvelope = (items: IssuePage["items"], total = items.length, projectionBlock = projection): ReadEnvelope<IssuePage> => ({
   data: { items, total, storeRevision: 1224 },
   storeRevision: 1224,
-  catalogRevision: 9,
   projection: projectionBlock,
   collaboration: null,
   execution: null,
@@ -130,7 +129,6 @@ const partialObservation = {
   asOf: "2026-11-21T00:00:00.000Z",
   authority: { repoKey: "github.com/acme/repo", mode: "local" as const, storeId: "store-a", epoch: 1 },
   revision: 3,
-  catalogRevision: 1,
   code: "collaboration.observation-incomplete",
 };
 
@@ -156,7 +154,7 @@ const renderDetail = (record: IssueDetail | null): string => {
       ? issueDetailOutcome({ status: "absent" })
       : issueDetailOutcome({
           status: "ready",
-          envelope: { data: record, storeRevision: 1, catalogRevision: 1, projection },
+          envelope: { data: record, storeRevision: 1, projection },
         });
   if (outcome.kind === "absent") {
     return renderToStaticMarkup(
@@ -316,7 +314,6 @@ describe("the detail read", () => {
         JSON.stringify({
           data: detail(),
           storeRevision: 1224,
-          catalogRevision: 9,
           projection,
           collaboration: partialObservation,
           execution: null,
@@ -343,7 +340,7 @@ describe("the detail read", () => {
   test("the three detail outcomes are three distinct presentations", () => {
     const ok = issueDetailOutcome({
       status: "ready",
-      envelope: { data: detail(), storeRevision: 1, catalogRevision: 1, projection },
+      envelope: { data: detail(), storeRevision: 1, projection },
     });
     const absent = issueDetailOutcome({ status: "absent" });
     const failed = issueDetailOutcome({ status: "error", message: "refused" });
@@ -397,7 +394,6 @@ describe("the assign picker's read", () => {
             asOf: "2026-11-21T00:00:00.000Z",
             authority: { repoKey: "github.com/acme/repo", mode: "local", storeId: "store-a", epoch: 1 },
             revision: 3,
-            catalogRevision: 1,
             code: null,
           },
         }),

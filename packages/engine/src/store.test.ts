@@ -42,7 +42,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import {
@@ -298,6 +298,40 @@ describe("createFsStore path mapping", () => {
       const store = authorizedStore(createFsStore(root));
       await store.put({ kind: "review", key: "20260827", payload: { verdict: "approve" } });
       expect(existsSync(join(root, "sdd", "_reviews", "20260827.json"))).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a json alias through a symlinked parent cannot create a missing protected document", async () => {
+    const root = tmpRoot("store-symlink-parent-");
+    try {
+      const canonical = realpathSync(root);
+      mkdirSync(join(canonical, "workflows"), { recursive: true });
+      symlinkSync(canonical, join(canonical, "alias"), "dir");
+      const snapshotPath = join(canonical, "workflows", "wf-symlink-parent", "snapshot.json");
+      const snapshotAlias = join(canonical, "alias", "workflows", "wf-symlink-parent", "snapshot.json");
+      const statusAlias = join(canonical, "alias", "status.json");
+      const store = createFsStore(canonical);
+
+      await expect(store.put({ kind: "json", key: snapshotAlias, payload: { id: "wf-symlink-parent" } })).rejects.toMatchObject({
+        code: "coordination.direct-write-refused",
+      });
+      await expect(store.put({ kind: "json", key: statusAlias, payload: { version: 2 } })).rejects.toMatchObject({
+        code: "coordination.direct-write-refused",
+      });
+      expect(existsSync(snapshotPath)).toBe(false);
+      expect(existsSync(join(canonical, "status.json"))).toBe(false);
+
+      const notesAlias = join(canonical, "alias", "notes.json");
+      await store.put({ kind: "json", key: notesAlias, payload: { note: "escape hatch" } });
+      const notes = await store.get({ kind: "json", key: notesAlias });
+      expect(notes).toEqual({ note: "escape hatch" });
+
+      await withProtectedWrite(snapshotPath, "put", () =>
+        store.put({ kind: "json", key: snapshotAlias, payload: { id: "wf-symlink-parent" } }),
+      );
+      expect(existsSync(snapshotPath)).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

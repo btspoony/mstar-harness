@@ -90,7 +90,6 @@ const healthy = (over: Partial<OverviewDTO> = {}): OverviewDTO => ({
       unassignedIssues: 0,
     },
   },
-  latestIteration: { state: "read", data: iteration },
   // §8.1 removed the trend from the UI. The member is still on the DTO, and the
   // fixture carries a distinguishable payload so the negative assertion has teeth.
   issueFlow: {
@@ -109,7 +108,6 @@ const healthy = (over: Partial<OverviewDTO> = {}): OverviewDTO => ({
 const envelope = (data: OverviewDTO = healthy(), projectionBlock = projection): ReadEnvelope<OverviewDTO> => ({
   data,
   storeRevision: 1224,
-  catalogRevision: 9,
   projection: projectionBlock,
   collaboration: null,
   execution: null,
@@ -138,13 +136,12 @@ const render = (model: ReturnType<typeof overviewFromEnvelope>): string =>
 describe("outcome 1 — a healthy read renders the page", () => {
   const outcome = overviewOutcome({ status: "ready", envelope: envelope() });
 
-  test("it is ready, and the shared model carries the five members' values", () => {
+  test("it is ready, and the shared model carries the four members' values", () => {
     expect(outcome.kind).toBe("ready");
     if (outcome.kind !== "ready") return;
     expect(outcome.model.workflows.kind).toBe("populated");
     expect(outcome.model.residuals.kind).toBe("populated");
     expect(outcome.model.milestones.kind).toBe("populated");
-    expect(outcome.model.latestIteration.kind).toBe("populated");
   });
 
   test("the rendered page carries the facts, not the envelope's counters", () => {
@@ -235,7 +232,6 @@ describe("dashboard collaboration disclosure", () => {
       asOf: "2026-11-21T00:00:00.000Z",
       authority: { repoKey: "github.com/acme/repo", mode: "local" as const, storeId: "store-a", epoch: 1 },
       revision: 3,
-      catalogRevision: 1,
     };
     return completeness === "partial" ? { ...base, code: "catalog.discovery.missing-plan" } : base;
   };

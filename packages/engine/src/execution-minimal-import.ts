@@ -6,11 +6,11 @@ import { isNonEmptyString, isPlainObject } from "./coordination-write.js";
 import { rowPlanId, validatePlanRow, validateStatusV2, validateWorkflowEntry, type StatusV2Doc, type WorkflowEntry } from "./status.js";
 import { isTerminalSnapshot, validateWorkflowSnapshot, WORKFLOW_SNAPSHOT_FILE, type WorkflowSnapshot } from "./workflow.js";
 import { CompassContentRaceError, CompassSkipError, convertLegacyV1Tree, DeliveryDeclarationError, MIGRATE_STATUS_FILE, type DeliveryLiftDeclarations, type LegacyV1Conversion } from "./migrate.js";
-import { ExecutionError, assertOperationId, suppliedCatalogPin, withExecutionTransaction, type ExecutionTransaction } from "./execution-store.js";
-import { preflightUpgrade } from "./catalog-relocation.js";
+import { ExecutionError, assertOperationId, withExecutionTransaction, type ExecutionTransaction } from "./execution-store.js";
 import { canonicalPath, isPathWithin, validateActivationAttestation } from "./store-activation.js";
 import { legacySnapshotInventory, projectLegacySnapshot, writeImportedExecutionWorkflow, type ImportedPlan, type ImportedSessionBinding } from "./execution-import-rows.js";
-import { SettlementAttestationNeeded, initializeStore, openStore, StoreError, storeDbPath, upgradeStore, type MigrationContext, type StoreContext, type StoreDb } from "./store-db.js";
+import { SettlementAttestationNeeded, assertNoOpenCompositeReservations, initializeStore, openStore, StoreError, storeDbPath, upgradeStore, type MigrationContext, type StoreContext, type StoreDb } from "./store-db.js";
+import { assertCollaborationUpgradeReady } from "./collaboration-store.js";
 import { provisionActivationDocument, type ProvisionProcessFacts } from "./activation-provisioning.js";
 import { importDshHostStateFiles, type DshHostStateImportReport } from "./host-state-import.js";
 
@@ -500,7 +500,7 @@ function discoverV1(
         const planRow: Record<string, unknown> = { ...(rawPlan as unknown as Record<string, unknown>), id };
         delete planRow.plan_id;
         const rawFlags = rawInventory.get(id) ?? { droppedSession: false, droppedLease: false };
-        plans.push({ id, row: planRow, pin: suppliedCatalogPin(planRow, converted.id, id), ...rawFlags });
+        plans.push({ id, row: planRow, pin: null, ...rawFlags });
       }
       // `workflows/<id>` is the canonical harness-relative registration dir —
       // an imported v1 lifecycle has no on-disk workflow directory to point at.
@@ -837,7 +837,7 @@ function discover(context: StoreContext, operator: string, acknowledgedSkips: re
         const planRow: Record<string, unknown> = { ...rawPlan, id };
         delete planRow.plan_id;
         const rawFlags = rawInventory.get(id) ?? { droppedSession: false, droppedLease: false };
-        plans.push({ id, row: planRow, pin: suppliedCatalogPin(planRow, entry.id, id), droppedSession: rawFlags.droppedSession, droppedLease: rawFlags.droppedLease });
+        plans.push({ id, row: planRow, pin: null, droppedSession: rawFlags.droppedSession, droppedLease: rawFlags.droppedLease });
       }
       if (coordinator !== null) verifyBinding(coordinator, { root, dir, workflowId: entry.id }, readTracked);
       for (const dirent of readdirSync(dir, { withFileTypes: true })) {
@@ -975,7 +975,7 @@ function commitExecutionImport(
   const { source, admission } = input;
   const storeAuthority = tx.db.prepare("select authority_state from store_meta where id = 1").get() as { authority_state?: unknown } | undefined;
   if (storeAuthority?.authority_state !== "active" && storeAuthority?.authority_state !== "staged") {
-    throw new ExecutionError("store.not-active", `issue/catalog authority is ${String(storeAuthority?.authority_state ?? "missing")}; resolve the store state, then rerun \`store upgrade\`.`);
+    throw new ExecutionError("store.not-active", `the execution store is ${String(storeAuthority?.authority_state ?? "missing")}; resolve the store state, then rerun \`store upgrade\`.`);
   }
   for (const row of admission.importable) writeImportedExecutionWorkflow(tx, row);
   const now = new Date().toISOString();
@@ -1139,7 +1139,8 @@ export async function upgradeStoreMinimal(input: {
 }): Promise<MinimalStoreUpgradeResult> {
   const { context } = input;
   assertOperationId(input.operationId);
-  await preflightUpgrade(context);
+  await assertNoOpenCompositeReservations(context);
+  await assertCollaborationUpgradeReady(context);
   const attestation: MigrationContext["attestation"] =
     input.attestation === undefined ? undefined : validateActivationAttestation(input.attestation);
   const dbPath = storeDbPath(context);
@@ -1247,7 +1248,7 @@ export async function upgradeStoreMinimal(input: {
           "select s.authority_state as store_state, e.authority_state as execution_state " +
             "from store_meta s cross join execution_meta e where s.id = 1 and e.id = 1",
         ).get() as { store_state?: unknown; execution_state?: unknown } | undefined;
-        authority = `issue/catalog authority ${String(rows?.store_state ?? "missing")}, execution authority ${String(rows?.execution_state ?? "missing")}`;
+        authority = `store authority ${String(rows?.store_state ?? "missing")}, execution authority ${String(rows?.execution_state ?? "missing")}`;
       } finally {
         store.close();
       }
@@ -1319,20 +1320,10 @@ export async function upgradeStoreMinimal(input: {
 }
 
 /**
- * invariant: `store upgrade --help` promises an automatic attestation for a
- * retired held claim, so BOTH of its branches reach this one path — the
- * legacy-import entry and the combined store's execution-only advance.
- *
- * Lazy provisioning (I-000297): with no supplied attestation, a held retired
- * claim surfaces as `SettlementAttestationNeeded` from the (rolled back,
- * therefore clean) first pass. The document is then generated from the recorded
- * facts, validated through the existing lazy validator, and the advance retries
- * ONCE — a migration never treats an unattested stop id as authority, and any
- * second signal is a defect, not a loop.
- *
- * `raiseSettlementSignal` is the documented internal opt-in: this entry is the
- * one caller that generates the document and retries, so it receives the
- * marker; every direct engine caller gets the named refusal instead.
+ * Advance (or create) the execution store to the single base schema. The
+ * schema reset performs no claim settlement, so this is one atomic attempt: a
+ * supplied operator document is still validated at this boundary, and an
+ * earlier execution generation is refused by the store boundary itself.
  */
 export async function advanceSchemaWithGeneratedAttestation(input: {
   context: StoreContext;
@@ -1341,61 +1332,13 @@ export async function advanceSchemaWithGeneratedAttestation(input: {
   processFacts?: ProvisionProcessFacts;
   now?: () => string;
 }): Promise<number> {
-  const { context, operator, processFacts, now } = input;
-  const dbPath = storeDbPath(context);
-  const options = {
-    ...(processFacts === undefined ? {} : { processFacts }),
-    ...(now === undefined ? {} : { now }),
-  };
-  const run = (resolved: MigrationContext["attestation"]) =>
-    !existsSync(dbPath)
-      ? initializeStore(context, { attestation: resolved, operator, ...options, raiseSettlementSignal: true }).then(
-          (initialized) => {
-            initialized.close();
-            return initialized.schemaVersion;
-          },
-        )
-      : upgradeStore(context, { attestation: resolved, operator, ...options, raiseSettlementSignal: true }).then(
-          (upgraded) => upgraded.schemaVersion,
-        );
-  try {
-    return await run(input.attestation);
-  } catch (error) {
-    if (!(error instanceof SettlementAttestationNeeded)) throw error;
-    const provisioned = provisionActivationDocument(
-      {
-        actor: operator,
-        authorizationRef: `retired-plan-pm-seat:${[...new Set(error.holders)].sort().join(",")}`,
-        attestedAt: error.attestedAt,
-        stoppedSessions: error.stopped,
-      },
-      processFacts,
-    );
-    if (!provisioned.ok) {
-      throw Object.assign(new Error(`[store.attestation-invalid] ${provisioned.message}`), {
-        code: "store.attestation-invalid",
-        recovery:
-          "run the same verb through the installed Node CLI: mstar store upgrade --operator <name> (an explicit --attestation <absolute-json> also overrides)",
-      });
-    }
-    try {
-      return await run(validateActivationAttestation(provisioned.document));
-    } catch (retryError) {
-      if (!(retryError instanceof SettlementAttestationNeeded)) throw retryError;
-      const holders = retryError.holders.map((holder) => JSON.stringify(holder)).join(", ");
-      throw Object.assign(
-        new StoreError(
-          "store.upgrade-attestation-missing",
-          `the retired plan-PM claim(s) held by ${holders} cannot be covered by the document this upgrade generated: its ` +
-            `attestedAt is this cutover's own instant, and the settlement requires the stop evidence to sit at or after the ` +
-            `claim instant and at or before the cutover. The store was left at schema 8 unchanged.`,
-        ),
-        {
-          recovery:
-            "rerun the same command with an explicit document whose attestedAt is at or after the claim instant: " +
-            "mstar store upgrade --operator <name> --attestation <absolute-json>",
-        },
-      );
-    }
+  if (input.attestation !== undefined) validateActivationAttestation(input.attestation);
+  const options = input.now === undefined ? {} : { now: input.now };
+  const dbPath = storeDbPath(input.context);
+  if (!existsSync(dbPath)) {
+    const initialized = await initializeStore(input.context, options);
+    initialized.close();
+    return initialized.schemaVersion;
   }
+  return (await upgradeStore(input.context, options)).schemaVersion;
 }

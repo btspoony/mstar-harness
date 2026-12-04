@@ -49,9 +49,6 @@ export const OVERVIEW_PATH = "/api/overview";
 export function overviewCopy(copy: Copy): OverviewCopy {
   return {
     ...copy.overview,
-    // The gate step names live in the iteration detail's own block; the overview's track
-    // prints the same five words.
-    gateStepLabels: copy.iterationDetail.gateStepLabels,
     workflowsEmpty: copy.overview.workflowsHeading,
     absence: {
       "not-applicable": copy.state["not-applicable"],
@@ -91,7 +88,6 @@ function undisclosedCollaborationMembers(data: OverviewDTO, reason: string): Ove
     ...data,
     residuals: undisclosed(data.residuals),
     milestones: undisclosed(data.milestones),
-    latestIteration: undisclosed(data.latestIteration),
     issueFlow: undisclosed(data.issueFlow),
   };
 }

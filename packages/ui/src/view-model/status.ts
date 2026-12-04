@@ -52,7 +52,7 @@ export const PLAN_STATUSES = ["Todo", "InProgress", "InReview", "Blocked", "Done
 export type PlanStatusLiteral = (typeof PLAN_STATUSES)[number];
 
 /**
- * Catalog lifecycles. Deliberately a separate vocabulary from plan status and
+ * Document lifecycles. Deliberately a separate vocabulary from plan status and
  * from issue disposition: `DESIGN.md` forbids one unlabelled "status" word, and
  * the three answer different questions.
  */
@@ -121,7 +121,7 @@ export function planStatusTone(status: string): Tone {
   }
 }
 
-/** Catalog lifecycle → tone. An archived record is not a success and not an error. */
+/** Document lifecycle → tone. An archived record is not a success and not an error. */
 export function lifecycleTone(lifecycle: string): Tone {
   switch (lifecycle) {
     case "archived":

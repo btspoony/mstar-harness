@@ -52,7 +52,6 @@ describe("the two dictionaries declare the same key set", () => {
     // signature, and it uses the narrowest argument every template accepts.
     const probes: Array<[string, () => string]> = [
       ["overview.plansProgress", () => en.overview.plansProgress(2, 5)],
-      ["overview.gateStep", () => en.overview.gateStep(2, 5)],
       ["overview.milestonesSummary", () => en.overview.milestonesSummary(3, 4)],
       ["focus.bindingBound", () => en.focus.bindingBound("w")],
       ["focus.groupHeading", () => en.focus.groupHeading("InProgress", 2)],
@@ -61,7 +60,6 @@ describe("the two dictionaries declare the same key set", () => {
       ["issues.range", () => en.issues.range(1, 50, 120)],
       ["issueDetail.occurrenceCount", () => en.issueDetail.occurrenceCount(2)],
       ["workflows.truncated", () => en.workflows.truncated(1, 50)],
-      ["iterations.attribution", () => en.iterations.attribution("absent")],
       ["projectDetail.milestones.unassigned", () => en.projectDetail.milestones.unassigned(3)],
       ["projectDetail.scope.label", () => en.projectDetail.scope.label("engine")],
     ];
@@ -70,7 +68,6 @@ describe("the two dictionaries declare the same key set", () => {
       ["zh.overview.plansProgress", () => zh.overview.plansProgress(2, 5)],
       ["zh.focus.deliveryLine", () => zh.focus.deliveryLine("iter", 2, 5)],
       ["zh.issues.range", () => zh.issues.range(1, 50, 120)],
-      ["zh.iterations.attribution", () => zh.iterations.attribution("present")],
     ] as Array<[string, () => string]>) {
       expect(`${name}: ${probe()}`.length).toBeGreaterThan(name.length + 3);
     }
@@ -211,21 +208,28 @@ describe("no key exists for a fact IA §8 marks not-rendered", () => {
     // the log that was removed.
     "issueDetail.fields.occurrences",
     "issueDetail.occurrenceCount",
-    // §8.2 lists the catalog identity on the workflow detail; `documentKind` is
-    // one of its fields, not a document inventory.
+    // see packages/ui/src/locale/locale.test.tsx - The Git document identity — path,
+    // commit and content hash — replaced the catalog panel; `documentKind` is one of
+    // its fields, not a document inventory.
     "workflowDetail.fields.documentKind",
+    "workflowDetail.documentHeading",
+    "iterationDetail.documentHeading",
+    "iterationDetail.fields.document",
+    "iterationDetail.fields.documentKind",
+    "iterationDetail.fields.path",
+    "iterationDetail.fields.commit",
+    "iterationDetail.fields.uncommitted",
+    "iterationDetail.fields.sha256",
+    "iterationDetail.fields.noDocument",
+    "workflowDetail.fields.path",
+    "workflowDetail.fields.commit",
+    "workflowDetail.fields.uncommitted",
+    "workflowDetail.fields.sha256",
+    "workflowDetail.fields.noDocument",
     // The prototype's iteration detail HAS a Documents card, and the prototype is the
     // acceptance criterion for this interface. §8.1 kept the inventory out because it
     // says nothing about progress — true, but that is a different goal. The card is
     // rendered, so its keys are legitimate.
-    "iterationDetail.documentsHeading",
-    "iterationDetail.documentsCount",
-    "iterationDetail.documentsEmpty",
-    "iterationDetail.documentColumns.title",
-    "iterationDetail.documentColumns.lifecycle",
-    "iterationDetail.documentColumns.kind",
-    "iterationDetail.documentColumns.location",
-    "iterationDetail.documentColumns.revision",
     // The prototype's workflow detail HAS a Leases card, so its keys are live.
     "workflowDetail.leasesHeading",
     "workflowDetail.leasesCount",
@@ -237,17 +241,8 @@ describe("no key exists for a fact IA §8 marks not-rendered", () => {
     "workflowDetail.leaseColumns.expires",
     // The prototype's workflow detail lists the catalog's own revision and its two
     // dates; the IA note that removed "revision" meant the store counter, not this row.
-    "workflowDetail.fields.revision",
-    "workflowDetail.fields.registeredAt",
-    "workflowDetail.fields.catalogUpdatedAt",
-    "workflowDetail.fields.description",
     // Same rows on the iteration screen: the prototype lists the catalog's own
     // revision and dates there too.
-    "iterationDetail.fields.kind",
-    "iterationDetail.fields.revision",
-    "iterationDetail.fields.registeredAt",
-    "iterationDetail.fields.location",
-    "iterationDetail.fields.catalogUpdatedAt",
     // The issue detail states the tracker carry-over, the source of its newest
     // occurrence, and its relations — panels §8.1 removed and the prototype keeps.
     "issueDetail.occurrencesHeading",
@@ -276,9 +271,6 @@ describe("no key exists for a fact IA §8 marks not-rendered", () => {
     "issueDetail.revisionLabel",
     // The iteration detail's head states how much the iteration carries.
     "iterationDetail.plansMeta",
-    "iterationDetail.documentsMeta",
-    "workflowDetail.pinChip",
-    "workflowDetail.revisionMeta",
     "issueDetail.relationsHeading",
     "issueDetail.relationsColumns.relation",
     "issueDetail.relationsColumns.issue",
@@ -294,7 +286,6 @@ describe("no key exists for a fact IA §8 marks not-rendered", () => {
     "issueDetail.providerLabel",
     // The prototype's iterations table has a `Documents` column; it is a count, not
     // the inventory §8.1 excluded.
-    "iterations.columns.documents",
   ]);
 
   test("the kept-exception list contains only keys that exist", () => {

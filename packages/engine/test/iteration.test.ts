@@ -26,9 +26,6 @@
  * review wave is running): `skills/mstar-iteration/SKILL.md` §2.6 +
  * the project-manager role's `pr-delivery.md`「Push cadence」
  * (push gate 1 + 2).
- * - Catalog completeness (every discovered iteration/plan store has a
- * catalog row; the README tables are not registers): state-projection
- * contract §4.
  * - Phase 6 post-merge close local-state gate: the ACTIVE-authority form
  * (`evaluatePostMergeCloseFromExecutionAuthority`) is the only one (issue #428
  * retired the snapshot/status file arm); its coverage lives with the ACTIVE
@@ -40,19 +37,16 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  assertCatalogCompleteness,
   evaluatePhaseGate,
   evaluatePostMergeCloseFromExecutionAuthority,
   parseCompassFrontmatter,
   parseCompassFrontmatterText,
   pushCadenceProbe,
-  readCatalogCompleteness,
   validateCompassFrontmatter,
   type CompassDoc,
 } from "../src/iteration.js";
 import type { SnapshotDoc } from "../src/iteration.js";
 import { readDeclaredNodeFloor, readJson } from "../src/core.js";
-import { registerCatalogEntity, type CatalogOperation } from "../src/catalog.js";
 import { ensureCollaborationAuthority } from "../src/store-activation.js";
 import { initializeStore, openStore, type StoreContext } from "../src/store-db.js";
 import {
@@ -388,11 +382,6 @@ describe("evaluatePostMergeCloseFromExecutionAuthority — a terminal workflow's
       const now = "2026-09-01T00:00:00.000Z";
       const identity = { source: "local" as const, sessionId: holderId, role: "coordinator" as const, workflowId };
       const execution = executionContextFor(context, identity);
-      await registerCatalogEntity(
-        context,
-        { kind: "plan", id: planId, title: planId, rootKind: "plans", relativePath: `${planId}.md` },
-        { operationId: "catalog-phase6", actor: "project-manager" } satisfies CatalogOperation,
-      );
       const created = await createExecutionWorkflow(execution, {
         entry: { id: workflowId, type: "plan", started_at: now, dir: `workflows/${workflowId}` },
         snapshot: {

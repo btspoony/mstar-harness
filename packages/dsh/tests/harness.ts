@@ -39,7 +39,7 @@ import {
   initializeStore,
   probeCollaborationAuthority,
   readExecutionState,
-  registerCatalogEntity,
+  resolveKnowledgeDir,
   writeCollaborationBinding,
   resolveCollaborationLocation,
   withCollaborationWrite,
@@ -1116,20 +1116,6 @@ export async function seedActiveWorkflow(
       file: typeof row.file === 'string' ? row.file : `plans/${String(row.id ?? 'plan')}.md`,
       status: typeof row.status === 'string' ? row.status : 'Todo',
     }))
-  for (const row of planRows) {
-    if (typeof row.id !== 'string') continue
-    await registerCatalogEntity(
-      { harnessDir },
-      {
-        kind: 'plan',
-        id: row.id,
-        title: row.title as string,
-        rootKind: 'plans',
-        relativePath: row.file as string,
-      },
-      { operationId: `seed-${workflowId}-${row.id}`, actor: 'project-manager' },
-    )
-  }
   const snapshotOverrides = { ...overrides }
   delete snapshotOverrides.plans
   const snapshot = JSON.parse(v2SnapshotWithPlans(workflowId, planRows, snapshotOverrides)) as Record<string, unknown>
@@ -1195,11 +1181,12 @@ export function gitInit(root: string): void {
   execFileSync('git', ['init', '-q', '-b', 'main', root], { stdio: 'ignore' })
 }
 /* ===========================================================================
- * Issue / catalog store fixtures (the authority the host readers consult)
+ * Execution store fixtures (the authority the host readers consult)
  *
  * These build the REAL store through the engine's own domain verbs — the
- * actual `node:sqlite` database, real migrations, real catalog/issue rows —
+ * actual `node:sqlite` database, real migrations, real legacy issue rows —
  * so a spec proves host behaviour against the authority instead of a mock.
+ * see docs/specs/architecture/store-authority.md
  * ========================================================================== */
 
 function ensureFixtureRepo(harnessDir: string): void {
@@ -1242,42 +1229,6 @@ export async function seedStagedCollaboration(harnessDir: string): Promise<void>
 /** The collaboration database this harness resolves to (fixture corruption target). */
 export function collaborationDbPathAt(harnessDir: string): string {
   return resolveCollaborationLocation({ harnessDir }).dbPath
-}
-
-/**
- * invariant: A pending journal row lives on the file that OWNS the journal — the
- * execution store while it still carries `catalog_operations` (a combined
- * source), otherwise this repository's collaboration database. That is the
- * half-registered state a dispatch must never walk into.
- */
-export function seedPendingRegistration(harnessDir: string, workflowId: string): void {
-  const ts = '2026-09-21T00:00:00.000Z'
-  const storePath = join(harnessDir, 'store.db')
-  const owned = new DatabaseSync(storePath)
-  let ownerPath: string
-  try {
-    ownerPath = owned
-      .prepare("select 1 as found from sqlite_master where type = 'table' and name = 'catalog_operations'")
-      .get() === undefined
-      ? collaborationDbPathAt(harnessDir)
-      : storePath
-  } finally {
-    owned.close()
-  }
-  const owner = new DatabaseSync(ownerPath)
-  try {
-    owner.prepare(
-      "insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, after_versions_json, result_json, created_at, updated_at) " +
-        "values (?, 'dsh-hash', 'prepared', ?, '{}', '{}', null, ?, ?)",
-    ).run(
-      `op-pending-${workflowId}`,
-      JSON.stringify({ workflow: { workflowId }, execution: {}, catalog: {} }),
-      ts,
-      ts,
-    )
-  } finally {
-    owner.close()
-  }
 }
 
 /**
@@ -1329,19 +1280,15 @@ export async function seedOpenIssue(
   return receipt.issueId
 }
 
-/** Register one knowledge DOCUMENT row in the DB catalog (the retired README-index replacement). */
+/** Write one knowledge document under the discovered knowledge root. */
 export async function seedKnowledgeDoc(
   harnessDir: string,
-  options: { id: string; relativePath: string; title: string; operationId: string },
+  options: { relativePath: string; title: string },
 ): Promise<void> {
-  await registerCatalogEntity({ harnessDir }, {
-    kind: 'document',
-    id: options.id,
-    title: options.title,
-    rootKind: 'knowledge',
-    relativePath: options.relativePath,
-    documentKind: 'knowledge',
-  }, { operationId: options.operationId, actor: 'project-manager' })
+  const root = resolveKnowledgeDir(harnessDir, { create: false })
+  const path = join(root, options.relativePath)
+  await mkdir(dirname(path), { recursive: true })
+  await writeFile(path, `---\ntitle: ${options.title}\ndocument_kind: knowledge\n---\n\n# ${options.title}\n`)
 }
 
 /**

@@ -56,13 +56,7 @@ function taskDispatchEntries(input: unknown): DispatchEntry[] {
   return flat !== null && flat.task !== "" ? [flat] : [];
 }
 
-// ---------------------------------------------------------------------------
-// Gate 1b — issue/catalog authority paths (store.db + retired registers)
-// ---------------------------------------------------------------------------
-
-/** Refusal codes for the authority paths (G4b). Their vocabulary mirrors the
- * frozen store/register families: `store.*` for the authority database,
- * `project.register.*` for the retired register document. */
+/** see docs/specs/architecture/store-authority.md § Read/write refusal surface for the authority refusal codes. */
 const STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
 const STORE_AUTHORITY_UNAVAILABLE_CODE = "store.authority-unavailable";
 const REGISTER_RETIRED_CODE = "project.register.retired";
@@ -135,10 +129,9 @@ function authorityRefusal(code: string, message: string): { block: true; reason:
 function storeDirectWriteRefusal(rawPath: string): { block: true; reason: string } {
   return authorityRefusal(
     STORE_DIRECT_WRITE_CODE,
-    `${resolve(rawPath)} is the issue/catalog authority database and is owned by the runtime — a direct ` +
-      "hand write is refused (the schema and its WAL are managed in-process). Schema changes go through " +
-      "`mstar store init|upgrade|migrate`, findings through `mstar issue add|close`, catalog rows through " +
-      "`mstar catalog register|update`",
+    `${resolve(rawPath)} is the collaboration/execution authority database and is owned by the runtime — a ` +
+      "direct hand write is refused (the schema and its WAL are managed in-process). Schema changes go through " +
+      "`mstar store init|upgrade|migrate`, findings through `mstar issue add|close`",
   );
 }
 

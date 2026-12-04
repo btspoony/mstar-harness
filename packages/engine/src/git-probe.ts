@@ -1,20 +1,3 @@
-/**
- * Shared, bounded Git probes used by the path resolver, the worktree checks and
- * the host write gates. One implementation per question:
- *
- * - `mainWorktreeRoot` — first record of `git worktree list --porcelain -z`
- *   (the main worktree in every checkout: linked worktree, submodule, plain
- *   repo). Parsed with `-z`, so a C-quoted path never becomes a bogus root.
- * - `checkoutRoot` — `git rev-parse --show-toplevel` (the caller's own
- *   checkout; a linked worktree answers itself).
- * - `gitIgnored` — `git check-ignore` verdict with an explicit "Git could not
- *   answer" state.
- *
- * Every probe is bounded by `gitProbeTimeoutMs()`. This module imports only
- * Node built-ins: `worktree.ts` re-exports its probes from here, and
- * `path.ts` imports them, so the old `path -> worktree -> workflow -> path`
- * cycle never forms.
- */
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -202,5 +185,28 @@ export function gitIgnored(root: string, target: string): boolean | null {
     return true;
   } catch (error) {
     return exitStatusOf(error) === 1 ? false : null;
+  }
+}
+
+const GIT_OUTPUT_MAX_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Raw stdout of one bounded, read-only Git command: untrimmed bytes, because
+ * `-z` path records and blob contents must survive exactly. A non-zero exit is
+ * the repository answering -- no such object, no such path -- and resolves to
+ * `undefined`. An error without an exit status means Git could not run at all,
+ * which is refused instead of being folded into `undefined`.
+ */
+export function gitOutput(cwd: string, args: readonly string[], opts: GitProbeOptions = {}): Buffer | undefined {
+  try {
+    return execFileSync(opts.gitPath ?? "git", ["-C", cwd, ...args], {
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: opts.timeoutMs ?? gitProbeTimeoutMs(),
+      maxBuffer: GIT_OUTPUT_MAX_BYTES,
+      env: probeEnv(),
+    });
+  } catch (error) {
+    if (exitStatusOf(error) !== undefined) return undefined;
+    throw new Error(`git ${args.join(" ")} could not run in ${cwd}: ${(error as Error).message}`, { cause: error });
   }
 }

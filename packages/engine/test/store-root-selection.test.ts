@@ -3,8 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listCatalog, readCatalogStoreVersionsOn, registerCatalogEntity } from "../src/catalog.js";
-import { readCatalogCompleteness } from "../src/iteration.js";
+import { listDocuments } from "../src/documents.js";
 import { resolveProcessHarnessDir } from "../src/coordination.js";
 import { upgradeStoreMinimal } from "../src/execution-minimal-import.js";
 import { readExecutionState } from "../src/execution-store.js";
@@ -32,32 +31,19 @@ async function activeWorkspace(): Promise<{ root: string; context: StoreContext;
   await ensureCollaborationAuthority(context);
   mkdirSync(join(context.harnessDir, "plans"));
   writeFileSync(join(context.harnessDir, "plans", "alternative.md"), "# Alternative plan\n");
-  await registerCatalogEntity(
-    context,
-    { kind: "plan", id: "alternative", title: "Alternative plan", rootKind: "plans", relativePath: "alternative.md" },
-    { operationId: "register-alternative", actor: "fixture-operator" },
-  );
   const authority = await readExecutionState(context);
   return { root, context, storeId: authority.storeId };
 }
 
 async function authorityFacts(context: StoreContext) {
   const authority = await readExecutionState(context);
-  const catalog = await listCatalog(context);
-  const handle = await openStore(context, "read");
-  try {
-    return {
-      storeId: authority.storeId,
-      epoch: authority.epoch,
-      root: authority.data.root,
-      workflowIds: authority.data.workflows.map((workflow) => workflow.state.id),
-      revisions: readCatalogStoreVersionsOn(handle.db),
-      catalogRows: catalog.items.map(({ kind, id, title, relativePath, revision }) => ({ kind, id, title, relativePath, revision })),
-      catalogTotal: catalog.total,
-    };
-  } finally {
-    handle.close();
-  }
+  return {
+    storeId: authority.storeId,
+    epoch: authority.epoch,
+    root: authority.data.root,
+    workflowIds: authority.data.workflows.map((workflow) => workflow.state.id),
+    documents: listDocuments(context, { rootKinds: ["plans"] }).map(({ rootKind, path, title }) => ({ rootKind, path, title })),
+  };
 }
 
 describe("explicit store-root selection", () => {
@@ -70,7 +56,7 @@ describe("explicit store-root selection", () => {
     expect(resolveProcessHarnessDir(root)).toBe(alternative.harnessDir);
     expect(resolveProcessHarnessDir(root, selected.harnessDir)).toBe(selected.harnessDir);
     const before = await authorityFacts(alternative);
-    expect(before.catalogRows).toEqual([expect.objectContaining({ kind: "plan", id: "alternative" })]);
+    expect(before.documents).toEqual([expect.objectContaining({ rootKind: "plans", title: "Alternative plan" })]);
     for (const mode of ["read", "write"] as const) {
       await expect(openStore(selected, mode)).rejects.toMatchObject({ code: "store.not-initialized" });
     }
@@ -89,7 +75,7 @@ describe("explicit store-root selection", () => {
     expect(await authorityFacts(alternative)).toEqual(before);
   });
 
-  test("store init and catalog discovery keep an explicitly selected root containing its own plans directory", async () => {
+  test("store init and plan discovery keep an explicitly selected root containing its own plans directory", async () => {
     const { root, context: alternative, storeId: alternativeId } = await activeWorkspace();
     const selected: StoreContext = { harnessDir: join(root, "selected"), checkoutRoot: root };
     mkdirSync(join(selected.harnessDir, "plans"), { recursive: true });
@@ -103,16 +89,7 @@ describe("explicit store-root selection", () => {
       own.close();
     }
     writeFileSync(join(selected.harnessDir, "plans", "selected.md"), planFrontMatter("selected", "# Selected plan\n"));
-    await registerCatalogEntity(
-      selected,
-      { kind: "plan", id: "selected", title: "Selected plan", rootKind: "plans", relativePath: "selected.md" },
-      { operationId: "register-selected", actor: "fixture-operator" },
-    );
-    const catalog = await readCatalogCompleteness(selected, ["plans"]);
-    expect(catalog.ok).toBe(true);
-    expect(catalog.discovered).toBe(1);
-    expect(catalog.registered).toBe(1);
-    expect((await listCatalog(selected)).items.map((item) => item.id)).toEqual(["selected"]);
+    expect(listDocuments(selected, { rootKinds: ["plans"] }).map((document) => document.title)).toEqual(["Selected plan"]);
     expect(await authorityFacts(alternative)).toEqual(before);
   });
 });

@@ -61,7 +61,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { PreToolDecision, ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { SEVERITY_ORDER } from '@mstar-harness/engine'
 import { iterationViolationView } from '../src/gates/_shared.ts'
-import { bootApp, collaborationDbPathAt, gitInit, restartSeam, seamDisposers, seedHarness, seedActiveWorkflow, seedPendingRegistration, FakeSessionsRegistry, type BootResult } from './harness.ts'
+import { bootApp, collaborationDbPathAt, gitInit, restartSeam, seamDisposers, seedHarness, seedActiveWorkflow, FakeSessionsRegistry, type BootResult } from './harness.ts'
 import type { DispatchGateAdvisory } from '../src/index.ts'
 import { DISPATCH_LOGGER } from '../src/gates/dispatch.ts'
 import { readAgentFlow } from '../src/gates/agent-flow.ts'
@@ -775,69 +775,6 @@ describe('workflow gate — P-b lease attribution', () => {
     expect(warns.length - unboundWarnSnapshot).toBe(1)
   })
 
-  it('(j) a pending catalog registration vetoes the hard dispatch instead of degrading to unreadable', async () => {
-    const ws = await makeHarnessWorkspace('dsh-ws-pb-registration-pending-')
-    const harnessDir = join(ws, '.mstar')
-    await seedPbTree(harnessDir, IN_PROGRESS_WITH_LEASE)
-    seedPendingRegistration(harnessDir, 'wf-1')
-    const app = booted = await bootApp({ workflowGate: 'hard', harnessDir: null })
-    const warns = captureDispatchWarns(app.ctx)
-    const warnSnapshot = warns.length
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', ralphExecFrom('probe the codebase', ws), defaultAllow)
-
-    expect(decision.kind).toBe('deny')
-    if (decision.kind !== 'deny') throw new Error('expected deny')
-    expect(decision.reason).toContain('catalog.registration-pending')
-    expect(decision.reason).toContain('mstar workflow lifecycle --workflow wf-1')
-    expect(decision.reason).toContain('mstar catalog reconcile --abort --operation-id op-pending-wf-1')
-    expect(decision.reason).not.toContain('mstar catalog purge-registration')
-    expect(decision.reason.indexOf('mstar workflow lifecycle')).toBeLessThan(decision.reason.indexOf('mstar catalog reconcile'))
-    expect(warns.length - warnSnapshot).toBe(0)
-  })
-
-  it('(k) a CONFIRMED pending registration vetoes under the default `warn` too, with no advisory', async () => {
-    const ws = await makeHarnessWorkspace('dsh-ws-pb-registration-warn-')
-    const harnessDir = join(ws, '.mstar')
-    await seedPbTree(harnessDir, IN_PROGRESS_WITH_LEASE)
-    seedPendingRegistration(harnessDir, 'wf-1')
-    const app = booted = await bootApp({ workflowGate: 'warn', harnessDir: null })
-    const advisories = captureAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExecFrom('deploy-x', ws), defaultAllow)
-
-    expect(decision.kind).toBe('deny')
-    if (decision.kind !== 'deny') throw new Error('expected deny')
-    expect(decision.reason).toContain('catalog.registration-pending')
-    expect(advisories).toHaveLength(0)
-  })
-
-  it('(l) an UNREADABLE journal lane degrades fail-open in `warn` — it is not a registration verdict', async () => {
-    const ws = await makeHarnessWorkspace('dsh-ws-pb-registration-unreadable-')
-    const harnessDir = join(ws, '.mstar')
-    await seedPbTree(harnessDir, IN_PROGRESS_WITH_LEASE)
-    const store = new DatabaseSync(join(harnessDir, 'store.db'))
-    try {
-      store.exec('drop table catalog_operations')
-    } finally {
-      store.close()
-    }
-    const lane = collaborationDbPathAt(harnessDir)
-    await rm(lane, { force: true })
-    await mkdir(lane, { recursive: true })
-    const app = booted = await bootApp({ workflowGate: 'warn', harnessDir: null })
-    const warns = captureDispatchWarns(app.ctx)
-    const warnSnapshot = warns.length
-    const advisories = captureAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', ralphExecFrom('probe the codebase', ws), defaultAllow)
-
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
-    const added = warns.slice(warnSnapshot)
-    expect(added).toHaveLength(1)
-    expect(added[0]).toContain('cannot read the ACTIVE execution store')
-  })
 })
 
 /* ------------------- the durable adopted-root seam (ledger target after a restart) ------------------- */

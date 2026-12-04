@@ -6,7 +6,7 @@
 
 给新仓或迁移仓提供一套可复制的启动方式，确保：
 
-- store.db 执行/catalog 权威与 authored plan、review bundle 有唯一落点；issues/milestones/project identity 按 collaboration（`local`/`mirror`）或 bound provider（`remote`）边界归位；`status.json` / snapshot 只是迁移源；
+- store.db 执行权威与 authored plan、review bundle 有唯一落点；issues/milestones/project identity 按 collaboration（`local`/`mirror`）或 bound provider（`remote`）边界归位；`status.json` / snapshot 只是迁移源；
 - 根规则与 harness 规则不互相覆盖；
 - 目录级 `AGENTS.md` 只承载增量边界，不变成重复手册。
 

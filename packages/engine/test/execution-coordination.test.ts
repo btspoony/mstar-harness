@@ -19,11 +19,10 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { registerCatalogEntity, updateCatalogEntity } from "../src/catalog.js";
 import { initializeCollaborationStore, readCollaborationAuthority, writeCollaborationBinding } from "../src/collaboration-store.js";
 import { resolveCollaborationLocation } from "../src/collaboration-identity.js";
 import {
@@ -36,6 +35,7 @@ import {
   deliveryRouteOf,
   type ExecutionPlanCall,
 } from "../src/execution-coordination.js";
+import { verifyGitInputPin } from "../src/git-input-pin.js";
 import { captureIssue, getIssue, type CaptureInput } from "../src/issue.js";
 import {
   bindExecutionSession,
@@ -127,15 +127,6 @@ function footprint(context: StoreContext): Record<string, unknown> {
   return row;
 }
 
-/** A catalog plan entity, registered through the real catalog verb. */
-async function registerPlan(context: StoreContext, planId: string): Promise<void> {
-  await registerCatalogEntity(
-    context,
-    { kind: "plan", id: planId, title: `${planId} title`, rootKind: "plans", relativePath: `plans/${planId}.md` },
-    { operationId: `register-${planId}`, actor: "execution-coordination.test" },
-  );
-}
-
 type Fixture = {
   context: StoreContext;
   epoch: number;
@@ -187,7 +178,6 @@ async function seededWorkflow(
   }
   writeCollaborationBinding(context, await readCollaborationAuthority(context));
   const initialized = await readExecutionState(context);
-  for (const planId of planIds) await registerPlan(context, planId);
   const coordinatorCaller = trustedCaller(COORDINATOR_ID);
   const created = await createExecutionWorkflow(domainContext(context, coordinatorCaller), {
     entry: { id: WORKFLOW_ID, type: "plan", started_at: TS, dir: `workflows/${WORKFLOW_ID}` } as WorkflowEntry,
@@ -735,56 +725,259 @@ describe("execution-prepare-progress: §3/§4.1 DB prepare and progress", () => 
     expect(footprint(context)).toEqual(before);
   });
 
-  test("refuses a prepare whose catalog registration is still pending, and records nothing", async () => {
-    const fixture = await seededWorkflow("prepare-pending-registration");
-    const { context, planTokens } = fixture;
-    const before = footprint(context);
-    withRaw(context, (db) => {
-      db.prepare(
-        "insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, after_versions_json, result_json, created_at, updated_at) " +
-          "values ('op-pending', 'h', 'execution-written', ?, '{}', '{}', null, ?, ?)",
-      ).run(JSON.stringify({ workflow: { workflowId: WORKFLOW_ID } }), TS, TS);
-    });
-    const storedBefore = storedReplaySurface(context, OWN_PLAN);
-    const pendingBefore = rows(context, "select * from catalog_operations where operation_id = 'op-pending'");
+});
 
-    const refusal = await refusalOf(() =>
-      planCall(fixture, OWN_PLAN, "prepare-pending", planTokens[OWN_PLAN]!, { kind: "prepare" }),
-    );
-    expect(refusal.code).toBe("catalog.registration-pending");
-    expect(refusal.message).toContain("root-visible");
-    expect(footprint(context)).toEqual({ ...before, operations: before.operations as number });
-    expect(storedReplaySurface(context, OWN_PLAN)).toEqual(storedBefore);
-    expect(rows(context, "select * from catalog_operations where operation_id = 'op-pending'")).toEqual(pendingBefore);
+function workspaceOf(fixture: Fixture): string {
+  return dirname(fixture.context.harnessDir);
+}
+
+function commitSpec(fixture: Fixture, name: string, body: string): string {
+  const workspace = workspaceOf(fixture);
+  const absolute = join(workspace, "docs", "specs", name);
+  mkdirSync(dirname(absolute), { recursive: true });
+  writeFileSync(absolute, body);
+  execFileSync("git", ["-C", workspace, "add", `docs/specs/${name}`], { stdio: ["ignore", "ignore", "ignore"] });
+  execFileSync("git", ["-C", workspace, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", `spec ${name}`], {
+    stdio: ["ignore", "ignore", "ignore"],
+  });
+  return execFileSync("git", ["-C", workspace, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+}
+
+function setPlanMetadata(fixture: Fixture, planId: string, metadata: Record<string, unknown>): void {
+  const stored = planRow(fixture.context, planId);
+  withRaw(fixture.context, (db) => {
+    db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?")
+      .run(JSON.stringify({ ...stored, metadata }), WORKFLOW_ID, planId);
+  });
+}
+
+describe("execution-input-pin: prepare freezes Git facts", () => {
+  test("freezes a committed spec, and the pin survives a working-tree edit", async () => {
+    const fixture = await seededWorkflow("pin-freeze");
+    const commit = commitSpec(fixture, "frozen-spec.md", "# Frozen spec\n");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/frozen-spec.md" });
+
+    const first = await preparePlan(fixture, OWN_PLAN, "pin-freeze-1", undefined);
+    const pin = first.data.frozenInput!;
+    expect(pin.commit).toBe(commit);
+    expect(pin.inputs.map((input) => input.path)).toEqual(["docs/specs/frozen-spec.md"]);
+    expect(verifyGitInputPin(workspaceOf(fixture), pin)).toEqual({ state: "ok" });
+
+    const replay = await preparePlan(fixture, OWN_PLAN, "pin-freeze-1", undefined);
+    expect(replay.replayed).toBe(true);
+    expect(replay.data.frozenInput).toEqual(pin);
+
+    writeFileSync(join(workspaceOf(fixture), "docs", "specs", "frozen-spec.md"), "# Edited\n");
+    expect(verifyGitInputPin(workspaceOf(fixture), pin)).toEqual({ state: "ok" });
   });
 
-  test("a pending journal refuses an identical prepare under a new operation id, while a committed retry still replays", async () => {
-    const fixture = await seededWorkflow("prepare-pending-satisfied");
-    const { context } = fixture;
+  test("freezes the supplied feature checkout, not the control checkout", async () => {
+    const fixture = await seededWorkflow("pin-two-worktrees");
+    const featureCommit = commitSpec(fixture, "dual-spec.md", "# feature bytes\n");
     const config = prepareCheckout(fixture, OWN_PLAN);
-    const first = await preparePlan(fixture, OWN_PLAN, "prepare-committed", config);
-    expect(first.replayed).toBe(false);
-    const committedFootprint = footprint(context);
-    withRaw(context, (db) => {
-      db.prepare(
-        "insert into catalog_operations(operation_id, request_hash, phase, catalog_delta_json, before_versions_json, after_versions_json, result_json, created_at, updated_at) " +
-          "values ('op-pending-satisfied', 'h', 'prepared', ?, '{}', '{}', null, ?, ?)",
-      ).run(JSON.stringify({ workflow: { workflowId: WORKFLOW_ID } }), TS, TS);
-    });
-    const replay = await preparePlan(fixture, OWN_PLAN, "prepare-committed", config);
-    expect(replay.replayed).toBe(true);
-    expect(replay.data.coordination?.prepared).toEqual(first.data.coordination?.prepared);
-    expect(footprint(context)).toEqual(committedFootprint);
+    const controlCommit = commitSpec(fixture, "dual-spec.md", "# control bytes\n");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/dual-spec.md" });
 
-    const before = footprint(context);
-    const coordinationBefore = coordinationOf(context, OWN_PLAN);
-    const receiptsBefore = receiptIdentities(context);
-    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "prepare-satisfied-pending", config));
-    expect(refusal.code).toBe("catalog.registration-pending");
-    expect(refusal.message).toContain("op-pending-satisfied");
-    expect(footprint(context)).toEqual(before);
-    expect(coordinationOf(context, OWN_PLAN)).toEqual(coordinationBefore);
-    expect(receiptIdentities(context)).toEqual(receiptsBefore);
+    const receipt = await preparePlan(fixture, OWN_PLAN, "pin-two-worktrees-1", config);
+    const pin = receipt.data.frozenInput!;
+    expect(pin.commit).toBe(featureCommit);
+    expect(pin.commit).not.toBe(controlCommit);
+    expect(verifyGitInputPin(config.worktreePath, pin)).toEqual({ state: "ok" });
+    expect(pin.inputs.map((input) => input.path)).toEqual(["docs/specs/dual-spec.md"]);
+  });
+
+  test("leaves a process-local plan file unpinned even when the checkout tracks it", async () => {
+    const fixture = await seededWorkflow("pin-plan-file");
+    const workspace = workspaceOf(fixture);
+    const planFile = join(fixture.context.harnessDir, "plans", `${OWN_PLAN}.md`);
+    mkdirSync(dirname(planFile), { recursive: true });
+    writeFileSync(planFile, "# plan\n");
+    execFileSync("git", ["-C", workspace, "add", "-f", `.mstar/plans/${OWN_PLAN}.md`], { stdio: ["ignore", "ignore", "ignore"] });
+    execFileSync("git", ["-C", workspace, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "plan"], {
+      stdio: ["ignore", "ignore", "ignore"],
+    });
+
+    const receipt = await preparePlan(fixture, OWN_PLAN, "pin-plan-file-1", prepareCheckout(fixture, OWN_PLAN));
+    expect(receipt.data.coordination?.prepared).toBeDefined();
+    expect(receipt.data.frozenInput).toBeNull();
+  });
+
+  test("prepares with no pin when only process-local plan and compass inputs are declared", async () => {
+    const fixture = await seededWorkflow("pin-process-local");
+    setPlanMetadata(fixture, OWN_PLAN, { iteration_compass: "iterations/it-1/delivery-compass.md" });
+
+    const receipt = await preparePlan(fixture, OWN_PLAN, "pin-process-local-1", undefined);
+    expect(receipt.data.coordination?.prepared).toBeDefined();
+    expect(receipt.data.frozenInput).toBeNull();
+  });
+
+  test("resolves a harness-relative compass under the control root", async () => {
+    const fixture = await seededWorkflow("pin-harness-compass");
+    const compass = join(fixture.context.harnessDir, "iterations", "it-1", "delivery-compass.md");
+    mkdirSync(dirname(compass), { recursive: true });
+    writeFileSync(compass, "# delivery compass\n");
+    setPlanMetadata(fixture, OWN_PLAN, {
+      iteration_compass: "iterations/it-1/delivery-compass.md",
+      iteration_refs: ["iterations/it-1/delivery-compass.md"],
+    });
+
+    const receipt = await preparePlan(fixture, OWN_PLAN, "pin-harness-compass-1", undefined);
+    expect(receipt.data.coordination?.prepared).toBeDefined();
+    expect(receipt.data.frozenInput).toBeNull();
+  });
+
+  test("refuses a declared spec that is not committed instead of dropping it from the pin", async () => {
+    const fixture = await seededWorkflow("pin-uncommitted");
+    const workspace = workspaceOf(fixture);
+    mkdirSync(join(workspace, "docs", "specs"), { recursive: true });
+    writeFileSync(join(workspace, "docs", "specs", "untracked.md"), "# Untracked\n");
+    setPlanMetadata(fixture, OWN_PLAN, { spec_refs: ["docs/specs/untracked.md"] });
+
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-uncommitted-1", undefined));
+    expect(refusal).toMatchObject({ code: "coordination.invalid-input" });
+    expect(refusal.details).toMatchObject({ path: "docs/specs/untracked.md", root_kind: "specs" });
+  });
+
+  test("refuses a declared spec under an external non-Git root", async () => {
+    const fixture = await seededWorkflow("pin-external-root");
+    const external = join(ROOT, "external-specs");
+    mkdirSync(external, { recursive: true });
+    writeFileSync(join(external, "spec.md"), "# External\n");
+    const mstarc = join(workspaceOf(fixture), ".mstarc");
+    writeFileSync(mstarc, `${readFileSync(mstarc, "utf8")}\n[config]\nspecs_dir=${external}\n`);
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "spec.md" });
+
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-external-root-1", undefined));
+    expect(refusal).toMatchObject({ code: "coordination.invalid-input" });
+    expect(refusal.details).toMatchObject({ path: "spec.md", root_kind: "specs" });
+  });
+
+  test("refuses a declared spec owned by another Git checkout at the same relative path", async () => {
+    const fixture = await seededWorkflow("pin-external-checkout");
+    const workspace = workspaceOf(fixture);
+    commitSpec(fixture, "shared.md", "# execution bytes\n");
+    const external = realpathSync(mkdtempSync(join(ROOT, "pin-external-repo-")));
+    execFileSync("git", ["init", "-q", "-b", "main", external], { stdio: ["ignore", "ignore", "ignore"] });
+    mkdirSync(join(external, "docs", "specs"), { recursive: true });
+    writeFileSync(join(external, "docs", "specs", "shared.md"), "# external bytes\n");
+    execFileSync("git", ["-C", external, "add", "-A"], { stdio: ["ignore", "ignore", "ignore"] });
+    execFileSync("git", ["-C", external, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "external"], {
+      stdio: ["ignore", "ignore", "ignore"],
+    });
+    const mstarc = join(workspace, ".mstarc");
+    writeFileSync(mstarc, `${readFileSync(mstarc, "utf8")}\n[config]\nspecs_dir=${external}\n`);
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/shared.md" });
+
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-external-checkout-1", undefined));
+    expect(refusal).toMatchObject({ code: "coordination.invalid-input" });
+    expect(refusal.details).toMatchObject({ path: "docs/specs/shared.md", root_kind: "specs" });
+  });
+
+  test("refuses a declared reference that escapes its corpus root", async () => {
+    const fixture = await seededWorkflow("pin-escape");
+    mkdirSync(join(workspaceOf(fixture), "docs", "specs"), { recursive: true });
+    writeFileSync(join(workspaceOf(fixture), "docs", "specs", "real.md"), "# Real\n");
+    writeFileSync(join(workspaceOf(fixture), "docs", "outside.md"), "# Outside\n");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "../outside.md" });
+
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-escape-1", undefined));
+    expect(refusal.code).toBe("document.path-refused");
+  });
+
+  test("refuses an escaping reference even when its corpus root is absent", async () => {
+    const fixture = await seededWorkflow("pin-escape-missing-root");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "../outside.md" });
+
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-escape-missing-root-1", undefined));
+    expect(refusal.code).toBe("document.path-refused");
+  });
+
+  test("refuses a missing declared spec instead of preparing without it", async () => {
+    const fixture = await seededWorkflow("pin-missing-root");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: ".agents/specs/absent.md" });
+
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-missing-root-1", undefined));
+    expect(refusal.code).toBe("document.missing");
+  });
+
+  test("refuses repository-relative traversal out of an absent corpus root", async () => {
+    const fixture = await seededWorkflow("pin-missing-root-traversal");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: ".agents/specs/../../outside.md" });
+
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-missing-root-traversal-1", undefined));
+    expect(refusal.code).toBe("document.path-refused");
+  });
+
+  test("refuses a declared input reached through a symlink", async () => {
+    const fixture = await seededWorkflow("pin-symlink");
+    const specs = join(workspaceOf(fixture), "docs", "specs");
+    mkdirSync(specs, { recursive: true });
+    writeFileSync(join(specs, "real.md"), "# Real\n");
+    writeFileSync(join(workspaceOf(fixture), "docs", "secret.md"), "# Secret\n");
+    symlinkSync("../secret.md", join(specs, "linked.md"));
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/linked.md" });
+
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-symlink-1", undefined));
+    expect(refusal.code).toBe("document.symlink-refused");
+  });
+
+  test("still refuses a dirty supplied worktree", async () => {
+    const fixture = await seededWorkflow("pin-dirty");
+    const config = prepareCheckout(fixture, OWN_PLAN);
+    writeFileSync(join(config.worktreePath, "scratch.txt"), "uncommitted\n");
+    const refusal = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-dirty-1", config));
+    expect(refusal.code).toBe("coordination.git-proof");
+  });
+
+  test("a fresh consuming operation refuses an unproven pin, while a replay serves its receipt", async () => {
+    const fixture = await seededWorkflow("pin-consumer");
+    const { context } = fixture;
+    commitSpec(fixture, "consumer-spec.md", "# Consumer\n");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/consumer-spec.md" });
+    const config = prepareCheckout(fixture, OWN_PLAN);
+    await preparePlan(fixture, OWN_PLAN, "pin-consumer-prepare", config);
+
+    const progressOperation = { kind: "progress", progress: { status: "InProgress", summary: "pinned", evidence_paths: [] } } as const;
+    const firstToken = await planTokenOf(fixture, OWN_PLAN);
+    const progressed = await planCall(fixture, OWN_PLAN, "pin-consumer-progress", firstToken, progressOperation as unknown as CoordinationOperation);
+    expect(progressed.replayed).toBe(false);
+
+    const setStoredPin = (pin: unknown): void => {
+      withRaw(context, (db) => {
+        db.prepare("update execution_inputs set input_pin_json = ? where workflow_id = ? and plan_id = ?")
+          .run(JSON.stringify(pin), WORKFLOW_ID, OWN_PLAN);
+      });
+    };
+    const pin = progressed.data.frozenInput!;
+    expect(pin).not.toBeNull();
+
+    setStoredPin({ commit: pin.commit, inputs: [{ path: pin.inputs[0]!.path, sha256: "0".repeat(64) }] });
+    const changed = await refusalOf(() => progressPlan(fixture, OWN_PLAN, "pin-consumer-progress-changed", "InReview"));
+    expect(changed.code).toBe("execution.input-pin-conflict");
+
+    setStoredPin({ commit: "f".repeat(40), inputs: pin.inputs });
+    const unavailable = await refusalOf(() => progressPlan(fixture, OWN_PLAN, "pin-consumer-progress-unavailable", "InReview"));
+    expect(unavailable.code).toBe("execution.input-pin-conflict");
+
+    const replay = await planCall(fixture, OWN_PLAN, "pin-consumer-progress", firstToken, progressOperation as unknown as CoordinationOperation);
+    expect(replay.replayed).toBe(true);
+    expect(replay.data.coordination?.progress).toEqual(progressed.data.coordination?.progress);
+  });
+
+  test("prepare equality still refuses a frozen pin the recorded checkout no longer proves", async () => {
+    const fixture = await seededWorkflow("pin-tampered");
+    commitSpec(fixture, "tampered-spec.md", "# Tampered\n");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/tampered-spec.md" });
+    const config = prepareCheckout(fixture, OWN_PLAN);
+    const first = await preparePlan(fixture, OWN_PLAN, "pin-tampered-1", config);
+    expect(first.data.frozenInput).not.toBeNull();
+
+    withRaw(fixture.context, (db) => {
+      db.prepare("update execution_inputs set input_pin_json = ? where workflow_id = ? and plan_id = ?")
+        .run(JSON.stringify({ commit: "f".repeat(40), inputs: [] }), WORKFLOW_ID, OWN_PLAN);
+    });
+    const unavailable = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "pin-tampered-2", config));
+    expect(unavailable.code).toBe("execution.input-pin-conflict");
   });
 });
 
@@ -916,6 +1109,107 @@ describe("execution-residual: §3/§4.1 DB residual-add and residual-close", () 
     });
     expect(footprint(context)).toEqual(before);
   });
+
+  test("a fresh residual operation refuses an unproven pin, while its committed receipt replays", async () => {
+    const fixture = await seededWorkflow("residual-pin");
+    const { context } = fixture;
+    commitSpec(fixture, "residual-spec.md", "# Residual spec\n");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/residual-spec.md" });
+    await preparePlan(fixture, OWN_PLAN, "prepare-residual-pin", undefined);
+    const add = async (operationId: string, entries: Array<ReturnType<typeof finding>>) =>
+      residualAddExecutionPlan(domainContext(context, fixture.coordinatorCaller), {
+        operationId,
+        session: fixture.coordinator,
+        expected: await planTokenOf(fixture, OWN_PLAN),
+        planId: OWN_PLAN,
+        operation: { kind: "residual-add", entries },
+      });
+    const first = await residualAddExecutionPlan(domainContext(context, fixture.coordinatorCaller), {
+      operationId: "residual-pin-add",
+      session: fixture.coordinator,
+      expected: await planTokenOf(fixture, OWN_PLAN),
+      planId: OWN_PLAN,
+      operation: { kind: "residual-add", entries: [finding()] },
+    });
+    expect(first.replayed).toBe(false);
+    const issuesBefore = await linkedPlanIssues(context, OWN_PLAN);
+    expect(issuesBefore).toHaveLength(1);
+
+    const pin = first.data.frozenInput!;
+    const setStoredPin = (stored: unknown): void => {
+      withRaw(context, (db) => {
+        db.prepare("update execution_inputs set input_pin_json = ? where workflow_id = ? and plan_id = ?")
+          .run(JSON.stringify(stored), WORKFLOW_ID, OWN_PLAN);
+      });
+    };
+
+    setStoredPin({ commit: pin.commit, inputs: [{ path: pin.inputs[0]!.path, sha256: "0".repeat(64) }] });
+    const changed = await refusalOf(() => add("residual-pin-changed", [finding({ occurrenceKey: "occ-changed", rootCauseKey: "rc-changed" })]));
+    expect(changed.code).toBe("execution.input-pin-conflict");
+    expect(await linkedPlanIssues(context, OWN_PLAN)).toEqual(issuesBefore);
+
+    setStoredPin({ commit: "f".repeat(40), inputs: pin.inputs });
+    const unavailable = await refusalOf(() => add("residual-pin-unavailable", [finding({ occurrenceKey: "occ-unavailable", rootCauseKey: "rc-unavailable" })]));
+    expect(unavailable.code).toBe("execution.input-pin-conflict");
+    expect(await linkedPlanIssues(context, OWN_PLAN)).toEqual(issuesBefore);
+
+    const replay = await residualAddExecutionPlan(domainContext(context, fixture.coordinatorCaller), {
+      operationId: "residual-pin-add",
+      session: fixture.coordinator,
+      expected: await planTokenOf(fixture, OWN_PLAN),
+      planId: OWN_PLAN,
+      operation: { kind: "residual-add", entries: [finding()] },
+    });
+    expect(replay.replayed).toBe(true);
+    expect(await linkedPlanIssues(context, OWN_PLAN)).toHaveLength(issuesBefore.length);
+  });
+
+  test("a resumed reservation proves the pin before applying its uncommitted effect", async () => {
+    const fixture = await seededWorkflow("residual-pin-resume");
+    const { context } = fixture;
+    commitSpec(fixture, "resume-spec.md", "# Resume spec\n");
+    setPlanMetadata(fixture, OWN_PLAN, { primary_spec: "docs/specs/resume-spec.md" });
+    const prepared = await preparePlan(fixture, OWN_PLAN, "prepare-residual-resume", undefined);
+    const pin = prepared.data.frozenInput!;
+    const operation = { kind: "residual-add", entries: [finding()] };
+    const call = async () =>
+      residualAddExecutionPlan(domainContext(context, fixture.coordinatorCaller), {
+        operationId: "residual-pin-resume",
+        session: fixture.coordinator,
+        expected: await planTokenOf(fixture, OWN_PLAN),
+        planId: OWN_PLAN,
+        operation,
+      });
+
+    const location = resolveCollaborationLocation(context);
+    const lane = new DatabaseSync(location.dbPath);
+    lane.exec("begin immediate");
+    let interrupted: { code?: string };
+    try {
+      interrupted = await refusalOf(() => call());
+    } finally {
+      lane.exec("rollback");
+      lane.close();
+    }
+    expect(interrupted.code).toBe("collaboration.operation-partial");
+    expect(await linkedPlanIssues(context, OWN_PLAN)).toHaveLength(0);
+
+    const setStoredPin = (stored: unknown): void => {
+      withRaw(context, (db) => {
+        db.prepare("update execution_inputs set input_pin_json = ? where workflow_id = ? and plan_id = ?")
+          .run(JSON.stringify(stored), WORKFLOW_ID, OWN_PLAN);
+      });
+    };
+    setStoredPin({ commit: pin.commit, inputs: [{ path: pin.inputs[0]!.path, sha256: "0".repeat(64) }] });
+    const refused = await refusalOf(() => call());
+    expect(refused.code).toBe("execution.input-pin-conflict");
+    expect(await linkedPlanIssues(context, OWN_PLAN)).toHaveLength(0);
+
+    setStoredPin(pin);
+    const applied = await call();
+    expect(applied.replayed).toBe(false);
+    expect(await linkedPlanIssues(context, OWN_PLAN)).toHaveLength(1);
+  }, 20_000);
 });
 
 /* ------------------------------------------------------------------------ *
@@ -1695,18 +1989,6 @@ describe("execution-concurrency: §3.1 concurrent plan operations", () => {
     );
   });
 
-  test("a catalog edit after prepare does not rewrite the recorded config", async () => {
-    const fixture = await seededWorkflow("catalog-edit-after-prepare");
-    const { context } = fixture;
-    await preparePlan(fixture, OWN_PLAN, "prepare-catalog", { workingBranch: `feature/${OWN_PLAN}` });
-    const prepared = (await readExecutionPlan(domainContext(context, fixture.coordinatorCaller), fixture.coordinator, OWN_PLAN)).data.coordination;
-    await updateCatalogEntity(context, { kind: "plan", id: OWN_PLAN }, { title: "Renamed" }, 1, {
-      operationId: "rename-own",
-      actor: "execution-coordination.test",
-    });
-    const after = (await readExecutionPlan(domainContext(context, fixture.coordinatorCaller), fixture.coordinator, OWN_PLAN)).data.coordination;
-    expect(after?.prepared).toEqual(prepared?.prepared);
-  });
 });
 
 /* ------------------------------------------------------------------------ *

@@ -58,7 +58,6 @@ export type FocusCopy = {
   /** The iteration records no compass, so no step is proven — never `step 0 of 5`. */
   deliveryUnknownStep: string;
   /** The overview read's plan count for the delivery iteration. */
-  iterationPlans: (count: number) => string;
   enforcementLabel: (flag: string) => string;
   /** The three project-scoped panels, shared with the Overview screen's copy. */
   residualsHeading: string;
@@ -444,20 +443,6 @@ export function Focus(props: FocusProps) {
         ) : (
           <div className={"milestone-block"} data-ms-delivery={model.delivery.kind}>
             <p className={"milestone-block-name"}>{model.delivery.iterationId}</p>
-            {/* The overview read's compass facts for THIS iteration: the session's own
-                delivery line stays authoritative, the project read only adds what it
-                states about the same iteration. */}
-            {model.overview?.latestIteration.kind === "populated" &&
-            model.overview.latestIteration.value?.iterationId === model.delivery.iterationId ? (
-              <div className="wf-summary" data-ms-iteration-compass="">
-                {model.overview.latestIteration.value.compassStatus === null ? null : (
-                  <StatusDot label={model.overview.latestIteration.value.compassStatus} tone={model.overview.latestIteration.value.compassTone} mono />
-                )}
-                <span className="muted t-11">
-                  {copy.iterationPlans(model.overview.latestIteration.value.planCount)}
-                </span>
-              </div>
-            ) : null}
             {/* The five-step track, as the prototype's fourth panel carries it. The model
                 has held `steps` since this screen was written and nothing rendered it. */}
             <div className="gate-track" role="list" data-ms-focus-steps="">

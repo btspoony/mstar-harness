@@ -9,14 +9,14 @@
  * generated module with no source asset directory in its packaging context).
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { addMilestone, captureIssue, closeIssue, createExecutionWorkflow, initializeCollaborationStore, initializeStore, listIssues, openStore, readExecutionAuthority, refreshProjections, registerCatalogEntity, registerProject, resolveCollaborationLocation, updateMilestone, withStoreRead, writeCollaborationBinding, type CaptureInput, type StoreContext } from "@mstar-harness/engine";
+import { addMilestone, captureIssue, closeIssue, createExecutionWorkflow, initializeCollaborationStore, initializeStore, listIssues, openStore, readExecutionAuthority, refreshProjections, registerProject, resolveCollaborationLocation, updateMilestone, withStoreRead, writeCollaborationBinding, type CaptureInput, type StoreContext } from "@mstar-harness/engine";
 import { startDashboard, type RunningDashboard } from "@mstar-harness/commands/dashboard";
 import { dashboardCss, dashboardHtml, dashboardJs } from "../../commands/src/dashboard/assets.generated";
 
@@ -280,7 +280,6 @@ describe("API over a real store", () => {
     const envelope = JSON.parse(response.body) as {
       data: { items: Array<{ project: { id: string; title: string }; openIssues: number }>; total: number };
       storeRevision: number;
-      catalogRevision: number;
       projection: { freshness: string; diagnostics: unknown[] };
     };
     expect(envelope.data.items).toContainEqual(expect.objectContaining({
@@ -289,7 +288,6 @@ describe("API over a real store", () => {
     }));
     expect(envelope.data.total).toBe(envelope.data.items.length);
     expect(typeof envelope.storeRevision).toBe("number");
-    expect(typeof envelope.catalogRevision).toBe("number");
     expect(envelope.projection).toEqual(expect.objectContaining({ freshness: expect.any(String), diagnostics: expect.any(Array) }));
   });
 
@@ -300,7 +298,7 @@ describe("API over a real store", () => {
     expect(res.headers["cache-control"]).toBe("no-store");
     expect(res.headers["content-security-policy"]).toBe(CSP);
     expect(res.headers["access-control-allow-origin"]).toBeUndefined();
-    const envelope = JSON.parse(res.body) as { data: { items: Array<{ id: string }>; total: number }; storeRevision: number; catalogRevision: number; projection: { freshness: string; diagnostics: unknown[] } };
+    const envelope = JSON.parse(res.body) as { data: { items: Array<{ id: string }>; total: number }; storeRevision: number; projection: { freshness: string; diagnostics: unknown[] } };
     expect(envelope.data.items.map((row) => row.id)).toEqual(before.items.map((row) => row.id));
     expect(envelope.storeRevision).toBe(before.storeRevision);
 
@@ -519,7 +517,7 @@ describe("dashboard collaboration disclosure", () => {
 });
 
 describe("dashboard --project selector", () => {
-  test("refuses an id that only an issue names, and accepts a catalog-backed project", async () => {
+  test("refuses an id that only an issue names, and accepts a registered project item", async () => {
     const { dir, context } = await workspace("project-selector-catalog-");
     // see packages/cli/test/dashboard-server.test.ts - // note: An issue-only project id is listed by the `projects` view with a synthesized item, but no
     // catalog row backs it.
@@ -540,9 +538,9 @@ describe("dashboard --project selector", () => {
       evidence: ["fixture"],
       discoveredAt: RECORDED_AT,
     }, { actor: "project-manager", operationId: "capture-issue-only-project" });
-    await expect(start(dir, { project: "issue-only-project" })).rejects.toThrow(/no catalog project row exists/);
+    await expect(start(dir, { project: "issue-only-project" })).rejects.toThrow(/no project row exists/);
 
-    // see packages/cli/test/dashboard-server.test.ts - // invariant: A registered catalog project is the accepted selector.
+    // see packages/cli/test/dashboard-server.test.ts - // invariant: A registered project row is the accepted selector.
     await registerProject(
       context,
       { projectId: "registered-project", title: "Registered", relativePath: "registered-project" },
@@ -559,6 +557,7 @@ describe("the milestone write route", () => {
     const envelope = await withStoreRead(context, {
       view: "milestones",
       needsProjection: false,
+      documents: "not-requested",
       collaboration: { scope: { kind: "milestone", key: projectId }, required: true, projectIds: [projectId] },
       execution: "not-requested",
       run: (sources) => ({ data: null }),
@@ -631,6 +630,38 @@ describe("the milestone write route", () => {
     });
     expect(updated.status).toBe(200);
     expect((JSON.parse(updated.body) as { data: { revision: number } }).data.revision).toBe(2);
+  });
+
+  test("a project-scoped start and a milestone write survive an unreadable corpus", async () => {
+    const { dir, context } = await workspace("milestone-write-broken-corpus-");
+    await registerProject(
+      context,
+      { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
+      { operationId: "broken-corpus-project" },
+    );
+    // see packages/commands/src/dashboard/server.ts - the project check reads no document fact.
+    mkdirSync(join(dir, "docs"), { recursive: true });
+    writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n[config]\nknowledge_dir=docs/knowledge\n");
+    symlinkSync(join(dir, "docs"), join(dir, "docs", "knowledge"));
+    const revision = await observedRevision(context, "proj-a");
+
+    const server = await start(dir, { project: "proj-a" });
+    try {
+      const created = await raw(new URL("/api/milestones", server.url).href, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          verb: "create",
+          projectId: "proj-a",
+          input: { name: "Survivor", effortSessions: null, ordinal: 0 },
+          operationId: "op-broken-corpus",
+          expectedStoreRevision: revision,
+        }),
+      });
+      expect(created.status).toBe(200);
+    } finally {
+      await server.close();
+    }
   });
 
   test("assigns an issue to a milestone and retires it under the observed revision", async () => {
@@ -914,8 +945,8 @@ describe("the milestone write route", () => {
     // see packages/commands/src/dashboard/server.ts - the selector check reads only the requested project's own row.
     const server = await start(dir, { project: "proj-wanted" });
     await server.close();
-    // see packages/commands/src/dashboard/server.ts - an id with no catalog row is still refused.
-    await expect(start(dir, { project: "proj-never-registered" })).rejects.toThrow(/no catalog project row exists/);
+    // see packages/commands/src/dashboard/server.ts - an id with no project row is still refused.
+    await expect(start(dir, { project: "proj-never-registered" })).rejects.toThrow(/no project row exists/);
   });
 
   test("a slow upload does not hold the queue unrelated reads share", async () => {
@@ -1246,9 +1277,6 @@ describe("hostile invocation-cwd dotenv", () => {
     const { dir, context } = await workspace("hostile-dotenv-");
     const workflowId = "wf-hostile-dotenv";
     const planId = "plan-hostile-dotenv";
-    await registerCatalogEntity(context, {
-      kind: "plan", id: planId, title: "Hostile dotenv plan", rootKind: "plans", relativePath: `${planId}.md`,
-    }, { actor: "dashboard-test", operationId: "register-hostile-dotenv-plan" });
     const authority = await readExecutionAuthority(context);
     await createExecutionWorkflow({
       ...context, caller: { role: "coordinator", sessionId: "dashboard-hostile-dotenv", workflowId },

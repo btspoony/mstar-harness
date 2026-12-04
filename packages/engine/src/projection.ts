@@ -1,44 +1,10 @@
-/**
- * projection.ts -- disposable execution/roadmap projections over the JSON
- * execution authority (state-projection-contract §5/§6).
- *
- * The root `status.json`, workflow snapshots and catalog-linked compass
- * documents stay the authority; everything this module
- * writes lives in the `projection_*` tables (migration 3) and may be dropped
- * and rebuilt at any time. A refresh NEVER writes issue/catalog rows, never
- * consults the retired README indexes or the residual registers, and never
- * validates a closure authorization.
- *
- * Two boundaries, deliberately split (brief: "pure validated source snapshot
- * vs atomic publication/last-good handling"):
- *
- * 1. `captureProjectionSources(context)` reads every source ONCE, outside any
- *    database transaction, derives projected rows from the shared
- *    validators/parsers and records a fingerprint of the observed source set.
- * 2. `publishProjectionCapture(context, capture)` publishes those captured
- *    rows in ONE short write transaction. Source digests are provenance, not
- *    publication locks; the numeric catalog revision remains a semantic CAS.
- *
- * `refreshProjections(context)` is the read boundary's entry point: capture,
- * publish, and retry only if the numeric catalog revision moved. A capture
- * whose source fingerprint and rendered rows both match the published
- * generation is adopted without a rewrite, so a steady-state read writes
- * nothing at all.
- *
- * Source set (contract §5): resolved `status.json`, the registered workflow
- * snapshot dirs plus the retained known locations from committed
- * `catalog_execution_bindings`, and compass documents linked to iterations.
- * Fingerprint = SHA-256 over the sorted `(canonical source key, state, SHA-256
- * of the raw bytes)` tuples plus the projection format version and catalog
- * revision. mtime/size are NOT correctness tokens.
- */
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { openStore, type StoreContext, type StoreDb, type StoreHandle } from "./store-db.js";
-import { catalogRootDir, type CatalogLifecycle, type CatalogRootKind } from "./catalog.js";
+import { DocumentError, getDocument, listDocuments, type DocumentDetail, type DocumentFailure } from "./documents.js";
+import type { StoreRootKind } from "./store-roots.js";
 import { isPlainObject } from "./coordination-write.js";
-import { parseCompassFrontmatterText, validateCompassFrontmatter } from "./iteration.js";
+import { parseDocumentFrontmatter } from "./document-frontmatter.js";
+import { validateCompassFrontmatter } from "./iteration.js";
 import { readExecutionState, type ExecutionState } from "./execution-store.js";
 import { rowPlanId, validatePlanRow, validateWorkflowEntry, type PlanRow } from "./status.js";
 import { resolveCurrentAuthority } from "./store-read.js";
@@ -55,7 +21,7 @@ import {
 } from "./workflow.js";
 /** Projection payload/format version (contract §5). A bump invalidates every
  * published generation: the refresh discards the old rows and rebuilds. */
-export const PROJECTION_FORMAT_VERSION = 3;
+export const PROJECTION_FORMAT_VERSION = 4;
 
 /** Root execution source, resolved under the harness root. */
 
@@ -72,9 +38,6 @@ export type ProjectionSourceKind = "root" | "workflow" | "compass";
  * payload). `reason` is the source state for a failed read, `changed-during-read`
  * when the observed bytes moved while the capture was being validated, or
  * `source-changing` when the source set itself moved before publication.
- * A diagnostic whose `sourceKey` is the reserved `catalog` reports a moving
- * catalog revision (the catalog is a projection input tracked by revision
- * rather than by bytes).
  */
 export type SourceDiagnostic = { sourceKey: string; reason: string; message: string };
 
@@ -83,12 +46,11 @@ export type SourceDiagnostic = { sourceKey: string; reason: string; message: str
 export type ProjectionSourceDigest = {
   sourceKey: string;
   kind: ProjectionSourceKind;
-  rootKind: CatalogRootKind;
+  rootKind: StoreRootKind;
   relativePath: string;
   sha256: string | null;
   state: ProjectionSourceState;
   diagnostic: string | null;
-  /** Root/catalog-declared, versus a retained historical location. */
   declared: boolean;
 };
 
@@ -116,8 +78,7 @@ export type ProjectedPlan = {
   /** The workflow phase this row ran under -- the JSON has no per-row phase. */
   phase: string | null;
   doneAt: string | null;
-  /** Frozen catalog input revision the row was prepared against, if pinned. */
-  catalogPinRevision: number | null;
+  inputPinCommit: string | null;
 };
 
 export type ProjectedLease = {
@@ -153,14 +114,11 @@ export type ProjectionRows = {
  * `blocked` means at least one source problem makes this capture unpublishable;
  * `rows` then holds only the sources that were read cleanly.
  *
- * The two revisions are carried INDEPENDENTLY: `executionRevision` is the
- * execution store's own counter, and `catalogRevision` belongs to the
- * collaboration store (null when that optional input was unreadable). Neither
- * is a shared cross-file stamp.
+ * `executionRevision` is the execution store's own counter and the only CAS
+ * this capture claims.
  */
 export type ProjectionCapture = {
   formatVersion: number;
-  catalogRevision: number | null;
   executionRevision: number | null;
   sources: ProjectionSourceDigest[];
   rows: ProjectionRows;
@@ -215,35 +173,11 @@ export class ProjectionError extends Error {
 // ---------------------------------------------------------------------------
 
 
-type SourceSpec = { source: "database"; sourceKey: string; kind: ProjectionSourceKind; rootKind: CatalogRootKind; relativePath: string; declared: boolean };
-
-/** A compass document is still read as a FILE (compasses stay Markdown on disk). */
-type CompassSourceSpec = { sourceKey: string; kind: ProjectionSourceKind; rootKind: CatalogRootKind; relativePath: string; absolutePath: string; declared: boolean };
-type CompassSourceRead = { state: ProjectionSourceState; sha256: string | null; content: string | null; diagnostic: string | null };
-
-/** Read one compass document's bytes and classify the outcome. */
-function readCompassSource(spec: CompassSourceSpec): CompassSourceRead {
-  let content: string;
-  try {
-    content = readFileSync(spec.absolutePath, "utf8");
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code ?? "";
-    if (code === "ENOENT" || code === "ENOTDIR") {
-      return { state: "missing", sha256: null, content: null, diagnostic: `missing: no file at ${spec.relativePath}` };
-    }
-    return {
-      state: "inaccessible",
-      sha256: null,
-      content: null,
-      diagnostic: `inaccessible: read refused (${code === "" ? "unknown" : code}) at ${spec.relativePath}`,
-    };
-  }
-  return { state: "ok", sha256: createHash("sha256").update(content, "utf8").digest("hex"), content, diagnostic: null };
-}
+type SourceSpec = { sourceKey: string; kind: ProjectionSourceKind; rootKind: StoreRootKind; relativePath: string; declared: boolean };
 
 /** Canonical source key: `<kind>:<root_kind>:<relative path>`. Stable across
  * refreshes and independent of where the root happens to be mounted. */
-function sourceKeyOf(kind: ProjectionSourceKind, rootKind: CatalogRootKind, relativePath: string): string {
+function sourceKeyOf(kind: ProjectionSourceKind, rootKind: StoreRootKind, relativePath: string): string {
   return `${kind}:${rootKind}:${relativePath}`;
 }
 
@@ -251,191 +185,19 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-/** Root-kind guard for values read back from the catalog binding table. */
-const CATALOG_ROOT_KINDS: Record<string, true> = {
-  repository: true,
-  harness: true,
-  plans: true,
-  iterations: true,
-  specs: true,
-  knowledge: true,
-  projects: true,
-};
-
-function asCatalogRootKind(value: unknown): CatalogRootKind | null {
-  return typeof value === "string" && CATALOG_ROOT_KINDS[value] === true ? (value as CatalogRootKind) : null;
-}
-
-/** Lifecycle guard for a catalog owner read back from the store; an unknown
- *  value degrades to `active`, the required (non-historical) arm. */
-const CATALOG_LIFECYCLES: Record<string, true> = { active: true, archived: true, superseded: true };
-
-function asCatalogLifecycle(value: unknown): CatalogLifecycle {
-  return typeof value === "string" && CATALOG_LIFECYCLES[value] === true ? (value as CatalogLifecycle) : "active";
-}
-
-type CatalogInputs = {
-  catalogRevision: number | null;
-  executionRevision: number | null;
-  bindings: Array<{ workflowId: string; rootKind: CatalogRootKind; relativePath: string }>;
-  compassDocs: Array<{
-    iterationId: string;
-    /** The owner iteration's catalog lifecycle: a positively historical owner
-     *  (archived/superseded) does not require its compass to still exist. */
-    lifecycle: CatalogLifecycle;
-    rootKind: CatalogRootKind;
-    relativePath: string;
-  }>;
-  unavailable: { code: string; message: string } | null;
-};
-
-type CatalogDocumentRow = { id: string; rootKind: CatalogRootKind; relativePath: string; documentKind: string; lifecycle: string; revision: number };
-
-function catalogRefusalCode(error: unknown): string {
-  if (typeof error === "object" && error !== null && "code" in error) {
-    const { code } = error;
-    if (typeof code === "string" && code !== "") return code;
-  }
-  return "store.authority-unreadable";
-}
-
-async function readCatalogInputs(context: StoreContext): Promise<CatalogInputs> {
-  const empty: CatalogInputs = { catalogRevision: null, executionRevision: null, bindings: [], compassDocs: [], unavailable: null };
-
-  let catalog: { catalogRevision: number; documents: CatalogDocumentRow[]; links: Array<Record<string, unknown>>; owners: Array<Record<string, unknown>> };
-  try {
-    const handle = await openStore(context, "read");
-    try {
-      const db = handle.db;
-      db.exec("begin deferred");
-      const meta = db.prepare("select catalog_revision from store_meta where id = 1").get() as
-        | { catalog_revision?: unknown }
-        | undefined;
-      if (typeof meta?.catalog_revision !== "number") {
-        return { ...empty, unavailable: { code: "store.corrupt", message: "the store has no readable catalog revision" } };
-      }
-      const documents = (
-        db
-          .prepare(
-            "select id, root_kind, relative_path, document_kind, lifecycle, revision from catalog_entities " +
-              "where kind = 'document' and document_kind = 'compass'",
-          )
-          .all() as Array<Record<string, unknown>>
-      ).flatMap((row) => {
-        const id = text(row.id);
-        const rootKind = asCatalogRootKind(row.root_kind);
-        const relativePath = text(row.relative_path);
-        const documentKind = text(row.document_kind);
-        if (id === null || rootKind === null || relativePath === null || documentKind === null) return [];
-        return [
-          {
-            id,
-            rootKind,
-            relativePath,
-            documentKind,
-            lifecycle: text(row.lifecycle) ?? "active",
-            revision: typeof row.revision === "number" ? row.revision : 0,
-          } satisfies CatalogDocumentRow,
-        ];
-      });
-      const links = db
-        .prepare("select from_kind, from_id, to_kind, to_id from catalog_links where relation = 'documents'")
-        .all() as Array<Record<string, unknown>>;
-      const owners = db
-        .prepare("select id, lifecycle from catalog_entities where kind = 'iteration'")
-        .all() as Array<Record<string, unknown>>;
-      db.exec("commit");
-      catalog = { catalogRevision: meta.catalog_revision, documents, links, owners };
-    } finally {
-      handle.close();
-    }
-  } catch (error) {
-    const code = catalogRefusalCode(error);
-    return { ...empty, unavailable: { code, message: `catalog store unavailable (${code})` } };
-  }
-
-  const executionFacts = await readExecutionBindings(context);
-  const bindings = executionFacts.bindings;
-  const byId = new Map(catalog.documents.map((doc) => [doc.id, doc]));
-  const pick = (ownerId: string): CatalogDocumentRow | null => {
-    const candidates = catalog.links
-      .filter(
-        (link) =>
-          link.from_kind === "iteration" &&
-          link.from_id === ownerId &&
-          link.to_kind === "document" &&
-          typeof link.to_id === "string",
-      )
-      .map((link) => byId.get(link.to_id as string))
-      .filter((doc): doc is CatalogDocumentRow => doc !== undefined)
-      .sort((a, b) => {
-        if (a.lifecycle !== b.lifecycle) return a.lifecycle === "active" ? -1 : 1;
-        if (a.revision !== b.revision) return b.revision - a.revision;
-        return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-      });
-    return candidates[0] ?? null;
-  };
-
-  const compassDocs: CatalogInputs["compassDocs"] = [];
-  for (const owner of catalog.owners) {
-    const ownerId = text(owner.id);
-    if (ownerId === null) continue;
-    const doc = pick(ownerId);
-    if (doc !== null) {
-      compassDocs.push({
-        iterationId: ownerId,
-        lifecycle: asCatalogLifecycle(owner.lifecycle),
-        rootKind: doc.rootKind,
-        relativePath: doc.relativePath,
-      });
-    }
-  }
-
-  return {
-    catalogRevision: catalog.catalogRevision,
-    executionRevision: executionFacts.revision,
-    bindings,
-    compassDocs,
-    unavailable: null,
-  };
-}
-
-async function readExecutionBindings(
-  context: StoreContext,
-): Promise<{ bindings: CatalogInputs["bindings"]; revision: number | null }> {
+async function readExecutionRevision(context: StoreContext): Promise<number | null> {
   const handle = await openStore(context, "read");
   try {
-    handle.db.exec("begin deferred");
-    try {
-      const bindings = (
-        handle.db
-          .prepare(
-            "select workflow_id, workflow_root_kind, workflow_relative_path from catalog_execution_bindings order by workflow_id asc",
-          )
-          .all() as Array<Record<string, unknown>>
-      ).flatMap((row) => {
-        const workflowId = text(row.workflow_id);
-        const rootKind = asCatalogRootKind(row.workflow_root_kind);
-        const relativePath = text(row.workflow_relative_path);
-        return workflowId !== null && rootKind !== null && relativePath !== null
-          ? [{ workflowId, rootKind, relativePath: relativePath.replace(/\/+$/, "") }]
-          : [];
-      });
-      const row = handle.db.prepare("select revision from store_meta where id = 1").get() as
-        | { revision?: unknown }
-        | undefined;
-      handle.db.exec("commit");
-      return { bindings, revision: typeof row?.revision === "number" ? row.revision : null };
-    } catch (error) {
-      try {
-        handle.db.exec("rollback");
-      } catch {
-      }
-      throw error;
-    }
+    const row = handle.db.prepare("select revision from store_meta where id = 1").get() as { revision?: unknown } | undefined;
+    return typeof row?.revision === "number" ? row.revision : null;
   } finally {
     handle.close();
   }
+}
+
+function iterationOf(path: string): string {
+  const parts = path.split("/");
+  return parts.length < 2 ? "" : (parts[parts.length - 2] as string);
 }
 
 // ---------------------------------------------------------------------------
@@ -448,13 +210,6 @@ async function readExecutionBindings(
  * every other violation refuses the source.
  * see docs/specs/architecture/store-authority.md
  */
-function bodyOf(content: string): string {
-  const lines = content.split(/\r?\n/);
-  if (lines[0]?.trim() !== "---") return content;
-  const end = lines.indexOf("---", 1);
-  return end === -1 ? "" : lines.slice(end + 1).join("\n");
-}
-
 /** Body text of a `## <heading>` section (up to the next `##` heading). */
 function sectionText(body: string, heading: string): string | null {
   const lines = body.split(/\r?\n/);
@@ -505,16 +260,16 @@ function parseMilestoneTable(body: string): Array<{ milestone: string; target: s
   return rows;
 }
 
-function deriveCompass(iterationId: string, content: string, relativePath: string): ProjectedCompass | { diagnostic: string } {
+function deriveCompass(iterationId: string, document: DocumentDetail): ProjectedCompass | { diagnostic: string } {
   let frontmatter: Record<string, unknown>;
   try {
-    frontmatter = parseCompassFrontmatterText(content, relativePath);
+    frontmatter = parseDocumentFrontmatter(document.frontmatterText, document.path, "flat");
   } catch {
     return { diagnostic: "invalid: compass frontmatter is not parseable" };
   }
   const gate = validateCompassFrontmatter(frontmatter);
   if (!gate.ok) return { diagnostic: `invalid: ${gate.violations.map((violation) => violation.code).join(", ")}` };
-  const body = bodyOf(content);
+  const body = document.body;
   return {
     iterationId,
     summary: firstParagraph(body),
@@ -540,6 +295,9 @@ function deriveCompass(iterationId: string, content: string, relativePath: strin
  * Read, validate and fingerprint the whole source set without writing
  * anything. Source I/O happens here, outside publication's transaction; the
  * fingerprint is recorded provenance, not a publication re-verification gate.
+ * A compass is discovered under the iterations root AND read through each
+ * actively registered iteration's recorded `compass_ref`, which may name a file
+ * that root does not walk.
  */
 export async function captureProjectionSources(context: StoreContext): Promise<ProjectionCapture> {
   // The ACTIVE execution DB is the only execution-SOURCE authority; the retired
@@ -555,21 +313,7 @@ function safeExecutionAuthorityError(error: unknown): string {
 }
 
 async function captureExecutionProjectionSources(context: StoreContext): Promise<ProjectionCapture> {
-  const inputs = await readCatalogInputs(context);
-  const capturedExecutionRevision = inputs.executionRevision;
-  if (inputs.unavailable !== null) {
-    const sources: ProjectionSourceDigest[] = [];
-    return {
-      formatVersion: PROJECTION_FORMAT_VERSION,
-      catalogRevision: null,
-      executionRevision: capturedExecutionRevision,
-      sources,
-      rows: { workflows: [], plans: [], leases: [], compasses: [] },
-      diagnostics: [{ sourceKey: "catalog", reason: "inaccessible", message: inputs.unavailable.message }],
-      sourceSetHash: computeSourceSetHash(null, sources),
-      blocked: true,
-    };
-  }
+  const capturedExecutionRevision = await readExecutionRevision(context);
   let servedGraph: ExecutionState;
   try {
     servedGraph = (await readExecutionState(context)).data;
@@ -580,12 +324,11 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
     const rows: ProjectionRows = { workflows: [], plans: [], leases: [], compasses: [] };
     return {
       formatVersion: PROJECTION_FORMAT_VERSION,
-      catalogRevision: inputs.catalogRevision,
       executionRevision: capturedExecutionRevision,
       sources,
       rows,
       diagnostics: [{ sourceKey, reason: "invalid", message }],
-      sourceSetHash: computeSourceSetHash(inputs.catalogRevision, sources),
+      sourceSetHash: computeSourceSetHash(sources),
       blocked: true,
     };
   }
@@ -595,17 +338,17 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
     const sources: ProjectionSourceDigest[] = [];
     const diagnostics: SourceDiagnostic[] = [];
     const rows: ProjectionRows = { workflows: [], plans: [], leases: [], compasses: [] };
-    const recordInvalid = (sourceSpec: Extract<SourceSpec, { source: "database" }>, content: string, message: string, readState: "ok" | "invalid" = "ok"): void => {
+    const recordInvalid = (sourceSpec: SourceSpec, content: string, message: string, readState: "ok" | "invalid" = "ok"): void => {
       const sha256 = readState === "invalid" ? null : createHash("sha256").update(content, "utf8").digest("hex");
       sources.push({ sourceKey: sourceSpec.sourceKey, kind: sourceSpec.kind, rootKind: sourceSpec.rootKind, relativePath: sourceSpec.relativePath, sha256, state: "invalid", diagnostic: message, declared: true });
       diagnostics.push({ sourceKey: sourceSpec.sourceKey, reason: "invalid", message });
     };
-    const record = (sourceSpec: Extract<SourceSpec, { source: "database" }>, content: string, shaText = content): void => {
+    const record = (sourceSpec: SourceSpec, content: string, shaText = content): void => {
       const sha256 = createHash("sha256").update(shaText, "utf8").digest("hex");
       sources.push({ sourceKey: sourceSpec.sourceKey, kind: sourceSpec.kind, rootKind: sourceSpec.rootKind, relativePath: sourceSpec.relativePath, sha256, state: "ok", diagnostic: null, declared: sourceSpec.declared });
     };
-    const spec = (kind: ProjectionSourceKind, rel: string): Extract<SourceSpec, { source: "database" }> => ({
-      source: "database", sourceKey: sourceKeyOf(kind, "harness", rel), kind, rootKind: "harness", relativePath: rel, declared: true,
+    const spec = (kind: ProjectionSourceKind, rel: string): SourceSpec => ({
+      sourceKey: sourceKeyOf(kind, "harness", rel), kind, rootKind: "harness", relativePath: rel, declared: true,
     });
     const registry = db.prepare("select workflow_id, entry_json from execution_registry order by workflow_id").all() as Array<{ workflow_id: string; entry_json: string }>;
     const registrySpec = spec("root", "execution/registry");
@@ -795,16 +538,12 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
         recordInvalid(sourceSpec, `${row.state_json}\u0000${row.coordination_json}`, "invalid: served plan is missing from the execution authority graph");
         continue;
       }
-      const pinRevision = authorityPlanView.frozenInput?.entity_revision ?? (isPlainObject(planState.metadata) && isPlainObject(planState.metadata.catalog_pin) ? planState.metadata.catalog_pin.entity_revision : null);
+      const inputPinCommit = authorityPlanView.frozenInput?.commit ?? null;
       record(sourceSpec, `${row.state_json}\u0000${row.coordination_json}`, `${row.state_json}\u0000${row.coordination_json}`);
       const mappedCoordination = authorityPlanView.coordination;
       const progressSummary = isPlainObject(mappedCoordination) && isPlainObject(mappedCoordination.progress) ? mappedCoordination.progress.summary : null;
-      rows.plans.push({ workflowId: row.workflow_id, planId, status: text(authorityPlanView.plan.status), progress: text(progressSummary), phase: workflowPhases.get(row.workflow_id) ?? null, doneAt: text(authorityPlanView.plan.done_at), catalogPinRevision: typeof pinRevision === "number" ? pinRevision : null });
+      rows.plans.push({ workflowId: row.workflow_id, planId, status: text(authorityPlanView.plan.status), progress: text(progressSummary), phase: workflowPhases.get(row.workflow_id) ?? null, doneAt: text(authorityPlanView.plan.done_at), inputPinCommit });
     }
-    // Positive lifecycle evidence for a compass owner comes from rows this
-    // capture already projected: catalog lifecycle, the authoritative registry,
-    // and the terminal iteration workflows the served graph still carries. Mere
-    // absence from the registry is never evidence.
     const registeredIterations = new Set(
       rows.workflows
         .filter((workflow) => workflow.type === "iteration" && workflow.activeRegistration)
@@ -820,32 +559,90 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
         )
         .map((workflow) => workflow.id),
     );
-    // Historical = not actively registered AND (catalog archived/superseded OR a
-    // terminal iteration workflow). Unknown or not-yet-executing owners stay required.
-    const historicalIteration = (iterationId: string, lifecycle: CatalogLifecycle): boolean =>
+    const historicalIteration = (iterationId: string, lifecycle: string | undefined): boolean =>
       !registeredIterations.has(iterationId) &&
       (lifecycle === "archived" || lifecycle === "superseded" || terminalIterations.has(iterationId));
-    for (const doc of inputs.compassDocs) {
-      const fspec: CompassSourceSpec = { sourceKey: sourceKeyOf("compass", doc.rootKind, doc.relativePath), kind: "compass", rootKind: doc.rootKind, relativePath: doc.relativePath, absolutePath: join(catalogRootDir(context, doc.rootKind), doc.relativePath), declared: true };
-      const read = readCompassSource(fspec);
-      if (read.state !== "ok" || read.content === null) {
-        // A positively historical iteration whose compass is simply gone is not a
-        // current failure and must not block publication. Invalid/inaccessible
-        // documents stay errors even for a historical iteration.
-        if (read.state === "missing" && historicalIteration(doc.iterationId, doc.lifecycle)) continue;
-        sources.push({ sourceKey: fspec.sourceKey, kind: "compass", rootKind: fspec.rootKind, relativePath: fspec.relativePath, sha256: read.sha256, state: read.state, diagnostic: read.diagnostic, declared: true });
-        diagnostics.push({ sourceKey: fspec.sourceKey, reason: read.state, message: read.diagnostic ?? "compass unavailable" });
-        continue;
-      }
-      const parsed = deriveCompass(doc.iterationId, read.content, doc.relativePath);
-      if ("diagnostic" in parsed) {
-        sources.push({ sourceKey: fspec.sourceKey, kind: "compass", rootKind: fspec.rootKind, relativePath: fspec.relativePath, sha256: read.sha256, state: "invalid", diagnostic: parsed.diagnostic, declared: true });
-        diagnostics.push({ sourceKey: fspec.sourceKey, reason: "invalid", message: parsed.diagnostic });
-        continue;
-      }
-      rows.compasses.push(parsed);
-      sources.push({ sourceKey: fspec.sourceKey, kind: "compass", rootKind: fspec.rootKind, relativePath: fspec.relativePath, sha256: read.sha256, state: "ok", diagnostic: null, declared: true });
+    const compassRootKind: StoreRootKind = "iterations";
+    const compassFailures: DocumentFailure[] = [];
+    const compassDocuments = listDocuments(context, {
+      rootKinds: ["iterations"],
+      onFailure: (failure) => compassFailures.push(failure),
+    });
+    for (const failure of compassFailures) {
+      const sourceKey = sourceKeyOf("compass", compassRootKind, failure.path);
+      const message = `${failure.code}: ${failure.message}`;
+      sources.push({ sourceKey, kind: "compass", rootKind: compassRootKind, relativePath: failure.path, sha256: null, state: "inaccessible", diagnostic: message, declared: true });
+      diagnostics.push({ sourceKey, reason: "inaccessible", message });
     }
+    // see docs/knowledge/architecture-patterns/stored-authority-pointer-traps.md
+    const registeredCompassRefs = new Map<string, string>();
+    for (const iterationId of registeredIterations) {
+      const compassRef = text(servedWorkflowById.get(iterationId)?.state.compass_ref);
+      if (compassRef !== null) registeredCompassRefs.set(iterationId, compassRef);
+    }
+    const discoveredCompassPaths = new Set<string>();
+    const discoveredCompasses: ProjectedCompass[] = [];
+    for (const document of compassDocuments) {
+      if (document.documentKind !== "compass") continue;
+      const iterationId = document.iterationId ?? iterationOf(document.path);
+      discoveredCompassPaths.add(document.path);
+      const sourceKey = sourceKeyOf("compass", compassRootKind, document.path);
+      const baseSource = { sourceKey, kind: "compass" as const, rootKind: compassRootKind, relativePath: document.path, declared: true };
+      let detail: DocumentDetail;
+      try {
+        detail = getDocument(context, { rootKind: document.rootKind, path: document.path });
+      } catch (error) {
+        if (error instanceof DocumentError && error.code === "document.missing" && historicalIteration(iterationId, document.lifecycle)) continue;
+        const code = error instanceof DocumentError ? error.code : "document.unreadable";
+        const diagnostic = `${code}: ${error instanceof Error ? error.message : String(error)}`;
+        sources.push({ ...baseSource, sha256: document.sha256, state: "inaccessible", diagnostic });
+        diagnostics.push({ sourceKey, reason: "inaccessible", message: diagnostic });
+        continue;
+      }
+      const parsed = deriveCompass(iterationId, detail);
+      if ("diagnostic" in parsed) {
+        sources.push({ ...baseSource, sha256: detail.sha256, state: "invalid", diagnostic: parsed.diagnostic });
+        diagnostics.push({ sourceKey, reason: "invalid", message: parsed.diagnostic });
+        continue;
+      }
+      discoveredCompasses.push(parsed);
+      sources.push({ ...baseSource, sha256: detail.sha256, state: "ok", diagnostic: null });
+    }
+    const registeredCompasses: ProjectedCompass[] = [];
+    for (const [iterationId, compassRef] of registeredCompassRefs) {
+      const sourceKey = sourceKeyOf("compass", compassRootKind, compassRef);
+      const baseSource = { sourceKey, kind: "compass" as const, rootKind: compassRootKind, relativePath: compassRef, declared: true };
+      let detail: DocumentDetail;
+      try {
+        detail = getDocument(context, { rootKind: compassRootKind, path: compassRef, declared: true });
+      } catch (error) {
+        const code = error instanceof DocumentError ? error.code : "document.unreadable";
+        const diagnostic = `${code}: ${error instanceof Error ? error.message : String(error)}`;
+        sources.push({ ...baseSource, sha256: null, state: "inaccessible", diagnostic });
+        diagnostics.push({ sourceKey, reason: "inaccessible", message: diagnostic });
+        continue;
+      }
+      if (detail.iterationId !== iterationId) {
+        const diagnostic = `invalid: the registered compass declares ${detail.iterationId ?? "no iteration_id"}, not ${iterationId}`;
+        sources.push({ ...baseSource, sha256: detail.sha256, state: "invalid", diagnostic });
+        diagnostics.push({ sourceKey, reason: "invalid", message: diagnostic });
+        continue;
+      }
+      const parsed = deriveCompass(iterationId, detail);
+      if ("diagnostic" in parsed) {
+        sources.push({ ...baseSource, sha256: detail.sha256, state: "invalid", diagnostic: parsed.diagnostic });
+        diagnostics.push({ sourceKey, reason: "invalid", message: parsed.diagnostic });
+        continue;
+      }
+      registeredCompasses.push(parsed);
+      if (!discoveredCompassPaths.has(detail.path)) {
+        sources.push({ ...baseSource, sha256: detail.sha256, state: "ok", diagnostic: null });
+      }
+    }
+    rows.compasses.push(
+      ...registeredCompasses,
+      ...discoveredCompasses.filter((compass) => !registeredCompassRefs.has(compass.iterationId)),
+    );
     const integrationLeases = servedWorkflowIds.length === 0
       ? []
       : selectWhereIn<{ workflow_id: string; lease_json: string }>(
@@ -874,20 +671,19 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
       rows.leases.push({ workflowId: row.workflow_id, planId: text(mappedLease.plan_id) ?? "", kind: "integration-merge", holder: text(mappedLease.holder), worktreePath: null, expiresAt: text(mappedLease.expires_at) });
     }
     sources.sort((a,b) => a.sourceKey.localeCompare(b.sourceKey));
-    const sourceSetHash = computeSourceSetHash(inputs.catalogRevision, sources);
-    return { formatVersion: PROJECTION_FORMAT_VERSION, catalogRevision: inputs.catalogRevision, executionRevision: capturedExecutionRevision, sources, rows, diagnostics, sourceSetHash, blocked: diagnostics.length > 0 };
+    const sourceSetHash = computeSourceSetHash(sources);
+    return { formatVersion: PROJECTION_FORMAT_VERSION, executionRevision: capturedExecutionRevision, sources, rows, diagnostics, sourceSetHash, blocked: diagnostics.length > 0 };
   } finally {
     handle.close();
   }
 }
 
-function computeSourceSetHash(catalogRevision: number | null, sources: ProjectionSourceDigest[]): string {
+function computeSourceSetHash(sources: ProjectionSourceDigest[]): string {
   const tuples = sources
     .map((source) => [source.sourceKey, source.state, source.sha256 ?? "-"].join("\u0000"))
     .sort();
   const payload = [
     `projection-format:${PROJECTION_FORMAT_VERSION}`,
-    `catalog-revision:${catalogRevision ?? "unobserved"}`,
     ...tuples,
   ].join("\n");
   return createHash("sha256").update(payload, "utf8").digest("hex");
@@ -908,7 +704,7 @@ type ProjectionMetaRow = {
 
 type SourceFingerprint = { sourceKey: string; state: string; sha256: string | null };
 
-type Movement = { kind: "catalog" } | { kind: "sources"; keys: readonly string[] };
+type Movement = { keys: readonly string[] };
 type PublishAttempt = { kind: "report"; report: RefreshReport } | { kind: "source-stale"; movement: Movement };
 const PROJECTION_TABLES: readonly string[] = [
   "projection_sources",
@@ -1031,6 +827,7 @@ const PROJECTION_RENDERS: ReadonlyArray<{
         updated_at: workflow.updatedAt,
         branch_base: workflow.branchBase,
         branch_source: workflow.branchSource,
+        branch_integration: null,
         branch_target: workflow.branchTarget,
         active_registration: workflow.activeRegistration ? 1 : 0,
       })),
@@ -1046,7 +843,7 @@ const PROJECTION_RENDERS: ReadonlyArray<{
         progress: plan.progress,
         phase: plan.phase,
         done_at: plan.doneAt,
-        catalog_pin_revision: plan.catalogPinRevision,
+        input_pin_commit: plan.inputPinCommit,
       })),
   },
   {
@@ -1179,7 +976,7 @@ function insertGeneration(db: StoreDb, generation: number, capture: ProjectionCa
     );
   }
   const planStatement = db.prepare(
-    "insert into projection_plans(generation, workflow_id, plan_id, status, progress, phase, done_at, catalog_pin_revision) " +
+    "insert into projection_plans(generation, workflow_id, plan_id, status, progress, phase, done_at, input_pin_commit) " +
       "values (?, ?, ?, ?, ?, ?, ?, ?)",
   );
   for (const plan of capture.rows.plans) {
@@ -1191,7 +988,7 @@ function insertGeneration(db: StoreDb, generation: number, capture: ProjectionCa
       plan.progress,
       plan.phase,
       plan.doneAt,
-      plan.catalogPinRevision,
+      plan.inputPinCommit,
     );
   }
   const leaseStatement = db.prepare(
@@ -1294,31 +1091,19 @@ function recordRetainedHealth(
   }
 }
 
-/**
- * Diagnostics for a capture whose numeric catalog revision lost the race.
- * `null` movement means the capture simply could not be read; the capture's
- * own diagnostics already say why, and no movement is invented.
- */
 function movementDiagnostics(movement: Movement | null, attempts: number): SourceDiagnostic[] {
   if (movement === null) return [];
-  if (movement.kind === "sources") {
-    return movement.keys.map((sourceKey) => ({
-      sourceKey,
-      reason: "source-changing",
-      message: `the execution authority or numeric store revision moved while publishing (${attempts} capture attempt(s)); capture again against current authority`,
-    }));
-  }
-  return [{
-    sourceKey: "catalog",
+  return movement.keys.map((sourceKey) => ({
+    sourceKey,
     reason: "source-changing",
-    message: `the catalog revision moved while publishing (${attempts} capture attempt(s)); retry when catalog writers are idle`,
-  }];
+    message: `the execution authority or numeric store revision moved while publishing (${attempts} capture attempt(s)); capture again against current authority`,
+  }));
 }
 
 /**
  * Insert the replacement generation and flip the current one inside ONE short
- * write transaction. The numeric catalog revision is checked inside that
- * transaction because compass paths and pin revisions depend on it.
+ * write transaction. The execution revision is checked inside that transaction
+ * because the projected rows are rendered from it.
  *
  * An unchanged source set over a published generation that still holds exactly
  * the rows this capture would write is adopted without a write: the recorded
@@ -1326,7 +1111,7 @@ function movementDiagnostics(movement: Movement | null, attempts: number): Sourc
  * what authorizes the skip — a partially deleted table or a wrong stored value
  * is rebuilt instead of served. The identity is the §5 source fingerprint plus
  * the §5 row render, which cover every input the derived rows are rendered from
- * (shortcut: the frozen catalog pin is re-selected in the same transaction that
+ * (shortcut: the frozen input pin is re-selected in the same transaction that
  * rewrites the plan row, itself a source. upgrade: select the pin on its own,
  * if one ever moves alone).
  */
@@ -1402,11 +1187,9 @@ function assertCaptureShape(capture: ProjectionCapture): void {
     invalid("capture must carry sources and diagnostics arrays");
   }
   if (!isPlainObject(capture.rows)) invalid("capture must carry projected rows");
-  for (const field of ["catalogRevision", "executionRevision"] as const) {
-    const value = capture[field];
-    if (value !== null && (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)) {
-      invalid(`capture.${field} must be a nonnegative integer or null`);
-    }
+  const executionRevision = capture.executionRevision;
+  if (executionRevision !== null && (typeof executionRevision !== "number" || !Number.isSafeInteger(executionRevision) || executionRevision < 0)) {
+    invalid("capture.executionRevision must be a nonnegative integer or null");
   }
   if (typeof capture.sourceSetHash !== "string" || !/^[0-9a-f]{64}$/.test(capture.sourceSetHash)) {
     invalid("capture.sourceSetHash must be a SHA-256 hex digest");
@@ -1432,35 +1215,7 @@ function selectWhereIn<T>(db: StoreDb, sql: (placeholders: string) => string, id
   return rows;
 }
 
-async function currentCatalogRevision(context: StoreContext): Promise<number | null> {
-  try {
-    const handle = await openStore(context, "read");
-    try {
-      const row = handle.db.prepare("select catalog_revision from store_meta where id = 1").get() as
-        | { catalog_revision?: unknown }
-        | undefined;
-      return typeof row?.catalog_revision === "number" ? row.catalog_revision : null;
-    } finally {
-      handle.close();
-    }
-  } catch {
-    return null;
-  }
-}
-
 async function attemptPublication(context: StoreContext, capture: ProjectionCapture, attempts: number): Promise<PublishAttempt> {
-  // The two source revisions are validated INDEPENDENTLY and outside any write
-  // transaction: the collaboration catalog is checked on its own connection
-  // before the execution write transaction opens (a cross-file read inside
-  // that transaction would be the mixed-handle assumption this cutover
-  // removed), and the execution revision is checked inside it.
-  // shortcut: a catalog write between this check and the execution commit can
-  // publish a projection one refresh behind; disposable projection rows are
-  // never authority and the next read re-captures. upgrade: refresh on every
-  // catalog mutation.
-  if (capture.catalogRevision !== null && (await currentCatalogRevision(context)) !== capture.catalogRevision) {
-    return { kind: "source-stale", movement: { kind: "catalog" } };
-  }
   const handle = await openStore(context, "write");
   const db = handle.db;
   try {
@@ -1475,14 +1230,14 @@ async function attemptPublication(context: StoreContext, capture: ProjectionCapt
         | undefined;
       if (authorityRow?.authority_state !== "active") {
         db.exec("rollback");
-        return { kind: "source-stale", movement: { kind: "sources", keys: ["root:harness:execution/authority"] } };
+        return { kind: "source-stale", movement: { keys: ["root:harness:execution/authority"] } };
       }
     }
     if (capture.executionRevision !== null) {
       const storeRevision = db.prepare("select revision from store_meta where id = 1").get() as { revision: number };
       if (storeRevision.revision !== capture.executionRevision) {
         db.exec("rollback");
-        return { kind: "source-stale", movement: { kind: "sources", keys: ["root:harness:execution/store-revision"] } };
+        return { kind: "source-stale", movement: { keys: ["root:harness:execution/store-revision"] } };
       }
     }
     const report = capture.blocked
@@ -1500,7 +1255,7 @@ async function attemptPublication(context: StoreContext, capture: ProjectionCapt
 
 /**
  * Publish one explicitly captured source snapshot. Its recorded content
- * digests do not gate publication; the numeric catalog revision still does.
+ * digests do not gate publication; the execution revision still does.
  */
 export async function publishProjectionCapture(context: StoreContext, capture: ProjectionCapture): Promise<RefreshReport> {
   assertCaptureShape(capture);
@@ -1508,24 +1263,47 @@ export async function publishProjectionCapture(context: StoreContext, capture: P
   if (attempt.kind === "source-stale") {
     throw new ProjectionError(
       "projection.source-stale",
-      `The ${attempt.movement.kind === "catalog" ? "numeric catalog revision" : "execution authority or numeric store revision"} moved after capture. Nothing was published; capture again before publishing.`,
+      "The execution authority or numeric store revision moved after capture. Nothing was published; capture again before publishing.",
     );
   }
   return attempt.report;
 }
 
+function documentSourceSet(capture: ProjectionCapture): string {
+  return JSON.stringify(
+    capture.sources.filter((source) => source.kind === "compass").map((source) => [source.sourceKey, source.sha256, source.state]),
+  );
+}
+
 /**
- * Capture, publish, and retry once if the numeric catalog revision moved.
+ * Re-read the corpus right before publication and take the newer answer when
+ * the document source set moved. Publishing the older set would report
+ * `current` while omitting a document that exists.
+ *
+ * simplify: the confirmation is a read before the commit, not an atomic fence;
+ * a write landing between the two can still be missed until the next refresh
+ * sees it (accepted TOCTOU limit, bounded by the next projection read).
+ * upgrade: publication moves into a single transaction over the corpus read.
+ */
+async function confirmDocumentSources(context: StoreContext, capture: ProjectionCapture): Promise<ProjectionCapture> {
+  const confirmed = await captureProjectionSources(context);
+  return documentSourceSet(confirmed) === documentSourceSet(capture) ? capture : confirmed;
+}
+
+/**
+ * Capture, publish, and retry once if the execution revision moved.
  * Content digests never make a capture stale. Source problems are represented
  * in the report; unusable stores remain visible to the caller.
  */
 export async function refreshProjections(context: StoreContext, hooks: { beforePublish?(attempt: number): void | Promise<void> } = {}): Promise<RefreshReport> {
   let capture = await captureProjectionSources(context);
   await hooks.beforePublish?.(1);
+  capture = await confirmDocumentSources(context, capture);
   let attempt = await attemptPublication(context, capture, 1);
   if (attempt.kind === "source-stale") {
     capture = await captureProjectionSources(context);
     await hooks.beforePublish?.(2);
+    capture = await confirmDocumentSources(context, capture);
     attempt = await attemptPublication(context, capture, 2);
     if (attempt.kind === "source-stale") {
       const handle = await openStore(context, "write");

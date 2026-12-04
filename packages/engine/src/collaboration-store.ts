@@ -920,7 +920,81 @@ const COLLABORATION_REMOTE_BATCH_SCHEMA: Migration = {
   sql: COLLABORATION_REMOTE_BATCH_V9_SQL,
 };
 
-/** note: The lane's ordered migrations: v1 is immutable; v2, the v3 outbox, the v4 move ledger, the v5 route, v6, v7, the v8 catalog home and the v9 remote batch are appended. */
+/**
+ * see packages/engine/src/collaboration-store.ts - The catalog leaves the lane's ledgers. The v8
+ * rebuild dropped the catalog tables and the lane's counter, but the effect ledger and the
+ * publication ledger kept a catalog revision that no writer can supply any more. Both are
+ * rebuilt without it; their rows, phases and revisions cross unchanged. Every retained
+ * observation is invalidated in the same cut: a pre-cutover snapshot carries the catalog's
+ * project document, so no observation written before this version satisfies the current
+ * contract, and only a fresh re-observe may serve one as current.
+ */
+const COLLABORATION_CATALOG_FREE_V11_SQL = `
+create table collaboration_operations_catalog_free_stage(
+  key_space text not null check (key_space in ('standalone','composite')),
+  operation_id text not null,
+  execution_store_id text,
+  execution_epoch integer,
+  request_hash text not null,
+  result_json text not null,
+  collaboration_revision integer,
+  committed_at text not null,
+  check (
+    (key_space = 'standalone' and execution_store_id is null and execution_epoch is null
+      and collaboration_revision is null)
+    or (key_space = 'composite' and execution_store_id is not null and execution_epoch is not null
+      and collaboration_revision is not null)
+  )
+);
+insert into collaboration_operations_catalog_free_stage(
+  key_space, operation_id, execution_store_id, execution_epoch, request_hash, result_json, collaboration_revision,
+  committed_at
+)
+select key_space, operation_id, execution_store_id, execution_epoch, request_hash, result_json, collaboration_revision,
+       committed_at
+from collaboration_operations;
+drop table collaboration_operations;
+alter table collaboration_operations_catalog_free_stage rename to collaboration_operations;
+create unique index collaboration_operations_standalone
+  on collaboration_operations(operation_id) where key_space = 'standalone';
+create unique index collaboration_operations_composite
+  on collaboration_operations(execution_store_id, execution_epoch, operation_id) where key_space = 'composite';
+create table cutover_publications_catalog_free_stage(
+  manifest_id text primary key,
+  phase text not null check (phase in ('verified','source-fenced','active')),
+  source_store_id text not null,
+  source_epoch integer not null,
+  source_schema_version integer not null,
+  source_revision integer not null,
+  manifest_digest text not null,
+  target_store_id text not null,
+  target_epoch integer not null,
+  verified_at text not null,
+  fenced_at text,
+  activated_at text
+);
+insert into cutover_publications_catalog_free_stage(
+  manifest_id, phase, source_store_id, source_epoch, source_schema_version, source_revision, manifest_digest,
+  target_store_id, target_epoch, verified_at, fenced_at, activated_at
+)
+select manifest_id, phase, source_store_id, source_epoch, source_schema_version, source_revision, manifest_digest,
+       target_store_id, target_epoch, verified_at, fenced_at, activated_at
+from cutover_publications;
+drop table cutover_publications;
+alter table cutover_publications_catalog_free_stage rename to cutover_publications;
+update remote_observations
+  set revision = revision + 1, as_of = null, completeness = 'unavailable',
+      code = 'remote.reobserve-required', snapshot_json = null
+  where snapshot_json is not null;
+`;
+
+const COLLABORATION_CATALOG_FREE_SCHEMA: Migration = {
+  version: 11,
+  name: "collaboration-catalog-free",
+  sql: COLLABORATION_CATALOG_FREE_V11_SQL,
+};
+
+/** note: The lane's ordered migrations: v1 is immutable; v2, the v3 outbox, the v4 move ledger, the v5 route, v6, v7, the v8 catalog home, the v9 remote batch, the v10 batch state and the v11 catalog-free ledgers are appended. */
 export const COLLABORATION_MIGRATIONS: readonly Migration[] = [
   COLLABORATION_SCHEMA,
   COLLABORATION_REMOTE_SCHEMA,
@@ -932,6 +1006,7 @@ export const COLLABORATION_MIGRATIONS: readonly Migration[] = [
   COLLABORATION_CATALOG_HOME_SCHEMA,
   COLLABORATION_REMOTE_BATCH_SCHEMA,
   COLLABORATION_BATCH_STATE_SCHEMA,
+  COLLABORATION_CATALOG_FREE_SCHEMA,
 ];
 
 const COLLABORATION_REMOTE_TABLES: readonly string[] = [
@@ -1154,14 +1229,24 @@ const COLLABORATION_V8_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
-/** The current v10 inventory: v8 plus the batch table, its outbox membership column and the batch state. */
-export const COLLABORATION_CURRENT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+const COLLABORATION_V10_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ...COLLABORATION_V8_COLUMNS,
   remote_outbox: [...COLLABORATION_V8_COLUMNS.remote_outbox!, "batch_id", "migration_key"],
   remote_outbox_batches: [
     "batch_id", "attempt_id", "kind", "generation", "project_key", "origin_json", "observation_revision", "as_of",
     "item_count", "from_index", "admitted_at", "state",
   ],
+};
+
+/** The current v11 inventory: v10 with the two catalog revisions gone from the effect and publication ledgers. */
+export const COLLABORATION_CURRENT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+  ...COLLABORATION_V10_COLUMNS,
+  collaboration_operations: COLLABORATION_V1_COLUMNS.collaboration_operations!.filter(
+    (column) => column !== "catalog_revision",
+  ),
+  cutover_publications: COLLABORATION_V1_COLUMNS.cutover_publications!.filter(
+    (column) => column !== "source_catalog_revision",
+  ),
 };
 
 type ForeignKeyLayout = readonly (readonly [column: string, table: string, target: string])[];
@@ -1407,14 +1492,15 @@ const COLLABORATION_V1_TABLES: readonly string[] = COLLABORATION_V6_TABLES.filte
 );
 
 /**
- * The collaboration tables a combined source still holds, in dependency order
+ * The collaboration tables a combined source holds, in dependency order
  * (parents before children). The cutover copies exactly these rows into the
  * staged target and the source fence drops exactly these tables in reverse
- * order. The document catalog is NOT here: its tables are execution authority
- * in the same file and stay where they are. The lane-only names
- * (`collaboration_meta`, `collaboration_operations`, `cutover_publications`,
- * `schema_version`) have no combined-store counterpart and are created by the
- * staged initializer.
+ * order. `projects` is the one target-only member: a combined store has no
+ * project table, so its identity is converted once from the historical
+ * `catalog_project_identity_legacy` rows or the catalog's project rows. The
+ * lane-only names (`collaboration_meta`, `collaboration_operations`,
+ * `cutover_publications`, `schema_version`) have no combined-store counterpart
+ * and are created by the staged initializer.
  */
 export const COLLABORATION_CUTOVER_TABLES: readonly string[] = [
   "projects",
@@ -1433,12 +1519,10 @@ export const COLLABORATION_CUTOVER_TABLES: readonly string[] = [
 ];
 
 /**
- * invariant: The tables the source fence DROPS, parents-first. It is the copied set plus the
- * retired roadmap table, which still exists in a combined source (immutable execution-store
- * migration 6 creates it) but has no counterpart in the lane any more: its content is not carried
- * forward, so the fence removes it. `projects` is a lane-only table derived from the combined
- * source's catalog project rows, so it is never dropped. The catalog tables themselves are
- * deliberately absent: they are execution authority, never collaboration rows.
+ * invariant: The tables the source fence DROPS, parents-first. It is the copied set minus `projects`,
+ * which a combined source never holds (its identity was converted into the lane), plus the retired
+ * roadmap table: immutable execution-store migration 6 creates it, the lane has no counterpart, and
+ * its content is not carried forward, so the fence removes it.
  */
 export const COLLABORATION_SOURCE_DROP_TABLES: readonly string[] = [
   ...COLLABORATION_CUTOVER_TABLES.slice(1, 2),
@@ -1459,7 +1543,6 @@ export type CollaborationAuthority = CollaborationStamp &
     state: "staged" | "active";
     schemaVersion: number;
     revision: number;
-    catalogRevision: number;
   }>;
 
 /**
@@ -1513,7 +1596,6 @@ export type CollaborationObservation = Readonly<{ scope: CollaborationScope }> &
         asOf: string;
         authority: CollaborationStamp;
         revision: number;
-        catalogRevision: number;
         source?: "local" | "remote";
         selectorCommit?: string;
         generation?: number;
@@ -1524,7 +1606,6 @@ export type CollaborationObservation = Readonly<{ scope: CollaborationScope }> &
         asOf: string;
         authority: CollaborationStamp;
         revision: number;
-        catalogRevision: number;
         code: string;
         source?: "local" | "remote";
         selectorCommit?: string;
@@ -1566,7 +1647,6 @@ type CollaborationMeta = {
   state: "staged" | "active";
   epoch: number;
   revision: number;
-  catalogRevision: number;
 };
 
 function messageOf(error: unknown): string {
@@ -1739,6 +1819,11 @@ function assertCurrentSchema(db: StoreDb, dbPath: string): void {
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
 }
 
+function assertBatchStateSchema(db: StoreDb, dbPath: string): void {
+  assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_V10_COLUMNS, true);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
+}
+
 function assertRemoteCacheSchema(db: StoreDb, dbPath: string): void {
   assertInventory(db, dbPath, COLLABORATION_V2_TABLES, COLLABORATION_V2_COLUMNS, true);
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_V2);
@@ -1783,6 +1868,7 @@ function assertCatalogHomeSchema(db: StoreDb, dbPath: string): void {
 function assertVersionInventory(db: StoreDb, dbPath: string, version: number): void {
   const inventory = collaborationInventoryOf(version);
   if (inventory === COLLABORATION_CURRENT_COLUMNS) assertCurrentSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V10_COLUMNS) assertBatchStateSchema(db, dbPath);
   else if (inventory === COLLABORATION_V8_COLUMNS) assertCatalogHomeSchema(db, dbPath);
   else if (inventory === COLLABORATION_V7_COLUMNS) assertCatalogSourceSchema(db, dbPath);
   else if (inventory === COLLABORATION_V6_COLUMNS) assertMilestoneEffortSchema(db, dbPath);
@@ -1944,11 +2030,6 @@ function assertKeyLayout(
   }
 }
 
-function scalarCount(db: StoreDb, table: string): number {
-  const row = db.prepare(`select count(*) as n from ${table}`).get() as { n?: unknown } | undefined;
-  return typeof row?.n === "number" ? row.n : 0;
-}
-
 function hasCatalogRevision(db: StoreDb): boolean {
   return (db.prepare("pragma table_info(collaboration_meta)").all() as Array<{ name?: unknown }>).some(
     (column) => column.name === "catalog_revision",
@@ -1956,12 +2037,9 @@ function hasCatalogRevision(db: StoreDb): boolean {
 }
 
 function readMeta(db: StoreDb): CollaborationMeta {
-  const withCatalog = hasCatalogRevision(db);
   const record = db
     .prepare(
-      "select repository_key, mode, store_id, authority_state, authority_epoch, revision" +
-        (withCatalog ? ", catalog_revision" : "") +
-        " from collaboration_meta where id = 1",
+      "select repository_key, mode, store_id, authority_state, authority_epoch, revision from collaboration_meta where id = 1",
     )
     .get() as
     | {
@@ -1971,10 +2049,8 @@ function readMeta(db: StoreDb): CollaborationMeta {
         authority_state?: unknown;
         authority_epoch?: unknown;
         revision?: unknown;
-        catalog_revision?: unknown;
       }
     | undefined;
-  const catalogRevision = withCatalog ? record?.catalog_revision : 0;
   if (
     record === undefined ||
     typeof record.repository_key !== "string" ||
@@ -1982,8 +2058,7 @@ function readMeta(db: StoreDb): CollaborationMeta {
     typeof record.store_id !== "string" ||
     (record.authority_state !== "staged" && record.authority_state !== "active") ||
     typeof record.authority_epoch !== "number" ||
-    typeof record.revision !== "number" ||
-    typeof catalogRevision !== "number"
+    typeof record.revision !== "number"
   ) {
     throw new StoreError(
       "collaboration.unreadable",
@@ -1997,14 +2072,13 @@ function readMeta(db: StoreDb): CollaborationMeta {
     state: record.authority_state,
     epoch: record.authority_epoch,
     revision: record.revision,
-    catalogRevision,
   };
 }
 
 function validateCollaborationMigrations(applied: AppliedMigration[]): number {
-  const version = validateAppliedMigrations(applied, COLLABORATION_MIGRATIONS);
   for (const row of applied) {
-    const compiled = COLLABORATION_MIGRATIONS.find((migration) => migration.version === row.version)!;
+    const compiled = COLLABORATION_MIGRATIONS.find((migration) => migration.version === row.version);
+    if (compiled === undefined) continue;
     // hash-gate: authorized — Identify the lane's executed DDL as this build's compiled migration: a differing checksum means another build wrote the schema, so refusing is the only safe verdict.
     if (row.name !== compiled.name || row.checksum !== migrationChecksum(compiled)) {
       throw new StoreError(
@@ -2016,7 +2090,7 @@ function validateCollaborationMigrations(applied: AppliedMigration[]): number {
       );
     }
   }
-  return version;
+  return validateAppliedMigrations(applied, COLLABORATION_MIGRATIONS);
 }
 
 function admit(
@@ -2049,7 +2123,6 @@ function admit(
       state: meta.state,
       schemaVersion,
       revision: meta.revision,
-      catalogRevision: meta.catalogRevision,
     };
     if (requirement === "active" && authority.state !== "active") throw notActive(location.dbPath, authority.state);
     const matches =
@@ -2945,6 +3018,7 @@ export function collaborationInventoryOf(version: number): Readonly<Record<strin
   if (version < COLLABORATION_ROADMAP_REMOVAL_SCHEMA.version) return COLLABORATION_V6_COLUMNS;
   if (version < COLLABORATION_CATALOG_HOME_SCHEMA.version) return COLLABORATION_V7_COLUMNS;
   if (version < COLLABORATION_REMOTE_BATCH_SCHEMA.version) return COLLABORATION_V8_COLUMNS;
+  if (version < COLLABORATION_CATALOG_FREE_SCHEMA.version) return COLLABORATION_V10_COLUMNS;
   return COLLABORATION_CURRENT_COLUMNS;
 }
 
@@ -3145,6 +3219,18 @@ export function applyCollaborationLadder(
       nowRfc3339(),
     );
   }
+  // see packages/engine/src/collaboration-store.ts - // invariant: The exact v10 shape is proven before the two ledgers are rebuilt, so a lane that
+  // already lost one of their catalog revisions without its ledger row refuses instead of being re-copied.
+  if (appliedMax < COLLABORATION_CATALOG_FREE_SCHEMA.version) {
+    assertBatchStateSchema(db, dbPath);
+    db.exec(COLLABORATION_CATALOG_FREE_SCHEMA.sql);
+    db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
+      COLLABORATION_CATALOG_FREE_SCHEMA.version,
+      COLLABORATION_CATALOG_FREE_SCHEMA.name,
+      migrationChecksum(COLLABORATION_CATALOG_FREE_SCHEMA),
+      nowRfc3339(),
+    );
+  }
   assertCurrentSchema(db, dbPath);
   return { fromVersion: appliedMax, issuesBackfilled };
 }
@@ -3220,20 +3306,6 @@ export async function upgradeCollaborationStore(
         epoch: meta.epoch,
         issuesBackfilled,
       });
-      if (tableNamesOn(db).has("catalog_entities")) {
-        const held =
-          scalarCount(db, "catalog_entities") + scalarCount(db, "catalog_links") + scalarCount(db, "catalog_operations");
-        if (held > 0) {
-          throw new StoreError(
-            "store.upgrade-state-changed",
-            `The collaboration lane at ${dbPath} still holds ${String(held)} document-catalog row(s). A direct ` +
-              `collaboration upgrade never moves the catalog: v8 would drop those tables. Run the public route, ` +
-              `"mstar store upgrade --operator <name>", which holds this lane across the execution stage and the switch ` +
-              `(engine: relocateCatalogHome); a receipt alone is evidence, never authorization for this switch. Nothing was modified.`,
-            { catalogRows: held },
-          );
-        }
-      }
       const ladder = applyCollaborationLadder(db, dbPath);
       if (ladder.fromVersion === current) {
         db.exec("commit");
@@ -3271,6 +3343,65 @@ export async function upgradeCollaborationStore(
       db.close();
     } catch {
     }
+  }
+}
+
+/**
+ * Read-only readiness gate for `store upgrade`, before any schema or
+ * collaboration write: the lane must be ACTIVE, no newer than this build's
+ * schema, and hold no unsettled journal. The recorded generation is read
+ * directly because an ordinary lane read refuses a pre-current schema — the
+ * very state this gate has to classify.
+ */
+export async function assertCollaborationUpgradeReady(context: StoreContext): Promise<void> {
+  const location = resolveCollaborationLocation(context);
+  if (location.mode === "remote" || !existsSync(location.dbPath)) return;
+  assertAdmittedTarget(location.dbPath);
+  const db = await connectAt(location.dbPath, "read", busyTimeoutMs(), { noCreate: true, keepJournalMode: true });
+  try {
+    const tables = tableNamesOn(db);
+    const meta = tables.has("collaboration_meta")
+      ? (db.prepare("select authority_state from collaboration_meta where id = 1").get() as
+          | { authority_state?: unknown }
+          | undefined)
+      : undefined;
+    const state = typeof meta?.authority_state === "string" ? meta.authority_state : "missing";
+    const current = COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version;
+    const recorded = tables.has("schema_version")
+      ? (db.prepare("select max(version) as n from schema_version").get() as { n?: unknown } | undefined)?.n
+      : 0;
+    const pending = tables.has("catalog_operations")
+      ? (db
+          .prepare(
+            "select operation_id from catalog_operations where phase in ('prepared','execution-written') order by operation_id",
+          )
+          .all() as Array<{ operation_id?: unknown }>).map((row) => String(row.operation_id))
+      : [];
+    if (state !== "active") {
+      throw new StoreError(
+        "collaboration.not-active",
+        `The collaboration lane at ${location.dbPath} is ${state}, not ACTIVE. Publish it with its own activation verb ` +
+          `before running "mstar store upgrade". Nothing was written.`,
+      );
+    }
+    if (typeof recorded === "number" && recorded > current) {
+      throw new StoreError(
+        "collaboration.upgrade-required",
+        `The collaboration lane records schema ${String(recorded)}, newer than this build's ${String(current)}. ` +
+          `Upgrade the harness; nothing was written.`,
+      );
+    }
+    if (pending.length > 0) {
+      throw new StoreError(
+        "collaboration.cutover-not-quiescent",
+        `The collaboration lane still holds unsettled journal row(s): ${pending.map((id) => `catalog operation ${id}`).join(", ")}. ` +
+          `Settle each one with the release that wrote it (an earlier build's "mstar catalog reconcile --abort --operation-id <id>" ` +
+          `or "mstar catalog purge-registration"), then re-run "mstar store upgrade". Nothing was written.`,
+        { operations: pending },
+      );
+    }
+  } finally {
+    db.close();
   }
 }
 
@@ -3828,7 +3959,7 @@ function remoteLaneRefusal(): never {
   throw new StoreError(
     "collaboration.mode-unavailable",
     `This repository selects remote collaboration from the checked selector, where the provider is the authority and ` +
-      `this checkout's database is only a verified cache. Local issue, catalog and ledger rows never stand in for it, ` +
+      `this checkout's database is only a verified cache. Local issue and ledger rows never stand in for it, ` +
       `so this local domain entry refuses; remote reads and observations use the remote boundary ` +
       `("mstar store collaboration remote status|bind|observe"). Nothing was read or created.`,
   );
@@ -4286,20 +4417,18 @@ export function readCollaborationObservation(
   scope: CollaborationScope,
 ): CompleteCollaborationObservation {
   const asOf = new Date().toISOString();
-  const withCatalog = hasCatalogRevision(handle.db);
-  const row = handle.db
-    .prepare("select revision" + (withCatalog ? ", catalog_revision" : "") + " from collaboration_meta where id = 1")
-    .get() as { revision?: unknown; catalog_revision?: unknown } | undefined;
+  const row = handle.db.prepare("select revision from collaboration_meta where id = 1").get() as
+    | { revision?: unknown }
+    | undefined;
   const revision = row?.revision;
-  const catalogRevision = withCatalog ? row?.catalog_revision : 0;
-  if (typeof revision !== "number" || !Number.isInteger(revision) || typeof catalogRevision !== "number" || !Number.isInteger(catalogRevision)) {
+  if (typeof revision !== "number" || !Number.isInteger(revision)) {
     throw new StoreError(
       "collaboration.unreadable",
       "The collaboration authority has no readable revision counters; this read cannot state the snapshot it answered at.",
     );
   }
   const { repoKey, mode, storeId, epoch } = handle.authority;
-  return { scope, completeness: "complete", asOf, authority: { repoKey, mode, storeId, epoch }, revision, catalogRevision };
+  return { scope, completeness: "complete", asOf, authority: { repoKey, mode, storeId, epoch }, revision };
 }
 
 /**

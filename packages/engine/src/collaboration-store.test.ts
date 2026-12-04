@@ -92,10 +92,8 @@ import {
 } from "./collaboration-remote.js";
 import { openRemoteReadView, remoteMilestones, remoteProjectIdentities, remoteProjectListItem, remoteProjectList } from "./collaboration-remote-read.js";
 import { remoteReceiptDocumentSchema } from "./remote-documents.js";
-import { MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, initializeStore, migrationChecksum, openStore, storeDbPath, upgradeStore, type StoreContext } from "./store-db.js";
+import { MIGRATIONS, SCHEMA_VERSION_TABLE_SQL, initializeStore, migrationChecksum, openStore, storeDbPath, type StoreContext } from "./store-db.js";
 
-import { relocateCatalogHome } from "./catalog-relocation.js";
-import { historicalStore } from "./store-migration-fixtures.js";
 import {
   abandonCompositeReservation,
   remoteCompositeEntryOperationId,
@@ -128,7 +126,6 @@ import type { WorkflowSnapshot } from "./workflow.js";
 import { appendOccurrence, assignIssueMilestone, captureIssue, closeIssue, moveIssue } from "./issue.js";
 import { discardAcrossAuthorities, moveAcrossByDocument, recordIssueMove, remoteMoveOperationId, setMoveGapForTest } from "./cross-authority-move.js";
 import { addMilestone, removeMilestone, updateMilestone } from "./milestone-store.js";
-import { registerCatalogEntity } from "./catalog.js";
 import { applyStoreMigration, planStoreMigration } from "./store-migrate.js";
 import { ensureCollaborationAuthority, restoreCollaborationBackup, type RepositoryBackupReceipt, type ActivationAttestation } from "./store-activation.js";
 import { planFrontMatter } from "./plan-frontmatter.test-support.js";
@@ -378,7 +375,6 @@ describe("collaboration store", () => {
       schemaVersion: LANE_CURRENT_VERSION,
       epoch: 1,
       revision: 0,
-      catalogRevision: 0,
     });
     expect(first.storeId).toMatch(/^[0-9a-f-]{36}$/);
 
@@ -1443,6 +1439,27 @@ function writeV7Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) 
   chmodSync(location.dbPath, 0o600);
 }
 
+/** see packages/engine/src/collaboration-store.test.ts - A real v10 lane: every immutable migration before the catalog-free cut, with its ledger row. */
+function writeV10Lane(location: CollaborationLocation, seed?: (db: DatabaseSync) => void): void {
+  writeV1Lane(location);
+  const db = new DatabaseSync(location.dbPath);
+  try {
+    for (const migration of COLLABORATION_MIGRATIONS.slice(1, 10)) {
+      db.exec(migration.sql);
+      db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
+        migration.version,
+        migration.name,
+        migrationChecksum(migration),
+        "2026-11-21T00:00:00.000Z",
+      );
+    }
+    seed?.(db);
+  } finally {
+    db.close();
+  }
+  chmodSync(location.dbPath, 0o600);
+}
+
 async function bindLaneForLadder(context: StoreContext): Promise<void> {
   const location = resolveCollaborationLocation(context);
   const db = new DatabaseSync(location.dbPath, { readOnly: true });
@@ -1467,13 +1484,12 @@ async function bindLaneForLadder(context: StoreContext): Promise<void> {
   });
 }
 
-async function stageCatalogForLadder(context: StoreContext): Promise<void> {
+async function bindLaneForUpgrade(context: StoreContext): Promise<void> {
   if (!existsSync(storeDbPath(context))) {
     const handle = await initializeStore(context);
     handle.close();
   }
   await bindLaneForLadder(context);
-  await relocateCatalogHome(context, { operator: "ops-engineer" });
 }
 
 function emptyLaneCatalog(context: StoreContext): void {
@@ -1883,7 +1899,7 @@ describe("collaboration remote schema ladder", () => {
     expect(ledgerVersions(location.dbPath)).toEqual(COLLABORATION_MIGRATIONS.slice(0, 3).map(({ version }) => version));
     expect(hasColumn(location.dbPath, "project_milestones", "target")).toBe(true);
     await expect(readCollaborationAuthority(context)).rejects.toMatchObject({ code: "collaboration.upgrade-required" });
-    await stageCatalogForLadder(context);
+    await bindLaneForUpgrade(context);
 
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
     expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 });
@@ -1909,7 +1925,7 @@ describe("collaboration remote schema ladder", () => {
     activate(location.dbPath);
     expect(ledgerVersions(location.dbPath)).toEqual(COLLABORATION_MIGRATIONS.slice(0, 4).map(({ version }) => version));
     await expect(readCollaborationAuthority(context)).rejects.toMatchObject({ code: "collaboration.upgrade-required" });
-    await stageCatalogForLadder(context);
+    await bindLaneForUpgrade(context);
 
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
     expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION });
@@ -1978,7 +1994,7 @@ describe("collaboration remote schema ladder", () => {
     activate(location.dbPath);
     expect(tableNames(location.dbPath)).toContain("project_roadmaps");
     await expect(readCollaborationAuthority(context)).rejects.toMatchObject({ code: "collaboration.upgrade-required" });
-    await stageCatalogForLadder(context);
+    await bindLaneForUpgrade(context);
 
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
     expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION });
@@ -2033,12 +2049,21 @@ describe("collaboration remote schema ladder", () => {
           "values ('project', 'p-v7', 'V7 Project', 'projects', 'projects/p-v7', 4, " +
           "'2026-09-01T00:00:00.000Z', '2026-11-21T00:00:00.000Z');" +
           "insert into project_bindings(project_id, provider, workspace, team, remote_project, revision, updated_at) " +
-          "values ('p-v7', 'linear', 'workspace-v7', 'team-v7', 'remote-v7', 1, '2026-11-21T00:00:00.000Z');",
+          "values ('p-v7', 'linear', 'workspace-v7', 'team-v7', 'remote-v7', 1, '2026-11-21T00:00:00.000Z');" +
+          // see packages/engine/src/collaboration-store.test.ts - // note: A v7 lane records both ledger rows with the
+          // catalog revisions v11 removes, so their survival is proven by the same upgrade.
+          "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, " +
+          "request_hash, result_json, collaboration_revision, catalog_revision, committed_at) values ('composite', " +
+          "'op-v7', 'exec-store', 1, 'hash-v7', '{}', 6, 5, '2026-11-21T00:00:00.000Z');" +
+          "insert into cutover_publications(manifest_id, phase, source_store_id, source_epoch, source_schema_version, " +
+          "source_revision, source_catalog_revision, manifest_digest, target_store_id, target_epoch, verified_at, " +
+          "fenced_at, activated_at) values ('manifest-v7', 'verified', 'source-store', 1, 7, 6, 5, 'digest-v7', " +
+          "'target-store', 1, '2026-11-21T00:00:00.000Z', NULL, NULL);",
       );
     });
     activate(location.dbPath);
     expect(ledgerVersions(location.dbPath)).toEqual(COLLABORATION_MIGRATIONS.slice(0, 7).map(({ version }) => version));
-    await stageCatalogForLadder(context);
+    await bindLaneForUpgrade(context);
 
     const receipt = await upgradeCollaborationStore(context, "ops-engineer");
     expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 });
@@ -2056,11 +2081,114 @@ describe("collaboration remote schema ladder", () => {
       const tables = tableNames(location.dbPath);
       expect(tables).toEqual(COLLABORATION_TABLES);
       expect(tables.filter((table) => table.startsWith("catalog_"))).toEqual([]);
+      expect(hasColumn(location.dbPath, "collaboration_operations", "catalog_revision")).toBe(false);
+      expect(hasColumn(location.dbPath, "cutover_publications", "source_catalog_revision")).toBe(false);
+      expect(
+        db.prepare("select operation_id, collaboration_revision, committed_at from collaboration_operations").get(),
+      ).toEqual({ operation_id: "op-v7", collaboration_revision: 6, committed_at: "2026-11-21T00:00:00.000Z" });
+      expect(
+        db.prepare("select manifest_id, phase, source_revision, manifest_digest from cutover_publications").get(),
+      ).toEqual({ manifest_id: "manifest-v7", phase: "verified", source_revision: 6, manifest_digest: "digest-v7" });
     } finally {
       db.close();
     }
     expect((await readCollaborationAuthority(context)).schemaVersion).toBe(LANE_CURRENT_VERSION);
   });
+
+  test("an upgrade invalidates a fresh pre-cutover observation and re-observe restores the read", async () => {
+    const fixture = remoteFixture("upgrade-pre-cutover-observation");
+    const commit = fixture.publish(fixture.payload());
+    const generation = Number(fixture.payload().generation);
+    const context = contextAt(fixture.repo);
+    const location = locationAt(fixture.repo);
+    const check = positiveCheck();
+    const legacySnapshot = JSON.parse(JSON.stringify(completeSnapshot(check))) as {
+      asOf: string;
+      project: Record<string, unknown>;
+    };
+    delete legacySnapshot.project.identity;
+    legacySnapshot.project.catalogEntities = LEGACY_CATALOG_ENTITIES;
+    legacySnapshot.project.catalogLinks = LEGACY_CATALOG_LINKS;
+    const legacyReceivedAt = new Date().toISOString();
+    writeV10Lane(location, (db) => {
+      db.prepare("update collaboration_meta set mode = 'remote' where id = 1").run();
+      db.prepare(
+        "insert into remote_bindings(generation, project_key, selector_commit, provider, workspace_id, team_id, " +
+          "provider_project_id, journal_issue_id, writer_id, verified_at, verification_json) " +
+          "values (?, ?, ?, 'linear', ?, ?, ?, ?, ?, ?, ?)",
+      ).run(
+        generation,
+        SELECTED_PROJECT.localProjectId,
+        commit,
+        SELECTED_PROJECT.workspaceId,
+        SELECTED_PROJECT.teamId,
+        SELECTED_PROJECT.projectId,
+        SELECTED_PROJECT.journalIssueId,
+        SELECTED_PROJECT.writerId,
+        check.checkedAt,
+        JSON.stringify({ version: 1, outcome: check.outcome }),
+      );
+      db.prepare(
+        "insert into remote_observations(generation, project_key, revision, as_of, completeness, code, snapshot_json, received_at) " +
+          "values (?, ?, 1, ?, 'complete', null, ?, ?)",
+      ).run(
+        generation,
+        SELECTED_PROJECT.localProjectId,
+        legacySnapshot.asOf,
+        JSON.stringify(legacySnapshot),
+        legacyReceivedAt,
+      );
+    });
+    expect(ledgerVersions(location.dbPath)).toEqual(COLLABORATION_MIGRATIONS.slice(0, 10).map(({ version }) => version));
+    if (!existsSync(storeDbPath(context))) {
+      const handle = await initializeStore(context);
+      handle.close();
+    }
+    const recorded = metaRecord(location.dbPath);
+    writeRemoteCollaborationBinding(context, {
+      repoKey: fixture.repoKey,
+      selectorCommit: commit,
+      generation,
+      storeId: recorded.store_id,
+      epoch: recorded.authority_epoch,
+    });
+
+    const receipt = await upgradeCollaborationStore(context, "ops-engineer");
+    expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION });
+    const db = new DatabaseSync(location.dbPath);
+    try {
+      expect(
+        db.prepare("select revision, completeness, code, as_of, snapshot_json from remote_observations").get(),
+      ).toEqual({ revision: 2, completeness: "unavailable", code: "remote.reobserve-required", as_of: null, snapshot_json: null });
+      expect(db.prepare("select selector_commit, provider_project_id from remote_bindings").get()).toEqual({
+        selector_commit: commit,
+        provider_project_id: SELECTED_PROJECT.projectId,
+      });
+    } finally {
+      db.close();
+    }
+
+    const invalidated = await openRemoteReadView(context);
+    expect(invalidated.projects.get(SELECTED_PROJECT.localProjectId)).toMatchObject({
+      completeness: "unavailable",
+      code: "remote.reobserve-required",
+      snapshot: null,
+    });
+    expect(() => remoteProjectListItem(invalidated, SELECTED_PROJECT.localProjectId)).toThrow(
+      /\[remote\.unavailable\][\s\S]*remote\.reobserve-required/,
+    );
+
+    await ingestRemoteObservation(
+      context,
+      observation(positiveCheck(), { selectorCommit: commit, generation, expectRevision: 2 }),
+    );
+    const view = await openRemoteReadView(context);
+    expect(remoteProjectListItem(view, SELECTED_PROJECT.localProjectId)).toEqual({
+      projectId: SELECTED_PROJECT.localProjectId,
+      project: { id: SELECTED_PROJECT.localProjectId, title: "Fixture project", description: null, lifecycle: "active" },
+      openIssues: 1,
+    });
+  }, 30_000);
 
   test("a copy of the lane taken inside its own upgrade transaction recovers as v6 and replays to v7", async () => {
     // see packages/engine/src/collaboration-store.test.ts - // note: This case owns a FRESH home and its own synthetic origin, so the lane path it opens is
@@ -2135,7 +2263,7 @@ describe("collaboration remote schema ladder", () => {
     // the verb below reaches the seam instead of answering `store.busy`.
     expect(laneIsFree(location.dbPath)).toBe(true);
     try {
-      await expect(relocateCatalogHome(context, { operator: "ops-engineer" })).rejects.toThrow(/crash-seam/);
+      await expect(upgradeCollaborationStore(context, "ops-engineer")).rejects.toThrow(/crash-seam/);
     } finally {
       setCollaborationRoadmapRemovalGapForTest(undefined);
     }
@@ -2191,7 +2319,7 @@ describe("collaboration remote schema ladder", () => {
       epoch: v6Meta.authority_epoch,
       binding: "active",
     });
-    await stageCatalogForLadder(replayContext);
+    await bindLaneForUpgrade(replayContext);
     const receipt = await upgradeCollaborationStore(replayContext, "ops-engineer");
     expect(receipt).toMatchObject({ toVersion: LANE_CURRENT_VERSION });
     expect(tableNames(replayLocation.dbPath)).not.toContain("project_roadmaps");
@@ -2393,7 +2521,17 @@ function positiveCheck(overrides: Partial<ScopeCheck> = {}): ScopeCheck {
   };
 }
 
-/** see packages/engine/src/collaboration-store.test.ts - A complete fixture scope: project binding, milestones, portable catalog and history. */
+const LEGACY_CATALOG_ENTITIES = [
+  { kind: "project", id: "fixture-project", title: "Fixture project", description: null, documentKind: null, lifecycle: "active", revision: 1 },
+  { kind: "plan", id: "plan-1", title: "Plan one", description: "d", documentKind: null, lifecycle: "active", revision: 1 },
+  { kind: "document", id: "spec-1", title: "Spec one", description: null, documentKind: "spec", lifecycle: "active", revision: 1 },
+];
+const LEGACY_CATALOG_LINKS = [
+  { fromKind: "plan", fromId: "plan-1", relation: "belongs-to", toKind: "project", toId: "fixture-project", ordinal: 0 },
+  { fromKind: "plan", fromId: "plan-1", relation: "spec-ref", toKind: "document", toId: "spec-1", ordinal: 0 },
+];
+
+/** see packages/engine/src/collaboration-store.test.ts - A complete fixture scope: project binding, milestones and history. */
 function completeSnapshot(check: ScopeCheck = positiveCheck()): RemoteSnapshot {
   const at = "2026-11-20T00:00:00.000Z";
   return {
@@ -2401,6 +2539,7 @@ function completeSnapshot(check: ScopeCheck = positiveCheck()): RemoteSnapshot {
     coverage: { kind: "complete" },
     project: {
       projectId: check.projectId,
+      identity: { title: "Fixture project", description: null, lifecycle: "active" },
       head: ["1".repeat(64)],
       binding: check.scope,
       milestones: [
@@ -2414,39 +2553,6 @@ function completeSnapshot(check: ScopeCheck = positiveCheck()): RemoteSnapshot {
           createdAt: at,
           updatedAt: at,
         },
-      ],
-      catalogEntities: [
-        {
-          kind: "project",
-          id: "fixture-project",
-          title: "Fixture project",
-          description: null,
-          documentKind: null,
-          lifecycle: "active",
-          revision: 1,
-        },
-        {
-          kind: "plan",
-          id: "plan-1",
-          title: "Plan one",
-          description: "d",
-          documentKind: null,
-          lifecycle: "active",
-          revision: 1,
-        },
-        {
-          kind: "document",
-          id: "spec-1",
-          title: "Spec one",
-          description: null,
-          documentKind: "spec",
-          lifecycle: "active",
-          revision: 1,
-        },
-      ],
-      catalogLinks: [
-        { fromKind: "plan", fromId: "plan-1", relation: "belongs-to", toKind: "project", toId: "fixture-project", ordinal: 0 },
-        { fromKind: "plan", fromId: "plan-1", relation: "spec-ref", toKind: "document", toId: "spec-1", ordinal: 0 },
       ],
     },
     issues: [
@@ -2564,7 +2670,6 @@ function cacheRows(dbPath: string): {
   identities: Array<{ provider_issue_id: string; issue_ref: string | null }>;
   mode: string;
   localIssues: number;
-  localCatalog: number;
   localProjectBindings: number;
 } {
   const db = new DatabaseSync(dbPath);
@@ -2578,7 +2683,6 @@ function cacheRows(dbPath: string): {
         .all() as Array<{ provider_issue_id: string; issue_ref: string | null }>,
       mode: (db.prepare("select mode from collaboration_meta where id = 1").get() as { mode: string }).mode,
       localIssues: count("issues"),
-      localCatalog: 0,
       localProjectBindings: count("project_bindings"),
     };
   } finally {
@@ -2695,7 +2799,6 @@ describe("remote observation cache", () => {
       { provider_issue_id: PROVIDER_ONLY_ISSUE, issue_ref: null },
     ]);
     expect(rows.localIssues).toBe(0);
-    expect(rows.localCatalog).toBe(0);
     expect(rows.localProjectBindings).toBe(0);
 
     const status = await readRemoteStatus(context, SELECTED_PROJECT.localProjectId);
@@ -3959,7 +4062,7 @@ describe("remote observation cache", () => {
     await expect(readRemoteStatus(splitContext)).rejects.toMatchObject({ code: "collaboration.unreadable" });
   });
 
-  test("a complete snapshot without its own project catalog row still serves milestones", async () => {
+  test("a complete snapshot serves milestones from its provider evidence", async () => {
     const fixture = remoteFixture("milestone-without-project-row");
     const commit = fixture.publish(fixture.payload());
     const context = contextAt(fixture.repo);
@@ -3971,12 +4074,6 @@ describe("remote observation cache", () => {
       generation: 3,
       snapshot: {
         ...snapshot,
-        project: {
-          ...snapshot.project,
-          catalogEntities: snapshot.project.catalogEntities.filter(
-            (row) => !(row.kind === "project" && row.id === SELECTED_PROJECT.localProjectId),
-          ),
-        },
         issues: snapshot.issues.map((issue) =>
           issue.mstar === null
             ? issue
@@ -5301,109 +5398,6 @@ describe("remote outbox lifecycle", () => {
     ).rejects.toMatchObject({ code: "remote.dispatch-refused" });
   });
 
-  test("a legacy project-replace with catalog arrays is inspectable and settles a confirmed receipt", async () => {
-    const cache = await outboxCache("outbox-legacy-project-catalog");
-    const operationId = "00000000-0000-4000-8000-0000000000f1";
-    const intent = await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, operationId));
-    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, operationId));
-    const snapshot = completeSnapshot();
-    const legacyEntities = [
-      ...snapshot.project.catalogEntities,
-      {
-        kind: "document",
-        id: "doc-legacy-roadmap",
-        title: "Legacy roadmap",
-        description: null,
-        documentKind: "roadmap",
-        lifecycle: "active",
-        revision: 2,
-      },
-    ];
-    const legacyEvent = {
-      version: 1,
-      repoKey: cache.fixture.repoKey,
-      projectId: SELECTED_PROJECT.localProjectId,
-      operationId,
-      parents: [OBSERVED_PROJECT_HEAD],
-      change: {
-        kind: "project-replace",
-        project: {
-          ...completeProjectSubject(),
-          catalogEntities: legacyEntities,
-          catalogLinks: snapshot.project.catalogLinks,
-        },
-      },
-    };
-    const lane = new DatabaseSync(cache.dbPath);
-    try {
-      const row = lane.prepare("select request_json from remote_outbox where operation_id = ?").get(operationId) as {
-        request_json?: string;
-      } | undefined;
-      if (typeof row?.request_json !== "string") throw new Error("fixture: the intent recorded no frozen request");
-      const stored = JSON.parse(row.request_json) as Record<string, unknown>;
-      lane.prepare("update remote_outbox set request_json = ? where operation_id = ?").run(
-        JSON.stringify({ ...stored, event: legacyEvent }),
-        operationId,
-      );
-    } finally {
-      lane.close();
-    }
-    const inspected = await readRemoteIntent(cache.context, operationId);
-    const change = (inspected.event as { change?: { project?: { catalogEntities?: unknown[]; catalogLinks?: unknown[] } } } | null)?.change;
-    expect(change?.project?.catalogEntities).toHaveLength(legacyEntities.length);
-    expect(change?.project?.catalogLinks).toHaveLength(snapshot.project.catalogLinks.length);
-    expect(
-      (change?.project?.catalogEntities as Array<{ id: string; documentKind: string | null }>).find(
-        (entity) => entity.id === "doc-legacy-roadmap",
-      ),
-    ).toMatchObject({ documentKind: "roadmap" });
-
-    const reconciled = await reconcileRemoteIntent(
-      cache.context,
-      receiptInput(cache.commit, operationId, attemptId, intent.requestHash, { kind: "unconfirmed", reason: "no-response" }),
-    );
-    expect(reconciled.state).toBe("unconfirmed");
-
-    const confirmed = await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, operationId, attemptId, intent.requestHash, confirmedJournal({ event: legacyEvent })),
-    );
-    expect(confirmed).toMatchObject({ state: "confirmed", attemptId });
-  });
-
-  test("historical conflict evidence carrying the legacy catalog arrays is accepted and inspectable", async () => {
-    const cache = await outboxCache("outbox-legacy-conflict-catalog");
-    const operationId = "00000000-0000-4000-8000-0000000000f2";
-    const intent = await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, operationId));
-    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, operationId));
-    const snapshot = completeSnapshot();
-    const legacyProject = {
-      ...completeProjectSubject(),
-      catalogEntities: snapshot.project.catalogEntities,
-      catalogLinks: snapshot.project.catalogLinks,
-    };
-    const competing = forkRecords(cache.fixture).map((record) => ({
-      ...record,
-      event: {
-        ...(record.event as Record<string, unknown>),
-        change: { kind: "project-replace", project: legacyProject },
-      },
-    }));
-    const heads = competing.map((record) => remoteEventHead(record.event as unknown as RemoteEvent)).sort();
-    const conflicted = await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, operationId, attemptId, intent.requestHash, {
-        kind: "conflict",
-        expectedHeads: [OBSERVED_PROJECT_HEAD],
-        observedHeads: heads,
-        observedRecords: competing,
-      }),
-    );
-    expect(conflicted.state).toBe("conflict");
-    const inspected = await readRemoteIntent(cache.context, operationId);
-    expect(inspected.state).toBe("conflict");
-  });
-
   test("a project-replace resolution carrying the catalog arrays refuses and writes no intent", async () => {
     const cache = await outboxCache("outbox-resolution-catalog-freeze");
     const conflicted = "00000000-0000-4000-8000-0000000000f3";
@@ -5433,8 +5427,8 @@ describe("remote outbox lifecycle", () => {
         kind: "project-replace",
         project: {
           ...completeProjectSubject(),
-          catalogEntities: snapshot.project.catalogEntities,
-          catalogLinks: snapshot.project.catalogLinks,
+          catalogEntities: LEGACY_CATALOG_ENTITIES,
+          catalogLinks: LEGACY_CATALOG_LINKS,
         },
       },
     };
@@ -5449,91 +5443,32 @@ describe("remote outbox lifecycle", () => {
     expect(outboxRows(cache.dbPath)).toHaveLength(before);
   });
 
-  test("conflict evidence keeps a legacy roadmap event and the head computed from its original content", async () => {
-    const cache = await outboxCache("outbox-legacy-roadmap-conflict");
-    const operationId = "00000000-0000-4000-8000-0000000000f5";
-    const intent = await prepareRemoteIntent(cache.context, journalIntent(cache.fixture, cache.commit, operationId));
-    const attemptId = attemptOf(await dispatchRemoteIntent(cache.context, operationId));
-    const roadmapProject = {
-      ...completeProjectSubject(),
-      catalogEntities: [
-        {
-          kind: "document",
-          id: "doc-legacy-roadmap",
-          title: "Legacy roadmap",
-          description: null,
-          documentKind: "roadmap",
-          lifecycle: "active",
-          revision: 3,
-        },
-      ],
-      catalogLinks: [],
-    };
-    const competingOperationId = "00000000-0000-4000-8000-0000000000f6";
-    const roadmapEvent = {
-      version: 1,
-      repoKey: cache.fixture.repoKey,
-      projectId: SELECTED_PROJECT.localProjectId,
-      operationId: competingOperationId,
-      parents: ["8".repeat(64)],
-      change: { kind: "project-replace", project: roadmapProject },
-    };
-    const otherEvent = {
-      ...roadmapEvent,
-      change: {
-        kind: "project-replace",
-        project: {
-          ...roadmapProject,
-          catalogEntities: roadmapProject.catalogEntities.map((entity) => ({ ...entity, documentKind: "other" })),
-        },
-      },
-    };
-    const roadmapHead = remoteEventHead(roadmapEvent as unknown as RemoteEvent);
-    expect(roadmapHead).not.toBe(remoteEventHead(otherEvent as unknown as RemoteEvent));
-    const conflicting = {
-      identity: { ...providerScope(), issueId: JOURNAL_ANCHOR },
-      recordId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee0f",
-      event: roadmapEvent,
-    };
-    const conflicted = await recordRemoteReceipt(
-      cache.context,
-      receiptInput(cache.commit, operationId, attemptId, intent.requestHash, {
-        kind: "conflict",
-        expectedHeads: [OBSERVED_PROJECT_HEAD],
-        observedHeads: [roadmapHead],
-        observedRecords: [conflicting],
-      }),
-    );
-    expect(conflicted.state).toBe("conflict");
-    const inspected = await readRemoteIntent(cache.context, operationId);
-    const outcome = inspected.receipts[0]?.outcome as
-      | { observedRecords?: Array<{ event?: { change?: { project?: { catalogEntities?: Array<{ documentKind?: string }> } } } }> }
-      | undefined;
-    expect(outcome?.observedRecords?.[0]?.event?.change?.project?.catalogEntities?.[0]?.documentKind).toBe("roadmap");
-  });
-
-  test("an observation whose project document omits the catalog arrays is admitted as an empty catalog", async () => {
+  test("an observation's project document carries the provider identity and nothing else", async () => {
     const cache = await outboxCache("observation-catalog-free");
     const check = positiveCheck();
     const snapshot = completeSnapshot(check);
-    const { catalogEntities: _entities, catalogLinks: _links, ...project } = snapshot.project;
     const result = await ingestRemoteObservation(
       cache.context,
       observation(check, {
         selectorCommit: cache.commit,
         generation: 3,
         expectRevision: 1,
-        snapshot: { ...snapshot, project },
+        snapshot,
       }),
     );
     expect(result.completeness).toBe("complete");
     expect(observationCompleteness(cache.dbPath)).toBe("complete");
     const view = await openRemoteReadView(cache.context);
-    expect(remoteProjectList(view).items.map(({ project: identity }) => identity)).toEqual([
-      { id: SELECTED_PROJECT.localProjectId, title: SELECTED_PROJECT.localProjectId, description: null, lifecycle: null },
+    expect(remoteProjectList(view).items).toEqual([
+      {
+        projectId: SELECTED_PROJECT.localProjectId,
+        project: { id: SELECTED_PROJECT.localProjectId, title: "Fixture project", description: null, lifecycle: "active" },
+        openIssues: 1,
+      },
     ]);
     expect(remoteProjectListItem(view, SELECTED_PROJECT.localProjectId)).toEqual({
-      project: { id: SELECTED_PROJECT.localProjectId, title: SELECTED_PROJECT.localProjectId, description: null, lifecycle: null },
+      projectId: SELECTED_PROJECT.localProjectId,
+      project: { id: SELECTED_PROJECT.localProjectId, title: "Fixture project", description: null, lifecycle: "active" },
       openIssues: 1,
     });
   });
@@ -5661,16 +5596,21 @@ describe("remote outbox lifecycle", () => {
     });
   });
 
-  test("remote project reads expose project identity only and fall back to the bound project id", async () => {
+  test("remote project reads expose the provider identity and refuse a stored snapshot that predates the contract", async () => {
     const cache = await outboxCache("remote-project-identities");
     const view = await openRemoteReadView(cache.context);
     expect(remoteProjectIdentities(view, view.projectIds)).toEqual([
       { id: "fixture-project", title: "Fixture project", description: null, lifecycle: "active", revision: 1 },
     ]);
-    expect(remoteProjectList(view).items.map(({ project }) => project)).toEqual([
-      { id: "fixture-project", title: "Fixture project", description: null, lifecycle: "active" },
+    expect(remoteProjectList(view).items).toEqual([
+      {
+        projectId: "fixture-project",
+        project: { id: "fixture-project", title: "Fixture project", description: null, lifecycle: "active" },
+        openIssues: 1,
+      },
     ]);
     expect(remoteProjectListItem(view, SELECTED_PROJECT.localProjectId)).toEqual({
+      projectId: "fixture-project",
       project: { id: "fixture-project", title: "Fixture project", description: null, lifecycle: "active" },
       openIssues: 1,
     });
@@ -5682,8 +5622,8 @@ describe("remote outbox lifecycle", () => {
         SELECTED_PROJECT.localProjectId,
       ) as { snapshot_json?: string } | undefined;
       if (typeof row?.snapshot_json !== "string") throw new Error("fixture: the observation carries no snapshot");
-      const snapshot = JSON.parse(row.snapshot_json) as { project: { catalogEntities?: Array<{ kind: string }> } };
-      snapshot.project.catalogEntities = (snapshot.project.catalogEntities ?? []).filter((entity) => entity.kind !== "project");
+      const snapshot = JSON.parse(row.snapshot_json) as { project: { identity?: unknown } };
+      delete snapshot.project.identity;
       lane.prepare("update remote_observations set snapshot_json = ? where project_key = ?").run(
         JSON.stringify(snapshot),
         SELECTED_PROJECT.localProjectId,
@@ -5691,14 +5631,9 @@ describe("remote outbox lifecycle", () => {
     } finally {
       lane.close();
     }
-    const withoutIdentity = await openRemoteReadView(cache.context);
-    expect(remoteProjectIdentities(withoutIdentity, withoutIdentity.projectIds)).toEqual([]);
-    expect(remoteProjectList(withoutIdentity).items.map(({ project }) => project)).toEqual([
-      { id: SELECTED_PROJECT.localProjectId, title: SELECTED_PROJECT.localProjectId, description: null, lifecycle: null },
-    ]);
-    expect(remoteProjectListItem(withoutIdentity, SELECTED_PROJECT.localProjectId)).toEqual({
-      project: { id: SELECTED_PROJECT.localProjectId, title: SELECTED_PROJECT.localProjectId, description: null, lifecycle: null },
-      openIssues: 1,
+    await expect(openRemoteReadView(cache.context)).rejects.toMatchObject({
+      code: "collaboration.unreadable",
+      message: expect.stringMatching(/predates the current snapshot contract[\s\S]*remote observe/),
     });
   });
 
@@ -5722,16 +5657,6 @@ describe("remote outbox lifecycle", () => {
       message: expect.stringContaining("change.project.catalogEntities"),
     });
     expect(outboxRows(cache.dbPath)).toEqual([]);
-
-    const lane = new DatabaseSync(cache.dbPath);
-    try {
-      const row = lane.prepare("select snapshot_json from remote_observations where project_key = ? limit 1").get(project) as
-        | { snapshot_json?: string }
-        | undefined;
-      expect(row?.snapshot_json ?? "").toContain("catalogEntities");
-    } finally {
-      lane.close();
-    }
   });
 
   test("a journal document carrying project.roadmap is refused at that field path, and one without it is accepted", async () => {
@@ -6004,7 +5929,7 @@ describe("remote outbox lifecycle", () => {
     expect(createdRequest.event.parents).toEqual([]);
     expect(createdRequest.target).toBeNull();
     expect(createdRequest.event.change.mstar.fields.title).toBe("A captured finding");
-    expect(cacheRows(cache.dbPath)).toMatchObject({ localIssues: 0, localCatalog: 0 });
+    expect(cacheRows(cache.dbPath)).toMatchObject({ localIssues: 0 });
 
     const replay = await refusalOf(() =>
       captureIssue(cache.context, capture, { operationId: "00000000-0000-4000-8000-000000000501", actor }),
@@ -6077,7 +6002,7 @@ describe("remote outbox lifecycle", () => {
       ),
     ).rejects.toMatchObject({ code: "collaboration.mode-unavailable" });
     expect(outboxRows(cache.dbPath)).toHaveLength(3);
-    expect(cacheRows(cache.dbPath)).toMatchObject({ localIssues: 0, localCatalog: 0, localProjectBindings: 0 });
+    expect(cacheRows(cache.dbPath)).toMatchObject({ localIssues: 0, localProjectBindings: 0 });
 
     const pending = await readPendingIntents(cache.context, SELECTED_PROJECT.localProjectId);
     expect(pending.intents.map((intent) => [intent.kind, intent.target])).toEqual([
@@ -6704,6 +6629,32 @@ function compositeKeyOf(context: StoreContext, operationId: string): {
   }
 }
 
+function observationState(dbPath: string): { revision: number; selectorCommit: string } {
+  const db = new DatabaseSync(dbPath);
+  try {
+    const row = db
+      .prepare(
+        "select o.revision as revision, b.selector_commit as selector from remote_observations o " +
+          "join remote_bindings b on b.generation = o.generation and b.project_key = o.project_key " +
+          "where o.project_key = 'fixture-project'",
+      )
+      .get() as { revision?: unknown; selector?: unknown };
+    return { revision: Number(row.revision), selectorCommit: String(row.selector) };
+  } finally {
+    db.close();
+  }
+}
+
+function setExecutionPin(context: StoreContext, planId: string, pin: unknown): void {
+  const db = new DatabaseSync(storeDbPath(context));
+  try {
+    db.prepare("update execution_inputs set input_pin_json = ? where workflow_id = 'wf-remote' and plan_id = ?")
+      .run(JSON.stringify(pin), planId);
+  } finally {
+    db.close();
+  }
+}
+
 function recordedEvent(dbPath: string, operationId: string): RemoteEvent {
   return frozenOperation(dbPath, operationId).event as RemoteEvent;
 }
@@ -6774,6 +6725,139 @@ describe("remote composite flows", () => {
     const served = await residualAddExecutionPlan(execution, request);
     expect(served.replayed).toBe(true);
   });
+
+  test("a remote residual resume without a durable intent proves the pin before freezing", async () => {
+    const cache = await outboxCache("composite-remote-pin-uncommitted");
+    const workflow = await remoteExecutionWorkflow(cache);
+    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
+    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
+    const request = {
+      planId: workflow.planId,
+      operationId: "residual-remote-pin",
+      operation: { kind: "residual-add" as const, entries: [residualEntry("remote-pin")] },
+      expected: workflow.planToken,
+      session: workflow.session,
+    };
+
+    const lane = new DatabaseSync(cache.dbPath);
+    lane.exec("begin immediate");
+    let interrupted: { code?: string };
+    try {
+      interrupted = await refusalOf(() => residualAddExecutionPlan(execution, request));
+    } finally {
+      lane.exec("rollback");
+      lane.close();
+    }
+    expect(interrupted.code).toBe("collaboration.operation-partial");
+    expect(outboxRows(cache.dbPath)).toHaveLength(0);
+
+    setExecutionPin(cache.context, workflow.planId, { commit: "f".repeat(40), inputs: [] });
+    const refused = await refusalOf(() => residualAddExecutionPlan(execution, request));
+    expect(refused.code).toBe("execution.input-pin-conflict");
+    expect(outboxRows(cache.dbPath)).toHaveLength(0);
+  }, 20_000);
+
+  test("a remote residual resume with a durable intent finalizes despite an unprovable pin", async () => {
+    const cache = await outboxCache("composite-remote-pin-durable");
+    const workflow = await remoteExecutionWorkflow(cache);
+    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
+    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
+    const request = {
+      planId: workflow.planId,
+      operationId: "residual-remote-durable",
+      operation: { kind: "residual-add" as const, entries: [residualEntry("remote-durable")] },
+      expected: workflow.planToken,
+      session: workflow.session,
+    };
+
+    const queued = await refusalOf(() => residualAddExecutionPlan(execution, request));
+    expect(queued.code).toBe("collaboration.operation-partial");
+    const outboxId = remoteCompositeEntryOperationId(compositeKeyOf(cache.context, "residual-remote-durable"), 0);
+    expect(outboxStateOf(cache.dbPath, outboxId)).toBe("enqueued");
+
+    setExecutionPin(cache.context, workflow.planId, { commit: "f".repeat(40), inputs: [] });
+    await confirmIntent(cache, outboxId, "77777777-7777-4777-8777-777777777777");
+    const completed = await residualAddExecutionPlan(execution, request);
+    expect(completed.operationId).toBe("residual-remote-durable");
+    expect(await intentPhases(cache.context, "residual-remote-durable")).toEqual(["confirmed"]);
+    expect(outboxRows(cache.dbPath)).toHaveLength(1);
+  });
+
+  test("a two-entry remote batch refuses to freeze the absent child under an unprovable pin", async () => {
+    const cache = await outboxCache("composite-remote-partial-batch");
+    const workflow = await remoteExecutionWorkflow(cache);
+    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
+    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
+    const request = {
+      planId: workflow.planId,
+      operationId: "residual-remote-partial-batch",
+      operation: { kind: "residual-add" as const, entries: [residualEntry("batch-1"), residualEntry("batch-2")] },
+      expected: workflow.planToken,
+      session: workflow.session,
+    };
+
+    let admissions = 0;
+    setRemoteReplayAdmissionGapForTest(() => {
+      admissions += 1;
+      if (admissions === 2) throw new Error("simulated provider freeze interruption");
+    });
+    let interrupted: { code?: string };
+    try {
+      interrupted = await refusalOf(() => residualAddExecutionPlan(execution, request));
+    } finally {
+      setRemoteReplayAdmissionGapForTest(undefined);
+    }
+    expect(interrupted.code).toBe("collaboration.operation-partial");
+    const key = compositeKeyOf(cache.context, "residual-remote-partial-batch");
+    const first = remoteCompositeEntryOperationId(key, 0);
+    const second = remoteCompositeEntryOperationId(key, 1);
+    expect(outboxRows(cache.dbPath).map((row) => row.operation_id)).toEqual([first]);
+    expect(outboxStateOf(cache.dbPath, first)).toBe("enqueued");
+
+    setExecutionPin(cache.context, workflow.planId, { commit: "f".repeat(40), inputs: [] });
+    const refused = await refusalOf(() => residualAddExecutionPlan(execution, request));
+    expect(refused.code).toBe("execution.input-pin-conflict");
+    expect(outboxRows(cache.dbPath).map((row) => row.operation_id)).toEqual([first]);
+
+    setExecutionPin(cache.context, workflow.planId, { commit: cache.commit, inputs: [] });
+    const resumed = await refusalOf(() => residualAddExecutionPlan(execution, request));
+    expect(resumed.code).toBe("collaboration.operation-partial");
+    expect(outboxRows(cache.dbPath).map((row) => row.operation_id).sort()).toEqual([first, second].sort());
+  }, 20_000);
+
+  test("a two-entry remote batch whose children are all durable finalizes under an unprovable pin", async () => {
+    const cache = await outboxCache("composite-remote-whole-batch");
+    const workflow = await remoteExecutionWorkflow(cache);
+    setPlanProjectBucket(cache.context, workflow.planId, SELECTED_PROJECT.localProjectId);
+    const execution = { harnessDir: cache.context.harnessDir, caller: workflow.caller };
+    const request = {
+      planId: workflow.planId,
+      operationId: "residual-remote-whole-batch",
+      operation: { kind: "residual-add" as const, entries: [residualEntry("whole-1"), residualEntry("whole-2")] },
+      expected: workflow.planToken,
+      session: workflow.session,
+    };
+
+    const queued = await refusalOf(() => residualAddExecutionPlan(execution, request));
+    expect(queued.code).toBe("collaboration.operation-partial");
+    const key = compositeKeyOf(cache.context, "residual-remote-whole-batch");
+    const first = remoteCompositeEntryOperationId(key, 0);
+    const second = remoteCompositeEntryOperationId(key, 1);
+    expect(outboxRows(cache.dbPath)).toHaveLength(2);
+
+    setExecutionPin(cache.context, workflow.planId, { commit: "f".repeat(40), inputs: [] });
+    await confirmIntent(cache, first, "77777777-7777-4777-8777-777777777777");
+    const state = observationState(cache.dbPath);
+    await ingestRemoteObservation(
+      cache.context,
+      observation(positiveCheck(), { selectorCommit: state.selectorCommit, generation: 3, expectRevision: state.revision }),
+    );
+    await confirmIntent(cache, second, "88888888-8888-4888-8888-888888888888");
+    const completed = await residualAddExecutionPlan(execution, request);
+    expect(completed.operationId).toBe("residual-remote-whole-batch");
+    expect(await intentPhases(cache.context, "residual-remote-whole-batch")).toEqual(["confirmed"]);
+    expect(outboxRows(cache.dbPath)).toHaveLength(2);
+  }, 20_000);
 
   test("a remote residual-close checks the plan link and the admitted revision before freezing", async () => {
     const cache = await outboxCache("composite-residual-close");
@@ -7896,7 +7980,6 @@ describe("remote composite flows", () => {
     const request = {
       operationId: "registration-local-1",
       actor: "project-manager",
-      expectedCatalogRevision: 0,
       workflow: {
         kind: "plan" as const,
         workflowId: "wf-reg",
@@ -7910,21 +7993,12 @@ describe("remote composite flows", () => {
           startedAt: "2026-11-20T00:00:00.000Z",
         },
       },
-      delta: {
-        entities: [{ kind: "plan" as const, id: planId, title: "Registered plan", rootKind: "plans" as const, relativePath: `${planId}.md` }],
-        binding: { catalogKind: "plan" as const, catalogId: planId },
-      },
       expected: state.token,
     };
     const execution = { harnessDir: cache.context.harnessDir, caller };
 
     const receipt = await commitExecutionRegistration(execution, request);
-    expect(receipt).toMatchObject({
-      operationId: "registration-local-1",
-      workflowId: "wf-reg",
-      catalogRevision: 1,
-      recovered: false,
-    });
+    expect(receipt).toEqual({ operationId: "registration-local-1", workflowId: "wf-reg" });
     expect(outboxRows(cache.dbPath)).toEqual([]);
     expect(await intentPhases(cache.context, "registration-local-1")).toEqual([]);
     const localCounts = async () => {
@@ -7933,15 +8007,14 @@ describe("remote composite flows", () => {
         return {
           workflows: handle.db.prepare("select count(*) as n from execution_workflows").get(),
           operations: handle.db.prepare("select count(*) as n from execution_operations").get(),
-          bindings: handle.db.prepare("select count(*) as n from catalog_execution_bindings").get(),
         };
       } finally {
         handle.close();
       }
     };
-    expect(await localCounts()).toEqual({ workflows: { n: 1 }, operations: { n: 1 }, bindings: { n: 1 } });
+    expect(await localCounts()).toEqual({ workflows: { n: 1 }, operations: { n: 1 } });
     expect(await commitExecutionRegistration(execution, request)).toEqual(receipt);
-    expect(await localCounts()).toEqual({ workflows: { n: 1 }, operations: { n: 1 }, bindings: { n: 1 } });
+    expect(await localCounts()).toEqual({ workflows: { n: 1 }, operations: { n: 1 } });
 
     rmSync(cache.dbPath, { force: true });
     expect(await commitExecutionRegistration(execution, request)).toEqual(receipt);
@@ -12790,19 +12863,12 @@ function abandonRepo(name: string): string {
   return makeRepo(`https://github.com/composite-abandon/${name}-${sequence++}.git`);
 }
 
-function prepareLegacyExecutionStore(context: StoreContext): { storeId: string; epoch: number } {
-  const previous = MIGRATIONS.find((migration) => migration.name === "execution-issue-move-intent")!.version;
-  const db = historicalStore(context.harnessDir, previous);
+async function prepareExecutionStore(context: StoreContext): Promise<{ storeId: string; epoch: number }> {
+  const handle = await initializeStore(context);
   try {
-    const row = db.prepare("select store_id, authority_epoch from store_meta where id = 1").get() as
-      | { store_id?: unknown; authority_epoch?: unknown }
-      | undefined;
-    if (typeof row?.store_id !== "string" || typeof row.authority_epoch !== "number") {
-      throw new Error("the fixture store carries no identity");
-    }
-    return { storeId: row.store_id, epoch: row.authority_epoch };
+    return { storeId: handle.storeId, epoch: handle.epoch };
   } finally {
-    db.close();
+    handle.close();
   }
 }
 
@@ -12871,7 +12937,7 @@ function laneEffectRows(location: { dbPath: string }, operationId: string): Arra
   try {
     return db
       .prepare(
-        "select operation_id, request_hash, result_json, collaboration_revision, catalog_revision " +
+        "select operation_id, request_hash, result_json, collaboration_revision " +
           "from collaboration_operations where key_space = 'composite' and operation_id = ?",
       )
       .all(operationId) as Array<Record<string, unknown>>;
@@ -13004,14 +13070,14 @@ function reserveLocalIntent(
 }
 
 describe("store composite-abandon", () => {
-  test("a store with no collaboration lane releases a prepared legacy row and v24 archives it", async () => {
+  test("a store with no collaboration lane releases a prepared reservation and replays the decline", async () => {
     const context = contextAt(abandonRepo("absent-lane"));
-    const { storeId, epoch } = prepareLegacyExecutionStore(context);
+    const { storeId, epoch } = await prepareExecutionStore(context);
     insertLegacyIntent(context, {
       storeId,
       epoch,
       operationId: "legacy-register",
-      kind: "execution-register",
+      kind: "residual-add",
       phase: "prepared",
       workflowId: "wf-legacy",
       planId: "plan-legacy",
@@ -13021,7 +13087,7 @@ describe("store composite-abandon", () => {
       storeId,
       epoch,
       operationId: "legacy-import",
-      kind: "execution-import",
+      kind: "residual-close",
       phase: "confirmed",
       frozenPayload: '{"frozen":"import"}',
       receiptJson: '{"receipt":"import"}',
@@ -13034,7 +13100,7 @@ describe("store composite-abandon", () => {
     });
     expect(receipt).toMatchObject({
       operationId: "legacy-register",
-      kind: "execution-register",
+      kind: "residual-add",
       workflowId: "wf-legacy",
       planId: "plan-legacy",
       phase: "declined",
@@ -13059,81 +13125,28 @@ describe("store composite-abandon", () => {
     expect(replay.cause).toEqual(receipt.cause);
 
     expect(compositeLedgerRows(context, "execution_collaboration_intents")).toEqual([
-      expect.objectContaining({ operation_id: "legacy-import", kind: "execution-import", phase: "confirmed" }),
+      expect.objectContaining({ operation_id: "legacy-import", kind: "residual-close", phase: "confirmed" }),
       expect.objectContaining({
         operation_id: "legacy-register",
-        kind: "execution-register",
+        kind: "residual-add",
         phase: "declined",
         cause_code: "execution.composite-abandoned",
       }),
     ]);
-
-    expect(await upgradeStore({ harnessDir: context.harnessDir })).toEqual({ schemaVersion: MIGRATIONS.length });
-    expect(compositeLedgerRows(context, "execution_collaboration_intents")).toEqual([]);
-    const archived = compositeLedgerRows(context, "execution_collaboration_intents_legacy");
-    expect(archived.map((row) => row.operation_id)).toEqual(["legacy-import", "legacy-register"]);
-    expect(archived.find((row) => row.operation_id === "legacy-register")).toMatchObject({
-      kind: "execution-register",
-      phase: "declined",
-      cause_code: "execution.composite-abandoned",
-    });
-    expect(JSON.parse(String(archived.find((row) => row.operation_id === "legacy-register")!.cause_details_json))).toMatchObject({
-      reason: "the owning registration verb no longer exists",
-      operator: "ops-engineer",
-    });
-  }, 30_000);
-
-  test("a prepared reservation on a below-current lane is released, and the store upgrade then advances the lane", async () => {
-    const repo = abandonRepo("v7-lane-release");
-    const context = contextAt(repo);
-    const location = locationAt(repo);
-    writeV7Lane(location);
-    activate(location.dbPath);
-    const { storeId, epoch } = prepareLegacyExecutionStore(context);
-    insertLegacyIntent(context, {
-      storeId,
-      epoch,
-      operationId: "legacy-register",
-      kind: "execution-register",
-      phase: "prepared",
-      workflowId: "wf-v7",
-      planId: "plan-v7",
-    });
-    const v7Ledger = COLLABORATION_MIGRATIONS.slice(0, 7).map(({ version }) => version);
-    expect(ledgerVersions(location.dbPath)).toEqual(v7Ledger);
-    const blocked = await refusalOf(() => relocateCatalogHome(context, { operator: "ops-engineer" }));
-    expect(blocked.code).toBe("store.upgrade-composite-open");
-
-    const receipt = await abandonCompositeReservation(context, {
-      operationId: "legacy-register",
-      operator: "ops-engineer",
-      reason: "the owning registration verb no longer exists",
-    });
-    expect(receipt).toMatchObject({
-      operationId: "legacy-register",
-      kind: "execution-register",
-      phase: "declined",
-      replayed: false,
-    });
-    expect(receipt.cause.details?.confirmed_components).toEqual([]);
-    expect(ledgerVersions(location.dbPath)).toEqual(v7Ledger);
-
-    expect(await relocateCatalogHome(context, { operator: "ops-engineer" })).toMatchObject({ phase: "done" });
-    expect(ledgerVersions(location.dbPath)).toEqual(LANE_LEDGER_VERSIONS);
   }, 30_000);
 
   test("a present lane without a committed effect declines durably and leaves an admission fence", async () => {
     const repo = abandonRepo("lane-without-effect");
     const { context, location } = await publishedLocalLane(repo);
-    const { storeId, epoch } = prepareLegacyExecutionStore(context);
-    insertLegacyIntent(context, { storeId, epoch, operationId: "legacy-import", kind: "execution-import", phase: "prepared" });
+    const { storeId, epoch } = await prepareExecutionStore(context);
+    insertLegacyIntent(context, { storeId, epoch, operationId: "legacy-import", kind: "residual-close", phase: "prepared" });
 
     const receipt = await abandonCompositeReservation(context, {
       operationId: "legacy-import",
       operator: "ops-engineer",
       reason: "released before the import half was applied",
     });
-    expect(receipt).toMatchObject({ kind: "execution-import", phase: "declined", replayed: false });
+    expect(receipt).toMatchObject({ kind: "residual-close", phase: "declined", replayed: false });
     expect(receipt.cause.details?.confirmed_components).toEqual([]);
 
     const fence = laneEffectRows(location, "legacy-import");
@@ -13146,12 +13159,12 @@ describe("store composite-abandon", () => {
   test("a committed collaboration effect is recorded, kept, and a later admission refuses", async () => {
     const repo = abandonRepo("lane-with-effect");
     const { context, location } = await publishedLocalLane(repo);
-    const { storeId, epoch } = prepareLegacyExecutionStore(context);
+    const { storeId, epoch } = await prepareExecutionStore(context);
     insertLegacyIntent(context, {
       storeId,
       epoch,
       operationId: "legacy-register",
-      kind: "execution-register",
+      kind: "residual-add",
       phase: "prepared",
       workflowId: "wf-legacy",
       planId: "plan-legacy",
@@ -13162,7 +13175,6 @@ describe("store composite-abandon", () => {
         key: { executionStoreId: storeId, executionEpoch: epoch, operationId: "legacy-register" },
         requestHash: "legacy-register-hash",
         collaborationRevision: 7,
-        catalogRevision: 0,
         committedAt: "2026-11-01T00:00:00.000Z",
         facts: "{}",
       },
@@ -13172,7 +13184,7 @@ describe("store composite-abandon", () => {
     try {
       lane.prepare(
         "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, request_hash, " +
-          "result_json, collaboration_revision, catalog_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, 7, 0, ?)",
+          "result_json, collaboration_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, 7, ?)",
       ).run("legacy-register", storeId, epoch, "legacy-register-hash", committedRow, "2026-11-01T00:00:00.000Z");
     } finally {
       lane.close();
@@ -13184,7 +13196,7 @@ describe("store composite-abandon", () => {
       reason: "the execution half never finalized",
     });
     expect(receipt.cause.details?.confirmed_components).toEqual([
-      "collaboration:execution-register",
+      "collaboration:residual-add",
       "collaboration_revision:7",
     ]);
     expect(receipt.cause.details?.confirmed_records).toEqual([]);
@@ -13252,12 +13264,12 @@ describe("store composite-abandon", () => {
   test("a concurrently confirmed reservation refuses with the persisted receipt and rolls the lane back", async () => {
     const repo = abandonRepo("raced-finalize");
     const { context, location } = await publishedLocalLane(repo);
-    const { storeId, epoch } = prepareLegacyExecutionStore(context);
+    const { storeId, epoch } = await prepareExecutionStore(context);
     insertLegacyIntent(context, {
       storeId,
       epoch,
       operationId: "raced-register",
-      kind: "execution-register",
+      kind: "residual-add",
       phase: "prepared",
       workflowId: "wf-raced",
       planId: "plan-raced",
@@ -13290,8 +13302,8 @@ describe("store composite-abandon", () => {
   test("a concurrently declined reservation answers the persisted decline, keeps the lane writes, and re-runs", async () => {
     const repo = abandonRepo("raced-abandon");
     const { context, location } = await publishedLocalLane(repo);
-    const { storeId, epoch } = prepareLegacyExecutionStore(context);
-    insertLegacyIntent(context, { storeId, epoch, operationId: "raced-decline", kind: "execution-register", phase: "prepared" });
+    const { storeId, epoch } = await prepareExecutionStore(context);
+    insertLegacyIntent(context, { storeId, epoch, operationId: "raced-decline", kind: "residual-add", phase: "prepared" });
     const persistedDetails = JSON.stringify({ reason: "released by the other operator", operator: "ops-engineer" });
     try {
       setCompositeAbandonBeforeSettlementForTest(() => {

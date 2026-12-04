@@ -228,41 +228,6 @@ describe("Overview — the fact set of §8.2", () => {
     });
   });
 
-  test("the latest iteration carries its five gate steps with one marked", () => {
-    if (model.latestIteration.kind !== "populated" || model.latestIteration.value === null) {
-      throw new Error("expected the iteration block");
-    }
-    const block = model.latestIteration.value;
-    expect(block.steps).toHaveLength(5);
-    expect(block.steps.filter((step) => step.position === "current")).toHaveLength(1);
-    expect(block.planCount).toBe(0);
-  });
-
-  test("an iteration with no compass row marks no step", () => {
-    // No compass row means no derivable step: the engine answers null, not 1.
-    const noCompass = overviewModel(
-      overviewRead({ latestIteration: read(iteration({ compass: null, gateStep: null } as Partial<IterationDTO>)) }),
-      { projection },
-    );
-    if (noCompass.latestIteration.kind !== "populated" || noCompass.latestIteration.value === null) {
-      throw new Error("expected the iteration block");
-    }
-    expect(noCompass.latestIteration.value.gateStep).toBeNull();
-    expect(noCompass.latestIteration.value.steps.every((step) => step.position === "ahead")).toBe(true);
-  });
-
-  test("no project resolved is not-applicable, never an empty board", () => {
-    const scoped = overviewModel(
-      overviewRead({
-        milestones: { state: "not-applicable", reason: "no project resolves for this read" },
-        latestIteration: { state: "not-applicable", reason: "no project resolves for this read" },
-      }),
-      { projection },
-    );
-    expect(scoped.milestones).toEqual({ kind: "not-applicable", reason: "no project resolves for this read" });
-    expect(scoped.latestIteration.kind).toBe("not-applicable");
-  });
-
   test("one failed member degrades that member only", () => {
     const partial = overviewModel(
       overviewRead({ residuals: { state: "unavailable", reason: "no such table" } }),

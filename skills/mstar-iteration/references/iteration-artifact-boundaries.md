@@ -18,7 +18,7 @@
     direction-lock.md               # Autonomous lock-time rationale; retained after drafting
     prototypes/                     # Design preview, revision/feedback and confirmation or autonomous disposition
     delivery-compass.md             # 迭代状态 SSOT（frontmatter status）
-    README.md                       # 散文导览（可选；文档归属登记在 catalog）
+    README.md                       # 散文导览（可选；文档按路径与 frontmatter 发现）
     guides/                         # 探索笔记、过程指南、未锁定权衡
     specs/                          # 迭代级规格草案
 ```
@@ -29,12 +29,12 @@
 | **`prototypes/`** | Plain-language visual HTML for interactive review; HTML/Markdown/JSON with rationale for autonomous mode; retained revision/feedback/disposition context | Frozen specs, production code/API or runnable acceptance evidence |
 | **`guides/`** | 候选方案、调研、会议记录、实施过程说明 | 已锁定的仓库级规范 |
 | **`specs/`** | 本迭代演进中的规格、迭代内契约草稿 | 已锁定、跨迭代的仓库级权威（Phase 3 提升时写入 `{SPECS_DIR}/`） |
-| **`README.md`** | 散文导览（可选；可留 package 说明、`Promoted to:` 标注） | 作为 documents 登记表（归属登记在 catalog，见下） |
+| **`README.md`** | 散文导览（可选；可留 package 说明、`Promoted to:` 标注） | 作为 documents 登记表（文档归属由路径与 frontmatter 决定，见下） |
 
-**登记（DB 权威，contract §1/§4）**：
+**身份与发现（Git 权威）**：
 
-- 迭代 identity、compass 位置、description、project 归属，以及 package 内文档的 `documents` 关系 = `{HARNESS_DIR}/store.db` 的 catalog 行；读法 `mstar catalog show` / `mstar catalog list`，登记走 reviewed `mstar catalog discover` + `mstar catalog import`，或单行 `mstar catalog register` / `mstar catalog link`。
-- `{ITERATION_DIR}/README.md` 与 `<iteration-id>/README.md` 保留为**散文**（导览、`Promoted to:` 标注）；**不再**维护「一行 = 一次迭代」登记行或 package Documents 登记表。tracked 正文可从新 clone 用 `mstar catalog discover` 提议（含显式 `unknowns`），但 `store.db` 本地且默认 gitignored —— 完整 catalog 恢复需显式 `mstar catalog export` + reviewed import。
+- 迭代 identity 是 ACTIVE workflow 行加其 compass（`delivery-compass.md` frontmatter `iteration_id`）；compass 位置、description 与 package 内文档由文件路径与 frontmatter 决定——`listDocuments` / `getDocument` 直接发现，没有登记行，也没有 discover/import 步骤。
+- `{ITERATION_DIR}/README.md` 与 `<iteration-id>/README.md` 保留为**散文**（导览、`Promoted to:` 标注）；**不再**维护「一行 = 一次迭代」登记行或 package Documents 登记表。新 clone 直接读到 tracked 正文；`store.db` 是本地进程产物，执行历史不随 clone 传递。
 
 **Compass 解析顺序**（读）：
 

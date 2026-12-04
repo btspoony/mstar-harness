@@ -1,18 +1,10 @@
 /**
- * `Iterations` — the list (IA §8.2).
+ * see packages/ui/src/screens/Iterations.tsx - `Iterations` — the list (IA §8.2).
  *
- * Facts: iteration id, catalog title, the EXECUTION lifecycle (`active` /
- * `completed` / `stopped` — plan Task 5; the catalog archive state stays on the
- * detail), the projected execution (its workflow status), the catalog projects,
- * the delivery position (gate step of five), plan `done/total` from the DTO's
- * own composed membership, started / ended. **No document inventory, no counters.**
- *
- * The `attribution` arm is the reason this list is not a plain table: a
- * project-scoped read must be able to say two different things about zero rows —
- * *this project has no iteration* (`empty`, the store attributes iterations but
- * none belong here) versus *this store attributes no iteration to any project*
- * (`absent`, the question cannot be answered). Both arrive resolved from
- * `iterationListModel`; the screen only chooses the copy.
+ * Facts: iteration id, the compass document's Git title, the EXECUTION lifecycle
+ * (`active` / `completed` / `stopped` — plan Task 5), the projected execution (its
+ * workflow status), the delivery position (gate step of five), plan `done/total`
+ * from the compass's own membership, started / ended. **No counters.**
  */
 import { DataTable, type DataTableColumn } from "../components/DataTable.tsx";
 import { FilterBar } from "../components/FilterBar.tsx";
@@ -49,25 +41,19 @@ export type IterationsCopy = {
     execution: string;
     delivery: string;
     plans: string;
-    /** The catalog project ids the iteration belongs to (plan Task 5). */
-    projects: string;
-    /** The prototype's `Documents` column. */
-    documents: string;
     started: string;
   };
   /** `step N of 5`, or the copy for an iteration that records no compass. */
   gateStep: (step: number, of: number) => string;
   noCompass: string;
+  /** see packages/ui/src/screens/Iterations.tsx - Said in place of every execution fact when the execution overlay could not be read. */
+  executionUnavailable: string;
   /** Said in the execution column when no workflow is registered. */
   noExecution: string;
   notStarted: string;
   plansProgress: (done: number, total: number) => string;
-  /** The termination of a project-scoped read that has no rows to show. */
   empty: { labelWord: string; heading: string; body: string; hint: string };
-  absent: { labelWord: string; heading: string; body: string; pointer: string };
   unavailable: { labelWord: string; heading: string; body: string };
-  /** `attributed` / `not attributed` — the read's own scope statement. */
-  attribution: (arm: "present" | "absent") => string;
 };
 
 export type IterationsProps = {
@@ -84,9 +70,9 @@ const FILTERS_HEAD_ID = "ms-iterations-filters";
 
 export function Iterations(props: IterationsProps) {
   const { model, copy } = props;
-  // "Active" is the EXECUTION lifecycle's word (plan Task 5): the model counts the
-  // store's rows whose workflow is still running, not the current filter result. The
-  // catalog's archive state is read on the detail screen, not here.
+  // see packages/ui/src/screens/Iterations.tsx - "Active" is the EXECUTION lifecycle's
+  // word: the model counts the store's rows whose workflow is still running, not the
+  // current filter result.
   const activeCount = model.active;
   const filters = props.filters ?? DEFAULT_ITERATION_FILTERS;
 
@@ -99,13 +85,13 @@ export function Iterations(props: IterationsProps) {
         row.title === null ? <span className={"muted"}>{copy.notStarted}</span> : <TruncatedText text={row.title} />,
     },
     {
-      // The lifecycle column IS the execution lifecycle (plan Task 5): `active` /
-      // `completed` / `stopped`. The catalog's archive state stays on the detail.
       key: "lifecycle",
       header: copy.columns.lifecycle,
       width: "110px",
       secondary: true,
-      render: (row) => <span className={"mono t-12"}>{row.executionLifecycle}</span>,
+      render: (row) => (
+        <span className={"mono t-12"}>{row.executionUnavailable ? copy.executionUnavailable : row.executionLifecycle}</span>
+      ),
     },
     {
       key: "execution",
@@ -117,16 +103,10 @@ export function Iterations(props: IterationsProps) {
       // Terminal iterations carry a projected workflow row too (engine plan merge),
       // so a completed one answers instead of saying "No execution".
       render: (row) => (
-        <span className={"mono t-11"}>{row.execution ?? copy.noExecution}</span>
+        <span className={"mono t-11"}>
+          {row.executionUnavailable ? copy.executionUnavailable : (row.execution ?? copy.noExecution)}
+        </span>
       ),
-    },
-    {
-      // The catalog project ids this iteration belongs to, comma-joined (plan Task 5).
-      key: "projects",
-      header: copy.columns.projects,
-      width: "150px",
-      secondary: true,
-      render: (row) => <span className={"mono t-11"}>{row.projects.join(" · ")}</span>,
     },
     {
       key: "plans",
@@ -138,30 +118,22 @@ export function Iterations(props: IterationsProps) {
       // tabular figures, mono, secondary tone.
       cellClass: "t-num",
       headerClass: "t-num",
-      render: (row) => <span>{copy.plansProgress(row.plansDone, row.plansTotal)}</span>,
-    },
-    {
-      // The prototype's list states the document count after the plan count; both are
-      // numbers, so both wear `.t-num` on the header and the cell.
-      key: "documents",
-      header: copy.columns.documents,
-      width: "110px",
-      secondary: true,
-      align: "end",
-      cellClass: "t-num",
-      headerClass: "t-num",
-      render: (row) => <span>{row.documents}</span>,
+      render: (row) => (
+        <span>{row.executionUnavailable ? copy.executionUnavailable : copy.plansProgress(row.plansDone, row.plansTotal)}</span>
+      ),
     },
   ];
 
-  // One vocabulary in the row meta: the same execution lifecycle the column prints,
-  // then the compass and the numbers. The catalog's archive state is the detail's.
   const meta = (row: IterationRow) =>
     [
-      row.executionLifecycle,
-      row.compassStatus ?? copy.noCompass,
-      row.gatePosition === null ? copy.noCompass : copy.gateStep(row.gatePosition.step, row.gatePosition.of),
-      copy.plansProgress(row.plansDone, row.plansTotal),
+      row.executionUnavailable ? copy.executionUnavailable : row.executionLifecycle,
+      row.compassStatus ?? (row.executionUnavailable ? copy.executionUnavailable : copy.noCompass),
+      row.gatePosition === null
+        ? row.executionUnavailable
+          ? copy.executionUnavailable
+          : copy.noCompass
+        : copy.gateStep(row.gatePosition.step, row.gatePosition.of),
+      row.executionUnavailable ? copy.executionUnavailable : copy.plansProgress(row.plansDone, row.plansTotal),
       row.startedAt,
     ]
       .filter((part): part is string => part !== null && part !== "")
@@ -174,12 +146,14 @@ export function Iterations(props: IterationsProps) {
           document heading instead. */}
       <div className="screen-head">
         <h1>{copy.pageTitle}</h1>
-        {/* The prototype's head: the store's count, how many are active, then what
-            "iteration" means here — catalog membership, not execution state. */}
+        {/* see packages/ui/src/screens/Iterations.tsx - The prototype's head: the store's count, how many are active, then what
+            "iteration" means here — discovered compass documents, not execution state. */}
         <div className="screen-meta">
           <span data-ms-count="">{copy.totalMeta(model.total)}</span>
           <span aria-hidden="true">·</span>
-          <span data-ms-active="">{copy.activeMeta(activeCount)}</span>
+          <span data-ms-active="">
+            {model.executionUnavailable ? copy.executionUnavailable : copy.activeMeta(activeCount)}
+          </span>
           <span aria-hidden="true">·</span>
           <span>{copy.headNote}</span>
         </div>
@@ -230,19 +204,19 @@ export function Iterations(props: IterationsProps) {
               onRowActivate={props.onOpen === undefined ? undefined : (row) => props.onOpen?.(row.iterationId)}
             />
             <PanelFoot>
-              {/* The prototype's footer explains where the two facts come from, so a
-                  reader knows "active" is catalog membership and the execution column
-                  is a projection over it. */}
+              {/* see packages/ui/src/screens/Iterations.tsx - The prototype's footer explains where the two facts come from, so a
+                  reader knows "active" is the execution lifecycle and the execution
+                  column is a projection over the compass documents. */}
+              {model.executionUnavailable ? (
+                <span className="muted t-11" data-ms-execution-unavailable="">
+                  {copy.executionUnavailable}
+                </span>
+              ) : null}
               <span className="muted t-11" data-ms-iteration-note="">
                 {copy.membershipNote}
               </span>
             </PanelFoot>
           </Panel>
-          {/* The scope statement: whether this store attributes iterations to a
-              project at all. It rides beside the rows, never as a counter. */}
-          <p className={"muted t-11"} data-ms-attribution={model.attribution}>
-            {copy.attribution(model.attribution)}
-          </p>
         </>
       ) : (
         <Panel>
@@ -258,18 +232,17 @@ export function Iterations(props: IterationsProps) {
             ) : model.rows.kind === "not-applicable" ? (
               <EmptyState
                 arm="not-applicable"
-                labelWord={copy.absent.labelWord}
-                heading={copy.absent.heading}
-                body={copy.absent.body}
+                labelWord={copy.empty.labelWord}
+                heading={copy.empty.heading}
+                body={copy.empty.body}
                 detail={model.rows.reason}
               />
             ) : (
               <EmptyState
                 arm={model.rows.kind as AbsenceArm}
-                labelWord={model.rows.kind === "absent" ? copy.absent.labelWord : copy.empty.labelWord}
-                heading={model.rows.kind === "absent" ? copy.absent.heading : copy.empty.heading}
-                body={model.rows.kind === "absent" ? copy.absent.body : copy.empty.body}
-                pointer={model.rows.kind === "absent" ? copy.absent.pointer : undefined}
+                labelWord={copy.empty.labelWord}
+                heading={copy.empty.heading}
+                body={copy.empty.body}
                 hint={model.rows.kind === "empty" ? copy.empty.hint : undefined}
               />
             )}

@@ -1,4 +1,4 @@
-/** see packages/ui/src/screens/ProjectDetail.tsx - `ProjectDetail` — identity head, the milestone rollup, and the project's two list features (IA §4). The milestone timeline and its write forms are the screen's default body, read from the project-scoped milestone rollup. The list feature set is **fixed**: Issues, Iterations, in that order, with **Issues the default**. It does not grow, it is not configurable, and it never opens "the first feature that has content": a fixed default keeps every project page the same shape so a reader's memory of the layout transfers between projects, and auto-selection would quietly hide an absence — which is itself a fact (§4). Each feature is scoped to this project. A feature whose attribution is missing renders the not-applicable / absent arm; it must never fall back to the store-wide list, which would be a wrong answer presented as a right one. Not rendered anywhere here: `storeRevision`, `catalogRevision`, `builtAt`, `checkedAt`, the catalog `revision`, `sourceHash`. */
+/** see packages/ui/src/screens/ProjectDetail.tsx - `ProjectDetail` — identity head, the milestone rollup, and the project's issue feature (IA §4). The milestone timeline and its write forms are the screen's default body, read from the project-scoped milestone rollup. The list feature set is **fixed**: Issues, the only feature — iterations carry no project relation, so a scoped iteration list would answer a question the store cannot — with **Issues the default**. It does not grow, it is not configurable, and it never opens "the first feature that has content": a fixed default keeps every project page the same shape so a reader's memory of the layout transfers between projects, and auto-selection would quietly hide an absence — which is itself a fact (§4). The feature is scoped to this project. A feature whose attribution is missing renders the not-applicable / absent arm; it must never fall back to the store-wide list, which would be a wrong answer presented as a right one. Not rendered anywhere here: `storeRevision`, `builtAt`, `checkedAt`, the project `revision`, `sourceHash`. */
 import { useEffect, useState } from "react";
 import { EmptyState } from "../components/EmptyState.tsx";
 import { StatusDot } from "../components/StatusDot.tsx";
@@ -304,18 +304,16 @@ export type ProjectDetailProps = {
   /** see packages/ui/src/screens/ProjectDetail.tsx - The milestone body's arm, resolved by `state.ts`/`milestonesArm`. */
   milestones: Resolved<MilestonesModel>;
   /**
-   * The two scoped lists, rendered by their own screens. Passing the element keeps
-   * this screen out of their state machines and out of a second table.
+   * see packages/ui/src/screens/ProjectDetail.tsx - The scoped issue list, rendered by its own screen. Passing the element keeps
+   * this screen out of its state machine and out of a second table.
    */
   issues: React.ReactNode;
-  iterations: React.ReactNode;
   /**
-   * How many rows each scoped list holds, for the tabs' own counts. The elements above
-   * cannot answer this — a rendered node has no length — so the host states it, and an
-   * absent count renders no number rather than a wrong one.
+   * see packages/ui/src/screens/ProjectDetail.tsx - How many rows the scoped list holds, for the tab's own count. A rendered node
+   * has no length, so the host states it, and an absent count renders no number
+   * rather than a wrong one.
    */
   issuesCount?: number;
-  iterationsCount?: number;
   copy: ProjectDetailCopy;
   /** The milestone write channel, when the host can write (plan Task 4). */
   writes?: MilestoneWriteSurface;
@@ -954,7 +952,6 @@ export function ProjectDetail(props: ProjectDetailProps) {
   // which only the host knows.
   const counts: Record<ProjectFeature, number | undefined> = {
     issues: props.issuesCount,
-    iterations: props.iterationsCount,
   };
   const tabs: TabItem[] = PROJECT_FEATURES.map((id) => ({
     id,
@@ -1043,7 +1040,7 @@ export function ProjectDetail(props: ProjectDetailProps) {
             )}
           </span>
         </div>
-        {feature === "issues" ? props.issues : props.iterations}
+        {props.issues}
       </div>
     </article>
   );

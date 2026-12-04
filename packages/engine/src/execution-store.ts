@@ -38,12 +38,11 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, type Dirent } from "node:fs";
 import { dirname, join } from "node:path";
 import {
-  ExecutionPinConflictError,
   executionInputHash,
   executionInputSelection,
-  catalogPlanSelectionOn,
-  type CatalogExecutionPin,
+  readExecutionInputPin,
 } from "./coordination.js";
+import type { GitInputPin } from "./git-input-pin.js";
 import {
   CoordinationError,
   isNonEmptyString,
@@ -208,7 +207,7 @@ export type ExecutionPlanView = {
   plan: Omit<PlanRow, "coordination" | "execution_lease">;
   coordination: RowCoordination | null;
   integrationLease: IntegrationMergeLease | null;
-  frozenInput: CatalogExecutionPin | null;
+  frozenInput: GitInputPin | null;
   // see packages/engine/src/workflow.ts (rowValidationRoute)
   deliveryRoute: DeliveryRoute;
 };
@@ -869,31 +868,14 @@ function validationRefusal(what: string, violations: Array<{ code: string; messa
   return corrupt(`${what} does not validate (${violations.map((entry) => `${entry.code}: ${entry.message}`).join("; ")})`);
 }
 
-/** The frozen catalog input of one plan row, or null when the plan carries none. */
-function readFrozenInput(json: unknown, what: string): CatalogExecutionPin | null {
+function readFrozenInput(json: unknown, what: string): GitInputPin | null {
   if (json === null || json === undefined) return null;
-  const pin = storedJsonObject(json, what);
-  if (
-    !isNonEmptyString(pin.store_id) ||
-    !STORE_UUID_RE.test(pin.store_id) ||
-    typeof pin.entity_revision !== "number" ||
-    !Number.isSafeInteger(pin.entity_revision) ||
-    pin.entity_revision <= 0 ||
-    !isNonEmptyString(pin.document_hash) ||
-    !isNonEmptyString(pin.relation_hash)
-  ) {
-    throw corrupt(`${what} is not a complete catalog execution pin`);
+  if (typeof json !== "string") throw corrupt(`${what} is not a JSON string`);
+  try {
+    return readExecutionInputPin(json);
+  } catch (error) {
+    throw corrupt(`${what} is not a readable Git input pin (${(error as Error).message})`);
   }
-  const keys = Object.keys(pin);
-  if (keys.length !== 4) {
-    throw corrupt(`${what} carries fields beyond the catalog execution pin contract`);
-  }
-  return {
-    store_id: pin.store_id,
-    entity_revision: pin.entity_revision,
-    document_hash: pin.document_hash,
-    relation_hash: pin.relation_hash,
-  };
 }
 
 function sessionRef(store: StoreIdentity, workflowId: string, row: Record<string, unknown>): ExecutionSessionRef {
@@ -1022,7 +1004,7 @@ function readWorkflowView(
     .all(workflowId) as Array<Record<string, unknown>>;
   const activeSessions = sessions.filter((entry) => entry.state === "active");
   const inputs = db
-    .prepare("select plan_id, catalog_pin_json from execution_inputs where workflow_id = ?")
+    .prepare("select plan_id, input_pin_json from execution_inputs where workflow_id = ?")
     .all(workflowId) as Array<Record<string, unknown>>;
   const integrationRow = readIntegrationLeaseRow(db, workflowId);
   const coordinatorRow = activeSessions.find((row) => row.role === "coordinator");
@@ -1092,7 +1074,7 @@ function readWorkflowView(
       coordination: hasCoordination ? (projectedCoordination as unknown as RowCoordination) : null,
       integrationLease,
       frozenInput: inputRow
-        ? readFrozenInput(inputRow.catalog_pin_json, `execution_inputs(${workflowId},${planId}).catalog_pin_json`)
+        ? readFrozenInput(inputRow.input_pin_json, `execution_inputs(${workflowId},${planId}).input_pin_json`)
         : null,
       deliveryRoute: route === "integration" ? "integration" : route === "standalone-development" ? "development" : "report-only",
     });
@@ -1692,15 +1674,16 @@ function assertNoLegacyExecutionSources(context: StoreContext): void {
   }
 }
 
-/** §3: the store must already be the ACTIVE issue/catalog authority. */
+/** §3: the store must already be the ACTIVE execution authority.
+ * see docs/specs/architecture/store-authority.md */
 function assertActiveStoreAuthority(db: StoreDb): void {
   const authority = readStoreAuthority(db).authorityState;
   if (typeof authority !== "string") throw corrupt("store_meta is missing");
   if (authority !== "active") {
     throw new ExecutionError(
       "store.not-active",
-      `the issue/catalog store is ${authority}; run \`mstar store upgrade --operator <name>\` to import legacy ` +
-        "workspace rows and activate both authorities; nothing was modified.",
+      `the execution store is ${authority}; run \`mstar store upgrade --operator <name>\` to import legacy ` +
+        "workspace rows and activate the store and its execution authority; nothing was modified.",
     );
   }
 }
@@ -1731,7 +1714,6 @@ function assertExecutionDomainEmpty(db: StoreDb, meta: ExecutionMeta): void {
     "execution_inputs",
     "execution_operations",
     "execution_migrations",
-    "catalog_execution_bindings",
   ];
   for (const table of tables) {
     const row = db.prepare(`select count(*) as n from ${table}`).get() as { n?: unknown } | undefined;
@@ -1748,10 +1730,10 @@ function assertExecutionDomainEmpty(db: StoreDb, meta: ExecutionMeta): void {
 }
 
 /**
- * §3 create-only empty-execution initializer: require an active issue/catalog
+ * §3 create-only empty-execution initializer: require an active collaboration
  * store, no live execution sources and an empty execution domain, then flip
  * execution `legacy → active`, seed the empty root revision and advance the
- * store-wide epoch in ONE transaction. Issue/catalog rows are untouched; the
+ * store-wide epoch in ONE transaction. Collaboration rows are untouched; the
  * schema upgrade alone never activates execution. This is a real domain
  * initializer for a genuinely empty execution workspace, not a test flag, and it
  * is wired to no CLI.
@@ -1811,13 +1793,10 @@ export function assertOperationId(value: unknown): string {
 /** §3.1: the operation kind the create request hash is namespaced by. */
 const CREATE_WORKFLOW_OPERATION = "createExecutionWorkflow";
 
-/** One plan row of a supplied snapshot, with the catalog selection it records. */
 type ResolvedCreationPlan = {
   planId: string;
   /** The frozen row as supplied — the input of `executionInputHash`. */
   row: Record<string, unknown>;
-  /** The catalog selection the row records, or `null` when it selects none. */
-  pin: CatalogExecutionPin | null;
 };
 
 /** §3 the resolved create request: identity, the entry/snapshot pair and the plan rows it seals. */
@@ -1828,14 +1807,6 @@ export type ResolvedCreation = {
   plans: ResolvedCreationPlan[];
 };
 
-/**
- * The catalog evidence a creation's pins are verified against: the collaboration
- * catalog's own identity and the plan ids it held when the caller read it BEFORE
- * the execution write transaction. A pin names a collaboration row, so the
- * execution writer never queries its own (catalog-free) database for it.
- */
-export type CreationCatalogSelection = Readonly<{ storeId: string | null; planIds: readonly string[] }>;
-
 /** The single carrier of all caller-input refusals (§5 retains `coordination.*`). */
 function invalidInput(detail: string): CoordinationError {
   return new CoordinationError("coordination.invalid-input", detail);
@@ -1844,50 +1815,6 @@ function invalidInput(detail: string): CoordinationError {
 /** The single carrier of the create-only refusals: a lifecycle that is not new. */
 function notNewLifecycle(detail: string): ExecutionError {
   return new ExecutionError("execution.not-empty", detail);
-}
-
-/**
- * The catalog selection one supplied plan row records (`metadata.catalog_pin`,
- * the state-projection contract §1 pin), or `null` when the row selects none.
- * An unbound plan is legitimate — no catalog store, or a plan the catalog does
- * not select — and creation never invents a selection for it. A pin that is not
- * the complete four-field identity is a frozen-input conflict, never a partial
- * pin that would be sealed as if it were whole.
- */
-export function suppliedCatalogPin(row: Record<string, unknown>, workflowId: string, planId: string): CatalogExecutionPin | null {
-  const metadata = isPlainObject(row.metadata) ? row.metadata : null;
-  const raw = metadata === null ? undefined : metadata.catalog_pin;
-  if (raw === undefined || raw === null) return null;
-  const what = `plan ${planId}'s metadata.catalog_pin`;
-  const details = { workflow_id: workflowId, plan_id: planId };
-  if (!isPlainObject(raw) || Object.keys(raw).length !== 4) {
-    throw new ExecutionPinConflictError(
-      `${what} is not a complete catalog execution pin (store_id, entity_revision, document_hash, relation_hash); ` +
-        "a malformed selection is never sealed as authority",
-      details,
-    );
-  }
-  if (
-    !isNonEmptyString(raw.store_id) ||
-    !STORE_UUID_RE.test(raw.store_id) ||
-    typeof raw.entity_revision !== "number" ||
-    !Number.isSafeInteger(raw.entity_revision) ||
-    raw.entity_revision <= 0 ||
-    !isNonEmptyString(raw.document_hash) ||
-    !isNonEmptyString(raw.relation_hash)
-  ) {
-    throw new ExecutionPinConflictError(
-      `${what} is not a complete catalog execution pin (store_id, entity_revision, document_hash, relation_hash) ` +
-        `\u2014 got ${JSON.stringify(raw)}`,
-      details,
-    );
-  }
-  return {
-    store_id: raw.store_id,
-    entity_revision: raw.entity_revision,
-    document_hash: raw.document_hash,
-    relation_hash: raw.relation_hash,
-  };
 }
 
 /**
@@ -1984,8 +1911,7 @@ export function resolveCreateWorkflow(
         `that already holds the plan with mstar status validate and continue its existing rows.`,
       );
     }
-    assertCanonicalPlanMetadata({ workflowId, planId, state: row });
-    plans.push({ planId, row, pin: suppliedCatalogPin(row, workflowId, planId) });
+    plans.push({ planId, row });
   }
   return { workflowId, entry: workflow, snapshot: doc, plans };
 }
@@ -2162,43 +2088,6 @@ function assertWorkflowIdentityIsNew(db: StoreDb, workflowId: string): void {
   );
 }
 
-/**
- * §3/§7: creation binds EXISTING catalog entity identities and never fabricates
- * a selection. A row that records a catalog pin must have that pin's selected
- * plan entity present in this store's catalog (the store-independent check
- * `prepare` enforces). A current catalog revision that moved past the recorded
- * `entity_revision` is explicitly tolerated — the pin freezes an identity, not
- * a pointer — and the pin's recorded `document_hash` is provenance: the frozen
- * input is the sealed selection itself, so a recorded digest that has moved on
- * is history rather than a disagreement to refuse.
- */
-function assertSelectedCatalogEntities(
-  catalog: CreationCatalogSelection,
-  workflowId: string,
-  plans: readonly ResolvedCreationPlan[],
-): void {
-  for (const plan of plans) {
-    const { pin } = plan;
-    if (pin === null) continue;
-    const details = { workflow_id: workflowId, plan_id: plan.planId, pin };
-    if (catalog.storeId === null || pin.store_id !== catalog.storeId) {
-      throw new ExecutionPinConflictError(
-        `plan ${plan.planId} selects catalog store ${pin.store_id}, which is not the repository's collaboration catalog ` +
-          `(${catalog.storeId ?? "unavailable"}) \u2014 a foreign selection is never sealed as this repository's frozen input`,
-        details,
-      );
-    }
-    if (!catalog.planIds.includes(plan.planId)) {
-      throw new ExecutionPinConflictError(
-        `plan ${plan.planId} is pinned to catalog plan entity ${plan.planId} at revision ${pin.entity_revision}, but the ` +
-          `catalog does not hold that entity. Creation binds existing catalog identities and never fabricates one; ` +
-          `register the plan or drop the pin`,
-        details,
-      );
-    }
-  }
-}
-
 /** §2.2: the registry row order is creation order, so rows are inserted in list order. */
 function writeCreatedWorkflow(
   db: StoreDb,
@@ -2221,8 +2110,8 @@ function writeCreatedWorkflow(
       "values (?, ?, 1, ?, ?, '{}')",
   );
   const insertInput = db.prepare(
-    "insert into execution_inputs(workflow_id, plan_id, revision, input_json, input_hash, catalog_pin_json) " +
-      "values (?, ?, 1, ?, ?, ?)",
+    "insert into execution_inputs(workflow_id, plan_id, revision, input_json, input_hash) " +
+      "values (?, ?, 1, ?, ?)",
   );
   plans.forEach((plan, ordinal) => {
     // §2.2: the stored plan state is the row minus the blocks that live in their
@@ -2232,15 +2121,11 @@ function writeCreatedWorkflow(
     delete state.coordination;
     delete state.execution_lease;
     insertPlan.run(workflowId, plan.planId, ordinal, JSON.stringify(state));
-    // §2.2: ONE sealed selection per plan — the exact `executionInputHash`
-    // selection, hashed by the unchanged catalog algorithm, plus that row's
-    // recorded pin. Later catalog edits never rewrite either column.
     insertInput.run(
       workflowId,
       plan.planId,
       JSON.stringify(executionInputSelection(plan.row, plan.planId)),
       executionInputHash(plan.row, plan.planId),
-      plan.pin === null ? null : JSON.stringify(plan.pin),
     );
   });
 }
@@ -2251,19 +2136,15 @@ function writeCreatedWorkflow(
  * workflow header, its plan rows and their sealed frozen inputs, plus the
  * exactly-once revision pair an accepted creation performs.
  *
- * Extracted because TWO composed domains write a created lifecycle through it:
- * `createExecutionWorkflow`, where creation is the whole operation, and the
- * active catalog registration, where creation and the reviewed catalog delta
- * commit together. The read half, the CAS frame and the receipt stay with the
- * verb that owns the operation id, so neither caller re-derives what a created
- * workflow is and no second creator drifts from this one.
+ * Extracted so a composed workflow write can reuse the one creator: the read
+ * half, the CAS frame and the receipt stay with the verb that owns the
+ * operation id, so no second creator drifts from this one.
  */
 export function writeExecutionCreation(
   tx: ExecutionTransaction,
-  input: { caller: ExecutionCaller; creation: ResolvedCreation; catalog: CreationCatalogSelection; now: string },
+  input: { caller: ExecutionCaller; creation: ResolvedCreation; now: string },
 ): void {
   assertWorkflowIdentityIsNew(tx.db, input.creation.workflowId);
-  assertSelectedCatalogEntities(input.catalog, input.creation.workflowId, input.creation.plans);
   writeCreatedWorkflow(tx.db, {
     workflowId: input.creation.workflowId,
     entry: input.creation.entry,
@@ -2275,13 +2156,6 @@ export function writeExecutionCreation(
     creatorSessionId: isNonEmptyString(input.caller.sessionId) ? input.caller.sessionId : null,
     now: input.now,
   });
-  // Registry membership is a root change: the root revision and its timestamp
-  // advance together here, and this writer advances the STORE revision exactly
-  // once — the store-revision half of the multi-domain transaction. Catalog data
-  // is deliberately not this writer's business: each published catalog mutation
-  // advances `catalog_revision` through the catalog domain's own rule, so a
-  // composed registration bumps it once per published row and never twice for
-  // one row.
   tx.db.prepare("update execution_meta set revision = revision + 1, root_updated_at = ? where id = 1").run(input.now);
   tx.db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
 }
@@ -2618,7 +2492,6 @@ export async function createExecutionWorkflow(
     };
   });
   if (replay !== null) return replay;
-  const pinnedPlanIds = [...new Set(creation.plans.filter((plan) => plan.pin !== null).map((plan) => plan.planId))];
   return withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
       tx,
@@ -2655,11 +2528,7 @@ export async function createExecutionWorkflow(
     });
 
     const now = new Date().toISOString();
-    const catalog: CreationCatalogSelection =
-      pinnedPlanIds.length === 0
-        ? { storeId: null, planIds: [] }
-        : { storeId: tx.storeId, planIds: catalogPlanSelectionOn(tx.db, pinnedPlanIds) };
-    writeExecutionCreation(tx, { caller: context.caller, creation, catalog, now });
+    writeExecutionCreation(tx, { caller: context.caller, creation, now });
 
     const meta = readExecutionMetaRow(tx.db);
     const store: StoreIdentity = { storeId: tx.storeId, epoch: tx.epoch };
@@ -3003,8 +2872,7 @@ export type ExecutionSealedInput = {
   revision: number;
   /** The frozen execution-input selection's hash — the sealed document half. */
   inputHash: string;
-  /** The catalog identity the frozen input selects, or `null`. */
-  pin: CatalogExecutionPin | null;
+  pin: GitInputPin | null;
 };
 
 /** §2.2 the sealed frozen input of one plan, read inside the caller's transaction. */
@@ -3014,36 +2882,36 @@ export function readExecutionSealedInput(
   planId: string,
 ): ExecutionSealedInput {
   const row = tx.db
-    .prepare("select revision, input_hash, catalog_pin_json from execution_inputs where workflow_id = ? and plan_id = ?")
-    .get(workflowId, planId) as { revision?: unknown; input_hash?: unknown; catalog_pin_json?: unknown } | undefined;
+    .prepare("select revision, input_hash, input_pin_json from execution_inputs where workflow_id = ? and plan_id = ?")
+    .get(workflowId, planId) as { revision?: unknown; input_hash?: unknown; input_pin_json?: unknown } | undefined;
   if (row === undefined) {
     throw corrupt(`plan ${planId} has no sealed execution input in workflow ${workflowId}`);
   }
   return {
     revision: storedRevision(row.revision, `execution_inputs(${workflowId},${planId}).revision`),
     inputHash: storedText(row.input_hash, `execution_inputs(${workflowId},${planId}).input_hash`),
-    pin: readFrozenInput(row.catalog_pin_json, `execution_inputs(${workflowId},${planId}).catalog_pin_json`),
+    pin: readFrozenInput(row.input_pin_json, `execution_inputs(${workflowId},${planId}).input_pin_json`),
   };
 }
 
 /**
- * §2.2/§7 the ONE writer of a plan's frozen catalog selection after creation:
- * the eligible authorized `prepare` re-selects the pin (or clears it) and
- * records it in the same transaction that seals the Assignment. `input_json`
- * and `input_hash` are never rewritten — they are the sealed selection — and
- * the input row's own revision advances only when its record actually changes,
- * so an idempotent re-selection leaves the row untouched.
+ * §2.2/§7 the ONE writer of a plan's frozen Git input after creation: the
+ * authorized `prepare` freezes the commit/path/SHA-256 facts (or clears them)
+ * in the same transaction that records its configuration. `input_json` and
+ * `input_hash` are never rewritten — they are the sealed selection — and the
+ * input row's own revision advances only when its record actually changes, so
+ * an identical re-prepare leaves the row untouched.
  */
 export function writeExecutionInputPin(
   tx: ExecutionTransaction,
-  input: { workflowId: string; planId: string; pin: CatalogExecutionPin | null },
+  input: { workflowId: string; planId: string; pin: GitInputPin | null },
 ): void {
   const sealed = readExecutionSealedInput(tx, input.workflowId, input.planId);
   const storedPinJson = sealed.pin === null ? null : serializeExecutionValue(sealed.pin);
   const nextPinJson = input.pin === null ? null : serializeExecutionValue(input.pin);
   if (storedPinJson === nextPinJson) return;
   tx.db
-    .prepare("update execution_inputs set catalog_pin_json = ?, revision = ? where workflow_id = ? and plan_id = ?")
+    .prepare("update execution_inputs set input_pin_json = ?, revision = ? where workflow_id = ? and plan_id = ?")
     .run(nextPinJson, sealed.revision + 1, input.workflowId, input.planId);
 }
 

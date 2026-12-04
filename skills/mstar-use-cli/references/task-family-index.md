@@ -20,7 +20,7 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Return a `failed`/`stopped` lifecycle to `running` on the same id under explicit operator authorization (`completed` is never reopened) | `mstar workflow reopen` |
 | Validate a coordination document before trusting or replacing it | `mstar status validate` |
 | Read the open-issue rollup; enforce a plan's findings-cleanup mode over the issues linked to it | `mstar status tech-debt`, `mstar status findings-cleanup` |
-| Initialize a fresh issue/catalog store; upgrade/import recognizable execution state and activate authority; or run staged migration, backup, activation and retirement | the `store` group (`init` / `upgrade` / `migrate` / `backup` / `activate` / `retire`) |
+| Initialize a fresh issue store; upgrade/import recognizable execution state and activate authority; or run staged migration, backup, activation and retirement | the `store` group (`init` / `upgrade` / `migrate` / `backup` / `activate` / `retire`) |
 | Preview/apply execution recovery from a store backup; export current execution state | `mstar store execution restore-preview`, `mstar store execution restore`, `mstar store execution export` |
 | Read/write/list/delete retained persisted documents (`review` / unrelated `json`); the `residuals` kind refuses and the root/snapshot kinds are outside this surface | `mstar persist get`, `mstar persist write`, `mstar persist list`, `mstar persist delete` |
 | Launch argv under a fresh local execution identity; recover a stopped coordinator or explicitly named plan owner (never resume) | `mstar session run`, `mstar session recover` |
@@ -35,13 +35,12 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Resolve the harness / plan / SDD / workflow / project / specs / knowledge / adr dirs; check that resolved result paths are committable and process state stays in the control root | `mstar path resolve`, `mstar path check` |
 | Read/export or mutate issues in `{HARNESS_DIR}/store.db` (`add` / `list` / `show` / `occurrence` / `triage` / `close` / `move` / `waive` / `duplicate` / `supersede` / `link` / `export`) | `mstar issue …` |
 | Serve the read-only local dashboard (issues, execution views, issue-flow chart) on `127.0.0.1` | `mstar dashboard` |
-| Discover, import, register, update, link, list, show, export, reconcile or purge a verified producer registration in the harness catalog | `mstar catalog …` |
 | Create, update, or assign project milestones (structured project goals); read milestone rollups | the `milestone` group (`add` / `update` / `assign` / `list` / `status`) |
 | Detect the active host; resolve a loaded skill root | `mstar host detect`, `mstar host skill-root` |
 | Lint harness artifacts by content type | `mstar lint` |
 | Lint a skill's frontmatter and five-question body | `mstar skill lint` |
 | Validate the role mapping and load-order corpus | `mstar roles validate` |
-| Validate a knowledge doc's frontmatter and scope; the knowledge index-row assert is retired (refuses `compound.index.retired` → catalog completeness) | `mstar compound validate` |
+| Validate a knowledge doc's frontmatter and scope; the knowledge index-row assert is retired (`compound.index.retired`), documents are discovered from Git | `mstar compound validate` |
 | Validate DESIGN.md tokens and parity | `mstar design-md validate` |
 | Scaffold the audit review report; run static security checks | `mstar audit scaffold`, `mstar audit secret-scan`, `mstar audit supply-chain` |
 | PR-review arithmetic, report path (`--reviews-dir`, default the resolved `{REVIEW_DIR}`), saved-report validation, worktree setup | `mstar pr-review tally`, `mstar pr-review report-path`, `mstar pr-review validate-report`, `mstar pr-review worktree-setup` |

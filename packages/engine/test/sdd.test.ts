@@ -31,7 +31,6 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, isAbsolute, join, relative } from "node:path";
-import { registerCatalogEntity } from "../src/catalog.js";
 import { ensureCollaborationAuthority } from "../src/store-activation.js";
 import { createExecutionWorkflow, readExecutionState, type ExecutionCaller } from "../src/execution-store.js";
 import { initializeStore, type StoreContext } from "../src/store-db.js";
@@ -1225,16 +1224,6 @@ async function ensureAuthority(f: ExecutionFixture): Promise<StoreContext> {
   return context;
 }
 
-/** Plan ids already registered in the fixture catalog across this run (tmp fixture roots are unique). */
-const catalogRegistered = new Set<string>();
-
-/**
- * ACTIVE replacement for the retired file-probe fixture writers
- * (`writeSnapshot` + `writeStatusRegister`): registers the workflow — and
- * the catalog plan identities its rows address — in the fixture's execution
- * store, so `resolveSddExecutionContext` reads it through the same
- * transactional graph read production uses (the `dbPrepareFixture` pattern).
- */
 async function seedWorkflow(
   f: ExecutionFixture,
   workflowId: string,
@@ -1242,16 +1231,6 @@ async function seedWorkflow(
   extra: Record<string, unknown> = {},
 ): Promise<void> {
   const context = await ensureAuthority(f);
-  for (const planId of new Set(plans.map(rowPlanIdOf))) {
-    const catalogKey = `${context.harnessDir}\n${planId}`;
-    if (catalogRegistered.has(catalogKey)) continue;
-    await registerCatalogEntity(
-      context,
-      { kind: "plan", id: planId, title: planId, rootKind: "plans", relativePath: `plans/${planId}.md` },
-      { operationId: `catalog-${planId}`, actor: "sdd.test" },
-    );
-    catalogRegistered.add(catalogKey);
-  }
   const type = extra.type === "iteration" ? "iteration" : "plan";
   const snapshot = {
     schema_version: 1,

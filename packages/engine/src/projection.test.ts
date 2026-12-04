@@ -1,37 +1,10 @@
-/**
- * projection.test.ts -- proof for atomic publication and last-good
- * handling (contract §5/§6).
- *
- * Every case runs against the real projection module, the real catalog/store
- * modules, the real migration runner and the real `node:sqlite` driver in a
- * per-test temporary harness root -- no mocked database.
- *
- * Covered here (publication half; the pure capture lives in
- * projection-sources.test.ts):
- *
- * - the first refresh publishes generation 1 with the projected workflow,
- *   plan, lease, compass and roadmap rows, and an unchanged refresh publishes
- *   nothing;
- * - a same-size/same-mtime content change publishes a NEW generation and
- *   names the changed key;
- * - a deleted / invalid / inaccessible / changed-during-read declared source
- *   retains the last good generation and reports `stale` with a named
- *   diagnostic; a successful refresh afterwards clears the error;
- * - a first failure reports `unavailable`, never an empty projection;
- * - a clean unregister is a valid source-set change (inactive), while a
- *   missing STILL-DECLARED snapshot is an error;
- * - a competing refresh cannot publish an older capture over a newer one;
- * - a rebuild leaves issue/catalog revisions and rows untouched;
- * - a format-version bump discards the old generation and rebuilds.
- */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { catalogRootDir, getCatalog, linkCatalogEntities, registerCatalogEntity, updateCatalogEntity, type CatalogOperation } from "./catalog.js";
 import { registerProject as registerProjectIdentity } from "./project.js";
 import { adoptTerminalWorkflow, createExecutionWorkflow, readExecutionState } from "./execution-store.js";
 import { queryDashboard, withStoreRead } from "./store-read.js";
@@ -91,7 +64,6 @@ type Fixture = {
   harness: string;
   context: StoreContext;
   iterationsDir: string;
-  projectsDir: string;
 };
 
 async function fixture(name: string, root = ROOT): Promise<Fixture> {
@@ -118,8 +90,7 @@ async function fixture(name: string, root = ROOT): Promise<Fixture> {
     workspace,
     harness,
     context,
-    iterationsDir: catalogRootDir(context, "iterations"),
-    projectsDir: catalogRootDir(context, "projects"),
+    iterationsDir: join(harness, "iterations"),
   };
 }
 
@@ -128,7 +99,7 @@ function write(path: string, content: string): void {
   writeFileSync(path, content);
 }
 
-function op(operationId: string): CatalogOperation {
+function op(operationId: string): { operationId: string; actor: string } {
   return { operationId, actor: "project-manager" };
 }
 
@@ -150,7 +121,7 @@ function snapshotDoc(id: string, overrides: Record<string, unknown> = {}): strin
           file: `/plans/${id}.md`,
           status: "InProgress",
           coordination: { revision: 1, progress: { status: "InProgress", summary: "half way", evidence_paths: [] } },
-          metadata: { catalog_pin: { entity_revision: 4 }, worktree_path: `/wt/${id}`, working_branch: `feature/${id}` },
+          metadata: { worktree_path: `/wt/${id}`, working_branch: `feature/${id}` },
         },
       ],
       integration_merge_lease: {
@@ -186,46 +157,8 @@ Narrative summary of ${iterationId}.
 `;
 }
 
-/** One catalog iteration plus the compass document linked to it. `compass: null`
- * declares the document without writing its file (an absent compass). */
-async function seedIteration(
-  f: Fixture,
-  iterationId: string,
-  options: { lifecycle?: "active" | "archived" | "superseded"; compass?: string | null } = {},
-): Promise<void> {
-  await registerCatalogEntity(
-    f.context,
-    {
-      kind: "iteration",
-      id: iterationId,
-      title: `Iteration ${iterationId}`,
-      rootKind: "iterations",
-      relativePath: iterationId,
-      lifecycle: options.lifecycle ?? "active",
-    },
-    op(`cat-${iterationId}`),
-  );
-  const documentId = `doc-${iterationId}`;
-  await registerCatalogEntity(
-    f.context,
-    {
-      kind: "document",
-      id: documentId,
-      title: "Compass",
-      rootKind: "iterations",
-      relativePath: `${iterationId}/delivery-compass.md`,
-      documentKind: "compass",
-    },
-    op(`cat-${documentId}`),
-  );
-  await linkCatalogEntities(
-    f.context,
-    { from: { kind: "iteration", id: iterationId }, relation: "documents", to: { kind: "document", id: documentId } },
-    op(`link-${iterationId}`),
-  );
-  if (options.compass !== null) {
-    write(join(f.iterationsDir, iterationId, "delivery-compass.md"), options.compass ?? compassDoc(iterationId));
-  }
+async function seedIteration(f: Fixture, iterationId: string, compass = compassDoc(iterationId)): Promise<void> {
+  write(join(f.iterationsDir, iterationId, "delivery-compass.md"), compass);
 }
 
 /**
@@ -237,7 +170,7 @@ async function seedIterationWorkflow(
   f: Fixture,
   workflowId: string,
   status: "running" | "completed",
-  options: { unregister?: boolean } = {},
+  options: { unregister?: boolean; compassRef?: string } = {},
 ): Promise<void> {
   const initialized = await readExecutionState(f.context);
   await createExecutionWorkflow(
@@ -248,7 +181,7 @@ async function seedIterationWorkflow(
         schema_version: 1, id: workflowId, type: "iteration", status: "running", started_at: STARTED_AT,
         updated_at: STARTED_AT, phase: "phase-2-execute",
         branch: { base: "main", target: "main" },
-        plans: [], compass_ref: "delivery-compass.md",
+        plans: [], compass_ref: options.compassRef ?? "delivery-compass.md",
       } as unknown as WorkflowSnapshot,
       expected: initialized.token,
       operationId: `create-${workflowId}`,
@@ -310,79 +243,13 @@ Narrative summary of the iteration.
 | Dev complete | 2026-09-20 | pending |
 `;
 
-function roadmap(text = "Direction-A ships the first slice."): string {
-  return `---
-project_id: proj-a
-title: Project A
-status: active
-created_at: 2026-09-18
-milestones:
-  - M1
----
-
-# Project A
-
-## Direction
-
-${text}
-
-## Goals
-
-- [ ] first goal
-- [x] second goal
-`;
-}
-
-/** Catalog-declared compass/roadmap documents, all on disk. The execution
- * registry (ACTIVE store) and these declared documents are the projection's
- * live source set; status.json and workflow snapshot files are retired. */
 async function seedStandard(f: Fixture): Promise<void> {
-  await registerCatalogEntity(
-    f.context,
-    { kind: "iteration", id: "iter-a", title: "Iteration A", rootKind: "iterations", relativePath: "iter-a" },
-    op("cat-iter"),
-  );
   await registerProjectIdentity(
     f.context,
     { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
     { operationId: "cat-proj" },
   );
-  await registerCatalogEntity(
-    f.context,
-    {
-      kind: "document",
-      id: "doc-compass",
-      title: "Compass",
-      rootKind: "iterations",
-      relativePath: "iter-a/delivery-compass.md",
-      documentKind: "compass",
-    },
-    op("cat-compass"),
-  );
-  await registerCatalogEntity(
-    f.context,
-    {
-      kind: "document",
-      id: "doc-guide",
-      title: "Guide",
-      rootKind: "projects",
-      relativePath: "proj-a/guide.md",
-      documentKind: "guide",
-    },
-    op("cat-guide"),
-  );
-  await linkCatalogEntities(
-    f.context,
-    { from: { kind: "iteration", id: "iter-a" }, relation: "documents", to: { kind: "document", id: "doc-compass" } },
-    op("link-compass"),
-  );
-  await linkCatalogEntities(
-    f.context,
-    { from: { kind: "project", id: "proj-a" }, relation: "documents", to: { kind: "document", id: "doc-guide" } },
-    op("link-guide"),
-  );
   write(join(f.iterationsDir, "iter-a/delivery-compass.md"), COMPASS);
-  write(join(f.projectsDir, "proj-a/guide.md"), roadmap());
 }
 
 type Projections = {
@@ -422,20 +289,15 @@ async function projectedRows(f: Fixture): Promise<Omit<Projections, "meta">> {
   return rows;
 }
 
-/** Store facts a projection rebuild must never move (issue/catalog authority). */
 async function authorityFacts(f: Fixture): Promise<Record<string, unknown>> {
   const handle = await openStore(f.context, "read");
   try {
     const db = handle.db;
     return {
-      meta: db.prepare("select revision, catalog_revision, authority_state, authority_epoch from store_meta where id = 1").get(),
+      meta: db.prepare("select revision, authority_state, authority_epoch from store_meta where id = 1").get(),
       issues: db.prepare("select * from issues order by id asc").all(),
       occurrences: db.prepare("select * from occurrences order by id asc").all(),
       relations: db.prepare("select * from relations order by 1").all(),
-      catalogEntities: db.prepare("select * from catalog_entities order by kind asc, id asc").all(),
-      catalogLinks: db.prepare("select * from catalog_links order by from_id asc, to_id asc").all(),
-      catalogBindings: db.prepare("select * from catalog_execution_bindings order by workflow_id asc").all(),
-      catalogOperations: db.prepare("select * from catalog_operations order by operation_id asc").all(),
     };
   } finally {
     handle.close();
@@ -464,7 +326,6 @@ function issueInput(occurrenceKey: string) {
 async function activeWorkflowFixture(name: string, workflowId: string, planId: string): Promise<Fixture> {
   const f = await fixture(name);
   const initialized = await readExecutionState(f.context);
-  await registerCatalogEntity(f.context, { kind: "plan", id: planId, title: "Plan", rootKind: "plans", relativePath: `${planId}.md` }, op(`${name}-catalog`));
   const caller: ExecutionCaller = { sessionId: `${name}-coordinator`, role: "coordinator", workflowId };
   await createExecutionWorkflow({ ...f.context, caller }, {
     entry: { id: workflowId, type: "plan", started_at: STARTED_AT, dir: `workflows/${workflowId}` },
@@ -492,11 +353,6 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
     const initialized = await readExecutionState(f.context);
     const workflowId = "wf-active-smoke";
     const planId = "plan-active-smoke";
-    await registerCatalogEntity(
-      f.context,
-      { kind: "plan", id: planId, title: "Active plan", rootKind: "plans", relativePath: `${planId}.md` },
-      op("active-plan"),
-    );
     const caller: ExecutionCaller = { sessionId: "active-coordinator", role: "coordinator", workflowId };
     await createExecutionWorkflow({ ...f.context, caller }, {
       entry: { id: workflowId, type: "plan", started_at: STARTED_AT, dir: `workflows/${workflowId}` },
@@ -882,9 +738,6 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
   });
   test("an ACTIVE compass that fails domain parsing is reported invalid without movement noise", async () => {
     const f = await activeWorkflowFixture("active-invalid-compass-", "wf-compass", "plan-compass");
-    await registerCatalogEntity(f.context, { kind: "iteration", id: "iter-a", title: "Iteration A", rootKind: "iterations", relativePath: "iter-a" }, op("active-compass-iteration"));
-    await registerCatalogEntity(f.context, { kind: "document", id: "doc-compass", title: "Compass", rootKind: "iterations", relativePath: "iter-a/delivery-compass.md", documentKind: "compass" }, op("active-compass-doc"));
-    await linkCatalogEntities(f.context, { from: { kind: "iteration", id: "iter-a" }, relation: "documents", to: { kind: "document", id: "doc-compass" } }, op("active-compass-link"));
     write(join(f.iterationsDir, "iter-a/delivery-compass.md"), COMPASS);
     const first = await refreshProjections(f.context);
     expect(first).toMatchObject({ freshness: "current", published: true });
@@ -893,7 +746,7 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
     write(join(f.iterationsDir, relativePath), "plain text that is not a delivery compass\n");
 
     const stale = await refreshProjections(f.context);
-    const sourceKey = "compass:iterations:iter-a/delivery-compass.md";
+    const sourceKey = "compass:iterations:.mstar/iterations/iter-a/delivery-compass.md";
     expect(stale).toMatchObject({ freshness: "stale", published: false, generation: first.generation });
     expect(stale.sources).toContainEqual(expect.objectContaining({ sourceKey, state: "invalid" }));
     expect(stale.diagnostics).toEqual([expect.objectContaining({ sourceKey, reason: "invalid" })]);
@@ -945,7 +798,6 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
     const initialized = await readExecutionState(f.context);
     const workflowId = "wf-plan-moved";
     const planId = "plan-original";
-    await registerCatalogEntity(f.context, { kind: "plan", id: planId, title: "Plan", rootKind: "plans", relativePath: `${planId}.md` }, op("plan-moved-catalog"));
     const caller: ExecutionCaller = { sessionId: "coord-plan-moved", role: "coordinator", workflowId };
     await createExecutionWorkflow({ ...f.context, caller }, {
       entry: { id: workflowId, type: "plan", started_at: STARTED_AT, dir: `workflows/${workflowId}` },
@@ -987,7 +839,6 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
     const initialized = await readExecutionState(f.context);
     const workflowId = "wf-row-moved";
     const planId = "plan-row-moved";
-    await registerCatalogEntity(f.context, { kind: "plan", id: planId, title: "Plan", rootKind: "plans", relativePath: `${planId}.md` }, op("row-moved-catalog"));
     const caller: ExecutionCaller = { sessionId: "coord-row-moved", role: "coordinator", workflowId };
     await createExecutionWorkflow({ ...f.context, caller }, {
       entry: { id: workflowId, type: "plan", started_at: STARTED_AT, dir: `workflows/${workflowId}` },
@@ -1050,7 +901,7 @@ describe("projection publication and last-good handling", () => {
   });
 
 
-  test("a catalog write between capture and publication cannot be published as current", async () => {
+  test("a compass written between capture and publication is published, never omitted as current", async () => {
     const f = await fixture("forked-snapshot-");
     const report = await refreshProjections(f.context, {
       beforePublish: async (attempt) => {
@@ -1061,10 +912,103 @@ describe("projection publication and last-good handling", () => {
     expect(report.published).toBe(true);
     expect(report.freshness).toBe("current");
     expect(report.sources.map((source) => source.sourceKey)).toContain(
-      "compass:iterations:iter-fork/delivery-compass.md",
+      "compass:iterations:.mstar/iterations/iter-fork/delivery-compass.md",
     );
-    const rows = await projections(f);
-    expect(rows.compasses.map((compass) => compass.iteration_id)).toContain("iter-fork");
+    expect((await projections(f)).compasses.map((compass) => compass.iteration_id)).toContain("iter-fork");
+  });
+
+  test("a registered iteration is keyed by its declared id and read through its registered compass pointer", async () => {
+    const f = await fixture("registered-compass-");
+    await seedIterationWorkflow(f, "release-a", "running", { compassRef: "iterations/package/delivery-compass.md" });
+    write(join(f.iterationsDir, "package", "delivery-compass.md"), compassDoc("release-a"));
+    await seedIterationWorkflow(f, "release-b", "running", { compassRef: "delivery-compass.md" });
+    write(join(f.harness, "delivery-compass.md"), compassDoc("release-b"));
+
+    const report = await refreshProjections(f.context);
+    expect(report).toMatchObject({ freshness: "current", published: true, diagnostics: [] });
+    expect(report.sources.map((source) => source.sourceKey).sort()).toEqual([
+      "compass:iterations:.mstar/iterations/package/delivery-compass.md",
+      "compass:iterations:delivery-compass.md",
+      "root:harness:execution/registry",
+      "workflow:harness:execution/workflows/release-a",
+      "workflow:harness:execution/workflows/release-b",
+    ]);
+    expect((await projections(f)).compasses.map((compass) => compass.iteration_id)).toEqual(["release-a", "release-b"]);
+
+    const detail = await withStoreRead(f.context, queryDashboard("iteration-detail", { id: "release-a" }));
+    expect(detail.data).toMatchObject({
+      iterationId: "release-a",
+      document: { path: ".mstar/iterations/package/delivery-compass.md", documentKind: "compass" },
+      workflow: { id: "release-a", activeRegistration: true },
+      executionLifecycle: "active",
+    });
+  });
+
+  test("a registered iteration reads its own compass pointer over a discovered compass with the same id", async () => {
+    const f = await fixture("registered-compass-priority-");
+    await seedIterationWorkflow(f, "release-a", "running", { compassRef: "iterations/package/delivery-compass.md" });
+    write(
+      join(f.iterationsDir, "package", "delivery-compass.md"),
+      compassDoc("release-a").replace("Narrative summary of release-a.", "Registered pointer summary."),
+    );
+    write(
+      join(f.iterationsDir, "archive", "delivery-compass.md"),
+      compassDoc("release-a").replace("Narrative summary of release-a.", "Discovered duplicate summary."),
+    );
+
+    const report = await refreshProjections(f.context);
+    expect(report).toMatchObject({ freshness: "current", published: true, diagnostics: [] });
+    expect(report.sources.map((source) => source.sourceKey).sort()).toEqual([
+      "compass:iterations:.mstar/iterations/archive/delivery-compass.md",
+      "compass:iterations:.mstar/iterations/package/delivery-compass.md",
+      "root:harness:execution/registry",
+      "workflow:harness:execution/workflows/release-a",
+    ]);
+    expect((await projections(f)).compasses).toEqual([
+      expect.objectContaining({ iteration_id: "release-a", summary: "Registered pointer summary." }),
+    ]);
+  });
+
+  test("a registered compass outside the iterations root stays authoritative over a same-id discovered compass", async () => {
+    const f = await fixture("registered-compass-outside-");
+    await seedIterationWorkflow(f, "release-b", "running", { compassRef: "delivery-compass.md" });
+    write(
+      join(f.harness, "delivery-compass.md"),
+      compassDoc("release-b").replace("Narrative summary of release-b.", "Harness root summary."),
+    );
+    write(
+      join(f.iterationsDir, "archive", "delivery-compass.md"),
+      compassDoc("release-b").replace("Narrative summary of release-b.", "Discovered duplicate summary."),
+    );
+
+    const report = await refreshProjections(f.context);
+    expect(report).toMatchObject({ freshness: "current", published: true, diagnostics: [] });
+    expect((await projections(f)).compasses).toEqual([
+      expect.objectContaining({ iteration_id: "release-b", summary: "Harness root summary." }),
+    ]);
+
+    const detail = await withStoreRead(f.context, queryDashboard("iteration-detail", { id: "release-b" }));
+    expect(detail.data).toMatchObject({
+      iterationId: "release-b",
+      document: { path: ".mstar/delivery-compass.md", documentKind: "compass" },
+      compass: { iterationId: "release-b", summary: "Harness root summary." },
+    });
+  });
+
+  test("a broken registered compass pointer reports its own failure instead of a same-id discovered compass", async () => {
+    const f = await fixture("registered-compass-broken-");
+    await seedIterationWorkflow(f, "release-a", "running", { compassRef: "iterations/package/delivery-compass.md" });
+    write(join(f.iterationsDir, "archive", "delivery-compass.md"), compassDoc("release-a"));
+
+    const report = await refreshProjections(f.context);
+    expect(report.published).toBe(false);
+    expect(report.diagnostics).toEqual([
+      expect.objectContaining({
+        sourceKey: "compass:iterations:iterations/package/delivery-compass.md",
+        reason: "inaccessible",
+      }),
+    ]);
+    expect((await projections(f)).compasses).toEqual([]);
   });
 
   test("an unchanged refresh writes nothing at all", async () => {
@@ -1075,11 +1019,9 @@ describe("projection publication and last-good handling", () => {
     expect(first).toMatchObject({ freshness: "current", published: true, generation: 1, diagnostics: [] });
     expect(first.builtAt).toBe(first.checkedAt);
     expect(first.changedKeys).toEqual(first.sources.map((source) => source.sourceKey));
-    // The ACTIVE source set: the execution registry plus the declared compass
-    // (the roadmap is catalog content, not a declared projection source).
     expect(first.sources).toHaveLength(2);
     expect(first.sources.map((source) => source.sourceKey).sort()).toEqual([
-      "compass:iterations:iter-a/delivery-compass.md",
+      "compass:iterations:.mstar/iterations/iter-a/delivery-compass.md",
       "root:harness:execution/registry",
     ]);
 
@@ -1150,7 +1092,7 @@ describe("projection publication and last-good handling", () => {
       freshness: "current",
       published: true,
       generation: 2,
-      changedKeys: ["compass:iterations:iter-a/delivery-compass.md"],
+      changedKeys: ["compass:iterations:.mstar/iterations/iter-a/delivery-compass.md"],
     });
   });
 
@@ -1201,7 +1143,7 @@ describe("projection publication and last-good handling", () => {
       freshness: "current",
       published: true,
       generation: first.generation! + 1,
-      changedKeys: ["compass:iterations:iter-a/delivery-compass.md"],
+      changedKeys: ["compass:iterations:.mstar/iterations/iter-a/delivery-compass.md"],
     });
     const restored = await projections(f);
     expect(restored.sources.map((row) => row.source_key)).toEqual(sources);
@@ -1249,48 +1191,20 @@ describe("projection publication and last-good handling", () => {
     const restoredSources = (await projections(f)).sources;
   });
 
-  test("a deleted declared source retains the last good generation and reports stale with a diagnostic", async () => {
+  test("a deleted compass publishes a new generation without its row", async () => {
     const f = await fixture("deleted-");
     await seedStandard(f);
     const first = await refreshProjections(f.context);
-    const publishedRows = await projectedRows(f);
+    expect(first).toMatchObject({ freshness: "current", published: true });
+    expect((await projections(f)).compasses.map((compass) => compass.iteration_id)).toEqual(["iter-a"]);
 
     rmSync(join(f.iterationsDir, "iter-a/delivery-compass.md"), { force: true });
-    const stale = await refreshProjections(f.context);
-    expect(stale).toMatchObject({ freshness: "stale", published: false, generation: first.generation, builtAt: first.builtAt });
-    expect(stale.diagnostics).toContainEqual(
-      expect.objectContaining({ sourceKey: "compass:iterations:iter-a/delivery-compass.md", reason: "missing" }),
-    );
-    // The last good rows and their built_at survive untouched; only the
-    // health columns move.
-    expect(await projectedRows(f)).toEqual(publishedRows);
-    const retainedHealth = (await projections(f)).meta;
-    expect(retainedHealth).toMatchObject({ generation: first.generation, built_at: first.builtAt, freshness: "stale" });
-    expect(JSON.parse(String(retainedHealth.last_error_json))).toMatchObject({ code: "projection.stale" });
-
-    // A later clean refresh after the missing source is restored ADOPTS the
-    // retained generation: the restored bytes hash to exactly the retained
-    // source set, so the rows a rebuild would insert are identical and only
-    // the health columns move.
-    write(join(f.iterationsDir, "iter-a/delivery-compass.md"), COMPASS);
-    const recovered = await refreshProjections(f.context);
-    expect(recovered).toMatchObject({
-      freshness: "current",
-      published: false,
-      generation: first.generation,
-      builtAt: first.builtAt,
-      diagnostics: [],
-      changedKeys: [],
-    });
-    expect(recovered.checkedAt).not.toBe(stale.checkedAt);
-    expect((await projections(f)).meta).toMatchObject({ freshness: "current", last_error_json: null });
-    expect(await projectedRows(f)).toEqual(publishedRows);
+    const after = await refreshProjections(f.context);
+    expect(after).toMatchObject({ freshness: "current", published: true, generation: first.generation! + 1, diagnostics: [] });
+    expect((await projections(f)).compasses).toEqual([]);
   });
 
-  test("an invalid and an inaccessible declared source each retain the last good generation", async () => {
-    // Disposition: the retired file route's separate "inaccessible" arm (a
-    // read refused at the OS level) is platform-specific and not reproducible
-    // without fault injection; the shared read classifies missing/invalid.
+  test("an invalid compass retains the last good generation", async () => {
     const f = await fixture("invalid-");
     await seedStandard(f);
     const first = await refreshProjections(f.context);
@@ -1299,47 +1213,21 @@ describe("projection publication and last-good handling", () => {
     const invalid = await refreshProjections(f.context);
     expect(invalid).toMatchObject({ freshness: "stale", generation: first.generation, builtAt: first.builtAt });
     expect(invalid.diagnostics).toContainEqual(
-      expect.objectContaining({ sourceKey: "compass:iterations:iter-a/delivery-compass.md", reason: "invalid" }),
+      expect.objectContaining({ sourceKey: "compass:iterations:.mstar/iterations/iter-a/delivery-compass.md", reason: "invalid" }),
     );
     expect((await projections(f)).compasses[0]).toMatchObject({ iteration_id: "iter-a", generation: first.generation });
 
     write(join(f.iterationsDir, "iter-a/delivery-compass.md"), COMPASS);
   });
 
-
   test("a first failure reports unavailable instead of an empty projection", async () => {
     const f = await fixture("first-failure-");
-    // Declared but never written: the first refresh has nothing honest to show.
-    await registerCatalogEntity(
-      f.context,
-      { kind: "iteration", id: "iter-missing", title: "Iteration M", rootKind: "iterations", relativePath: "iter-missing" },
-      op("cat-iter-missing"),
-    );
-    await registerCatalogEntity(
-      f.context,
-      {
-        kind: "document",
-        id: "doc-missing",
-        title: "Compass",
-        rootKind: "iterations",
-        relativePath: "iter-missing/delivery-compass.md",
-        documentKind: "compass",
-      },
-      op("cat-doc-missing"),
-    );
-    await linkCatalogEntities(
-      f.context,
-      { from: { kind: "iteration", id: "iter-missing" }, relation: "documents", to: { kind: "document", id: "doc-missing" } },
-      op("link-doc-missing"),
-    );
+    const elsewhere = join(f.workspace, "outside-iterations");
+    mkdirSync(elsewhere, { recursive: true });
+    symlinkSync(elsewhere, f.iterationsDir);
     const report = await refreshProjections(f.context);
     expect(report).toMatchObject({ freshness: "unavailable", published: false, generation: null, builtAt: null });
-    expect(report.diagnostics).toContainEqual(
-      expect.objectContaining({
-        sourceKey: "compass:iterations:iter-missing/delivery-compass.md",
-        reason: "missing",
-      }),
-    );
+    expect(report.diagnostics).toContainEqual(expect.objectContaining({ reason: "inaccessible" }));
     const rows = await projections(f);
     expect(rows.meta).toMatchObject({ generation: null, freshness: "unavailable" });
     expect(JSON.parse(String(rows.meta.last_error_json))).toMatchObject({ code: "projection.unavailable" });
@@ -1382,7 +1270,7 @@ describe("projection publication and last-good handling", () => {
     expect(rows.compasses[0]).toMatchObject({ iteration_id: "iter-a", summary: "Narrative summary of the iteration." });
   });
 
-  test("a rebuild leaves issue/catalog revisions and rows untouched", async () => {
+  test("a rebuild leaves issue revisions and rows untouched", async () => {
     const f = await fixture("authority-");
     await seedStandard(f);
     await captureIssue(f.context, issueInput("occ-1"), op("issue-1"));
@@ -1411,7 +1299,9 @@ describe("projection publication and last-good handling", () => {
     }
     // The old rows are not reinterpreted as authority: a failing capture now
     // reports unavailable with empty tables ...
-    rmSync(join(f.iterationsDir, "iter-a/delivery-compass.md"), { force: true });
+    rmSync(f.iterationsDir, { recursive: true, force: true });
+    mkdirSync(join(f.workspace, "outside-iterations"), { recursive: true });
+    symlinkSync(join(f.workspace, "outside-iterations"), f.iterationsDir);
     const afterBump = await refreshProjections(f.context);
     expect(afterBump).toMatchObject({ freshness: "unavailable", generation: null, published: false });
     const discarded = await projections(f);
@@ -1419,6 +1309,7 @@ describe("projection publication and last-good handling", () => {
     expect(discarded.meta).toMatchObject({ generation: null, format_version: PROJECTION_FORMAT_VERSION });
 
     // ... and a clean capture rebuilds from scratch.
+    rmSync(f.iterationsDir, { force: true });
     write(join(f.iterationsDir, "iter-a/delivery-compass.md"), COMPASS);
     const rebuilt = await refreshProjections(f.context);
     expect(rebuilt).toMatchObject({ freshness: "current", published: true, generation: 1 });
@@ -1438,13 +1329,10 @@ describe("projection publication and last-good handling", () => {
       } finally {
         handle.close();
       }
-      // The capture refuses: a store whose recorded schema predates the
-      // execution domain has no ACTIVE authority to read — the file route is
-      // retired, so there is nothing to project from.
       const actualError = await refreshProjections(f.context).then(() => null, (error: unknown) => error);
       expect(existsSync(join(f.harness, "store.db"))).toBe(true);
       expect(actualError).toMatchObject({
-        code: "execution.not-active",
+        code: "projection.schema-outdated",
         message: expect.stringContaining("mstar store upgrade --operator <name>"),
       });
     } finally {
@@ -1465,94 +1353,3 @@ function dropProjectionTables(db: StoreDb): void {
     db.exec(`drop table ${table}`);
   }
 }
-
-/**
- * A positively historical iteration's missing compass is not a current failure
- * (I-001078 / D15). Eligibility is positive evidence only: an archived or
- * superseded catalog owner, or a terminal iteration workflow the served graph
- * still carries -- never a directory name, compass age, document lifecycle, or
- * mere absence from the active registry. An actively registered iteration wins
- * over stale archived metadata, and invalid/inaccessible documents stay errors.
- */
-describe("projection -- historical iterations do not require their compass", () => {
-  const compassSource = (iterationId: string): string => `compass:iterations:${iterationId}/delivery-compass.md`;
-
-  test("many archived, superseded and terminal-unregistered compasses neither report nor block publication", async () => {
-    const f = await fixture("historical-absent-");
-    await seedStandard(f);
-    const archived = Array.from({ length: 12 }, (_, index) => `iter-archived-${String(index).padStart(2, "0")}`);
-    for (const iterationId of archived) await seedIteration(f, iterationId, { lifecycle: "archived", compass: null });
-    await seedIteration(f, "iter-superseded", { lifecycle: "superseded", compass: null });
-    await seedIteration(f, "iter-terminal", { compass: null });
-    await seedIterationWorkflow(f, "iter-terminal", "completed");
-    // A historical iteration whose compass still exists keeps its projected row.
-    await seedIteration(f, "iter-archived-readable", { lifecycle: "archived" });
-
-    const report = await refreshProjections(f.context);
-    expect(report).toMatchObject({ freshness: "current", published: true });
-    expect(report.diagnostics).toEqual([]);
-    const rows = await projections(f);
-    expect(rows.compasses.map((row) => row.iteration_id)).toEqual(["iter-a", "iter-archived-readable"]);
-    // An absent historical compass is not even a projected source, and the
-    // readable history above it survives.
-    expect(rows.sources.map((source) => source.source_key)).not.toContain(compassSource("iter-archived-00"));
-    const overview = await withStoreRead(f.context, queryDashboard("overview"));
-    expect(overview.projection).toMatchObject({ freshness: "current", diagnostics: [] });
-  });
-
-  test("an actively registered iteration, a still-registered terminal one, and an unknown one stay required", async () => {
-    const f = await fixture("historical-active-");
-    await seedStandard(f);
-    await refreshProjections(f.context);
-    // Archived catalog metadata over an ACTIVELY registered iteration: the
-    // registration wins, so its missing compass is still a current failure.
-    await seedIteration(f, "iter-live-archived", { lifecycle: "archived", compass: null });
-    await seedIterationWorkflow(f, "iter-live-archived", "running");
-    // Terminal, but still actively registered: not "no longer registered".
-    await seedIteration(f, "iter-terminal-registered", { compass: null });
-    await seedIterationWorkflow(f, "iter-terminal-registered", "completed", { unregister: false });
-    // Nothing proves this catalog iteration historical.
-    await seedIteration(f, "iter-unknown", { compass: null });
-
-    const report = await refreshProjections(f.context);
-    expect(report.freshness).toBe("stale");
-    expect(report.diagnostics).toHaveLength(3);
-    expect(report.diagnostics.map((diagnostic) => diagnostic.sourceKey).sort()).toEqual(
-      [compassSource("iter-live-archived"), compassSource("iter-terminal-registered"), compassSource("iter-unknown")].sort(),
-    );
-    expect(report.diagnostics.every((diagnostic) => diagnostic.reason === "missing")).toBe(true);
-  });
-
-  test("archiving the owning iteration clears the retained missing diagnostic on the next refresh", async () => {
-    const f = await fixture("historical-archive-");
-    await seedStandard(f);
-    await refreshProjections(f.context);
-    await seedIteration(f, "iter-later-archived", { compass: null });
-    const stale = await refreshProjections(f.context);
-    expect(stale).toMatchObject({ freshness: "stale", published: false });
-    expect(stale.diagnostics).toContainEqual(
-      expect.objectContaining({ sourceKey: compassSource("iter-later-archived"), reason: "missing" }),
-    );
-
-    const key = { kind: "iteration" as const, id: "iter-later-archived" };
-    const current = await getCatalog(f.context, key);
-    await updateCatalogEntity(f.context, key, { lifecycle: "archived" }, current.entity.revision, op("cat-archive"));
-
-    const cleared = await refreshProjections(f.context);
-    expect(cleared).toMatchObject({ freshness: "current", published: true, diagnostics: [] });
-    expect((await projections(f)).meta).toMatchObject({ freshness: "current", last_error_json: null });
-  });
-
-  test("an invalid historical compass is still an error", async () => {
-    const f = await fixture("historical-invalid-");
-    await seedStandard(f);
-    await refreshProjections(f.context);
-    await seedIteration(f, "iter-broken-archive", { lifecycle: "archived", compass: "{ not a compass" });
-
-    const report = await refreshProjections(f.context);
-    expect(report.freshness).toBe("stale");
-    expect(report.diagnostics).toContainEqual(
-      expect.objectContaining({ sourceKey: compassSource("iter-broken-archive"), reason: "invalid" }),
-    );
-  });
-});

@@ -129,6 +129,26 @@ describe("folded MCP command families", () => {
     });
   });
 
+  test("the published MCP surface carries no catalog family", async () => {
+    await withClient(async (_client, tools) => {
+      const names = tools.map((tool) => tool.name);
+      expect(names).toContain(familyToolName("workflow"));
+      expect(familyToolName("catalog")).toBe("mstar_catalog");
+      expect(names).not.toContain("mstar_catalog");
+      expect(names.filter((name) => name.startsWith("mstar_catalog"))).toEqual([]);
+    });
+  });
+
+  test("a catalog member would fold to mstar_catalog, so its absence is a removal", () => {
+    const [definition] = definitions;
+    if (definition === undefined) throw new Error("the command registry must not be empty");
+    const synthetic: CommandDefinition = { ...definition, id: "catalog.list", cli: { ...definition.cli, path: ["catalog", "list"] } };
+    const folded = foldFamilyTools([
+      { definition: synthetic, input: getCommandSchemas([definition])[0]!.input as Readonly<Record<string, unknown>> },
+    ]);
+    expect(folded.map((tool) => tool.toolName)).toEqual(["mstar_catalog"]);
+  });
+
   test("the folded property set is the union of the members' published fields", () => {
     const members = definitions.map((definition) => ({ definition, input: getCommandSchemas([definition])[0]!.input as Readonly<Record<string, unknown>> }));
     const folded = foldFamilyTools(members);

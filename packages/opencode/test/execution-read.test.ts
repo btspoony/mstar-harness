@@ -29,7 +29,6 @@ import {
   ensureCollaborationAuthority,
   initializeStore,
   readExecutionState,
-  registerCatalogEntity,
 } from "@mstar-harness/engine";
 import type { ExecutionCaller, ExecutionContext } from "@mstar-harness/engine";
 import { validateStatusWrite, type StatusLogger } from "../src/mstar.js";
@@ -85,28 +84,16 @@ function makeHarnessProject(): {
 }
 
 /**
- * REAL ACTIVE EXECUTION authority plus the retired root register a real
- * cutover leaves behind: the create-only empty-execution initializer, the
- * catalog plan row, the workflow that holds it, and only THEN the retired
- * `status.json` (the initializer refuses a harness that still carries live
- * execution sources).
+ * see packages/engine/src/execution-store.ts — the producers this fixture
+ * drives: the create-only empty-execution initializer, the workflow holding its
+ * plan row, and only THEN the retired `status.json` (the initializer refuses a
+ * harness that still carries live execution sources).
  */
 async function seedActiveExecutionAuthority(harness: string, statusPath: string): Promise<void> {
   const handle = await initializeStore({ harnessDir: harness });
   handle.close();
   await ensureCollaborationAuthority({ harnessDir: harness });
   const initialized = await readExecutionState({ harnessDir: harness });
-  await registerCatalogEntity(
-    { harnessDir: harness },
-    {
-      kind: "plan",
-      id: PLAN_ID,
-      title: `${PLAN_ID} title`,
-      rootKind: "plans",
-      relativePath: `plans/${PLAN_ID}.md`,
-    },
-    { operationId: `register-${PLAN_ID}`, actor: "execution-read.test" },
-  );
   const context: ExecutionContext = {
     harnessDir: harness,
     caller: {

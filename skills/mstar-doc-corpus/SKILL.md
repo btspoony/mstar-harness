@@ -14,8 +14,8 @@ Three layers, three jobs, one boundary: knowledge (`{KNOWLEDGE_DIR}`) carries wh
 ## Standalone use
 
 - **Required**: the three directories (defaults in「Layout defaults」) and these rules. Nothing else — no lifecycle state, no plan, no store.
-- **Not required**: `{HARNESS_DIR}/store.db`, catalog rows, iteration close, plan registration, any gate. None of them gates a corpus write.
-- **With no store the document set is the registry**: the directory tree and each file's own header carry identity, so no catalog row is owed and nothing blocks for want of one.
+- **Not required**: `{HARNESS_DIR}/store.db`, iteration close, plan registration, any gate. None of them gates a corpus write.
+- **Files are the registry**: the directory tree and each file's own header carry identity; no registration row is owed and nothing blocks for want of a store.
 - Harness obligations below are stated conditionally ("when the harness is active"); a project without the harness reads only the unconditional half of each rule.
 
 ## Load order
@@ -29,7 +29,7 @@ Harness loading is optional and matters only when the harness already runs in th
 
 | Layer | Job (one line) | Holds | Never holds | Update duty |
 |-------|----------------|-------|-------------|-------------|
-| **`{KNOWLEDGE_DIR}`** | Engineering experience and method distilled from work, reusable across plans | Patterns, lessons, how-to, analysis technique, validated trade-off experience | Current-state description, decision process, implementation plans | Written through `mstar-knowledge` capture at each development plan's `Done` when the harness is active, otherwise by direct authoring; delete when stale; keep an old copy as `-v<N>` only for comparison (with an active store its catalog row is `superseded`; without one the newer page states it supersedes the old) |
+| **`{KNOWLEDGE_DIR}`** | Engineering experience and method distilled from work, reusable across plans | Patterns, lessons, how-to, analysis technique, validated trade-off experience | Current-state description, decision process, implementation plans | Written through `mstar-knowledge` capture at each development plan's `Done` when the harness is active, otherwise by direct authoring; delete when stale; keep an old copy as `-v<N>` only for comparison (the newer page states that it supersedes the old) |
 | **`{SPECS_DIR}`** | Normative description of the project's currently valid state | Layering, boundaries, contracts, data flow, current paths and commands | Plan text, acceptance checklists, local plan/iteration ids, decision process | Updated in the same change as the code; delete when invalid; latest-only, no version suffix |
 | **`{ADR_DIR}`** | One decision with its real alternatives and its cost | Problem, decision, alternatives, consequences | Current-state description, implementation plans, acceptance checklists | An implemented record stays true as facts drift; a changed decision gets a new record with both-way `Supersedes:`; a record that no longer guides future work is archived frozen, or deleted |
 
@@ -52,8 +52,8 @@ Specs say what is now, knowledge says how to work and what was learned, ADRs say
 
 ## Workflow and rules — new / revise / archive / capture
 
-1. **New** — place the document by layer: `{SPECS_DIR}/<class>/<topic>.md`, `{ADR_DIR}/{bucket}/{class}/yyyy-mm-dd-topic.md`, `{KNOWLEDGE_DIR}/<category>/<slug>.md`. When the harness is active, also register a catalog `document` row and set the plan's `primary_spec` / `spec_refs`; with no store, the file is the registration.
-2. **Revise** — knowledge and specs are edited in place (`last_updated` on a knowledge doc); an implemented ADR is edited in place while the facts drift. When the harness is active, a knowledge content change updates its catalog row in the same batch; identity is never changed.
+1. **New** — place the document by layer: `{SPECS_DIR}/<class>/<topic>.md`, `{ADR_DIR}/{bucket}/{class}/yyyy-mm-dd-topic.md`, `{KNOWLEDGE_DIR}/<category>/<slug>.md`. The file is the registration; when the harness is active, the plan's `primary_spec` / `spec_refs` name it as an input.
+2. **Revise** — knowledge and specs are edited in place (`last_updated` on a knowledge doc); an implemented ADR is edited in place while the facts drift. The file's path is its identity and an edit never changes it.
 3. **Archive** — an ADR that still has historical value moves to `archived/<class>/` with an `Archived:` line and freezes; a spec or knowledge doc that is merely stale is deleted, since history lives in Git. An iteration-start hygiene pass, when an iteration runs, owns bulk corpus archiving (`mstar-iteration/references/iteration-corpus-hygiene.md`).
 4. **Capture** — when the harness is active, each development plan's `Done` (an iteration row or a standalone development plan) invokes `mstar-knowledge` capture, which judges candidates (Q1–Q8), detects overlap and promotes eligible documents into `{KNOWLEDGE_DIR}`. Without the harness, capture is the author's own decision: a solved problem that fits the knowledge format is written directly. Capture judgement and maintenance verdicts are `mstar-knowledge`'s, not this skill's.
 
@@ -63,7 +63,7 @@ Three checks exist; each is optional, works with no store, and skipping all thre
 
 - `mstar lint <dir> --type adr --profile mstar` — an ADR tree: bucket and class membership, `Status` agreeing with the directory, the `Archived:` line, required and banned sections per bucket, filename shape, fence closure, no `INDEX.md`.
 - `mstar lint <dir> --type specs --profile mstar` — a specs tree: each spec in a `<class>/` directory, no history directory, the five-section skeleton, no ADR-only section, no version suffix or date prefix, balanced fences, no local harness path. It also expects a `README.md` index linking every spec — that is what the validator looks for, not a writing obligation this contract imposes; a corpus without the index is complete, it simply fails that check.
-- `mstar compound validate <doc>` — one knowledge document's frontmatter against `references/schema.yaml`. The `--knowledge-dir` variant adds the catalog-completeness query, which needs an active store and is therefore harness-only.
+- `mstar compound validate <doc>` — one knowledge document's frontmatter against `references/schema.yaml`. The `--knowledge-dir` variant additionally discovers every knowledge document under the configured root (`listDocuments` / `getDocument`) and holds each to the schema; it needs a resolved harness root, not a store.
 
 ## Process artifacts are not corpus
 

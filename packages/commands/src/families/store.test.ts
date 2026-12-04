@@ -4,7 +4,6 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { z } from "zod";
 import { DatabaseSync } from "node:sqlite";
 import {
   ACTIVATION_PROTOCOL_VERSION,
@@ -42,8 +41,6 @@ const declaredNodeFloor = (engineManifest.engines?.node ?? "").replace(/^>=\s*/,
 const floorMajor = Number.parseInt(declaredNodeFloor.split(".")[0]!, 10);
 /** Injected current runtime: at/above the declared floor. */
 const atOrAboveRuntime = `${floorMajor + 1}.0.0`;
-/** Injected below-floor runtime: the floor major minus one, minor/patch zeroed. */
-const belowFloorRuntime = `${floorMajor - 1}.0.0`;
 
 
 const LANE_HOME = mkdtempSync(join(tmpdir(), "mstar-store-command-home-"));
@@ -103,24 +100,11 @@ function invocation(cwd: string): InvocationContext {
   };
 }
 
-async function protectedStoreState(harness: string) {
-  const store = await openStore({ harnessDir: harness }, "read");
-  try {
-    const schema = z.array(z.object({
-      type: z.string(), name: z.string(), tbl_name: z.string(), sql: z.string().nullable(),
-    })).parse(store.db.prepare(
-      "select type, name, tbl_name, sql from sqlite_schema where name not like 'sqlite_%' order by type, name",
-    ).all());
-    // Capture every stored surface, including registry, inputs, operations,
-    // sessions, claims, authority metadata and migration records, not counts.
-    const tables = Object.fromEntries(schema.filter(({ type }) => type === "table").map(({ name }) => [
-      name,
-      store.db.prepare(`select * from "${name.replaceAll('"', '""')}"`).all(),
-    ]));
-    return { schemaVersion: store.schemaVersion, schema, tables };
-  } finally {
-    store.close();
-  }
+function recoveryOf(envelope: { details?: unknown }): string {
+  const details = envelope.details;
+  return details !== null && typeof details === "object" && "recovery" in details && typeof details.recovery === "string"
+    ? details.recovery
+    : "";
 }
 
 test("store.upgrade discovers the canonical project harness and imports its legacy workflow without attestation", async () => {
@@ -363,7 +347,6 @@ async function pendingDiscardRecovery(root: string): Promise<{
   }
   const manifest = await planStoreMigration(context);
   const applied = await applyStoreMigration(context, manifest);
-  expect(applied.catalogApplied).toBe(false);
   const attestationPath = join(root, "attestation.json");
   const attestation = {
     version: ACTIVATION_PROTOCOL_VERSION,
@@ -386,14 +369,14 @@ async function pendingDiscardRecovery(root: string): Promise<{
   return { harness, epoch: activation.epoch, manifestPath, attestationPath, context };
 }
 
-test("store init --discard-legacy retires inputs through the ledger and the same manifest finishes the pending delta", async () => {
+test("store init --discard-legacy retires inputs through the ledger and the same manifest replays the activation", async () => {
   const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-"));
   try {
     const { harness, epoch, manifestPath, attestationPath, context } = await pendingDiscardRecovery(root);
     const plain = await executeCommand("store.init", { harness }, invocation(root));
     expect(plain).toMatchObject({ status: "refused", code: "store.already-exists" });
     if (plain.status !== "ok" && plain.status !== "usage") {
-      expect(plain.message).toContain("legacy catalog data exists at");
+      expect(plain.message).toContain("legacy issue data exists at");
     }
 
     const discarded = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
@@ -446,27 +429,10 @@ test("store init --discard-legacy retires inputs through the ledger and the same
     const activateInput = { harness, manifest: manifestPath, operator: "fixture-operator", attestation: attestationPath };
     const resumedActivation = await executeCommand("store.activate", activateInput, invocation(root));
     expect(resumedActivation.status, resumedActivation.status !== "ok" ? JSON.stringify(resumedActivation) : "").toBe("ok");
-    const deltaSize = (JSON.parse(readFileSync(manifestPath, "utf8")) as {
-      catalog: { entities: Array<{ kind: string }> };
-    }).catalog.entities.filter((entity) => entity.kind !== "project").length;
-    const catalog = await openStore(context, "read");
-    try {
-      const row = catalog.db.prepare("select count(*) as n from catalog_entities").get();
-      expect(row !== null && typeof row === "object" && "n" in row ? row.n : -1).toBe(deltaSize);
-    } finally {
-      catalog.close();
-    }
     const again = await executeCommand("store.activate", activateInput, invocation(root));
     expect(again.status, again.status !== "ok" ? JSON.stringify(again) : "").toBe("ok");
     if (again.status !== "ok") throw new Error("expected the same-manifest replay to succeed");
     expect((again.data as { replayed: boolean }).replayed).toBe(true);
-    const reread = await openStore(context, "read");
-    try {
-      const row = reread.db.prepare("select count(*) as n from catalog_entities").get();
-      expect(row !== null && typeof row === "object" && "n" in row ? row.n : -1).toBe(deltaSize);
-    } finally {
-      reread.close();
-    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -629,36 +595,18 @@ test("store activate refuses a started legacy-input retirement until the discard
         authority_state: "staged",
         legacy_input_retirement: "started",
       });
-      expect(staged.db.prepare("select count(*) as n from catalog_entities").get()).toEqual({ n: 0 });
     } finally {
       staged.close();
     }
 
     const discard = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
     expect(discard.status, discard.status !== "ok" ? JSON.stringify(discard) : "").toBe("ok");
-    const deltaSize = (JSON.parse(readFileSync(manifestPath, "utf8")) as {
-      catalog: { entities: Array<{ kind: string }> };
-    }).catalog.entities.filter((entity) => entity.kind !== "project").length;
     const activated = await executeCommand("store.activate", activateInput, invocation(root));
     expect(activated.status, activated.status !== "ok" ? JSON.stringify(activated) : "").toBe("ok");
-    const catalog = await openStore(context, "read");
-    try {
-      const row = catalog.db.prepare("select count(*) as n from catalog_entities").get();
-      expect(row !== null && typeof row === "object" && "n" in row ? row.n : -1).toBe(deltaSize);
-    } finally {
-      catalog.close();
-    }
     const replay = await executeCommand("store.activate", activateInput, invocation(root));
     expect(replay.status, replay.status !== "ok" ? JSON.stringify(replay) : "").toBe("ok");
     if (replay.status !== "ok") throw new Error("expected the replay to succeed");
     expect((replay.data as { replayed: boolean }).replayed).toBe(true);
-    const reread = await openStore(context, "read");
-    try {
-      const row = reread.db.prepare("select count(*) as n from catalog_entities").get();
-      expect(row !== null && typeof row === "object" && "n" in row ? row.n : -1).toBe(deltaSize);
-    } finally {
-      reread.close();
-    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -736,221 +684,53 @@ test("default registration removes only staged protocol faces and keeps independ
   expect(ids.has("store.execution.export")).toBe(true);
 });
 
-test("a held retired schema-8 claim refuses without mutation and settles on the same public command's attested retry", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-retired-claim-"));
+test("a retired execution generation refuses before mutation and keeps its rows in place", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-retired-generation-"));
   try {
     identify(root);
     const harness = join(root, ".mstar");
     mkdirSync(harness, { recursive: true });
-    const workflowId = "retired-claim-workflow";
-    const planId = `${workflowId}-plan`;
-    const sessionId = "retired-plan-holder";
-    const worktreePath = join(root, "wt-retired");
-    const workingBranch = `feature/${planId}`;
-    const businessPlan = { id: planId, title: "Retired claim plan", file: `${planId}.md`, status: "InProgress" };
-    const workflowState = {
-      schema_version: 1, id: workflowId, type: "plan", status: "running",
-      started_at: "2026-10-04", updated_at: "2026-10-04",
-      delivery_kind: "development", branch: { source: workingBranch, target: "main" },
-    };
-    const prepared = {
-      qa_gate: "mandatory", findings_cleanup: "allow-residual",
-      prepared_by: "host-coord", prepared_at: "2026-10-04T00:00:00Z",
-    };
-    // Reconstruct the ACTUAL schema-8 store from the owning engine's own
-    // migration SQL: versions 1..8 applied verbatim, so the historical
-    // execution_sessions (plan-pm seat), execution_leases and
-    // execution_integration_leases exist exactly as migration 8 left them, and
-    // the attested retry below applies migrations 9..11 — including the
-    // retirement normalize — against true history rather than a demolished
-    // schema-11 file.
-    const db = new DatabaseSync(join(harness, "store.db"));
-    db.exec("pragma foreign_keys=on");
-    db.exec("begin immediate");
-    db.exec(SCHEMA_VERSION_TABLE_SQL);
-    for (const migration of MIGRATIONS.slice(0, 8)) {
-      db.exec(migration.sql);
-      db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
-        migration.version,
-        migration.name,
-        migrationChecksum(migration),
-        "2026-10-04T00:00:00.000Z",
-      );
-    }
-    db.exec("commit");
-    db.close();
-    const initialized = await openStore({ harnessDir: harness }, "write");
-    try {
-      initialized.db.prepare("update execution_meta set authority_state = 'active' where id = 1").run();
-      // Historical FK order: workflow, registry/business row, then identities
-      // and claims. Retirement is keyed by this actual workflow/session pair.
-      initialized.db.prepare(
-        "insert into execution_workflows(workflow_id, revision, state_json, created_at, updated_at) values (?, 1, ?, ?, ?)",
-      ).run(workflowId, JSON.stringify(workflowState), "2026-10-04", "2026-10-04");
-      initialized.db.prepare("insert into execution_registry(workflow_id, entry_json) values (?, ?)").run(
-        workflowId,
-        JSON.stringify({ id: workflowId, type: "plan", started_at: "2026-10-04", dir: `workflows/${workflowId}` }),
-      );
-      initialized.db.prepare(
-        "insert into execution_plans(workflow_id, plan_id, revision, ordinal, state_json, coordination_json) values (?, ?, 1, 0, ?, ?)",
-      ).run(workflowId, planId, JSON.stringify(businessPlan), JSON.stringify({
-        revision: 1,
-        prepared,
-        session: { session_id: sessionId, session_file: join(root, "plan-pm.json"), bound_at: "2026-10-04T00:00:00Z" },
-      }));
-      initialized.db.prepare(
-        "insert into execution_sessions(workflow_id, role, session_id, plan_id, epoch, revision, state, bound_at) " +
-          "values (?, 'coordinator', 'host-coord', null, 1, 1, 'active', '2026-10-04T00:00:00Z')",
-      ).run(workflowId);
-      initialized.db.prepare(
-        "insert into execution_sessions(workflow_id, role, session_id, plan_id, epoch, revision, state, bound_at) " +
-          "values (?, 'plan-pm', ?, ?, 1, 1, 'suspended', '2026-10-04T00:00:00Z')",
-      ).run(workflowId, sessionId, planId);
-      initialized.db.prepare(
-        "insert into execution_leases(workflow_id, plan_id, revision, owner_epoch, lease_json) values (?, ?, 1, 1, ?)",
-      ).run(workflowId, planId, JSON.stringify({
-        holder: sessionId, holder_session_id: sessionId, holder_role: "plan-pm",
-        claimed_at: "2026-10-04T00:00:00Z",
-        worktree_path: worktreePath, working_branch: workingBranch, status: "held",
-      }));
-      initialized.db.prepare(
-        "insert into execution_integration_leases(workflow_id, revision, owner_epoch, lease_json) values (?, 1, 1, ?)",
-      ).run(workflowId, JSON.stringify({
-        holder: sessionId, plan_id: planId, claimed_at: "2026-10-04T00:30:00Z",
-        source_branch: workingBranch, target_branch: "main", status: "held",
-      }));
-    } finally {
-      initialized.close();
-    }
+    const storePath = join(harness, "store.db");
+    const initialized = await initializeStore({ harnessDir: harness, checkoutRoot: root });
+    initialized.db.prepare(
+      "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, " +
+        "identity_key) values ('I-000001', '_default', 'Retired generation finding', 'bug', 'high', 'open', 'i', 'a', ?, ?, " +
+        "'retired-key')",
+    ).run("2026-10-04T00:00:00.000Z", "2026-10-04T00:00:00.000Z");
+    // see docs/specs/architecture/store-authority.md — an earlier generation
+    // recorded its own name at version 1; that name is the discriminator this
+    // build refuses, and no migration of the retired ladder is replayed.
+    initialized.db.prepare("update schema_version set name = 'issue-core' where version = 1").run();
+    initialized.close();
 
-    const before = await protectedStoreState(harness);
-    expect(before.schemaVersion).toBe(8);
-    // Without an attestation the upgrade GENERATES the operator document
-    // (I-000297); the Bun test runtime is never an admissible attested
-    // consumer, so this commands-level run refuses with the named cause and
-    // the installed-Node-CLI recovery — the documented escape, not a dead end.
-    const refused = await executeCommand("store.upgrade", { harness, operator: "fixture-operator" }, invocation(root));
-    expect(refused).toMatchObject({ status: "refused", code: "store.attestation-invalid", exitCode: 1 });
-    expect(refused.status === "ok" ? undefined : refused.message).toContain("the running process is Bun");
-    expect(refused.status === "ok" ? undefined : (refused.details as { recovery?: string }).recovery)
-      .toContain("mstar store upgrade --operator <name>");
-    expect(await protectedStoreState(harness)).toEqual(before);
-
-    // The same protected store also witnesses the public file-input boundary:
-    // none of these caller mistakes may start the schema cutover.
-    const malformedPath = join(root, "malformed-attestation.json");
-    writeFileSync(malformedPath, "{");
-    const malformedBytes = readFileSync(malformedPath);
-    for (const attestation of ["attestation.json", join(root, "absent-attestation.json"), malformedPath]) {
-      const invalid = await executeCommand("store.upgrade", {
-        harness, operator: "fixture-operator", attestation,
-      }, invocation(root));
-      expect(invalid).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });
-      expect(await protectedStoreState(harness)).toEqual(before);
-    }
-    expect(readFileSync(malformedPath)).toEqual(malformedBytes);
-
-    // Every invalid document reaches the real engine validator through the
-    // store command's absolute-file transport; none may start the cutover.
-    const validAttestation = {
-      version: 1,
-      attestedAt: "2026-10-04T04:00:00Z",
-      operator: { actor: "fixture-operator", authorizationRef: "fixture-authorization" },
-      consumers: [{
-        entryId: "coordinator-cli", kind: "coordinator" as const,
-        entrypoint: "packages/cli/src/index.ts", runtime: "node" as const, runtimeVersion: atOrAboveRuntime,
-        // Synthetic carried plugin version, not a release number.
-        version: "0.0.0-synthetic", current: true, disposition: "reloaded" as const,
-      }],
-      stoppedSessions: [{ sessionId, host: "omp", state: "stopped" as const }],
-    };
-    const nonCoordinator = {
-      ...validAttestation,
-      consumers: [{ ...validAttestation.consumers[0]!, kind: "cli" as const }],
-    };
-    const multipleCurrent = {
-      ...validAttestation,
-      consumers: [
-        ...validAttestation.consumers,
-        { ...validAttestation.consumers[0]!, entryId: "second-current" },
-      ],
-    };
-    const credentialMarker = "synthetic-secret-marker-do-not-disclose-9f3b";
-    const invalidDocuments: unknown[] = [
-      { ...validAttestation, operator: { ...validAttestation.operator, actor: "   " } },
-      { ...validAttestation, attestedAt: "not-an-instant" },
-      { ...validAttestation, consumers: [{ ...validAttestation.consumers[0]!, runtimeVersion: belowFloorRuntime }] },
-      { ...validAttestation, consumers: [{ ...validAttestation.consumers[0]!, current: false }] },
-      multipleCurrent,
-      nonCoordinator,
-      { ...validAttestation, sessionCredential: credentialMarker },
-      { ...validAttestation, consumers: [{ ...validAttestation.consumers[0]!, sessionCredential: credentialMarker }] },
-    ];
-    const attestationPath = join(root, "attestation.json");
-    for (const invalidDocument of invalidDocuments) {
-      writeFileSync(attestationPath, JSON.stringify(invalidDocument));
-      const invalid = await executeCommand("store.upgrade", {
-        harness, operator: "fixture-operator", attestation: attestationPath,
-      }, invocation(root));
-      expect(invalid.status).toBe("refused");
-      expect(JSON.stringify(invalid)).not.toContain(credentialMarker);
-      expect(await protectedStoreState(harness)).toEqual(before);
-    }
-    // The same actual consumer accepts the corrected proof after all failures.
-    writeFileSync(attestationPath, JSON.stringify(validAttestation));
-    const attestationBytes = readFileSync(attestationPath);
-    const result = await executeCommand("store.upgrade", {
-      harness, operator: "fixture-operator", attestation: attestationPath,
-    }, invocation(root));
-    expect(result.status, result.status !== "ok" ? JSON.stringify(result) : "").toBe("ok");
-    expect(readFileSync(attestationPath)).toEqual(attestationBytes);
-
-    const store = await openStore({ harnessDir: harness }, "read");
-    try {
-      // The attested retry applies every pending migration of this build.
-      expect(store.schemaVersion).toBe(MIGRATIONS.length);
-      expect(store.db.prepare("select name from sqlite_schema where type = 'table' and name = 'execution_leases'").get()).toBeUndefined();
-      expect(store.db.prepare("select * from execution_sessions where workflow_id = ? and session_id = ?").get(workflowId, sessionId)).toBeUndefined();
-      expect(store.db.prepare("select * from execution_sessions where workflow_id = ?").all(workflowId)).toEqual([{
-        workflow_id: workflowId, role: "coordinator", session_id: "host-coord",
-        epoch: 1, revision: 1, state: "active", bound_at: "2026-10-04T00:00:00Z",
-      }]);
-      const plan = z.object({ revision: z.number(), state_json: z.string(), coordination_json: z.string() }).parse(
-        store.db.prepare(
-          "select revision, state_json, coordination_json from execution_plans where workflow_id = ? and plan_id = ?",
-        ).get(workflowId, planId),
-      );
-      expect(plan.revision).toBe(1);
-      expect(JSON.parse(plan.state_json)).toEqual({
-        ...businessPlan, metadata: { worktree_path: worktreePath, working_branch: workingBranch },
-      });
-      expect(JSON.parse(plan.coordination_json)).toEqual({ prepared });
-      const workflow = z.object({ state_json: z.string() }).parse(
-        store.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(workflowId),
-      );
-      expect(JSON.parse(workflow.state_json)).toEqual(workflowState);
-      expect(store.db.prepare("select * from execution_registry where workflow_id = ?").get(workflowId))
-        .toEqual(before.tables.execution_registry[0]);
-      const claim = z.object({ revision: z.number(), owner_epoch: z.number(), lease_json: z.string() }).parse(
-        store.db.prepare(
-          "select revision, owner_epoch, lease_json from execution_integration_leases where workflow_id = ?",
-        ).get(workflowId),
-      );
-      expect(claim.revision).toBe(2);
-      expect(claim.owner_epoch).toBe(1);
-      expect(JSON.parse(claim.lease_json)).toEqual({
-        holder: sessionId, plan_id: planId, claimed_at: "2026-10-04T00:30:00Z",
-        source_branch: workingBranch, target_branch: "main", status: "released",
-        prior_holder: sessionId, released_by: "store-upgrade",
-        // The supplied document's own authorizationRef, copied verbatim.
-        released_at: "2026-10-04T04:00:00Z", release_reason: "fixture-authorization",
-      });
-      for (const table of ["execution_lease_cutover", "execution_session_cutover", "execution_integration_cutover"]) {
-        expect(store.db.prepare("select name from sqlite_schema where type = 'table' and name = ?").get(table)).toBeUndefined();
+    const snapshot = (): { schemaName: string; issues: unknown[]; bytes: Buffer } => {
+      const db = new DatabaseSync(storePath);
+      try {
+        const row = db.prepare("select name from schema_version where version = 1").get() as { name?: string } | undefined;
+        return {
+          schemaName: row?.name ?? "",
+          issues: db.prepare("select id, title, disposition from issues order by id").all(),
+          bytes: readFileSync(storePath),
+        };
+      } finally {
+        db.close();
       }
-    } finally {
-      store.close();
-    }
+    };
+    const before = snapshot();
+    expect(before).toMatchObject({ schemaName: "issue-core" });
+    expect(before.issues).toHaveLength(1);
+
+    const refused = await executeCommand("store.upgrade", { harness, operator: "fixture-operator" }, invocation(root));
+    expect(refused).toMatchObject({ status: "refused", code: "store.schema-unsupported", exitCode: 1 });
+    if (refused.status !== "refused") throw new Error("expected the retired-generation refusal");
+    // see docs/specs/architecture/store-authority.md — the held issue rows are
+    // the only copy of that collaboration state, so the recovery names the
+    // handoff and never an impossible execution-schema upgrade.
+    const recovery = recoveryOf(refused);
+    expect(recovery).toContain("exist only in this file");
+    expect(recovery).not.toContain("Upgrade the harness");
+    expect(snapshot()).toEqual(before);
+    expect(existsSync(resolveCollaborationLocation({ harnessDir: harness, checkoutRoot: root }).dbPath)).toBe(false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1024,10 +804,14 @@ test("store.upgrade advances an admitted v1 collaboration lane and replays witho
     const first = await upgrade("fixture-operator");
     expect(first.status).toBe("ok");
     if (first.status !== "ok") throw new Error(`expected the upgrade to succeed: ${first.message}`);
+    // see packages/engine/src/collaboration-store.ts — the admitted v1 lane is advanced to this build's lane
+    // version and its one issue is backfilled, so the receipt names the real source generation.
     expect(first.data).toMatchObject({
       verdict: "upgraded",
-      relocation: { phase: "done", sourceStoreId: "v1-store", sourceEpoch: 1, entityCount: 0, linkCount: 0 },
-      collaboration: { version: 1, fromVersion: LANE_CURRENT_VERSION, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 },
+      collaboration: {
+        version: 1, fromVersion: 1, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 1,
+        storeId: "v1-store", epoch: 1,
+      },
     });
     expect(v1LaneState(lanePath)).toEqual({ versions: LANE_LEDGER_VERSIONS, issueRef: true, issues: 1 });
 
@@ -1035,7 +819,6 @@ test("store.upgrade advances an admitted v1 collaboration lane and replays witho
     expect(replay.status).toBe("ok");
     if (replay.status !== "ok") throw new Error(`expected the replay to succeed: ${replay.message}`);
     expect(replay.data).toMatchObject({
-      relocation: { phase: "done" },
       collaboration: { fromVersion: LANE_CURRENT_VERSION, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 },
     });
 
@@ -1100,8 +883,10 @@ test("store.upgrade refuses a v1 lane this checkout is not bound to and leaves i
     expect(owned.status).toBe("ok");
     if (owned.status !== "ok") throw new Error(`expected the owned upgrade to succeed: ${owned.message}`);
     expect(owned.data).toMatchObject({
-      relocation: { phase: "done" },
-      collaboration: { version: 1, fromVersion: LANE_CURRENT_VERSION, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 0 },
+      collaboration: {
+        version: 1, fromVersion: 1, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 1,
+        storeId: "v1-store", epoch: 1,
+      },
     });
     expect(v1LaneState(dbPath)).toEqual({ versions: LANE_LEDGER_VERSIONS, issueRef: true, issues: 1 });
   } finally {
@@ -1155,7 +940,61 @@ test("store.init names the executable adopt recovery for a replacement checkout 
   }
 });
 
-test("store.upgrade advances a combined source's execution schema before directing to the cutover", async () => {
+test("store.upgrade refuses an invalid attestation before the collaboration lane is upgraded", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-attestation-"));
+  try {
+    identify(root);
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    const dbPath = writeV1Lane(root);
+    const untouched = { versions: [1], issueRef: false, issues: 1 };
+    expect(v1LaneState(dbPath)).toEqual(untouched);
+    const attestationPath = join(root, "invalid-attestation.json");
+    writeFileSync(attestationPath, JSON.stringify({ version: 1, attestedAt: "2026-10-04T04:00:00Z" }));
+    const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.upgrade");
+    if (definition === undefined) throw new Error("missing store.upgrade definition");
+
+    const refused = await definition.execute(
+      definition.input.parse({ harness, operator: "fixture-operator", attestation: attestationPath }),
+      invocation(root),
+    );
+
+    expect(refused.status, refused.status !== "ok" ? JSON.stringify(refused) : "").toBe("refused");
+    if (refused.status === "ok" || refused.status === "usage") throw new Error("expected the upgrade to refuse");
+    expect(refused.code).toBe("store.attestation-invalid");
+    expect(v1LaneState(dbPath)).toEqual(untouched);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("store.upgrade refuses a collaboration lane that is not ACTIVE before any write", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-lane-state-"));
+  try {
+    identify(root);
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    const dbPath = writeV1Lane(root);
+    const untouched = { versions: [1], issueRef: false, issues: 1 };
+    const lane = new DatabaseSync(dbPath);
+    try {
+      lane.prepare("update collaboration_meta set authority_state = 'staged' where id = 1").run();
+    } finally {
+      lane.close();
+    }
+
+    const refused = await executeCommand("store.upgrade", { harness, operator: "fixture-operator" }, invocation(root));
+
+    expect(refused.status, refused.status !== "ok" ? JSON.stringify(refused) : "").toBe("refused");
+    if (refused.status === "ok" || refused.status === "usage") throw new Error("expected the upgrade to refuse");
+    expect(refused.code).toBe("collaboration.not-active");
+    expect(v1LaneState(dbPath)).toEqual(untouched);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("store.upgrade refuses a combined source at the cutover gate without advancing its execution schema", async () => {
   const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-combined-"));
   try {
     identify(root);
@@ -1170,15 +1009,6 @@ test("store.upgrade advances a combined source's execution schema before directi
       .run("2026-11-21T00:00:00.000Z", "2026-11-21T00:00:00.000Z");
     initialized.close();
 
-    rewindToReleasedSchema(harness);
-    const before = new DatabaseSync(join(harness, "store.db"));
-    try {
-      expect((before.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: string }>)
-        .map((column) => column.name)).not.toContain("branch_integration");
-    } finally {
-      before.close();
-    }
-
     const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.upgrade");
     if (definition === undefined) throw new Error("missing store.upgrade definition");
     const upgrade = () => definition.execute(definition.input.parse({ harness, operator: "fixture-operator" }), invocation(root));
@@ -1186,66 +1016,25 @@ test("store.upgrade advances a combined source's execution schema before directi
     const refused = await upgrade();
     expect(refused).toMatchObject({ status: "refused", code: "collaboration.cutover-required", exitCode: 1 });
     if (refused.status !== "refused") throw new Error("expected the cutover refusal");
-    expect(refused.message).toContain("The execution schema now stands at version");
-    expect(refused.message).toContain("store.schema-unsupported");
-    expect(refused.message).toContain("refuses this store as `store.schema-unsupported` even after the cutover");
-    expect(refused.message).toContain("Complete the cutover ladder with this newer build");
+    // see docs/specs/architecture/store-authority.md — a combined source is
+    // redirected to the reviewed cutover before any execution-schema write.
+    expect(refused.message).toContain("The execution store was not advanced");
+    expect(refused.message).toContain("store collaboration plan");
 
     const store = await openStore({ harnessDir: harness }, "read");
     try {
       expect(store.schemaVersion).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version);
-      expect((store.db.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: string }>)
-        .map((column) => column.name)).not.toContain("branch_integration");
+      expect(store.db.prepare("select count(*) as n from issues").get()).toEqual({ n: 1 });
     } finally {
       store.close();
     }
-    const planned = await executeCommand("store.collaboration.plan", { harness }, invocation(root));
-    expect(planned.status, planned.status !== "ok" ? JSON.stringify(planned) : "").toBe("ok");
-    if (planned.status === "ok" && planned.data !== null && typeof planned.data === "object" && "source" in planned.data) {
-      const source: unknown = planned.data.source;
-      expect(source !== null && typeof source === "object" && "schemaVersion" in source ? source.schemaVersion : undefined)
-        .toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version);
-    }
+    expect(existsSync(resolveCollaborationLocation({ harnessDir: harness, checkoutRoot: root }).dbPath)).toBe(false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-function rewindToReleasedSchema(harness: string): void {
-  const fenceVersion = MIGRATIONS.find((migration) => migration.name === "collaboration-cutover-fence")!.version;
-  const effortVersion = MIGRATIONS.find((migration) => migration.name === "milestone-effort-sessions")!.version;
-  const rewind = new DatabaseSync(join(harness, "store.db"));
-  try {
-    rewind.prepare("delete from schema_version where version >= ?").run(fenceVersion);
-    rewind.exec("drop table collaboration_cutover; drop table execution_collaboration_intents;");
-    // v24 tables are recreated by its own migration; a rewind must remove them
-    // or the re-apply fails on an existing table.
-    // see docs/specs/architecture/store-authority.md
-    rewind.exec(
-      "drop table if exists catalog_relocation;" +
-        "drop table if exists legacy_input_retirement;" +
-        "drop table if exists execution_collaboration_intents_legacy;" +
-        "drop table if exists catalog_project_identity_legacy;" +
-        "alter table store_meta drop column legacy_input_retirement;",
-    );
-    if (effortVersion >= fenceVersion) {
-      rewind.exec(
-        "alter table project_milestones add column target text; alter table project_milestones drop column effort_sessions;",
-      );
-    }
-  } finally {
-    rewind.close();
-  }
-}
-
-function recoveryOf(envelope: { details?: unknown }): string {
-  const details = envelope.details;
-  return details !== null && typeof details === "object" && "recovery" in details && typeof details.recovery === "string"
-    ? details.recovery
-    : "";
-}
-
-test("store.upgrade refuses an open mirror run before the schema leaves the released build, and settling it proceeds", async () => {
+test("store.upgrade refuses a combined source that holds an open mirror run and preserves the run row", async () => {
   const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-run-open-"));
   try {
     identify(root);
@@ -1265,30 +1054,19 @@ test("store.upgrade refuses an open mirror run before the schema leaves the rele
       )
       .run();
     initialized.close();
-    rewindToReleasedSchema(harness);
-    const restored = new DatabaseSync(join(harness, "store.db"));
-    try {
-      restored.exec("alter table projection_workflows add column branch_integration text");
-      expect((restored.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: string }>)
-        .map((column) => column.name)).toContain("branch_integration");
-    } finally {
-      restored.close();
-    }
-    const releasedSchema = MIGRATIONS.find((migration) => migration.name === "collaboration-cutover-fence")!.version - 1;
 
     const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.upgrade");
     if (definition === undefined) throw new Error("missing store.upgrade definition");
     const upgrade = () => definition.execute(definition.input.parse({ harness, operator: "fixture-operator" }), invocation(root));
 
+    // see docs/specs/architecture/store-authority.md — the cutover gate refuses
+    // a combined source before any execution-schema write, and the evidence of
+    // the open run stays in its table rather than being settled or dropped here.
     const refused = await upgrade();
-    expect(refused).toMatchObject({ status: "refused", code: "store.upgrade-sync-run-open", exitCode: 1 });
-    if (refused.status === "ok" || refused.status === "usage") throw new Error("expected the run-open refusal");
-    expect(refused.message).toContain("run-open");
-    expect(recoveryOf(refused)).toContain("mstar issue-sync apply --harness <same-control-root> --project <project-id> --results <file|->");
-    expect(recoveryOf(refused)).toContain("mstar store upgrade --harness <same-control-root> --operator <name>");
+    expect(refused).toMatchObject({ status: "refused", code: "collaboration.cutover-required", exitCode: 1 });
     const after = await openStore({ harnessDir: harness }, "read");
     try {
-      expect(after.schemaVersion).toBe(releasedSchema);
+      expect(after.schemaVersion).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version);
       expect(after.db.prepare("select run_id from sync_runs").all()).toEqual([{ run_id: "run-open" }]);
     } finally {
       after.close();
@@ -1304,8 +1082,7 @@ test("store.upgrade refuses an open mirror run before the schema leaves the rele
     const upgraded = await openStore({ harnessDir: harness }, "read");
     try {
       expect(upgraded.schemaVersion).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version);
-      expect((upgraded.db.prepare("pragma table_info(projection_workflows)").all() as Array<{ name?: string }>)
-        .map((column) => column.name)).not.toContain("branch_integration");
+      expect(upgraded.db.prepare("select count(*) as n from issues").get()).toEqual({ n: 1 });
     } finally {
       upgraded.close();
     }
@@ -1314,185 +1091,55 @@ test("store.upgrade refuses an open mirror run before the schema leaves the rele
   }
 });
 
-test("store.upgrade's combined branch reaches the same generated-attestation path as the import branch", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-combined-claim-"));
+test("store.upgrade keeps a non-combined store's execution rows and demands no attestation for them", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-execution-rows-"));
   try {
     identify(root);
     const harness = join(root, ".mstar");
     mkdirSync(harness, { recursive: true });
-    const workflowId = "combined-claim-workflow";
-    const planId = `${workflowId}-plan`;
-    const sessionId = "combined-claim-holder";
-    const db = new DatabaseSync(join(harness, "store.db"));
-    db.exec("pragma foreign_keys=on");
-    db.exec("begin immediate");
-    db.exec(SCHEMA_VERSION_TABLE_SQL);
-    for (const migration of MIGRATIONS.slice(0, 8)) {
-      db.exec(migration.sql);
-      db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
-        migration.version, migration.name, migrationChecksum(migration), "2026-10-04T00:00:00.000Z",
-      );
-    }
-    db.exec("commit");
-    db.close();
-    const initialized = await openStore({ harnessDir: harness }, "write");
-    try {
-      initialized.db.prepare("update execution_meta set authority_state = 'active' where id = 1").run();
-      initialized.db.prepare(
-        "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, identity_key) " +
-          "values ('I-000001', '_default', 'Combined claim finding', 'bug', 'high', 'open', 'i', 'a', '2026-10-04', '2026-10-04', 'claim-key')",
-      ).run();
-      initialized.db.prepare(
-        "insert into execution_workflows(workflow_id, revision, state_json, created_at, updated_at) values (?, 1, ?, ?, ?)",
-      ).run(workflowId, JSON.stringify({
-        schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: "2026-10-04", updated_at: "2026-10-04",
-        delivery_kind: "development", branch: { source: `feature/${planId}`, target: "main" },
-      }), "2026-10-04", "2026-10-04");
-      initialized.db.prepare(
-        "insert into execution_plans(workflow_id, plan_id, revision, ordinal, state_json, coordination_json) values (?, ?, 1, 0, ?, '{}')",
-      ).run(workflowId, planId, JSON.stringify({ id: planId, title: "Combined claim plan", file: `${planId}.md`, status: "InProgress" }));
-      initialized.db.prepare(
-        "insert into execution_sessions(workflow_id, role, session_id, plan_id, epoch, revision, state, bound_at) " +
-          "values (?, 'plan-pm', ?, ?, 1, 1, 'suspended', '2026-10-04T00:00:00Z')",
-      ).run(workflowId, sessionId, planId);
-      initialized.db.prepare(
-        "insert into execution_integration_leases(workflow_id, revision, owner_epoch, lease_json) values (?, 1, 1, ?)",
-      ).run(workflowId, JSON.stringify({
-        holder: sessionId, plan_id: planId, claimed_at: "2026-10-04T00:30:00Z",
-        source_branch: `feature/${planId}`, target_branch: "main", status: "held",
-      }));
-    } finally {
-      initialized.close();
-    }
-    const before = await protectedStoreState(harness);
-
-    const refused = await executeCommand("store.upgrade", { harness, operator: "fixture-operator" }, invocation(root));
-    expect(refused).toMatchObject({ status: "refused", code: "store.attestation-invalid", exitCode: 1 });
-    if (refused.status === "ok" || refused.status === "usage") throw new Error("expected the generated-attestation refusal");
-    expect(refused.message).toContain("the running process is Bun");
-    expect(recoveryOf(refused)).toContain("mstar store upgrade --operator <name>");
-    expect(await protectedStoreState(harness)).toEqual(before);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("store.upgrade refuses a prepared legacy composite before either file moves, and the release makes the retry proceed", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-composite-open-"));
-  try {
-    identify(root);
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    const previous = MIGRATIONS.find((migration) => migration.name === "execution-issue-move-intent")!.version;
-    const db = new DatabaseSync(join(harness, "store.db"));
-    try {
-      db.exec("pragma foreign_keys=on; begin immediate");
-      db.exec(SCHEMA_VERSION_TABLE_SQL);
-      for (const migration of MIGRATIONS.filter((entry) => entry.version <= previous)) {
-        db.exec(migration.sql);
-        db.prepare("insert into schema_version values(?, ?, ?, ?)").run(
-          migration.version,
-          migration.name,
-          migrationChecksum(migration),
-          "2026-09-01T00:00:00Z",
-        );
+    const workflowId = "retained-workflow";
+    const sessionId = "retained-holder";
+    const initialized = await initializeStore({ harnessDir: harness, checkoutRoot: root });
+    initialized.db.prepare(
+      "insert into execution_workflows(workflow_id, revision, state_json, created_at, updated_at) values (?, 1, ?, ?, ?)",
+    ).run(workflowId, JSON.stringify({
+      schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: "2026-10-04", updated_at: "2026-10-04",
+      delivery_kind: "development", branch: { source: "feature/retained", target: "main" },
+    }), "2026-10-04", "2026-10-04");
+    initialized.db.prepare(
+      "insert into execution_sessions(workflow_id, role, session_id, epoch, revision, state, bound_at) " +
+        "values (?, 'coordinator', ?, 1, 1, 'active', '2026-10-04T00:00:00Z')",
+    ).run(workflowId, sessionId);
+    initialized.db.prepare(
+      "insert into execution_integration_leases(workflow_id, revision, owner_epoch, lease_json) values (?, 1, 1, ?)",
+    ).run(workflowId, JSON.stringify({
+      holder: sessionId, plan_id: `${workflowId}-plan`, claimed_at: "2026-10-04T00:30:00Z",
+      source_branch: "feature/retained", target_branch: "main", status: "held",
+    }));
+    initialized.close();
+    const executionRows = async () => {
+      const store = await openStore({ harnessDir: harness }, "read");
+      try {
+        return {
+          workflows: store.db.prepare("select workflow_id, state_json from execution_workflows where workflow_id = ?").all(workflowId),
+          sessions: store.db
+            .prepare("select workflow_id, role, session_id, state, bound_at from execution_sessions where workflow_id = ?")
+            .all(workflowId),
+          leases: store.db
+            .prepare("select workflow_id, revision, owner_epoch, lease_json from execution_integration_leases where workflow_id = ?")
+            .all(workflowId),
+        };
+      } finally {
+        store.close();
       }
-      db.exec("update store_meta set authority_state='active' where id=1");
-      const identity = db.prepare("select store_id, authority_epoch from store_meta where id = 1").get() as {
-        store_id: string;
-        authority_epoch: number;
-      };
-      db.prepare(
-        "insert into execution_collaboration_intents(execution_store_id, execution_epoch, operation_id, kind, request_hash, " +
-          "workflow_id, plan_id, actor, expected_token, reserved_revision, target_json, frozen_payload, phase, receipt_json, " +
-          "cause_code, cause_message, cause_details_json, created_at, updated_at) " +
-          "values (?, ?, 'legacy-register', 'execution-register', 'legacy-hash', 'wf-legacy', 'plan-legacy', 'ops-engineer', " +
-          "'cas-token', 1, ?, '{}', 'prepared', null, null, null, null, '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z')",
-      ).run(
-        identity.store_id,
-        identity.authority_epoch,
-        JSON.stringify({
-          repoKey: "local:fixture",
-          mode: "local",
-          storeId: identity.store_id,
-          epoch: identity.authority_epoch,
-        }),
-      );
-      db.exec("commit");
-    } finally {
-      db.close();
-    }
+    };
+    const before = await executionRows();
 
-    const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.upgrade");
-    if (definition === undefined) throw new Error("missing store.upgrade definition");
-    const upgrade = () =>
-      definition.execute(definition.input.parse({ harness, operator: "fixture-operator" }), invocation(root));
-
-    const refused = await upgrade();
-    expect(refused).toMatchObject({ status: "refused", code: "store.upgrade-composite-open", exitCode: 1 });
-    if (refused.status === "ok" || refused.status === "usage") throw new Error("expected the composite-open refusal");
-    expect((refused.details as { open_composites?: unknown }).open_composites).toEqual([
-      {
-        operation_id: "legacy-register",
-        kind: "execution-register",
-        workflow_id: "wf-legacy",
-        plan_id: "plan-legacy",
-        reserved_revision: 1,
-        created_at: "2026-11-01T00:00:00.000Z",
-      },
-    ]);
-    expect(recoveryOf(refused)).toContain(
-      "mstar store composite-abandon --harness <abs> --operation <id> --operator <name> --reason <text>",
-    );
-    expect(recoveryOf(refused)).toContain("legacy-register");
-
-    const location = resolveCollaborationLocation({ harnessDir: harness, checkoutRoot: root });
-    expect(existsSync(location.dbPath)).toBe(false);
-    const after = new DatabaseSync(join(harness, "store.db"));
-    try {
-      expect(after.prepare("select max(version) as version from schema_version").get()).toEqual({ version: previous });
-      expect(
-        after.prepare("select operation_id, phase from execution_collaboration_intents").all(),
-      ).toEqual([{ operation_id: "legacy-register", phase: "prepared" }]);
-    } finally {
-      after.close();
-    }
-
-    const abandon = getStoreCommandDefinitions().find(({ id }) => id === "store.composite-abandon");
-    if (abandon === undefined) throw new Error("missing store.composite-abandon definition");
-    const released = await abandon.execute(
-      abandon.input.parse({
-        harness,
-        operation: "legacy-register",
-        operator: "fixture-operator",
-        reason: "the owning registration verb no longer exists",
-      }),
-      invocation(root),
-    );
-    expect(released).toMatchObject({ status: "ok", code: "store.composite-abandon.ok" });
-    if (released.status !== "ok") throw new Error("expected the release receipt");
-    expect(released.data).toMatchObject({
-      operationId: "legacy-register",
-      phase: "declined",
-      replayed: false,
-      cause: { code: "execution.composite-abandoned", details: { confirmed_components: [], abandoned_components: [] } },
-    });
-
-    const retried = await upgrade();
-    expect(retried.code).not.toBe("store.upgrade-composite-open");
-    const upgraded = new DatabaseSync(join(harness, "store.db"));
-    try {
-      expect(upgraded.prepare("select max(version) as version from schema_version").get()).toEqual({
-        version: MIGRATIONS[MIGRATIONS.length - 1]!.version,
-      });
-      expect(
-        upgraded
-          .prepare("select operation_id, phase, cause_code from execution_collaboration_intents_legacy order by operation_id")
-          .all(),
-      ).toEqual([{ operation_id: "legacy-register", phase: "declined", cause_code: "execution.composite-abandoned" }]);
-    } finally {
-      upgraded.close();
-    }
+    const upgraded = await executeCommand("store.upgrade", { harness, operator: "fixture-operator" }, invocation(root));
+    expect(upgraded.status, upgraded.status !== "ok" ? JSON.stringify(upgraded) : "").toBe("ok");
+    // see packages/engine/src/store-db.ts — the base schema performs no claim
+    // settlement, so retained execution rows need no attestation and survive.
+    expect(await executionRows()).toEqual(before);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

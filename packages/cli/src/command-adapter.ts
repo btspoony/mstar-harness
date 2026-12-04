@@ -904,6 +904,15 @@ async function waitForStop(): Promise<NodeJS.Signals> {
   return pending.promise;
 }
 
+function unknownCommandHelpRefusal(program: Command, argv: readonly string[]): CommandEnvelope | null {
+  const tokens = argv.slice(2).filter((token) => token !== "--");
+  const named = tokens.find((token) => !token.startsWith("-"));
+  if (named === undefined) return null;
+  if (!tokens.some((token) => token === "-h" || token === "--help")) return null;
+  if (program.commands.some((command) => command.name() === named)) return null;
+  return mapParserError(new CommanderError(2, "commander.unknownCommand", `error: unknown command '${named}'`), argv);
+}
+
 export function registerCliCommands(
   program: Command,
   definitions: readonly CommandDefinition[],
@@ -913,6 +922,13 @@ export function registerCliCommands(
 ): void {
   program.exitOverride();
   program.configureOutput({ writeErr: () => {} });
+  const parse = program.parseAsync.bind(program);
+  program.parseAsync = ((...args: Parameters<typeof parse>) => {
+    const refusal = unknownCommandHelpRefusal(program, args[0] ?? process.argv);
+    if (refusal === null) return parse(...args);
+    writeEnvelope(refusal);
+    return Promise.resolve(program);
+  }) as typeof program.parseAsync;
   for (const definition of definitions) {
     const command = ensureCommand(program, definition.cli.path);
     configureLeaf(command, definition);

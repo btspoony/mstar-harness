@@ -101,6 +101,7 @@ export {
   readCollaborationBinding,
   readRemoteCacheAuthority,
   upgradeCollaborationStore,
+  assertCollaborationUpgradeReady,
   upgradeExistingCollaborationStore,
   withCollaborationWrite,
   withRemoteCacheWrite,
@@ -113,8 +114,6 @@ export type {
   ProviderProjectScope,
   RemoteAvailability,
   RemoteBindResult,
-  RemoteCatalogEntity,
-  RemoteCatalogLink,
   RemoteConfirmedEffect,
   RemoteMilestone,
   RemoteMstarIssue,
@@ -425,9 +424,6 @@ export {
   taskReportExists,
 } from "./sdd.js";
 export type {
-  CatalogCompletenessGap,
-  CatalogCompletenessReport,
-  CatalogCompletenessRoot,
   CompassDoc,
   PhaseGateOptions,
   PhaseGateResult,
@@ -435,14 +431,12 @@ export type {
   SnapshotDoc,
 } from "./iteration.js";
 export {
-  assertCatalogCompleteness,
   evaluatePhaseGate,
   evaluatePostMergeCloseFromExecutionAuthority,
   readRegisteredWorkflowFromExecutionAuthority,
   parseCompassFrontmatter,
   parseCompassFrontmatterText,
   pushCadenceProbe,
-  readCatalogCompleteness,
   validateCompassFrontmatter,
 } from "./iteration.js";
 export type {
@@ -504,6 +498,19 @@ export {
 } from "./document-frontmatter.js";
 export type { DocumentField, DocumentFieldType, DocumentKind, DocumentSchema } from "./document-schema.js";
 export { documentSchema, validateDocumentFrontmatter } from "./document-schema.js";
+export type {
+  DocumentDetail,
+  DocumentErrorCode,
+  DocumentKind as CorpusDocumentKind,
+  DocumentLifecycle,
+  DocumentRef,
+  DocumentRootKind,
+  DocumentSummary,
+  ListDocumentsOptions,
+} from "./documents.js";
+export { DOCUMENT_KIND_NAMES, DocumentError, getDocument, listDocuments } from "./documents.js";
+export type { GitInputPin, GitInputPinCheck, GitInputPinErrorCode, GitInputRef } from "./git-input-pin.js";
+export { GitInputPinError, freezeGitInputs, readGitInputPin, verifyGitInputPin } from "./git-input-pin.js";
 export {
   MAX_SYMLINK_HOPS,
   STORE_AUTHORITY_FILES,
@@ -581,10 +588,11 @@ export {
   KNOWLEDGE_REQUIRED_FIELDS,
   KNOWLEDGE_RESOLUTION_TYPES,
   KNOWLEDGE_SEVERITIES,
-  assertKnowledgeCatalogCompleteness,
+  assertKnowledgeDocumentCompleteness,
   compoundRefreshScope,
   referenceExists,
   scopeGuard,
+  validateSchemaFields,
   validateSchemaYaml,
 } from "./compound.js";
 export type { ReferenceCheckResult } from "./compound.js";
@@ -750,15 +758,13 @@ export {
   EXECUTION_PIN_CONFLICT_CODE,
   ExecutionPinConflictError,
   PLAN_PARALLELISM_VALUES,
+  assertExecutionInputPin,
   executionInputHash,
-  readExecutionCatalogPin,
+  readExecutionInputPin,
   resolveProcessHarnessDir,
 } from "./coordination.js";
 export type {
-  CatalogExecutionPin,
-  CatalogPinAbsence,
   CoordinationRole,
-  ExecutionCatalogPinState,
   PlanCoordinationOperation,
   ResidualInput,
 } from "./coordination.js";
@@ -785,7 +791,6 @@ export type { StoreContext, StoreErrorCode, StoreHandle, StoreRuntimeInfo, Store
 // `node:sqlite` — importing this index never loads the driver or opens a DB.
 //
 export {
-  MIGRATION_2_SQL,
   MIGRATIONS,
   SCHEMA_VERSION_TABLE_SQL,
   StoreError,
@@ -826,14 +831,6 @@ export {
   type MinimalStoreUpgradeResult,
   type OpenCompositeReservation,
 } from "./store-upgrade-minimal.js";
-export {
-  completeCatalogRelocation,
-  preflightUpgrade,
-  readCatalogRelocationReceipt,
-  relocateCatalogHome,
-  type CatalogRelocationPlan,
-  type CatalogRelocationReceipt,
-} from "./catalog-relocation.js";
 // Coordinator-only execution authority: version tokens, registration,
 // current coordinator binding and required workflow/plan reads.
 export type {
@@ -1058,118 +1055,27 @@ export { normalizeRepoRemote, readRepoIdentity } from "./issue-sync/identity.js"
 // No local issue is created, updated or closed.
 export type { IngestContext, IngestEntry, IngestReport } from "./issue-sync/ingest.js";
 export { ingestRecords } from "./issue-sync/ingest.js";
-// Catalog authority: catalog metadata is
-// the DB authority for project/iteration/plan/document identity, locations,
-// relations and archived/superseded lifecycle. No execution status, no
-// projection, no Markdown index.
-export type {
-  CatalogDetail,
-  CatalogDocumentKind,
-  CatalogEntity,
-  CatalogEntityInput,
-  CatalogEntityKind,
-  CatalogEntityPatch,
-  CatalogErrorCode,
-  CatalogFilter,
-  CatalogKey,
-  CatalogLifecycle,
-  CatalogLink,
-  CatalogLinkInput,
-  CatalogOperation,
-  CatalogPage,
-  CatalogReceipt,
-  CatalogRelation,
-  CatalogRootKind,
-} from "./catalog.js";
-export {
-  CatalogError,
-  catalogRootDir,
-  getCatalog,
-  linkCatalogEntities,
-  listCatalog,
-  registerCatalogEntity,
-  updateCatalogEntity,
-} from "./catalog.js";
 // see packages/engine/src/index.ts - // The `{HARNESS_DIR}/planboard.md` grammar and the findings `mstar planboard
 // check` reports. Pointers only: the planboard holds no state, and its read
 // touches the issue store without writing either side.
 export type { PlanboardFinding, PlanboardFindingCode, PlanboardFindings } from "./planboard.js";
+export { STORE_ROOT_KINDS, storeRootDir, type StoreRootKind } from "./store-roots.js";
 export { PLANBOARD_FINDING_CODES, PLANBOARD_FILE, PLANBOARD_SECTION_CAP, checkPlanboard, parsePlanboard } from "./planboard.js";
-// Catalog import/discovery/portability: discovery is a read-only proposal,
-// import applies a reviewed plan through the catalog domain verbs, export is
-// versioned transport. The CLI family
-// (contract §2 `mstar catalog ...`) consumes exactly this surface.
-export type {
-  CatalogExport,
-  CatalogImportConflict,
-  CatalogImportDrift,
-  CatalogImportEntityMapping,
-  CatalogImportEntityProposal,
-  CatalogImportErrorCode,
-  CatalogImportEvidence,
-  CatalogImportInput,
-  CatalogImportLinkProposal,
-  CatalogImportPartialState,
-  CatalogImportPlan,
-  CatalogImportProvenance,
-  CatalogImportReceipt,
-  CatalogImportReviewedLink,
-  CatalogImportRetirementSection,
-  CatalogImportSourceDigest,
-  CatalogImportUnknown,
-  CatalogImportUnknownCode,
-  CatalogImportVerification,
-} from "./catalog-import.js";
 export {
-  CATALOG_EXPORT_VERSION,
-  CATALOG_IMPORT_PLAN_VERSION,
-  CatalogImportError,
-  catalogExportToInputs,
-  discoverCatalog,
-  exportCatalog,
-  importCatalog,
-  planCatalogImport,
-  verifyCatalogImport,
-} from "./catalog-import.js";
-// Catalog execution registration journal: the ONE service that registers an
-// execution (snapshot + root entry) together with its catalog rows, publishes
-// the catalog delta only after the execution registration matches, and
-// recovers or visibly refuses a half-written registration (`mstar catalog
-// reconcile`). ADDITIVE export: the engine package's exports map is the only
-// reachable surface for the CLI transport and for the readers that must
-// refuse a pending operation.
-export type {
-  CatalogExecutionAbort,
-  CatalogExecutionBinding,
-  CatalogExecutionBindingKind,
-  CatalogExecutionCatalogDelta,
-  CatalogExecutionKind,
-  CatalogExecutionPhase,
-  CatalogExecutionReceipt,
-  CatalogExecutionRequest,
-  CatalogExecutionWorkflow,
-  CatalogRegistrationErrorCode,
-  PendingCatalogRegistration,
-  PurgeCatalogRegistrationReceipt,
-} from "./catalog-registration.js";
-export {
-  CATALOG_REGISTRATION_JOURNAL_VERSION,
-  CatalogRegistrationError,
-  abortCatalogExecution,
-  assertCatalogExecutionCommitted,
-  listPendingCatalogRegistrations,
-  readCatalogRevisions,
-  purgeCatalogRegistration,
-} from "./catalog-registration.js";
-export { registerShippedCatalogExecution } from "./execution-registration.js";
-// §7 the ACTIVE registration route: the ONE verb that publishes a reviewed
-// catalog delta together with the execution lifecycle it registers.
-// `registerShippedCatalogExecution` (execution-registration.ts) composes onto
-// the atomic `commitExecutionRegistration`, deriving the root creation token
-// and catalog revision internally; identity is transport-resolved. The
-// journaled file-registration route and its `prepared` phase are retired —
-// recovery for legacy journals is `catalog reconcile --abort` /
-// `catalog purge-registration`, never adoption.
+  assertRegisteredCompassDocument,
+  assertRegisteredPlanDocuments,
+  canonicalRegistrationIdentity,
+  normalizeIterationPlanPaths,
+  resolveRegistrationPlan,
+  validateRegistrationRequest,
+  workflowEntryOf,
+  type RegistrationKind,
+  type RegistrationPlan,
+  type RegistrationReceipt,
+  type RegistrationRequest,
+  type RegistrationWorkflow,
+} from "./execution-registration-request.js";
+export { registerShippedExecution } from "./execution-registration.js";
 export { commitExecutionRegistration } from "./execution-registration.js";
 // §5 the single source READ adapter: one read transaction, an exact
 // workflow/plan address and the token of the scope that was actually read
@@ -1223,8 +1129,8 @@ export {
 // (`packages/cli/src/store-read.ts`) and for the dashboard consumers; no
 // producer surface is changed.
 export type {
-  CatalogIdentityDTO,
   CompassDTO,
+  DocumentIdentityDTO,
   DashboardBadge,
   DashboardFilters,
   DashboardView,
@@ -1262,7 +1168,7 @@ export {
   queryIssueFlow,
   queryOpenIssueRollup,
   readExecutionSource,
-  readProjectCatalogRow,
+  readProjectRow,
   resolveCurrentAuthority,
   resolveExecutionReadRoute,
   withStoreRead,

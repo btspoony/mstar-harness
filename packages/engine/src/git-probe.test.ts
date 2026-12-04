@@ -1,16 +1,9 @@
-/**
- * Git probe locale stability (I-001081).
- *
- * The fatal-128 classification cannot tell "not a repository" from any other
- * fatal 128 by exit code, so it reads Git's stderr. A translated Git must
- * therefore classify exactly like the C-locale one.
- */
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, test } from "bun:test";
-import { checkoutRootOrFailure } from "./git-probe.js";
+import { checkoutRootOrFailure, gitOutput } from "./git-probe.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-git-probe-"));
 const REPO = join(ROOT, "repo");
@@ -121,5 +114,35 @@ describe("checkoutRootOrFailure", () => {
     expect(probe(REPO, "de_DE.UTF-8")).toEqual(baseline.repo);
     expect(probe(PLAIN, "de_DE.UTF-8")).toEqual(baseline.plain);
     expect(probe(BROKEN, "de_DE.UTF-8")).toEqual(baseline.broken);
+  });
+});
+
+function committedRepo(name: string, files: readonly string[]): string {
+  const dir = mkdtempSync(join(ROOT, name));
+  execFileSync("git", ["init", "-q"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
+  execFileSync("git", ["config", "user.name", "git probe fixture"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
+  execFileSync("git", ["config", "user.email", "git-probe@example.invalid"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
+  for (const file of files) writeFileSync(join(dir, file), `# ${file.trim()}\n`);
+  execFileSync("git", ["add", "-A"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
+  execFileSync("git", ["commit", "-q", "-m", "fixture", "--no-gpg-sign"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
+  return dir;
+}
+
+describe("gitOutput", () => {
+  test("keeps -z path records, including a leading space", () => {
+    const dir = committedRepo("raw-", [" a.md", " b.md"]);
+    const output = gitOutput(dir, ["ls-tree", "-r", "-z", "--name-only", "HEAD"]);
+    expect(output).toBeDefined();
+    expect(output!.toString("utf8").split("\0").filter((path) => path !== "")).toEqual([" a.md", " b.md"]);
+  });
+
+  test("answers undefined when Git exits non-zero", () => {
+    const dir = mkdtempSync(join(ROOT, "refusal-"));
+    execFileSync("git", ["init", "-q"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
+    expect(gitOutput(dir, ["rev-parse", "--verify", "HEAD"])).toBeUndefined();
+  });
+
+  test("throws when Git itself cannot run", () => {
+    expect(() => gitOutput(ROOT, ["rev-parse", "HEAD"], { gitPath: join(ROOT, "absent-git") })).toThrow(/could not run/);
   });
 });

@@ -262,8 +262,6 @@ export function PanelShell(props: {
   onBack?: () => void
   /** Open one record from its destination's list (the shell owns the open record). */
   onOpen?: (view: DetailView, id: string) => void
-  /** A project detail's scoped Iterations read. */
-  projectIterations?: MstarDashboardViewState
   /** A project detail's scoped Issues read. */
   projectIssues?: MstarDashboardViewState
   /** see packages/dsh/src/client/panel/panel-shell.tsx - The projects list read — a project page's identity comes from the same rows the list renders. */
@@ -316,7 +314,6 @@ export function PanelShell(props: {
               state={props.detail.state}
               locale={props.locale}
               onBack={props.onBack ?? (() => {})}
-              {...(props.projectIterations === undefined ? {} : { projectIterations: props.projectIterations })}
               {...(props.projectIssues === undefined ? {} : { projectIssues: props.projectIssues })}
               {...(props.projectsList === undefined ? {} : { projects: props.projectsList })}
               {...(props.writes === undefined ? {} : { writes: props.writes })}
@@ -360,8 +357,6 @@ function DestinationBody(props: {
   onBack?: () => void
   /** Open one record from its destination's list (the shell owns the open record). */
   onOpen?: (view: DetailView, id: string) => void
-  /** A project detail's scoped Iterations read. */
-  projectIterations?: MstarDashboardViewState
   /** A project detail's scoped Issues read. */
   projectIssues?: MstarDashboardViewState
 }): React.ReactElement {
@@ -973,13 +968,6 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
     assignableView.reload()
     projectIssuesView.reload()
   }
-  const projectIterationsView = useMstarDashboardView({
-    client: panelSnapshot,
-    sessionId: wireSession,
-    cwd,
-    view: detail !== null && detail.view === 'project-detail' ? 'iterations' : null,
-    ...(detail !== null && detail.view === 'project-detail' ? { params: { project: detail.id, limit: '200' } } : {}),
-  })
 
   // see packages/dsh/src/client/panel/panel-shell.tsx - // The milestone write channel (plan Task 4): one write at a time, driven by
   // the overview read's own store revision (contract C2). Only alive while a
@@ -1094,7 +1082,6 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
       detail={detail === null ? null : { ...detail, state: detailView.state }}
       onOpen={(view, id) => setDetail({ view, id })}
       onBack={() => setDetail(null)}
-      projectIterations={projectIterationsView.state}
       projectIssues={projectIssuesView.state}
       {...(destination === 'projects' ? { projectsList: destinationView.state } : {})}
       {...(milestoneWrites === undefined ? {} : { writes: milestoneWrites })}

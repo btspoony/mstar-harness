@@ -392,23 +392,6 @@ describe("Overview — what it shows, in the IA §3.1 order", () => {
     expect(zeroed).toContain("0 open");
   });
 
-  test("the latest iteration renders five gate steps with exactly one marked", () => {
-    expect(html.match(/data-ms-step-position="current"/g)?.length).toBe(1);
-    expect(html.match(/data-ms-step="/g)?.length).toBe(5);
-    expect(html).toContain("step 2 of 5");
-  });
-
-  test("step 5 is never the marked step, at any store value", () => {
-    for (const gateStep of [1, 2, 3, 4] as const) {
-      // `gateStep` (contract §3) arrives with the engine plan's branch; until then
-      // the member comes from the package's contract mirror and is cast here.
-      const page = overview({ latestIteration: read(iteration({ gateStep } )) });
-      const marked = page.match(/<div role="listitem" class="gate-step[^"]*" data-ms-step="([^"]+)" data-ms-step-position="current"/);
-      expect(marked).not.toBeNull();
-      expect(marked?.[1]).not.toBe("merge-ready");
-    }
-  });
-
   test("milestones are capped at three and carry effort and progress", () => {
     expect(html.match(/data-ms-milestone-|Milestone \d/g)?.length).toBeGreaterThanOrEqual(3);
     expect(html).not.toContain("Milestone 4");
@@ -673,10 +656,9 @@ describe("Overview — the four absence arms, and the short-container order", ()
       const copy: OverviewCopy = { ...overviewCopy, ...dictionary.overview, absence: dictionary.state };
       const html = renderToStaticMarkup(<Overview copy={copy} model={overviewModel(overviewRead({
         milestones: { state: "not-applicable", reason },
-        latestIteration: { state: "not-applicable", reason },
         residuals: { state: "unavailable", reason: "store read failed" },
       }), { projection })} />);
-      expect(html.split(copy.noProjectReason)).toHaveLength(3);
+      expect(html.split(copy.noProjectReason)).toHaveLength(2);
       if (locale === "zh") expect(html).not.toContain(reason);
       expect(html).toContain("store read failed");
     }
@@ -705,7 +687,7 @@ describe("Overview — the four absence arms, and the short-container order", ()
   // subject can still declare nothing (a bound session whose record is gone),
   // and that arm is asserted in its own block below.
   test("absent is unreachable on Overview, and the component still types it", () => {
-    const page = overview({ milestones: read(milestones(0)), latestIteration: read(null) });
+    const page = overview({ milestones: read(milestones(0)) });
     expect(page).not.toContain('data-ms-absence="absent"');
     expect(page).toContain('data-ms-absence="empty"');
   });
@@ -714,7 +696,7 @@ describe("Overview — the four absence arms, and the short-container order", ()
     const page = overview({ residuals: { state: "unavailable", reason: "read failed" } });
     expect(page).toContain('data-ms-absence="unavailable"');
     expect(page).toContain("issue-project-move"); // workflows still there
-    expect(page).toContain("step 2 of 5"); // delivery still there
+    expect(page).toContain("Milestone 0");
   });
 
   test("the short-container order: milestones collapse to one summary line first", () => {
@@ -724,7 +706,6 @@ describe("Overview — the four absence arms, and the short-container order", ()
     // Nothing else is dropped: the panels IA §3.1 says are never dropped stay.
     expect(compact).toContain("issue-project-move");
     expect(compact).toContain('data-ms-severity="critical"');
-    expect(compact).toContain("step 2 of 5");
     expect(compact).toContain('data-ms-projection="current"');
   });
 });
@@ -941,14 +922,11 @@ describe("Focus — the prototype's four panel titles", () => {
 });
 
 describe("Focus — the three project panels from one overview read (plan Task 1)", () => {
-  test("populated overview: residual tally, milestone rows and the delivery's compass facts", () => {
+  test("populated overview: residual tally and milestone rows", () => {
     const page = focus({
       overview: {
         state: "read",
-        data: overviewRead({
-          // Same iteration as the session's delivery line, so the compass facts attach.
-          latestIteration: read(iteration({ iterationId: "iter-1" })),
-        }),
+        data: overviewRead(),
       },
     });
     expect(page).toContain('data-ms-focus-residuals=""');
@@ -957,8 +935,6 @@ describe("Focus — the three project panels from one overview read (plan Task 1
     // project's (the milestones panel beside it is project-scoped).
     expect(page).toContain("all projects");
     expect(page).toContain("Milestone 0");
-    expect(page).toContain('data-ms-iteration-compass=""');
-    expect(page).toContain("0 plans");
   });
 
   test("no active lifecycle keeps the picker and still renders the project panels", () => {

@@ -244,16 +244,16 @@ async function callWorktreeCheck(resolver: ResolveContext, args: Record<string, 
 }
 
 /** Drive one real command call through the production server assembly. */
-async function callCatalogList(resolver: ResolveContext, args: Record<string, unknown> = {}): Promise<CommandEnvelope> {
-  const definition = getCommandDefinitions().find((entry) => entry.id === "catalog.list");
-  if (definition === undefined) throw new Error("missing command: catalog.list");
+async function callIssueList(resolver: ResolveContext, args: Record<string, unknown> = {}): Promise<CommandEnvelope> {
+  const definition = getCommandDefinitions().find((entry) => entry.id === "issue.list");
+  if (definition === undefined) throw new Error("missing command: issue.list");
   const server = createMcpServer(resolver, [definition]);
   const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
   const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
   try {
     await server.connect(serverEnd);
     await client.connect(clientEnd);
-    const result = await client.callTool({ name: "mstar_catalog", arguments: withAction("catalog.list", args) });
+    const result = await client.callTool({ name: "mstar_issue", arguments: withAction("issue.list", args) });
     if (result.structuredContent !== undefined) return result.structuredContent as CommandEnvelope;
     const text = (result.content ?? []).filter((block) => block.type === "text").map((block) => block.text).join("\n");
     const start = text.indexOf('{"version":1,');
@@ -347,11 +347,8 @@ describe("MCP harness root", () => {
     delete process.env.MSTAR_HARNESS_DIR;
     process.chdir(fixture.cwd);
     try {
-      // why: catalog.list resolves its root from `input.harness`, not `controlRoot`:
-      // the named fixture store is read only when the selector reached that
-      // field. The cwd's own harness directory is never consulted.
-      const named = await callCatalogList(createContextResolver(), { harness: fixture.harness });
-      expect(named).toMatchObject({ status: "ok", code: "catalog.list.ok" });
+      const named = await callIssueList(createContextResolver(), { harness: fixture.harness });
+      expect(named).toMatchObject({ status: "ok", code: "issue.list.ok" });
       expect((named.data as { items: unknown[] }).items).toEqual([]);
     } finally {
       process.chdir(previousCwd);
@@ -366,8 +363,8 @@ describe("MCP harness root", () => {
     const previousHarness = process.env.MSTAR_HARNESS_DIR;
     delete process.env.MSTAR_HARNESS_DIR;
     process.chdir(fixture.cwd);
-    const definition = getCommandDefinitions().find((entry) => entry.id === "catalog.list");
-    if (definition === undefined) throw new Error("missing command: catalog.list");
+    const definition = getCommandDefinitions().find((entry) => entry.id === "issue.list");
+    if (definition === undefined) throw new Error("missing command: issue.list");
     try {
       const server = createMcpServer(createContextResolver(), [definition]);
       const client = new Client({ name: "harness-root-test-client", version: "1.0.0" });
@@ -380,18 +377,18 @@ describe("MCP harness root", () => {
         // the connection carries no root to fill, so `harness` is a
         // requirement of the action that names the field.
         const { tools } = await client.listTools();
-        const catalog = tools.find((entry) => entry.name === "mstar_catalog")!;
-        expect(catalog.description).toContain("- list: harness");
+        const issueTool = tools.find((entry) => entry.name === "mstar_issue")!;
+        expect(issueTool.description).toContain("- list: harness");
 
         // A model that omits it is refused BEFORE execution, and the refusal
         // names the missing field instead of failing on an unrelated store.
-        const omitted = await toolEnvelope(client, "mstar_catalog", withAction("catalog.list"));
+        const omitted = await toolEnvelope(client, "mstar_issue", withAction("issue.list"));
         expect(omitted).toMatchObject({ status: "usage", code: "command.invalid-input" });
         expect(omitted.message).toContain("harness");
 
         // The same call with a named root executes against that root.
-        const named = await toolEnvelope(client, "mstar_catalog", withAction("catalog.list", { harness: fixture.harness }));
-        expect(named).toMatchObject({ status: "ok", code: "catalog.list.ok" });
+        const named = await toolEnvelope(client, "mstar_issue", withAction("issue.list", { harness: fixture.harness }));
+        expect(named).toMatchObject({ status: "ok", code: "issue.list.ok" });
       } finally {
         await client.close();
         await server.close();
@@ -644,19 +641,15 @@ describe("MCP harness root", () => {
     delete process.env.MSTAR_HARNESS_DIR;
     process.chdir(fixture.cwd);
     try {
-      // catalog.list resolves its own root from the `harness` input field, so
-      // an explicit call names the workspace: the resolver must NOT refuse a
-      // call that supplies the very fact the refusal says is missing — the
-      // handler validates the named root and answers from it.
-      const named = await callRawTool(createContextResolver(), "catalog.list", { harness: fixture.harness });
+      const named = await callRawTool(createContextResolver(), "issue.list", { harness: fixture.harness });
       expect(named.isError).toBe(false);
       const envelope = named.structuredContent as CommandEnvelope;
-      expect(envelope).toMatchObject({ status: "ok", code: "catalog.list.ok" });
+      expect(envelope).toMatchObject({ status: "ok", code: "issue.list.ok" });
 
       // The call-named root is also the invocation workspace anchor: cwd is
       // that root's parent, never the launch cwd the process sits in.
-      const namedDefinition = getCommandDefinitions().find((entry) => entry.id === "catalog.list");
-      if (namedDefinition === undefined) throw new Error("missing command: catalog.list");
+      const namedDefinition = getCommandDefinitions().find((entry) => entry.id === "issue.list");
+      if (namedDefinition === undefined) throw new Error("missing command: issue.list");
       const namedContext = await createContextResolver()(
         namedDefinition, undefined, new AbortController().signal, [], createMcpEffects([]), { harness: fixture.harness },
       );
@@ -847,10 +840,7 @@ async function relativeRootWorkspace(): Promise<{ base: string; harness: string;
  */
 const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "audit.scaffold": "root", "audit.secret-scan": "none", "audit.supply-chain": "none",
-  "catalog.discover": "root", "catalog.export": "root", "catalog.import": "root",
-  "catalog.link": "root", "catalog.list": "root", "catalog.purge-registration": "root",
-  "catalog.reconcile": "root", "catalog.register": "root", "catalog.show": "root",
-  "catalog.update": "root", "compound.validate": "root", "dashboard": "root",
+  "compound.validate": "root", "dashboard": "root",
   "design-md.validate": "none", "dispatch.validate": "none", "doctor": "none",
   "harness.scaffold": "none", "host.detect": "none", "host.skill-root": "none",
   "issue.add": "root", "issue.batch": "root", "issue.close": "root", "issue.duplicate": "root",

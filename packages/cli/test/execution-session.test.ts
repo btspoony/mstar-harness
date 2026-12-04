@@ -38,7 +38,6 @@ import {
   captureIssue,
   encodeExecutionSessionRef,
   ensureCollaborationAuthority,
-  getCatalog,
   initializeStore,
   openStore,
   readCollaborationAuthority,
@@ -1353,18 +1352,18 @@ describe("mstar status validate — disclosed authority state", () => {
     expect(recovery).toContain("clone the repository into a fresh directory");
     expect(recovery).toContain("mstar harness scaffold");
     expect(recovery).toContain("mstar store init");
-    expect(recovery).toContain("mstar catalog discover");
+    expect(recovery).toContain("documents are read from Git directly");
     expect(recovery).toContain("the harness root is fixed at <main worktree>/.mstar");
     // why: The retired `--harness <root>` pinning is NOT the recovery any more.
     expect(recovery).not.toContain("--harness");
   });
 });
 
-describe("workflow.register — catalog plan paths", () => {
+describe("workflow.register — plan document paths", () => {
   test.each([
     ["harness-relative", false],
     ["canonical-absolute", true],
-  ])("%s registration stores the plans-root-relative document and prepares successfully", async (label, canonicalAbsolute) => {
+  ])("%s registration proves the selected Git plan document and prepares successfully", async (label, canonicalAbsolute) => {
     const fixture = await activeFixture(`mstar-register-plan-path-${label}`);
     const planFile = canonicalAbsolute ? fixture.planMarkdown : `plans/${PLAN_ID}.md`;
     const identity = coordinatorIdentity();
@@ -1372,11 +1371,10 @@ describe("workflow.register — catalog plan paths", () => {
 
     registerThroughAuthority(fixture, identity, initial.token, planFile);
 
-    const entity = (await getCatalog(fixture.context, { kind: "plan", id: PLAN_ID })).entity;
-    expect(entity.relativePath).toBe(`${PLAN_ID}.md`);
-    const storedPlanFile = join(fixture.harnessDir, "plans", entity.relativePath);
-    expect(storedPlanFile).toBe(fixture.planMarkdown);
-    expect(readFileSync(storedPlanFile, "utf8")).toContain(`plan_id: ${PLAN_ID}`);
+    const planView = await readExecutionAuthority(fixture.context, { workflowId: WORKFLOW_ID, planId: PLAN_ID });
+    if (!("plan" in planView.data)) throw new Error("the plan read did not return a plan view");
+    expect(planView.data.plan.file).toBe(fixture.planMarkdown);
+    expect(readFileSync(planView.data.plan.file, "utf8")).toContain(`plan_id: ${PLAN_ID}`);
 
     const tokens = await tokensOf(fixture);
     const coordinator = activeBind(fixture, identity, ["--coordinator"], tokens.workflow, "bind-coordinator");
@@ -1403,11 +1401,10 @@ describe("workflow.register — catalog plan paths", () => {
     const initial = await readExecutionAuthority(fixture.context);
     registerThroughAuthority(fixture, identity, initial.token, fixture.planMarkdown);
 
-    const entity = (await getCatalog(fixture.context, { kind: "plan", id: PLAN_ID })).entity;
-    expect(entity.relativePath).toBe(`${PLAN_ID}.md`);
-    const storedPlanFile = join(fixture.harnessDir, "custom-plans", entity.relativePath);
-    expect(storedPlanFile).toBe(fixture.planMarkdown);
-    expect(readFileSync(storedPlanFile, "utf8")).toContain(`plan_id: ${PLAN_ID}`);
+    const planView = await readExecutionAuthority(fixture.context, { workflowId: WORKFLOW_ID, planId: PLAN_ID });
+    if (!("plan" in planView.data)) throw new Error("the plan read did not return a plan view");
+    expect(planView.data.plan.file).toBe(fixture.planMarkdown);
+    expect(readFileSync(planView.data.plan.file, "utf8")).toContain(`plan_id: ${PLAN_ID}`);
 
     const tokens = await tokensOf(fixture);
     const coordinator = activeBind(fixture, identity, ["--coordinator"], tokens.workflow, "bind-coordinator");
@@ -2191,7 +2188,6 @@ describe("mstar plan — ONE session drives two plans of one workflow (issue #40
     /** The addressed workflow is the plan verbs' selection, never a seat. */
     const workflowArg = ["--workflow", CONTINUATION_WORKFLOW];
     const refusalCodes: Array<string | undefined> = [];
-    /** Run one CLI step and record its refusal code, so the whole chain is audited at the end. */
     const step = (args: string[], label: string): RunResult => {
       const result = runCli(args, fixture);
       refusalCodes.push(result.exitCode === 0 ? undefined : String(jsonOf(result).code));

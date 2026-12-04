@@ -3,6 +3,7 @@ import {
   remoteCompositeOperationId,
 } from "./composite-identity.js";
 import {
+  openCollaborationStore,
   withCatalogRelocationLaneHeld,
   withCollaborationWrite,
   withCollaborationWriteHeld,
@@ -88,7 +89,6 @@ export type CollaborationEffectReceipt = Readonly<{
   key: CompositeKey;
   requestHash: string;
   collaborationRevision: number;
-  catalogRevision: number;
   committedAt: string;
   facts: string;
 }>;
@@ -580,6 +580,15 @@ function readEffect(db: StoreDb, key: CompositeKey): { requestHash: string; outc
   return { requestHash, outcome: { kind: "committed", receipt: parsed.receipt as unknown as CollaborationEffectReceipt } };
 }
 
+async function compositeEffectCommitted(context: StoreContext, key: CompositeKey): Promise<boolean> {
+  const handle = await openCollaborationStore(context, "read");
+  try {
+    return readEffect(handle.db, key) !== null;
+  } finally {
+    handle.close();
+  }
+}
+
 async function applyCollaborationEffect(
   context: StoreContext,
   intent: CompositeIntent,
@@ -597,19 +606,18 @@ async function applyCollaborationEffect(
         return existing.outcome;
       }
       const facts = apply(handle);
-      const meta = laneRevisions(handle.db);
+      const revision = laneRevision(handle.db);
       const receipt: CollaborationEffectReceipt = {
         key: intent.key,
         requestHash: intent.requestHash,
-        collaborationRevision: meta.revision,
-        catalogRevision: meta.catalogRevision,
+        collaborationRevision: revision,
         committedAt: nowRfc3339(),
         facts,
       };
       handle.db
         .prepare(
           "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, request_hash, " +
-            "result_json, collaboration_revision, catalog_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, ?, ?, ?)",
+            "result_json, collaboration_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, ?, ?)",
         )
         .run(
           intent.key.operationId,
@@ -618,7 +626,6 @@ async function applyCollaborationEffect(
           intent.requestHash,
           JSON.stringify({ receipt, acknowledgedAt: null }),
           receipt.collaborationRevision,
-          receipt.catalogRevision,
           receipt.committedAt,
         );
       return { kind: "committed", receipt };
@@ -644,11 +651,11 @@ async function declineEffect(context: StoreContext, intent: CompositeIntent, err
         if (existing.requestHash !== intent.requestHash) throw intentConflict(intent, existing.requestHash);
         return existing.outcome;
       }
-      const meta = laneRevisions(handle.db);
+      const revision = laneRevision(handle.db);
       handle.db
         .prepare(
           "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, request_hash, " +
-            "result_json, collaboration_revision, catalog_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, ?, ?, ?)",
+            "result_json, collaboration_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, ?, ?)",
         )
         .run(
           intent.key.operationId,
@@ -656,8 +663,7 @@ async function declineEffect(context: StoreContext, intent: CompositeIntent, err
           intent.key.executionEpoch,
           intent.requestHash,
           JSON.stringify({ declined: { ...cause, at: nowRfc3339() } }),
-          meta.revision,
-          meta.catalogRevision,
+          revision,
           nowRfc3339(),
         );
       return { kind: "declined", cause };
@@ -879,7 +885,6 @@ function partialRefusal(input: {
         ? {}
         : {
             collaboration_revision: input.receipt.collaborationRevision,
-            catalog_revision: input.receipt.catalogRevision,
           }),
       recovery: input.recovery,
     },
@@ -919,6 +924,7 @@ export function remoteCompositePreparationPartial(
 export type CollaborationCompositeEffects<T> = Readonly<{
   apply(handle: CollaborationStoreHandle): string;
   finalize(tx: ExecutionTransaction, receipt: CollaborationEffectReceipt): T;
+  verify?(): void;
   remote?(context: StoreContext, intent: CompositeIntent): Promise<RemoteIntent | readonly RemoteIntent[] | null>;
   remoteIds?(intent: CompositeIntent): readonly string[];
   /**
@@ -1134,6 +1140,22 @@ function outstandingRecovery(entry: RemoteIntent, leaf: RemoteIntentRead | undef
   );
 }
 
+async function remoteIntentsAllFrozen(
+  context: StoreContext,
+  operationIds: readonly string[],
+): Promise<boolean> {
+  if (operationIds.length === 0) return false;
+  for (const operationId of operationIds) {
+    try {
+      await readRemoteIntent(context, operationId);
+    } catch (error) {
+      if (codeOf(error) === "remote.intent-not-found") return false;
+      return false;
+    }
+  }
+  return true;
+}
+
 async function runRemoteComposite<T>(
   context: ExecutionContext | StoreContext,
   intent: CompositeIntent,
@@ -1152,6 +1174,9 @@ async function runRemoteComposite<T>(
         `Prepare the equivalent remote intent through its own verb, or run this composite against a local/mirror ` +
         `checkout. The reservation is retained; nothing was applied.`,
     });
+  }
+  if (effects.verify !== undefined && !(await remoteIntentsAllFrozen(context, effects.remoteIds?.(intent) ?? []))) {
+    effects.verify();
   }
   let remoteIntents: readonly RemoteIntent[] | null;
   try {
@@ -1223,7 +1248,6 @@ async function runRemoteComposite<T>(
       key: intent.key,
       requestHash: intent.requestHash,
       collaborationRevision: 0,
-      catalogRevision: 0,
       committedAt: nowRfc3339(),
       facts: JSON.stringify({ remote: null }),
     };
@@ -1354,7 +1378,6 @@ async function runRemoteComposite<T>(
     key: intent.key,
     requestHash: intent.requestHash,
     collaborationRevision: 0,
-    catalogRevision: 0,
     committedAt: confirmedEntries.reduce((latest, entry) => (entry.updatedAt > latest ? entry.updatedAt : latest), ""),
     facts: JSON.stringify({
       remote: confirmedEntries.map((entry) => ({
@@ -1452,6 +1475,7 @@ export async function runCollaborationComposite<T>(
   effects: CollaborationCompositeEffects<T>,
 ): Promise<T> {
   if (resolveCollaborationLocation(context).mode === "remote") return runRemoteComposite(context, intent, effects);
+  if (effects.verify !== undefined && !(await compositeEffectCommitted(context, intent.key))) effects.verify();
   let effect: EffectOutcome;
   try {
     effect = await applyCollaborationEffect(context, intent, effects.apply);
@@ -1705,34 +1729,27 @@ function unreadLaneRefusal(operationId: string, error: unknown): ExecutionError 
   );
 }
 
-function laneRevisions(db: StoreDb): Readonly<{ revision: number; catalogRevision: number }> {
-  const withCatalog = (db.prepare("pragma table_info(collaboration_meta)").all() as Array<{ name?: unknown }>).some(
-    (column) => column.name === "catalog_revision",
-  );
-  const row = db
-    .prepare(`select revision${withCatalog ? ", catalog_revision" : ""} from collaboration_meta where id = 1`)
-    .get() as { revision?: unknown; catalog_revision?: unknown } | undefined;
+function laneRevision(db: StoreDb): number {
+  const row = db.prepare("select revision from collaboration_meta where id = 1").get() as
+    | { revision?: unknown }
+    | undefined;
   if (typeof row?.revision !== "number") throw corrupt("collaboration_meta.revision is unreadable");
-  return {
-    revision: row.revision,
-    catalogRevision: typeof row.catalog_revision === "number" ? row.catalog_revision : 0,
-  };
+  return row.revision;
 }
 
 function insertDeclineEffect(db: StoreDb, intent: StoredCompositeIntent, cause: DeclineCause): void {
-  const meta = laneRevisions(db);
+  const revision = laneRevision(db);
   const at = nowRfc3339();
   db.prepare(
     "insert into collaboration_operations(key_space, operation_id, execution_store_id, execution_epoch, request_hash, " +
-      "result_json, collaboration_revision, catalog_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, ?, ?, ?)",
+      "result_json, collaboration_revision, committed_at) values ('composite', ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     intent.key.operationId,
     intent.key.executionStoreId,
     intent.key.executionEpoch,
     intent.requestHash,
     JSON.stringify({ declined: { ...cause, at } }),
-    meta.revision,
-    meta.catalogRevision,
+    revision,
     at,
   );
 }

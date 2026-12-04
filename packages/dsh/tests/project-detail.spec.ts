@@ -1,4 +1,4 @@
-/** see packages/dsh/tests/project-detail.spec.ts - `project-detail` — the product's only hierarchy page (final round). The milestone rollup is the page's default body, read from the project-scoped `milestones` view (collaboration data only, so it answers without an execution store); the adapter owns the list-FEATURE state: the fixed two tabs, `Issues` the default, and each tab's body from its own project-scoped read. */
+/** see packages/dsh/tests/project-detail.spec.ts - `project-detail` — the product's only hierarchy page (final round). The milestone rollup is the page's default body, read from the project-scoped `milestones` view (collaboration data only, so it answers without an execution store); the adapter owns the list-FEATURE state: the fixed feature set, `Issues` the default, and its body from the project-scoped issue read. */
 
 import { describe, expect, it } from 'bun:test'
 import { createElement } from 'react'
@@ -17,6 +17,7 @@ const MILESTONES = { projectId: 'proj-1', milestones: [], issues: [], unassigned
 const PROJECTS = {
   items: [
     {
+      projectId: 'proj-1',
       project: { id: 'proj-1', title: 'Project One', description: null, lifecycle: 'active' },
       openIssues: 1,
     },
@@ -33,34 +34,19 @@ function render(over: { issues?: unknown; feature?: string; projects?: unknown }
     locale: 'en',
     onBack: () => {},
     issues: envelope(over.issues ?? ISSUES),
-    iterations: envelope({ items: [], total: 0, attribution: 'absent' }),
     ...(over.projects === undefined ? {} : { projects: envelope(over.projects) }),
     ...(over.feature === undefined ? {} : { initialFeature: over.feature }),
   } as never))
 }
 
-describe('project detail — the milestone body, two tabs, Issues the default', () => {
-  it('renders the milestone body and the fixed two features', () => {
+describe('project detail — the milestone body, one feature, Issues the default', () => {
+  it('renders the milestone body and the fixed feature', () => {
     const markup = render()
     expect(markup).toContain('data-ms-screen="project-detail"')
     expect(markup).toContain(uiEn.projectDetail.milestones.milestonesHeading)
     expect(markup).toContain(uiEn.projectDetail.features.issues)
-    expect(markup).toContain(uiEn.projectDetail.features.iterations)
-    // see packages/dsh/tests/project-detail.spec.ts - // No tab, route or label named roadmap survives.
     expect(markup).not.toContain('Roadmap')
-    // see packages/dsh/tests/project-detail.spec.ts - // Issues is the default feature: the project's issue list IS the body under it.
     expect(markup).toContain('a project issue')
-  })
-
-  it('the Iterations tab renders that project’s iteration list', () => {
-    const markup = render({ feature: 'iterations' })
-    expect(markup).toContain('data-ms-screen="project-detail"')
-    expect(markup).toContain('data-ms-feature="iterations"')
-  })
-
-  it('the milestone body stays mounted whichever feature is selected', () => {
-    const markup = render({ feature: 'iterations' })
-    expect(markup).toContain(uiEn.projectDetail.milestones.milestonesHeading)
   })
 })
 
@@ -72,7 +58,6 @@ describe('project detail — one absence authority and the degraded member arms'
       locale: 'en',
       onBack: () => {},
       issues: over.issues ?? envelope(ISSUES),
-      iterations: envelope({ items: [], total: 0, attribution: 'absent' }),
       ...(over.feature === undefined ? {} : { initialFeature: over.feature }),
     } as never))
 

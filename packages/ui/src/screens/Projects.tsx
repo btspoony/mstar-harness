@@ -1,7 +1,7 @@
 /**
- * `Projects` — the list (IA §8.2).
+ * see packages/ui/src/screens/Projects.tsx - `Projects` — the list (IA §8.2).
  *
- * Facts: title, id, catalog lifecycle, open-issue count, description when there
+ * Facts: title, id, project lifecycle, open-issue count, description when there
  * is one.
  *
  * `_default` is a real row with a real state. It is the project the store assigns
@@ -31,9 +31,8 @@ export type ProjectsCopy = {
   /** The list card's head and its one-line instruction. */
   listHeading: string;
   listMeta: string;
-  /** The prototype's footer: lifecycle is catalog, not execution. */
+  /** see packages/ui/src/screens/Projects.tsx - The prototype's footer: lifecycle is the project row's, not execution. */
   lifecycleNote: string;
-  /** Said instead of a lifecycle when the catalog records none. */
   noLifecycle: string;
   openIssues: (count: number) => string;
   noDescription: string;

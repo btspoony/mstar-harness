@@ -9,7 +9,6 @@ import {
 import { resolveCollaborationLocation, assertSelectionUnchanged, type CollaborationLocation } from "./collaboration-identity.js";
 import {
   conflictMerged,
-  normalizeRetiredDocumentKind,
   REMOTE_SCOPE_TTL_MS,
   type ProviderProjectScope,
   type RemoteIssue,
@@ -26,8 +25,8 @@ import {
   type ProviderOnlyIssue,
   type Severity,
 } from "./issue.js";
-import type { CatalogDocumentKind } from "./catalog.js";
 import { MilestoneError, type MilestoneNamesRead, type MilestoneRead, type ProjectMilestoneDTO } from "./milestone-store.js";
+import { remoteSnapshotSchema } from "./remote-documents.js";
 import { StoreError, type StoreContext } from "./store-db.js";
 
 const PROVIDER_ISSUE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -63,8 +62,8 @@ export type RemoteReadView = Readonly<{
   phase: "active" | "draining";
   projectIds: readonly string[];
   projects: ReadonlyMap<string, RemoteProjectEvidence>;
+  projectRows: ReadonlyMap<string, RemoteProjectIdentity>;
   revision: number;
-  catalogRevision: number;
 }>;
 
 type StoredEvidenceRow = {
@@ -166,6 +165,25 @@ export async function openRemoteReadView(
       state?: unknown;
       resolved_by?: unknown;
     }>;
+    const storedProjectRows = new Map<string, RemoteProjectIdentity>();
+    const projectTable = handle.db
+      .prepare("select count(*) as n from sqlite_master where type = 'table' and name = 'projects'")
+      .get() as { n?: number } | undefined;
+    if (projectTable?.n) {
+      const stored = handle.db
+        .prepare("select project_id, title, description, lifecycle, revision from projects")
+        .all() as Array<Record<string, unknown>>;
+      for (const row of stored) {
+        if (typeof row.project_id !== "string" || row.project_id === "") continue;
+        storedProjectRows.set(row.project_id, {
+          id: row.project_id,
+          title: typeof row.title === "string" && row.title !== "" ? row.title : row.project_id,
+          description: typeof row.description === "string" ? row.description : null,
+          lifecycle: row.lifecycle === "archived" || row.lifecycle === "superseded" ? row.lifecycle : "active",
+          revision: typeof row.revision === "number" ? row.revision : 1,
+        });
+      }
+    }
     handle.db.exec("commit");
     assertSelectionUnchanged(context, location);
     const byProject = new Map(rows.map((row) => [row.project_key, row]));
@@ -231,6 +249,7 @@ export async function openRemoteReadView(
         snapshot: completeness === "unavailable" ? null : snapshotOf(row.snapshot_json, selected.localProjectId),
       });
     }
+    const projectRows = projectIdentitiesFromEvidence(projects, storedProjectRows);
     const evidence = [...projects.values()];
     return {
       repoKey: handle.authority.repoKey,
@@ -241,8 +260,8 @@ export async function openRemoteReadView(
       phase: selection.phase,
       projectIds: requested,
       projects,
+      projectRows,
       revision: evidence.reduce((sum, entry) => sum + entry.revision, 0),
-      catalogRevision: evidence.reduce((sum, entry) => sum + entry.revision, 0),
     };
   } finally {
     handle.close();
@@ -298,19 +317,15 @@ function snapshotOf(raw: string | null, projectId: string): RemoteSnapshot | nul
       `The stored observation for project ${projectId} is not valid JSON; this cache cannot serve it. Nothing was read.`,
     );
   }
-  const issues = parsed !== null && typeof parsed === "object" && "issues" in parsed ? parsed.issues : undefined;
-  const project = parsed !== null && typeof parsed === "object" && "project" in parsed ? parsed.project : undefined;
-  if (!Array.isArray(issues) || project === null || typeof project !== "object") {
+  if (!remoteSnapshotSchema.safeParse(parsed).success) {
     throw new StoreError(
       "collaboration.unreadable",
-      `The stored observation for project ${projectId} is not a complete project snapshot; this cache cannot serve it. Nothing was read.`,
+      `The stored observation for project ${projectId} predates the current snapshot contract or is not a complete ` +
+        "project snapshot, so it cannot be served as current; nothing was read. Re-observe the project with " +
+        "`mstar store collaboration remote observe --harness <abs> --input <file|->` so the provider evidence is current.",
     );
   }
-  // see packages/engine/src/collaboration-remote-read.ts - // invariant: A cache admitted BEFORE the retirement can still hold `documentKind: "roadmap"`. The read
-  // normalizes it to `other` at the same identity - id, revision and registration are untouched - so no
-  // surface serves the retired value, and the read is not refused over history the store cannot rewrite
-  // (a remote cache is derived observation state, re-bootstrapped rather than migrated in place).
-  return normalizeRetiredDocumentKind(parsed as RemoteSnapshot);
+  return parsed as RemoteSnapshot;
 }
 
 /** The exact project set one scope needs; a repository/plan scope needs every selected project. */
@@ -436,7 +451,6 @@ export function remoteCollaborationObservation(
       asOf,
       authority: { repoKey: view.repoKey, mode: "remote", storeId: view.storeId, epoch: view.epoch },
       revision,
-      catalogRevision: revision,
       code: gap.code ?? "collaboration.observation-incomplete",
     };
   }
@@ -446,7 +460,6 @@ export function remoteCollaborationObservation(
     asOf,
     authority: { repoKey: view.repoKey, mode: "remote", storeId: view.storeId, epoch: view.epoch },
     revision,
-    catalogRevision: revision,
   };
 }
 
@@ -933,10 +946,10 @@ export function remoteIssueFlow(view: RemoteReadView, projectId?: string) {
 }
 
 // see packages/engine/src/collaboration-remote-read.ts - // ---------------------------------------------------------------------------
-// note: Catalog, projects and milestones
+// note: Projects and milestones
 // ---------------------------------------------------------------------------
 
-/** note: The project identity a snapshot carries; the document catalog is execution authority in every mode. */
+/** note: Project identity as collaboration `projects` records it. */
 export type RemoteProjectIdentity = Readonly<{
   id: string;
   title: string;
@@ -945,66 +958,141 @@ export type RemoteProjectIdentity = Readonly<{
   revision: number;
 }>;
 
+function currentEvidence(entry: RemoteProjectEvidence): boolean {
+  return (
+    entry.snapshot !== null &&
+    entry.completeness === "complete" &&
+    entry.freshness === "fresh" &&
+    entry.asOfFresh
+  );
+}
+
 /**
- * The project identities among the admitted project snapshots. Project rows are the ONE document
- * kind a remote read needs: issue, iteration, plan and document rows are execution authority.
- * A duplicate project id keeps the first observation; a conflict was already refused by ingest.
+ * The project identities the CURRENT admitted observations prove, merged over the
+ * identities a retained cache row carries. Provider identity is authoritative in
+ * remote mode and a remote project write is refused, so a retained row cannot
+ * outvote a newer observation (an active row becomes archived when the provider
+ * says so); a row stands only where no current observation proves one. Neither
+ * source invents a title, a lifecycle or a revision.
+ */
+export function projectIdentitiesFromEvidence(
+  evidence: ReadonlyMap<string, RemoteProjectEvidence>,
+  retained: ReadonlyMap<string, RemoteProjectIdentity> = new Map(),
+): Map<string, RemoteProjectIdentity> {
+  const identities = new Map<string, RemoteProjectIdentity>(retained);
+  for (const entry of evidence.values()) {
+    if (!currentEvidence(entry)) continue;
+    const identity = entry.snapshot?.project.identity;
+    if (identity === undefined) {
+      identities.delete(entry.projectId);
+      continue;
+    }
+    identities.set(entry.projectId, {
+      id: entry.projectId,
+      title: identity.title,
+      description: identity.description,
+      lifecycle: identity.lifecycle,
+      revision: entry.revision,
+    });
+  }
+  return identities;
+}
+
+/**
+ * One selected project's CURRENT provider identity, or `null` when its observation
+ * carries none. Evidence that is missing, partial, unavailable or stale refuses
+ * through `requireRemoteProjects` — an expired observation never proves an
+ * identity the provider may have changed, and the gap propagates to the caller
+ * instead of being flattened into "no such project".
+ */
+export function currentProjectIdentity(view: RemoteReadView, projectId: string): RemoteProjectIdentity | null {
+  const evidence = requireRemoteProjects(view, [projectId])[0];
+  if (evidence === undefined) return null;
+  if (evidence.snapshot?.project.identity === undefined) {
+    throw new StoreError(
+      "remote.unavailable",
+      `The stored observation for project ${projectId} carries no provider project identity; a retained local row is not ` +
+        "provider authority in a remote checkout. Re-observe the scope so the identity is provider-backed; nothing was read as one.",
+      { projectId },
+    );
+  }
+  return projectIdentitiesFromEvidence(view.projects).get(projectId) ?? null;
+}
+
+/**
+ * The project identities of the requested selected projects, as the collaboration
+ * `projects` rows record them. A selection proves a project is IN SCOPE, never
+ * what it is: an id without a stored row has no identity (its own id and an
+ * `active` lifecycle would be invented), so it is absent here and the caller
+ * discloses that absence.
  */
 export function remoteProjectIdentities(view: RemoteReadView, projectIds: readonly string[]): RemoteProjectIdentity[] {
-  const byId = new Map<string, RemoteProjectIdentity>();
-  for (const entry of requireRemoteProjects(view, projectIds)) {
-    for (const row of entry.snapshot?.project.catalogEntities ?? []) {
-      if (row.kind !== "project" || byId.has(row.id)) continue;
-      byId.set(row.id, { id: row.id, title: row.title, description: row.description, lifecycle: row.lifecycle, revision: row.revision });
-    }
-  }
-  return [...byId.values()];
+  const selected = new Set(view.projectIds);
+  return projectIds.flatMap((projectId) => {
+    if (!selected.has(projectId)) return [];
+    const row = view.projectRows.get(projectId);
+    return row === undefined ? [] : [row];
+  });
 }
 
 /** note: The project roll-up over MStar subjects; an unmarked issue never counts as an open finding. */
 export function remoteProjectList(view: RemoteReadView): {
-  items: Array<{ project: { id: string; title: string; description: string | null; lifecycle: "active" | "archived" | "superseded" | null }; openIssues: number }>;
+  items: RemoteProjectListItem[];
   total: number;
 } {
   const evidence = requireRemoteProjects(view);
-  const catalog = remoteProjectIdentities(view, view.projectIds);
+  const identities = remoteProjectIdentities(view, view.projectIds);
   const items = evidence.map((entry) => {
-    const identity = catalog.find((row) => row.id === entry.projectId);
+    const identity = identities.find((row) => row.id === entry.projectId) ?? null;
     const openIssues = (entry.snapshot?.issues ?? []).filter(
       (issue) => issue.mstar !== null && dispositionOf(entry.projectId, issue) === "open",
     ).length;
     return {
-      project: {
-        id: entry.projectId,
-        title: identity?.title ?? entry.projectId,
-        description: identity?.description ?? null,
-        lifecycle: identity?.lifecycle ?? null,
-      },
+      projectId: entry.projectId,
+      project:
+        identity === null
+          ? null
+          : { id: identity.id, title: identity.title, description: identity.description, lifecycle: identity.lifecycle },
       openIssues,
     };
   });
-  items.sort((left, right) => (left.project.title < right.project.title ? -1 : left.project.title > right.project.title ? 1 : 0));
+  items.sort((left, right) => {
+    const a = left.project?.title ?? "";
+    const b = right.project?.title ?? "";
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
   return { items, total: items.length };
 }
 
-/** see docs/specs/architecture/collaboration-authority.md — portable catalog identity, else the bound project id fallback. */
-export function remoteProjectListItem(
-  view: RemoteReadView,
-  projectId: string,
-): { project: { id: string; title: string; description: string | null; lifecycle: "active" | "archived" | "superseded" | null }; openIssues: number } {
-  const identity = remoteProjectIdentities(view, [projectId]).find((row) => row.id === projectId);
+/**
+ * note: One selected project's list row. `projectId` is the id the scope and the
+ * observation name, so a row without an identity is still attributable; `project`
+ * carries the identity only when the lane (or the evidence) proves one.
+ */
+export type RemoteProjectListItem = Readonly<{
+  projectId: string;
+  project: { id: string; title: string; description: string | null; lifecycle: "active" | "archived" | "superseded" } | null;
+  openIssues: number;
+}>;
+
+/**
+ * One selected project's row. The selector gate still refuses an id outside the
+ * selection (that is a scope error, not an absence), but a selected project the
+ * lane never registered answers `null`: selection and snapshot evidence prove
+ * scope, never a project identity or its lifecycle.
+ */
+export function remoteProjectListItem(view: RemoteReadView, projectId: string): RemoteProjectListItem | null {
+  requireRemoteProjects(view, [projectId]);
+  const identity = remoteProjectIdentities(view, [projectId])[0] ?? null;
+  if (identity === null) return null;
   const evidence = view.projects.get(projectId);
   const openIssues =
     evidence === undefined
       ? 0
       : (evidence.snapshot?.issues ?? []).filter((issue) => issue.mstar !== null && dispositionOf(projectId, issue) === "open").length;
   return {
-    project: {
-      id: projectId,
-      title: identity?.title ?? projectId,
-      description: identity?.description ?? null,
-      lifecycle: identity?.lifecycle ?? null,
-    },
+    projectId,
+    project: { id: identity.id, title: identity.title, description: identity.description, lifecycle: identity.lifecycle },
     openIssues,
   };
 }
@@ -1061,10 +1149,27 @@ export function remoteMilestones(view: RemoteReadView, projectId: string, milest
   return { projectId, milestones, issues, unassignedIssues };
 }
 
-/** see packages/engine/src/store-read.ts - the remote arm of the milestone-name read: `remoteProjectList` gives the project order and `remoteMilestones` the order inside each project. */
+/**
+ * see packages/engine/src/store-read.ts - the remote arm of the milestone-name
+ * read. Milestone names come from the admitted EVIDENCE of each selected
+ * project, keyed by the project id the selection and the snapshot agree on: a
+ * collaboration `projects` row is identity, not evidence, so its absence must
+ * not hide milestones the snapshot proves. The order is the stored title when a
+ * row exists and the project id otherwise, so it stays deterministic either
+ * way; genuinely incomplete evidence (missing, partial, unavailable or stale)
+ * refuses through `requireRemoteProjects` instead of reading as an empty list.
+ */
 export function remoteMilestoneNames(view: RemoteReadView): MilestoneNamesRead {
+  const evidence = requireRemoteProjects(view);
+  const titleOf = (projectId: string): string => view.projectRows.get(projectId)?.title ?? projectId;
+  const ordered = [...evidence].sort((left, right) => {
+    const a = titleOf(left.projectId);
+    const b = titleOf(right.projectId);
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
   return {
-    milestones: remoteProjectList(view).items.flatMap(({ project }) =>
-      remoteMilestones(view, project.id).milestones.map((milestone) => ({ projectId: project.id, name: milestone.name }))),
+    milestones: ordered.flatMap((entry) =>
+      remoteMilestones(view, entry.projectId).milestones.map((milestone) => ({ projectId: entry.projectId, name: milestone.name })),
+    ),
   };
 }

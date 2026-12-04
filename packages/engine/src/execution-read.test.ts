@@ -4,7 +4,6 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { registerCatalogEntity } from "./catalog.js";
 import { ensureCollaborationAuthority } from "./store-activation.js";
 import { readExecutionAuthority, readExecutionCleanupState } from "./execution-read.js";
 import { createExecutionWorkflow, readExecutionState } from "./execution-store.js";
@@ -30,11 +29,6 @@ async function fixture(label: string): Promise<StoreContext> {
   const initialized = await readExecutionState(context);
   const workflowId = `wf-${label}`;
   const planId = `plan-${label}`;
-  await registerCatalogEntity(
-    context,
-    { kind: "plan", id: planId, title: planId, rootKind: "plans", relativePath: `plans/${planId}.md` },
-    { operationId: `catalog-${label}`, actor: "execution-read.test" },
-  );
   const entry: WorkflowEntry = { id: workflowId, type: "plan", started_at: TS, dir: `workflows/${workflowId}` };
   const snapshot = {
     schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: TS, updated_at: TS,
@@ -157,11 +151,6 @@ describe("execution-cleanup-read", () => {
     const context = await fixture("retained-pair");
     const secondWorkflow = "wf-retained-pair-second";
     const secondPlan = "plan-retained-pair-second";
-    await registerCatalogEntity(
-      context,
-      { kind: "plan", id: secondPlan, title: secondPlan, rootKind: "plans", relativePath: `plans/${secondPlan}.md` },
-      { operationId: "catalog-retained-pair-second", actor: "execution-read.test" },
-    );
     const current = await readExecutionState(context);
     const entry: WorkflowEntry = { id: secondWorkflow, type: "plan", started_at: TS, dir: `workflows/${secondWorkflow}` };
     const snapshot = {

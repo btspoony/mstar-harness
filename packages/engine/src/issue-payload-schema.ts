@@ -155,7 +155,7 @@ export const ISSUE_PAYLOAD_SCHEMAS = {
     projectId: {
       required: true,
       type: "string",
-      description: "Target project; must be a registered catalog project",
+      description: "Target project; must be a registered collaboration project",
       nonblankWhenPresent: true,
     },
     reason: { required: true, type: "string", description: "Reason for moving the issue; nonblank", nonblankWhenPresent: true },

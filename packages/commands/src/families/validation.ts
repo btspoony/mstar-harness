@@ -4,14 +4,14 @@ import path from "node:path";
 import type { AdrLintFailure } from "@mstar-harness/engine";
 import {
   assertDefaultBranchProtected,
-  assertKnowledgeCatalogCompleteness,
+  assertKnowledgeDocumentCompleteness,
   assertLightDarkParity,
   assertQcAlignment,
   assertSddTddTriple,
   assertTriIdentity,
   ADR_BUCKETS,
   ADR_CLASSES,
-  catalogRootDir,
+  storeRootDir,
   classifySkillLint,
   trackedDirCandidates,
   resolveAdrDir,
@@ -913,7 +913,7 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
     case "iteration": violations.push(...lintIterationCompass(text).violations); break;
     // see packages/engine/src/compound.ts validateSchemaYaml — the knowledge
     // entry applies the document schema the `compound validate` verb already
-    // owns; catalog completeness is a store.db query and is not part of it.
+    // owns; corpus discovery is a separate read and is not part of it.
     // Under `generic` only the frontmatter-presence rule holds: every other
     // field in that schema is this harness's knowledge convention.
     case "knowledge":
@@ -1454,62 +1454,48 @@ async function execute(id: string, input: Input, context: InvocationContext): Pr
         const violations: Violation[] = [...validateSchemaYaml(readFileSync(docPath, "utf8")).violations];
         if (input.knowledgeDir !== undefined) {
           const knowledgeDir = absolute(context.cwd, input.knowledgeDir);
-          // Catalog completeness is a store.db query, so the check needs the
-          // process harness this invocation belongs to: the root the launcher
-          // pinned for the session first (a pinned MCP server must not fall back
-          // to the cwd's harness), then the same process probe the CLI performs.
-          // FAIL-CLOSED: without a resolvable root — or with a store the engine
-          // refuses (missing / staged / corrupt) — report the refusal instead of
-          // a completeness verdict the command cannot make.
           const harnessDir = context.controlRoot ?? resolveProcessHarnessDir(context.cwd);
           if (harnessDir === null) {
             violations.push({
               ok: false,
               severity: "high",
-              code: "compound.catalog.unresolved-harness",
-              message: `no {HARNESS_DIR} resolves for this invocation, so the knowledge catalog completeness of ${knowledgeDir} cannot be asserted`,
-              fix: "run this command from the repository that owns the fixed harness root (<main worktree>/.mstar); catalog completeness is a store.db query",
+              code: "compound.corpus.unresolved-harness",
+              message: `no {HARNESS_DIR} resolves for this invocation, so the knowledge corpus at ${knowledgeDir} cannot be validated`,
+              fix: "run this command from the repository that owns the fixed harness root (<main worktree>/.mstar), or omit --knowledge-dir to validate only this document",
             });
           } else {
-            // The completeness query discovers bodies and matches catalog rows
-            // under ONE root: the harness-resolved knowledge root. Its verdict
-            // is that root's, so it is not a verdict about any other directory
-            // as a knowledge store — answering a caller's other directory with
-            // it reports a different question as if it were the named one's.
-            // Only the configured root ITSELF is proven, normalized: a symlinked
-            // or `./`-spelled equal path compares equal, a subdirectory does not.
             const checkoutRoot = probeCheckoutRoot(context.cwd);
             const storeContext = { harnessDir, ...(checkoutRoot === null ? {} : { checkoutRoot }) };
-            const configuredRoot = catalogRootDir(storeContext, "knowledge");
+            const configuredRoot = storeRootDir(storeContext, "knowledge");
             const named = canonicalPath(knowledgeDir);
             const root = canonicalPath(configuredRoot);
             if (named !== root) {
               violations.push({
                 ok: false,
                 severity: "high",
-                code: "compound.catalog.knowledge-dir-mismatch",
+                code: "compound.corpus.knowledge-dir-mismatch",
                 message:
-                  `${knowledgeDir} is not the configured knowledge root ${configuredRoot}, so its catalog completeness cannot be asserted — ` +
-                  "completeness is a store.db query that reports the configured root's verdict (the documents registered relative to it), " +
-                  "which is never a verdict about a subdirectory of that root or about another directory as a knowledge store",
+                  `${knowledgeDir} is not the configured knowledge root ${configuredRoot}, so its corpus cannot be validated — ` +
+                  "document discovery scans the configured root, and a verdict about it is never a verdict about a subdirectory " +
+                  "of that root or about another directory read as a knowledge store",
                 fix:
-                  `pass --knowledge-dir ${configuredRoot} to validate the configured root (omitting the flag validates only the document schema, with no catalog completeness check); ` +
-                  `or move/declare those documents under ${configuredRoot} and register them there; ` +
+                  `pass --knowledge-dir ${configuredRoot} to validate the configured corpus (omitting the flag validates only the document schema, with no corpus check); ` +
+                  `or move those documents under ${configuredRoot}; ` +
                   "or point the project's knowledge root at that directory (`.mstarc` `[config] knowledge_dir`) and validate that root",
               });
             } else {
               try {
-                violations.push(...(await assertKnowledgeCatalogCompleteness(storeContext)).violations);
+                violations.push(...(await assertKnowledgeDocumentCompleteness(storeContext)).violations);
               } catch (error) {
                 const code = (error as { code?: unknown } | null | undefined)?.code;
                 violations.push({
                   ok: false,
                   severity: "high",
-                  code: "compound.catalog.unavailable",
+                  code: "compound.corpus.unavailable",
                   message:
-                    `the knowledge catalog completeness cannot be evaluated: ` +
+                    `the knowledge corpus cannot be validated: ` +
                     `${typeof code === "string" && code !== "" ? `[${code}] ` : ""}${error instanceof Error ? error.message : String(error)}`,
-                  fix: "restore the issue/catalog authority (`mstar store init|upgrade|migrate`) — unavailable catalog data is never read as complete",
+                  fix: "fix the knowledge root so document discovery can read it; discovery reads Git documents directly and needs no store",
                 });
               }
             }
@@ -1704,7 +1690,7 @@ const contract: Record<(typeof verbs)[number], { path: string[]; args: { key: st
   "worktree.check": { path: ["worktree", "check"], args: [{ key: "planId", required: false, variadic: false }], options: [{ key: "plan", flags: "--plan <plan-id>" }, { key: "workflow", flags: "--workflow <id>" }, { key: "entry", flags: "--entry" }, { key: "harness", flags: "--harness <path>" }, { key: "mainBranch", flags: "--main-branch <branch>" }, { key: "l2", flags: "--l2" }, { key: "controlClean", flags: "--control-clean" }, { key: "tracks", flags: "--tracks <json>" }, { key: "commitBoundary", flags: "--commit-boundary <json>", help: "Optional; exclusive: validate that every commit in the repo's base..head passes a caller-supplied scoped test command, oldest first, stopping at the first red boundary. Each commit is checked out in its own temporary detached worktree, which is the command's starting directory (not a sandbox). JSON object {repo, base, head, testCommand, maxCommits?, timeoutMs?}: repo is an absolute checkout path; base must be an ancestor of head; no member may contain a NUL byte; testCommand is shell-interpreted, never defaulted, and owns install/build prerequisites and any side effects; maxCommits is an integer 1..1500 (default 50) and timeoutMs an integer 1..2147483647 ms (default 10000, independent of MSTAR_GIT_PROBE_TIMEOUT_MS which only bounds Git plumbing). Range handling is one bounded reverse-topological enumeration (rev-list --topo-order --reverse): MSTAR_GIT_PROBE_TIMEOUT_MS is the traversal bound and refuses worktree.commit.range-timeout (a timed-out ancestry check refuses it too). maxCommits caps the checked boundaries after enumeration, and worktree.commit.range-too-large bases its recovery on the walk count: a count above the 1500 ceiling can only narrow or split because raising maxCommits cannot admit it; a count within 1500 that exceeds maxCommits may raise maxCommits to at least that count (up to 1500) or split the range. A Git id-budget overflow can only narrow or split - raising maxCommits does not widen the fixed id budget. At a terminated boundary a POSIX process group SIGKILL is only attempted (win32: direct child only); when no signal was delivered the descendant's state is unconfirmed, and a descendant that escaped the group (setsid) is bounded only by the grace timer that settles the return. Cancelling the invocation (CLI SIGINT/SIGTERM, MCP request cancellation) schedules no later boundary and attempts to terminate the active command tree, then returns worktree.commit.cancelled; the bounded return does not confirm a descendant exited, and cleanup is attempted with any leftover reported separately by worktree.commit.cleanup-failed. The harness field is MCP root admission/transport context: it may accompany --commit-boundary, the boundary selector never reads it, and it never replaces the payload's repo, base, head or testCommand - it is not a boundary mode selector. Conflicts with every other mode selector." }], effects: ["read", "validate", "process"], description: "Check engine-enforced workflow-entry facts, the L1/L2 worktree pre-dispatch gate, the control root tracked-change gate (--control-clean: refuses while the Git main worktree carries committable changes; a repository without .mstar/ or .mstarc has no control-root contract and skips), or the commit-boundary matrix (--commit-boundary: every commit in the given range must pass the caller's scoped command from a clean checkout; one bounded reverse-topological enumeration walks the range, MSTAR_GIT_PROBE_TIMEOUT_MS is its traversal bound and refuses worktree.commit.range-timeout, maxCommits caps the checked boundaries after enumeration, and worktree.commit.range-too-large bases its recovery on the walk count: a count above the 1500 ceiling can only narrow or split because raising maxCommits cannot admit it, a count within 1500 that exceeds maxCommits may raise maxCommits to at least that count (up to 1500) or split the range, and a Git id-budget overflow can only narrow or split because raising maxCommits does not widen that fixed budget). The harness root selector is MCP root admission/transport context: it may accompany --commit-boundary, is never read by the boundary selector, and never replaces the payload's repo, base, head or testCommand; it is not a boundary mode selector." },
   "worktree.qc-alignment": { path: ["worktree", "qc-alignment"], args: [{ key: "files", required: true, variadic: true }], options: [], effects: ["read", "validate"], description: "Assert QC/QA Assignment alignment." },
   "review.seats": { path: ["review", "seats"], args: [{ key: "assignmentFile", required: true, variadic: false }], options: [{ key: "mode", flags: "--mode <mode>" }, { key: "reviewers", flags: "--reviewers <list>" }], effects: ["read", "validate"], description: "Map execution mode to QC seat count and assert tri identity." },
-  lint: { path: ["lint"], args: [{ key: "target", required: false, variadic: false }], options: [{ key: "type", flags: "--type <type>" }, { key: "prVariant", flags: "--pr-variant" }, { key: "diffBase", flags: "--diff-base <ref>" }, { key: "wrap", flags: "--wrap" }, { key: "profile", flags: "--profile <generic|mstar>", defaultValue: "generic", help: "Optional; rule profile, generic (default) or mstar. generic reports only rules that hold for any repository; mstar adds the harness methodology rules (ADR buckets, spec skeleton, plan quality bar, skill frontmatter contract, provenance citations). An mstar-only --type under generic refuses; a type with a generic column never does." }, { key: "annotations", flags: "--annotations", help: "Optional; also emit one GitHub Actions ::error workflow command per violation on stderr. The JSON envelope, the exit code and the stderr count lines stay unchanged. A host that supplies no stderr (an MCP host) receives no annotations, and the run reports `annotations skipped: <n>` instead of dropping them silently." }], effects: ["read", "validate", "process"], description: "Lint harness artifacts by content type (plan | skill | strategy | report | code | finding | provenance | specs | adr | acceptance | iteration | knowledge | markdown), under a rule profile: generic (default) or mstar. generic reports only the rules that hold for any repository — code comments, fences, frontmatter presence, and an ADR/spec document's fence closure plus a dead specs index link; mstar adds the harness methodology rules. An explicit mstar-only type (plan | strategy | report | finding | acceptance | iteration | provenance) under generic is a usage refusal naming --profile mstar, and a walk skips files inferred as those types. A directory is walked; only `code`, `provenance` and `iteration` define a file selector (an extension set, and the `delivery-compass.md` name), so `--type` narrows that walk only for them (`--type code` is the form the comment gate runs), and `--type iteration` also selects nothing for a file that is not a `delivery-compass.md`, while every other type walks every collected file - except `specs` and `adr`, which run their own document-layer tree check instead. `--type acceptance` validates ONE PM acceptance report's front matter (plan_id, gate, verdict, generated_at) against the shared `pm-acceptance` document schema and refuses a directory target, naming the report file. An unclassified comment without `--diff-base` is an advisory marker, with one `unclassified comments: <n>` summary line on stderr; `--diff-base <ref>` turns it into a violation on any comment line the change adds or modifies (any line of a block counts), which refuses the run and exits 1. The ratchet applies to every type: `code` compares line ranges, and any other type reports a file the diff mentions at all (document findings carry no line). A corpus type (`specs` / `adr`) resolves its directory when no target is given - the `.mstarc` `[config]` declaration or the documented candidate chain, never created, and a resolved corpus must be a directory - and an absent corpus refuses `lint.corpus.absent` instead of reporting a clean tree. `knowledge` joins that set and validates every `**/*.md` under the resolved directory with the knowledge schema (`compound validate`'s document check), skipping a basename `README.md`; it never reads `store.db`, so catalog completeness is not part of it, and a FILE target is a usage refusal naming `compound validate`. `--type markdown` requires a directory target inside a git checkout: it resolves every link and heading anchor of the tracked Markdown under that directory against the checkout's whole tracked set, reporting `lint.markdown.link-missing-target` / `link-escapes-root` / `link-invalid-encoding` / `link-unreadable` / `anchor-missing` / `anchor-unsupported-fragment` with a 1-based `line`, and a `git ls-files` failure is `lint.markdown.untracked`. `--wrap` (off by default) additionally reports `lint.markdown.paragraph-wrapped` for each paragraph spanning more than one physical line; wrapping is a house style, not a defect, so it is opt-in. Under `--diff-base` a markdown source is judged only when the diff touches it." },
+  lint: { path: ["lint"], args: [{ key: "target", required: false, variadic: false }], options: [{ key: "type", flags: "--type <type>" }, { key: "prVariant", flags: "--pr-variant" }, { key: "diffBase", flags: "--diff-base <ref>" }, { key: "wrap", flags: "--wrap" }, { key: "profile", flags: "--profile <generic|mstar>", defaultValue: "generic", help: "Optional; rule profile, generic (default) or mstar. generic reports only rules that hold for any repository; mstar adds the harness methodology rules (ADR buckets, spec skeleton, plan quality bar, skill frontmatter contract, provenance citations). An mstar-only --type under generic refuses; a type with a generic column never does." }, { key: "annotations", flags: "--annotations", help: "Optional; also emit one GitHub Actions ::error workflow command per violation on stderr. The JSON envelope, the exit code and the stderr count lines stay unchanged. A host that supplies no stderr (an MCP host) receives no annotations, and the run reports `annotations skipped: <n>` instead of dropping them silently." }], effects: ["read", "validate", "process"], description: "Lint harness artifacts by content type (plan | skill | strategy | report | code | finding | provenance | specs | adr | acceptance | iteration | knowledge | markdown), under a rule profile: generic (default) or mstar. generic reports only the rules that hold for any repository — code comments, fences, frontmatter presence, and an ADR/spec document's fence closure plus a dead specs index link; mstar adds the harness methodology rules. An explicit mstar-only type (plan | strategy | report | finding | acceptance | iteration | provenance) under generic is a usage refusal naming --profile mstar, and a walk skips files inferred as those types. A directory is walked; only `code`, `provenance` and `iteration` define a file selector (an extension set, and the `delivery-compass.md` name), so `--type` narrows that walk only for them (`--type code` is the form the comment gate runs), and `--type iteration` also selects nothing for a file that is not a `delivery-compass.md`, while every other type walks every collected file - except `specs` and `adr`, which run their own document-layer tree check instead. `--type acceptance` validates ONE PM acceptance report's front matter (plan_id, gate, verdict, generated_at) against the shared `pm-acceptance` document schema and refuses a directory target, naming the report file. An unclassified comment without `--diff-base` is an advisory marker, with one `unclassified comments: <n>` summary line on stderr; `--diff-base <ref>` turns it into a violation on any comment line the change adds or modifies (any line of a block counts), which refuses the run and exits 1. The ratchet applies to every type: `code` compares line ranges, and any other type reports a file the diff mentions at all (document findings carry no line). A corpus type (`specs` / `adr`) resolves its directory when no target is given - the `.mstarc` `[config]` declaration or the documented candidate chain, never created, and a resolved corpus must be a directory - and an absent corpus refuses `lint.corpus.absent` instead of reporting a clean tree. `knowledge` joins that set and validates every `**/*.md` under the resolved directory with the knowledge schema (`compound validate`'s document check), skipping a basename `README.md`; it never reads `store.db`, so corpus discovery is not part of it, and a FILE target is a usage refusal naming `compound validate`. `--type markdown` requires a directory target inside a git checkout: it resolves every link and heading anchor of the tracked Markdown under that directory against the checkout's whole tracked set, reporting `lint.markdown.link-missing-target` / `link-escapes-root` / `link-invalid-encoding` / `link-unreadable` / `anchor-missing` / `anchor-unsupported-fragment` with a 1-based `line`, and a `git ls-files` failure is `lint.markdown.untracked`. `--wrap` (off by default) additionally reports `lint.markdown.paragraph-wrapped` for each paragraph spanning more than one physical line; wrapping is a house style, not a defect, so it is opt-in. Under `--diff-base` a markdown source is judged only when the diff touches it." },
   "design-md.validate": { path: ["design-md", "validate"], args: [{ key: "dir", required: true, variadic: false }], options: [], effects: ["read", "validate"], description: "Validate DESIGN.md token frontmatter, parity and completeness." },
   "compound.validate": { path: ["compound", "validate"], args: [{ key: "docPath", required: true, variadic: false }], options: [{ key: "knowledgeDir", flags: "--knowledge-dir <dir>" }], effects: ["read", "validate"], description: "Validate a knowledge document and optional index scope." },
   "skill.lint": { path: ["skill", "lint"], args: [{ key: "skillDir", required: true, variadic: false }], options: [], effects: ["read", "validate"], description: "Lint a skill directory." },

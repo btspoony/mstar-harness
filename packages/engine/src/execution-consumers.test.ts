@@ -58,7 +58,6 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { registerCatalogEntity } from "./catalog.js";
 import { assertEvidenceInsidePlanArea, planAreaRoots } from "./coordination.js";
 import type { CompletionEvidence } from "./coordination-write.js";
 import { readCompletionEvidence } from "./coordination-transitions.js";
@@ -175,13 +174,6 @@ async function activeGraph(label: string): Promise<StoreContext> {
   // `initializeStore` activates the execution authority (issue #428), so the
   // root creation token is read back rather than re-initialized.
   const initialized = await readExecutionState(context);
-  for (const planId of [PLAN_A1, PLAN_A2, PLAN_B1]) {
-    await registerCatalogEntity(
-      context,
-      { kind: "plan", id: planId, title: `${planId} title`, rootKind: "plans", relativePath: `${planId}.md` },
-      { operationId: `register-${planId}`, actor: "execution-consumers.test" },
-    );
-  }
   await createExecutionWorkflow(domainContext(context, callerOf(WORKFLOW_A)), {
     ...creationInput(WORKFLOW_A, [PLAN_A1, PLAN_A2]),
     expected: initialized.token,
@@ -196,24 +188,15 @@ async function activeGraph(label: string): Promise<StoreContext> {
   return context;
 }
 
-/**
- * A store whose recorded migrations stop before `execution-authority`
- * (migration 4): the execution schema was never applied to it, so its recorded
- * rows must stay a CONTIGUOUS prefix (1..3). Deleting only migration 4 would
- * leave the [1,2,3,5] hole a real corrupted store has, and the C1 contiguity
- * check refuses that shape as `store.schema-drift` — this fixture is about a
- * store that simply predates the execution tables, not about drift.
- */
-async function preExecutionStore(label: string): Promise<StoreContext> {
+async function unsupportedGenerationStore(label: string): Promise<StoreContext> {
   const context = controlRoot(label);
   const handle = await initializeStore(context);
+  handle.db
+    .prepare(
+      "insert into schema_version(version, name, checksum, applied_at) values (2, 'retired-generation', 'x', '2026-12-04T00:00:00Z')",
+    )
+    .run();
   handle.close();
-  const db = new DatabaseSync(join(context.harnessDir, "store.db"));
-  try {
-    db.exec("delete from schema_version where version >= 4");
-  } finally {
-    db.close();
-  }
   return context;
 }
 
@@ -373,7 +356,7 @@ describe("execution-authority-read \u2014 one exact read of the committed author
   test("the ACTIVE store answers; every non-ACTIVE store is a typed refusal with recovery", async () => {
     const active = await activeGraph("authority-read-route-active");
     const legacy = await legacyStore("authority-read-route-legacy");
-    const preExecution = await preExecutionStore("authority-read-route-unmigrated");
+    const unsupported = await unsupportedGenerationStore("authority-read-route-unsupported");
     const absent = controlRoot("authority-read-route-absent");
 
     // The ACTIVE store is the only route, and the routed source read answers
@@ -385,16 +368,19 @@ describe("execution-authority-read \u2014 one exact read of the committed author
 
     // A store that is PRESENT but not ACTIVE refuses `execution.not-active` and
     // names the one supported recovery; the retired file route never answers.
-    for (const context of [legacy, preExecution]) {
-      const refusal = await refusalOf(() => resolveExecutionReadRoute(context));
-      expect(refusal.code).toBe("execution.not-active");
-      expect(await refusalOf(() => readExecutionSource(context, { workflowId: WORKFLOW_A }))).toMatchObject({
-        code: "execution.not-active",
-      });
-    }
+    expect(await refusalOf(() => resolveExecutionReadRoute(legacy))).toEqual({ code: "execution.not-active" });
+    expect(await refusalOf(() => readExecutionSource(legacy, { workflowId: WORKFLOW_A }))).toEqual({
+      code: "execution.not-active",
+    });
+    expect(await refusalOf(() => resolveExecutionReadRoute(unsupported))).toEqual({
+      code: "store.schema-unsupported",
+    });
+    expect(await refusalOf(() => readExecutionSource(unsupported, { workflowId: WORKFLOW_A }))).toEqual({
+      code: "store.schema-unsupported",
+    });
     // A store that EXISTS and cannot be read is never a file fallback either.
     expect(await refusalOf(() => readExecutionAuthority(legacy))).toEqual({ code: "execution.not-active" });
-    expect(await refusalOf(() => readExecutionAuthority(preExecution))).toEqual({ code: "execution.not-active" });
+    expect(await refusalOf(() => readExecutionAuthority(unsupported))).toEqual({ code: "store.schema-unsupported" });
 
     // An ABSENT store refuses `store.not-initialized` with the two-path
     // bootstrap recovery instead of serving leftover JSON.
@@ -424,9 +410,8 @@ describe("execution-authority-read \u2014 one exact read of the committed author
       code: "store.not-initialized",
     });
 
-    // A store whose recorded schema stops before the execution tables.
-    const preExecution = await preExecutionStore("authority-read-unmigrated");
-    expect(await refusalOf(() => readExecutionAuthority(preExecution))).toEqual({ code: "execution.not-active" });
+    const unsupported = await unsupportedGenerationStore("authority-read-unsupported");
+    expect(await refusalOf(() => readExecutionAuthority(unsupported))).toEqual({ code: "store.schema-unsupported" });
 
     // Corrupt store bytes.
     const corrupt = await activeGraph("authority-read-corrupt");
@@ -672,8 +657,9 @@ function refusalCodeOf(action: () => unknown): string {
  */
 describe("retained evidence path checks across the authority switch", () => {
   test("completion evidence stays in files and path containment remains enforced", async () => {
-    // A store that holds an issue/catalog authority and no execution authority
-    // yet: the evidence bodies are created before activation.
+    // A store that holds collaboration rows and no execution authority yet:
+    // the evidence bodies are created before activation.
+    // see docs/specs/architecture/store-authority.md
     const context = await legacyStore("retained-evidence-switch");
     await seedCollaboration(context);
     const bodies = retainedBodies(context.harnessDir);
@@ -833,17 +819,6 @@ async function retainedCompletionFixture(label: string): Promise<RetainedComplet
   store.close();
   await seedCollaboration(context);
   const initialized = await readExecutionState(context);
-  await registerCatalogEntity(
-    context,
-    {
-      kind: "plan",
-      id: RETAINED_PLAN,
-      title: `${RETAINED_PLAN} title`,
-      rootKind: "plans",
-      relativePath: `${RETAINED_PLAN}.md`,
-    },
-    { operationId: `register-${label}`, actor: "execution-consumers.test" },
-  );
 
   const worktreePath = join(repoRoot, "wt-retained");
   git(repoRoot, ["worktree", "add", "-q", "-b", `feature/${RETAINED_PLAN}`, worktreePath]);

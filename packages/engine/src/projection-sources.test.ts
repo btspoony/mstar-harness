@@ -1,42 +1,10 @@
-/**
- * projection-sources.test.ts -- proof for the PURE validated source
- * snapshot (contract §5).
- *
- * Every case runs against the real projection module, the real catalog/store
- * modules, the real migration runner and the real `node:sqlite` driver in a
- * per-test temporary harness root -- no mocked database, no mocked filesystem.
- *
- * Covered here (the pure half; publication/last-good lives in
- * projection.test.ts):
- *
- * - the exact §5 source set (root status.json, root-declared and retained
- *   workflow snapshots, catalog-linked compass documents) and the
- *   exact §5 table columns/keys;
- * - catalog-owned compass paths (never README discovery);
- * - reuse of the shared validators (legacy snapshot alias accepted, invalid
- *   JSON/root refused) instead of a second parser;
- * - the fingerprint is byte-based: a same-size, same-mtime content change
- *   moves the digest and the source-set hash;
- * - state classification for missing/inaccessible/invalid sources;
- * - a source that moves while it is being read is a named
- *   `changed-during-read` diagnostic, not silence;
- * - capture writes nothing at all (no store/catalog/projection change), and
- *   its digests leak no absolute path.
- */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import {
-  catalogRootDir,
-  linkCatalogEntities,
-  registerCatalogEntity,
-  type CatalogOperation,
-} from "./catalog.js";
-import { registerProject } from "./project.js";
 import { captureProjectionSources, PROJECTION_FORMAT_VERSION } from "./projection.js";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
 import { initializeCollaborationStore, readCollaborationAuthority, writeCollaborationBinding } from "./collaboration-store.js";
@@ -64,7 +32,6 @@ type Fixture = {
   harness: string;
   context: StoreContext;
   iterationsDir: string;
-  projectsDir: string;
 };
 
 /**
@@ -73,7 +40,7 @@ type Fixture = {
  * plans/ or iterations/ child appears.
  */
 async function fixture(name: string): Promise<Fixture> {
-  const workspace = mkdtempSync(join(ROOT, name));
+  const workspace = realpathSync(mkdtempSync(join(ROOT, name)));
   execFileSync("git", ["init", "-q"], { cwd: workspace, stdio: ["ignore", "ignore", "ignore"] });
   execFileSync("git", ["remote", "add", "origin", `https://github.com/acme/${name.replace(/[^a-z0-9._-]/gi, "-")}.git`], {
     cwd: workspace,
@@ -104,18 +71,13 @@ async function fixture(name: string): Promise<Fixture> {
     workspace,
     harness,
     context,
-    iterationsDir: catalogRootDir(context, "iterations"),
-    projectsDir: catalogRootDir(context, "projects"),
+    iterationsDir: join(harness, "iterations"),
   };
 }
 
 function write(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content);
-}
-
-function op(operationId: string): CatalogOperation {
-  return { operationId, actor: "project-manager" };
 }
 
 const COMPASS = `---
@@ -142,78 +104,8 @@ Narrative summary of the iteration.
 | Dev complete | 2026-09-20 | pending |
 `;
 
-function roadmap(text = "Direction-A ships the first slice."): string {
-  return `---
-project_id: proj-a
-title: Project A
-status: active
-created_at: 2026-09-18
-milestones:
-  - M1
----
-
-# Project A
-
-## Direction
-
-${text}
-
-## Goals
-
-- [ ] first goal
-- [x] second goal
-`;
-}
-
-/** Catalog-linked compass/roadmap documents on disk; the ACTIVE execution
- * registry supplies the registry source. */
 async function seedStandard(f: Fixture): Promise<void> {
-  await registerCatalogEntity(
-    f.context,
-    { kind: "iteration", id: "iter-a", title: "Iteration A", rootKind: "iterations", relativePath: "iter-a" },
-    op("cat-iter"),
-  );
-  await registerProject(
-    f.context,
-    { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
-    { operationId: "cat-proj" },
-  );
-  await registerCatalogEntity(
-    f.context,
-    {
-      kind: "document",
-      id: "doc-compass",
-      title: "Compass",
-      rootKind: "iterations",
-      relativePath: "iter-a/delivery-compass.md",
-      documentKind: "compass",
-    },
-    op("cat-compass"),
-  );
-  await registerCatalogEntity(
-    f.context,
-    {
-      kind: "document",
-      id: "doc-guide",
-      title: "Guide",
-      rootKind: "projects",
-      relativePath: "proj-a/guide.md",
-      documentKind: "guide",
-    },
-    op("cat-guide"),
-  );
-  await linkCatalogEntities(
-    f.context,
-    { from: { kind: "iteration", id: "iter-a" }, relation: "documents", to: { kind: "document", id: "doc-compass" } },
-    op("link-compass"),
-  );
-  await linkCatalogEntities(
-    f.context,
-    { from: { kind: "project", id: "proj-a" }, relation: "documents", to: { kind: "document", id: "doc-guide" } },
-    op("link-guide"),
-  );
   write(join(f.iterationsDir, "iter-a/delivery-compass.md"), COMPASS);
-  write(join(f.projectsDir, "proj-a/guide.md"), roadmap());
 }
 
 function tableColumns(db: StoreDb, table: string): Array<{ name: string; pk: number }> {
@@ -240,12 +132,9 @@ async function storeFacts(f: Fixture): Promise<Record<string, unknown>> {
   try {
     const db = handle.db;
     const facts: Record<string, unknown> = {
-      meta: db.prepare("select revision, catalog_revision, authority_state, authority_epoch from store_meta where id = 1").get(),
+      meta: db.prepare("select revision, authority_state, authority_epoch from store_meta where id = 1").get(),
       issues: db.prepare("select * from issues order by id asc").all(),
       occurrences: db.prepare("select * from occurrences order by id asc").all(),
-      catalogEntities: db.prepare("select * from catalog_entities order by kind asc, id asc").all(),
-      catalogLinks: db.prepare("select * from catalog_links order by from_id asc, to_id asc").all(),
-      catalogBindings: db.prepare("select * from catalog_execution_bindings order by workflow_id asc").all(),
       projectionSources: db.prepare("select * from projection_sources order by source_key asc").all(),
       projectionWorkflows: db.prepare("select * from projection_workflows order by id asc").all(),
       projectionMeta: db.prepare("select * from projection_meta where id = 1").get(),
@@ -265,11 +154,8 @@ describe("projection source capture (contract \u00a75)", () => {
     expect(capture.blocked).toBe(false);
     expect(capture.diagnostics).toEqual([]);
     expect(capture.formatVersion).toBe(PROJECTION_FORMAT_VERSION);
-    // The ACTIVE source set: the execution registry plus catalog-declared
-    // compass documents. The status.json root and workflow snapshot files are
-    // retired file-route sources.
     expect(capture.sources.map((source) => source.sourceKey)).toEqual([
-      "compass:iterations:iter-a/delivery-compass.md",
+      "compass:iterations:.mstar/iterations/iter-a/delivery-compass.md",
       "root:harness:execution/registry",
     ]);
     expect(capture.sources.map((source) => source.state)).toEqual(["ok", "ok"]);
@@ -316,10 +202,10 @@ describe("projection source capture (contract \u00a75)", () => {
         "updated_at",
         "branch_base",
         "branch_source",
+        "branch_integration",
         "branch_target",
         "active_registration",
       ]);
-      // No duplicate editable title/path: the catalog owns identity.
       expect(columnNames(db, "projection_plans")).toEqual([
         "generation",
         "workflow_id",
@@ -328,7 +214,7 @@ describe("projection source capture (contract \u00a75)", () => {
         "progress",
         "phase",
         "done_at",
-        "catalog_pin_revision",
+        "input_pin_commit",
       ]);
       // No session label / token payload, only presence + holder + worktree.
       expect(columnNames(db, "projection_leases")).toEqual([
@@ -370,30 +256,28 @@ describe("projection source capture (contract \u00a75)", () => {
     write(join(f.iterationsDir, "iter-a/delivery-compass.md"), "{ not json");
     const broken = await captureProjectionSources(f.context);
     expect(broken.blocked).toBe(true);
+    const compassKey = "compass:iterations:.mstar/iterations/iter-a/delivery-compass.md";
     expect(broken.sources.find((source) => source.kind === "compass")).toMatchObject({
-      sourceKey: "compass:iterations:iter-a/delivery-compass.md",
+      sourceKey: compassKey,
       state: "invalid",
     });
-    expect(broken.diagnostics).toContainEqual(
-      expect.objectContaining({ sourceKey: "compass:iterations:iter-a/delivery-compass.md", reason: "invalid" }),
-    );
+    expect(broken.diagnostics).toContainEqual(expect.objectContaining({ sourceKey: compassKey, reason: "invalid" }));
   });
 
-  test("missing and inaccessible declared sources are classified, not guessed", async () => {
+  test("an unreadable iteration corpus is an inaccessible source, not an absence", async () => {
     const f = await fixture("states-");
     await seedStandard(f);
-    // A declared compass document that is gone is a `missing` source.
-    rmSync(join(f.iterationsDir, "iter-a/delivery-compass.md"), { force: true });
+    const elsewhere = join(f.workspace, "outside-iterations");
+    mkdirSync(elsewhere, { recursive: true });
+    rmSync(f.iterationsDir, { recursive: true, force: true });
+    symlinkSync(elsewhere, f.iterationsDir);
     const capture = await captureProjectionSources(f.context);
     expect(capture.blocked).toBe(true);
-    expect(capture.sources.find((source) => source.sourceKey === "compass:iterations:iter-a/delivery-compass.md")).toMatchObject({
-      state: "missing",
+    expect(capture.sources.find((source) => source.kind === "compass")).toMatchObject({
+      state: "inaccessible",
       declared: true,
     });
-    expect(capture.diagnostics).toContainEqual(
-      expect.objectContaining({ sourceKey: "compass:iterations:iter-a/delivery-compass.md", reason: "missing" }),
-    );
-
+    expect(capture.diagnostics.find((diagnostic) => diagnostic.reason === "inaccessible")).toBeDefined();
   });
 
   test("capture writes nothing and publishes no absolute path", async () => {
@@ -408,6 +292,6 @@ describe("projection source capture (contract \u00a75)", () => {
     // like the table columns; no local absolute path leaks into it.
     expect(JSON.stringify(first.sources)).not.toContain(f.workspace);
     expect(JSON.stringify(first.sources)).not.toContain(f.harness);
-    expect(JSON.stringify(first.sources)).not.toContain(f.projectsDir);
+    expect(JSON.stringify(first.sources)).not.toContain(f.workspace);
   });
 });

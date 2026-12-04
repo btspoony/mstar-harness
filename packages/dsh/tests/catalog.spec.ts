@@ -38,7 +38,7 @@ import { describe, expect, it, afterEach, spyOn } from 'bun:test'
 import { readFileSync, realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Context } from '@deepseek-ai/cordis'
 import {
@@ -48,8 +48,8 @@ import {
   initializeStore,
   openStore,
   readExecutionState,
-  registerCatalogEntity,
   registerProject,
+  resolveKnowledgeDir,
 } from '@mstar-harness/engine'
 import type { ExecutionCaller, ExecutionContext } from '@mstar-harness/engine'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
@@ -116,17 +116,6 @@ async function seedExecutionAuthority(
   handle.close()
   let token = (await readExecutionState({ harnessDir })).token
   for (const workflow of workflows) {
-    await registerCatalogEntity(
-      { harnessDir },
-      {
-        kind: 'plan',
-        id: workflow.planId,
-        title: `${workflow.planId} title`,
-        rootKind: 'plans',
-        relativePath: `plans/${workflow.planId}.md`,
-      },
-      { operationId: `register-${workflow.planId}`, actor: 'catalog.spec' },
-    )
     const receipt = await createExecutionWorkflow(
       {
         harnessDir,
@@ -1672,5 +1661,38 @@ describe('the project milestone rollup feeds the gate from the store', () => {
     if (state === null) throw new Error('expected a state section')
     expect(state.project.milestones).toEqual(['Earlier', 'P1 foundation', 'Release the panel'])
     expect(state.project.milestoneSource).toEqual({ kind: 'present', diagnostic: null })
+  })
+})
+
+describe('mstar-engine-status catalog — knowledge digest unavailability', () => {
+  it('reports the digest as unavailable when discovery refuses the corpus root', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-mstar-catalog-knowledge-refused-'))
+    const harnessDir = join(root, '.mstar')
+    await mkdir(harnessDir, { recursive: true })
+    await seedStore(harnessDir)
+    // see packages/engine/src/documents.ts — discovery never follows a symlinked root, so a refused corpus is
+    // UNAVAILABLE (null), never an empty one.
+    const source = join(root, 'knowledge-source')
+    await mkdir(source, { recursive: true })
+    await writeFile(join(source, 'pattern.md'), '---\ntitle: Pattern\ndocument_kind: knowledge\n---\n')
+    const knowledgeDir = resolveKnowledgeDir(harnessDir, { create: false })
+    await mkdir(dirname(knowledgeDir), { recursive: true })
+    await symlink(source, knowledgeDir)
+    const app = booted = await bootApp({ root, harnessDir })
+
+    const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
+    expect(state?.knowledge).toBeNull()
+  })
+
+  it('counts a readable corpus, so the digest is not unavailable by default', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-mstar-catalog-knowledge-readable-'))
+    const harnessDir = join(root, '.mstar')
+    await mkdir(harnessDir, { recursive: true })
+    await seedStore(harnessDir)
+    await seedKnowledgeDoc(harnessDir, { relativePath: 'conventions/pattern.md', title: 'Pattern' })
+    const app = booted = await bootApp({ root, harnessDir })
+
+    const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
+    expect(state?.knowledge).toEqual({ docCount: 1, categories: ['conventions'] })
   })
 })

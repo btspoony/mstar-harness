@@ -116,10 +116,10 @@ function logicalScope(scope: CollaborationScope, offset: number): CollaborationS
 }
 
 function sourceStamp(envelope: ReadEnvelope<unknown>, offset: number): string {
-  const { collaboration, execution, projection, storeRevision, catalogRevision } = envelope;
+  const { collaboration, execution, projection, storeRevision, documentToken } = envelope;
   return JSON.stringify({
     storeRevision,
-    catalogRevision,
+    documentToken,
     collaboration:
       collaboration === null
         ? null
@@ -130,7 +130,6 @@ function sourceStamp(envelope: ReadEnvelope<unknown>, offset: number): string {
               scope: logicalScope(collaboration.scope, offset),
               authority: collaboration.authority,
               revision: collaboration.revision,
-              catalogRevision: collaboration.catalogRevision,
               code: collaboration.completeness === "partial" ? collaboration.code : null,
             },
     execution:

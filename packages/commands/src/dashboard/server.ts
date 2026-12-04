@@ -25,7 +25,7 @@ import {
 import {
   addMilestone,
   assignIssueMilestone,
-  readProjectCatalogRow,
+  readProjectRow,
   removeMilestone,
   updateMilestone,
   type IssueReceipt,
@@ -223,12 +223,13 @@ async function writeMilestoneRequest(
   }
 }
 
-/** see packages/engine/src/store-read.ts - the selector is proved against its own catalog row. */
+/** see packages/engine/src/store-read.ts - the selector is proved against its own project row. */
 async function assertProjectExists(context: StoreContext, projectId: string): Promise<void> {
-  const found = await readProjectCatalogRow(context, projectId);
-  // see packages/engine/src/store-read.ts - only a catalog-backed row satisfies `--project`.
-  if (found === null) {
-    throw new Error(`Unknown project ${JSON.stringify(projectId)}: no catalog project row exists. ` + "Check the id with `mstar catalog list` and retry.");
+  const found = await readProjectRow(context, projectId);
+  // see packages/engine/src/store-read.ts - only a row the collaboration domain holds satisfies `--project`;
+  // a counted project id without a row (a remote selection the cache never registered) is not a project.
+  if (found === null || found.project === null) {
+    throw new Error(`Unknown project ${JSON.stringify(projectId)}: no project row exists. ` + "Check the id with `mstar project list` and retry.");
   }
 }
 

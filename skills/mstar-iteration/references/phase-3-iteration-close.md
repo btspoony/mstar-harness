@@ -4,7 +4,7 @@
 
 PM 在迭代内全部 plan Done 后执行。**本 Phase 在 delivery worktree（路径取 ACTIVE workflow 执行行的 `delivery_worktree_path`，detached，HEAD 为 `delivery.head_ref`）中运行**，产出物 commit 到 delivery 线（新建或推进 `iteration-stack/<workflow-id>/sNN`），随 close-delta layer PR 合入 workflow `branch.target`。入口：Phase 2 全部 plan `Done` 后按 **Phase transition gates** 进入。
 
-**Close Done 定义**：§3.1→§3.5 完成；compass frontmatter `status: completed` + `end_date`；新增 specs/ADR 完成 store catalog 登记。per-plan knowledge compound 已在各 plan `Done` 后完成，不替代 iteration-close。
+**Close Done 定义**：§3.1→§3.5 完成；compass frontmatter `status: completed` + `end_date`；新增 specs/ADR 以 tracked 文件落盘（身份由路径与 frontmatter 决定，无登记步骤）。per-plan knowledge compound 已在各 plan `Done` 后完成，不替代 iteration-close。
 
 ## 3.0 Phase boundary（HARD）
 
@@ -46,9 +46,9 @@ PM **必须**在对话中打印本 checklist；不得默认同过。
 **本节只做非 knowledge 语料提升。** Knowledge capture 已在每个 plan `Done` 后完成（→ **`mstar-knowledge`**），此处不重复盘点 knowledge。执行契约 → **`mstar-doc-corpus`**（specs 骨架/准入、ADR 记录契约）。**调用面（cwd / 写入面 / 记录面）属本 Phase**：
 
 - **cwd / 写入面**：在本 Phase 的 delivery worktree（`delivery_worktree_path`，detached，HEAD 为 `delivery.head_ref`）直写 tracked 的 `{SPECS_DIR}/` 与 `{ADR_DIR}/`；主 checkout（control root）只承载 gitignored 进程产物。这些写入随 §3.5 的 close commit 进入 close-delta layer（**禁止**在主 checkout commit，见 §3.5）。
-- **specs 提升**：满足 `{SPECS_DIR}` 准入（已锁定、跨迭代成立、`primary_spec` / `spec_refs` 权威 —— `iteration-artifact-boundaries.md`「`{SPECS_DIR}/` 准入」）的已审 package specs，由 PM **结构化重写**（**非**整文件复制）写入上述 delivery worktree 的 tracked `{SPECS_DIR}/`；同时完成 `Promoted to:` 标注、受影响 plan `primary_spec` / `spec_refs` 与 compass 引用改指权威路径，以及 catalog 登记与 `derived-from` 关系（`mstar catalog register` / `mstar catalog link`）。
-- **ADR 提升**：判据是 `mstar-doc-corpus/references/adr.md` § When a record is required，不以「是否跨迭代」收窄；各 plan 已在 `ADR:` 行记录（durable summary）的不重复写，只核对 freshness 与 supersession（`Supersedes:` / `Superseded-by:`），未记录的在此补写到 `{ADR_DIR}/implemented/<class>/` 并完成 catalog 登记。无则记 `N/A`。
-- **记录面**：§3.4 填充 compass `## Corpus Promotion Summary`（specs/ADR 篇数、跳过及原因、各 plan compound disposition 指针）；每篇新 doc 完成 catalog 登记。**若无提升，仍须写明 `无 spec/ADR 提升` 及原因**，不得静默。
+- **specs 提升**：满足 `{SPECS_DIR}` 准入（已锁定、跨迭代成立、`primary_spec` / `spec_refs` 权威 —— `iteration-artifact-boundaries.md`「`{SPECS_DIR}/` 准入」）的已审 package specs，由 PM **结构化重写**（**非**整文件复制）写入上述 delivery worktree 的 tracked `{SPECS_DIR}/`；同时完成 `Promoted to:` 标注、受影响 plan `primary_spec` / `spec_refs` 与 compass 引用改指权威路径，以及正文来源引用（被提升的 package 路径）。
+- **ADR 提升**：判据是 `mstar-doc-corpus/references/adr.md` § When a record is required，不以「是否跨迭代」收窄；各 plan 已在 `ADR:` 行记录（durable summary）的不重复写，只核对 freshness 与 supersession（`Supersedes:` / `Superseded-by:`），未记录的在此补写到 `{ADR_DIR}/implemented/<class>/`（tracked 文件即身份）。无则记 `N/A`。
+- **记录面**：§3.4 填充 compass `## Corpus Promotion Summary`（specs/ADR 篇数、跳过及原因、各 plan compound disposition 指针）；每篇新 doc 以 tracked 文件落盘。**若无提升，仍须写明 `无 spec/ADR 提升` 及原因**，不得静默。
 
 ## 3.3 记录 next iteration 投影候选
 
@@ -69,7 +69,7 @@ At close, review the local ignored per-edit attribution record for this iteratio
 ## 3.4 标记迭代完成
 
 1. compass **YAML frontmatter**：`status: completed`，`end_date: YYYY-MM-DD`（必须；见 §3.0.5）
-2. `{ITERATION_DIR}/README.md` 仅散文，不维护迭代状态登记行；catalog metadata 如需更新，经 `mstar catalog update` 按观察到的 revision 写入
+2. `{ITERATION_DIR}/README.md` 仅散文，不维护迭代状态登记行；compass metadata 直接写 frontmatter
 3. 填充 compass `## Quality Gate Summary`、`## Corpus Promotion Summary` 与 `## Iteration Retrospective (minimal)`（见模板）；`## Quality Gate Summary` 须含 residual 披露 —— 每个 plan 的 open R# 清单（id + severity + 跟踪位置 + blocker-defer 标记；无 open 时写 `N/A — none open`；unresolved `critical` 仍阻断完成）
 
 ## 3.5 Close exit checklist + commit
@@ -79,7 +79,7 @@ At close, review the local ignored per-edit attribution record for this iteratio
 PM 打印 **iteration-close exit checklist**；全部为 `[x]` 后方可 `git commit`。close commit 之后：有 tracked 变更 → 按下方建 layer ref 与 close-delta layer PR，并走 `mstar-roles/references/project-manager/pr-delivery.md`「Publish the PR」→「Merge-ready checklist」→「Merge authorization」与 `mstar-iteration/references/pr-stack.md`「Landing」，直到整链合并；无 tracked 变更 → 不建 ref、不开 PR，封存预期清单。随后整链证明 → `mstar-iteration/references/pr-stack.md`「Whole-chain proof and close」（链未合并完则按该节回到「Landing」，不进入 close-out），最后 Workflow Close Out → `mstar-roles/references/project-manager/workflow-close.md`：
 
 - [ ] §3.1 前置 gate 已打印并满足
-- [ ] §3.2 specs/ADR promotion 完成；package specs 已盘点（提升 / 保留 / 跳过已记入 Summary）；新增 specs/ADR 均完成 store catalog 登记（或记明无提升原因）；各 plan compound disposition 已记录
+- [ ] §3.2 specs/ADR promotion 完成；package specs 已盘点（提升 / 保留 / 跳过已记入 Summary）；新增 specs/ADR 均以 tracked 文件落盘（或记明无提升原因）；各 plan compound disposition 已记录
 - [ ] §3.3 `## Roadmap Position` 已记录投影候选与 next iteration；STRATEGY 已按需更新；**未**写 `delivered`、**未**更新 milestone 汇总 —— 交付投影（`delivered`、milestone 汇总）留到整链证明之后的 **Workflow Close Out**「Projection reconciliation」（`mstar-roles/references/project-manager/workflow-close.md`）
 - [ ] §3.4 frontmatter `status: completed` + `end_date`；Quality Gate Summary（含 open R# 披露：id + severity + 跟踪位置 + blocker-defer 标记；无 open 时 `N/A — none open`；unresolved `critical` 仍阻断）+ Corpus Promotion Summary + Retrospective 已填
 - [ ] close 在记录的 delivery head ref 上执行：delivery worktree 的 HEAD 等于 `delivery.head_ref`（尚无 accepted layer 时为 `delivery.base_sha`，再无则为注册 base 的 commit），不另起分支

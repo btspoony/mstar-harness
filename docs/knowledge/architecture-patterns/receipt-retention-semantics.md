@@ -12,7 +12,7 @@ severity: medium
 
 ## The one-paragraph model
 
-Every accepted operation writes one `execution_operations` row (PK `(epoch, operation_id)`); no writer ever deleted rows until the retention anchors landed. `authority_epoch` advances only at authority-lifecycle boundaries — store-init bump (`execution-store.ts:1469`), staged→active activation (`store-activation.ts:1985`), restore-image epoch patch (`execution-recovery.ts:1713`) — never during ordinary operation, so receipt rows lived forever in normal projects. Per-row payload varies by verb class: workflow-level transitions persist the full root graph, plan verbs persist one plan view, bind/recovery/catalog receipts are small.
+Every accepted operation writes one `execution_operations` row (PK `(epoch, operation_id)`); no writer ever deleted rows until the retention anchors landed. `authority_epoch` advances only at authority-lifecycle boundaries — store-init bump (`execution-store.ts:1469`), staged→active activation (`store-activation.ts:1985`), restore-image epoch patch (`execution-recovery.ts:1713`) — never during ordinary operation, so receipt rows lived forever in normal projects. Per-row payload varies by verb class: workflow-level transitions persist the full root graph, plan verbs persist one plan view, bind/recovery receipts are small.
 
 **Sibling ledger — do not conflate them.** The tables below describe `execution_operations`, whose retention is workflow-scoped. `store_operations` is a separate, unpruned ledger, and it is the durable evidence a legacy execution import is proven from: see *Legacy execution import: proven replay versus an unproven ID collision* alongside this document.
 
@@ -35,7 +35,7 @@ With the receipt row absent, `readCommittedOperation`/`readOperationReplay` retu
 | Terminal adopt | explicit stale CAS → `execution.header-revision-conflict` (CAS gate is load-bearing, stays ahead of read-back); omitted/current revision → `execution.adoption-refused` read-back |
 | Plan verbs | `coordination.workflow-not-running`; Done row `complete` → `requireCompletableStatus`; RUNNING workflows are never pruned so receipt-first replay always answers |
 | Bind/recovery/session | terminal/unregistered refusals; recovery chain reads only current-epoch live bindings |
-| Registration | original root token → `execution.stale-token` first; stale catalog expectation → catalog revision conflict; current token → `execution.not-empty` (create-only identity) |
+| Registration | original root token → `execution.stale-token` first; same id with a different reviewed intent → `execution.operation-conflict`; current token → `execution.not-empty` (create-only identity) |
 
 ## Consumer constraints (the four walls any retention/payload change must preserve)
 
@@ -54,7 +54,7 @@ The graph-sized class (workflow creation, lifecycle transitions, terminal adopti
 
 - **One writer, one reader.** `writeOperationReceipt(..., {slim: true})` is the only slim persistence path (creation's inline INSERT folded into it); `readCommittedReceipt` branches on the marker — slim rows replay `readExecutionStateGraph(tx)` (the LIVE data+token pair minted by the same transaction read), fat rows replay their stored bytes. Mixed forms coexist in one store forever: rows keep their write-time form; no rewrite job, no dual-write, no read-time normalization.
 - **Token coherence.** Replay was never CAS re-evaluation; the recorded token survives in the envelope only as the address/epoch witness behind the `store.corrupt` validations. The SERVED token/data pair is the live one — serving a commit-era token beside live data would hand the caller a stale `--expect`.
-- **What stays full, and why.** Plan-verb receipts (bounded by the plan's own row; §4.1's never-re-derived wall protects expensive external proofs on retry), bind/recovery receipts (`hasCoordinatorRecoveryChain` parses the stored bytes AS evidence), catalog registration (`replayed.data` consumed programmatically). Only the graph-sized class slims.
+- **What stays full, and why.** Plan-verb receipts (bounded by the plan's own row; §4.1's never-re-derived wall protects expensive external proofs on retry) and bind/recovery receipts (`hasCoordinatorRecoveryChain` parses the stored bytes AS evidence). Only the graph-sized class slims.
 - **Forward-only versioning.** `result_json` is write-time versioned: a pre-slim engine reading a slim row refuses `store.corrupt` (version mismatch, not data loss — the unblock is the matching build). Restore inventory digests compare write-time bytes per row, so mixed forms produce declared presence differences only, never same-key content drift.
 - **Bound.** Per-row size is now a small constant (pinned by a K=2 vs K=25 bounded-size test) while per-workflow row count stays linear in that workflow's own operation count — the RUNNING retention rule is unchanged. Together with the retention anchors, both growth dimensions of the receipt table are bounded.
 

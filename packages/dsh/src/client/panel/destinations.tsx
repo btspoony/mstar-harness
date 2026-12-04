@@ -265,8 +265,6 @@ export type DetailProps = {
   readonly locale: Locale
   readonly onBack: () => void
   readonly onOpenWorkflow?: (id: string) => void
-  /** A project detail's scoped Iterations read (`project` enforced on the request). */
-  readonly projectIterations?: MstarDashboardViewState
   /** A project detail's scoped Issues read (`project` enforced on the request). */
   readonly projectIssues?: MstarDashboardViewState
   /** see packages/dsh/src/client/panel/destinations.tsx - The projects list read — the project page's identity comes from the same rows the list renders. */
@@ -297,7 +295,6 @@ export function DetailBody({
   locale,
   onBack,
   onOpenWorkflow,
-  projectIterations,
   projectIssues,
   projects,
   writes,
@@ -341,10 +338,10 @@ export function DetailBody({
       // projection generation (no generation → `unavailable` with its own cause).
       const model = workflowDetailModel({ data: data as WorkflowDTO | null, projection: envelope.projection })
       return <WorkflowDetail model={model} copy={{ ...copy.workflowDetail, absence: {
-        'not-applicable': { ...copy.state['not-applicable'], heading: copy.workflowDetail.catalogHeading },
-        absent: { ...copy.state.absent, heading: copy.workflowDetail.catalogHeading },
-        empty: { ...copy.state.empty, heading: copy.workflowDetail.catalogHeading },
-        unavailable: { ...copy.state.unavailable, heading: copy.workflowDetail.catalogHeading },
+        'not-applicable': { ...copy.state['not-applicable'], heading: copy.workflowDetail.documentHeading },
+        absent: { ...copy.state.absent, heading: copy.workflowDetail.documentHeading },
+        empty: { ...copy.state.empty, heading: copy.workflowDetail.documentHeading },
+        unavailable: { ...copy.state.unavailable, heading: copy.workflowDetail.documentHeading },
       } }} onBack={onBack} />
     }
     case 'iteration-detail': {
@@ -356,8 +353,8 @@ export function DetailBody({
           model={model}
           copy={{
             ...copy.iterationDetail,
-            unavailable: { ...copy.state.unavailable, heading: copy.iterationDetail.catalogHeading },
-            absent: { ...copy.state.absent, heading: copy.iterationDetail.catalogHeading },
+            unavailable: { ...copy.state.unavailable, heading: copy.iterationDetail.documentHeading },
+            absent: { ...copy.state.absent, heading: copy.iterationDetail.documentHeading },
           }}
           onBack={onBack}
           {...(onOpenWorkflow === undefined ? {} : { onOpenWorkflow })}
@@ -372,7 +369,6 @@ export function DetailBody({
           state={state}
           locale={locale}
           onBack={onBack}
-          {...(projectIterations === undefined ? {} : { iterations: projectIterations })}
           {...(projectIssues === undefined ? {} : { issues: projectIssues })}
           {...(projects === undefined ? {} : { projects })}
           {...(writes === undefined ? {} : { writes })}
@@ -414,17 +410,17 @@ export function projectIdentityOf(
  *
  * The milestone rollup is the page's default body, read from the project-scoped
  * `milestones` view (collaboration data only, so it answers without an execution
- * store); the adapter owns the list-FEATURE state: the fixed two tabs, with
- * `Issues` the default (a constant, never "first non-empty"). Each tab's body
- * comes from its own project-scoped read: `issues?project=<id>` and
- * `iterations?project=<id>`.
+ * store); the adapter owns the list-FEATURE state: the fixed feature set, with
+ * `Issues` the default (a constant, never "first non-empty"). Its body comes from
+ * the project-scoped issue read (`issues?project=<id>`); iterations carry no
+ * project relation, so no scoped iteration list exists.
  */
 export function ProjectDetailDestination(props: {
   id: string
   state: MstarDashboardViewState
   locale: Locale
   onBack: () => void
-  iterations?: MstarDashboardViewState
+
   issues?: MstarDashboardViewState
   /** see packages/dsh/src/client/panel/destinations.tsx - The projects list read — the head's identity comes from the same rows the list renders. */
   projects?: MstarDashboardViewState
@@ -452,13 +448,6 @@ export function ProjectDetailDestination(props: {
     data === null
       ? milestonesArm({ state: 'unavailable', reason: 'no milestone payload' })
       : milestonesArm({ state: 'read', data: data as MilestoneRead })
-  const iterationsCopy = {
-    ...copy.iterations,
-    notStarted: copy.workflowDetail.fields.notStarted,
-    empty: { ...copy.state.empty, heading: copy.iterations.pageTitle },
-    absent: { ...copy.state.absent, heading: copy.iterations.pageTitle },
-    unavailable: { ...copy.state.unavailable, heading: copy.iterations.pageTitle },
-  }
   const issuesCopyForProject = {
     ...copy.issues,
     pager: { previous: copy.common.previous, next: copy.common.next, range: copy.issues.range },
@@ -468,7 +457,6 @@ export function ProjectDetailDestination(props: {
     absent: { ...copy.state.absent, heading: copy.issues.pageTitle },
     unavailable: { ...copy.state.unavailable, heading: copy.issues.pageTitle },
   }
-  const iterationsState = props.iterations ?? ({ kind: 'waiting' } as const)
   const issuesState = props.issues ?? ({ kind: 'waiting' } as const)
   // One model for the tab and the head's open-issue count: they are the same read, and
   // its default `open` total is the count the head means.
@@ -503,28 +491,6 @@ export function ProjectDetailDestination(props: {
               />
             )
             : <ReadState state={issuesState} copy={copy} />
-      }
-      iterations={
-        iterationsState.kind === 'ok' && iterationsState.envelope.data !== null
-          ? (
-            <IterationsScreen
-              model={iterationListModelFor({
-                data: iterationsState.envelope.data as IterationListDTO,
-                projection: iterationsState.envelope.projection,
-              })}
-              copy={iterationsCopy}
-            />
-          )
-          : iterationsState.kind === 'ok'
-            ? (
-              <EmptyState
-                arm="empty"
-                labelWord={copy.state.empty.labelWord}
-                heading={copy.iterations.pageTitle}
-                body={copy.state.empty.body}
-              />
-            )
-            : <ReadState state={iterationsState} copy={copy} />
       }
       copy={{
         ...copy.projectDetail,

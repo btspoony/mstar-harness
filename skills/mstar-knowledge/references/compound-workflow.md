@@ -13,10 +13,10 @@
 3. **Phase 2 Overlap** — 高重叠 → 更新既有文档，**不新建**。
 4. **Phase 3 Write** — 结构化重写进 `{KNOWLEDGE_DIR}/<category>/<slug>.md`（**禁止**整文件复制）；frontmatter 过 schema 校验。
 5. **Phase 4 Discoverability** / **Phase 5 CONCEPTS.md** — 按需；被拒绝的编辑不阻塞文档写入。
-6. **Phase 6 Catalog（仅 active store）** — 每篇新 doc 登记 `kind=document` / `document_kind=knowledge`；无 store 时跳过并记 `catalog: n/a (no store)`。
+6. **Phase 6 Placement** — 每篇新 doc 以 tracked 文件落盘在 `{KNOWLEDGE_DIR}/<category>/<slug>.md`；identity / kind / lifecycle 由路径与 frontmatter 提供，`listDocuments` / `getDocument` 直接发现，没有登记步骤。
 7. **Phase 7 Refresh trigger** — 仅 flag 本 skill 的 `## Workflow — Maintain`，不自动运行。
 
-产出判据（与调用方无关）：文档通过 schema 校验；高重叠时更新既有文档；active store 时完成 catalog 登记；无结晶时以 reasoned `skipped` 结束（记录到哪由调用方承载）。
+产出判据（与调用方无关）：文档通过 schema 校验；高重叠时更新既有文档；文档位于解析后的 `{KNOWLEDGE_DIR}`（无登记步骤）；无结晶时以 reasoned `skipped` 结束（记录到哪由调用方承载）。
 
 ## 是否值得结晶 —— 完整自检（Q1–Q8）
 
@@ -70,7 +70,7 @@ Understand:
 - Which files/modules were involved
 - The plan_id if applicable (link to the registered workflow/plan identity)
 
-Discover related existing documents: with no initialized harness store, search `{KNOWLEDGE_DIR}/**/*.md` by the Phase 2 overlap method and record `catalog: n/a (no store)` in the result; a staged store answers the discovery query's `catalog list` / `catalog show`, while an authority-shaped read such as the completeness check and the Phase 6 registration need an active store and report its refusal code. Read `{KNOWLEDGE_DIR}/README.md`, if present, as prose only.
+Discover related existing documents by reading `{KNOWLEDGE_DIR}/**/*.md` directly and applying the Phase 2 overlap method; discovery needs no store, no index and no registration step. Read `{KNOWLEDGE_DIR}/README.md`, if present, as prose only.
 
 Classify the problem into a track (bug vs knowledge) and category using **`mstar-doc-corpus`** `mstar-doc-corpus/references/category-mapping.md`.
 
@@ -155,12 +155,12 @@ Read `references/concepts-vocabulary.md` for inclusion rules. Only propose when 
 
 If `CONCEPTS.md` doesn't exist yet, ask whether to seed it. A seed populates the core domain nouns of the area the learning touches; a full repo-wide bootstrap is the job of `## Workflow — Maintain` (`references/project-knowledge-bootstrap.md`).
 
-## Phase 6: Catalog registration（仅 active store）
+## Phase 6: Document placement (no registration)
 
-1. Register each new knowledge document in the store.db catalog (`mstar catalog register`, or reviewed `mstar catalog discover` + `mstar catalog import`). README is prose, not a register; no index-row obligation.
-2. The knowledge-association carrier is catalog relations (`mstar catalog link`). Snapshot `plans[].metadata.knowledge_refs` is legacy read-only, not a write target.
+1. Place the new knowledge document at `{KNOWLEDGE_DIR}/<category>/<slug>.md`; its path and frontmatter are its identity, document kind and lifecycle, and `listDocuments` / `getDocument` discover it directly. No registration step exists, with or without a store.
+2. README is prose, not a register; there is no index-row obligation. Provenance and supersession are written as prose source references. Snapshot `plans[].metadata.knowledge_refs` is migration-source read-only, not a write target.
 
-This phase applies only when the harness store is active. With no store, skip it and record `catalog: n/a (no store)` in the result — the document set is its own registry. A store that exists but is not active or not initialized is not a skip reason: report its refusal code. Do not skip a lightweight capture of an active store.
+Nothing here depends on a store: capture is the same with or without one.
 
 ## Phase 7: Refresh trigger
 

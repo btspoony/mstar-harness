@@ -14,7 +14,6 @@ import {
   readCollaborationAuthority,
   readExecutionPlan,
   readExecutionState,
-  registerCatalogEntity,
   resolveCollaborationLocation,
   storeDbPath,
   writeCollaborationBinding,
@@ -30,6 +29,7 @@ import {
 } from "@mstar-harness/engine";
 import { DatabaseSync } from "node:sqlite";
 import { executeCommand } from "../src/definitions.js";
+import { planFrontMatter } from "../../engine/src/plan-frontmatter.test-support.js";
 import type { CommandEnvelope, InvocationContext } from "../src/types.js";
 import { receiptStable } from "./receipt.js";
 
@@ -109,16 +109,8 @@ async function buildFixture(label: string): Promise<{
   const integrationPath = join(repoRoot, "wt-integration");
   runGit(["worktree", "add", "-q", "-b", INTEGRATION_BRANCH, integrationPath], repoRoot);
   writeText(join(repoRoot, ".mstar", COMPASS_REF), "---\nstatus: active\nplans:\n  - p-1\ntargetBranch: main\n---\n");
-  await registerCatalogEntity(
-    context,
-    { kind: "plan", id: PLAN_ID, title: `${PLAN_ID} title`, rootKind: "plans", relativePath: `plans/${PLAN_ID}.md` },
-    { operationId: `register-${label}`, actor: "sparse-plan-admission.test" },
-  );
-  await registerCatalogEntity(
-    context,
-    { kind: "plan", id: PLAN2_ID, title: `${PLAN2_ID} title`, rootKind: "plans", relativePath: `plans/${PLAN2_ID}.md` },
-    { operationId: `register-${PLAN2_ID}-${label}`, actor: "sparse-plan-admission.test" },
-  );
+  writeText(join(context.harnessDir, "plans", `${PLAN_ID}.md`), planFrontMatter(PLAN_ID, `# ${PLAN_ID} title\n`));
+  writeText(join(context.harnessDir, "plans", `${PLAN2_ID}.md`), planFrontMatter(PLAN2_ID, `# ${PLAN2_ID} title\n`));
 
   const coordinatorCaller: ExecutionCaller = { sessionId: COORDINATOR_ID, role: "coordinator", workflowId: WORKFLOW_ID };
   const coordinatorIdentity = coordinatorTupleOf(COORDINATOR_ID);

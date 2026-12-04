@@ -23,9 +23,10 @@
  * § Plan-Writing Path Gate — plans live under `{PLAN_DIR}`, no external
  * default plan directories.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -58,14 +59,13 @@ import type { ReviewRunLevel } from "../src/path.js";
 import { readJson } from "../src/core.js";
 import { parseMstarc } from "../src/mstarc.js";
 import { initializeStore, openStore, resolveProcessHarnessDir } from "../src/index.js";
+import { readProjectIdentity } from "../src/project.js";
+import { readStoreAuthority } from "../src/store-db.js";
+import { ensureCollaborationAuthority } from "../src/store-activation.js";
 import { createFsStore, setArtifactStore } from "../src/store.js";
 
 const ENV_KEY = "MSTAR_HARNESS_DIR";
 
-/**
- * `scaffoldHarness` uses the catalog domain to register the default project.
- * Tests pin the filesystem store to the harness being created.
- */
 afterEach(() => {
   setArtifactStore(undefined);
 });
@@ -1486,7 +1486,7 @@ describe("scaffoldHarness", () => {
     }
   });
 
-  test("defers _default catalog registration when the existing store is staged", async () => {
+  test("defers _default project registration when the collaboration authority is unresolved", async () => {
     const root = tmpRoot("path-scaffold-staged-store-");
     const context = { harnessDir: resolve(root, ".mstar") };
     try {
@@ -1496,18 +1496,49 @@ describe("scaffoldHarness", () => {
       const handle = await openStore(context, "write");
       handle.db.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
       handle.close();
-
-      setArtifactStore(createFsStore(resolve(root, ".mstar")));
+      setArtifactStore(createFsStore(context.harnessDir));
       await scaffoldHarness(root);
 
       const staged = await openStore(context, "read");
-      const defaultProject = staged.db
-        .prepare("select id from catalog_entities where kind = 'project' and id = '_default'")
-        .get();
+      expect(readStoreAuthority(staged.db).authorityState).toBe("staged");
       staged.close();
-      expect(defaultProject).toBeUndefined();
+      await expect(readProjectIdentity(context, "_default")).rejects.toMatchObject({
+        code: "collaboration.repo-identity-unresolved",
+      });
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("registers _default through the collaboration lane while the execution store stays staged", async () => {
+    const root = tmpRoot("path-scaffold-active-lane-");
+    const home = tmpRoot("path-scaffold-active-lane-home-");
+    const homeSpy = spyOn(nodeOs, "homedir").mockImplementation(() => home);
+    const context = { harnessDir: resolve(root, ".mstar") };
+    try {
+      git(["init", "-q"], root);
+      writeFileSync(join(root, ".mstarc"), "[collaboration]\nmode=local\nrepo_id=path-scaffold-active-lane\n", "utf8");
+      mkdirSync(context.harnessDir, { recursive: true });
+      const initialized = await initializeStore(context);
+      initialized.close();
+      await ensureCollaborationAuthority(context);
+      const handle = await openStore(context, "write");
+      handle.db.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
+      handle.close();
+      setArtifactStore(createFsStore(context.harnessDir));
+      await scaffoldHarness(root);
+
+      const staged = await openStore(context, "read");
+      expect(readStoreAuthority(staged.db).authorityState).toBe("staged");
+      staged.close();
+      expect(await readProjectIdentity(context, "_default")).toMatchObject({
+        projectId: "_default",
+        lifecycle: "active",
+      });
+    } finally {
+      homeSpy.mockRestore();
+      rmSync(root, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
     }
   });
 

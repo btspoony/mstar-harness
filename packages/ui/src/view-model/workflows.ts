@@ -26,12 +26,12 @@ export type WorkflowRow = {
   /** The projected updated time — the row's own freshness, not the envelope's. */
   updatedAt: string;
   /**
-   * Where the catalog registered this workflow (`rootKind:relativePath`), or
-   * `null` when the row has no catalog entry. One cell: it is what a reader types
-   * to reach the record, and it is not the `{HARNESS_DIR}` identity line.
+   * see packages/ui/src/view-model/workflows.ts - The Git document's
+   * repository-relative path, or `null` when discovery found
+   * none. One cell: it is what a reader types to reach the record, and it is not
+   * the `{HARNESS_DIR}` identity line.
    */
   root: string | null;
-  /** The catalog title, when the row has one; `null` means no catalog row. */
   title: string | null;
   branch: BranchAnchors;
   /** The store's own reason when the execution projection could not be read. */
@@ -39,9 +39,6 @@ export type WorkflowRow = {
   /** Whether the store still counts this workflow in the active registry. The detail
    *  head's chip asserts it, so an inactive workflow must not claim it. */
   activeRegistration: boolean;
-  /** The join badges the store attached (`catalog-missing`, `catalog-pin-conflict`).
-   *  The list's `Join badges` column renders them. */
-  badges: readonly string[];
 };
 
 /** Workflow status → tone: a paused workflow is not an error. */
@@ -101,12 +98,11 @@ export function workflowRow(workflow: WorkflowDTO): WorkflowRow {
     plansTotal: tally.total,
     startedAt: formatDate(workflow.startedAt),
     updatedAt: formatDate(workflow.updatedAt),
-    root: workflow.catalog === null ? null : `${workflow.catalog.rootKind}:${workflow.catalog.relativePath}`,
-    title: workflow.catalog?.title ?? null,
+    root: workflow.document?.path ?? null,
+    title: workflow.document?.title ?? null,
     branch: branchAnchors(workflow.branch),
     executionUnavailableReason: executionUnavailableReason(workflow.badges),
     activeRegistration: workflow.activeRegistration,
-    badges: workflow.badges,
   };
 }
 
@@ -216,33 +212,28 @@ export type WorkflowPlanRow = {
   phase: string | null;
   doneAt: string | null;
   /**
-   * The prototype's `Pin` column: the catalog revision this plan is pinned to, or `null`
-   * when it is not pinned. It has been on the DTO since the read was written and no row
-   * carried it.
+   * see packages/ui/src/view-model/workflows.ts - The prototype's `Pin` column: the
+   * Git commit this plan's frozen inputs are
+   * pinned to, or `null` when the plan was never prepared.
    */
   pin: string | null;
 };
 
-/** The catalog identity of a workflow, when it has one. */
-export type WorkflowCatalog = {
+/** The Git document identity of a workflow, when discovery found one. */
+export type WorkflowDocument = {
   title: string;
-  lifecycle: string;
-  /** `rootKind:relativePath` — the same one-cell form the list uses. */
-  root: string;
-  /** The `documentKind` the catalog row declares, or `null` when it declares none. */
-  documentKind: string | null;
-  /** The catalog's own revision counter and the two dates it records. */
-  revision: number;
-  registeredAt: string;
-  updatedAt: string;
-  /** The row's description, or `null` when it has none. */
-  description: string | null;
+  /** see packages/ui/src/view-model/workflows.ts - Repository-relative path, absolute when no Git repository owns the root. */
+  path: string;
+  /** see packages/ui/src/view-model/workflows.ts - HEAD the bytes belong to, or `null` while dirty/untracked. */
+  commit: string | null;
+  sha256: string;
+  documentKind: string;
 };
 
-/** The detail model: execution, catalog identity, dates and the plan table. */
+/** The detail model: execution, document identity, dates and the plan table. */
 export type WorkflowDetailModel = {
   workflow: WorkflowRow;
-  catalog: WorkflowCatalog | null;
+  document: WorkflowDocument | null;
   startedAt: string;
   updatedAt: string;
   endedAt: string | null;
@@ -258,13 +249,13 @@ export type WorkflowDetailModel = {
 export function workflowPlanRow(plan: WorkflowPlanDTO): WorkflowPlanRow {
   return {
     planId: plan.planId,
-    title: plan.catalog?.title ?? null,
+    title: plan.document?.title ?? null,
     status: plan.status,
     statusTone: planStatusTone(plan.status ?? ""),
     progress: plan.progress,
     phase: plan.phase,
     doneAt: plan.doneAt,
-    pin: plan.catalogPinRevision === null ? null : String(plan.catalogPinRevision),
+    pin: plan.inputPinCommit,
   };
 }
 
@@ -283,23 +274,20 @@ export function workflowDetailModel(read: {
   });
   if (arm.kind !== "populated") return arm;
   const workflow = arm.value;
-  const catalog = workflow.catalog;
+  const document = workflow.document;
   return {
     kind: "populated",
     value: {
       workflow: workflowRow(workflow),
-      catalog:
-        catalog === null
+      document:
+        document === null
           ? null
           : {
-              title: catalog.title,
-              lifecycle: catalog.lifecycle,
-              root: `${catalog.rootKind}:${catalog.relativePath}`,
-              revision: catalog.revision,
-              registeredAt: formatDate(catalog.registeredAt),
-              updatedAt: formatDate(catalog.updatedAt),
-              description: catalog.description,
-              documentKind: catalog.documentKind,
+              title: document.title,
+              path: document.path,
+              commit: document.commit,
+              sha256: document.sha256,
+              documentKind: document.documentKind,
             },
       startedAt: formatDate(workflow.startedAt),
       updatedAt: formatDate(workflow.updatedAt),

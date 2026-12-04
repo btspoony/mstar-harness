@@ -23,29 +23,29 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { basename as basename3, dirname as dirname6, isAbsolute as isAbsolute3, join as join7, resolve as resolve6 } from "node:path";
 import { existsSync as existsSync3, mkdtempSync, realpathSync as realpathSync4, rmdirSync, statSync as statSync3 } from "node:fs";
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
-import { existsSync as existsSync12, readFileSync as readFileSync13, readdirSync as readdirSync6, realpathSync as realpathSync7 } from "node:fs";
-import { dirname as dirname14, join as join18, resolve as resolve14, sep as sep7 } from "node:path";
-import { existsSync as existsSync13, mkdirSync as mkdirSync5, readdirSync as readdirSync8, readFileSync as readFileSync14, realpathSync as realpathSync8, statSync as statSync6, writeFileSync as writeFileSync5 } from "node:fs";
+import { existsSync as existsSync10, readFileSync as readFileSync11, readdirSync as readdirSync4, realpathSync as realpathSync6 } from "node:fs";
+import { dirname as dirname15, join as join15, resolve as resolve13, sep as sep5 } from "node:path";
+import { existsSync as existsSync11, mkdirSync as mkdirSync5, readdirSync as readdirSync6, readFileSync as readFileSync12, realpathSync as realpathSync7, statSync as statSync6, writeFileSync as writeFileSync5 } from "node:fs";
 import { execFileSync as execFileSync5 } from "node:child_process";
-import { basename as basename9, dirname as dirname15, isAbsolute as isAbsolute8, join as join20, relative as relative5, resolve as resolve15 } from "node:path";
-import { basename as basename10, isAbsolute as isAbsolute10, join as join22, relative as relative6, resolve as resolve16, sep as sep9 } from "node:path";
-import { closeSync as closeSync4, existsSync as existsSync16, fstatSync as fstatSync2, openSync as openSync4, readFileSync as readFileSync18, readdirSync as readdirSync9, statSync as statSync9, unlinkSync as unlinkSync4 } from "node:fs";
-import { dirname as dirname16, isAbsolute as isAbsolute12, join as join24, resolve as resolve18, sep as sep11 } from "node:path";
+import { basename as basename8, dirname as dirname16, isAbsolute as isAbsolute8, join as join17, relative as relative5, resolve as resolve14 } from "node:path";
+import { basename as basename9, isAbsolute as isAbsolute10, join as join19, relative as relative6, resolve as resolve15, sep as sep7 } from "node:path";
+import { closeSync as closeSync4, existsSync as existsSync14, fstatSync as fstatSync2, openSync as openSync4, readFileSync as readFileSync15, readdirSync as readdirSync7, statSync as statSync9, unlinkSync as unlinkSync4 } from "node:fs";
+import { dirname as dirname17, isAbsolute as isAbsolute12, join as join21, resolve as resolve17, sep as sep9 } from "node:path";
 import { createRequire as createRequire2 } from "node:module";
-import { createHash as createHash17, randomUUID as randomUUID12 } from "node:crypto";
+import { createHash as createHash14, randomUUID as randomUUID11 } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { closeSync as closeSync5, existsSync as existsSync17, fstatSync as fstatSync3, fsyncSync as fsyncSync3, linkSync as linkSync3, lstatSync as lstatSync8, openSync as openSync5, readSync, statSync as statSync10, unlinkSync as unlinkSync5 } from "node:fs";
-import { basename as basename11, dirname as dirname17, join as join25, resolve as resolve19, sep as sep12 } from "node:path";
+import { closeSync as closeSync5, existsSync as existsSync15, fstatSync as fstatSync3, fsyncSync as fsyncSync3, linkSync as linkSync3, lstatSync as lstatSync6, openSync as openSync5, readSync, statSync as statSync10, unlinkSync as unlinkSync5 } from "node:fs";
+import { basename as basename10, dirname as dirname18, join as join22, resolve as resolve18, sep as sep10 } from "node:path";
 import {
   accessSync,
   closeSync as closeSync6,
   constants as constants3,
-  existsSync as existsSync18,
+  existsSync as existsSync16,
   linkSync as linkSync4,
-  lstatSync as lstatSync9,
+  lstatSync as lstatSync7,
   mkdirSync as mkdirSync7,
   openSync as openSync6,
-  readFileSync as readFileSync19,
+  readFileSync as readFileSync16,
   renameSync as renameSync4,
   rmdirSync as rmdirSync3,
   rmSync as rmSync4,
@@ -54,12 +54,12 @@ import {
   writeFileSync as writeFileSync6
 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { basename as basename12, dirname as dirname18, join as join26, relative as relative8, resolve as resolve20, sep as sep13 } from "node:path";
+import { basename as basename11, dirname as dirname19, join as join23, relative as relative9, resolve as resolve19, sep as sep11 } from "node:path";
 import { setTimeout as sleep2 } from "node:timers/promises";
-import { existsSync as existsSync19, statSync as statSync13 } from "node:fs";
-import { basename as basename14, dirname as dirname20, join as join28, relative as relative10, resolve as resolve22 } from "node:path";
+import { existsSync as existsSync17, statSync as statSync13 } from "node:fs";
+import { basename as basename13, dirname as dirname21, join as join25, relative as relative11, resolve as resolve21 } from "node:path";
 import { readlinkSync, realpathSync as realpathSync10 } from "node:fs";
-import { basename as basename15, dirname as dirname21, relative as relative11, resolve as resolve23 } from "node:path";
+import { basename as basename15, dirname as dirname23, relative as relative13, resolve as resolve23 } from "node:path";
 var __defProp = Object.defineProperty;
 var __returnValue = (v) => v;
 function __exportSetter(name, newValue) {
@@ -411,7 +411,10 @@ function checkoutRootOrFailure(startDir, opts = {}) {
   }
 }
 var DEFAULT_PROBE_TIMEOUT_MS = 1e4;
-var init_git_probe = () => {};
+var GIT_OUTPUT_MAX_BYTES;
+var init_git_probe = __esm(() => {
+  GIT_OUTPUT_MAX_BYTES = 16 * 1024 * 1024;
+});
 function unresolved(cause) {
   throw new CollaborationIdentityError("collaboration.repo-identity-unresolved", `${cause}. Correct the origin or the Git probe, or add a valid [${COLLABORATION_SECTION}] repo_id to ${MSTARC_FILE} for a genuinely origin-less repository, then re-run`);
 }
@@ -1760,327 +1763,6 @@ var init_dispatch = __esm(() => {
   ASSIGNMENT_POINTER_RE = /^[ \t]*Assignment file:[ \t]*(\S[^\r\n]*?)[ \t]*$/;
 });
 var init_composite_identity = () => {};
-var PLAN_OPERATION_SEMANTICS;
-var WORKFLOW_OPERATION_SEMANTICS;
-var init_recovery_intent = __esm(() => {
-  init_coordination_write();
-  PLAN_OPERATION_SEMANTICS = {
-    prepare: ["planId", "operation.kind", "operation.config"],
-    progress: ["planId", "operation.kind", "operation.progress"],
-    "residual-add": ["planId", "operation.kind", "operation.entries"],
-    "residual-close": [
-      "planId",
-      "operation.kind",
-      "operation.issueId",
-      "operation.disposition",
-      "operation.evidence",
-      "operation.expectedIssueRevision"
-    ],
-    complete: ["planId", "operation.kind", "operation.evidence", "operation.delivery"]
-  };
-  WORKFLOW_OPERATION_SEMANTICS = {
-    phase: ["workflowId", "operation.kind", "operation.phase", "operation.compassPath"],
-    lifecycle: ["workflowId", "operation.kind", "operation.status", "operation.reason"],
-    "execution-policy": ["workflowId", "operation.kind", "operation.policy"],
-    "delivery-worktree": ["workflowId", "operation.kind", "operation.path"],
-    delivery: ["workflowId", "operation.kind", "operation.delivery"],
-    "delivery-anchors": ["workflowId", "operation.kind", "operation.branch", "operation.reason"],
-    "compass-ref": ["workflowId", "operation.kind", "operation.compassPath", "operation.reason"]
-  };
-});
-var COMPASS_STATUSES;
-var DATE_RE;
-var COMPLETENESS_ROOTS;
-var GAP_CODE;
-var init_iteration = __esm(() => {
-  init_document_frontmatter();
-  init_catalog();
-  init_store_db();
-  init_collaboration_store();
-  init_collaboration_identity();
-  init_project();
-  init_status();
-  init_workflow();
-  COMPASS_STATUSES = ["active", "locked", "completed"];
-  DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-  COMPLETENESS_ROOTS = ["iterations", "plans", "knowledge", "specs", "projects"];
-  GAP_CODE = {
-    iteration: "catalog.discovery.missing-iteration",
-    plan: "catalog.discovery.missing-plan",
-    project: "catalog.discovery.missing-project",
-    document: "catalog.discovery.missing-document"
-  };
-});
-var ENTITY_KINDS;
-var ROOT_KINDS;
-var DOCUMENT_KINDS;
-var LIFECYCLES;
-var RELATIONS;
-var ORDINARY_FILES;
-var CatalogImportError;
-var init_catalog_import = __esm(() => {
-  init_catalog();
-  init_iteration();
-  ENTITY_KINDS = {
-    project: true,
-    iteration: true,
-    plan: true,
-    document: true
-  };
-  ROOT_KINDS = {
-    repository: true,
-    harness: true,
-    plans: true,
-    iterations: true,
-    specs: true,
-    knowledge: true,
-    projects: true
-  };
-  DOCUMENT_KINDS = {
-    spec: true,
-    knowledge: true,
-    guide: true,
-    compass: true,
-    plan: true,
-    review: true,
-    other: true
-  };
-  LIFECYCLES = { active: true, archived: true, superseded: true };
-  RELATIONS = {
-    "belongs-to": true,
-    documents: true,
-    "spec-ref": true,
-    "knowledge-ref": true,
-    "derived-from": true,
-    supersedes: true
-  };
-  ORDINARY_FILES = { "readme.md": true, "install.md": true, "index.md": true };
-  CatalogImportError = class CatalogImportError extends Error {
-    code;
-    partial;
-    constructor(code, message, partial = null) {
-      super(`[${code}] ${message}`);
-      this.name = "CatalogImportError";
-      this.code = code;
-      this.partial = partial;
-    }
-  };
-});
-var init_activation_provisioning = __esm(() => {
-  init_core();
-});
-var LEGACY_ISSUE_KIND = "review-obligation";
-var StoreMigrationError;
-var MIGRATION_VOCABULARY;
-var LEGACY_REQUIRED_FIELDS;
-var HISTORY_ONLY_ABSENT_FIELDS;
-var init_store_migrate = __esm(() => {
-  init_catalog_import();
-  init_catalog();
-  init_collaboration_identity();
-  init_collaboration_store();
-  init_store_db();
-  init_issue();
-  init_status();
-  StoreMigrationError = class StoreMigrationError extends Error {
-    code;
-    constructor(code, message) {
-      super(`[${code}] ${message}`);
-      this.name = "StoreMigrationError";
-      this.code = code;
-    }
-  };
-  MIGRATION_VOCABULARY = {
-    lifecycle: {
-      open: "open",
-      resolved: "resolved",
-      waived: "waived",
-      "wont-fix": "waived",
-      superseded: "superseded",
-      duplicate: "duplicate"
-    },
-    severity: {
-      critical: "critical",
-      high: "high",
-      medium: "medium",
-      low: "low",
-      warning: "low",
-      nit: "nit"
-    },
-    kind: LEGACY_ISSUE_KIND
-  };
-  LEGACY_REQUIRED_FIELDS = [
-    "id",
-    "title",
-    "severity",
-    "source",
-    "scope",
-    "decision",
-    "owner",
-    "target",
-    "tracking"
-  ];
-  HISTORY_ONLY_ABSENT_FIELDS = ["tracking", "target"];
-});
-var StoreActivationError;
-var EXECUTION_MIGRATION_VERSION;
-var CATALOG_COUNT_KEYS;
-var DECLINE_KEYS;
-var EFFECT_KEYS;
-var CONSUMER_KINDS;
-var DISPOSITIONS;
-var SESSION_STATES;
-var CUTOVER_HANDLE_KINDS;
-var init_store_activation = __esm(() => {
-  init_catalog();
-  init_collaboration_identity();
-  init_collaboration_store();
-  init_catalog_import();
-  init_core();
-  init_activation_provisioning();
-  init_store_migrate();
-  init_store_db();
-  StoreActivationError = class StoreActivationError extends Error {
-    code;
-    constructor(code, message) {
-      super(`[${code}] ${message}`);
-      this.name = "StoreActivationError";
-      this.code = code;
-    }
-  };
-  EXECUTION_MIGRATION_VERSION = MIGRATIONS.find((migration) => migration.name === "execution-authority")?.version ?? Number.POSITIVE_INFINITY;
-  CATALOG_COUNT_KEYS = ["catalog_entities", "catalog_links", "catalog_operations"];
-  DECLINE_KEYS = ["at", "code", "details", "message"];
-  EFFECT_KEYS = ["acknowledgedAt", "receipt"];
-  CONSUMER_KINDS = { cli: true, "host-plugin": true, hook: true, coordinator: true };
-  DISPOSITIONS = {
-    reloaded: true,
-    upgraded: true,
-    "excluded:not-this-control-root": true,
-    "excluded:no-store-access": true,
-    "excluded:superseded-binary": true
-  };
-  SESSION_STATES = { stopped: true, reloaded: true };
-  CUTOVER_HANDLE_KINDS = {
-    process: true,
-    session: true,
-    host: true,
-    consumer: true
-  };
-});
-var ExecutionError;
-var KIND_KEY_LENGTHS;
-var STORE_UUID_RE;
-var DECIMAL_RE;
-var BASE64URL_RE;
-var TOKEN_KEY_DECODER;
-var ownedTransactions;
-var OPERATION_ID_RE;
-var EXECUTION_SESSION_STATES;
-var init_execution_store = __esm(() => {
-  init_coordination();
-  init_coordination_write();
-  init_coordination_transitions();
-  init_path();
-  init_recovery_intent();
-  init_status();
-  init_store_activation();
-  init_activation_provisioning();
-  init_store_db();
-  init_workflow();
-  ExecutionError = class ExecutionError extends Error {
-    code;
-    details;
-    constructor(code, message, details) {
-      super(`[${code}] ${message}`);
-      this.name = "ExecutionError";
-      this.code = code;
-      this.details = details;
-    }
-  };
-  KIND_KEY_LENGTHS = {
-    root: 0,
-    workflow: 1,
-    plan: 2,
-    session: 3,
-    "integration-lease": 1,
-    input: 2
-  };
-  STORE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-  DECIMAL_RE = /^(0|[1-9][0-9]*)$/;
-  BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
-  TOKEN_KEY_DECODER = new TextDecoder("utf-8", { fatal: true });
-  ownedTransactions = new AsyncLocalStorage2;
-  OPERATION_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
-  EXECUTION_SESSION_STATES = ["active", "suspended", "revoked"];
-});
-var DOCUMENT_KIND_NAMES;
-var ENTITY_KINDS2;
-var STORED_ENTITY_KINDS;
-var ROOT_KINDS2;
-var DOCUMENT_KINDS2;
-var LIFECYCLES2;
-var RELATIONS2;
-var CatalogError;
-var init_catalog = __esm(() => {
-  init_path();
-  init_git_probe();
-  init_store_db();
-  DOCUMENT_KIND_NAMES = ["spec", "knowledge", "guide", "compass", "plan", "review", "other"];
-  ENTITY_KINDS2 = {
-    project: true,
-    iteration: true,
-    plan: true,
-    document: true
-  };
-  STORED_ENTITY_KINDS = {
-    iteration: true,
-    plan: true,
-    document: true
-  };
-  ROOT_KINDS2 = {
-    repository: true,
-    harness: true,
-    plans: true,
-    iterations: true,
-    specs: true,
-    knowledge: true,
-    projects: true
-  };
-  DOCUMENT_KINDS2 = {
-    spec: true,
-    knowledge: true,
-    guide: true,
-    compass: true,
-    plan: true,
-    review: true,
-    other: true
-  };
-  LIFECYCLES2 = {
-    active: true,
-    archived: true,
-    superseded: true
-  };
-  RELATIONS2 = {
-    "belongs-to": true,
-    documents: true,
-    "spec-ref": true,
-    "knowledge-ref": true,
-    "derived-from": true,
-    supersedes: true
-  };
-  CatalogError = class CatalogError extends Error {
-    code;
-    details;
-    constructor(code, message, details) {
-      super(`[${code}] ${message}`);
-      this.name = "CatalogError";
-      this.code = code;
-      if (details !== undefined)
-        this.details = details;
-    }
-  };
-});
 function getEnumValues(entries) {
   const numericValues = Object.values(entries).filter((v) => typeof v === "number");
   const values = Object.entries(entries).filter(([k, _]) => numericValues.indexOf(+k) === -1).map(([_, v]) => v);
@@ -2203,7 +1885,7 @@ function slugify(input) {
 function isObject(data) {
   return typeof data === "object" && data !== null && !Array.isArray(data);
 }
-function isPlainObject3(o) {
+function isPlainObject2(o) {
   if (isObject(o) === false)
     return false;
   const ctor = o.constructor;
@@ -2220,7 +1902,7 @@ function isPlainObject3(o) {
   return true;
 }
 function shallowClone(o) {
-  if (isPlainObject3(o))
+  if (isPlainObject2(o))
     return { ...o };
   if (Array.isArray(o))
     return [...o];
@@ -2303,7 +1985,7 @@ function omit(schema, mask) {
   return clone(schema, mergeDefs(currDef, { shape: newShape, checks: [] }));
 }
 function extend(schema, shape) {
-  if (!isPlainObject3(shape)) {
+  if (!isPlainObject2(shape)) {
     throw new Error("Invalid input to extend: expected a plain object");
   }
   const checks = schema._zod.def.checks;
@@ -2325,7 +2007,7 @@ function extended(schema, shape) {
   return newShape;
 }
 function safeExtend(schema, shape) {
-  if (!isPlainObject3(shape)) {
+  if (!isPlainObject2(shape)) {
     throw new Error("Invalid input to safeExtend: expected a plain object");
   }
   return clone(schema, mergeDefs(schema._zod.def, { shape: extended(schema, shape) }));
@@ -3095,7 +2777,6 @@ var date;
 var anyString;
 var number2;
 var boolean2;
-var _null;
 var lowercase;
 var uppercase;
 var init_regexes = __esm(() => {
@@ -3120,7 +2801,6 @@ var init_regexes = __esm(() => {
   anyString = /^[\s\S]{0,}$/;
   number2 = /^-?\d+(?:\.\d+)?$/;
   boolean2 = /^(?:true|false)$/i;
-  _null = /^null$/i;
   lowercase = /^[^A-Z]*$/;
   uppercase = /^[^a-z]*$/;
 });
@@ -3783,7 +3463,7 @@ function mergeValues(a, b) {
   if (a instanceof Date && b instanceof Date && +a === +b) {
     return { valid: true, data: a };
   }
-  if (isPlainObject3(a) && isPlainObject3(b)) {
+  if (isPlainObject2(a) && isPlainObject2(b)) {
     const bKeys = Object.keys(b);
     const sharedKeys = Object.keys(a).filter((key) => bKeys.indexOf(key) !== -1);
     const newObj = { ...a, ...b };
@@ -3975,7 +3655,6 @@ var $ZodJWT;
 var $ZodNumber;
 var $ZodNumberFormat;
 var $ZodBoolean;
-var $ZodNull;
 var $ZodUnknown;
 var $ZodNever;
 var arraySize = (input) => Array.isArray(input) ? input.length : -1;
@@ -4406,23 +4085,6 @@ var init_schemas = __esm(() => {
         return payload;
       payload.issues.push({
         expected: "boolean",
-        code: "invalid_type",
-        input,
-        inst
-      });
-      return payload;
-    };
-  });
-  $ZodNull = /* @__PURE__ */ $constructor("$ZodNull", (inst, def) => {
-    $ZodType.init(inst, def);
-    inst._zod.pattern = _null;
-    inst._zod.values = new Set([null]);
-    inst._zod.parse = (payload, _ctx) => {
-      const input = payload.value;
-      if (input === null)
-        return payload;
-      payload.issues.push({
-        expected: "null",
         code: "invalid_type",
         input,
         inst
@@ -5742,12 +5404,6 @@ function _boolean(Class, params) {
     ...normalizeParams(params)
   });
 }
-function _null2(Class, params) {
-  return new Class({
-    type: "null",
-    ...normalizeParams(params)
-  });
-}
 function _unknown(Class) {
   return new Class({
     type: "unknown"
@@ -5893,17 +5549,6 @@ function _array(Class, element, params) {
     element,
     ...normalizeParams(params)
   });
-}
-function _custom(Class, fn, _params) {
-  const norm = normalizeParams(_params);
-  norm.abort ?? (norm.abort = true);
-  const schema = new Class({
-    type: "custom",
-    check: "custom",
-    fn,
-    ...norm
-  });
-  return schema;
 }
 function _refine(Class, fn, _params) {
   const schema = new Class({
@@ -6644,15 +6289,6 @@ var numberProcessor = (schema, ctx, _json, params) => {
 var booleanProcessor = (_schema, _ctx, json, _params) => {
   json.type = "boolean";
 };
-var nullProcessor = (_schema, ctx, json, _params) => {
-  if (ctx.target === "openapi-3.0") {
-    json.type = "string";
-    json.nullable = true;
-    json.enum = [null];
-  } else {
-    json.type = "null";
-  }
-};
 var neverProcessor = (_schema, _ctx, json, _params) => {
   json.not = {};
 };
@@ -7034,9 +6670,6 @@ function int3(params) {
 function boolean3(params) {
   return _boolean(ZodBoolean, params);
 }
-function _null3(params) {
-  return _null2(ZodNull, params);
-}
 function unknown() {
   return _unknown(ZodUnknown);
 }
@@ -7160,9 +6793,6 @@ function readonly(innerType) {
     innerType
   });
 }
-function custom(fn, _params) {
-  return _custom(ZodCustom, fn ?? (() => true), _params);
-}
 function refine(fn, _params = {}) {
   return _refine(ZodCustom, fn, _params);
 }
@@ -7199,7 +6829,6 @@ var ZodJWT;
 var ZodNumber;
 var ZodNumberFormat;
 var ZodBoolean;
-var ZodNull;
 var ZodUnknown;
 var ZodNever;
 var ZodArray;
@@ -7707,11 +7336,6 @@ var init_schemas2 = __esm(() => {
     ZodType.init(inst, def);
     inst._zod.processJSONSchema = (ctx, json, params) => booleanProcessor(inst, ctx, json, params);
   });
-  ZodNull = /* @__PURE__ */ $constructor("ZodNull", (inst, def) => {
-    $ZodNull.init(inst, def);
-    ZodType.init(inst, def);
-    inst._zod.processJSONSchema = (ctx, json, params) => nullProcessor(inst, ctx, json, params);
-  });
   ZodUnknown = /* @__PURE__ */ $constructor("ZodUnknown", (inst, def) => {
     $ZodUnknown.init(inst, def);
     ZodType.init(inst, def);
@@ -8164,7 +7788,7 @@ var init_issue_payload_schema = __esm(() => {
       projectId: {
         required: true,
         type: "string",
-        description: "Target project; must be a registered catalog project",
+        description: "Target project; must be a registered collaboration project",
         nonblankWhenPresent: true
       },
       reason: { required: true, type: "string", description: "Reason for moving the issue; nonblank", nonblankWhenPresent: true }
@@ -8310,18 +7934,217 @@ var init_issue_payload_schema = __esm(() => {
     ]
   };
 });
+var STORE_ROOT_KINDS;
+var init_store_roots = __esm(() => {
+  init_git_probe();
+  init_path();
+  init_store_db();
+  STORE_ROOT_KINDS = {
+    repository: true,
+    harness: true,
+    plans: true,
+    iterations: true,
+    specs: true,
+    knowledge: true,
+    projects: true
+  };
+});
+var init_activation_provisioning = __esm(() => {
+  init_core();
+});
+var LEGACY_ISSUE_KIND = "review-obligation";
+var StoreMigrationError;
+var MIGRATION_VOCABULARY;
+var LEGACY_REQUIRED_FIELDS;
+var HISTORY_ONLY_ABSENT_FIELDS;
+var init_store_migrate = __esm(() => {
+  init_collaboration_identity();
+  init_collaboration_store();
+  init_path();
+  init_store_db();
+  init_issue();
+  init_status();
+  StoreMigrationError = class StoreMigrationError extends Error {
+    code;
+    constructor(code, message) {
+      super(`[${code}] ${message}`);
+      this.name = "StoreMigrationError";
+      this.code = code;
+    }
+  };
+  MIGRATION_VOCABULARY = {
+    lifecycle: {
+      open: "open",
+      resolved: "resolved",
+      waived: "waived",
+      "wont-fix": "waived",
+      superseded: "superseded",
+      duplicate: "duplicate"
+    },
+    severity: {
+      critical: "critical",
+      high: "high",
+      medium: "medium",
+      low: "low",
+      warning: "low",
+      nit: "nit"
+    },
+    kind: LEGACY_ISSUE_KIND
+  };
+  LEGACY_REQUIRED_FIELDS = [
+    "id",
+    "title",
+    "severity",
+    "source",
+    "scope",
+    "decision",
+    "owner",
+    "target",
+    "tracking"
+  ];
+  HISTORY_ONLY_ABSENT_FIELDS = ["tracking", "target"];
+});
+var StoreActivationError;
+var DECLINE_KEYS;
+var EFFECT_KEYS;
+var COMPOSITE_LEDGER_SCHEMA;
+var CONSUMER_KINDS;
+var DISPOSITIONS;
+var SESSION_STATES;
+var CUTOVER_HANDLE_KINDS;
+var init_store_activation = __esm(() => {
+  init_store_roots();
+  init_collaboration_identity();
+  init_collaboration_store();
+  init_core();
+  init_activation_provisioning();
+  init_store_migrate();
+  init_store_db();
+  StoreActivationError = class StoreActivationError extends Error {
+    code;
+    constructor(code, message) {
+      super(`[${code}] ${message}`);
+      this.name = "StoreActivationError";
+      this.code = code;
+    }
+  };
+  DECLINE_KEYS = ["at", "code", "details", "message"];
+  EFFECT_KEYS = ["acknowledgedAt", "receipt"];
+  COMPOSITE_LEDGER_SCHEMA = MIGRATIONS[0].version;
+  CONSUMER_KINDS = { cli: true, "host-plugin": true, hook: true, coordinator: true };
+  DISPOSITIONS = {
+    reloaded: true,
+    upgraded: true,
+    "excluded:not-this-control-root": true,
+    "excluded:no-store-access": true,
+    "excluded:superseded-binary": true
+  };
+  SESSION_STATES = { stopped: true, reloaded: true };
+  CUTOVER_HANDLE_KINDS = {
+    process: true,
+    session: true,
+    host: true,
+    consumer: true
+  };
+});
 var SOURCE_SCHEMA_FLOOR;
 var LIVE_SESSION_STATES;
 var LEDGER_COLUMNS;
+var SOURCE_PROJECT_COLUMNS;
 var init_collaboration_cutover = __esm(() => {
   init_collaboration_identity();
   init_collaboration_store();
   init_store_db();
   init_core();
   init_store_activation();
-  SOURCE_SCHEMA_FLOOR = MIGRATIONS.find((migration) => migration.name === "milestone-effort-sessions").version;
+  SOURCE_SCHEMA_FLOOR = MIGRATIONS[MIGRATIONS.length - 1].version;
   LIVE_SESSION_STATES = { active: true, suspended: true };
   LEDGER_COLUMNS = ["operation_id", "request_hash", "result_json", "committed_at"];
+  SOURCE_PROJECT_COLUMNS = [
+    "id",
+    "title",
+    "description",
+    "relative_path",
+    "lifecycle",
+    "revision",
+    "registered_at",
+    "updated_at",
+    "source_hash"
+  ];
+});
+var PLAN_OPERATION_SEMANTICS;
+var WORKFLOW_OPERATION_SEMANTICS;
+var init_recovery_intent = __esm(() => {
+  init_coordination_write();
+  PLAN_OPERATION_SEMANTICS = {
+    prepare: ["planId", "operation.kind", "operation.config"],
+    progress: ["planId", "operation.kind", "operation.progress"],
+    "residual-add": ["planId", "operation.kind", "operation.entries"],
+    "residual-close": [
+      "planId",
+      "operation.kind",
+      "operation.issueId",
+      "operation.disposition",
+      "operation.evidence",
+      "operation.expectedIssueRevision"
+    ],
+    complete: ["planId", "operation.kind", "operation.evidence", "operation.delivery"]
+  };
+  WORKFLOW_OPERATION_SEMANTICS = {
+    phase: ["workflowId", "operation.kind", "operation.phase", "operation.compassPath"],
+    lifecycle: ["workflowId", "operation.kind", "operation.status", "operation.reason"],
+    "execution-policy": ["workflowId", "operation.kind", "operation.policy"],
+    "delivery-worktree": ["workflowId", "operation.kind", "operation.path"],
+    delivery: ["workflowId", "operation.kind", "operation.delivery"],
+    "delivery-anchors": ["workflowId", "operation.kind", "operation.branch", "operation.reason"],
+    "compass-ref": ["workflowId", "operation.kind", "operation.compassPath", "operation.reason"]
+  };
+});
+var ExecutionError;
+var KIND_KEY_LENGTHS;
+var STORE_UUID_RE;
+var DECIMAL_RE;
+var BASE64URL_RE;
+var TOKEN_KEY_DECODER;
+var ownedTransactions;
+var OPERATION_ID_RE;
+var EXECUTION_SESSION_STATES;
+var init_execution_store = __esm(() => {
+  init_coordination();
+  init_coordination_write();
+  init_coordination_transitions();
+  init_path();
+  init_recovery_intent();
+  init_status();
+  init_store_activation();
+  init_activation_provisioning();
+  init_store_db();
+  init_workflow();
+  ExecutionError = class ExecutionError extends Error {
+    code;
+    details;
+    constructor(code, message, details) {
+      super(`[${code}] ${message}`);
+      this.name = "ExecutionError";
+      this.code = code;
+      this.details = details;
+    }
+  };
+  KIND_KEY_LENGTHS = {
+    root: 0,
+    workflow: 1,
+    plan: 2,
+    session: 3,
+    "integration-lease": 1,
+    input: 2
+  };
+  STORE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  DECIMAL_RE = /^(0|[1-9][0-9]*)$/;
+  BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+  TOKEN_KEY_DECODER = new TextDecoder("utf-8", { fatal: true });
+  ownedTransactions = new AsyncLocalStorage2;
+  OPERATION_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+  EXECUTION_SESSION_STATES = ["active", "suspended", "revoked"];
 });
 var UUID;
 var ISSUE_COLUMNS;
@@ -8348,8 +8171,6 @@ var CREDENTIAL_SHAPE;
 var AUTHORIZATION_HEADER;
 var CREDENTIAL_ASSIGNMENT;
 var NEGATIVE_OUTCOME_CODES;
-var CATALOG_KINDS;
-var CATALOG_RELATIONS;
 var MSTAR_FIELD_KEYS;
 var OCCURRENCE_KEYS;
 var TRANSITION_KEYS;
@@ -8371,7 +8192,6 @@ var RECONCILE_OUTCOME_KINDS;
 var ISSUE_HISTORY_KEYS;
 var init_collaboration_remote = __esm(() => {
   init_collaboration_store();
-  init_catalog();
   init_issue();
   init_issue_payload_schema();
   init_collaboration_identity();
@@ -8400,15 +8220,6 @@ var init_collaboration_remote = __esm(() => {
     revoked: "remote.revoked",
     "unsafe-fidelity": "remote.unsafe-fidelity"
   };
-  CATALOG_KINDS = ["project", "iteration", "plan", "document"];
-  CATALOG_RELATIONS = [
-    "belongs-to",
-    "documents",
-    "spec-ref",
-    "knowledge-ref",
-    "derived-from",
-    "supersedes"
-  ];
   MSTAR_FIELD_KEYS = [
     "title",
     "kind",
@@ -8596,6 +8407,398 @@ var init_milestone_store = __esm(() => {
   OTHER_RETIRED_DISPOSITION_SQL = TERMINAL_DISPOSITIONS.filter((value) => value !== "resolved").map((value) => `'${value}'`).join(",");
   MILESTONE_TRANSITIONS = { planned: ["planned", "active", "dropped"], active: ["active", "planned", "delivered", "dropped"], delivered: ["delivered", "active"], dropped: ["dropped", "active"] };
 });
+var gitObjectId;
+var providerId2;
+var rfc3339;
+var sha256Digest;
+var issueRef;
+var providerScope;
+var providerIssueIdentity;
+var scopeCapabilities;
+var scopeOutcome2;
+var scopeCheck2;
+var mstarSubjectFields;
+var occurrenceRecord;
+var closureEvidence;
+var importedRecordSpellings;
+var importedRecord2;
+var transitionRecord;
+var relationRecord;
+var provenanceKinds2;
+var provenanceRecord2;
+var projectMoveRecord;
+var subjectHistory;
+var issueSubject;
+var portableSubject;
+var remoteIssue2;
+var milestoneDocument;
+var projectIdentityDocument;
+var projectDocument;
+var snapshotProjectDocument;
+var remoteSnapshotSchema;
+var frozenEvent2;
+var remoteBindDocumentSchema;
+var remoteObserveDocumentSchema;
+var remoteAdoptionDocumentSchema;
+var confirmedOutcome;
+var unconfirmedOutcome;
+var conflictOutcome;
+var notSentOutcome;
+var receiptEnvelopeFields;
+var remoteReceiptDocumentSchema;
+var remoteReconcileDocumentSchema;
+var migrationIssueDocument;
+var remoteMigrationManifestSchema;
+var remoteBatchReceiptDocumentSchema;
+var remoteResolutionDocumentSchema;
+var remoteForkObservationDocumentSchema;
+var moveHandoffDocumentSchema;
+var init_remote_documents = __esm(() => {
+  init_issue();
+  init_zod();
+  gitObjectId = string5().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
+  providerId2 = string5().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
+  rfc3339 = string5().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
+  sha256Digest = string5().regex(/^[0-9a-f]{64}$/, "a canonical lowercase SHA-256 digest");
+  issueRef = string5().regex(/^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a portable mstar:issue:<uuid> reference");
+  providerScope = object({
+    provider: literal("linear"),
+    workspaceId: providerId2,
+    teamId: providerId2,
+    projectId: providerId2
+  }).strict();
+  providerIssueIdentity = providerScope.extend({ issueId: providerId2 });
+  scopeCapabilities = object({
+    fullRead: boolean3(),
+    appendOnly: boolean3(),
+    exactLookup: boolean3(),
+    fieldFidelity: boolean3(),
+    privateAudience: boolean3()
+  }).strict();
+  scopeOutcome2 = union([
+    object({
+      kind: literal("verified"),
+      readerId: string5(),
+      writerId: string5().nullable(),
+      capabilities: scopeCapabilities
+    }).strict(),
+    object({ kind: _enum(["unavailable", "scope-mismatch", "denied", "revoked", "unsafe-fidelity"]) }).strict()
+  ]);
+  scopeCheck2 = object({
+    projectId: string5(),
+    scope: providerScope,
+    journalIssueId: providerId2,
+    checkedAt: rfc3339,
+    outcome: scopeOutcome2
+  }).strict();
+  mstarSubjectFields = object({
+    title: string5(),
+    kind: _enum(ISSUE_KINDS),
+    severity: _enum(ISSUE_SEVERITIES),
+    disposition: _enum(ISSUE_DISPOSITIONS),
+    impact: string5(),
+    acceptance: string5(),
+    owner: string5().nullish(),
+    registeredAt: rfc3339.nullish(),
+    closedAt: rfc3339.nullish(),
+    closureNote: string5().nullish(),
+    createdAt: rfc3339,
+    updatedAt: rfc3339,
+    revision: number3().int().positive(),
+    milestoneId: string5().nullish()
+  }).strict();
+  occurrenceRecord = object({
+    eventId: providerId2.describe("the history row's stable event UUID"),
+    occurrenceKey: string5(),
+    sourceKind: string5(),
+    sourceIdentity: string5(),
+    rootCauseKey: string5(),
+    acceptanceKey: string5(),
+    location: string5(),
+    observedBehavior: string5(),
+    evidence: array(string5()),
+    discoveredAt: rfc3339.nullish(),
+    recordedAt: rfc3339,
+    imported: boolean3()
+  }).strict();
+  closureEvidence = object({
+    reason: string5().nullish(),
+    scope: string5().nullish(),
+    references: array(string5()).optional(),
+    canonicalIssueId: string5().nullish(),
+    alignmentRef: string5().nullish()
+  }).strict();
+  importedRecordSpellings = [
+    "legacyId",
+    "id",
+    "title",
+    "severity",
+    "source",
+    "scope",
+    "decision",
+    "owner",
+    "target",
+    "tracking",
+    "detailDoc",
+    "detail_doc",
+    "lifecycle",
+    "closedAt",
+    "closed_at",
+    "closureNote",
+    "closure_note",
+    "closureEvidence",
+    "closure_evidence",
+    "supersededBy",
+    "superseded_by",
+    "sourcePlan",
+    "source_plan",
+    "registeredAt",
+    "registered_at"
+  ];
+  importedRecord2 = object(Object.fromEntries(importedRecordSpellings.map((key) => [key, string5().nullish()]))).strict().refine((record) => Object.keys(record).length > 0, "must carry the imported record's business fields").describe("the reviewed portable legacy register row: one spelling per field, and at least one field");
+  transitionRecord = object({
+    eventId: providerId2.describe("the history row's stable event UUID"),
+    fromDisposition: _enum(ISSUE_DISPOSITIONS),
+    toDisposition: _enum(ISSUE_DISPOSITIONS),
+    actor: string5().nullish(),
+    occurredAt: rfc3339.nullish(),
+    recordedAt: rfc3339,
+    reason: string5(),
+    evidence: union([closureEvidence, importedRecord2]).describe("the closure document normally; the reviewed legacy register row when imported is true"),
+    issueRevision: number3().int().nonnegative(),
+    imported: boolean3()
+  }).strict().refine((row) => (row.imported ? importedRecord2 : closureEvidence).safeParse(row.evidence).success, {
+    path: ["evidence"],
+    message: "must be the closure document, or the reviewed legacy register row with at least one business field when imported is true"
+  });
+  relationRecord = object({
+    relation: _enum(ISSUE_RELATIONS),
+    target: issueRef
+  }).strict();
+  provenanceKinds2 = [...ISSUE_PROVENANCE_KINDS, "capture", "migration"];
+  provenanceRecord2 = object({
+    eventId: providerId2.describe("the history row's stable event UUID"),
+    kind: _enum(provenanceKinds2),
+    target: string5(),
+    sourceHash: sha256Digest,
+    origin: _enum(["scoped", "unscoped"]),
+    legacyProject: string5().nullish(),
+    legacyBucket: string5().nullish(),
+    legacyEntryId: string5().nullish(),
+    legacyJson: string5().nullish().describe("the legacy row's JSON text; mutually exclusive with legacyRecord"),
+    legacyRecord: importedRecord2.nullish(),
+    importedAt: rfc3339.nullish()
+  }).strict();
+  projectMoveRecord = object({
+    eventId: providerId2.describe("the history row's stable event UUID"),
+    fromProject: string5(),
+    toProject: string5(),
+    actor: string5(),
+    reason: string5(),
+    occurredAt: rfc3339,
+    recordedAt: rfc3339.nullish().describe("null only for a row a 5.0.1 build froze without it"),
+    issueRevision: number3().int().nonnegative()
+  }).strict();
+  subjectHistory = {
+    occurrences: array(occurrenceRecord),
+    transitions: array(transitionRecord),
+    relations: array(relationRecord),
+    provenance: array(provenanceRecord2),
+    projectMoves: array(projectMoveRecord)
+  };
+  issueSubject = object({ fields: mstarSubjectFields, ...subjectHistory }).strict();
+  portableSubject = object({ issueRef, head: array(sha256Digest), fields: mstarSubjectFields, ...subjectHistory }).strict().describe("the complete portable subject the snapshot carries");
+  remoteIssue2 = object({
+    identity: providerIssueIdentity,
+    nativeTitle: string5(),
+    nativeStatus: string5(),
+    providerUpdatedAt: rfc3339,
+    mstar: portableSubject.nullable()
+  }).strict();
+  milestoneDocument = object({
+    milestoneId: string5(),
+    name: string5(),
+    effortSessions: number3().int().min(1).nullable().describe("null or an integer of at least 1 (a count of standard sessions)"),
+    status: _enum(["planned", "active", "delivered", "dropped"]),
+    ordinal: number3().int().nonnegative(),
+    revision: number3().int().positive(),
+    createdAt: rfc3339,
+    updatedAt: rfc3339
+  }).strict();
+  projectIdentityDocument = object({
+    title: string5(),
+    description: string5().nullable(),
+    lifecycle: _enum(["active", "archived", "superseded"])
+  }).strict();
+  projectDocument = object({
+    projectId: string5(),
+    milestones: array(milestoneDocument)
+  }).strict();
+  snapshotProjectDocument = projectDocument.extend({ identity: projectIdentityDocument }).strict();
+  remoteSnapshotSchema = object({
+    asOf: rfc3339,
+    coverage: union([
+      object({ kind: literal("complete") }).strict(),
+      object({
+        kind: literal("partial"),
+        stream: _enum(["issues", "comments", "journal"]),
+        nextCursor: string5().nullable(),
+        code: string5()
+      }).strict()
+    ]),
+    project: snapshotProjectDocument.extend({ head: array(sha256Digest).nullable(), binding: providerScope }).strict(),
+    issues: array(remoteIssue2)
+  }).strict();
+  frozenEvent2 = object({
+    version: literal(1),
+    repoKey: string5(),
+    projectId: string5(),
+    operationId: providerId2,
+    parents: array(sha256Digest).describe("sorted unique content digests of the heads this event replaces"),
+    change: union([
+      object({ kind: literal("project-replace"), project: projectDocument }).strict(),
+      object({
+        kind: _enum(["issue-create", "issue-adopt", "issue-replace"]),
+        issueRef,
+        mstar: issueSubject
+      }).strict()
+    ])
+  }).strict();
+  remoteBindDocumentSchema = object({
+    version: literal(1),
+    selectorCommit: gitObjectId,
+    generation: number3().int().positive(),
+    checks: array(scopeCheck2)
+  }).strict();
+  remoteObserveDocumentSchema = object({
+    version: literal(1),
+    selectorCommit: gitObjectId,
+    generation: number3().int().positive(),
+    check: scopeCheck2,
+    expectRevision: number3().int().nonnegative(),
+    snapshot: remoteSnapshotSchema.nullable()
+  }).strict();
+  remoteAdoptionDocumentSchema = union([
+    object({
+      version: literal(1),
+      kind: literal("new"),
+      capture: object({
+        kind: _enum(ISSUE_KINDS),
+        severity: _enum(ISSUE_SEVERITIES),
+        impact: string5(),
+        acceptance: string5(),
+        owner: string5().optional(),
+        sourceIdentity: string5(),
+        rootCauseKey: string5(),
+        acceptanceKey: string5(),
+        occurrenceKey: string5(),
+        sourceKind: string5(),
+        location: string5(),
+        observedBehavior: string5(),
+        evidence: array(string5()),
+        discoveredAt: string5()
+      }).strict()
+    }).strict(),
+    object({
+      version: literal(1),
+      kind: literal("retain"),
+      sourceIssue: object({ issueRef, fields: mstarSubjectFields, ...subjectHistory }).strict().describe("the reviewed complete MStar subject (no head: that is an event-chain fact)")
+    }).strict()
+  ]);
+  confirmedOutcome = object({ kind: literal("confirmed"), identity: providerIssueIdentity, recordId: providerId2, event: frozenEvent2 }).strict();
+  unconfirmedOutcome = object({ kind: literal("unconfirmed"), reason: _enum(["no-response", "not-found", "ambiguous", "provider-unavailable"]) }).strict();
+  conflictOutcome = object({
+    kind: literal("conflict"),
+    expectedHeads: array(sha256Digest),
+    observedHeads: array(sha256Digest),
+    observedRecords: array(object({ identity: providerIssueIdentity, recordId: providerId2, event: frozenEvent2 }).strict())
+  }).strict();
+  notSentOutcome = object({ kind: literal("not-sent"), code: string5() }).strict();
+  receiptEnvelopeFields = {
+    version: literal(1),
+    selectorCommit: gitObjectId,
+    generation: number3().int().positive(),
+    projectId: string5(),
+    operationId: providerId2,
+    attemptId: providerId2,
+    requestHash: sha256Digest,
+    observedAt: rfc3339
+  };
+  remoteReceiptDocumentSchema = object({
+    ...receiptEnvelopeFields,
+    outcome: union([confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome])
+  }).strict();
+  remoteReconcileDocumentSchema = object({
+    ...receiptEnvelopeFields,
+    outcome: union([confirmedOutcome, unconfirmedOutcome, conflictOutcome])
+  }).strict();
+  migrationIssueDocument = object({ issueRef, fields: mstarSubjectFields, ...subjectHistory }).strict().describe("one issue as the provider journal carries it: identity, preserved fields and all five history members");
+  remoteMigrationManifestSchema = object({
+    version: literal(1),
+    migrationId: providerId2,
+    projectId: string5(),
+    source: object({
+      repoKey: string5(),
+      storeId: string5(),
+      epoch: number3().int().positive(),
+      revision: number3().int().nonnegative().describe("the lane revision this one snapshot read")
+    }).strict(),
+    milestones: array(milestoneDocument),
+    issues: array(migrationIssueDocument)
+  }).strict();
+  remoteBatchReceiptDocumentSchema = object({
+    version: literal(1),
+    batchId: providerId2,
+    attemptId: providerId2,
+    receipts: array(remoteReceiptDocumentSchema).min(1)
+  }).strict();
+  remoteResolutionDocumentSchema = object({
+    operationId: providerId2,
+    operator: string5(),
+    reason: string5(),
+    event: frozenEvent2.describe("the replacement event in the frozen event's own shape, with a NEW operation id and parents citing every fork head")
+  }).strict();
+  remoteForkObservationDocumentSchema = object({
+    version: literal(1),
+    selectorCommit: gitObjectId,
+    generation: number3().int().positive(),
+    projectId: string5(),
+    conflictOperationId: providerId2,
+    asOf: rfc3339,
+    coverage: literal("complete"),
+    heads: array(object({ recordId: providerId2, issueRef, head: sha256Digest }).strict()).min(1)
+  }).strict();
+  moveHandoffDocumentSchema = object({
+    version: literal(1),
+    phase: _enum(["request", "staged", "switch", "admission"]),
+    route: _enum(["local-local", "local-remote", "remote-local", "remote-unknown"]),
+    operationId: providerId2,
+    issueRef,
+    sourceAuthority: string5(),
+    destinationAuthority: string5(),
+    destinationProject: string5(),
+    actor: string5(),
+    reason: string5(),
+    payloadJson: string5(),
+    payloadDigest: sha256Digest,
+    stagedCounts: string5(),
+    sourceStoreId: string5(),
+    sourceEpoch: number3().int().positive(),
+    sourceIssueId: string5().nullable(),
+    destinationIssueId: providerId2.nullable(),
+    confirmation: object({
+      operationId: providerId2,
+      providerIssueId: providerId2,
+      counts: object({
+        occurrences: number3().int().nonnegative(),
+        issueTransitions: number3().int().nonnegative(),
+        provenance: number3().int().nonnegative(),
+        relations: number3().int().nonnegative(),
+        issueProjectMoves: number3().int().nonnegative()
+      }).strict()
+    }).strict().nullable()
+  }).strict();
+});
 var PROVIDER_ISSUE_ID;
 var SEVERITY_RANK;
 var TERMINAL;
@@ -8606,6 +8809,7 @@ var init_collaboration_remote_read = __esm(() => {
   init_collaboration_remote();
   init_issue();
   init_milestone_store();
+  init_remote_documents();
   init_store_db();
   PROVIDER_ISSUE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   SEVERITY_RANK = { critical: 5, high: 4, medium: 3, low: 2, nit: 1 };
@@ -8721,24 +8925,24 @@ var init_persist_payload_schemas = __esm(() => {
 function residualLifecycles() {
   return ISSUE_DISPOSITIONS;
 }
-function violation5(severity, code, message, fix) {
+function violation4(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
 }
 function validateNonEmptyString(violations, value, field, missingCode, invalidCode) {
   if (value === undefined) {
-    violations.push(violation5("high", missingCode, `missing required field: ${field}`));
+    violations.push(violation4("high", missingCode, `missing required field: ${field}`));
   } else if (typeof value !== "string" || value.trim() === "") {
-    violations.push(violation5("medium", invalidCode, `${field} must be a non-empty string`));
+    violations.push(violation4("medium", invalidCode, `${field} must be a non-empty string`));
   }
 }
 function validatePlanRow(row) {
   const violations = [];
   if (!isPlainObject(row)) {
-    return { ok: false, violations: [violation5("high", "status.plan-row.invalid", "plan row must be an object")] };
+    return { ok: false, violations: [violation4("high", "status.plan-row.invalid", "plan row must be an object")] };
   }
   const { id, plan_id: planId, title, file, status, metadata } = row;
   if (id === undefined && planId === undefined) {
-    violations.push(violation5("high", "status.plan-row.missing-id", "missing required field: id (or legacy plan_id)"));
+    violations.push(violation4("high", "status.plan-row.missing-id", "missing required field: id (or legacy plan_id)"));
   } else {
     if (id !== undefined) {
       validateNonEmptyString(violations, id, "id", "status.plan-row.missing-id", "status.plan-row.invalid-id");
@@ -8747,25 +8951,25 @@ function validatePlanRow(row) {
       validateNonEmptyString(violations, planId, "plan_id", "status.plan-row.missing-plan-id", "status.plan-row.invalid-plan-id");
     }
     if (id !== undefined && planId !== undefined && id !== planId) {
-      violations.push(violation5("medium", "status.plan-row.dual-id", "row has both id and plan_id with different values — write one canonical key (prefer id)"));
+      violations.push(violation4("medium", "status.plan-row.dual-id", "row has both id and plan_id with different values — write one canonical key (prefer id)"));
     }
   }
   validateNonEmptyString(violations, title, "title", "status.plan-row.missing-title", "status.plan-row.invalid-title");
   validateNonEmptyString(violations, file, "file", "status.plan-row.missing-file", "status.plan-row.invalid-file");
   if (status === undefined) {
-    violations.push(violation5("high", "status.plan-row.missing-status", "missing required field: status"));
+    violations.push(violation4("high", "status.plan-row.missing-status", "missing required field: status"));
   } else if (typeof status !== "string" || !PLAN_STATUSES.includes(status)) {
-    violations.push(violation5("medium", "status.plan-row.invalid-status", `status must be one of ${PLAN_STATUSES.join(" | ")} — got ${JSON.stringify(status)}`));
+    violations.push(violation4("medium", "status.plan-row.invalid-status", `status must be one of ${PLAN_STATUSES.join(" | ")} — got ${JSON.stringify(status)}`));
   }
   if (metadata !== undefined && !isPlainObject(metadata)) {
-    violations.push(violation5("medium", "status.plan-row.invalid-metadata", "metadata must be an object"));
+    violations.push(violation4("medium", "status.plan-row.invalid-metadata", "metadata must be an object"));
   }
   return { ok: violations.length === 0, violations };
 }
 function validateResidual(entry) {
   const violations = [];
   if (!isPlainObject(entry)) {
-    return { ok: false, violations: [violation5("high", "status.residual.invalid", "residual entry must be an object")] };
+    return { ok: false, violations: [violation4("high", "status.residual.invalid", "residual entry must be an object")] };
   }
   const { id, title, severity, source, scope, decision, owner, target, tracking, detail_doc, lifecycle, closed_at } = entry;
   validateNonEmptyString(violations, id, "id", "status.residual.missing-id", "status.residual.invalid-id");
@@ -8774,42 +8978,42 @@ function validateResidual(entry) {
   validateNonEmptyString(violations, scope, "scope", "status.residual.missing-scope", "status.residual.invalid-scope");
   validateNonEmptyString(violations, owner, "owner", "status.residual.missing-owner", "status.residual.invalid-owner");
   if (severity === undefined) {
-    violations.push(violation5("high", "status.residual.missing-severity", "missing required field: severity"));
+    violations.push(violation4("high", "status.residual.missing-severity", "missing required field: severity"));
   } else if (typeof severity !== "string" || !SEVERITY_ORDER.includes(severity) && severity !== "warning") {
-    violations.push(violation5("medium", "status.residual.invalid-severity", `severity must be one of ${SEVERITY_ORDER.join(" | ")} — got ${JSON.stringify(severity)}`));
+    violations.push(violation4("medium", "status.residual.invalid-severity", `severity must be one of ${SEVERITY_ORDER.join(" | ")} — got ${JSON.stringify(severity)}`));
   } else if (severity === "warning") {
-    violations.push(violation5("low", "status.residual.legacy-warning", `severity "warning" is legacy — forbidden on new entries; read paths normalize it to "low"`, `use "low" (normalizeSeverity maps 'warning' → 'low')`));
+    violations.push(violation4("low", "status.residual.legacy-warning", `severity "warning" is legacy — forbidden on new entries; read paths normalize it to "low"`, `use "low" (normalizeSeverity maps 'warning' → 'low')`));
   }
   if (decision === undefined) {
-    violations.push(violation5("high", "status.residual.missing-decision", "missing required field: decision"));
+    violations.push(violation4("high", "status.residual.missing-decision", "missing required field: decision"));
   } else if (typeof decision !== "string" || !RESIDUAL_DECISIONS.includes(decision)) {
-    violations.push(violation5("medium", "status.residual.invalid-decision", `decision must be one of ${RESIDUAL_DECISIONS.join(" | ")} — got ${JSON.stringify(decision)}`));
+    violations.push(violation4("medium", "status.residual.invalid-decision", `decision must be one of ${RESIDUAL_DECISIONS.join(" | ")} — got ${JSON.stringify(decision)}`));
   }
   if (target === undefined) {
-    violations.push(violation5("high", "status.residual.missing-target", "missing required field: target"));
+    violations.push(violation4("high", "status.residual.missing-target", "missing required field: target"));
   } else if (typeof target !== "string" && target !== null) {
-    violations.push(violation5("medium", "status.residual.invalid-target", "target must be a string or null"));
+    violations.push(violation4("medium", "status.residual.invalid-target", "target must be a string or null"));
   }
   if (tracking === undefined) {
-    violations.push(violation5("high", "status.residual.missing-tracking", "missing required field: tracking"));
+    violations.push(violation4("high", "status.residual.missing-tracking", "missing required field: tracking"));
   } else if (typeof tracking !== "string" && tracking !== null) {
-    violations.push(violation5("medium", "status.residual.invalid-tracking", "tracking must be a string or null"));
+    violations.push(violation4("medium", "status.residual.invalid-tracking", "tracking must be a string or null"));
   }
   if (detail_doc !== undefined && typeof detail_doc !== "string" && detail_doc !== null) {
-    violations.push(violation5("medium", "status.residual.invalid-detail-doc", "detail_doc must be a string or null"));
+    violations.push(violation4("medium", "status.residual.invalid-detail-doc", "detail_doc must be a string or null"));
   }
-  if (closed_at !== undefined && (typeof closed_at !== "string" || !DATE_RE2.test(closed_at))) {
-    violations.push(violation5("medium", "status.residual.invalid-closed-at", "closed_at must be YYYY-MM-DD"));
+  if (closed_at !== undefined && (typeof closed_at !== "string" || !DATE_RE.test(closed_at))) {
+    violations.push(violation4("medium", "status.residual.invalid-closed-at", "closed_at must be YYYY-MM-DD"));
   }
   if (lifecycle !== undefined) {
     if (typeof lifecycle !== "string" || !residualLifecycles().includes(lifecycle)) {
-      violations.push(violation5("medium", "status.residual.invalid-lifecycle", `lifecycle must be one of ${residualLifecycles().join(" | ")} — got ${JSON.stringify(lifecycle)}`));
+      violations.push(violation4("medium", "status.residual.invalid-lifecycle", `lifecycle must be one of ${residualLifecycles().join(" | ")} — got ${JSON.stringify(lifecycle)}`));
     } else if (lifecycle !== "open") {
       if (closed_at === undefined) {
-        violations.push(violation5("high", "status.residual.closed-missing-closed-at", `lifecycle "${lifecycle}" requires closed_at (YYYY-MM-DD)`, 'set closed_at (e.g. "2026-08-08")'));
+        violations.push(violation4("high", "status.residual.closed-missing-closed-at", `lifecycle "${lifecycle}" requires closed_at (YYYY-MM-DD)`, 'set closed_at (e.g. "2026-08-08")'));
       }
       if (entry.closure_note === undefined) {
-        violations.push(violation5("medium", "status.residual.closed-missing-closure-note", `lifecycle "${lifecycle}" requires closure_note (what changed; how verified)`, "add closure_note explaining the close"));
+        violations.push(violation4("medium", "status.residual.closed-missing-closure-note", `lifecycle "${lifecycle}" requires closure_note (what changed; how verified)`, "add closure_note explaining the close"));
       }
     }
   }
@@ -8827,22 +9031,22 @@ function validateWorkflowEntry(entry) {
   if (!isPlainObject(entry)) {
     return {
       ok: false,
-      violations: [violation5("high", "status.workflow.invalid", "workflow entry must be an object")]
+      violations: [violation4("high", "status.workflow.invalid", "workflow entry must be an object")]
     };
   }
   validateNonEmptyString(violations, entry.id, "id", "status.workflow.missing-id", "status.workflow.invalid-id");
   if (entry.type === undefined) {
-    violations.push(violation5("high", "status.workflow.missing-type", "missing required field: type"));
+    violations.push(violation4("high", "status.workflow.missing-type", "missing required field: type"));
   } else if (typeof entry.type !== "string" || !WORKFLOW_LIFECYCLE_TYPES.includes(entry.type)) {
-    violations.push(violation5("medium", "status.workflow.invalid-type", `type must be one of ${WORKFLOW_LIFECYCLE_TYPES.join(" | ")} — got ${JSON.stringify(entry.type)}`));
+    violations.push(violation4("medium", "status.workflow.invalid-type", `type must be one of ${WORKFLOW_LIFECYCLE_TYPES.join(" | ")} — got ${JSON.stringify(entry.type)}`));
   }
   validateNonEmptyString(violations, entry.started_at, "started_at", "status.workflow.missing-started-at", "status.workflow.invalid-started-at");
   if (entry.dir === undefined) {
-    violations.push(violation5("high", "status.workflow.missing-dir", "missing required field: dir"));
+    violations.push(violation4("high", "status.workflow.missing-dir", "missing required field: dir"));
   } else if (typeof entry.dir !== "string" || entry.dir.trim() === "") {
-    violations.push(violation5("medium", "status.workflow.invalid-dir", "dir must be a non-empty string"));
+    violations.push(violation4("medium", "status.workflow.invalid-dir", "dir must be a non-empty string"));
   } else if (!isHarnessRelativePath(entry.dir)) {
-    violations.push(violation5("medium", "status.workflow.invalid-dir", `dir must be a harness-relative path (no absolute paths, no ".." segments) — got ${JSON.stringify(entry.dir)}`));
+    violations.push(violation4("medium", "status.workflow.invalid-dir", `dir must be a harness-relative path (no absolute paths, no ".." segments) — got ${JSON.stringify(entry.dir)}`));
   }
   return { ok: violations.length === 0, violations };
 }
@@ -8852,25 +9056,25 @@ function validateStatusV2(docOrPath, opts = {}) {
   if (typeof docOrPath === "string") {
     try {
       doc = readJson(docOrPath);
-      harnessDir = dirname14(resolve14(docOrPath));
+      harnessDir = dirname15(resolve13(docOrPath));
     } catch (error) {
       return {
         ok: false,
-        violations: [violation5("high", "status.invalid-json", error.message)]
+        violations: [violation4("high", "status.invalid-json", error.message)]
       };
     }
   } else {
     doc = docOrPath;
   }
   if (!isPlainObject(doc)) {
-    return { ok: false, violations: [violation5("high", "status.invalid-doc", "status document must be an object")] };
+    return { ok: false, violations: [violation4("high", "status.invalid-doc", "status document must be an object")] };
   }
   const upgrade = `mstar store upgrade --operator <name> --harness ${harnessDir === undefined ? "<control-root>" : `'${harnessDir.replace(/'/g, "'\\''")}'`}`;
   if (doc.version !== 2) {
     return {
       ok: false,
       violations: [
-        violation5("high", "status.migration-required", `status.json schema version 2 required — got ${JSON.stringify(doc.version)} (v1 or unknown version); import legacy state with \`${upgrade}\``, `run \`${upgrade}\``)
+        violation4("high", "status.migration-required", `status.json schema version 2 required — got ${JSON.stringify(doc.version)} (v1 or unknown version); import legacy state with \`${upgrade}\``, `run \`${upgrade}\``)
       ]
     };
   }
@@ -8878,7 +9082,7 @@ function validateStatusV2(docOrPath, opts = {}) {
     return {
       ok: false,
       violations: [
-        violation5("high", "status.migration-required", `v1-shaped status.json (root plans[]) is not a v2 document — import legacy state with \`${upgrade}\``, `run \`${upgrade}\``)
+        violation4("high", "status.migration-required", `v1-shaped status.json (root plans[]) is not a v2 document — import legacy state with \`${upgrade}\``, `run \`${upgrade}\``)
       ]
     };
   }
@@ -8886,27 +9090,27 @@ function validateStatusV2(docOrPath, opts = {}) {
     return {
       ok: false,
       violations: [
-        violation5("high", "status.migration-required", `v1-shaped status.json (root residual_findings) is not a v2 document — import legacy state with \`${upgrade}\``, `run \`${upgrade}\``)
+        violation4("high", "status.migration-required", `v1-shaped status.json (root residual_findings) is not a v2 document — import legacy state with \`${upgrade}\``, `run \`${upgrade}\``)
       ]
     };
   }
   const violations = [];
   if (doc.updated_at === undefined) {
-    violations.push(violation5("high", "status.missing-updated-at", "missing required field: updated_at"));
-  } else if (typeof doc.updated_at !== "string" || !DATE_RE2.test(doc.updated_at)) {
-    violations.push(violation5("medium", "status.invalid-updated-at", "updated_at must be YYYY-MM-DD"));
+    violations.push(violation4("high", "status.missing-updated-at", "missing required field: updated_at"));
+  } else if (typeof doc.updated_at !== "string" || !DATE_RE.test(doc.updated_at)) {
+    violations.push(violation4("medium", "status.invalid-updated-at", "updated_at must be YYYY-MM-DD"));
   }
   if (doc.workflows === undefined) {
-    violations.push(violation5("high", "status.missing-workflows", "missing required field: workflows"));
+    violations.push(violation4("high", "status.missing-workflows", "missing required field: workflows"));
   } else if (!Array.isArray(doc.workflows)) {
-    violations.push(violation5("high", "status.invalid-workflows", "workflows must be an array"));
+    violations.push(violation4("high", "status.invalid-workflows", "workflows must be an array"));
   } else {
     const seen = new Set;
     for (const entry of doc.workflows) {
       violations.push(...validateWorkflowEntry(entry).violations);
       if (isPlainObject(entry) && typeof entry.id === "string") {
         if (seen.has(entry.id)) {
-          violations.push(violation5("medium", "status.workflow.duplicate-id", `duplicate workflow id in workflows[]: ${JSON.stringify(entry.id)}`));
+          violations.push(violation4("medium", "status.workflow.duplicate-id", `duplicate workflow id in workflows[]: ${JSON.stringify(entry.id)}`));
         }
         seen.add(entry.id);
       }
@@ -8915,40 +9119,40 @@ function validateStatusV2(docOrPath, opts = {}) {
   if (harnessDir !== undefined && Array.isArray(doc.workflows)) {
     let realHarnessDir = null;
     try {
-      realHarnessDir = realpathSync7(harnessDir);
+      realHarnessDir = realpathSync6(harnessDir);
     } catch {}
     for (const entry of doc.workflows) {
       if (!isPlainObject(entry) || typeof entry.dir !== "string")
         continue;
-      const relSnapshot = join18(entry.dir, WORKFLOW_SNAPSHOT_FILE);
-      const snapshotPath = join18(harnessDir, relSnapshot);
+      const relSnapshot = join15(entry.dir, WORKFLOW_SNAPSHOT_FILE);
+      const snapshotPath = join15(harnessDir, relSnapshot);
       const label = typeof entry.id === "string" ? entry.id : relSnapshot;
       let physical;
       try {
-        physical = realpathSync7(snapshotPath);
+        physical = realpathSync6(snapshotPath);
       } catch {
-        violations.push(violation5("high", "status.workflow.snapshot-missing", `workflows[] lists ${JSON.stringify(label)} but its snapshot does not exist at ${JSON.stringify(relSnapshot)} — the root holds active lifecycles only; unregister the id when its snapshot is removed`));
+        violations.push(violation4("high", "status.workflow.snapshot-missing", `workflows[] lists ${JSON.stringify(label)} but its snapshot does not exist at ${JSON.stringify(relSnapshot)} — the root holds active lifecycles only; unregister the id when its snapshot is removed`));
         continue;
       }
-      if (realHarnessDir !== null && physical !== realHarnessDir && !physical.startsWith(`${realHarnessDir}${sep7}`)) {
-        violations.push(violation5("high", "status.workflow.snapshot-outside-harness", `workflows[] lists ${JSON.stringify(label)} but its snapshot resolves outside the harness dir (${JSON.stringify(physical)}) — symlinked snapshot paths are rejected; the snapshot must physically live under ${JSON.stringify(harnessDir)}`));
+      if (realHarnessDir !== null && physical !== realHarnessDir && !physical.startsWith(`${realHarnessDir}${sep5}`)) {
+        violations.push(violation4("high", "status.workflow.snapshot-outside-harness", `workflows[] lists ${JSON.stringify(label)} but its snapshot resolves outside the harness dir (${JSON.stringify(physical)}) — symlinked snapshot paths are rejected; the snapshot must physically live under ${JSON.stringify(harnessDir)}`));
         continue;
       }
       let snapshot;
       try {
         snapshot = readJson(snapshotPath);
       } catch (error) {
-        violations.push(violation5("high", "status.workflow.snapshot-invalid", `snapshot at ${JSON.stringify(relSnapshot)} is not valid JSON: ${error.message}`));
+        violations.push(violation4("high", "status.workflow.snapshot-invalid", `snapshot at ${JSON.stringify(relSnapshot)} is not valid JSON: ${error.message}`));
         continue;
       }
       if (typeof snapshot.status === "string" && WORKFLOW_TERMINAL_STATUSES.includes(snapshot.status)) {
-        violations.push(violation5("high", "status.workflow.terminal-listed", `workflows[] lists ${JSON.stringify(label)} whose snapshot status is terminal (${snapshot.status}) — removal-at-terminal: terminal writers unregister AFTER the snapshot write`));
+        violations.push(violation4("high", "status.workflow.terminal-listed", `workflows[] lists ${JSON.stringify(label)} whose snapshot status is terminal (${snapshot.status}) — removal-at-terminal: terminal writers unregister AFTER the snapshot write`));
       }
       if (typeof entry.type === "string" && typeof snapshot.type === "string" && entry.type !== snapshot.type) {
-        violations.push(violation5("medium", "status.workflow.mismatched-type", `workflows[] entry ${JSON.stringify(label)} type ${JSON.stringify(entry.type)} does not match its snapshot type ${JSON.stringify(snapshot.type)} — the root entry mirrors the snapshot; align them`));
+        violations.push(violation4("medium", "status.workflow.mismatched-type", `workflows[] entry ${JSON.stringify(label)} type ${JSON.stringify(entry.type)} does not match its snapshot type ${JSON.stringify(snapshot.type)} — the root entry mirrors the snapshot; align them`));
       }
       if (typeof entry.started_at === "string" && typeof snapshot.started_at === "string" && entry.started_at !== snapshot.started_at) {
-        violations.push(violation5("medium", "status.workflow.mismatched-started-at", `workflows[] entry ${JSON.stringify(label)} started_at ${JSON.stringify(entry.started_at)} does not match its snapshot started_at ${JSON.stringify(snapshot.started_at)} — workflow ${JSON.stringify(label)} collided with another writer (e.g. a concurrent/re-run \`mstar workflow register\` with the same workflow id rewrote the snapshot); the root entry mirrors the snapshot — align them or remove the colliding workflow`));
+        violations.push(violation4("medium", "status.workflow.mismatched-started-at", `workflows[] entry ${JSON.stringify(label)} started_at ${JSON.stringify(entry.started_at)} does not match its snapshot started_at ${JSON.stringify(snapshot.started_at)} — workflow ${JSON.stringify(label)} collided with another writer (e.g. a concurrent/re-run \`mstar workflow register\` with the same workflow id rewrote the snapshot); the root entry mirrors the snapshot — align them or remove the colliding workflow`));
       }
     }
   }
@@ -8956,23 +9160,23 @@ function validateStatusV2(docOrPath, opts = {}) {
 }
 function resolveCompassEnforcement(harnessDir) {
   const iterationsDir = resolveIterationDir(harnessDir);
-  if (!existsSync12(iterationsDir))
+  if (!existsSync10(iterationsDir))
     return { hard: false, source: "none" };
   let entries;
   try {
-    entries = readdirSync6(iterationsDir, { withFileTypes: true });
+    entries = readdirSync4(iterationsDir, { withFileTypes: true });
   } catch {
     return { hard: false, source: "none" };
   }
   for (const entry of entries) {
     if (!entry.isDirectory())
       continue;
-    const compassPath = join18(iterationsDir, entry.name, "delivery-compass.md");
-    if (!existsSync12(compassPath))
+    const compassPath = join15(iterationsDir, entry.name, "delivery-compass.md");
+    if (!existsSync10(compassPath))
       continue;
     let content;
     try {
-      content = readFileSync13(compassPath, "utf8");
+      content = readFileSync11(compassPath, "utf8");
     } catch {
       continue;
     }
@@ -8994,8 +9198,8 @@ function resolveCompassEnforcement(harnessDir) {
   return { hard: false, source: "none" };
 }
 function resolveMstarcEnforcement(harnessDir) {
-  const dir = resolve14(harnessDir);
-  const rc = loadMstarc(dir, dirname14(dir));
+  const dir = resolve13(harnessDir);
+  const rc = loadMstarc(dir, dirname15(dir));
   const value = rc?.config.enforcement;
   if (value === "hard")
     return { hard: true, source: "mstarc" };
@@ -9009,7 +9213,7 @@ function resolveRepoEnforcement(harnessDir) {
     return rc;
   return resolveCompassEnforcement(harnessDir);
 }
-var DATE_RE2;
+var DATE_RE;
 var PLAN_STATUSES;
 var RESIDUAL_DECISIONS;
 var validateStatus;
@@ -9023,19 +9227,19 @@ var init_status = __esm(() => {
   init_mstarc();
   init_workflow();
   init_persist_payload_schemas();
-  DATE_RE2 = /^\d{4}-\d{2}-\d{2}$/;
+  DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
   PLAN_STATUSES = ["Todo", "InProgress", "InReview", "Blocked", "Done"];
   RESIDUAL_DECISIONS = ["defer", "accept", "risk-accepted"];
   validateStatus = validateStatusV2;
 });
-function violation6(severity, code, message, fix) {
+function violation5(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
 }
 function validateNonEmptyString2(violations, value, field, missingCode, invalidCode) {
   if (value === undefined) {
-    violations.push(violation6("high", missingCode, `missing required field: ${field}`));
+    violations.push(violation5("high", missingCode, `missing required field: ${field}`));
   } else if (typeof value !== "string" || value.trim() === "") {
-    violations.push(violation6("medium", invalidCode, `${field} must be a non-empty string`));
+    violations.push(violation5("medium", invalidCode, `${field} must be a non-empty string`));
   }
 }
 function validateProjectRegister(doc) {
@@ -9043,20 +9247,20 @@ function validateProjectRegister(doc) {
   if (!isPlainObject(doc)) {
     return {
       ok: false,
-      violations: [violation6("high", "project.register.invalid", "project register must be an object")]
+      violations: [violation5("high", "project.register.invalid", "project register must be an object")]
     };
   }
   if (doc.entries === undefined) {
-    violations.push(violation6("high", "project.register.missing-entries", "missing required field: entries"));
+    violations.push(violation5("high", "project.register.missing-entries", "missing required field: entries"));
   } else if (!isPlainObject(doc.entries)) {
-    violations.push(violation6("high", "project.register.invalid-entries", "entries must be an object keyed by plan id"));
+    violations.push(violation5("high", "project.register.invalid-entries", "entries must be an object keyed by plan id"));
   } else {
     for (const [key, entries] of Object.entries(doc.entries)) {
       if (key.trim() === "") {
-        violations.push(violation6("medium", "project.register.invalid-key", "entries keys must be non-empty plan ids"));
+        violations.push(violation5("medium", "project.register.invalid-key", "entries keys must be non-empty plan ids"));
       }
       if (!Array.isArray(entries)) {
-        violations.push(violation6("high", "project.register.invalid-entry-list", `entries[${JSON.stringify(key)}] must be an array of residual entries (one entry per residual; v1 multi-finding semantics)`));
+        violations.push(violation5("high", "project.register.invalid-entry-list", `entries[${JSON.stringify(key)}] must be an array of residual entries (one entry per residual; v1 multi-finding semantics)`));
         continue;
       }
       for (const entry of entries) {
@@ -9065,22 +9269,22 @@ function validateProjectRegister(doc) {
           continue;
         validateNonEmptyString2(violations, entry.source_plan, "source_plan", "project.register.missing-source-plan", "project.register.invalid-source-plan");
         if (entry.registered_at === undefined) {
-          violations.push(violation6("high", "project.register.missing-registered-at", "missing required field: registered_at"));
-        } else if (typeof entry.registered_at !== "string" || !DATE_RE3.test(entry.registered_at)) {
-          violations.push(violation6("medium", "project.register.invalid-registered-at", "registered_at must be YYYY-MM-DD"));
+          violations.push(violation5("high", "project.register.missing-registered-at", "missing required field: registered_at"));
+        } else if (typeof entry.registered_at !== "string" || !DATE_RE2.test(entry.registered_at)) {
+          violations.push(violation5("medium", "project.register.invalid-registered-at", "registered_at must be YYYY-MM-DD"));
         }
         if (entry.lifecycle_id !== undefined && (typeof entry.lifecycle_id !== "string" || entry.lifecycle_id.trim() === "")) {
-          violations.push(violation6("medium", "project.register.invalid-lifecycle-id", "lifecycle_id must be a non-empty string"));
+          violations.push(violation5("medium", "project.register.invalid-lifecycle-id", "lifecycle_id must be a non-empty string"));
         }
         if (typeof entry.source_plan === "string" && entry.source_plan.trim() !== "" && entry.source_plan !== key) {
-          violations.push(violation6("medium", "project.register.mismatched-source-plan", `source_plan ${JSON.stringify(entry.source_plan)} does not match the entries key ${JSON.stringify(key)} — entries are keyed by plan id`));
+          violations.push(violation5("medium", "project.register.mismatched-source-plan", `source_plan ${JSON.stringify(entry.source_plan)} does not match the entries key ${JSON.stringify(key)} — entries are keyed by plan id`));
         }
       }
     }
   }
   return { ok: violations.length === 0, violations };
 }
-var DATE_RE3;
+var DATE_RE2;
 var FindingsEvidenceError;
 var BindingError;
 var ProjectError;
@@ -9091,7 +9295,7 @@ var init_project = __esm(() => {
   init_collaboration_identity();
   init_collaboration_store();
   init_status();
-  DATE_RE3 = /^\d{4}-\d{2}-\d{2}$/;
+  DATE_RE2 = /^\d{4}-\d{2}-\d{2}$/;
   FindingsEvidenceError = class FindingsEvidenceError extends Error {
     code;
     details;
@@ -9120,9 +9324,9 @@ var init_project = __esm(() => {
   };
 });
 function resolveHarnessDir(startDir = process.cwd(), opts = {}) {
-  const start = canonicalizeNearestExisting(resolve15(startDir));
+  const start = canonicalizeNearestExisting(resolve14(startDir));
   if (opts.harnessDir !== undefined)
-    return resolve15(start, opts.harnessDir);
+    return resolve14(start, opts.harnessDir);
   if (opts.localProbe === true)
     return localHarnessProbe(start, opts.workspaceRoot);
   const gitStart = nearestExistingAncestor(start);
@@ -9137,32 +9341,32 @@ function resolveHarnessDir(startDir = process.cwd(), opts = {}) {
   return resolveFixedHarnessDir(main);
 }
 function nearestExistingAncestor(target) {
-  let dir = resolve15(target);
+  let dir = resolve14(target);
   for (;; ) {
-    if (existsSync13(dir))
+    if (existsSync11(dir))
       return dir;
-    const parent = dirname15(dir);
+    const parent = dirname16(dir);
     if (parent === dir)
       return dir;
     dir = parent;
   }
 }
 function resolveFixedHarnessDir(checkout) {
-  const fixed = join20(checkout, ".mstar");
+  const fixed = join17(checkout, ".mstar");
   return isDirectory2(fixed) ? fixed : null;
 }
 function localHarnessProbe(start, workspaceRoot) {
-  const boundary = canonicalizeNearestExisting(resolve15(start, workspaceRoot ?? defaultWorkspaceRoot(start)));
+  const boundary = canonicalizeNearestExisting(resolve14(start, workspaceRoot ?? defaultWorkspaceRoot(start)));
   let dir = start;
   for (;; ) {
     if (!isAtOrBelow3(dir, boundary))
       return null;
-    const fixed = join20(dir, ".mstar");
+    const fixed = join17(dir, ".mstar");
     if (isDirectory2(fixed))
       return fixed;
     if (dir === boundary)
       return null;
-    const parent = dirname15(dir);
+    const parent = dirname16(dir);
     if (parent === dir)
       return null;
     dir = parent;
@@ -9181,9 +9385,9 @@ function defaultWorkspaceRoot(startDir) {
     let boundary = startDir;
     for (const segment of cdup.split(/[\\/]/)) {
       if (segment && segment !== ".")
-        boundary = dirname15(boundary);
+        boundary = dirname16(boundary);
     }
-    return resolve15(boundary);
+    return resolve14(boundary);
   } catch {}
   return startDir;
 }
@@ -9192,27 +9396,27 @@ function isAtOrBelow3(dir, root) {
   return rel === "" || !rel.startsWith("..") && !isAbsolute8(rel);
 }
 function mstarcDirOverride(harnessDir, key) {
-  const dir = resolve15(harnessDir);
-  const rc = loadMstarc(dir, dirname15(dir));
+  const dir = resolve14(harnessDir);
+  const rc = loadMstarc(dir, dirname16(dir));
   const declared = rc?.config[key];
-  return declared ? resolve15(rc.dir, declared) : null;
+  return declared ? resolve14(rc.dir, declared) : null;
 }
 function canonicalizeNearestExisting(path) {
-  const abs = resolve15(path);
+  const abs = resolve14(path);
   let dir = abs;
   const tail = [];
   for (;; ) {
-    if (existsSync13(dir)) {
+    if (existsSync11(dir)) {
       try {
-        return join20(realpathSync8(dir), ...tail);
+        return join17(realpathSync7(dir), ...tail);
       } catch {
         return abs;
       }
     }
-    const parent = dirname15(dir);
+    const parent = dirname16(dir);
     if (parent === dir)
       return abs;
-    tail.unshift(basename9(dir));
+    tail.unshift(basename8(dir));
     dir = parent;
   }
 }
@@ -9220,15 +9424,15 @@ function resolveIterationDir(harnessDir) {
   const declared = mstarcDirOverride(harnessDir, "iterationDir");
   if (declared !== null)
     return declared;
-  return join20(resolve15(harnessDir), "iterations");
+  return join17(resolve14(harnessDir), "iterations");
 }
 function resolveHarnessSubdir(startDir, opts, key, fallback) {
   const harness = resolveHarnessDir(startDir, opts);
   if (harness === null) {
-    throw new Error(`harness dir not found from ${resolve15(startDir)} — cannot resolve the ${fallback} dir (run \`mstar harness scaffold\` from the repository's main worktree)`);
+    throw new Error(`harness dir not found from ${resolve14(startDir)} — cannot resolve the ${fallback} dir (run \`mstar harness scaffold\` from the repository's main worktree)`);
   }
   const declared = mstarcDirOverride(harness, key);
-  return declared !== null ? declared : join20(resolve15(harness), fallback);
+  return declared !== null ? declared : join17(resolve14(harness), fallback);
 }
 function resolveWorkflowDir(startDir = process.cwd(), opts = {}) {
   return resolveHarnessSubdir(startDir, opts, "workflowDir", "workflows");
@@ -9304,21 +9508,21 @@ function validateIntegrationMergeLease(lease) {
     return {
       ok: false,
       violations: [
-        violation7("high", "lease.merge-lease.invalid", "integration_merge_lease must be an object — absent means unclaimed; null and tombstone objects are invalid; writers delete the key on release")
+        violation6("high", "lease.merge-lease.invalid", "integration_merge_lease must be an object — absent means unclaimed; null and tombstone objects are invalid; writers delete the key on release")
       ]
     };
   }
   validateNonEmptyString3(violations, lease.holder, "holder", "lease.merge-lease.missing-holder", "lease.merge-lease.invalid-holder");
   if (lease.claimed_at === undefined) {
-    violations.push(violation7("high", "lease.merge-lease.missing-claimed-at", "missing required field: claimed_at"));
+    violations.push(violation6("high", "lease.merge-lease.missing-claimed-at", "missing required field: claimed_at"));
   } else if (typeof lease.claimed_at !== "string" || !(RFC3339_Z_RE.test(lease.claimed_at) || DATE_ONLY_RE.test(lease.claimed_at))) {
-    violations.push(violation7("medium", "lease.merge-lease.invalid-claimed-at", "claimed_at must be an RFC 3339 UTC timestamp with explicit Z (e.g. 2026-07-22T04:00:00Z) or a YYYY-MM-DD date"));
+    violations.push(violation6("medium", "lease.merge-lease.invalid-claimed-at", "claimed_at must be an RFC 3339 UTC timestamp with explicit Z (e.g. 2026-07-22T04:00:00Z) or a YYYY-MM-DD date"));
   }
   validateNonEmptyString3(violations, lease.plan_id, "plan_id", "lease.merge-lease.missing-plan-id", "lease.merge-lease.invalid-plan-id");
   validateNonEmptyString3(violations, lease.source_branch, "source_branch", "lease.merge-lease.missing-source-branch", "lease.merge-lease.invalid-source-branch");
   validateNonEmptyString3(violations, lease.target_branch, "target_branch", "lease.merge-lease.missing-target-branch", "lease.merge-lease.invalid-target-branch");
   if (lease.session_label !== undefined && typeof lease.session_label !== "string") {
-    violations.push(violation7("medium", "lease.merge-lease.invalid-session-label", "session_label must be a string (display only — never used for ownership comparison)"));
+    violations.push(violation6("medium", "lease.merge-lease.invalid-session-label", "session_label must be a string (display only — never used for ownership comparison)"));
   }
   return { ok: violations.length === 0, violations };
 }
@@ -9337,25 +9541,25 @@ function rowValidationRoute(snapshot, row) {
   }
   return "integration";
 }
-function violation7(severity, code, message, fix) {
+function violation6(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
 }
 function validateNonEmptyString3(violations, value, field, missingCode, invalidCode) {
   if (value === undefined) {
-    violations.push(violation7("high", missingCode, `missing required field: ${field}`));
+    violations.push(violation6("high", missingCode, `missing required field: ${field}`));
   } else if (typeof value !== "string" || value.trim() === "") {
-    violations.push(violation7("medium", invalidCode, `${field} must be a non-empty string`));
+    violations.push(violation6("medium", invalidCode, `${field} must be a non-empty string`));
   }
 }
 function validateWorktreePathValue(violations, value, field) {
   if (typeof value !== "string" || value.trim() === "" || !isAbsolute10(value)) {
-    violations.push(violation7("high", "workflow.snapshot.invalid-delivery-worktree-path", `${field} must be a non-empty absolute path — got ${JSON.stringify(value)}`, "record the absolute delivery worktree path (delivery_worktree_path)"));
+    violations.push(violation6("high", "workflow.snapshot.invalid-delivery-worktree-path", `${field} must be a non-empty absolute path — got ${JSON.stringify(value)}`, "record the absolute delivery worktree path (delivery_worktree_path)"));
   }
 }
 function deliveryEvidenceViolations(value, what) {
   const violations = [];
   const invalid = (message) => {
-    violations.push(violation7("medium", "workflow.snapshot.invalid-delivery-evidence", `${what}: ${message}`));
+    violations.push(violation6("medium", "workflow.snapshot.invalid-delivery-evidence", `${what}: ${message}`));
   };
   if (!isPlainObject(value)) {
     invalid("must be an object");
@@ -9438,27 +9642,27 @@ function validateWorkflowSnapshot(doc) {
   if (!isPlainObject(doc)) {
     return {
       ok: false,
-      violations: [violation7("high", "workflow.snapshot.invalid", "workflow snapshot must be an object")]
+      violations: [violation6("high", "workflow.snapshot.invalid", "workflow snapshot must be an object")]
     };
   }
   if (doc.schema_version === undefined) {
-    violations.push(violation7("high", "workflow.snapshot.missing-schema-version", "missing required field: schema_version"));
+    violations.push(violation6("high", "workflow.snapshot.missing-schema-version", "missing required field: schema_version"));
   } else if (doc.schema_version !== 1) {
-    violations.push(violation7("high", "workflow.snapshot.invalid-schema-version", `schema_version must be 1 — got ${JSON.stringify(doc.schema_version)} (version is reserved for the root file discriminator)`));
+    violations.push(violation6("high", "workflow.snapshot.invalid-schema-version", `schema_version must be 1 — got ${JSON.stringify(doc.schema_version)} (version is reserved for the root file discriminator)`));
   }
   if (doc.version !== undefined) {
-    violations.push(violation7("medium", "workflow.snapshot.reserved-version", `top-level version is reserved for the root status.json discriminator — snapshots use schema_version; remove the version key (got ${JSON.stringify(doc.version)})`, "remove the version key from the snapshot"));
+    violations.push(violation6("medium", "workflow.snapshot.reserved-version", `top-level version is reserved for the root status.json discriminator — snapshots use schema_version; remove the version key (got ${JSON.stringify(doc.version)})`, "remove the version key from the snapshot"));
   }
   validateNonEmptyString3(violations, doc.id, "id", "workflow.snapshot.missing-id", "workflow.snapshot.invalid-id");
   if (doc.type === undefined) {
-    violations.push(violation7("high", "workflow.snapshot.missing-type", "missing required field: type"));
+    violations.push(violation6("high", "workflow.snapshot.missing-type", "missing required field: type"));
   } else if (typeof doc.type !== "string" || !WORKFLOW_LIFECYCLE_TYPES.includes(doc.type)) {
-    violations.push(violation7("medium", "workflow.snapshot.invalid-type", `type must be one of ${WORKFLOW_LIFECYCLE_TYPES.join(" | ")} — got ${JSON.stringify(doc.type)}`));
+    violations.push(violation6("medium", "workflow.snapshot.invalid-type", `type must be one of ${WORKFLOW_LIFECYCLE_TYPES.join(" | ")} — got ${JSON.stringify(doc.type)}`));
   }
   if (doc.status === undefined) {
-    violations.push(violation7("high", "workflow.snapshot.missing-status", "missing required field: status"));
+    violations.push(violation6("high", "workflow.snapshot.missing-status", "missing required field: status"));
   } else if (typeof doc.status !== "string" || !WORKFLOW_LIFECYCLE_STATUSES.includes(doc.status)) {
-    violations.push(violation7("medium", "workflow.snapshot.invalid-status", `status must be one of ${WORKFLOW_LIFECYCLE_STATUSES.join(" | ")} — got ${JSON.stringify(doc.status)}`));
+    violations.push(violation6("medium", "workflow.snapshot.invalid-status", `status must be one of ${WORKFLOW_LIFECYCLE_STATUSES.join(" | ")} — got ${JSON.stringify(doc.status)}`));
   }
   validateNonEmptyString3(violations, doc.started_at, "started_at", "workflow.snapshot.missing-started-at", "workflow.snapshot.invalid-started-at");
   validateNonEmptyString3(violations, doc.updated_at, "updated_at", "workflow.snapshot.missing-updated-at", "workflow.snapshot.invalid-updated-at");
@@ -9466,12 +9670,12 @@ function validateWorkflowSnapshot(doc) {
     validateNonEmptyString3(violations, doc.ended_at, "ended_at", "workflow.snapshot.missing-ended-at", "workflow.snapshot.invalid-ended-at");
   }
   if (doc.phase !== undefined && typeof doc.phase !== "string") {
-    violations.push(violation7("medium", "workflow.snapshot.invalid-phase", "phase must be a string (free-form phase machine label)"));
+    violations.push(violation6("medium", "workflow.snapshot.invalid-phase", "phase must be a string (free-form phase machine label)"));
   }
   if (doc.plans === undefined) {
-    violations.push(violation7("high", "workflow.snapshot.missing-plans", "missing required field: plans"));
+    violations.push(violation6("high", "workflow.snapshot.missing-plans", "missing required field: plans"));
   } else if (!Array.isArray(doc.plans)) {
-    violations.push(violation7("high", "workflow.snapshot.invalid-plans", "plans must be an array of legacy plan rows"));
+    violations.push(violation6("high", "workflow.snapshot.invalid-plans", "plans must be an array of legacy plan rows"));
   } else {
     const snapshotDoc = doc;
     for (const row of doc.plans) {
@@ -9488,7 +9692,7 @@ function validateWorkflowSnapshot(doc) {
   }
   if (doc.execution_policy !== undefined) {
     if (!isPlainObject(doc.execution_policy)) {
-      violations.push(violation7("medium", "workflow.snapshot.invalid-execution-policy", "execution_policy must be an object"));
+      violations.push(violation6("medium", "workflow.snapshot.invalid-execution-policy", "execution_policy must be an object"));
     }
   }
   if (doc.integration_merge_lease !== undefined) {
@@ -9496,11 +9700,11 @@ function validateWorkflowSnapshot(doc) {
   }
   if (doc.branch !== undefined) {
     if (!isPlainObject(doc.branch)) {
-      violations.push(violation7("medium", "workflow.snapshot.invalid-branch", "branch must be an object"));
+      violations.push(violation6("medium", "workflow.snapshot.invalid-branch", "branch must be an object"));
     } else {
       for (const key of ["base", "work", "source", "target"]) {
         if (doc.branch[key] !== undefined && (typeof doc.branch[key] !== "string" || doc.branch[key].trim() === "")) {
-          violations.push(violation7("medium", "workflow.snapshot.invalid-branch", `branch.${key} must be a non-empty string`));
+          violations.push(violation6("medium", "workflow.snapshot.invalid-branch", `branch.${key} must be a non-empty string`));
         }
       }
     }
@@ -9508,18 +9712,18 @@ function validateWorkflowSnapshot(doc) {
   const legacyWorktreePath = doc.control_worktree_path;
   const canonicalWorktreePath = doc.delivery_worktree_path;
   if (legacyWorktreePath !== undefined && canonicalWorktreePath !== undefined) {
-    violations.push(violation7("high", "workflow.snapshot.conflicting-worktree-paths", "both delivery_worktree_path and the legacy control_worktree_path key are present — the canonical snapshot carries only delivery_worktree_path (refused even when the values are equal)", "remove the legacy control_worktree_path key"));
+    violations.push(violation6("high", "workflow.snapshot.conflicting-worktree-paths", "both delivery_worktree_path and the legacy control_worktree_path key are present — the canonical snapshot carries only delivery_worktree_path (refused even when the values are equal)", "remove the legacy control_worktree_path key"));
   } else {
     if (canonicalWorktreePath !== undefined) {
       validateWorktreePathValue(violations, canonicalWorktreePath, "delivery_worktree_path");
     }
     if (legacyWorktreePath !== undefined) {
-      violations.push(violation7("medium", "workflow.snapshot.legacy-control-worktree-path", "legacy control_worktree_path is present — the canonical reader normalizes it to delivery_worktree_path in memory; migrate on the next authorized write (writers emit only the canonical key)", "rename control_worktree_path to delivery_worktree_path on the next authorized write"));
+      violations.push(violation6("medium", "workflow.snapshot.legacy-control-worktree-path", "legacy control_worktree_path is present — the canonical reader normalizes it to delivery_worktree_path in memory; migrate on the next authorized write (writers emit only the canonical key)", "rename control_worktree_path to delivery_worktree_path on the next authorized write"));
       validateWorktreePathValue(violations, legacyWorktreePath, "control_worktree_path (legacy alias)");
     }
   }
   if (doc.legacy_metadata !== undefined && !isPlainObject(doc.legacy_metadata)) {
-    violations.push(violation7("medium", "workflow.snapshot.invalid-legacy-metadata", "legacy_metadata must be an object"));
+    violations.push(violation6("medium", "workflow.snapshot.invalid-legacy-metadata", "legacy_metadata must be an object"));
   }
   if (doc.compass_ref !== undefined) {
     validateNonEmptyString3(violations, doc.compass_ref, "compass_ref", "workflow.snapshot.missing-compass-ref", "workflow.snapshot.invalid-compass-ref");
@@ -9528,19 +9732,28 @@ function validateWorkflowSnapshot(doc) {
   if (!terminalHeader) {
     const activeBranch = isPlainObject(doc.branch) ? doc.branch : {};
     if (activeBranch.integration !== undefined) {
-      violations.push(violation7("high", "workflow.snapshot.retired-integration-anchor", `branch.integration is the retired integration anchor and is refused on an ACTIVE workflow — the delivery head ref advances through completion, never through a registered branch`, "register a replacement workflow under the new shape (branch base + target) instead; a terminal workflow keeps its stored anchor as inert history"));
+      violations.push(violation6("high", "workflow.snapshot.retired-integration-anchor", `branch.integration is the retired integration anchor and is refused on an ACTIVE workflow — the delivery head ref advances through completion, never through a registered branch`, "register a replacement workflow under the new shape (branch base + target) instead; a terminal workflow keeps its stored anchor as inert history"));
     }
     if (doc.integration_worktree_path !== undefined) {
-      violations.push(violation7("high", "workflow.snapshot.retired-integration-worktree-path", "integration_worktree_path is the retired checkout member and is refused on an ACTIVE workflow — record delivery_worktree_path instead", "rename the recorded checkout to delivery_worktree_path (the migration and import routes already do)"));
+      violations.push(violation6("high", "workflow.snapshot.retired-integration-worktree-path", "integration_worktree_path is the retired checkout member and is refused on an ACTIVE workflow — record delivery_worktree_path instead", "rename the recorded checkout to delivery_worktree_path (the migration and import routes already do)"));
     }
   }
   if (doc.delivery_kind !== undefined) {
     if (typeof doc.delivery_kind !== "string" || !WORKFLOW_DELIVERY_KINDS.includes(doc.delivery_kind)) {
-      violations.push(violation7("medium", "workflow.snapshot.invalid-delivery-kind", `delivery_kind must be one of ${WORKFLOW_DELIVERY_KINDS.join(" | ")} — got ${JSON.stringify(doc.delivery_kind)}`));
+      violations.push(violation6("medium", "workflow.snapshot.invalid-delivery-kind", `delivery_kind must be one of ${WORKFLOW_DELIVERY_KINDS.join(" | ")} — got ${JSON.stringify(doc.delivery_kind)}`));
     }
   }
   if (doc.project !== undefined) {
     validateNonEmptyString3(violations, doc.project, "project", "workflow.snapshot.missing-project", "workflow.snapshot.invalid-project");
+  }
+  if (doc.projects !== undefined) {
+    if (!Array.isArray(doc.projects) || doc.projects.length === 0) {
+      violations.push(violation6("medium", "workflow.snapshot.invalid-projects", "projects must be a non-empty array of project register ids"));
+    } else {
+      for (const projectId of doc.projects) {
+        validateNonEmptyString3(violations, projectId, "projects[]", "workflow.snapshot.missing-project", "workflow.snapshot.invalid-project");
+      }
+    }
   }
   if (doc.completion_policy !== undefined) {
     validateNonEmptyString3(violations, doc.completion_policy, "completion_policy", "workflow.snapshot.missing-completion-policy", "workflow.snapshot.invalid-completion-policy");
@@ -9551,10 +9764,10 @@ function validateWorkflowSnapshot(doc) {
   const terminal = terminalHeader;
   if (terminal) {
     if (doc.ended_at === undefined) {
-      violations.push(violation7("high", "workflow.snapshot.missing-ended-at", `terminal status ${JSON.stringify(doc.status)} requires ended_at — a terminal snapshot must record when the lifecycle ended`));
+      violations.push(violation6("high", "workflow.snapshot.missing-ended-at", `terminal status ${JSON.stringify(doc.status)} requires ended_at — a terminal snapshot must record when the lifecycle ended`));
     }
     if (doc.integration_merge_lease !== undefined) {
-      violations.push(violation7("high", "workflow.snapshot.terminal-dangling-merge-lease", "terminal snapshot must not carry integration_merge_lease (dangling lease) — release the merge lease before the lifecycle ends"));
+      violations.push(violation6("high", "workflow.snapshot.terminal-dangling-merge-lease", "terminal snapshot must not carry integration_merge_lease (dangling lease) — release the merge lease before the lifecycle ends"));
     }
   }
   return { ok: violations.length === 0, violations };
@@ -9618,60 +9831,22 @@ var init_coordination_transitions = __esm(() => {
     InReview: ["InReview", "InProgress", "Blocked"]
   };
 });
-var CatalogRegistrationError;
-var ENTITY_KINDS3;
-var ROOT_KINDS3;
-var DOCUMENT_KINDS3;
-var RELATIONS3;
-var init_catalog_registration = __esm(() => {
-  init_catalog();
+var GitInputPinError;
+var COMMIT_PATTERN;
+var SHA256_PATTERN;
+var init_git_input_pin = __esm(() => {
   init_coordination_write();
-  init_path();
-  init_iteration();
-  init_plan_path();
-  init_store_db();
-  init_status();
-  init_workflow();
-  CatalogRegistrationError = class CatalogRegistrationError extends Error {
+  init_git_probe();
+  GitInputPinError = class GitInputPinError extends Error {
     code;
     constructor(code, message) {
-      super(`[${code}] ${message}`);
-      this.name = "CatalogRegistrationError";
+      super(message);
+      this.name = "GitInputPinError";
       this.code = code;
     }
   };
-  ENTITY_KINDS3 = {
-    project: true,
-    iteration: true,
-    plan: true,
-    document: true
-  };
-  ROOT_KINDS3 = {
-    repository: true,
-    harness: true,
-    plans: true,
-    iterations: true,
-    specs: true,
-    knowledge: true,
-    projects: true
-  };
-  DOCUMENT_KINDS3 = {
-    spec: true,
-    knowledge: true,
-    guide: true,
-    compass: true,
-    plan: true,
-    review: true,
-    other: true
-  };
-  RELATIONS3 = {
-    "belongs-to": true,
-    documents: true,
-    "spec-ref": true,
-    "knowledge-ref": true,
-    "derived-from": true,
-    supersedes: true
-  };
+  COMMIT_PATTERN = /^[0-9a-f]{40,64}$/;
+  SHA256_PATTERN = /^[0-9a-f]{64}$/;
 });
 var MSTAR_REVIEW_V1_PAYLOAD_SCHEMA;
 var init_qcreview_schema = __esm(() => {
@@ -9694,15 +9869,15 @@ function errorCode(error) {
 }
 function resolveProcessHarnessDir(cwd = process.cwd(), harnessDir) {
   if (isNonEmptyString(harnessDir))
-    return resolve18(cwd, harnessDir);
-  const start = resolve18(cwd);
+    return resolve17(cwd, harnessDir);
+  const start = resolve17(cwd);
   const main = readMainWorktree(start);
   if (main !== null)
     return resolveHarnessDir(main.root);
   for (let dir = start;; ) {
     let linked = false;
     try {
-      const marker = statSync9(join24(dir, ".git"));
+      const marker = statSync9(join21(dir, ".git"));
       if (marker.isDirectory())
         return resolveHarnessDir(start, { localProbe: true, workspaceRoot: dir });
       linked = marker.isFile();
@@ -9712,9 +9887,9 @@ function resolveProcessHarnessDir(cwd = process.cwd(), harnessDir) {
         throw error;
     }
     if (linked) {
-      throw new CoordinationError("coordination.not-in-git", "`mstar path resolve`; pass its `controlHarnessDir` where the command takes a control root. The linked checkout's main worktree cannot be read.", { cwd: start, marker: join24(dir, ".git") });
+      throw new CoordinationError("coordination.not-in-git", "`mstar path resolve`; pass its `controlHarnessDir` where the command takes a control root. The linked checkout's main worktree cannot be read.", { cwd: start, marker: join21(dir, ".git") });
     }
-    const parent = dirname16(dir);
+    const parent = dirname17(dir);
     if (parent === dir)
       break;
     dir = parent;
@@ -9722,7 +9897,7 @@ function resolveProcessHarnessDir(cwd = process.cwd(), harnessDir) {
   return resolveHarnessDir(start);
 }
 var PERSIST_PAYLOAD_CONTRACTS;
-var EXECUTION_PIN_CONFLICT_CODE = "catalog.execution-pin-conflict";
+var EXECUTION_PIN_CONFLICT_CODE = "execution.input-pin-conflict";
 var ExecutionPinConflictError;
 var FROZEN_ROW_FIELDS;
 var FROZEN_METADATA_FIELDS;
@@ -9734,11 +9909,10 @@ var init_coordination = __esm(() => {
   init_coordination_write();
   init_coordination_transitions();
   init_path();
-  init_catalog_registration();
-  init_catalog();
   init_worktree();
   init_status();
   init_store_db();
+  init_git_input_pin();
   init_workflow();
   init_qcreview_schema();
   PERSIST_PAYLOAD_CONTRACTS = {
@@ -9772,12 +9946,6 @@ var init_coordination = __esm(() => {
   GIT_READ_MAX_BUFFER = 16 * 1024 * 1024;
   PLAN_PARALLELISM_VALUES = ["serial", "parallel"];
 });
-function parsedInstant(value) {
-  if (typeof value !== "string" || value === "")
-    return null;
-  const instant = Date.parse(value);
-  return Number.isFinite(instant) ? instant : null;
-}
 function detectStoreRuntime() {
   const bun = RUNTIME_GLOBAL.Bun;
   if (bun)
@@ -9801,7 +9969,7 @@ function assertStoreRuntimeSupported(info = detectStoreRuntime()) {
     warnUncheckableNodeFloor();
   const runtimeHome = info.isBun ? "https://bun.sh" : "https://nodejs.org";
   if (info.hasSqlite === false) {
-    throw new StoreError("store.runtime-unsupported", `The native "node:sqlite" module is not available in this ${kind} ${info.version} runtime. The issue store requires ${kind}${floor === null ? "" : ` >=${floor}`} with native node:sqlite; upgrade the runtime (${runtimeHome}). No fallback runtime or driver is supported.`);
+    throw new StoreError("store.runtime-unsupported", `The native "node:sqlite" module is not available in this ${kind} ${info.version} runtime. The execution store requires ${kind}${floor === null ? "" : ` >=${floor}`} with native node:sqlite; upgrade the runtime (${runtimeHome}). No fallback runtime or driver is supported.`);
   }
   if (floor !== null && compareVersions(info.version, floor) < 0) {
     throw new StoreError("store.runtime-unsupported", `${kind} ${info.version} is below the issue-store floor. The store requires the native "node:sqlite" module on ${kind}${floor === null ? "" : ` >=${floor}`}; found ${kind} ${info.version}. Upgrade the runtime for this entrypoint (${runtimeHome}). No older-runtime fallback exists${info.isBun ? "" : ", and Node 18 compatibility is not a supported contract"}.`);
@@ -9821,8 +9989,8 @@ async function loadSqliteDriver() {
 function storeDbPath(context) {
   if (!context?.harnessDir)
     throw new StoreError("store.corrupt", "StoreContext.harnessDir is required");
-  const root = resolve19(context.harnessDir);
-  return join25(resolveProcessHarnessDir(root, root) ?? root, "store.db");
+  const root = resolve18(context.harnessDir);
+  return join22(resolveProcessHarnessDir(root, root) ?? root, "store.db");
 }
 function busyTimeoutMs(value = DEFAULT_BUSY_TIMEOUT_MS) {
   const floored = Math.floor(value);
@@ -9877,7 +10045,7 @@ async function connect(dbPath, mode, timeout = DEFAULT_BUSY_TIMEOUT_MS, options 
   return openConnection(dbPath, mode, DatabaseSync, timeout, options);
 }
 function sqliteUriPath(dbPath) {
-  return resolve19(dbPath).split(sep12).map(encodeURIComponent).join("/");
+  return resolve18(dbPath).split(sep10).map(encodeURIComponent).join("/");
 }
 function existingOnlyUri(dbPath) {
   return `file:${sqliteUriPath(dbPath)}?mode=rw`;
@@ -9886,7 +10054,7 @@ function assertAbsentOrRegularStoreFile(dbPath) {
   let stats;
   let examineError;
   try {
-    stats = lstatSync8(dbPath);
+    stats = lstatSync6(dbPath);
   } catch (error) {
     const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
     if (code === "ENOENT")
@@ -9918,7 +10086,7 @@ function isWalFormatDatabase(header, bytes) {
   return bytes % legalPageSize === 0;
 }
 function ensureJournalForRead(dbPath) {
-  if (existsSync17(`${dbPath}-wal`))
+  if (existsSync15(`${dbPath}-wal`))
     return;
   if (!walShapedStoreFile(dbPath))
     return;
@@ -9994,300 +10162,8 @@ function openConnection(dbPath, mode, DatabaseSync, timeout = DEFAULT_BUSY_TIMEO
   }
   return busyAware(db, dbPath, timeout);
 }
-function isRecord2(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function parseStoredRecord(text, what) {
-  const parsed = typeof text === "string" ? JSON.parse(text) : undefined;
-  if (!isRecord2(parsed))
-    throw new StoreError("store.corrupt", `${what} is not a stored JSON object; the store was left unchanged`);
-  return parsed;
-}
-function normalizeLegacyCoordination(legacy) {
-  const out = {};
-  const prepared = legacy.prepared;
-  if (isRecord2(prepared)) {
-    const qaGate = prepared.qa_gate;
-    const findings = prepared.findings_cleanup;
-    if (typeof prepared.prepared_by === "string" && prepared.prepared_by !== "" && typeof prepared.prepared_at === "string" && prepared.prepared_at !== "" && (qaGate === "mandatory" || qaGate === "pm-acceptance") && (findings === "zero-residual" || findings === "allow-residual")) {
-      out.prepared = { qa_gate: qaGate, findings_cleanup: findings, prepared_by: prepared.prepared_by, prepared_at: prepared.prepared_at };
-    }
-  }
-  if (isRecord2(legacy.progress))
-    out.progress = legacy.progress;
-  const handoff = legacy.handoff;
-  if (isRecord2(handoff) && handoff.state === "completed") {
-    const qc = handoff.qc;
-    const acceptance = handoff.acceptance ?? handoff.qa;
-    const integration = handoff.integration;
-    const mapped = {
-      source_branch: typeof handoff.source_branch === "string" && handoff.source_branch !== "" ? handoff.source_branch : null,
-      source_sha: typeof handoff.source_sha === "string" && handoff.source_sha !== "" ? handoff.source_sha : null,
-      worktree_path: typeof handoff.worktree_path === "string" && handoff.worktree_path !== "" ? handoff.worktree_path : null,
-      review_base: typeof handoff.review_base === "string" && handoff.review_base !== "" ? handoff.review_base : null,
-      review_head: typeof handoff.review_head === "string" && handoff.review_head !== "" ? handoff.review_head : null,
-      qc: isRecord2(qc) ? qc : { decision: "", reports: [], consolidated: { path: "", sha256: "" } },
-      acceptance: isRecord2(acceptance) ? acceptance : { gate: "", decision: "", report: { path: "", sha256: "" } },
-      completed_by: typeof handoff.accepted_by === "string" && handoff.accepted_by !== "" ? handoff.accepted_by : "",
-      completed_at: typeof handoff.completed_at === "string" && handoff.completed_at !== "" ? handoff.completed_at : ""
-    };
-    if (isRecord2(integration)) {
-      mapped.integration = {
-        target_branch: typeof integration.target_branch === "string" ? integration.target_branch : "",
-        worktree_path: typeof integration.worktree_path === "string" ? integration.worktree_path : "",
-        base_sha: typeof integration.base_sha === "string" ? integration.base_sha : "",
-        result_sha: typeof integration.result_sha === "string" ? integration.result_sha : "",
-        verified_at: typeof integration.verified_at === "string" ? integration.verified_at : ""
-      };
-    }
-    out.completion = mapped;
-  }
-  return out;
-}
-function reconcileLeaseScope(metadata, lease) {
-  const worktree = typeof lease.worktree_path === "string" && lease.worktree_path !== "" ? lease.worktree_path : typeof lease.plan_worktree_path === "string" && lease.plan_worktree_path !== "" ? lease.plan_worktree_path : undefined;
-  const branch = typeof lease.working_branch === "string" && lease.working_branch !== "" ? lease.working_branch : typeof lease.plan_branch === "string" && lease.plan_branch !== "" ? lease.plan_branch : undefined;
-  if (worktree === undefined && branch === undefined)
-    return null;
-  const out = { ...metadata };
-  const recordedWorktree = metadata.worktree_path;
-  const recordedBranch = metadata.working_branch;
-  if (worktree !== undefined && (typeof recordedWorktree !== "string" || recordedWorktree === "")) {
-    out.worktree_path = worktree;
-  }
-  if (branch !== undefined && (typeof recordedBranch !== "string" || recordedBranch === "")) {
-    out.working_branch = branch;
-  }
-  return out;
-}
-function readLeaseCutover(db) {
-  const table = db.prepare("select name from sqlite_master where type = 'table' and name = 'execution_lease_cutover'").get();
-  const leases = new Map;
-  if (table === undefined)
-    return leases;
-  const rows = db.prepare("select workflow_id, plan_id, lease_json from execution_lease_cutover").all();
-  for (const row of rows) {
-    const raw = typeof row.lease_json === "string" ? JSON.parse(row.lease_json) : undefined;
-    if (!isRecord2(raw)) {
-      throw new StoreError("store.corrupt", `execution_leases(${String(row.workflow_id)},${String(row.plan_id)}).lease_json is not a stored JSON object; the recorded source/cleanup ownership cannot be reconciled. Nothing was modified.`);
-    }
-    leases.set(`${String(row.workflow_id)}/${String(row.plan_id)}`, raw);
-  }
-  return leases;
-}
-function normalizeExecutionState(db, context) {
-  const tables = new Set(db.prepare("select name from sqlite_master where type = 'table'").all().map((row) => typeof row.name === "string" ? row.name : "").filter((name) => name !== ""));
-  if (!tables.has("execution_plans") || !tables.has("execution_workflows"))
-    return;
-  const leaseCutover = readLeaseCutover(db);
-  const plans = db.prepare("select workflow_id, plan_id, state_json, coordination_json from execution_plans").all();
-  const updatePlan = db.prepare("update execution_plans set state_json = ?, coordination_json = ? where workflow_id = ? and plan_id = ?");
-  for (const row of plans) {
-    const workflowId = String(row.workflow_id ?? "");
-    const planId = String(row.plan_id ?? "");
-    const what = `execution_plans(${workflowId},${planId})`;
-    const state = parseStoredRecord(row.state_json, `${what}.state_json`);
-    const legacy = parseStoredRecord(row.coordination_json, `${what}.coordination_json`);
-    const coordination = normalizeLegacyCoordination(legacy);
-    const lease = leaseCutover.get(`${workflowId}/${planId}`);
-    const metadata = isRecord2(state.metadata) ? state.metadata : {};
-    const scope = lease === undefined ? null : reconcileLeaseScope(metadata, lease);
-    const nextState = { ...state };
-    if (scope !== null)
-      nextState.metadata = scope;
-    if (isRecord2(coordination.completion) && (!(typeof nextState.status === "string") || nextState.status === "Todo")) {
-      nextState.status = "Done";
-    }
-    delete nextState.coordination;
-    delete nextState.execution_lease;
-    updatePlan.run(JSON.stringify(nextState), JSON.stringify(coordination), workflowId, planId);
-  }
-  const workflows = db.prepare("select workflow_id, state_json from execution_workflows").all();
-  const updateWorkflow = db.prepare("update execution_workflows set state_json = ? where workflow_id = ?");
-  for (const row of workflows) {
-    const workflowId = String(row.workflow_id ?? "");
-    const state = parseStoredRecord(row.state_json, `execution_workflows(${workflowId}).state_json`);
-    const coordination = isRecord2(state.coordination) ? state.coordination : undefined;
-    const next = { ...state };
-    delete next.coordination;
-    delete next.self_amendments;
-    if (coordination !== undefined && coordination.identity_recoveries !== undefined) {
-      next.identity_recoveries = coordination.identity_recoveries;
-    }
-    updateWorkflow.run(JSON.stringify(next), workflowId);
-  }
-  settleRetiredPlanPmIntegrationClaims(db, context);
-}
-function settleRetiredPlanPmIntegrationClaims(db, context) {
-  const retiredByWorkflowSession = new Map;
-  for (const row of db.prepare("select workflow_id, plan_id, session_id from execution_session_cutover").all()) {
-    if (typeof row.session_id !== "string" || row.session_id === "")
-      continue;
-    retiredByWorkflowSession.set(`${String(row.workflow_id ?? "")}/${row.session_id}`, String(row.plan_id ?? ""));
-  }
-  const attestation = context.attestation;
-  const attestedInstant = attestation === undefined ? null : parsedInstant(attestation.attestedAt);
-  const at = (context.now ?? (() => new Date().toISOString()))();
-  const cutoverInstant = parsedInstant(at);
-  const pendingHolders = new Set;
-  const pendingStoppedBySessionId = new Map;
-  const claims = db.prepare("select workflow_id, lease_json from execution_integration_cutover").all();
-  const update = db.prepare("update execution_integration_leases set revision = revision + 1, lease_json = ? where workflow_id = ?");
-  for (const row of claims) {
-    const workflowId = String(row.workflow_id ?? "");
-    const raw = typeof row.lease_json === "string" ? JSON.parse(row.lease_json) : undefined;
-    if (!isRecord2(raw)) {
-      throw new StoreError("store.corrupt", `execution_integration_leases(${workflowId}).lease_json is not a stored JSON object; the store was left unchanged`);
-    }
-    const claim = raw;
-    if (claim.status === "released")
-      continue;
-    const holder = claim.holder;
-    if (typeof holder !== "string" || holder === "")
-      continue;
-    const seatPlanId = retiredByWorkflowSession.get(`${workflowId}/${holder}`);
-    if (seatPlanId === undefined)
-      continue;
-    const planRow = db.prepare("select 1 as present from execution_plans where workflow_id = ? and plan_id = ?").get(workflowId, typeof claim.plan_id === "string" ? claim.plan_id : "");
-    if (planRow === undefined) {
-      throw new StoreError("store.corrupt", `execution_integration_leases(${workflowId}) holds a claim for plan ${JSON.stringify(claim.plan_id)}, which no longer exists in this workflow's registry. Recover the store from its supported backup/restore recovery point: run \`store execution restore-preview --backup <absolute-valid-pre-corruption-backup> --out <absolute-preview-path>\`, then \`store execution restore --preview <absolute-preview-path> --operator <name> --authorization <ref>\` (add \`--harness\` when needed). Nothing was modified.`);
-    }
-    if (attestation === undefined) {
-      pendingHolders.add(holder);
-      pendingStoppedBySessionId.set(holder, { sessionId: holder, host: "local", state: "stopped" });
-      continue;
-    }
-    const attested = attestation.stoppedSessions.find((session) => session.sessionId === holder);
-    const attestedInstant = parsedInstant(attestation.attestedAt);
-    const claimedInstant = parsedInstant(claim.claimed_at);
-    const settled = attestation !== undefined && attested !== undefined && (attested.state === "stopped" || attested.state === "reloaded") && claimedInstant !== null && attestedInstant !== null && cutoverInstant !== null && claimedInstant <= attestedInstant && attestedInstant <= cutoverInstant;
-    if (!settled) {
-      throw new StoreError("store.upgrade-attestation-missing", `workflow ${workflowId} holds an integration claim for the retired plan-PM holder ${holder} (claimed_at ${String(claim.claimed_at ?? "?")}) that this cutover's attestation does not cover: the stop evidence must be dated at or after the claim and at or before this cutover (the generated document attests the cutover instant itself). The store was left at schema 8 unchanged. Recovery: rerun the same \`mstar store upgrade --operator <name>\` with --attestation <absolute-json> whose attestedAt is at or after the claim instant.`);
-    }
-    const tombstone = {
-      ...claim,
-      status: "released",
-      prior_holder: holder,
-      released_by: "store-upgrade",
-      released_at: attestation.attestedAt,
-      release_reason: attestation.operator.authorizationRef
-    };
-    update.run(JSON.stringify(tombstone), workflowId);
-  }
-  if (pendingHolders.size > 0) {
-    const holders = [...pendingHolders].sort();
-    throw new SettlementAttestationNeeded(holders, holders.map((holder) => pendingStoppedBySessionId.get(holder)), at);
-  }
-}
-function seedIfAbsent(ddl) {
-  return ddl.replace("create table ", "create table if not exists ");
-}
-function prepareDeliveryHeadRef(db) {
-  const columns = db.prepare("pragma table_info(projection_workflows)").all();
-  if (!columns.some((column) => column.name === "branch_integration"))
-    return;
-  if (!tableNamesOn2(db).has("project_milestones")) {
-    db.exec("drop trigger if exists issues_milestone_project_insert");
-    db.exec("drop trigger if exists issues_milestone_project_update");
-  }
-  db.exec(`
-create table projection_workflows_v25(
-  generation integer not null,
-  id text not null,
-  type text not null check (type in ('plan','iteration')),
-  status text not null,
-  phase text,
-  started_at text,
-  ended_at text,
-  updated_at text,
-  branch_base text,
-  branch_source text,
-  branch_target text,
-  active_registration integer not null check (active_registration in (0,1)),
-  primary key (generation, id)
-);
-insert into projection_workflows_v25(generation, id, type, status, phase, started_at, ended_at, updated_at, branch_base, branch_source, branch_target, active_registration)
-  select generation, id, type, status, phase, started_at, ended_at, updated_at, branch_base, branch_source, branch_target, active_registration from projection_workflows;
-drop table projection_workflows;
-alter table projection_workflows_v25 rename to projection_workflows;
-`);
-}
-function normalizeDeliveryHeadAnchors(db) {
-  const tables = tableNamesOn2(db);
-  if (!tables.has("execution_workflows"))
-    return;
-  const rows = db.prepare("select workflow_id, state_json from execution_workflows").all();
-  const active = [];
-  const renames = [];
-  for (const row of rows) {
-    const workflowId = String(row.workflow_id ?? "");
-    const state = parseStoredRecord(row.state_json, `execution_workflows(${workflowId}).state_json`);
-    const status = typeof state.status === "string" ? state.status : "";
-    const terminal = status === "completed" || status === "failed" || status === "stopped";
-    const branch = isRecord2(state.branch) ? state.branch : {};
-    const carriesIntegrationAnchor = typeof branch.integration === "string" && branch.integration.trim() !== "";
-    if (!terminal && carriesIntegrationAnchor) {
-      active.push(workflowId);
-      continue;
-    }
-    if (!terminal && typeof state.integration_worktree_path === "string" && state.integration_worktree_path !== "") {
-      const next = { ...state };
-      next.delivery_worktree_path = next.integration_worktree_path;
-      delete next.integration_worktree_path;
-      renames.push({ workflowId, state: next });
-    }
-  }
-  if (active.length > 0) {
-    const named = active.map((id) => `'${id}'`).join(", ");
-    throw Object.assign(new StoreError("store.upgrade-active-integration-workflow", `The upgrade refuses ACTIVE workflow(s) ${named}: each is registered under the retired integration model (branch.integration), and no automatic conversion exists - converting mid-flight would change what its recorded completion evidence means. The store was left unchanged.`, { workflows: [...active] }), {
-      recovery: `finish each workflow on the previous release, or record \`mstar workflow lifecycle --workflow <id> --status stopped --reason <why>\`, then rerun the upgrade and register a replacement under the new registration shape (branch base + target). An open aggregate PR whose head is the old integration branch merges or closes on the previous release first - it never completes under the new schema.`
-    });
-  }
-  const update = db.prepare("update execution_workflows set state_json = ? where workflow_id = ?");
-  for (const { workflowId, state } of renames)
-    update.run(JSON.stringify(state), workflowId);
-  const plans = db.prepare("select workflow_id, plan_id, state_json from execution_plans").all();
-  const updatePlan = db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?");
-  for (const row of plans) {
-    const workflowId = String(row.workflow_id ?? "");
-    const planId = String(row.plan_id ?? "");
-    const state = parseStoredRecord(row.state_json, `execution_plans(${workflowId},${planId}).state_json`);
-    const metadata = isRecord2(state.metadata) ? state.metadata : {};
-    if (!("spec_integration_branch" in metadata) && !("merge_target" in metadata))
-      continue;
-    const nextMetadata = { ...metadata };
-    delete nextMetadata.spec_integration_branch;
-    delete nextMetadata.merge_target;
-    const next = { ...state, metadata: nextMetadata };
-    updatePlan.run(JSON.stringify(next), workflowId, planId);
-  }
-}
-function prepareCatalogRelocation(db) {
-  const tables = tableNamesOn2(db);
-  const fence = readCollaborationFence(db);
-  const movedByPreviousCutover = fence !== null && fence.sourceSchemaVersion < CATALOG_RELOCATION_SCHEMA_VERSION;
-  const missingCatalog = CATALOG_RELOCATION_TABLES.filter((table) => !tables.has(table));
-  if (missingCatalog.length === CATALOG_RELOCATION_TABLES.length && !movedByPreviousCutover) {
-    const evidence = fence === null ? "records no collaboration cutover fence" : `records a collaboration cutover fence that moved them at schema ${String(fence.sourceSchemaVersion)}, which already declares them`;
-    throw new StoreError("store.corrupt", `The execution store holds none of ${CATALOG_RELOCATION_TABLES.join(", ")} and ${evidence}. Restore the store from its verified backup; nothing was modified.`);
-  }
-  const hasMilestones = tables.has("project_milestones");
-  const hasRoadmaps = tables.has("project_roadmaps");
-  if (hasMilestones !== hasRoadmaps) {
-    throw new StoreError("store.corrupt", `The execution store holds ${hasMilestones ? "project_milestones" : "project_roadmaps"} without ${hasMilestones ? "project_roadmaps" : "project_milestones"}; a released collaboration cutover moves both tables together, so this layout is damage. Restore the store from its verified backup; nothing was modified.`);
-  }
-  if (hasMilestones) {
-    db.exec(MIGRATION_24_ROADMAPS_SQL);
-    db.exec(MIGRATION_24_MILESTONES_SQL);
-    return;
-  }
-  if (!movedByPreviousCutover) {
-    const evidence = fence === null ? "records no collaboration cutover fence" : `records a collaboration cutover fence that moved them at schema ${String(fence.sourceSchemaVersion)}, which already declares them`;
-    throw new StoreError("store.corrupt", `The execution store holds neither project_milestones nor project_roadmaps and ${evidence}. Restore the store from its verified backup; nothing was modified.`);
-  }
-}
 function migrationChecksum2(migration) {
-  return createHash17("sha256").update(migration.sql, "utf8").digest("hex");
+  return createHash14("sha256").update(migration.sql, "utf8").digest("hex");
 }
 function readAppliedMigrations(db, tolerateMissingTable) {
   const present = db.prepare("select count(*) as n from sqlite_master where type='table' and name='schema_version'").get();
@@ -10309,7 +10185,20 @@ function readAppliedMigrations(db, tolerateMissingTable) {
     return { version: row.version, name: row.name, checksum: row.checksum };
   });
 }
-function validateAppliedMigrations(applied, migrations = MIGRATIONS) {
+function retentionPrecondition(db) {
+  if (db === undefined)
+    return null;
+  let held;
+  try {
+    held = heldCollaborationTables(db);
+  } catch {
+    return "This store's collaboration rows could not be inspected: preserve the file and publish its collaboration lane with the release that wrote the store before removing it.";
+  }
+  if (held.length === 0)
+    return null;
+  return `This store still holds the collaboration rows ${held.join(", ")}, and the issues, milestones and projects they record exist only in this file: publish the collaboration lane with the release that wrote the store and verify that handoff before removing the file.`;
+}
+function validateAppliedMigrations(applied, migrations = MIGRATIONS, db) {
   if (applied.length === 0) {
     throw new StoreError("store.corrupt", "The store database exists but no migrations are recorded");
   }
@@ -10317,6 +10206,27 @@ function validateAppliedMigrations(applied, migrations = MIGRATIONS) {
   for (let i = 0;i < applied.length; i++) {
     const row = applied[i];
     const compiled = migrations.find((m) => m.version === row.version);
+    if (compiled && row.name !== compiled.name) {
+      let highestApplied = 0;
+      for (const candidate of applied)
+        if (candidate.version > highestApplied)
+          highestApplied = candidate.version;
+      let supportedMax = 0;
+      for (const migration of migrations)
+        if (migration.version > supportedMax)
+          supportedMax = migration.version;
+      const recovery = `Execution schema is disposable and the catalog was removed, so this earlier generation is not upgraded. Recover work items from Git and collaboration, then initialize a fresh execution store.`;
+      const retention = retentionPrecondition(db);
+      const recoveryText = retention === null ? recovery : `${recovery} ${retention}`;
+      throw new StoreError("store.schema-unsupported", `The store records schema version ${row.version} as "${row.name}", but this build's version ${row.version} is "${compiled.name}". ${recoveryText} (highest applied ${highestApplied}, supported 1..${supportedMax}; nothing was modified.)`, {
+        storeSchemaVersion: highestApplied,
+        supportedSchemaMax: supportedMax,
+        firstUnsupportedMigration: row.version,
+        recordedName: row.name,
+        compiledName: compiled.name,
+        recovery: recoveryText
+      });
+    }
     if (!compiled) {
       let highestApplied = 0;
       for (const candidate of applied)
@@ -10326,7 +10236,15 @@ function validateAppliedMigrations(applied, migrations = MIGRATIONS) {
       for (const migration of migrations)
         if (migration.version > supportedMax)
           supportedMax = migration.version;
-      throw new StoreError("store.schema-unsupported", `The store's highest applied schema version is ${highestApplied}, this build supports versions 1..${supportedMax}, and the first unsupported migration is ${row.version}. Upgrade the harness to read this store; nothing was modified.`, { storeSchemaVersion: highestApplied, supportedSchemaMax: supportedMax, firstUnsupportedMigration: row.version });
+      const recovery = row.version > supportedMax ? "Upgrade the harness to read this store." : "Execution schema is disposable and this build compiles no migration for that generation, so it is not upgraded. Recover work items from Git and collaboration, then initialize a fresh execution store.";
+      const retention = retentionPrecondition(db);
+      const recoveryText = retention === null ? recovery : `${recovery} ${retention}`;
+      throw new StoreError("store.schema-unsupported", `The store's highest applied schema version is ${highestApplied}, this build supports versions 1..${supportedMax}, and the first unsupported migration is ${row.version}. ${recoveryText} Nothing was modified.`, {
+        storeSchemaVersion: highestApplied,
+        supportedSchemaMax: supportedMax,
+        firstUnsupportedMigration: row.version,
+        recovery: recoveryText
+      });
     }
     if (row.version !== i + 1) {
       throw new StoreError("store.schema-drift", `Applied schema versions are not contiguous from 1 (found version ${row.version} at position ${i + 1}). The store is refused rather than migrated; nothing was modified.`);
@@ -10336,10 +10254,10 @@ function validateAppliedMigrations(applied, migrations = MIGRATIONS) {
   return max;
 }
 function heldCollaborationTables(db, onHeld) {
-  return heldTablesAmong(db, COLLABORATION_AUTHORITY_TABLES, onHeld);
+  return heldTablesAmong(db, COLLABORATION_HELD_TABLES, onHeld);
 }
 function heldTablesAmong(db, tablesWanted, onHeld) {
-  const tables = tableNamesOn2(db);
+  const tables = tableNamesOn(db);
   const held = [];
   for (const table of tablesWanted) {
     if (!tables.has(table))
@@ -10363,12 +10281,12 @@ function readCollaborationFence(db) {
   const present = db.prepare("select count(*) as n from sqlite_master where type='table' and name='collaboration_cutover'").get();
   if (!present?.n)
     return null;
-  const row = db.prepare("select manifest_id, manifest_digest, source_store_id, source_epoch, source_schema_version, source_revision, source_catalog_revision, target_store_id, target_epoch, backup_path, fenced_at from collaboration_cutover where id = 1").get();
+  const row = db.prepare("select manifest_id, manifest_digest, source_store_id, source_epoch, source_schema_version, source_revision, target_store_id, target_epoch, backup_path, fenced_at from collaboration_cutover where id = 1").get();
   if (row === undefined)
     return null;
   const text = (value) => typeof value === "string" && value !== "";
   const count = (value) => typeof value === "number" && Number.isInteger(value);
-  if (!text(row.manifest_id) || !text(row.manifest_digest) || !text(row.source_store_id) || !count(row.source_epoch) || !count(row.source_schema_version) || !count(row.source_revision) || !count(row.source_catalog_revision) || !text(row.target_store_id) || !count(row.target_epoch) || !text(row.backup_path) || !text(row.fenced_at)) {
+  if (!text(row.manifest_id) || !text(row.manifest_digest) || !text(row.source_store_id) || !count(row.source_epoch) || !count(row.source_schema_version) || !count(row.source_revision) || !text(row.target_store_id) || !count(row.target_epoch) || !text(row.backup_path) || !text(row.fenced_at)) {
     throw new StoreError("store.corrupt", "collaboration_cutover holds a malformed fence record; the cutover evidence cannot be verified. Nothing was modified; recover the store from its verified pre-fence backup.");
   }
   return {
@@ -10378,7 +10296,6 @@ function readCollaborationFence(db) {
     sourceEpoch: row.source_epoch,
     sourceSchemaVersion: row.source_schema_version,
     sourceRevision: row.source_revision,
-    sourceCatalogRevision: row.source_catalog_revision,
     targetStoreId: row.target_store_id,
     targetEpoch: row.target_epoch,
     backupPath: row.backup_path,
@@ -10386,16 +10303,15 @@ function readCollaborationFence(db) {
   };
 }
 function readStoreMeta(db) {
-  const row = db.prepare("select store_id, authority_state, authority_epoch, revision, catalog_revision from store_meta where id = 1").get();
-  if (!row || typeof row.store_id !== "string" || row.authority_state !== "staged" && row.authority_state !== "active" || typeof row.authority_epoch !== "number" || typeof row.revision !== "number" || typeof row.catalog_revision !== "number") {
+  const row = db.prepare("select store_id, authority_state, authority_epoch, revision from store_meta where id = 1").get();
+  if (!row || typeof row.store_id !== "string" || row.authority_state !== "staged" && row.authority_state !== "active" || typeof row.authority_epoch !== "number" || typeof row.revision !== "number") {
     throw new StoreError("store.corrupt", "store_meta is missing or malformed; the store identity cannot be verified");
   }
   return {
     storeId: row.store_id,
     authorityState: row.authority_state,
     epoch: row.authority_epoch,
-    revision: row.revision,
-    catalogRevision: row.catalog_revision
+    revision: row.revision
   };
 }
 function presentExecutionTables(db) {
@@ -10403,14 +10319,11 @@ function presentExecutionTables(db) {
   const rows = db.prepare(`select name from sqlite_master where type = 'table' and name in (${placeholders})`).all(...EXECUTION_TABLE_NAMES);
   return rows.map((row) => row.name).filter((name) => typeof name === "string");
 }
-function readExecutionMeta(db, schemaVersion) {
-  const expected = EXECUTION_MIGRATION?.version;
-  if (expected === undefined || schemaVersion < expected)
-    return null;
+function readExecutionMeta(db) {
   const present = presentExecutionTables(db);
   const missing = EXECUTION_TABLE_NAMES.filter((name) => !present.includes(name));
   if (missing.length > 0) {
-    throw new StoreError("store.schema-drift", `Migration ${expected} (execution-authority) is recorded but its schema is incomplete: missing ${missing.join(", ")}. The store is refused rather than repaired; nothing was modified.`);
+    throw new StoreError("store.schema-drift", `The execution schema is incomplete: missing ${missing.join(", ")}. The store is refused rather than repaired; nothing was modified.`);
   }
   const row = db.prepare("select protocol_version, authority_state, revision, root_updated_at, manifest_id, activated_at from execution_meta where id = 1").get();
   if (!row || typeof row.protocol_version !== "number" || row.authority_state !== "legacy" && row.authority_state !== "staged" && row.authority_state !== "active" || typeof row.revision !== "number" || typeof row.root_updated_at !== "string" || row.manifest_id !== null && row.manifest_id !== undefined && typeof row.manifest_id !== "string" || row.activated_at !== null && row.activated_at !== undefined && typeof row.activated_at !== "string") {
@@ -10433,15 +10346,15 @@ function isTransientReadOpenFailure(error, dbPath) {
     return false;
   if (!isRawCantOpen(error))
     return false;
-  return existsSync17(dbPath);
+  return existsSync15(dbPath);
 }
 async function openStore(context, mode, options = {}) {
   assertStoreRuntimeSupported();
   const dbPath = storeDbPath(context);
   const timeout = busyTimeoutMs(options.busyTimeoutMs);
   assertAbsentOrRegularStoreFile(dbPath);
-  if (!existsSync17(dbPath)) {
-    throw new StoreError("store.not-initialized", `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely empty workspace, run "mstar harness scaffold" then "mstar store init" to create and activate the store; for a workspace holding historical file state, run "mstar store upgrade --harness ${JSON.stringify(resolve19(context.harnessDir))} --operator <name>" to import it and activate the store. Nothing was created.`);
+  if (!existsSync15(dbPath)) {
+    throw new StoreError("store.not-initialized", `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely empty workspace, run "mstar harness scaffold" then "mstar store init" to create and activate the store; for a workspace holding historical file state, run "mstar store upgrade --harness ${JSON.stringify(resolve18(context.harnessDir))} --operator <name>" to import it and activate the store. Nothing was created.`);
   }
   const attempts = mode === "read" ? READ_OPEN_ATTEMPTS : 1;
   for (let attempt = 1;; attempt++) {
@@ -10465,14 +10378,14 @@ async function openStoreOnce(dbPath, mode, timeout) {
     refuseOpenFailure(error, dbPath, timeout);
   }
   try {
-    const schemaVersion = validateAppliedMigrations(readAppliedMigrations(db, false));
+    const schemaVersion = validateAppliedMigrations(readAppliedMigrations(db, false), MIGRATIONS, db);
     const meta = readStoreMeta(db);
     return {
       db,
       storeId: meta.storeId,
       epoch: meta.epoch,
       schemaVersion,
-      execution: readExecutionMeta(db, schemaVersion),
+      execution: readExecutionMeta(db),
       close() {
         db.close();
       }
@@ -10482,7 +10395,7 @@ async function openStoreOnce(dbPath, mode, timeout) {
     throw error;
   }
 }
-function tableNamesOn2(db) {
+function tableNamesOn(db) {
   const rows = db.prepare("select name from sqlite_master where type = 'table'").all();
   return new Set(rows.map((row) => String(row.name)));
 }
@@ -10498,16 +10411,16 @@ var MAX_BUSY_TIMEOUT_MS = 2147483647;
 var DATABASE_HEADER_BYTES = 100;
 var SQLITE_FORMAT_MAGIC = "SQLite format 3\x00";
 var WAL_FILE_FORMAT_VERSION = 2;
-var MIGRATION_1_SQL = `
+var EXECUTION_BASE_SCHEMA_SQL = `
 create table store_meta(
   id integer primary key check (id = 1),
   store_id text not null,
   authority_state text not null check (authority_state in ('staged','active')),
   authority_epoch integer not null,
   revision integer not null,
-  catalog_revision integer not null default 0,
   created_at text not null,
-  activated_at text
+  activated_at text,
+  legacy_input_retirement text check (legacy_input_retirement in ('started','complete'))
 );
 create table issue_counter(
   id integer primary key check (id = 1),
@@ -10518,8 +10431,8 @@ create table issues(
   project_id text not null,
   title text not null,
   kind text not null check (kind in ('bug','risk','improvement','request','decision','review-obligation')),
-  severity text not null check (severity in ('critical','high','medium','low','info')),
-  disposition text not null default 'open' check (disposition in ('open','resolved','waived','duplicate','superseded')),
+  severity text not null check (severity in ('critical','high','medium','low','nit')),
+  disposition text not null default 'open' check (disposition in ('open','resolved','waived','duplicate','superseded','obsolete')),
   impact text not null,
   acceptance text not null,
   owner text,
@@ -10532,10 +10445,32 @@ create table issues(
   provider text not null default 'local',
   external_id text,
   url text,
-  identity_key text not null unique
+  identity_key text not null unique,
+  milestone_id text references project_milestones(milestone_id)
 );
 create unique index issues_external_identity on issues(provider, external_id) where external_id is not null;
 create index issues_disposition on issues(project_id, disposition, severity);
+create index issues_milestone_disposition
+  on issues(project_id, milestone_id, disposition)
+  where milestone_id is not null;
+create trigger issues_milestone_project_insert
+before insert on issues
+when new.milestone_id is not null and not exists (
+  select 1 from project_milestones m
+  where m.milestone_id = new.milestone_id and m.project_id = new.project_id
+)
+begin
+  select raise(abort, 'milestone.project-mismatch');
+end;
+create trigger issues_milestone_project_update
+before update of project_id, milestone_id on issues
+when new.milestone_id is not null and not exists (
+  select 1 from project_milestones m
+  where m.milestone_id = new.milestone_id and m.project_id = new.project_id
+)
+begin
+  select raise(abort, 'milestone.project-mismatch');
+end;
 create table occurrences(
   id integer primary key,
   issue_id text not null references issues(id),
@@ -10570,7 +10505,8 @@ create table provenance(
   legacy_bucket text,
   legacy_entry_id text,
   legacy_json text,
-  imported_at text
+  imported_at text,
+  origin text not null default 'scoped' check (origin in ('scoped','unscoped'))
 );
 create index provenance_lookup on provenance(kind, target, issue_id);
 create table issue_transitions(
@@ -10586,6 +10522,18 @@ create table issue_transitions(
   imported integer not null default 0 check (imported in (0, 1)),
   issue_revision integer not null
 );
+create table issue_project_moves(
+  id integer primary key,
+  issue_id text not null references issues(id),
+  from_project_id text not null,
+  to_project_id text not null,
+  actor text not null,
+  reason text not null,
+  occurred_at text not null,
+  recorded_at text not null,
+  issue_revision integer not null
+);
+create index issue_project_moves_issue on issue_project_moves(issue_id, id);
 create table store_operations(
   operation_id text primary key,
   request_hash text not null,
@@ -10603,85 +10551,6 @@ create table migration_receipts(
   activated_at text,
   retired_at text
 );
-insert into store_meta(id, store_id, authority_state, authority_epoch, revision, catalog_revision, created_at)
-values (
-  1,
-  lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)),2) || '-' ||
-        substr('89ab', abs(random()) % 4 + 1, 1) || substr(hex(randomblob(2)),2) || '-' || hex(randomblob(6))),
-  'staged',
-  1,
-  0,
-  0,
-  strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-);
-insert into issue_counter(id, next_value) values (1, 1);
-`;
-var MIGRATION_2_SQL = `
-create table catalog_entities(
-  kind text not null check (kind in ('project','iteration','plan','document')),
-  id text not null,
-  title text not null,
-  description text,
-  root_kind text not null check (root_kind in ('repository','harness','plans','iterations','specs','knowledge','projects')),
-  relative_path text not null,
-  document_kind text check (document_kind in ('spec','knowledge','guide','compass','plan','roadmap','review','other')),
-  lifecycle text not null default 'active' check (lifecycle in ('active','archived','superseded')),
-  revision integer not null default 1 check (revision > 0),
-  registered_at text not null,
-  updated_at text not null,
-  source_hash text,
-  primary key (kind, id),
-  check (document_kind is null or kind = 'document')
-);
-create unique index catalog_entities_location on catalog_entities(kind, root_kind, relative_path);
-create index catalog_entities_document_kind on catalog_entities(document_kind) where document_kind is not null;
-create table catalog_links(
-  from_kind text not null check (from_kind in ('project','iteration','plan','document')),
-  from_id text not null,
-  relation text not null check (relation in ('belongs-to','documents','spec-ref','knowledge-ref','derived-from','supersedes')),
-  to_kind text not null check (to_kind in ('project','iteration','plan','document')),
-  to_id text not null,
-  ordinal integer,
-  primary key (from_kind, from_id, relation, to_kind, to_id),
-  foreign key (from_kind, from_id) references catalog_entities(kind, id),
-  foreign key (to_kind, to_id) references catalog_entities(kind, id),
-  check (from_kind != to_kind or from_id != to_id),
-  check (ordinal is null or ordinal >= 0),
-  check (
-    (relation = 'belongs-to' and from_kind in ('plan','iteration','document') and to_kind = 'project')
-    or (relation = 'belongs-to' and from_kind = 'plan' and to_kind = 'iteration')
-    or (relation = 'documents' and from_kind in ('iteration','project','plan') and to_kind = 'document')
-    or (relation in ('spec-ref','knowledge-ref','derived-from') and from_kind in ('plan','iteration','document') and to_kind = 'document')
-    or (relation = 'supersedes' and from_kind = to_kind)
-  )
-);
-create index catalog_links_target on catalog_links(to_kind, to_id);
-create table catalog_operations(
-  operation_id text primary key,
-  request_hash text not null,
-  phase text not null check (phase in ('prepared','execution-written','committed','aborted')),
-  catalog_delta_json text not null,
-  before_versions_json text not null,
-  after_versions_json text not null,
-  result_json text,
-  created_at text not null,
-  updated_at text not null
-);
-create table catalog_execution_bindings(
-  workflow_id text not null,
-  catalog_kind text not null check (catalog_kind in ('iteration','plan')),
-  catalog_id text not null,
-  workflow_root_kind text not null check (workflow_root_kind in ('repository','harness','plans','iterations','specs','knowledge','projects')),
-  workflow_relative_path text not null,
-  catalog_revision integer not null,
-  input_hash text not null,
-  pin_json text not null,
-  operation_id text not null,
-  primary key (workflow_id, catalog_kind, catalog_id),
-  foreign key (catalog_kind, catalog_id) references catalog_entities(kind, id)
-);
-`;
-var MIGRATION_3_SQL = `
 create table projection_meta(
   id integer primary key check (id = 1),
   generation integer,
@@ -10727,7 +10596,7 @@ create table projection_plans(
   progress text,
   phase text,
   done_at text,
-  catalog_pin_revision integer,
+  input_pin_commit text,
   primary key (generation, workflow_id, plan_id)
 );
 create table projection_leases(
@@ -10748,20 +10617,9 @@ create table projection_compasses(
   started_at text,
   ended_at text,
   status text,
+  plans_json text not null default '[]',
   primary key (generation, iteration_id)
 );
-create table projection_roadmaps(
-  generation integer not null,
-  project_id text not null,
-  direction text,
-  goals_json text not null,
-  milestones_json text not null,
-  primary key (generation, project_id)
-);
-insert into projection_meta(id, generation, format_version, source_set_hash, built_at, checked_at, freshness, last_error_json)
-values (1, null, 1, null, null, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'unavailable', null);
-`;
-var MIGRATION_4_SQL = `
 create table execution_meta(
   id integer primary key check (id = 1),
   protocol_version integer not null check (protocol_version = 1),
@@ -10771,8 +10629,6 @@ create table execution_meta(
   manifest_id text,
   activated_at text
 );
-insert into execution_meta(id, protocol_version, authority_state, revision, root_updated_at)
-values (1, 1, 'legacy', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 create table execution_workflows(
   workflow_id text primary key,
   revision integer not null check (revision > 0),
@@ -10797,30 +10653,16 @@ create table execution_plans(
 );
 create table execution_sessions(
   workflow_id text not null references execution_workflows(workflow_id),
-  role text not null check (role in ('coordinator','plan-pm')),
+  role text not null check (role = 'coordinator'),
   session_id text not null,
-  plan_id text,
   epoch integer not null check (epoch > 0),
   revision integer not null check (revision > 0),
   state text not null check (state in ('active','suspended','revoked')),
   bound_at text not null,
-  primary key (workflow_id, role, session_id),
-  foreign key (workflow_id, plan_id) references execution_plans(workflow_id, plan_id),
-  check ((role = 'coordinator' and plan_id is null) or (role = 'plan-pm' and plan_id is not null))
+  primary key (workflow_id, role, session_id)
 );
 create unique index execution_sessions_active_coordinator
   on execution_sessions(workflow_id) where role = 'coordinator' and state = 'active';
-create unique index execution_sessions_active_plan_pm
-  on execution_sessions(workflow_id, plan_id) where role = 'plan-pm' and state = 'active';
-create table execution_leases(
-  workflow_id text not null,
-  plan_id text not null,
-  revision integer not null check (revision > 0),
-  owner_epoch integer not null check (owner_epoch > 0),
-  lease_json text not null,
-  primary key (workflow_id, plan_id),
-  foreign key (workflow_id, plan_id) references execution_plans(workflow_id, plan_id)
-);
 create table execution_integration_leases(
   workflow_id text primary key references execution_workflows(workflow_id),
   revision integer not null check (revision > 0),
@@ -10833,7 +10675,7 @@ create table execution_inputs(
   revision integer not null check (revision > 0),
   input_json text not null,
   input_hash text not null,
-  catalog_pin_json text,
+  input_pin_json text,
   primary key (workflow_id, plan_id),
   foreign key (workflow_id, plan_id) references execution_plans(workflow_id, plan_id)
 );
@@ -10856,113 +10698,99 @@ create table execution_migrations(
   activation_receipt_json text,
   retirement_json text,
   created_at text not null,
-  updated_at text not null
+  updated_at text not null,
+  coverage_json text
 );
-`;
-var MIGRATION_5_SQL = `
-alter table execution_migrations add column coverage_json text;
-`;
-var SettlementAttestationNeeded;
-var MIGRATION_6_SQL = `
 create table project_roadmaps(
   project_id text primary key,
   project_kind text not null default 'project' check (project_kind = 'project'),
   content_markdown text not null,
   content_hash text not null,
   revision integer not null check (revision > 0),
-  updated_at text not null,
-  foreign key (project_kind, project_id) references catalog_entities(kind, id)
+  updated_at text not null
 );
-drop table projection_roadmaps;
-`;
-var MIGRATION_7_SQL = `
 create table project_milestones(
   milestone_id text primary key not null,
   project_id text not null,
   project_kind text not null default 'project' check (project_kind = 'project'),
   name text not null check (length(trim(name)) > 0),
-  target text check (
-    target is null or
-    (length(target) = 10 and target glob '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')
-  ),
   status text not null default 'planned'
     check (status in ('planned','active','delivered','dropped')),
   ordinal integer not null check (typeof(ordinal) = 'integer' and ordinal >= 0),
   revision integer not null default 1 check (revision > 0),
   created_at text not null,
   updated_at text not null,
-  foreign key (project_kind, project_id) references catalog_entities(kind, id)
+  effort_sessions integer check (
+    effort_sessions is null or
+    (typeof(effort_sessions) = 'integer' and effort_sessions >= 1)
+  )
 );
 create index project_milestones_order
   on project_milestones(project_id, ordinal, milestone_id);
-alter table issues add column milestone_id text
-  references project_milestones(milestone_id);
-create index issues_milestone_disposition
-  on issues(project_id, milestone_id, disposition)
-  where milestone_id is not null;
-create trigger issues_milestone_project_insert
-before insert on issues
-when new.milestone_id is not null and not exists (
-  select 1 from project_milestones m
-  where m.milestone_id = new.milestone_id and m.project_id = new.project_id
-)
-begin
-  select raise(abort, 'milestone.project-mismatch');
-end;
-create trigger issues_milestone_project_update
-before update of project_id, milestone_id on issues
-when new.milestone_id is not null and not exists (
-  select 1 from project_milestones m
-  where m.milestone_id = new.milestone_id and m.project_id = new.project_id
-)
-begin
-  select raise(abort, 'milestone.project-mismatch');
-end;
 create trigger project_milestones_identity_immutable
 before update of milestone_id, project_id on project_milestones
 when new.milestone_id != old.milestone_id or new.project_id != old.project_id
 begin
   select raise(abort, 'milestone.identity-immutable');
 end;
-`;
-var MIGRATION_8_SQL = `
-alter table provenance add column origin text not null default 'scoped' check (origin in ('scoped','unscoped'));
-`;
-var MIGRATION_9_SQL = `
-create table execution_session_cutover as
-  select workflow_id, plan_id, session_id from execution_sessions where role = 'plan-pm';
-create table execution_lease_cutover as
-  select workflow_id, plan_id, owner_epoch, lease_json from execution_leases;
-create table execution_integration_cutover as
-  select workflow_id, lease_json from execution_integration_leases;
-delete from execution_sessions where role = 'plan-pm';
-create table execution_sessions_coordinator(
-  workflow_id text not null references execution_workflows(workflow_id),
-  role text not null check (role = 'coordinator'),
-  session_id text not null,
-  epoch integer not null check (epoch > 0),
-  revision integer not null check (revision > 0),
-  state text not null check (state in ('active','suspended','revoked')),
-  bound_at text not null,
-  primary key (workflow_id, role, session_id)
+create table project_bindings(
+  project_id text primary key,
+  provider text not null,
+  workspace text not null,
+  team text not null,
+  remote_project text not null,
+  revision integer not null,
+  updated_at text not null
 );
-insert into execution_sessions_coordinator(workflow_id, role, session_id, epoch, revision, state, bound_at)
-  select workflow_id, role, session_id, epoch, revision, state, bound_at from execution_sessions;
-drop table execution_sessions;
-alter table execution_sessions_coordinator rename to execution_sessions;
-create unique index execution_sessions_active_coordinator
-  on execution_sessions(workflow_id) where role = 'coordinator' and state = 'active';
-drop table execution_leases;
-`;
-var MIGRATION_10_SQL = `
+create unique index project_bindings_remote on project_bindings(provider, workspace, remote_project);
+create table issue_sync_state(
+  binding_id text not null,
+  direction text not null,
+  local_id text not null references issues(id),
+  external_id text,
+  item_state text not null check (item_state in ('unbound','pending','applied','failed','skipped')),
+  last_remote_updated_at text,
+  last_error text,
+  last_skip_reason text,
+  revision integer not null,
+  updated_at text not null,
+  pending_target text,
+  last_request_hash text,
+  last_kind_label text,
+  primary key (binding_id, direction, local_id)
+);
+create unique index issue_sync_state_external on issue_sync_state(binding_id, direction, external_id) where external_id is not null;
+create index issue_sync_state_last_error on issue_sync_state(binding_id, updated_at desc, revision desc) where last_error is not null;
+create table sync_cursor(
+  binding_id text not null,
+  direction text not null,
+  cursor text not null,
+  updated_at text not null,
+  primary key (binding_id, direction)
+);
+create table sync_runs(
+  binding_id text not null,
+  direction text not null,
+  run_id text not null,
+  holder_pid integer not null,
+  holder_host text not null,
+  started_at text not null,
+  reason text not null,
+  primary key (binding_id, direction)
+);
 create table dsh_ledger_events(
   seq_rowid integer primary key autoincrement,
   workflow_id text not null,
   event_id text,
   event_json text not null,
-  recorded_at text not null
+  recorded_at text not null,
+  legacy_source_digest text,
+  legacy_line integer
 );
 create index dsh_ledger_events_workflow on dsh_ledger_events(workflow_id, seq_rowid);
+create unique index dsh_ledger_events_legacy_line
+  on dsh_ledger_events(workflow_id, legacy_source_digest, legacy_line)
+  where legacy_source_digest is not null;
 create table dsh_accepted_identities(
   workflow_id text not null,
   event_id text not null,
@@ -10994,256 +10822,7 @@ create table dsh_status_emissions(
   payload_json text not null,
   primary key(session_id, cwd)
 );
-`;
-var MIGRATION_11_SQL = `
-alter table dsh_ledger_events add column legacy_source_digest text;
-alter table dsh_ledger_events add column legacy_line integer;
-create unique index dsh_ledger_events_legacy_line
-  on dsh_ledger_events(workflow_id, legacy_source_digest, legacy_line)
-  where legacy_source_digest is not null;
-`;
-var MIGRATION_12_SQL = `
-create table occurrences_v12_stage as select * from occurrences;
-create table provenance_v12_stage as select * from provenance;
-create table relations_v12_stage as select * from relations;
-create table issue_transitions_v12_stage as select * from issue_transitions;
-delete from occurrences;
-delete from provenance;
-delete from relations;
-delete from issue_transitions;
-create table issues_nit(
-  id text primary key,
-  project_id text not null,
-  title text not null,
-  kind text not null check (kind in ('bug','risk','improvement','request','decision','review-obligation')),
-  severity text not null check (severity in ('critical','high','medium','low','nit')),
-  disposition text not null default 'open' check (disposition in ('open','resolved','waived','duplicate','superseded')),
-  impact text not null,
-  acceptance text not null,
-  owner text,
-  registered_at text,
-  closed_at text,
-  closure_note text,
-  created_at text not null,
-  updated_at text not null,
-  revision integer not null default 1,
-  provider text not null default 'local',
-  external_id text,
-  url text,
-  identity_key text not null unique,
-  milestone_id text references project_milestones(milestone_id)
-);
-insert into issues_nit(id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, closure_note, created_at, updated_at, revision, provider, external_id, url, identity_key, milestone_id)
-  select id, project_id, title, kind, case severity when 'info' then 'nit' else severity end, disposition, impact, acceptance, owner, registered_at, closed_at, closure_note, created_at, updated_at, revision, provider, external_id, url, identity_key, milestone_id
-  from issues;
-drop table issues;
-alter table issues_nit rename to issues;
-create unique index issues_external_identity on issues(provider, external_id) where external_id is not null;
-create index issues_disposition on issues(project_id, disposition, severity);
-create index issues_milestone_disposition
-  on issues(project_id, milestone_id, disposition)
-  where milestone_id is not null;
-create trigger issues_milestone_project_insert
-before insert on issues
-when new.milestone_id is not null and not exists (
-  select 1 from project_milestones m
-  where m.milestone_id = new.milestone_id and m.project_id = new.project_id
-)
-begin
-  select raise(abort, 'milestone.project-mismatch');
-end;
-create trigger issues_milestone_project_update
-before update of project_id, milestone_id on issues
-when new.milestone_id is not null and not exists (
-  select 1 from project_milestones m
-  where m.milestone_id = new.milestone_id and m.project_id = new.project_id
-)
-begin
-  select raise(abort, 'milestone.project-mismatch');
-end;
-insert into occurrences select * from occurrences_v12_stage;
-insert into provenance select * from provenance_v12_stage;
-insert into relations select * from relations_v12_stage;
-insert into issue_transitions select * from issue_transitions_v12_stage;
-drop table occurrences_v12_stage;
-drop table provenance_v12_stage;
-drop table relations_v12_stage;
-drop table issue_transitions_v12_stage;
-`;
-var MIGRATION_13_SQL = `
-create table issue_project_moves(
-  id integer primary key,
-  issue_id text not null references issues(id),
-  from_project_id text not null,
-  to_project_id text not null,
-  actor text not null,
-  reason text not null,
-  occurred_at text not null,
-  recorded_at text not null,
-  issue_revision integer not null
-);
-create index issue_project_moves_issue on issue_project_moves(issue_id, id);
-`;
-var MIGRATION_14_SQL = `
-alter table projection_compasses add column plans_json text not null default '[]';
-`;
-var MIGRATION_15_SQL = `
-create table project_bindings(
-  project_id text primary key,
-  provider text not null,
-  workspace text not null,
-  team text not null,
-  remote_project text not null,
-  revision integer not null,
-  updated_at text not null
-);
-create unique index project_bindings_remote on project_bindings(provider, workspace, remote_project);
-create table issue_sync_state(
-  binding_id text not null,
-  direction text not null,
-  local_id text not null references issues(id),
-  external_id text,
-  item_state text not null check (item_state in ('unbound','pending','applied','failed','skipped')),
-  last_remote_updated_at text,
-  last_error text,
-  last_skip_reason text,
-  revision integer not null,
-  updated_at text not null,
-  primary key (binding_id, direction, local_id)
-);
-create unique index issue_sync_state_external on issue_sync_state(binding_id, direction, external_id) where external_id is not null;
-create index issue_sync_state_last_error on issue_sync_state(binding_id, updated_at desc, revision desc) where last_error is not null;
-create table sync_cursor(
-  binding_id text not null,
-  direction text not null,
-  cursor text not null,
-  updated_at text not null,
-  primary key (binding_id, direction)
-);
-`;
-var MIGRATION_16_SQL = `
-alter table issue_sync_state add column pending_target text;
--- A cycle that was open at upgrade time recorded its TARGET in the copied
--- column, because there was only one. Left alone, that row would claim it had
--- copied content it never took, and the stale-page guard would compare against
--- that fake watermark and skip every page older than a revision nothing holds -
--- the exact bug this split removes, surviving the upgrade. Move it across.
-update issue_sync_state
-   set pending_target = last_remote_updated_at,
-       last_remote_updated_at = null
- where item_state = 'pending'
-   and last_remote_updated_at is not null;
-`;
-var MIGRATION_17_SQL = `
-alter table issue_sync_state add column last_request_hash text;
-alter table issue_sync_state add column last_kind_label text;
-`;
-var MIGRATION_18_SQL = `
-create table sync_runs(
-  binding_id text not null,
-  direction text not null,
-  run_id text not null,
-  holder_pid integer not null,
-  holder_host text not null,
-  started_at text not null,
-  reason text not null,
-  primary key (binding_id, direction)
-);
-`;
-var MIGRATION_19_SQL = `
-create table occurrences_v19_stage as select * from occurrences;
-create table provenance_v19_stage as select * from provenance;
-create table relations_v19_stage as select * from relations;
-create table issue_transitions_v19_stage as select * from issue_transitions;
-create table issue_project_moves_v19_stage as select * from issue_project_moves;
-create table issue_sync_state_v19_stage as select * from issue_sync_state;
-delete from occurrences;
-delete from provenance;
-delete from relations;
-delete from issue_transitions;
-delete from issue_project_moves;
-delete from issue_sync_state;
-create table issues_obsolete(
-  id text primary key,
-  project_id text not null,
-  title text not null,
-  kind text not null check (kind in ('bug','risk','improvement','request','decision','review-obligation')),
-  severity text not null check (severity in ('critical','high','medium','low','nit')),
-  disposition text not null default 'open' check (disposition in ('open','resolved','waived','duplicate','superseded','obsolete')),
-  impact text not null,
-  acceptance text not null,
-  owner text,
-  registered_at text,
-  closed_at text,
-  closure_note text,
-  created_at text not null,
-  updated_at text not null,
-  revision integer not null default 1,
-  provider text not null default 'local',
-  external_id text,
-  url text,
-  identity_key text not null unique,
-  milestone_id text references project_milestones(milestone_id)
-);
-insert into issues_obsolete(id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, closure_note, created_at, updated_at, revision, provider, external_id, url, identity_key, milestone_id)
-  select id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, closure_note, created_at, updated_at, revision, provider, external_id, url, identity_key, milestone_id
-  from issues;
-drop table issues;
-alter table issues_obsolete rename to issues;
-create unique index issues_external_identity on issues(provider, external_id) where external_id is not null;
-create index issues_disposition on issues(project_id, disposition, severity);
-create index issues_milestone_disposition
-  on issues(project_id, milestone_id, disposition)
-  where milestone_id is not null;
-create trigger issues_milestone_project_insert
-before insert on issues
-when new.milestone_id is not null and not exists (
-  select 1 from project_milestones m
-  where m.milestone_id = new.milestone_id and m.project_id = new.project_id
-)
-begin
-  select raise(abort, 'milestone.project-mismatch');
-end;
-create trigger issues_milestone_project_update
-before update of project_id, milestone_id on issues
-when new.milestone_id is not null and not exists (
-  select 1 from project_milestones m
-  where m.milestone_id = new.milestone_id and m.project_id = new.project_id
-)
-begin
-  select raise(abort, 'milestone.project-mismatch');
-end;
-insert into occurrences select * from occurrences_v19_stage;
-insert into provenance select * from provenance_v19_stage;
-insert into relations select * from relations_v19_stage;
-insert into issue_transitions select * from issue_transitions_v19_stage;
-insert into issue_project_moves select * from issue_project_moves_v19_stage;
-insert into issue_sync_state select * from issue_sync_state_v19_stage;
-drop table occurrences_v19_stage;
-drop table provenance_v19_stage;
-drop table relations_v19_stage;
-drop table issue_transitions_v19_stage;
-drop table issue_project_moves_v19_stage;
-drop table issue_sync_state_v19_stage;
-`;
-var MIGRATION_20_SQL = `
-create table catalog_execution_bindings_v20_stage as select * from catalog_execution_bindings;
-drop table catalog_execution_bindings;
-create table catalog_execution_bindings(
-  workflow_id text not null,
-  catalog_kind text not null check (catalog_kind in ('iteration','plan')),
-  catalog_id text not null,
-  workflow_root_kind text not null check (workflow_root_kind in ('repository','harness','plans','iterations','specs','knowledge','projects')),
-  workflow_relative_path text not null,
-  catalog_revision integer not null,
-  input_hash text not null,
-  pin_json text not null,
-  operation_id text not null,
-  primary key (workflow_id, catalog_kind, catalog_id)
-);
-insert into catalog_execution_bindings select * from catalog_execution_bindings_v20_stage;
-drop table catalog_execution_bindings_v20_stage;
-create table if not exists collaboration_cutover(
+create table collaboration_cutover(
   id integer primary key check (id = 1),
   manifest_id text not null,
   manifest_digest text not null,
@@ -11251,19 +10830,16 @@ create table if not exists collaboration_cutover(
   source_epoch integer not null,
   source_schema_version integer not null,
   source_revision integer not null,
-  source_catalog_revision integer not null,
   target_store_id text not null,
   target_epoch integer not null,
   backup_path text not null,
   fenced_at text not null
 );
-`;
-var MIGRATION_21_SQL = `
 create table execution_collaboration_intents(
   execution_store_id text not null,
   execution_epoch integer not null check (execution_epoch > 0),
   operation_id text not null,
-  kind text not null check (kind in ('residual-add','residual-close','execution-register','execution-import')),
+  kind text not null check (kind in ('residual-add','residual-close','issue-move')),
   request_hash text not null,
   workflow_id text,
   plan_id text,
@@ -11284,219 +10860,6 @@ create table execution_collaboration_intents(
 create unique index execution_collaboration_intents_pending_plan
   on execution_collaboration_intents(execution_epoch, workflow_id, plan_id)
   where phase = 'prepared' and plan_id is not null;
-`;
-var MIGRATION_22_SQL = `
-create table execution_collaboration_intents_v22_stage as
-  select * from execution_collaboration_intents;
-drop table execution_collaboration_intents;
-create table execution_collaboration_intents(
-  execution_store_id text not null,
-  execution_epoch integer not null check (execution_epoch > 0),
-  operation_id text not null,
-  kind text not null check (kind in ('residual-add','residual-close','execution-register','execution-import','issue-move')),
-  request_hash text not null,
-  workflow_id text,
-  plan_id text,
-  actor text not null,
-  expected_token text not null,
-  reserved_revision integer not null check (reserved_revision > 0),
-  target_json text not null,
-  frozen_payload text not null,
-  phase text not null check (phase in ('prepared','declined','confirmed')),
-  receipt_json text,
-  cause_code text,
-  cause_message text,
-  cause_details_json text,
-  created_at text not null,
-  updated_at text not null,
-  primary key (execution_store_id, execution_epoch, operation_id)
-);
-insert into execution_collaboration_intents select * from execution_collaboration_intents_v22_stage;
-drop table execution_collaboration_intents_v22_stage;
-create unique index execution_collaboration_intents_pending_plan
-  on execution_collaboration_intents(execution_epoch, workflow_id, plan_id)
-  where phase = 'prepared' and plan_id is not null;
-`;
-var MIGRATION_23_SQL = `
-alter table project_milestones add column effort_sessions integer check (
-  effort_sessions is null or
-  (typeof(effort_sessions) = 'integer' and effort_sessions >= 1)
-);
-alter table project_milestones drop column target;
-`;
-var MIGRATION_24_CATALOG_LINKS_DDL = `create table catalog_links(
-  from_kind text not null check (from_kind in ('project','iteration','plan','document')),
-  from_id text not null,
-  relation text not null check (relation in ('belongs-to','documents','spec-ref','knowledge-ref','derived-from','supersedes')),
-  to_kind text not null check (to_kind in ('project','iteration','plan','document')),
-  to_id text not null,
-  ordinal integer,
-  primary key (from_kind, from_id, relation, to_kind, to_id),
-  check (from_kind != to_kind or from_id != to_id),
-  check (ordinal is null or ordinal >= 0),
-  check (
-    (relation = 'belongs-to' and from_kind in ('plan','iteration','document') and to_kind = 'project')
-    or (relation = 'belongs-to' and from_kind = 'plan' and to_kind = 'iteration')
-    or (relation = 'documents' and from_kind in ('iteration','project','plan') and to_kind = 'document')
-    or (relation in ('spec-ref','knowledge-ref','derived-from') and from_kind in ('plan','iteration','document') and to_kind = 'document')
-    or (relation = 'supersedes' and from_kind = to_kind)
-  )
-)`;
-var MIGRATION_24_CATALOG_OPERATIONS_DDL = `create table catalog_operations(
-  operation_id text primary key,
-  request_hash text not null,
-  phase text not null check (phase in ('prepared','execution-written','committed','aborted')),
-  catalog_delta_json text not null,
-  before_versions_json text not null,
-  after_versions_json text not null,
-  result_json text,
-  created_at text not null,
-  updated_at text not null
-)`;
-var MIGRATION_24_PROJECT_ROADMAPS_DDL = `create table project_roadmaps(
-  project_id text primary key,
-  project_kind text not null default 'project' check (project_kind = 'project'),
-  content_markdown text not null,
-  content_hash text not null,
-  revision integer not null check (revision > 0),
-  updated_at text not null
-)`;
-var MIGRATION_24_PROJECT_MILESTONES_DDL = `create table project_milestones(
-  milestone_id text primary key not null,
-  project_id text not null,
-  project_kind text not null default 'project' check (project_kind = 'project'),
-  name text not null check (length(trim(name)) > 0),
-  status text not null default 'planned'
-    check (status in ('planned','active','delivered','dropped')),
-  ordinal integer not null check (typeof(ordinal) = 'integer' and ordinal >= 0),
-  revision integer not null default 1 check (revision > 0),
-  created_at text not null,
-  updated_at text not null,
-  effort_sessions integer check (
-    effort_sessions is null or
-    (typeof(effort_sessions) = 'integer' and effort_sessions >= 1)
-  )
-)`;
-var MIGRATION_24_CATALOG_ENTITIES_DDL = `create table catalog_entities(
-  kind text not null check (kind in ('iteration','plan','document')),
-  id text not null,
-  title text not null,
-  description text,
-  root_kind text not null check (root_kind in ('repository','harness','plans','iterations','specs','knowledge','projects')),
-  relative_path text not null,
-  document_kind text check (document_kind in ('spec','knowledge','guide','compass','plan','review','other')),
-  lifecycle text not null default 'active' check (lifecycle in ('active','archived','superseded')),
-  revision integer not null default 1 check (revision > 0),
-  registered_at text not null,
-  updated_at text not null,
-  source_hash text,
-  primary key (kind, id),
-  check (document_kind is null or kind = 'document')
-)`;
-var CATALOG_RELOCATION_TABLES;
-var MIGRATION_24_ROADMAPS_SQL;
-var MIGRATION_24_MILESTONES_SQL;
-var MIGRATION_24_SQL;
-var MIGRATION_25_SQL = `
--- delivery-head-ref: projection_workflows.branch_integration is dropped by
--- prepareDeliveryHeadRef (layout-dependent: only when present), and the
--- stored workflow/plan JSON is rewritten by normalizeDeliveryHeadAnchors.
-`;
-var MIGRATIONS;
-var CATALOG_RELOCATION_SCHEMA_VERSION;
-var DSH_HOST_STATE_MIGRATION;
-var EXECUTION_TABLE_NAMES;
-var EXECUTION_MIGRATION;
-var COLLABORATION_HELD_TABLES;
-var COLLABORATION_AUTHORITY_TABLES;
-var READ_OPEN_ATTEMPTS = 5;
-var READ_OPEN_BACKOFF_MS = 5;
-var dshTransactions;
-var init_store_db = __esm(() => {
-  init_coordination();
-  init_core();
-  StoreError = class StoreError extends Error {
-    code;
-    details;
-    constructor(code, message, details) {
-      super(`[${code}] ${message}`);
-      this.name = "StoreError";
-      this.code = code;
-      if (details !== undefined)
-        this.details = details;
-    }
-  };
-  RUNTIME_GLOBAL = globalThis;
-  SettlementAttestationNeeded = class SettlementAttestationNeeded extends Error {
-    holders;
-    stopped;
-    attestedAt;
-    constructor(holders, stopped, attestedAt) {
-      super("a held retired plan-PM claim needs a generated attestation");
-      this.holders = holders;
-      this.stopped = stopped;
-      this.attestedAt = attestedAt;
-      this.name = "SettlementAttestationNeeded";
-    }
-  };
-  CATALOG_RELOCATION_TABLES = ["catalog_entities", "catalog_links", "catalog_operations"];
-  MIGRATION_24_ROADMAPS_SQL = `
-pragma defer_foreign_keys = ON;
-create table project_roadmaps_v24_stage as select * from project_roadmaps;
-drop table project_roadmaps;
-${MIGRATION_24_PROJECT_ROADMAPS_DDL};
-insert into project_roadmaps select * from project_roadmaps_v24_stage;
-drop table project_roadmaps_v24_stage;
-`;
-  MIGRATION_24_MILESTONES_SQL = `
-pragma defer_foreign_keys = ON;
-create table project_milestones_v24_stage as select * from project_milestones;
-drop table project_milestones;
-${MIGRATION_24_PROJECT_MILESTONES_DDL};
-create index project_milestones_order
-  on project_milestones(project_id, ordinal, milestone_id);
-create trigger project_milestones_identity_immutable
-before update of milestone_id, project_id on project_milestones
-when new.milestone_id != old.milestone_id or new.project_id != old.project_id
-begin
-  select raise(abort, 'milestone.identity-immutable');
-end;
-insert into project_milestones select * from project_milestones_v24_stage;
-drop table project_milestones_v24_stage;
-`;
-  MIGRATION_24_SQL = `
-pragma defer_foreign_keys = ON;
-create table catalog_relocation_layout_guard(
-  present integer not null constraint catalog_relocation_partial_catalog check (present in (0, 3))
-);
-insert into catalog_relocation_layout_guard(present)
-  select count(*) from sqlite_master
-  where type = 'table' and name in ('catalog_entities','catalog_links','catalog_operations');
-drop table catalog_relocation_layout_guard;
-alter table store_meta add column legacy_input_retirement text check (legacy_input_retirement in ('started','complete'));
-create table catalog_relocation(
-  id integer primary key check (id = 1),
-  source_store_id text not null,
-  source_epoch integer not null,
-  source_catalog_revision integer not null,
-  source_revision integer not null,
-  entity_count integer not null,
-  link_count integer not null,
-  staged_digest text not null,
-  phase text not null check (phase in ('staged','done')),
-  staged_at text not null,
-  done_at text
-);
-create table legacy_input_retirement(
-  from_path text primary key,
-  kind text not null check (kind in ('project-register','status','workflow-snapshot','iteration-index')),
-  to_path text not null,
-  sha256 text not null check (length(sha256) = 64),
-  state text not null check (state in ('pending','moved')),
-  cause text,
-  moved_at text
-);
-create index legacy_input_retirement_state on legacy_input_retirement(state);
 create table execution_collaboration_intents_legacy(
   execution_store_id text not null,
   execution_epoch integer not null check (execution_epoch > 0),
@@ -11520,134 +10883,81 @@ create table execution_collaboration_intents_legacy(
   archived_at text not null,
   primary key (execution_store_id, execution_epoch, operation_id)
 );
-insert into execution_collaboration_intents_legacy(
-  execution_store_id, execution_epoch, operation_id, kind, request_hash, workflow_id, plan_id, actor, expected_token,
-  reserved_revision, target_json, frozen_payload, phase, receipt_json, cause_code, cause_message, cause_details_json,
-  created_at, updated_at, archived_at
-)
-select
-  execution_store_id, execution_epoch, operation_id, kind, request_hash, workflow_id, plan_id, actor, expected_token,
-  reserved_revision, target_json, frozen_payload, phase, receipt_json, cause_code, cause_message, cause_details_json,
-  created_at, updated_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-from execution_collaboration_intents
-where kind in ('execution-register','execution-import') and phase in ('declined','confirmed');
 create index execution_collaboration_intents_legacy_kind_phase
   on execution_collaboration_intents_legacy(kind, phase);
-create table execution_collaboration_intents_v24_stage as
-  select * from execution_collaboration_intents where 0;
-create trigger execution_collaboration_intents_v24_legacy_guard
-before insert on execution_collaboration_intents_v24_stage
-when new.kind not in ('residual-add','residual-close','issue-move')
-begin
-  select raise(abort, 'catalog.relocation-pending-composite');
-end;
-insert into execution_collaboration_intents_v24_stage
-select * from execution_collaboration_intents
-where not (kind in ('execution-register','execution-import') and phase in ('declined','confirmed'));
-drop table execution_collaboration_intents;
-create table execution_collaboration_intents(
-  execution_store_id text not null,
-  execution_epoch integer not null check (execution_epoch > 0),
-  operation_id text not null,
-  kind text not null check (kind in ('residual-add','residual-close','issue-move')),
-  request_hash text not null,
-  workflow_id text,
-  plan_id text,
-  actor text not null,
-  expected_token text not null,
-  reserved_revision integer not null check (reserved_revision > 0),
-  target_json text not null,
-  frozen_payload text not null,
-  phase text not null check (phase in ('prepared','declined','confirmed')),
-  receipt_json text,
-  cause_code text,
-  cause_message text,
-  cause_details_json text,
-  created_at text not null,
-  updated_at text not null,
-  primary key (execution_store_id, execution_epoch, operation_id)
+create table legacy_input_retirement(
+  from_path text primary key,
+  kind text not null check (kind in ('project-register','status','workflow-snapshot','iteration-index')),
+  to_path text not null,
+  sha256 text not null check (length(sha256) = 64),
+  state text not null check (state in ('pending','moved')),
+  cause text,
+  moved_at text
 );
-insert into execution_collaboration_intents select * from execution_collaboration_intents_v24_stage;
-drop table execution_collaboration_intents_v24_stage;
-create unique index execution_collaboration_intents_pending_plan
-  on execution_collaboration_intents(execution_epoch, workflow_id, plan_id)
-  where phase = 'prepared' and plan_id is not null;
--- The relocated catalog keeps project identity in the collaboration lane's
--- projects table, so a link endpoint of kind project is a logical id here:
--- the two catalog_entities foreign keys would refuse a row whose project half
--- never comes home. Rebuild the table without them; every other endpoint still
--- resolves through the entity table at the application boundary.
-${seedIfAbsent(MIGRATION_24_CATALOG_LINKS_DDL)};
-create table catalog_links_v24_stage as select * from catalog_links;
-drop table catalog_links;
-${MIGRATION_24_CATALOG_LINKS_DDL};
-create index catalog_links_target on catalog_links(to_kind, to_id);
-insert into catalog_links select * from catalog_links_v24_stage;
-drop table catalog_links_v24_stage;
-${seedIfAbsent(MIGRATION_24_CATALOG_OPERATIONS_DDL)};
--- Project identity is collaboration authority (the lane's projects table), so the
--- execution catalog holds iteration|plan|document rows only. Catalog rows lived in
--- collaboration before this plan, so this store's catalog is empty on a real
--- upgrade; a row of a retired kind is not an entity this table may serve.
--- Project identity is collaboration authority, but a legacy combined source derives its
--- lane projects rows from this table. Preserve those rows here for the cutover, then
--- close the execution catalog to project rows.
-${seedIfAbsent(MIGRATION_24_CATALOG_ENTITIES_DDL)};
-create table catalog_project_identity_legacy(
-  id text primary key,
-  title text not null,
-  description text,
-  relative_path text not null,
-  lifecycle text not null,
-  revision integer not null,
-  registered_at text not null,
-  updated_at text not null,
-  source_hash text
+create index legacy_input_retirement_state on legacy_input_retirement(state);
+insert into store_meta(id, store_id, authority_state, authority_epoch, revision, created_at)
+values (
+  1,
+  lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)),2) || '-' ||
+       substr('89ab', abs(random()) % 4 + 1, 1) || substr(hex(randomblob(2)),2) || '-' || hex(randomblob(6))),
+  'staged',
+  1,
+  0,
+  strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 );
-insert into catalog_project_identity_legacy
-  select id, title, description, relative_path, lifecycle, revision, registered_at, updated_at, source_hash
-  from catalog_entities where kind = 'project';
-create table catalog_entities_v24_stage as
-  select kind, id, title, description, root_kind, relative_path,
-         case when document_kind = 'roadmap' then 'other' else document_kind end as document_kind,
-         lifecycle, revision, registered_at, updated_at, source_hash
-  from catalog_entities where kind in ('iteration','plan','document');
-drop table catalog_entities;
-${MIGRATION_24_CATALOG_ENTITIES_DDL};
-create unique index catalog_entities_location on catalog_entities(kind, root_kind, relative_path);
-create index catalog_entities_document_kind on catalog_entities(document_kind) where document_kind is not null;
-insert into catalog_entities select * from catalog_entities_v24_stage;
-drop table catalog_entities_v24_stage;
+insert into issue_counter(id, next_value) values (1, 1);
+insert into execution_meta(id, protocol_version, authority_state, revision, root_updated_at)
+values (1, 1, 'legacy', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+insert into projection_meta(id, generation, format_version, source_set_hash, built_at, checked_at, freshness, last_error_json)
+values (1, null, 1, null, null, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'unavailable', null);
 `;
+var MIGRATIONS;
+var BASE_AUTHORITY_TABLE_NAMES;
+var EXECUTION_TABLE_NAMES;
+var COLLABORATION_HELD_TABLES;
+var READ_OPEN_ATTEMPTS = 5;
+var READ_OPEN_BACKOFF_MS = 5;
+var dshTransactions;
+var init_store_db = __esm(() => {
+  init_coordination();
+  init_core();
+  StoreError = class StoreError extends Error {
+    code;
+    details;
+    constructor(code, message, details) {
+      super(`[${code}] ${message}`);
+      this.name = "StoreError";
+      this.code = code;
+      if (details !== undefined)
+        this.details = details;
+    }
+  };
+  RUNTIME_GLOBAL = globalThis;
   MIGRATIONS = [
-    { version: 1, name: "issue-core", sql: MIGRATION_1_SQL },
-    { version: 2, name: "catalog-authority", sql: MIGRATION_2_SQL },
-    { version: 3, name: "execution-projections", sql: MIGRATION_3_SQL },
-    { version: 4, name: "execution-authority", sql: MIGRATION_4_SQL },
-    { version: 5, name: "execution-coverage-column", sql: MIGRATION_5_SQL },
-    { version: 6, name: "roadmap-content-authority", sql: MIGRATION_6_SQL },
-    { version: 7, name: "project-milestones", sql: MIGRATION_7_SQL },
-    { version: 8, name: "issue-provenance-origin", sql: MIGRATION_8_SQL },
-    { version: 9, name: "execution-coordinator-only", sql: MIGRATION_9_SQL, normalize: normalizeExecutionState },
-    { version: 10, name: "dsh-host-ledgers", sql: MIGRATION_10_SQL },
-    { version: 11, name: "dsh-ledger-legacy-provenance", sql: MIGRATION_11_SQL },
-    { version: 12, name: "severity-vocabulary-nit", sql: MIGRATION_12_SQL },
-    { version: 13, name: "issue-project-moves", sql: MIGRATION_13_SQL },
-    { version: 14, name: "compass-plan-membership", sql: MIGRATION_14_SQL },
-    { version: 15, name: "sync-ledger", sql: MIGRATION_15_SQL },
-    { version: 16, name: "sync-pending-target", sql: MIGRATION_16_SQL },
-    { version: 17, name: "sync-push-ledger", sql: MIGRATION_17_SQL },
-    { version: 18, name: "sync-run-lease", sql: MIGRATION_18_SQL },
-    { version: 19, name: "issue-obsolete-disposition", sql: MIGRATION_19_SQL },
-    { version: 20, name: "collaboration-cutover-fence", sql: MIGRATION_20_SQL },
-    { version: 21, name: "execution-collaboration-intents", sql: MIGRATION_21_SQL },
-    { version: 22, name: "execution-issue-move-intent", sql: MIGRATION_22_SQL },
-    { version: 23, name: "milestone-effort-sessions", sql: MIGRATION_23_SQL, requiresTable: "project_milestones" },
-    { version: 24, name: "catalog-relocation", sql: MIGRATION_24_SQL, prepare: prepareCatalogRelocation },
-    { version: 25, name: "delivery-head-ref", sql: MIGRATION_25_SQL, prepare: prepareDeliveryHeadRef, normalize: normalizeDeliveryHeadAnchors }
+    { version: 1, name: "execution-base", sql: EXECUTION_BASE_SCHEMA_SQL }
   ];
-  CATALOG_RELOCATION_SCHEMA_VERSION = MIGRATIONS.find((migration) => migration.name === "catalog-relocation").version;
-  DSH_HOST_STATE_MIGRATION = MIGRATIONS.find((migration) => migration.name === "dsh-host-ledgers");
+  BASE_AUTHORITY_TABLE_NAMES = [
+    "store_meta",
+    "store_operations",
+    "migration_receipts",
+    "legacy_input_retirement",
+    "execution_meta",
+    "execution_workflows",
+    "execution_registry",
+    "execution_plans",
+    "execution_sessions",
+    "execution_integration_leases",
+    "execution_inputs",
+    "execution_operations",
+    "execution_collaboration_intents",
+    "execution_collaboration_intents_legacy",
+    "execution_migrations",
+    "dsh_ledger_events",
+    "dsh_accepted_identities",
+    "dsh_scan_bounds",
+    "dsh_session_bindings",
+    "dsh_status_emissions"
+  ];
   EXECUTION_TABLE_NAMES = [
     "execution_meta",
     "execution_workflows",
@@ -11659,7 +10969,6 @@ drop table catalog_entities_v24_stage;
     "execution_operations",
     "execution_migrations"
   ];
-  EXECUTION_MIGRATION = MIGRATIONS.find((migration) => migration.name === "execution-authority");
   COLLABORATION_HELD_TABLES = [
     "issues",
     "occurrences",
@@ -11673,7 +10982,6 @@ drop table catalog_entities_v24_stage;
     "project_bindings",
     "project_milestones"
   ];
-  COLLABORATION_AUTHORITY_TABLES = COLLABORATION_HELD_TABLES.filter((table) => table !== "catalog_operations");
   dshTransactions = new Set;
 });
 function messageOf3(error) {
@@ -11717,22 +11025,22 @@ function assertRegularTarget(dbPath) {
   }
 }
 function privateStoreAnchor() {
-  return join26(homedir2(), ".mstar", "repos");
+  return join23(homedir2(), ".mstar", "repos");
 }
 function assertPrivateStorePath(dbPath) {
-  const target = resolve20(dbPath);
-  const home = resolve20(homedir2());
+  const target = resolve19(dbPath);
+  const home = resolve19(homedir2());
   const anchor = privateStoreAnchor();
-  if (target !== anchor && !target.startsWith(`${anchor}${sep13}`)) {
+  if (target !== anchor && !target.startsWith(`${anchor}${sep11}`)) {
     throw unreadable2(target, `it is not inside the private user storage root ${anchor}`);
   }
-  const segments = relative8(home, dirname18(target)).split(sep13).filter((segment) => segment.length > 0);
+  const segments = relative9(home, dirname19(target)).split(sep11).filter((segment) => segment.length > 0);
   let current = home;
   for (let index = 0;index < segments.length; index++) {
-    current = join26(current, segments[index]);
+    current = join23(current, segments[index]);
     let stats;
     try {
-      stats = lstatSync9(current);
+      stats = lstatSync7(current);
     } catch (error) {
       if (error.code === "ENOENT")
         return;
@@ -11751,7 +11059,7 @@ function assertPrivateStorePath(dbPath) {
 function assertPrivateStoreFile(dbPath) {
   let stats;
   try {
-    stats = lstatSync9(dbPath);
+    stats = lstatSync7(dbPath);
   } catch (error) {
     throw unreadable2(dbPath, `the store file could not be examined (${publicationCause(error)})`);
   }
@@ -11764,16 +11072,20 @@ function assertPrivateStoreFile(dbPath) {
 function assertAdmittedTarget(dbPath) {
   assertPrivateStorePath(dbPath);
   assertRegularTarget(dbPath);
-  if (!existsSync18(dbPath))
+  if (!existsSync16(dbPath))
     return;
   assertPrivateStoreFile(dbPath);
-  const walSidecar = existsSync18(`${dbPath}-wal`);
+  const walSidecar = existsSync16(`${dbPath}-wal`);
   if (walSidecar || walShapedStoreFile(dbPath)) {
     throw unreadable2(dbPath, `it is a WAL-journal store (${walSidecar ? "a -wal sidecar is present" : "its header records WAL"}); the ` + `collaboration lane admits only a completed DELETE-journal store. Stop every writer and checkpoint or ` + `convert the database back to a rollback journal, or recover from a verified backup pair; no journal was ` + `repaired or created`);
   }
 }
 function assertCurrentSchema(db, dbPath) {
   assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_CURRENT_COLUMNS, true);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
+}
+function assertBatchStateSchema(db, dbPath) {
+  assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_V10_COLUMNS, true);
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
 }
 function assertRemoteCacheSchema(db, dbPath) {
@@ -11811,6 +11123,8 @@ function assertVersionInventory(db, dbPath, version) {
   const inventory = collaborationInventoryOf(version);
   if (inventory === COLLABORATION_CURRENT_COLUMNS)
     assertCurrentSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V10_COLUMNS)
+    assertBatchStateSchema(db, dbPath);
   else if (inventory === COLLABORATION_V8_COLUMNS)
     assertCatalogHomeSchema(db, dbPath);
   else if (inventory === COLLABORATION_V7_COLUMNS)
@@ -11928,14 +11242,9 @@ function assertKeyLayout(db, dbPath, layouts = COLLABORATION_KEY_LAYOUT) {
     }
   }
 }
-function hasCatalogRevision(db) {
-  return db.prepare("pragma table_info(collaboration_meta)").all().some((column) => column.name === "catalog_revision");
-}
 function readMeta2(db) {
-  const withCatalog = hasCatalogRevision(db);
-  const record = db.prepare("select repository_key, mode, store_id, authority_state, authority_epoch, revision" + (withCatalog ? ", catalog_revision" : "") + " from collaboration_meta where id = 1").get();
-  const catalogRevision = withCatalog ? record?.catalog_revision : 0;
-  if (record === undefined || typeof record.repository_key !== "string" || record.mode !== "local" && record.mode !== "mirror" && record.mode !== "remote" || typeof record.store_id !== "string" || record.authority_state !== "staged" && record.authority_state !== "active" || typeof record.authority_epoch !== "number" || typeof record.revision !== "number" || typeof catalogRevision !== "number") {
+  const record = db.prepare("select repository_key, mode, store_id, authority_state, authority_epoch, revision from collaboration_meta where id = 1").get();
+  if (record === undefined || typeof record.repository_key !== "string" || record.mode !== "local" && record.mode !== "mirror" && record.mode !== "remote" || typeof record.store_id !== "string" || record.authority_state !== "staged" && record.authority_state !== "active" || typeof record.authority_epoch !== "number" || typeof record.revision !== "number") {
     throw new StoreError("collaboration.unreadable", "collaboration_meta is missing or malformed; the repository binding cannot be verified. Nothing was modified.");
   }
   return {
@@ -11944,19 +11253,19 @@ function readMeta2(db) {
     storeId: record.store_id,
     state: record.authority_state,
     epoch: record.authority_epoch,
-    revision: record.revision,
-    catalogRevision
+    revision: record.revision
   };
 }
 function validateCollaborationMigrations(applied) {
-  const version = validateAppliedMigrations(applied, COLLABORATION_MIGRATIONS);
   for (const row of applied) {
     const compiled = COLLABORATION_MIGRATIONS.find((migration) => migration.version === row.version);
+    if (compiled === undefined)
+      continue;
     if (row.name !== compiled.name || row.checksum !== migrationChecksum2(compiled)) {
       throw new StoreError("store.corrupt", `The collaboration store records a v${String(row.version)} "${row.name}" migration that is not this build's ` + `compiled "${compiled.name}" migration; the lane is refused rather than trusted on unknown bytes. ` + `Nothing was modified.`, { migration: row.version, recordedChecksum: row.checksum, compiledChecksum: migrationChecksum2(compiled) });
     }
   }
-  return version;
+  return validateAppliedMigrations(applied, COLLABORATION_MIGRATIONS);
 }
 function admit(db, location, expected, requirement, options = {}) {
   try {
@@ -11980,8 +11289,7 @@ function admit(db, location, expected, requirement, options = {}) {
       epoch: meta.epoch,
       state: meta.state,
       schemaVersion,
-      revision: meta.revision,
-      catalogRevision: meta.catalogRevision
+      revision: meta.revision
     };
     if (requirement === "active" && authority.state !== "active")
       throw notActive(location.dbPath, authority.state);
@@ -12024,7 +11332,7 @@ async function connectAt(dbPath, mode, timeout, options = {}) {
 async function openAdmission(location, requirement, expected, timeout, options = {}) {
   const dbPath = location.dbPath;
   assertAdmittedTarget(dbPath);
-  if (!existsSync18(dbPath))
+  if (!existsSync16(dbPath))
     throw notInitialized(dbPath);
   const db = await connectAt(dbPath, "read", timeout);
   try {
@@ -12051,10 +11359,12 @@ function collaborationInventoryOf(version) {
     return COLLABORATION_V7_COLUMNS;
   if (version < COLLABORATION_REMOTE_BATCH_SCHEMA.version)
     return COLLABORATION_V8_COLUMNS;
+  if (version < COLLABORATION_CATALOG_FREE_SCHEMA.version)
+    return COLLABORATION_V10_COLUMNS;
   return COLLABORATION_CURRENT_COLUMNS;
 }
 function bindingPath(context) {
-  return join26(context.harnessDir, COLLABORATION_BINDING_FILE);
+  return join23(context.harnessDir, COLLABORATION_BINDING_FILE);
 }
 function malformedBinding(context) {
   throw new StoreError("collaboration.stale-binding", `The collaboration binding at ${bindingPath(context)} is malformed, so this checkout cannot be proven to belong to the authority it would use. Re-record it deliberately with the supported authority verb (store init / store activate) or restore the recorded binding; nothing was read or modified.`);
@@ -12062,7 +11372,7 @@ function malformedBinding(context) {
 function readCollaborationBinding(context) {
   let text;
   try {
-    text = readFileSync19(bindingPath(context), "utf8");
+    text = readFileSync16(bindingPath(context), "utf8");
   } catch (error) {
     const code = error !== null && typeof error === "object" && "code" in error ? String(error.code) : "";
     if (code === "ENOENT")
@@ -12090,7 +11400,7 @@ function executionProbeRefusal(dbPath, error) {
 }
 function executionStorePresence(dbPath) {
   try {
-    return lstatSync9(dbPath).isFile() ? "regular" : "unusable";
+    return lstatSync7(dbPath).isFile() ? "regular" : "unusable";
   } catch (error) {
     if (error !== null && typeof error === "object" && "code" in error && error.code === "ENOENT")
       return "absent";
@@ -12150,7 +11460,7 @@ async function assertNoLegacyCollaborationOwner(context, ownershipProven) {
   }
 }
 function remoteLaneRefusal() {
-  throw new StoreError("collaboration.mode-unavailable", `This repository selects remote collaboration from the checked selector, where the provider is the authority and this checkout's database is only a verified cache. Local issue, catalog and ledger rows never stand in for it, so this local domain entry refuses; remote reads and observations use the remote boundary ("mstar store collaboration remote status|bind|observe"). Nothing was read or created.`);
+  throw new StoreError("collaboration.mode-unavailable", `This repository selects remote collaboration from the checked selector, where the provider is the authority and this checkout's database is only a verified cache. Local issue and ledger rows never stand in for it, so this local domain entry refuses; remote reads and observations use the remote boundary ("mstar store collaboration remote status|bind|observe"). Nothing was read or created.`);
 }
 function assertBindingMatches(binding, location) {
   if (binding.repoKey !== location.repoKey || binding.mode !== location.mode) {
@@ -12203,7 +11513,7 @@ async function openCollaborationStore(context, mode, expected) {
   assertStoreRuntimeSupported();
   const location = resolveCollaborationLocation(context);
   assertSelectedLane(context, location);
-  if (mode === "write" && existsSync18(location.dbPath)) {
+  if (mode === "write" && existsSync16(location.dbPath)) {
     try {
       accessSync(location.dbPath, constants3.W_OK);
     } catch (error) {
@@ -13015,6 +12325,65 @@ alter table remote_outbox add column migration_key text;
 create index remote_outbox_migration_key on remote_outbox(project_key, migration_key) where migration_key is not null;
 `;
 var COLLABORATION_REMOTE_BATCH_SCHEMA;
+var COLLABORATION_CATALOG_FREE_V11_SQL = `
+create table collaboration_operations_catalog_free_stage(
+  key_space text not null check (key_space in ('standalone','composite')),
+  operation_id text not null,
+  execution_store_id text,
+  execution_epoch integer,
+  request_hash text not null,
+  result_json text not null,
+  collaboration_revision integer,
+  committed_at text not null,
+  check (
+    (key_space = 'standalone' and execution_store_id is null and execution_epoch is null
+      and collaboration_revision is null)
+    or (key_space = 'composite' and execution_store_id is not null and execution_epoch is not null
+      and collaboration_revision is not null)
+  )
+);
+insert into collaboration_operations_catalog_free_stage(
+  key_space, operation_id, execution_store_id, execution_epoch, request_hash, result_json, collaboration_revision,
+  committed_at
+)
+select key_space, operation_id, execution_store_id, execution_epoch, request_hash, result_json, collaboration_revision,
+       committed_at
+from collaboration_operations;
+drop table collaboration_operations;
+alter table collaboration_operations_catalog_free_stage rename to collaboration_operations;
+create unique index collaboration_operations_standalone
+  on collaboration_operations(operation_id) where key_space = 'standalone';
+create unique index collaboration_operations_composite
+  on collaboration_operations(execution_store_id, execution_epoch, operation_id) where key_space = 'composite';
+create table cutover_publications_catalog_free_stage(
+  manifest_id text primary key,
+  phase text not null check (phase in ('verified','source-fenced','active')),
+  source_store_id text not null,
+  source_epoch integer not null,
+  source_schema_version integer not null,
+  source_revision integer not null,
+  manifest_digest text not null,
+  target_store_id text not null,
+  target_epoch integer not null,
+  verified_at text not null,
+  fenced_at text,
+  activated_at text
+);
+insert into cutover_publications_catalog_free_stage(
+  manifest_id, phase, source_store_id, source_epoch, source_schema_version, source_revision, manifest_digest,
+  target_store_id, target_epoch, verified_at, fenced_at, activated_at
+)
+select manifest_id, phase, source_store_id, source_epoch, source_schema_version, source_revision, manifest_digest,
+       target_store_id, target_epoch, verified_at, fenced_at, activated_at
+from cutover_publications;
+drop table cutover_publications;
+alter table cutover_publications_catalog_free_stage rename to cutover_publications;
+update remote_observations
+  set revision = revision + 1, as_of = null, completeness = 'unavailable',
+      code = 'remote.reobserve-required', snapshot_json = null
+  where snapshot_json is not null;
+`;
+var COLLABORATION_CATALOG_FREE_SCHEMA;
 var COLLABORATION_MIGRATIONS;
 var COLLABORATION_REMOTE_TABLES;
 var COLLABORATION_OUTBOX_TABLES;
@@ -13034,6 +12403,7 @@ var COLLABORATION_V5_ROUTE_COLUMNS;
 var COLLABORATION_V6_COLUMNS;
 var COLLABORATION_V7_COLUMNS;
 var COLLABORATION_V8_COLUMNS;
+var COLLABORATION_V10_COLUMNS;
 var COLLABORATION_CURRENT_COLUMNS;
 var COLLABORATION_KEY_LAYOUT_V2;
 var COLLABORATION_KEY_LAYOUT_OUTBOX;
@@ -13114,6 +12484,11 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
     name: "collaboration-remote-batch",
     sql: COLLABORATION_REMOTE_BATCH_V9_SQL
   };
+  COLLABORATION_CATALOG_FREE_SCHEMA = {
+    version: 11,
+    name: "collaboration-catalog-free",
+    sql: COLLABORATION_CATALOG_FREE_V11_SQL
+  };
   COLLABORATION_MIGRATIONS = [
     COLLABORATION_SCHEMA,
     COLLABORATION_REMOTE_SCHEMA,
@@ -13124,7 +12499,8 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
     COLLABORATION_ROADMAP_REMOVAL_SCHEMA,
     COLLABORATION_CATALOG_HOME_SCHEMA,
     COLLABORATION_REMOTE_BATCH_SCHEMA,
-    COLLABORATION_BATCH_STATE_SCHEMA
+    COLLABORATION_BATCH_STATE_SCHEMA,
+    COLLABORATION_CATALOG_FREE_SCHEMA
   ];
   COLLABORATION_REMOTE_TABLES = [
     "remote_bindings",
@@ -13497,7 +12873,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
       "source_hash"
     ]
   };
-  COLLABORATION_CURRENT_COLUMNS = {
+  COLLABORATION_V10_COLUMNS = {
     ...COLLABORATION_V8_COLUMNS,
     remote_outbox: [...COLLABORATION_V8_COLUMNS.remote_outbox, "batch_id", "migration_key"],
     remote_outbox_batches: [
@@ -13514,6 +12890,11 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
       "admitted_at",
       "state"
     ]
+  };
+  COLLABORATION_CURRENT_COLUMNS = {
+    ...COLLABORATION_V10_COLUMNS,
+    collaboration_operations: COLLABORATION_V1_COLUMNS.collaboration_operations.filter((column) => column !== "catalog_revision"),
+    cutover_publications: COLLABORATION_V1_COLUMNS.cutover_publications.filter((column) => column !== "source_catalog_revision")
   };
   COLLABORATION_KEY_LAYOUT_V2 = [
     {
@@ -24683,7 +24064,10 @@ init_execution_store();
 init_worktree();
 init_recovery_intent();
 var GIT_CAPTURE_MAX_BYTES = 64 * 1024 * 1024;
-init_iteration();
+init_document_frontmatter();
+init_store_db();
+init_status();
+init_workflow();
 init_project();
 init_git_probe();
 init_path();
@@ -24696,7 +24080,7 @@ var SNAPSHOT_FILE2 = "snapshot.json";
 var REGISTER_FILE = "residuals.json";
 function hasEntry(dir, name) {
   try {
-    statSync13(join28(dir, name));
+    statSync13(join25(dir, name));
     return true;
   } catch {
     return false;
@@ -24716,15 +24100,15 @@ function hasHarnessRootMarkers(dir) {
 function isHarnessRootDir(dir) {
   if (hasHarnessRootMarkers(dir))
     return true;
-  const parentResolved = resolveHarnessDir(dirname20(dir));
-  return parentResolved !== null && resolve22(parentResolved) === dir;
+  const parentResolved = resolveHarnessDir(dirname21(dir));
+  return parentResolved !== null && resolve21(parentResolved) === dir;
 }
 function resolveHarnessRootOf(target) {
-  let dir = resolve22(target);
+  let dir = resolve21(target);
   for (;; ) {
     if (hasHarnessRootMarkers(dir))
       return dir;
-    const parent = dirname20(dir);
+    const parent = dirname21(dir);
     if (parent === dir)
       return null;
     dir = parent;
@@ -24734,11 +24118,11 @@ function harnessDocKindOfTarget(targetPath) {
   if (typeof targetPath !== "string" || targetPath.trim() === "")
     return null;
   const resolved = realpathNearest(targetPath);
-  const name = basename14(resolved);
+  const name = basename13(resolved);
   if (name !== STATUS_FILE && name !== SNAPSHOT_FILE2 && name !== REGISTER_FILE)
     return null;
   const classify = (harnessDir) => {
-    const rel = relative10(harnessDir, resolved);
+    const rel = relative11(harnessDir, resolved);
     if (name === STATUS_FILE && rel === STATUS_FILE)
       return { harnessDir, kind: "status" };
     let workflowDir;
@@ -24747,19 +24131,19 @@ function harnessDocKindOfTarget(targetPath) {
       workflowDir = resolveWorkflowDir(harnessDir, { harnessDir });
       projectDir = resolveProjectDir(harnessDir, { harnessDir });
     } catch {
-      workflowDir = join28(harnessDir, "workflows");
-      projectDir = join28(harnessDir, "projects");
+      workflowDir = join25(harnessDir, "workflows");
+      projectDir = join25(harnessDir, "projects");
     }
-    if (name === SNAPSHOT_FILE2 && /^[^/]+\/snapshot\.json$/.test(relative10(workflowDir, resolved))) {
+    if (name === SNAPSHOT_FILE2 && /^[^/]+\/snapshot\.json$/.test(relative11(workflowDir, resolved))) {
       return { harnessDir, kind: "snapshot" };
     }
-    if (name === REGISTER_FILE && /^[^/]+\/residuals\.json$/.test(relative10(projectDir, resolved))) {
+    if (name === REGISTER_FILE && /^[^/]+\/residuals\.json$/.test(relative11(projectDir, resolved))) {
       return { harnessDir, kind: "register" };
     }
     return null;
   };
-  const probeRoot = resolveHarnessRootOf(dirname20(resolved));
-  const harnessDir = probeRoot ?? resolveHarnessDir(dirname20(resolved));
+  const probeRoot = resolveHarnessRootOf(dirname21(resolved));
+  const harnessDir = probeRoot ?? resolveHarnessDir(dirname21(resolved));
   if (harnessDir === null)
     return null;
   const classified = classify(harnessDir);
@@ -24767,7 +24151,7 @@ function harnessDocKindOfTarget(targetPath) {
     return classified;
   if (probeRoot === null)
     return null;
-  const fallbackDir = resolveHarnessDir(dirname20(resolved));
+  const fallbackDir = resolveHarnessDir(dirname21(resolved));
   if (fallbackDir === null || fallbackDir === probeRoot)
     return null;
   return classify(fallbackDir);
@@ -24781,7 +24165,7 @@ function oversizedViolation(filePath) {
     ok: false,
     severity: "high",
     code: "status.oversized",
-    message: `${basename14(filePath)} exceeds the ${MAX_STATUS_CONTENT_LENGTH}-byte (2 MiB) coordination-document validation budget — repair out of band or disable for this session with MSTAR_WRITE_GATE=off`
+    message: `${basename13(filePath)} exceeds the ${MAX_STATUS_CONTENT_LENGTH}-byte (2 MiB) coordination-document validation budget — repair out of band or disable for this session with MSTAR_WRITE_GATE=off`
   };
 }
 function validateStatusWriteDoc(content, filePath, kind, options = {}) {
@@ -24809,13 +24193,13 @@ function validateStatusWriteDoc(content, filePath, kind, options = {}) {
           ok: false,
           severity: "high",
           code: "status.invalid-json",
-          message: `${basename14(filePath)} content must be a JSON object`
+          message: `${basename13(filePath)} content must be a JSON object`
         }
       ];
     }
     return validateDocByKind(doc, kind);
   }
-  if (!existsSync19(filePath))
+  if (!existsSync17(filePath))
     return [];
   try {
     if (statSync13(filePath).size > MAX_STATUS_CONTENT_LENGTH) {
@@ -24854,6 +24238,14 @@ function formatStatusWriteBlockReason(violations, skillPointer) {
 }
 init_document_frontmatter();
 init_document_schema();
+init_coordination();
+init_coordination_write();
+init_document_frontmatter();
+init_git_probe();
+init_path();
+var MAX_DOCUMENT_BYTES = 1024 * 1024;
+var NO_PATHS = new Set;
+init_git_input_pin();
 init_path();
 var STORE_AUTHORITY_FILES = [
   "store.db",
@@ -24903,7 +24295,7 @@ function landedPathOf(filePath) {
       try {
         linkTarget = readlinkSync(probe);
       } catch {
-        const parent = dirname21(probe);
+        const parent = dirname23(probe);
         if (parent === probe)
           return resolve23(filePath);
         suffix.unshift(basename15(probe));
@@ -24913,7 +24305,7 @@ function landedPathOf(filePath) {
       if (symlinkHops >= MAX_SYMLINK_HOPS)
         throw new SymlinkResolutionError;
       symlinkHops++;
-      probe = resolve23(dirname21(probe), linkTarget);
+      probe = resolve23(dirname23(probe), linkTarget);
     }
   }
 }
@@ -24929,7 +24321,7 @@ function isStoreAuthorityTarget(target) {
     return true;
   if (!isStoreAuthorityName(name))
     return false;
-  return isHarnessRootDir(dirname21(target));
+  return isHarnessRootDir(dirname23(target));
 }
 function caseFoldedDocKind(candidate) {
   const target = resolve23(candidate);
@@ -24937,7 +24329,7 @@ function caseFoldedDocKind(candidate) {
   const kind = caseFoldedKindOf(name);
   if (kind === null)
     return null;
-  let dir = dirname21(target);
+  let dir = dirname23(target);
   for (;; ) {
     if (isHarnessRootDir(dir)) {
       let base = dir;
@@ -24948,10 +24340,10 @@ function caseFoldedDocKind(candidate) {
           base = resolve23(dir, kind === "snapshot" ? "workflows" : "projects");
         }
       }
-      if (CASE_FOLDED_SHAPES[kind].test(relative11(base, target)))
+      if (CASE_FOLDED_SHAPES[kind].test(relative13(base, target)))
         return { harnessDir: dir, kind };
     }
-    const parent = dirname21(dir);
+    const parent = dirname23(dir);
     if (parent === dir)
       return null;
     dir = parent;
@@ -24962,14 +24354,12 @@ function caseFoldedRegisterRoot(candidate) {
   return doc?.kind === "register" ? doc.harnessDir : null;
 }
 init_coordination_write();
-init_iteration();
 init_path();
 init_workflow();
 init_path();
 var AUDIT_EFFORTS = ["XS", "S", "M", "L", "XL"];
 var AUDIT_RISKS = ["LOW", "MED", "HIGH"];
 var AUDIT_CONFIDENCES = ["HIGH", "MED", "LOW"];
-init_iteration();
 var KNOWLEDGE_BUG_PROBLEM_TYPES = [
   "build_error",
   "test_failure",
@@ -25093,73 +24483,6 @@ init_coordination_write();
 init_status();
 init_workflow();
 init_execution_store();
-init_zod();
-init_collaboration_identity();
-init_collaboration_store();
-init_store_db();
-var CATALOG_RELOCATION_VERSION = MIGRATIONS.find((migration) => migration.name === "catalog-relocation").version;
-var ENTITY_COLUMNS2 = [
-  "kind",
-  "id",
-  "title",
-  "description",
-  "root_kind",
-  "relative_path",
-  "document_kind",
-  "lifecycle",
-  "revision",
-  "registered_at",
-  "updated_at",
-  "source_hash"
-];
-var LINK_COLUMNS2 = ["from_kind", "from_id", "relation", "to_kind", "to_id", "ordinal"];
-var OPERATION_COLUMNS = [
-  "operation_id",
-  "request_hash",
-  "phase",
-  "catalog_delta_json",
-  "before_versions_json",
-  "after_versions_json",
-  "result_json",
-  "created_at",
-  "updated_at"
-];
-var CATALOG_ARCHIVE_VALUE_SCHEMA = union([string5(), number3(), _null3()]);
-var CATALOG_ARCHIVE_ROWS_SCHEMA = object({
-  entities: array(array(CATALOG_ARCHIVE_VALUE_SCHEMA).length(ENTITY_COLUMNS2.length)),
-  links: array(array(CATALOG_ARCHIVE_VALUE_SCHEMA).length(LINK_COLUMNS2.length)),
-  operations: array(array(CATALOG_ARCHIVE_VALUE_SCHEMA).length(OPERATION_COLUMNS.length))
-}).strict();
-var CATALOG_ARCHIVE_SCHEMA = object({
-  version: literal(1),
-  sourceStoreId: string5(),
-  sourceEpoch: number3().int().positive(),
-  sourceCatalogRevision: number3().int().nonnegative(),
-  sourceRevision: number3().int().nonnegative(),
-  entityCount: number3().int().nonnegative(),
-  linkCount: number3().int().nonnegative(),
-  digest: string5().length(64),
-  rows: CATALOG_ARCHIVE_ROWS_SCHEMA
-}).strict();
-var CATALOG_RESTORE_HISTORY_SCHEMA = object({
-  version: literal(2),
-  imageSha256: string5().length(64),
-  authority: object({
-    storeId: string5(),
-    epoch: number3().int().positive()
-  }),
-  restoredFrom: object({
-    storeId: string5(),
-    epoch: number3().int().positive(),
-    revision: number3().int().nonnegative()
-  })
-});
-var CATALOG_RESTORE_CANDIDATE_SCHEMA = object({
-  version: literal(2),
-  imageSha256: custom((value) => value !== undefined),
-  authority: custom((value) => value !== undefined),
-  restoredFrom: custom((value) => value !== undefined)
-});
 init_store_activation();
 init_coordination();
 init_coordination_write();
@@ -25167,7 +24490,7 @@ init_execution_store();
 init_status();
 init_workflow();
 init_store_db();
-init_activation_provisioning();
+init_collaboration_store();
 init_execution_store();
 init_store_db();
 var UNPARSEABLE_JSON = Symbol("unparseable-json");
@@ -25177,9 +24500,10 @@ init_coordination_write();
 init_execution_store();
 init_store_db();
 var SESSION_DECODER = new TextDecoder("utf-8", { fatal: true });
-init_catalog_registration();
 init_coordination_write();
 init_coordination();
+init_git_input_pin();
+init_git_probe();
 init_coordination_transitions();
 init_execution_store();
 init_issue();
@@ -25198,15 +24522,16 @@ init_collaboration_store();
 init_collaboration_remote_read();
 init_collaboration_identity();
 init_store_db();
-init_catalog();
 init_coordination_write();
-init_iteration();
+init_document_frontmatter();
 init_execution_store();
 init_status();
 init_workflow();
 init_store_db();
 init_execution_store();
 init_cross_authority_move();
+init_coordination_write();
+init_path();
 init_workflow();
 async function resolveCurrentAuthority(context) {
   const handle = await openStore(context, "read");
@@ -25245,7 +24570,6 @@ init_coordination_write();
 init_coordination();
 init_coordination_transitions();
 init_execution_store();
-init_iteration();
 init_path();
 init_collaboration_operations();
 init_recovery_intent();
@@ -25266,369 +24590,12 @@ init_composite_identity();
 init_issue_payload_schema();
 init_issue();
 init_store_db();
-init_issue();
-init_catalog();
-init_zod();
-var gitObjectId = string5().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
-var providerId2 = string5().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
-var rfc3339 = string5().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
-var sha256Digest = string5().regex(/^[0-9a-f]{64}$/, "a canonical lowercase SHA-256 digest");
-var issueRef = string5().regex(/^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a portable mstar:issue:<uuid> reference");
-var providerScope = object({
-  provider: literal("linear"),
-  workspaceId: providerId2,
-  teamId: providerId2,
-  projectId: providerId2
-}).strict();
-var providerIssueIdentity = providerScope.extend({ issueId: providerId2 });
-var scopeCapabilities = object({
-  fullRead: boolean3(),
-  appendOnly: boolean3(),
-  exactLookup: boolean3(),
-  fieldFidelity: boolean3(),
-  privateAudience: boolean3()
-}).strict();
-var scopeOutcome2 = union([
-  object({
-    kind: literal("verified"),
-    readerId: string5(),
-    writerId: string5().nullable(),
-    capabilities: scopeCapabilities
-  }).strict(),
-  object({ kind: _enum(["unavailable", "scope-mismatch", "denied", "revoked", "unsafe-fidelity"]) }).strict()
-]);
-var scopeCheck2 = object({
-  projectId: string5(),
-  scope: providerScope,
-  journalIssueId: providerId2,
-  checkedAt: rfc3339,
-  outcome: scopeOutcome2
-}).strict();
-var mstarSubjectFields = object({
-  title: string5(),
-  kind: _enum(ISSUE_KINDS),
-  severity: _enum(ISSUE_SEVERITIES),
-  disposition: _enum(ISSUE_DISPOSITIONS),
-  impact: string5(),
-  acceptance: string5(),
-  owner: string5().nullish(),
-  registeredAt: rfc3339.nullish(),
-  closedAt: rfc3339.nullish(),
-  closureNote: string5().nullish(),
-  createdAt: rfc3339,
-  updatedAt: rfc3339,
-  revision: number3().int().positive(),
-  milestoneId: string5().nullish()
-}).strict();
-var occurrenceRecord = object({
-  eventId: providerId2.describe("the history row's stable event UUID"),
-  occurrenceKey: string5(),
-  sourceKind: string5(),
-  sourceIdentity: string5(),
-  rootCauseKey: string5(),
-  acceptanceKey: string5(),
-  location: string5(),
-  observedBehavior: string5(),
-  evidence: array(string5()),
-  discoveredAt: rfc3339.nullish(),
-  recordedAt: rfc3339,
-  imported: boolean3()
-}).strict();
-var closureEvidence = object({
-  reason: string5().nullish(),
-  scope: string5().nullish(),
-  references: array(string5()).optional(),
-  canonicalIssueId: string5().nullish(),
-  alignmentRef: string5().nullish()
-}).strict();
-var importedRecordSpellings = [
-  "legacyId",
-  "id",
-  "title",
-  "severity",
-  "source",
-  "scope",
-  "decision",
-  "owner",
-  "target",
-  "tracking",
-  "detailDoc",
-  "detail_doc",
-  "lifecycle",
-  "closedAt",
-  "closed_at",
-  "closureNote",
-  "closure_note",
-  "closureEvidence",
-  "closure_evidence",
-  "supersededBy",
-  "superseded_by",
-  "sourcePlan",
-  "source_plan",
-  "registeredAt",
-  "registered_at"
-];
-var importedRecord2 = object(Object.fromEntries(importedRecordSpellings.map((key) => [key, string5().nullish()]))).strict().refine((record) => Object.keys(record).length > 0, "must carry the imported record's business fields").describe("the reviewed portable legacy register row: one spelling per field, and at least one field");
-var transitionRecord = object({
-  eventId: providerId2.describe("the history row's stable event UUID"),
-  fromDisposition: _enum(ISSUE_DISPOSITIONS),
-  toDisposition: _enum(ISSUE_DISPOSITIONS),
-  actor: string5().nullish(),
-  occurredAt: rfc3339.nullish(),
-  recordedAt: rfc3339,
-  reason: string5(),
-  evidence: union([closureEvidence, importedRecord2]).describe("the closure document normally; the reviewed legacy register row when imported is true"),
-  issueRevision: number3().int().nonnegative(),
-  imported: boolean3()
-}).strict().refine((row) => (row.imported ? importedRecord2 : closureEvidence).safeParse(row.evidence).success, {
-  path: ["evidence"],
-  message: "must be the closure document, or the reviewed legacy register row with at least one business field when imported is true"
-});
-var relationRecord = object({
-  relation: _enum(ISSUE_RELATIONS),
-  target: issueRef
-}).strict();
-var provenanceKinds2 = [...ISSUE_PROVENANCE_KINDS, "capture", "migration"];
-var provenanceRecord2 = object({
-  eventId: providerId2.describe("the history row's stable event UUID"),
-  kind: _enum(provenanceKinds2),
-  target: string5(),
-  sourceHash: sha256Digest,
-  origin: _enum(["scoped", "unscoped"]),
-  legacyProject: string5().nullish(),
-  legacyBucket: string5().nullish(),
-  legacyEntryId: string5().nullish(),
-  legacyJson: string5().nullish().describe("the legacy row's JSON text; mutually exclusive with legacyRecord"),
-  legacyRecord: importedRecord2.nullish(),
-  importedAt: rfc3339.nullish()
-}).strict();
-var projectMoveRecord = object({
-  eventId: providerId2.describe("the history row's stable event UUID"),
-  fromProject: string5(),
-  toProject: string5(),
-  actor: string5(),
-  reason: string5(),
-  occurredAt: rfc3339,
-  recordedAt: rfc3339.nullish().describe("null only for a row a 5.0.1 build froze without it"),
-  issueRevision: number3().int().nonnegative()
-}).strict();
-var subjectHistory = {
-  occurrences: array(occurrenceRecord),
-  transitions: array(transitionRecord),
-  relations: array(relationRecord),
-  provenance: array(provenanceRecord2),
-  projectMoves: array(projectMoveRecord)
-};
-var issueSubject = object({ fields: mstarSubjectFields, ...subjectHistory }).strict();
-var portableSubject = object({ issueRef, head: array(sha256Digest), fields: mstarSubjectFields, ...subjectHistory }).strict().describe("the complete portable subject the snapshot carries");
-var remoteIssue2 = object({
-  identity: providerIssueIdentity,
-  nativeTitle: string5(),
-  nativeStatus: string5(),
-  providerUpdatedAt: rfc3339,
-  mstar: portableSubject.nullable()
-}).strict();
-var milestoneDocument = object({
-  milestoneId: string5(),
-  name: string5(),
-  effortSessions: number3().int().min(1).nullable().describe("null or an integer of at least 1 (a count of standard sessions)"),
-  status: _enum(["planned", "active", "delivered", "dropped"]),
-  ordinal: number3().int().nonnegative(),
-  revision: number3().int().positive(),
-  createdAt: rfc3339,
-  updatedAt: rfc3339
-}).strict();
-var catalogEntityDocument = object({
-  kind: _enum(["project", "iteration", "plan", "document"]),
-  id: string5(),
-  title: string5(),
-  description: string5().nullable(),
-  documentKind: _enum(DOCUMENT_KIND_NAMES).nullable(),
-  lifecycle: _enum(["active", "archived", "superseded"]),
-  revision: number3().int().positive()
-}).strict();
-var catalogLinkDocument = object({
-  fromKind: _enum(["project", "iteration", "plan", "document"]),
-  fromId: string5(),
-  relation: _enum(["belongs-to", "documents", "spec-ref", "knowledge-ref", "derived-from", "supersedes"]),
-  toKind: _enum(["project", "iteration", "plan", "document"]),
-  toId: string5(),
-  ordinal: number3().int().nonnegative().nullable()
-}).strict();
-var projectDocument = object({
-  projectId: string5(),
-  milestones: array(milestoneDocument),
-  catalogEntities: array(catalogEntityDocument).optional(),
-  catalogLinks: array(catalogLinkDocument).optional()
-}).strict();
-var remoteSnapshot = object({
-  asOf: rfc3339,
-  coverage: union([
-    object({ kind: literal("complete") }).strict(),
-    object({
-      kind: literal("partial"),
-      stream: _enum(["issues", "comments", "journal"]),
-      nextCursor: string5().nullable(),
-      code: string5()
-    }).strict()
-  ]),
-  project: projectDocument.extend({ head: array(sha256Digest).nullable(), binding: providerScope }).strict(),
-  issues: array(remoteIssue2)
-}).strict();
-var frozenEvent2 = object({
-  version: literal(1),
-  repoKey: string5(),
-  projectId: string5(),
-  operationId: providerId2,
-  parents: array(sha256Digest).describe("sorted unique content digests of the heads this event replaces"),
-  change: union([
-    object({ kind: literal("project-replace"), project: projectDocument }).strict(),
-    object({
-      kind: _enum(["issue-create", "issue-adopt", "issue-replace"]),
-      issueRef,
-      mstar: issueSubject
-    }).strict()
-  ])
-}).strict();
-var remoteBindDocumentSchema = object({
-  version: literal(1),
-  selectorCommit: gitObjectId,
-  generation: number3().int().positive(),
-  checks: array(scopeCheck2)
-}).strict();
-var remoteObserveDocumentSchema = object({
-  version: literal(1),
-  selectorCommit: gitObjectId,
-  generation: number3().int().positive(),
-  check: scopeCheck2,
-  expectRevision: number3().int().nonnegative(),
-  snapshot: remoteSnapshot.nullable()
-}).strict();
-var remoteAdoptionDocumentSchema = union([
-  object({
-    version: literal(1),
-    kind: literal("new"),
-    capture: object({
-      kind: _enum(ISSUE_KINDS),
-      severity: _enum(ISSUE_SEVERITIES),
-      impact: string5(),
-      acceptance: string5(),
-      owner: string5().optional(),
-      sourceIdentity: string5(),
-      rootCauseKey: string5(),
-      acceptanceKey: string5(),
-      occurrenceKey: string5(),
-      sourceKind: string5(),
-      location: string5(),
-      observedBehavior: string5(),
-      evidence: array(string5()),
-      discoveredAt: string5()
-    }).strict()
-  }).strict(),
-  object({
-    version: literal(1),
-    kind: literal("retain"),
-    sourceIssue: object({ issueRef, fields: mstarSubjectFields, ...subjectHistory }).strict().describe("the reviewed complete MStar subject (no head: that is an event-chain fact)")
-  }).strict()
-]);
-var confirmedOutcome = object({ kind: literal("confirmed"), identity: providerIssueIdentity, recordId: providerId2, event: frozenEvent2 }).strict();
-var unconfirmedOutcome = object({ kind: literal("unconfirmed"), reason: _enum(["no-response", "not-found", "ambiguous", "provider-unavailable"]) }).strict();
-var conflictOutcome = object({
-  kind: literal("conflict"),
-  expectedHeads: array(sha256Digest),
-  observedHeads: array(sha256Digest),
-  observedRecords: array(object({ identity: providerIssueIdentity, recordId: providerId2, event: frozenEvent2 }).strict())
-}).strict();
-var notSentOutcome = object({ kind: literal("not-sent"), code: string5() }).strict();
-var receiptEnvelopeFields = {
-  version: literal(1),
-  selectorCommit: gitObjectId,
-  generation: number3().int().positive(),
-  projectId: string5(),
-  operationId: providerId2,
-  attemptId: providerId2,
-  requestHash: sha256Digest,
-  observedAt: rfc3339
-};
-var remoteReceiptDocumentSchema = object({
-  ...receiptEnvelopeFields,
-  outcome: union([confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome])
-}).strict();
-var remoteReconcileDocumentSchema = object({
-  ...receiptEnvelopeFields,
-  outcome: union([confirmedOutcome, unconfirmedOutcome, conflictOutcome])
-}).strict();
-var migrationIssueDocument = object({ issueRef, fields: mstarSubjectFields, ...subjectHistory }).strict().describe("one issue as the provider journal carries it: identity, preserved fields and all five history members");
-var remoteMigrationManifestSchema = object({
-  version: literal(1),
-  migrationId: providerId2,
-  projectId: string5(),
-  source: object({
-    repoKey: string5(),
-    storeId: string5(),
-    epoch: number3().int().positive(),
-    revision: number3().int().nonnegative().describe("the lane revision this one snapshot read")
-  }).strict(),
-  milestones: array(milestoneDocument),
-  issues: array(migrationIssueDocument)
-}).strict();
-var remoteBatchReceiptDocumentSchema = object({
-  version: literal(1),
-  batchId: providerId2,
-  attemptId: providerId2,
-  receipts: array(remoteReceiptDocumentSchema).min(1)
-}).strict();
-var remoteResolutionDocumentSchema = object({
-  operationId: providerId2,
-  operator: string5(),
-  reason: string5(),
-  event: frozenEvent2.describe("the replacement event in the frozen event's own shape, with a NEW operation id and parents citing every fork head")
-}).strict();
-var remoteForkObservationDocumentSchema = object({
-  version: literal(1),
-  selectorCommit: gitObjectId,
-  generation: number3().int().positive(),
-  projectId: string5(),
-  conflictOperationId: providerId2,
-  asOf: rfc3339,
-  coverage: literal("complete"),
-  heads: array(object({ recordId: providerId2, issueRef, head: sha256Digest }).strict()).min(1)
-}).strict();
-var moveHandoffDocumentSchema = object({
-  version: literal(1),
-  phase: _enum(["request", "staged", "switch", "admission"]),
-  route: _enum(["local-local", "local-remote", "remote-local", "remote-unknown"]),
-  operationId: providerId2,
-  issueRef,
-  sourceAuthority: string5(),
-  destinationAuthority: string5(),
-  destinationProject: string5(),
-  actor: string5(),
-  reason: string5(),
-  payloadJson: string5(),
-  payloadDigest: sha256Digest,
-  stagedCounts: string5(),
-  sourceStoreId: string5(),
-  sourceEpoch: number3().int().positive(),
-  sourceIssueId: string5().nullable(),
-  destinationIssueId: providerId2.nullable(),
-  confirmation: object({
-    operationId: providerId2,
-    providerIssueId: providerId2,
-    counts: object({
-      occurrences: number3().int().nonnegative(),
-      issueTransitions: number3().int().nonnegative(),
-      provenance: number3().int().nonnegative(),
-      relations: number3().int().nonnegative(),
-      issueProjectMoves: number3().int().nonnegative()
-    }).strict()
-  }).strict().nullable()
-}).strict();
+init_remote_documents();
 init_collaboration_store();
 init_issue();
 init_git_probe();
 init_issue();
-init_catalog();
+init_store_roots();
 init_collaboration_identity();
 init_collaboration_store();
 init_cross_authority_move();
@@ -25649,15 +24616,13 @@ var LANE_REFUSAL_CODES = new Set([
   "store.unreadable",
   "remote.unavailable"
 ]);
-init_catalog_import();
-init_catalog_registration();
-init_catalog();
-init_catalog_registration();
 init_coordination_write();
-init_coordination();
+init_path();
 init_plan_path();
+init_status();
+init_workflow();
+init_coordination_write();
 init_execution_store();
-init_store_db();
 init_recovery_intent();
 init_workflow();
 init_issue();
@@ -25688,19 +24653,12 @@ init_core();
 init_execution_store();
 init_store_db();
 init_store_activation();
-var EXECUTION_MIGRATION_VERSION2 = MIGRATIONS.find((migration) => migration.name === "execution-authority")?.version ?? Number.POSITIVE_INFINITY;
-var EXECUTION_COVERAGE_MIGRATION_VERSION = MIGRATIONS.find((migration) => migration.name === "execution-coverage-column")?.version ?? Number.POSITIVE_INFINITY;
-var DSH_MIGRATION_VERSION = MIGRATIONS.find((migration) => migration.name === "dsh-host-ledgers")?.version ?? Number.POSITIVE_INFINITY;
-var EXECUTION_COORDINATOR_ONLY_MIGRATION_VERSION = MIGRATIONS.find((migration) => migration.name === "execution-coordinator-only")?.version ?? Number.POSITIVE_INFINITY;
-var DSH_LEGACY_PROVENANCE_MIGRATION_VERSION = MIGRATIONS.find((migration) => migration.name === "dsh-ledger-legacy-provenance")?.version ?? Number.POSITIVE_INFINITY;
-var EXECUTION_INTENTS_MIGRATION_VERSION = MIGRATIONS.find((migration) => migration.name === "execution-collaboration-intents")?.version ?? Number.POSITIVE_INFINITY;
-var EXECUTION_LEGACY_INTENTS_MIGRATION_VERSION = MIGRATIONS.find((migration) => migration.name === "catalog-relocation")?.version ?? Number.POSITIVE_INFINITY;
 init_recovery_intent();
 
 // hooks/src/mstar-write-gate.ts
 var SKILL_POINTER = "skill: mstar-artifacts/references/status-and-residuals.md";
 var ENFORCEMENT_LINE = "Enforcement: hard — this repo opts in via .mstarc/compass; disable for this session with MSTAR_WRITE_GATE=off.";
-var AUTHORITY_LINE = "Authority invariant (not the enforcement flag) — the issue/catalog authority is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";
+var AUTHORITY_LINE = "Authority invariant (not the enforcement flag) — harness authority state is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";
 var STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
 var STORE_AUTHORITY_UNAVAILABLE_CODE = "store.authority-unavailable";
 var REGISTER_RETIRED_CODE = "project.register.retired";
@@ -25739,12 +24697,12 @@ function authorityViolation(code, message) {
   return { ok: false, severity: "high", code, message };
 }
 function storeDirectWriteRefusal(targetPath) {
-  return authorityViolation(STORE_DIRECT_WRITE_CODE, `${targetPath} is the issue/catalog authority database and is owned by the runtime — a direct hand write ` + "is refused (the schema and its WAL are managed in-process). Schema changes go through `mstar store " + "init|upgrade|migrate`, findings through `mstar issue add|close`, catalog rows through `mstar catalog " + "register|update`");
+  return authorityViolation(STORE_DIRECT_WRITE_CODE, `${targetPath} is the execution store database and is owned by the runtime — a direct hand write ` + "is refused (the schema and its WAL are managed in-process). Schema changes go through `mstar store " + "init|upgrade|migrate`, workflow/plan state through the public `mstar` verbs");
 }
 function registerRetiredRefusal(storeRevision) {
   return authorityViolation(REGISTER_RETIRED_CODE, "project registers are retired migration history — the repository collaboration database (revision " + `${storeRevision === null ? "unobserved" : storeRevision}) is the only findings authority; capture and close through \`mstar plan ` + "issue-add|issue-close` (plan-scoped) or `mstar issue add|close` (unscoped). This write is refused");
 }
-function authorityUnavailableRefusal(route, authority = "the issue authority", write = "register write") {
+function authorityUnavailableRefusal(route, authority = "the harness authority", write = "register write") {
   return authorityViolation(STORE_AUTHORITY_UNAVAILABLE_CODE, `${authority} could not be read ([${route.code}] ${route.message}) — the ${write} is refused ` + "rather than applied against an unreadable authority; no older-runtime or JSON fallback exists");
 }
 function executionDirectWriteRefusal(targetPath) {

@@ -26,7 +26,6 @@ import {
   ensureCollaborationAuthority,
   initializeStore,
   readExecutionState,
-  registerCatalogEntity,
 } from "@mstar-harness/engine";
 import type { ExecutionCaller, ExecutionContext } from "@mstar-harness/engine";
 
@@ -36,7 +35,7 @@ const SKILL_POINTER = "(skill: mstar-artifacts/references/status-and-residuals.m
 const ENFORCEMENT_LINE =
   "Enforcement: hard \u2014 this repo opts in via .mstarc/compass; disable for this session with MSTAR_WRITE_GATE=off.";
 const AUTHORITY_LINE =
-  "Authority invariant (not the enforcement flag) \u2014 the issue/catalog authority is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";
+  "Authority invariant (not the enforcement flag) \u2014 harness authority state is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";
 
 const VALID_STATUS = JSON.stringify({ version: 2, updated_at: "2026-09-08", workflows: [] });
 const BAD_JSON = "{ not json";
@@ -58,7 +57,7 @@ function makeHarness(
   const root = mkdtempSync(join(tmpdir(), `wgate-s4-${id}-`));
   roots.push(root);
   // Collaboration identity: the fixture repo has no origin, so the declared
-  // repo_id is what resolves the user-level lane the catalog writes need.
+  // repo_id is what resolves the user-level collaboration lane.
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root, stdio: "ignore" });
   writeFileSync(join(root, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=wgate-s4-${root.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
   const harness = join(root, ".mstar");
@@ -81,27 +80,16 @@ function makeHarness(
 /**
  * REAL ACTIVE EXECUTION authority (primary spec §3/§4.3): a single
  * `initializeStore` (init creates AND activates the execution authority), then
- * the catalog plan row and the workflow that holds it, all through the
- * engine's own producers. The CAS parent for creation is the activated root
- * token read back from the store — never a second initializer (init is
- * create-only and a live authority refuses `execution.not-empty`).
+ * the workflow that holds a plan row, all through the engine's own producer.
+ * The CAS parent for creation is the activated root token read back from the
+ * store — never a second initializer (init is create-only and a live authority
+ * refuses `execution.not-empty`).
  */
 async function seedActiveExecutionAuthority(harness: string): Promise<void> {
   const handle = await initializeStore({ harnessDir: harness });
   handle.close();
   await ensureCollaborationAuthority({ harnessDir: harness });
   const activated = await readExecutionState({ harnessDir: harness });
-  await registerCatalogEntity(
-    { harnessDir: harness },
-    {
-      kind: "plan",
-      id: PLAN_ID,
-      title: `${PLAN_ID} title`,
-      rootKind: "plans",
-      relativePath: `plans/${PLAN_ID}.md`,
-    },
-    { operationId: `register-${PLAN_ID}`, actor: "execution-authority.test" },
-  );
   const context: ExecutionContext = {
     harnessDir: harness,
     caller: {

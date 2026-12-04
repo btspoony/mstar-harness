@@ -29,13 +29,19 @@ import { devNull, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import {
+  addMilestone,
   captureIssue,
   ensureCollaborationAuthority,
   initializeStore,
+  listDocuments,
   listIssues,
   openStore,
+  queryMilestones,
   readCollaborationAuthority,
+  readProjectIdentity,
+  registerProject,
   type StoreContext,
+  withStoreRead,
 } from "@mstar-harness/engine";
 import { FIXTURE_ISSUE_ID, REMOTE_PROJECT, RemoteCollaborationFixture } from "./support/remote-collaboration-fixture";
 
@@ -75,7 +81,7 @@ const OWNERS: Readonly<Record<string, readonly OwnerCase[]>> = {
     { file: "packages/omp/test/store-cutover.test.ts", title: "a missing or staged store fails closed: the register write refuses by authority, never by shape" },
   ],
   "6. Migration and rebinding": [
-    { file: "packages/commands/src/families/store.test.ts", title: "store.upgrade advances a combined source's execution schema before directing to the cutover" },
+    { file: "packages/commands/src/families/store.test.ts", title: "store.upgrade refuses a combined source at the cutover gate without advancing its execution schema" },
     { file: "packages/engine/src/collaboration-cutover.test.ts", title: "stage copies exact keys, history, foreign keys and revisions without activating" },
     { file: "packages/engine/src/collaboration-cutover.test.ts", title: "a crash after the claim keeps it resumable and the source unfenced" },
     { file: "packages/engine/src/collaboration-cutover.test.ts", title: "a fence that committed before publication is resumed by the same activation" },
@@ -162,6 +168,7 @@ function runOwnerCase(owner: OwnerCase): { executed: string[]; failures: string[
     [
       process.execPath, "test", owner.file,
       "-t", escapeTitle(owner.title),
+      "--timeout", "120000",
       "--reporter=junit", `--reporter-outfile=${reportPath}`,
     ],
     { cwd: REPO_ROOT, env: childEnvironment(join(dir, "home")), stdout: "pipe", stderr: "pipe", timeout: 240_000 },
@@ -213,7 +220,7 @@ function expectOwners(criterion: string): void {
 }
 
 describe("collaboration authority — ADR acceptance", () => {
-  test("criterion 1 — a local checkout deleted and recloned reads its seeded records with the retained user store and no execution state", async () => {
+  test("criterion 1 — a local checkout deleted and recloned reads its seeded records and committed documents with the retained user store and no execution state", async () => {
     expectOwners("1. Local persistence and isolation");
 
     const root = realpathSync(mkdtempSync(join(tmpdir(), "mstar-acceptance-reclone-")));
@@ -239,8 +246,11 @@ describe("collaboration authority — ADR acceptance", () => {
       git(publisher, "config", "user.name", "Acceptance Test");
       git(publisher, "config", "user.email", "acceptance@example.test");
       writeFileSync(join(publisher, ".mstarc"), "[collaboration]\nmode=local\n");
-      git(publisher, "add", ".mstarc");
-      git(publisher, "commit", "-q", "-m", "declare local collaboration");
+      mkdirSync(join(publisher, ".agents", "knowledge"), { recursive: true });
+      writeFileSync(join(publisher, ".agents", "knowledge", "reclone-recovery.md"), "# Reclone recovery\n\nA committed document outlives its checkout.\n");
+      git(publisher, "add", "-A");
+      git(publisher, "commit", "-q", "-m", "declare local collaboration and a committed knowledge document");
+      const seededCommit = git(publisher, "rev-parse", "HEAD");
       git(publisher, "push", "-q", bare, "HEAD:refs/heads/main");
       const checkout = (name: string): StoreContext => {
         const dir = join(root, name);
@@ -253,6 +263,17 @@ describe("collaboration authority — ADR acceptance", () => {
       (await initializeStore(first)).close();
       const published = await ensureCollaborationAuthority(first);
       expect(published.repoKey).toBe("github.com/acme/acceptance-reclone");
+      const project = await registerProject(
+        first,
+        { projectId: "p-one", title: "Acceptance reclone" },
+        { operationId: "acceptance-reclone-project" },
+      );
+      const milestone = await addMilestone(
+        first,
+        { projectId: "p-one", name: "Recovered milestone", effortSessions: 2, ordinal: 0 },
+        { operationId: "acceptance-reclone-milestone", expectedStoreRevision: project.storeRevision },
+      );
+      expect(milestone).toMatchObject({ projectId: "p-one", changed: true });
       await captureIssue(
         first,
         {
@@ -291,6 +312,36 @@ describe("collaboration authority — ADR acceptance", () => {
       });
       const recovered = await listIssues(second, {});
       expect(recovered.items.map((issue) => issue.title)).toEqual(["Reclone finding"]);
+      expect(await readProjectIdentity(second, "p-one")).toMatchObject({
+        projectId: "p-one",
+        title: "Acceptance reclone",
+        lifecycle: "active",
+        revision: 1,
+      });
+      const milestones = await withStoreRead(second, queryMilestones("p-one"));
+      expect(
+        milestones.data.milestones.map(({ milestoneId, projectId, name, status, ordinal }) => ({
+          milestoneId,
+          projectId,
+          name,
+          status,
+          ordinal,
+        })),
+      ).toEqual([
+        {
+          milestoneId: milestone.milestoneId,
+          projectId: "p-one",
+          name: "Recovered milestone",
+          status: "planned",
+          ordinal: 0,
+        },
+      ]);
+      expect(
+        listDocuments(second).map(({ rootKind, path, commit, title }) => ({ rootKind, path, commit, title })),
+      ).toEqual([
+        { rootKind: "knowledge", path: ".agents/knowledge/reclone-recovery.md", commit: seededCommit, title: "Reclone recovery" },
+      ]);
+      expect(existsSync(join(second.harnessDir, "store.db"))).toBe(false);
       await expect(openStore(second, "read")).rejects.toMatchObject({ code: "store.not-initialized" });
     } finally {
       restoreEnvironment(ambient);

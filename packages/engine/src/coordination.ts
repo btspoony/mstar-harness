@@ -89,19 +89,11 @@ import {
   resolveSddDir,
   resolveWorkflowDir,
 } from "./path.js";
-import { assertCatalogExecutionCommitted } from "./catalog-registration.js";
-import { CatalogError } from "./catalog.js";
 import { PlanPathError, planDeclaredHeaders, resolveRegisteredPlanFile, type RegisteredPlanFile } from "./plan-path.js";
 import { isDistinctCheckout, readMainWorktree, type MainWorktreeInfo } from "./worktree.js";
 import { rowPlanIds, validatePlanRow, type PlanRow } from "./status.js";
-import {
-  StoreError,
-  openStore,
-  readStoreAuthority,
-  type StoreContext,
-  type StoreDb,
-  type StoreHandle,
-} from "./store-db.js";
+import { StoreError } from "./store-db.js";
+import { readGitInputPin, verifyGitInputPin, type GitInputPin } from "./git-input-pin.js";
 import type { ActivationAttestation } from "./store-activation.js";
 import {
   IssueError,
@@ -587,65 +579,10 @@ function readSnapshotWithPhase(dir: string): { snapshot: WorkflowSnapshot; phase
   }
 }
 
-/**
- * `catalog_pin` — the frozen identity of the catalog input a prepared
- * execution selected (state-projection contract §1). It is written on a newly
- * prepared row by the authorized `prepare` (its only writer) and read by
- * every execution consumer; a generic snapshot/metadata update is never a
- * catalog writer. Changing the *current* catalog (descriptive metadata, a
- * relocated path, new relations) therefore does NOT change a prepared
- * execution, and a discrepancy between the frozen execution input and its pin
- * is `catalog.execution-pin-conflict` — never a reason to overwrite either
- * side. Progress/status/lease changes are execution authority and cannot
- * invalidate the pin.
- */
-/** Stable refusal code for malformed, foreign or missing catalog selections. */
-export const EXECUTION_PIN_CONFLICT_CODE = "catalog.execution-pin-conflict";
+/** Stable refusal code for a frozen Git input the checkout no longer proves. */
+export const EXECUTION_PIN_CONFLICT_CODE = "execution.input-pin-conflict";
 
-export type CatalogExecutionPin = {
-  /** The store that owns the selection (`store_meta.store_id`). */
-  store_id: string;
-  /** The catalog entity revision the selection was copied from. */
-  entity_revision: number;
-  /**
-   * The document half of the pin: sha256 over the frozen execution-input
-   * selection (see `executionInputHash`) — never the live catalog row's hash.
-   */
-  document_hash: string;
-  /** sha256 over the catalog relations the entity carried at selection time. */
-  relation_hash: string;
-};
-
-/**
- * Why a plan carries no pin. `store-absent` (no catalog database) and
- * `store-inactive` (staged, pre-activation) are deliberately distinct from
- * `unbound` (an active catalog that does not select this plan): a missing
- * catalog is never reported as an empty one.
- */
-export type CatalogPinAbsence = "store-absent" | "store-inactive" | "unbound";
-
-/** The frozen-vs-current pin state of one plan (the prepare/execution reader). */
-export type ExecutionCatalogPinState = {
-  workflow_id: string;
-  plan_id: string;
-  /** Where the recorded pin came from; `null` when this plan carries none. */
-  source: "row" | "binding" | null;
-  pin: CatalogExecutionPin | null;
-  /** The catalog store's availability for this read — never inferred from a pin. */
-  store: "active" | "absent" | "inactive";
-  /**
-   * Why NO pin is recorded (`null` whenever `pin` is set): the catalog is
-   * missing, staged, or simply does not select this plan.
-   */
-  absence: CatalogPinAbsence | null;
-  /** The catalog's current revision for this plan, when it is reachable. */
-  current_revision: number | null;
-  /** The catalog moved past the recorded pin — tolerated, disclosed, never silent. */
-  catalog_moved: boolean;
-  /** Set when the frozen execution input and its recorded pin disagree. */
-  conflict: string | null;
-};
-/** Raised for field-value mismatches between a pin and its owning catalog. */
+/** Raised when a frozen Git input cannot be proven before a consumer uses it. */
 export class ExecutionPinConflictError extends Error {
   readonly code = EXECUTION_PIN_CONFLICT_CODE;
   readonly details: Record<string, unknown>;
@@ -657,15 +594,37 @@ export class ExecutionPinConflictError extends Error {
   }
 }
 
+/** The frozen Git input a stored `input_pin_json` column holds, or `null`. */
+export function readExecutionInputPin(json: string | null | undefined): GitInputPin | null {
+  return readGitInputPin(json);
+}
 
-/** The row fields contract §1 freezes as the execution input pin. */
+/**
+ * Refuse when the checkout no longer proves a frozen input: the commit must be
+ * available and every input must still hash to its recorded SHA-256 at that
+ * commit. Consumers call this before they use the input; the working tree is
+ * never consulted, so an edited document or a later commit keeps a valid pin
+ * valid.
+ */
+export function assertExecutionInputPin(root: string, pin: GitInputPin): void {
+  const check = verifyGitInputPin(root, pin);
+  if (check.state === "ok") return;
+  const detail = check.state === "commit-unavailable"
+    ? `frozen commit ${check.commit} is not available in this checkout; fetch the commit or restore its objects before consuming the input`
+    : `frozen bytes changed (${check.changed.join(", ") || "none"}) or disappeared (${check.missing.join(", ") || "none"}) since the pin was taken`;
+  throw new ExecutionPinConflictError(`the frozen Git input cannot be proven at ${root}: ${detail}`, {
+    root,
+    pin,
+    check,
+  });
+}
+
 const FROZEN_ROW_FIELDS: readonly string[] = ["id", "plan_id", "title", "file"];
-/** The `metadata` keys contract §1 freezes (catalog-copied references). */
 const FROZEN_METADATA_FIELDS: readonly string[] = ["primary_spec", "spec_refs", "iteration_compass", "iteration_refs"];
 
 /**
  * The frozen execution-input selection one plan row carries (contract §1):
- * `plan_id` plus the row's id/title/file and its metadata catalog references,
+ * `plan_id` plus the row's id/title/file and its metadata document references,
  * and nothing else. This is the single definition of the selection: the DB
  * authority of the execution store seals exactly this object as a plan's
  * `execution_inputs.input_json`, so the stored selection and the hash below can
@@ -686,330 +645,14 @@ export function executionInputSelection(row: unknown, planId: string): Record<st
 }
 
 /**
- * The document half of `catalog_pin`: sha256 over the frozen execution-input
- * selection only. `status`, `progress`, task/QC/acceptance fields, leases and track
- * branches are execution authority (contract §1) and are deliberately not
- * hashed, so reporting progress never invalidates a pin.
+ * The selection half of the frozen execution input: sha256 over the selected
+ * row fields and document references only. `status`, `progress`, task/QC/acceptance
+ * fields, leases and track branches are execution authority and deliberately not
+ * hashed, so reporting progress never invalidates the selection. Git blob bytes
+ * are pinned separately by `GitInputPin`.
  */
 export function executionInputHash(row: unknown, planId: string): string {
   return createHash("sha256").update(stableJson(executionInputSelection(row, planId)), "utf8").digest("hex");
-}
-
-/** Parse (and shape-check) the pin recorded on a plan row, or `null`. */
-function recordedPinOf(row: unknown): CatalogExecutionPin | null {
-  if (!isPlainObject(row) || !isPlainObject(row.metadata)) return null;
-  const raw = row.metadata.catalog_pin;
-  if (!isPlainObject(raw)) return null;
-  if (
-    !isNonEmptyString(raw.store_id) ||
-    typeof raw.entity_revision !== "number" ||
-    !Number.isInteger(raw.entity_revision) ||
-    !isNonEmptyString(raw.document_hash) ||
-    !isNonEmptyString(raw.relation_hash)
-  ) {
-    return null;
-  }
-  return {
-    store_id: raw.store_id,
-    entity_revision: raw.entity_revision,
-    document_hash: raw.document_hash,
-    relation_hash: raw.relation_hash,
-  };
-}
-
-/**
- * What the execution store currently holds for one plan's catalog row
- * (read-only facts; `storeId` is the store that owns the catalog).
- */
-export type CatalogFacts = {
-  store: "absent" | "active" | "inactive";
-  storeId: string | null;
-  revision: number | null;
-  relation_hash: string | null;
-};
-
-/**
- * One pin read from one file: the catalog facts and the registration binding
- * are both rows of the execution store (contract §Data Model: the portable
- * catalog and `catalog_execution_bindings` are execution state).
- */
-export type CatalogPinFacts = CatalogFacts & {
-  binding: { catalogId: string; relativePath: string | null } | null;
-};
-
-async function assertWorkflowRegistrationCommitted(harnessRoot: string, workflowId: string): Promise<void> {
-  const context: StoreContext = { harnessDir: harnessRoot };
-  let handle: StoreHandle;
-  try {
-    handle = await openStore(context, "read");
-  } catch (error) {
-    if (error instanceof StoreError && error.code === "store.not-initialized") return;
-    throw error;
-  }
-  try {
-    await assertCatalogExecutionCommitted(context, workflowId);
-  } catch (error) {
-    // A staged store is the pre-activation exclusion (§7), not a catalog verdict.
-    if (error instanceof CatalogError && error.code === "store.not-active") return;
-    throw error;
-  } finally {
-    handle.close();
-  }
-}
-
-/**
- * The catalog facts of one plan through an execution connection: the row
- * revision and the relation hash. A missing store discloses `store: "absent"`
- * and a staged one `"inactive"` — a reader discloses that instead of pretending
- * the catalog is empty, and does not refuse: a pre-activation workspace
- * legitimately has unpinned, byte-unchanged snapshots (contract §1/§3).
- *
- * The returned facts are one file's read, never a cross-file transaction:
- * `prepare` freezes the revision it observed, and a later catalog move is
- * disclosed as `catalog_moved`, not claimed away.
- */
-export function catalogFactsOn(db: StoreDb, planId: string): CatalogFacts {
-  const authority = readStoreAuthority(db);
-  if (authority.missing || typeof authority.storeId !== "string") {
-    return { store: "absent", storeId: null, revision: null, relation_hash: null };
-  }
-  if (authority.authorityState !== "active") {
-    return { store: "inactive", storeId: null, revision: null, relation_hash: null };
-  }
-  const entity = db
-    .prepare("select revision, root_kind, relative_path from catalog_entities where kind = 'plan' and id = ?")
-    .get(planId) as { revision?: unknown } | undefined;
-  const links = db
-    .prepare(
-      "select from_kind, from_id, relation, to_kind, to_id, ordinal from catalog_links " +
-        "where (from_kind = 'plan' and from_id = ?) or (to_kind = 'plan' and to_id = ?)",
-    )
-    .all(planId, planId) as Array<Record<string, unknown>>;
-  const relationHash = createHash("sha256")
-    .update(
-      stableJson(
-        links
-          .map((link) => [link.from_kind, link.from_id, link.relation, link.to_kind, link.to_id, link.ordinal ?? ""].join(" "))
-          .sort(),
-      ),
-      "utf8",
-    )
-    .digest("hex");
-  return {
-    store: "active",
-    storeId: authority.storeId,
-    revision: typeof entity?.revision === "number" ? entity.revision : null,
-    relation_hash: relationHash,
-  };
-}
-
-/**
- * The catalog plan ids the execution catalog currently holds, for a creation's
- * sealed pin selection. Read inside the caller's transaction.
- */
-export function catalogPlanSelectionOn(
-  db: StoreDb,
-  planIds: readonly string[],
-): string[] {
-  if (planIds.length === 0) return [];
-  const rows = db
-    .prepare(`select id from catalog_entities where kind = 'plan' and id in (${planIds.map(() => "?").join(", ")})`)
-    .all(...planIds) as Array<{ id?: unknown }>;
-  return rows.flatMap((row) => (typeof row.id === "string" ? [row.id] : []));
-}
-
-/** The registration binding of one workflow/plan, read from ITS execution source. */
-export function bindingFactsOn(
-  db: StoreDb,
-  workflowId: string,
-  planId: string,
-): CatalogPinFacts["binding"] {
-  const binding = db
-    .prepare(
-      "select catalog_id, pin_json from catalog_execution_bindings where workflow_id = ? and catalog_kind = 'plan' and catalog_id = ?",
-    )
-    .get(workflowId, planId) as { catalog_id?: unknown; pin_json?: unknown } | undefined;
-  let bindingRelativePath: string | null = null;
-  if (typeof binding?.pin_json === "string") {
-    try {
-      const pin = JSON.parse(binding.pin_json) as { relativePath?: unknown };
-      if (typeof pin.relativePath === "string") bindingRelativePath = pin.relativePath;
-    } catch {
-      // An unreadable binding payload is reported as an unknown location,
-      // never guessed: the identity comparison below simply cannot confirm it.
-    }
-  }
-  return binding !== undefined && typeof binding.catalog_id === "string"
-    ? { catalogId: binding.catalog_id, relativePath: bindingRelativePath }
-    : null;
-}
-
-async function readCatalogPinFacts(
-  harnessRoot: string,
-  workflowId: string,
-  planId: string,
-): Promise<CatalogPinFacts> {
-  const context: StoreContext = { harnessDir: harnessRoot };
-  let handle: StoreHandle;
-  try {
-    handle = await openStore(context, "read");
-  } catch (error) {
-    if (error instanceof StoreError && error.code === "store.not-initialized") {
-      return { store: "absent", storeId: null, revision: null, relation_hash: null, binding: null };
-    }
-    throw error;
-  }
-  try {
-    const facts = catalogFactsOn(handle.db, planId);
-    return { ...facts, binding: facts.store === "active" ? bindingFactsOn(handle.db, workflowId, planId) : null };
-  } finally {
-    handle.close();
-  }
-}
-
-/**
- * The prepare/execution pin reader for one plan (contract §1). Reads only:
- * the recorded pin comes from the row itself (what the authorized `prepare`
- * wrote) or, when the row carries none, from the workflow's committed
- * registration binding — the imported pin an activated legacy snapshot keeps
- * outside its JSON (contract §1: activation leaves those bytes unchanged).
- */
-export async function readExecutionCatalogPin(input: {
-  harnessRoot: string;
-  workflowId: string;
-  planId: string;
-  row: unknown;
-}): Promise<ExecutionCatalogPinState> {
-  const { harnessRoot, workflowId, planId } = input;
-  // Selection readers refuse a root-visible workflow with a pending catalog
-  // registration before they resolve any pin (contract §3 step 3).
-  await assertWorkflowRegistrationCommitted(harnessRoot, workflowId);
-  const facts = await readCatalogPinFacts(harnessRoot, workflowId, planId);
-  const state: ExecutionCatalogPinState = {
-    workflow_id: workflowId,
-    plan_id: planId,
-    source: null,
-    pin: null,
-    store: facts.store,
-    absence: null,
-    current_revision: facts.revision,
-    catalog_moved: false,
-    conflict: null,
-  };
-  // The recorded pin lives on the frozen row, so it is readable (and
-  // disposable) even when no catalog store exists to verify it against.
-  const recorded = recordedPinOf(input.row);
-  if (recorded !== null) {
-    state.source = "row";
-    state.pin = recorded;
-    if (facts.store !== "active" || facts.storeId === null) return state;
-    if (!pinIdentityIsProven(recorded, facts)) {
-      state.conflict =
-        `plan ${planId} is pinned to catalog store ${recorded.store_id}, which is not the active catalog store ` +
-        `${facts.storeId} \u2014 resolve the catalog registration explicitly; the pin and the frozen input are both left untouched`;
-      return state;
-    }
-    if (facts.revision === null) {
-      state.conflict =
-        `plan ${planId} is pinned to catalog revision ${recorded.entity_revision}, but the catalog no longer holds that plan ` +
-        "entity \u2014 resolve the catalog registration explicitly; the pin and the frozen input are both left untouched";
-      return state;
-    }
-    state.catalog_moved = facts.revision !== recorded.entity_revision;
-    return state;
-  }
-
-  if (facts.store !== "active" || facts.storeId === null) {
-    state.absence = facts.store === "absent" ? "store-absent" : "store-inactive";
-    return state;
-  }
-  if (facts.binding === null) {
-    state.absence = "unbound";
-    return state;
-  }
-  // The binding is the imported pin: it freezes the workflow's catalog
-  // identity, not a revision pointer, so there is nothing to compare beyond
-  // that identity (and nothing a later catalog move could invalidate).
-  state.source = "binding";
-  state.pin = {
-    store_id: facts.storeId,
-    entity_revision: facts.revision ?? 0,
-    document_hash: executionInputHash(input.row, planId),
-    relation_hash: facts.relation_hash ?? "",
-  };
-  if (facts.binding.catalogId !== planId) {
-    state.conflict =
-      `workflow ${workflowId} is registered against plan ${facts.binding.catalogId}, but this row is plan ${planId} \u2014 ` +
-      "the binding and the frozen execution input disagree; neither side is overwritten";
-  } else if (facts.binding.relativePath !== null && !planFileNamesLocation(input.row, facts.binding.relativePath)) {
-    state.conflict =
-      `plan ${planId} is registered at ${facts.binding.relativePath}, but its frozen row names a different document \u2014 ` +
-      "re-run the authorized prepare to rebind the input";
-  }
-  return state;
-}
-
-/** Whether a plan row's frozen `file` names the catalog location `relativePath`. */
-function planFileNamesLocation(row: unknown, relativePath: string): boolean {
-  if (!isPlainObject(row) || !isNonEmptyString(row.file)) return false;
-  const file = row.file.replace(/\\/g, "/");
-  return file === relativePath || file.endsWith(`/${relativePath}`);
-}
-
-/**
- * Refuse `catalog.execution-pin-conflict` when this plan's frozen execution
- * input and its recorded pin disagree (contract §1). The execution consumer
- * calls this before it starts consuming the input; a plan with no pin (no
- * catalog, or an unbound plan) is left to the JSON execution protocol.
- */
-export async function assertExecutionCatalogPin(input: {
-  harnessRoot: string;
-  workflowId: string;
-  planId: string;
-  row: unknown;
-}): Promise<void> {
-  const state = await readExecutionCatalogPin(input);
-  if (state.conflict === null) return;
-  throw new ExecutionPinConflictError(state.conflict, {
-    workflow_id: state.workflow_id,
-    plan_id: state.plan_id,
-    source: state.source,
-    pin: state.pin,
-    current_revision: state.current_revision,
-    catalog_moved: state.catalog_moved,
-  });
-}
-
-/**
- * Whether one recorded pin identity is proven against the active catalog: it
- * names the store that owns the catalog. When no catalog is active there is
- * nothing to verify (the reader discloses that absence and preserve semantics
- * apply).
- */
-export function pinIdentityIsProven(
-  pin: CatalogExecutionPin,
-  catalog: CatalogFacts,
-): boolean {
-  if (catalog.store !== "active" || catalog.storeId === null) return true;
-  return pin.store_id === catalog.storeId;
-}
-
-/**
- * The same §1 selection decided from facts the caller already read: the
- * catalog identity a `prepare` freezes is that row's current revision and
- * relation hash, and the document half is the frozen input's own hash — never a
- * hash recomputed from a row that may have moved. `null` when the catalog
- * cannot select this plan, and then the caller decides whether that is a stale
- * lineage (refuse) or an unbound plan.
- */
-export function selectCatalogPinOn(facts: CatalogFacts, documentHash: string): CatalogExecutionPin | null {
-  if (facts.store !== "active" || facts.storeId === null || facts.revision === null) return null;
-  return {
-    store_id: facts.storeId,
-    entity_revision: facts.revision,
-    document_hash: documentHash,
-    relation_hash: facts.relation_hash ?? "",
-  };
 }
 
 /* ------------------------------------------------------------------------ *

@@ -389,7 +389,6 @@ describe("collaboration findings observation \u2014 complete scoped evidence", (
     expect(first.asOf).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(first.authority.storeId).toBe((await readCollaborationAuthority(context)).storeId);
     expect(Number.isInteger(first.revision)).toBe(true);
-    expect(Number.isInteger(first.catalogRevision)).toBe(true);
 
     const issue = await captureIssue(context, finding("observe-later"), {
       operationId: "cap-observe-later",

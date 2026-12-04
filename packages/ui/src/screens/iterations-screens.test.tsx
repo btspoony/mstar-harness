@@ -1,17 +1,18 @@
 /**
- * `Iterations` and `IterationDetail`.
+ * see packages/ui/src/screens/iterations-screens.test.tsx - `Iterations` and `IterationDetail`.
  *
  * Two things this file holds:
  *
  *  1. the gate display is four labels plus a **never-marked fifth** (D29): step 5
  *     is merge, no store row records a merge, and a violation count has no source
  *     a dashboard view may read;
- *  2. the removed iteration surfaces stay removed — the document inventory and its
- *     count, the compass milestone-id list, and every revision counter.
+ *  2. the removed iteration surfaces stay removed — the catalog document
+ *     inventory, the catalog project membership and every revision counter. The
+ *     compass document's Git identity replaces the old catalog panel.
  */
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { IterationDTO, IterationListDTO } from "@mstar-harness/engine";
+import type { IterationDTO } from "@mstar-harness/engine";
 
 import { iterationDetailModel, iterationListModel } from "../view-model/iterations.ts";
 
@@ -26,26 +27,20 @@ const projection = {
   diagnostics: [],
 };
 
-const catalogEntry = (over: Record<string, unknown> = {}): NonNullable<IterationDTO["catalog"]> =>
+const gitDocument = (over: Record<string, unknown> = {}): NonNullable<IterationDTO["document"]> =>
   ({
-    kind: "iteration" as const,
-    id: "iter-20261025-frontend-unification",
+    path: "iterations/iter-20261025-frontend-unification/delivery-compass.md",
+    commit: "53f864593d793f9c94c348b5f1c1460accd94581",
+    sha256: "3a7b1c22a94f3f0dd9d4a4a1f1d0c4e2b9d7f8c0a1b2c3d4e5f60718293a4b5c",
     title: "Frontend unification",
-    description: null,
-    rootKind: "iterations",
-    relativePath: "iter-20261025-frontend-unification",
-    documentKind: "other" as const,
-    lifecycle: "active",
-    revision: 5,
-    registeredAt: "2026-10-25T00:00:00.000Z",
-    updatedAt: "2026-10-25T05:00:00.000Z",
+    documentKind: "compass" as const,
     ...over,
-  }) as NonNullable<IterationDTO["catalog"]>;
+  }) as NonNullable<IterationDTO["document"]>;
 
 const iteration = (over: Partial<IterationDTO> = {}): IterationDTO =>
   ({
     iterationId: "iter-20261025-frontend-unification",
-    catalog: catalogEntry(),
+    document: gitDocument(),
     compass: {
       iterationId: "iter-20261025-frontend-unification",
       summary: "one product, two hosts",
@@ -61,30 +56,28 @@ const iteration = (over: Partial<IterationDTO> = {}): IterationDTO =>
       status: "locked",
     },
     workflow: { id: "issue-project-move", status: "running", phase: "phase-2-execute", activeRegistration: true },
-    // The engine DTO's own members (plan Task 5): the execution lifecycle and the
-    // catalog projects the iteration belongs to.
     executionLifecycle: "active",
-    projects: ["engine"],
     plans: [
       {
         planId: "20261025-unified-ui-shared-layer",
-        catalog: catalogEntry({ kind: "plan", id: "20261025-unified-ui-shared-layer", title: "Shared layer" }),
+        document: {
+          path: "plans/20261025-unified-ui-shared-layer.md",
+          commit: "9f2c4a10",
+          sha256: "a".repeat(64),
+          title: "Shared layer",
+          documentKind: "plan",
+        },
         execution: { workflowId: "issue-project-move", status: "InProgress", progress: "screens are landing", phase: "implement", doneAt: null },
-        catalogPinRevision: 2,
+        inputPinCommit: "9f2c4a10",
         badges: [],
       },
       {
         planId: "20261018-panel-retirement",
-        catalog: null,
+        document: null,
         execution: { workflowId: "issue-project-move", status: "Done", progress: null, phase: "close", doneAt: "2026-10-19T01:12:00.000Z" },
-        catalogPinRevision: null,
+        inputPinCommit: null,
         badges: [],
       },
-    ],
-    // An inventory the detail must NOT render, with a count it must not print.
-    documents: [
-      catalogEntry({ kind: "document", id: "doc-1", title: "Delivery compass", documentKind: "compass" }),
-      catalogEntry({ kind: "document", id: "doc-2", title: "IA spec", documentKind: "spec" }),
     ],
     badges: [],
     gateStep: 2,
@@ -95,10 +88,9 @@ const iterationsCopy: IterationsCopy = {
   pageTitle: "Iterations",
   totalMeta: (n) => `${n} ${n === 1 ? "iteration" : "iterations"}`,
   activeMeta: (n) => `${n} active`,
-  headNote: "catalog membership, independent of execution",
+  headNote: "discovered compass documents, independent of execution",
   tableCaption: "Iterations",
-  filtersHeading: "Filters",
-  membershipNote: "Membership comes from the catalog; execution is a projection over it.",
+  membershipNote: "Each row is a compass document discovered in Git; execution is a projection over it.",
   filters: {
     lifecycle: "Lifecycle",
     search: "Search iteration id or title",
@@ -113,30 +105,27 @@ const iterationsCopy: IterationsCopy = {
     execution: "Projected execution",
     delivery: "Delivery",
     plans: "Plans",
-    documents: "Documents",
     started: "Started",
   },
   gateStep: (step, of) => `step ${step} of ${of}`,
   noExecution: "No execution",
   noCompass: "no compass",
   notStarted: "not started",
+  executionUnavailable: "execution unavailable",
   plansProgress: (done, total) => `${done}/${total} plans`,
-  empty: { labelWord: "empty", heading: "No iterations", body: "this project has none", hint: "start one" },
-  absent: { labelWord: "absent", heading: "Iterations", body: "not attributed", pointer: "see the project" },
+  empty: { labelWord: "empty", heading: "No iterations", body: "this store has none", hint: "start one" },
   unavailable: { labelWord: "unavailable", heading: "Iterations", body: "the read failed" },
-  attribution: (arm) => (arm === "present" ? "attributed to projects" : "not attributed"),
 };
 
 const renderList = (
   items: IterationDTO[],
   total: number,
-  attribution: IterationListDTO["attribution"] = "present",
   generation: number | null = 7,
 ): string =>
   renderToStaticMarkup(
     <Iterations
       model={iterationListModel({
-        data: { items, total, attribution } ,
+        data: { items, total },
         projection: { ...projection, generation },
       })}
       copy={iterationsCopy}
@@ -145,29 +134,26 @@ const renderList = (
 
 const detailCopy: IterationDetailCopy = {
   compassColumns: { milestone: "Milestone", target: "Target", status: "Status" },
-  documentsHeading: "Documents",
-  documentsCount: (n) => `${n} documents`,
-  documentsEmpty: "No document is registered under this iteration.",
-  documentColumns: { title: "Title", lifecycle: "Lifecycle", kind: "Document kind", location: "Location", revision: "Revision" },
   breadcrumb: { label: "Breadcrumb", root: "Iterations", current: "Iteration" },
   compassHeading: "Compass",
   compassStarted: (at) => `started ${at}`,
   planTableHeading: "Plans",
   plansCount: (n) => `${n} ${n === 1 ? "plan" : "plans"}`,
   plansMeta: (n) => `${n} ${n === 1 ? "plan" : "plans"}`,
-  documentsMeta: (n) => `${n} ${n === 1 ? "document" : "documents"}`,
-  catalogHeading: "Catalog identity",
+  documentHeading: "Document",
+  executionUnavailable: "execution unavailable",
   activeRegistration: "active registration",
   executionHeading: "Execution",
   fields: {
     id: "Iteration",
     title: "Title",
-    lifecycle: "Lifecycle",
-    kind: "Kind",
-    revision: "Revision",
-    registeredAt: "Registered",
-    location: "Location",
-    catalogUpdatedAt: "Updated",
+    document: "Document",
+    documentKind: "Document kind",
+    path: "Path",
+    commit: "Commit",
+    uncommitted: "not committed",
+    sha256: "SHA-256",
+    noDocument: "No document",
     root: "Root",
     compassStatus: "Compass status",
     startedAt: "Started",
@@ -176,7 +162,6 @@ const detailCopy: IterationDetailCopy = {
     status: "Status",
     phase: "Phase",
     executionLifecycle: "Execution lifecycle",
-    projects: "Projects",
     noWorkflow: "none",
     noCompass: "no compass",
     noSummary: "no summary recorded",
@@ -208,7 +193,7 @@ const renderDetail = (record: IterationDTO | null, generation: number | null = 7
 describe("Iterations list — the facts of §8.2", () => {
   const html = renderList([iteration()], 1);
 
-  test("id, title, lifecycle, compass status and the delivery position", () => {
+  test("id, title, execution lifecycle, compass status and the delivery position", () => {
     for (const expected of ["iter-20261025-frontend-unification", "Frontend unification", "active", "locked"]) {
       expect(html).toContain(expected);
     }
@@ -232,10 +217,9 @@ describe("Iterations list — the facts of §8.2", () => {
   });
 
   test("the list never invents a step, and the detail screen still states it", () => {
-    // The list carries the prototype's six columns, and the proven step is not one of
-    // them. The requirement it used to satisfy (IA §8.2: state the proven step) is met on
-    // the detail screen — so the assertion moved there rather than being dropped, which
-    // would have turned a spec regression into a green build.
+    // see packages/ui/src/screens/iterations-screens.test.tsx - The list carries the
+    // prototype's columns, and the proven step is not one of them: the requirement
+    // (IA §8.2: state the proven step) is met on the detail screen.
     const list = renderList([iteration({ compass: null, gateStep: null } as Partial<IterationDTO>)], 1);
     expect(list).not.toContain("step 0 of 5");
     expect(list).not.toContain('data-ms-iteration-step');
@@ -260,13 +244,10 @@ describe("Iterations list — the facts of §8.2", () => {
     // projection now includes terminal workflow rows, so neither says "no execution".
     expect(html).toContain("completed");
     expect(html).toContain("stopped");
-    // Terminal rows answer in the execution column too — the projection now
-    // includes terminal workflow rows, so neither row says "no execution".
     expect(html).not.toContain("No execution");
 
-    // The filter narrows on the execution lifecycle, not the catalog archive state.
     const model = iterationListModel({
-      data: { items: [completed, stopped], total: 2, attribution: "present" },
+      data: { items: [completed, stopped], total: 2 },
       projection,
       filters: { lifecycle: "stopped", q: "" },
     });
@@ -276,112 +257,137 @@ describe("Iterations list — the facts of §8.2", () => {
     expect(model.active).toBe(0);
   });
 
-  test("the projects column carries the DTO's own membership (plan Task 5)", () => {
-    const html = renderList(
-      [iteration({ projects: ["engine", "dsh-integration"] })],
-      1,
-    );
-    expect(html).toContain("engine · dsh-integration");
-  });
-
-  test("the plan count is the DTO's composed membership, not a local join (plan Task 5)", () => {
-    // The engine plan union backfills historical iterations: the DTO carries four
-    // plans of which one is Done, and the row prints that pair untouched.
+  test("the plan count is the compass's composed membership, not a local join (plan Task 5)", () => {
     const html = renderList([iteration()], 1);
     expect(html).toContain("1/2 plans");
   });
 
-  test("the detail states the execution lifecycle beside the catalog state, and lists the projects", () => {
-    const detail = renderDetail(iteration({ projects: ["engine", "dsh-integration"] }));
+  test("the detail states the execution lifecycle and the registration chip", () => {
+    const detail = renderDetail(iteration());
     expect(detail).toContain('data-ms-screen="iteration-detail"');
     expect(detail).toContain("Execution lifecycle");
-    expect(detail).toContain("engine · dsh-integration");
-    // The catalog archive state stays visible (plan: it moves to the detail).
     expect(detail).toContain("active registration");
   });
 
-  test("the attribution arm is stated beside the rows", () => {
-    expect(renderList([iteration()], 1, "present")).toContain('data-ms-attribution="present"');
-    expect(renderList([iteration()], 1, "absent")).toContain('data-ms-attribution="absent"');
-  });
-
-  test("the Catalog head states an active registration, and says nothing when it is not", () => {
-    // Both branches: the chip is the only thing this head ever adds, so a test that only
-    // renders the `true` case would pass against an always-on chip.
-    const active = renderDetail(iteration());
-    expect(active).toContain(">active registration<");
-
-    const inactive = renderDetail(
-      iteration({
-        workflow: { id: "issue-project-move", status: "running", phase: null, activeRegistration: false },
-      }),
-    );
-    expect(inactive).not.toContain(">active registration<");
-  });
-});
-
-describe("Iterations list — attribution decides between absent and empty", () => {
-  test("an attributing project with no rows is empty", () => {
-    const html = renderList([], 0, "present");
+  test("an empty store is the empty arm, not an absence", () => {
+    const html = renderList([], 0);
     expect(html).toContain('data-ms-absence="empty"');
-    expect(html).toContain("this project has none");
+    expect(html).toContain("this store has none");
   });
 
-  test("a store that attributes no iteration is absent, not empty", () => {
-    const html = renderList([], 0, "absent");
-    expect(html).toContain('data-ms-absence="absent"');
-    expect(html).toContain("not attributed");
-    expect(html).not.toContain('data-ms-absence="empty"');
-  });
-
-  test("no valid projection is unavailable, carrying the store's message", () => {
-    const html = renderList([], 0, "present", null);
-    expect(html).toContain('data-ms-absence="unavailable"');
-    expect(html).toContain("no valid generation");
+  test("a missing projection generation still lists the discovered documents, with execution unavailable", () => {
+    // see packages/ui/src/screens/iterations-screens.test.tsx - Iteration identity is a
+    // Git compass document; the projection only adds the execution overlay, so its
+    // absence must not hide the rows nor fabricate `none`.
+    const html = renderList([iteration()], 1, null);
+    expect(html).toContain("iter-20261025-frontend-unification");
+    expect(html).toContain("Frontend unification");
+    expect(html).toContain("execution unavailable");
+    expect(html).not.toContain("No execution");
+    expect(html).not.toContain('data-ms-absence="unavailable"');
+    expect(html).not.toContain(">step 2 of 5<");
   });
 });
 
 describe("Iterations list — NEGATIVE: the removed surfaces", () => {
   const html = renderList([iteration()], 1);
 
-  test("the list states the document count, but never the inventory itself", () => {
-    // IA §8.1 kept documents out of the list. The prototype's table has a `Documents`
-    // column, and it is a count — the inventory stays on the detail screen.
-    expect(html).toContain("Documents");
-    expect(html).not.toContain("Delivery compass");
-    expect(html).not.toContain("IA spec");
+  test("no catalog project membership and no document count", () => {
+    expect(html).not.toContain("Projects");
+    expect(html).not.toContain("Documents");
+    expect(html).not.toContain("data-ms-attribution");
   });
 
   test("no counter from the read envelope", () => {
-    for (const counter of ["storeRevision", "catalogRevision", "builtAt", "checkedAt", "2026-10-25T05:00:00.000Z"]) {
+    for (const counter of ["storeRevision", "builtAt", "checkedAt", "2026-10-25T05:00:00.000Z"]) {
       expect(html).not.toContain(counter);
     }
   });
 });
 
-describe("IterationDetail — catalog, execution, compass, gate steps, plan table", () => {
-  test("the compass milestones render as the prototype's mini table", () => {
-    // IA §8.1 kept the milestone-id list out because the roadmap feature owns milestones.
-    // The prototype's Compass panel nevertheless ends with this table, and the table is
-    // what ships; the ids themselves still do not appear.
-    expect(html).toContain("data-ms-compass-milestones");
-    expect(html).toContain("Direction locked with the owner");
-    expect(html).not.toContain("9f2c4a10");
+describe("Iterations — a degraded projection states no empty execution facts", () => {
+  // see packages/ui/src/screens/iterations-screens.test.tsx - A realistic null-generation
+  // DTO: the compass and plan rows are projection rows, so the engine answers none of
+  // them (the document itself survives).
+  const degraded = iteration({
+    compass: null,
+    workflow: null,
+    plans: [],
+    gateStep: null,
+    executionLifecycle: "none",
+  });
+  const list = renderList([degraded], 1, null);
+
+  test("the list keeps the document and claims no empty execution facts", () => {
+    expect(list).toContain("Frontend unification");
+    expect(list).toContain("execution unavailable");
+    expect(list).not.toContain("0 active");
+    expect(list).not.toContain("0 plans");
+    expect(list).not.toContain("no compass");
   });
 
+  test("a preselected lifecycle filter never excludes the discovered document", () => {
+    // see packages/ui/src/screens/iterations-screens.test.tsx - The filter value comes
+    // from the address bar and can predate the failed projection: with no lifecycle
+    // vocabulary, filtering on it would empty the page and present a store fact that
+    // was never read.
+    const model = iterationListModel({
+      data: { items: [degraded], total: 1 },
+      projection: { ...projection, generation: null },
+      filters: { lifecycle: "active", q: "" },
+    });
+    expect(model.rows).toMatchObject({
+      kind: "populated",
+      value: [{ iterationId: "iter-20261025-frontend-unification" }],
+    });
+    expect(model.filtered).toBe(1);
+    expect(model.lifecycles).toEqual([]);
+  });
 
+  test("the detail states unavailable instead of no compass, no summary and zero plans", () => {
+    const detail = renderDetail(degraded, null);
+    expect(detail).toContain("execution unavailable");
+    expect(detail).not.toContain("no compass");
+    expect(detail).not.toContain("no summary recorded");
+    expect(detail).not.toContain("0 plans");
+  });
+});
+
+describe("IterationDetail — document identity, execution, compass, gate steps, plan table", () => {
   const html = renderDetail(iteration());
 
-  test("catalog identity, execution and the dates", () => {
-    // The catalog panel states the prototype's six rows; the compass dates moved there.
-    for (const expected of ["Frontend unification", "active", "issue-project-move", "iteration"]) {
+  test("the document panel states the Git identity of the compass", () => {
+    for (const expected of [
+      "Frontend unification",
+      "iterations/iter-20261025-frontend-unification/delivery-compass.md",
+      "53f864593d793f9c94c348b5f1c1460accd94581",
+      "3a7b1c22a94f3f0dd9d4a4a1f1d0c4e2b9d7f8c0a1b2c3d4e5f60718293a4b5c",
+      "compass",
+    ]) {
       expect(html).toContain(expected);
     }
   });
 
+  test("a compass whose bytes are not committed says so instead of inventing a commit", () => {
+    const bare = renderDetail(iteration({ document: gitDocument({ commit: null }) }));
+    expect(bare).toContain("not committed");
+  });
+
+  test("an iteration discovery found no compass for states no document", () => {
+    const bare = renderDetail(iteration({ document: null, compass: null, gateStep: null } as Partial<IterationDTO>));
+    expect(bare).toContain("No document");
+  });
+
+  test("the compass milestones render as the prototype's mini table", () => {
+    // see packages/ui/src/screens/iterations-screens.test.tsx - IA §8.1 kept the
+    // milestone-id list out because the roadmap feature owns milestones. The prototype's
+    // Compass panel nevertheless ends with this table, and the table is what ships; the
+    // ids themselves still do not appear.
+    expect(html).toContain("data-ms-compass-milestones");
+    expect(html).toContain("Direction locked with the owner");
+  });
+
   test("the execution panel states the workflow's status and phase", () => {
-    // The fixture registers a workflow as `running` / `phase-2-execute`. No iteration in the
-    // development store does, so this is the only place these two rows are exercised.
     expect(html).toContain("running");
     expect(html).toContain("phase-2-execute");
   });
@@ -415,6 +421,10 @@ describe("IterationDetail — catalog, execution, compass, gate steps, plan tabl
     expect(html).toContain('data-ms-plan-progress-absent=""');
     expect(html).toContain("records no progress");
   });
+
+  test("the plan table title is the plan document's own title", () => {
+    expect(html).toContain("Shared layer");
+  });
 });
 
 describe("IterationDetail — the gate lives in the header, not as a track", () => {
@@ -435,27 +445,21 @@ describe("IterationDetail — the gate lives in the header, not as a track", () 
   });
 });
 
-describe("IterationDetail — NEGATIVE: what §8.1 removed", () => {
+describe("IterationDetail — NEGATIVE: what the catalog removal took out", () => {
   const html = renderDetail(iteration());
 
-  test("the document inventory is rendered, as the prototype's Documents card", () => {
-    // IA §8.1 kept it out ("documents say nothing about progress"). The prototype's
-    // detail screen has a Documents card and the prototype is the acceptance criterion,
-    // so the inventory is returned and shown. The counters and the milestone-id list
-    // stay out — the screen has no place for them.
-    expect(html).toContain("data-ms-documents");
-    expect(html).toContain("Delivery compass");
-    expect(html).toMatch(/\bdocuments?\b/i);
+  test("no catalog document inventory and no project membership", () => {
+    expect(html).not.toContain("data-ms-documents");
+    expect(html).not.toContain("IA spec");
+    expect(html).not.toContain("Projects");
   });
 
   test("no compass milestone-id list — the roadmap feature owns milestones", () => {
-    expect(html).not.toContain("9f2c4a10");
-    expect(html).not.toContain("3a7b1c22");
     expect(html).not.toContain("milestoneId");
   });
 
   test("no revision counter and no envelope timestamps", () => {
-    for (const removed of ["storeRevision", "catalogRevision", "builtAt", "checkedAt", "revision", "2026-10-25T05:00:00.000Z"]) {
+    for (const removed of ["storeRevision", "builtAt", "checkedAt", "revision", "2026-10-25T05:00:00.000Z"]) {
       expect(html).not.toContain(removed);
     }
   });
@@ -463,13 +467,10 @@ describe("IterationDetail — NEGATIVE: what §8.1 removed", () => {
   test("the detail model cannot carry them: the negative set is enforced by shape", () => {
     const model = iterationDetailModel({ data: iteration(), projection });
     if (model.kind !== "populated") throw new Error("expected the detail");
-    // `documents` and the catalog's own `revision` are carried now (the prototype lists
-    // both); the store's counters still stay out.
-    for (const removed of ["milestones", "storeRevision", "catalogRevision", "counters"]) {
+    for (const removed of ["milestones", "storeRevision", "counters", "documents", "projects", "revision", "lifecycle"]) {
       expect(Object.keys(model.value)).not.toContain(removed);
     }
-    expect(Object.keys(model.value)).toContain("documents");
-    expect(Object.keys(model.value)).toContain("revision");
+    expect(Object.keys(model.value)).toContain("document");
   });
 });
 
@@ -479,9 +480,15 @@ describe("IterationDetail — the record read", () => {
     expect(html).toContain('data-ms-absence="absent"');
   });
 
-  test("no projection generation is unavailable even with a record", () => {
+  test("a missing projection generation still renders the document, marking execution unavailable", () => {
     const html = renderDetail(iteration(), null);
-    expect(html).toContain('data-ms-absence="unavailable"');
-    expect(html).toContain("could not be read");
+    expect(html).not.toContain('data-ms-absence="unavailable"');
+    expect(html).toContain("iterations/iter-20261025-frontend-unification/delivery-compass.md");
+    expect(html).toContain("53f864593d793f9c94c348b5f1c1460accd94581");
+    expect(html).toContain("execution unavailable");
+    expect(html).not.toContain("no workflow");
+    expect(html).not.toContain("not started");
+    expect(html).not.toContain("data-ms-gate-chip");
+    expect(html).not.toContain("data-ms-registration");
   });
 });

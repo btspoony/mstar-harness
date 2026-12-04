@@ -22,11 +22,11 @@ export type ProjectRow = {
 export function projectRow(item: ProjectListDTO["items"][number]): ProjectRow {
   const project = item.project;
   return {
-    projectId: project.id,
-    title: project.title,
-    description: project.description,
-    lifecycle: project.lifecycle ?? "",
-    lifecycleTone: lifecycleTone(project.lifecycle ?? ""),
+    projectId: item.projectId,
+    title: project?.title ?? item.projectId,
+    description: project?.description ?? null,
+    lifecycle: project?.lifecycle ?? "",
+    lifecycleTone: lifecycleTone(project?.lifecycle ?? ""),
     openIssues: item.openIssues,
     openIssuesText: countText(item.openIssues, "open issue"),
   };
@@ -34,7 +34,7 @@ export function projectRow(item: ProjectListDTO["items"][number]): ProjectRow {
 
 export type ProjectListModel = { rows: Resolved<readonly ProjectRow[]>; total: number };
 
-/** The list state. The catalog does not depend on the projection. */
+/** The list state. The collaboration read does not depend on the projection. */
 export function projectListModel(read: {
   data: ProjectListDTO;
   projection: { generation: number | null };
@@ -151,9 +151,10 @@ export function projectIdentityFor(projectId: string): ProjectIdentity {
  * A project's list features, in the fixed order of IA §4. The tab set is not
  * configurable, because a project that dropped a feature would silently answer
  * a different question. The milestone rollup is the screen's default body, not
- * a tab.
+ * a tab. Issues is the only feature: workflows and iterations carry no project
+ * relation, so a scoped iteration list would answer a question the store cannot.
  */
-export const PROJECT_FEATURES = ["issues", "iterations"] as const;
+export const PROJECT_FEATURES = ["issues"] as const;
 export type ProjectFeature = (typeof PROJECT_FEATURES)[number];
 
 /** The feature a project detail opens on. */

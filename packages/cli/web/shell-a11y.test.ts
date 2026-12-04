@@ -64,7 +64,7 @@ describe("truncation is reachable without a mouse", () => {
         endedAt: null,
         updatedAt: "2026-10-25T05:00:00.000Z",
         branch: { base: "main", source: "w", integration: "w", target: "main" },
-        catalog: { title: long },
+        document: { path: "plans/wf-1.md", commit: null, sha256: "a".repeat(64), title: long, documentKind: "plan" },
         plans: [],
         badges: [],
       } as unknown as WorkflowDTO,

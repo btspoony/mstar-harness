@@ -1,4 +1,5 @@
-import { executionInputHash, executionInputSelection, type CatalogExecutionPin } from "./coordination.js";
+import { executionInputHash, executionInputSelection } from "./coordination.js";
+import type { GitInputPin } from "./git-input-pin.js";
 import { isNonEmptyString, isPlainObject, validateRowCoordination } from "./coordination-write.js";
 import { ExecutionError, type ExecutionTransaction } from "./execution-store.js";
 import { validatePlanRow, type WorkflowEntry } from "./status.js";
@@ -8,7 +9,7 @@ export type ImportedSessionBinding = { session_id: string; session_file: string;
 export type ImportedPlan = {
   id: string;
   row: Record<string, unknown>;
-  pin: CatalogExecutionPin | null;
+  pin: GitInputPin | null;
   /** A legacy per-plan session binding the stopped workspace still records. */
   droppedSession: boolean;
   /** A legacy per-plan execution lease the stopped workspace still records. */
@@ -242,7 +243,7 @@ export function writeImportedExecutionWorkflow(tx: ExecutionTransaction, source:
   if (entry !== null) tx.db.prepare("insert into execution_registry(workflow_id, entry_json) values (?, ?)").run(id, JSON.stringify(entry));
   if (coordinator !== null) insertCoordinatorSession(tx, id, coordinator);
   const insertPlan = tx.db.prepare("insert into execution_plans(workflow_id, plan_id, revision, ordinal, state_json, coordination_json) values (?, ?, 1, ?, ?, ?)");
-  const insertInput = tx.db.prepare("insert into execution_inputs(workflow_id, plan_id, revision, input_json, input_hash, catalog_pin_json) values (?, ?, 1, ?, ?, ?)");
+  const insertInput = tx.db.prepare("insert into execution_inputs(workflow_id, plan_id, revision, input_json, input_hash, input_pin_json) values (?, ?, 1, ?, ?, ?)");
   const routeSnapshot = { ...(snapshot as unknown as WorkflowSnapshot), plans: plans.map((plan) => ({ id: plan.id })) } as WorkflowSnapshot;
   plans.forEach(({ id: planId, row, pin, droppedLease }, ordinal) => {
     // The snapshot row was projected at discovery and carries the revision the

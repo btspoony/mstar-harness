@@ -105,7 +105,6 @@ export function flowModel(flow: IssueFlow): IssueFlowSeries | null {
 /** One plan under a workflow: what the plan table's five columns read. */
 export type OverviewPlanRow = {
   planId: string;
-  /** The plan's catalog title, or null when it has no catalog row. */
   title: string | null;
   status: string | null;
   statusTone: Tone;
@@ -156,18 +155,6 @@ export type MilestoneRow = {
   openIssues: number;
 };
 
-/** The latest iteration's summary. */
-export type OverviewIteration = {
-  iterationId: string;
-  title: string | null;
-  compassStatus: string | null;
-  compassTone: Tone;
-  planCount: number;
-  gateStep: IterationGateStep | null;
-  gatePosition: { step: number; of: 5 } | null;
-  steps: Array<{ step: number; id: GateStepId; position: GateStepPosition }>;
-};
-
 /** The landing view model. */
 /**
  * The workflows member, with the truncation fact.
@@ -191,8 +178,6 @@ export type OverviewModel = {
   /** The project those milestones belong to — the panel head states it, as the prototype's
    *  does (`engine`). `null` when the read resolved no project. */
   milestoneProject: string | null;
-  /** `null` when the project has no iteration yet — the `empty` arm. */
-  latestIteration: Resolved<OverviewIteration | null>;
   /**
    * The dated history. `empty` when the store has fewer than two dated buckets: a
    * one-point line is a dot pretending to be a trend, so the shared empty arm says so.
@@ -273,24 +258,6 @@ export function milestoneRow(milestone: {
 }
 
 /**
- * One iteration DTO → the summary both the Overview and the Focus screen render.
- * Extracted so the Focus panel reads the same mapping instead of a second one.
- */
-export function overviewIterationOf(iteration: IterationDTO): OverviewIteration {
-  const step = iterationGateStep(iteration);
-  return {
-    iterationId: iteration.iterationId,
-    title: iteration.catalog?.title ?? null,
-    compassStatus: iteration.compass?.status ?? null,
-    compassTone: compassStatusToneOf(iteration.compass?.status ?? null),
-    planCount: iteration.plans.length,
-    gateStep: step,
-    gatePosition: gateStepPosition(step),
-    steps: gateSteps(step),
-  };
-}
-
-/**
  * Build the overview model.
  *
  * `phase` is the transport's read phase: while it is `loading` every member
@@ -321,8 +288,6 @@ export function overviewModel(
     isEmpty: (milestoneRead) => milestoneRead.milestones.length === 0,
   });
 
-  const latestIteration = resolveMember(read.latestIteration, { phase, whenNull: "empty" });
-
   // No `isEmpty` here: "fewer than two buckets" is `flowModel`'s guard, and a second
   // copy of the rule in this call would be the one that drifts.
   const issueFlow = resolveMember(read.issueFlow, { phase, whenNull: "empty" });
@@ -350,13 +315,6 @@ export function overviewModel(
       milestones.kind === "populated"
         ? { kind: "populated", value: milestones.value.milestones.slice(0, limit).map(milestoneRow) }
         : milestones,
-    latestIteration:
-      latestIteration.kind === "populated"
-        ? {
-            kind: "populated",
-            value: latestIteration.value === null ? null : overviewIterationOf(latestIteration.value),
-          }
-        : latestIteration,
     issueFlow:
       issueFlow.kind !== "populated"
         ? issueFlow

@@ -129,7 +129,7 @@ describe('dashboardView — one invocation, every engine view', () => {
     expect(list.items).toEqual([])
     expect(list.total).toBe(0)
     // The engine's own DTO shape, not a wrapper of ours.
-    expect(list.attribution).toBe('absent')
+    expect(list.items).toEqual([])
   })
 
   it('answers a detail view through its id, and refuses an unknown view as a degraded read', async () => {
@@ -269,35 +269,30 @@ const ITERATIONS: IterationListDTO = {
   items: [
     {
       iterationId: 'iter-view',
-      catalog: null,
+      document: null,
       compass: null,
       workflow: null,
       plans: [
-        { planId: 'p-other', catalog: null, execution: null, catalogPinRevision: null, badges: [] },
+        { planId: 'p-other', document: null, execution: null, inputPinCommit: null, badges: [] },
       ],
-      documents: [],
       gateStep: 4,
       badges: [],
       executionLifecycle: 'completed',
-      projects: [],
     },
     {
       iterationId: 'iter-bound',
-      catalog: null,
+      document: null,
       compass: null,
       workflow: null,
       plans: [
-        { planId: 'p-run', catalog: null, execution: null, catalogPinRevision: null, badges: [] },
+        { planId: 'p-run', document: null, execution: null, inputPinCommit: null, badges: [] },
       ],
-      documents: [],
       gateStep: 2,
       badges: [],
       executionLifecycle: 'active',
-      projects: [],
     },
   ],
   total: 2,
-  attribution: 'present',
 }
 
 describe('dashboardView — the delivery line is derived from the iterations view', () => {

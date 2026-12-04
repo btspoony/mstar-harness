@@ -260,27 +260,20 @@ function useAssignableIssues(
   return { read, retry: () => setRetryToken((token) => token + 1) };
 }
 
-/** see packages/cli/web/main.tsx - The project's scoped Issues list, behind its own read. The query is the address bar's: the screen reports a whole query change and this destination turns it into history — `replace` for a filter change, so Back steps through destinations rather than keystrokes. */
-/**
- * The iterations envelope at one scope, kept raw so a filter change re-derives the rows
- * instead of re-fetching. Lifted out of the screen so a caller can state the total before
- * the screen mounts.
- */
-function useIterationsRaw(scope: string | null, enabled = true): Parameters<typeof iterationsOutcome>[0] | null {
+function useIterationsRaw(): Parameters<typeof iterationsOutcome>[0] | null {
   const [raw, setRaw] = useState<Parameters<typeof iterationsOutcome>[0] | null>(null);
   useEffect(() => {
-    if (!enabled) return;
     const controller = new AbortController();
     let current = true;
     setRaw(null);
-    void readIterations(fetch, scope, controller.signal).then((result) => {
+    void readIterations(fetch, controller.signal).then((result) => {
       if (current) setRaw(result);
     });
     return () => {
       current = false;
       controller.abort();
     };
-  }, [scope, enabled]);
+  }, []);
   return raw;
 }
 
@@ -581,18 +574,11 @@ function WorkflowDetailDestination(props: { id: string }) {
 }
 
 /** The Iterations list, behind its own read. */
-/** The Iterations list at one scope: `null` store-wide, or a project's own. */
-function IterationListScreen(props: {
-  scope: string | null;
-  onOpen?: (id: string) => void;
-  /** A read the caller already made, so the tab count and the list share one fetch. */
-  raw?: Parameters<typeof iterationsOutcome>[0] | null;
-}) {
+function IterationListScreen(props: { onOpen?: (id: string) => void }) {
   // The read is kept raw, so the model can be rebuilt from the data in hand. A filter
   // change must NOT re-fetch: it only re-derives the rows, which is what the screen
   // promises by keeping the filter state here.
-  const ownRaw = useIterationsRaw(props.scope, props.raw === undefined);
-  const raw = props.raw === undefined ? ownRaw : props.raw;
+  const raw = useIterationsRaw();
   const [filters, setFilters] = useState<IterationFilters>(DEFAULT_ITERATION_FILTERS);
   const copy = useCopy();
 
@@ -627,7 +613,6 @@ function IterationListScreen(props: {
 function IterationsDestination(props: { address: Address }) {
   return (
     <IterationListScreen
-      scope={null}
       onOpen={(id) => navigate({ name: "iteration", id }, props.address.query, "push")}
     />
   );
@@ -772,22 +757,6 @@ export function ProjectDetailDestination(props: { address: Address; feature: Pro
     projectId !== "",
   );
   const issuesCount = countIssues.kind === "ready" ? countIssues.model.total : undefined;
-  /**
-   * The same for iterations: read here so the tab can state its count before that tab is
-   * opened, and handed to the list so both read the same envelope.
-   */
-  const scopedIterations = useIterationsRaw(projectId === "" ? null : projectId, projectId !== "");
-  // Derived once, and narrowed by `kind` rather than cast: the second `iterationsOutcome`
-  // call this used to make was the same computation twice, and the casts hid what it
-  // returned.
-  //
-  // The count is the project's *size*, not the list's current filter result: the prototype's
-  // tab reads `Iterations 2` whatever the list below is filtered to. That is why the default
-  // filters are stated here rather than the screen's live ones.
-  const iterationsModel =
-    scopedIterations === null ? null : iterationsOutcome(scopedIterations, DEFAULT_ITERATION_FILTERS);
-  const iterationsCount =
-    iterationsModel !== null && iterationsModel.kind === "ready" ? iterationsModel.model.total : undefined;
   const copy = useCopy();
 
   useEffect(() => {
@@ -911,15 +880,7 @@ export function ProjectDetailDestination(props: { address: Address; feature: Pro
           }}
         />
       }
-      iterations={
-        <IterationListScreen
-          scope={projectId}
-          raw={scopedIterations}
-          onOpen={(id) => navigate({ name: "iteration", id }, props.address.query, "push")}
-        />
-      }
       {...(issuesCount === undefined ? {} : { issuesCount })}
-      {...(iterationsCount === undefined ? {} : { iterationsCount })}
       {...(writes === undefined ? {} : { writes })}
       assignableIssues={assignableIssues}
       onRetryAssignable={assignable.retry}
@@ -961,12 +922,6 @@ function Shell(props: {
   const copy = useCopy();
   const projects = useProjects();
   const projectIds = projects.kind === "ready" ? projectOptions(projects.model) : [];
-  // Two reads with two scopes. The page head says `All projects` and its issue flow and
-  // residuals cover the store, while the milestone and latest-iteration panels are one
-  // project's (the prototype names that project on the panel). One scoped read for both
-  // made the flow and the footer count only the first project.
-  // The landing page's read is refreshed whenever the destination becomes active: a
-  // session-long first read left the page stale after a store change and a round trip.
   const overviewReloadKey = address.route.name;
   const storeOutcome = useOverview(true, undefined, overviewReloadKey);
   const projectOutcome = useOverview(projectIds[0] !== undefined, projectIds[0], overviewReloadKey);
@@ -978,7 +933,6 @@ function Shell(props: {
             ...storeOutcome.model,
             milestones: projectOutcome.model.milestones,
             milestoneProject: projectOutcome.model.milestoneProject,
-            latestIteration: projectOutcome.model.latestIteration,
           },
         }
       : storeOutcome;

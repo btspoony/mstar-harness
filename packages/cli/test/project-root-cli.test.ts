@@ -162,13 +162,6 @@ plan_path: .mstar/plans/20260808-example.md
     },
     {
       name: "compound validate <relative doc> + <relative --knowledge-dir>",
-      // Catalog completeness is a store.db query and this fixture root has no
-      // harness, so the --knowledge-dir form refuses with exit 1 regardless of
-      // path resolution. The resolution property this matrix guards is still
-      // proven: schema OK requires the doc to resolve under the project root,
-      // and scope guard OK requires BOTH the doc and the --knowledge-dir to
-      // resolve there (a cwd-relative resolution would report
-      // compound.scope.outside instead).
       exit: 1,
       args: ["compound", "validate", "knowledge/doc.md", "--knowledge-dir", "knowledge"],
       setup: (dir) => {
@@ -177,9 +170,9 @@ plan_path: .mstar/plans/20260808-example.md
       },
       assert: (_dir, result) => {
         expect(result.exitCode).toBe(1);
-        const envelope = cliEnvelope(result, "refused", "compound.catalog.unresolved-harness");
+        const envelope = cliEnvelope(result, "refused", "compound.corpus.unresolved-harness");
         const codes = envelope.details?.violations?.map(({ code }) => code) ?? [];
-        expect(codes).toContain("compound.catalog.unresolved-harness");
+        expect(codes).toContain("compound.corpus.unresolved-harness");
         expect(codes).not.toContain("compound.scope.outside");
       },
     },
