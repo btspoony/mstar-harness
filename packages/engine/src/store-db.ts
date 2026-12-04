@@ -2144,21 +2144,26 @@ export async function initializeStore(
     });
   }
   removeStagingFiles(stagingPath);
-  // The store is now committed, complete, ACTIVE and durable at the canonical
-  // path. If this attempt cannot acquire its returned handle, that is a PARTIAL
-  // outcome and must be disclosed as one: the published image is kept - never
-  // unlinked, never reported as if nothing was created - and the caller is
-  // pointed at the supported continuation for its entry.
+  // The store is now committed, complete and durable at the canonical path, in
+  // whichever authority state the caller asked for. If this attempt cannot
+  // acquire its returned handle, that is a PARTIAL outcome and must be
+  // disclosed as one: the published image is kept - never unlinked, never
+  // reported as if nothing was created - and the caller is pointed at the
+  // supported continuation for its entry.
   try {
     return await openStore(context, "write", { busyTimeoutMs: timeout });
   } catch (error) {
     const cause = publicationCause(error);
     const causeCode = error instanceof StoreError ? error.code : "";
+    const discard = options.authorityState === "staged" || options.legacyInputRetirement === "started";
+    const published = discard
+      ? "complete but STAGED, with its legacy-input retirement recorded as started and not yet complete"
+      : "complete and ACTIVE";
     throw new StoreError(
       "store.created-handle-failed",
-      `The store was created and published at ${dbPath}, but this attempt could not open its handle ` +
-        `afterwards (${cause}). The published store is complete and was NOT modified, rolled back or removed. ` +
-        (options.authorityState === "staged" || options.legacyInputRetirement === "started"
+      `The store was created and published at ${dbPath} and is ${published}, but this attempt could not open ` +
+        `its handle afterwards (${cause}). The published store is complete and was NOT modified, rolled back or removed. ` +
+        (discard
           ? `Retry the same discard with "mstar store init --discard-legacy --harness <control-root>"; ` +
             `it resumes the staged store and its recorded retirement.`
           : `Open and validate the published store with "mstar status validate"; ` +

@@ -838,6 +838,64 @@ try {
     expect(retained.epoch).toBe(1);
     retained.close();
   });
+
+  test("a staged post-publication handle failure names the discard continuation and resumes it", async () => {
+    const dir = mkdtempSync(join(ROOT, "partial-publication-staged-"));
+    const storePath = join(dir, "store.db");
+    // The same REAL contention as the active case: the competitor holds the
+    // published store's write lock so the creator's own final reopen runs the
+    // native driver's busy path, with no clock and no injected fault.
+    const competitorDone = Promise.withResolvers<void>();
+    const competitor = (async () => {
+      for (let turn = 0; turn < 200000 && !existsSync(storePath); turn++) {
+        await Promise.resolve();
+      }
+      if (!existsSync(storePath)) return;
+      const rival = new DatabaseSync(storePath);
+      try {
+        rival.exec("begin immediate");
+        await competitorDone.promise;
+        rival.exec("rollback");
+      } finally {
+        rival.close();
+      }
+    })();
+    const refusal: unknown = await initializeStore(
+      { harnessDir: dir },
+      { authorityState: "staged", legacyInputRetirement: "started", busyTimeoutMs: 50 },
+    ).then(
+      () => null,
+      (error) => error,
+    );
+    competitorDone.resolve();
+    await competitor;
+    // A discard publishes a STAGED store whose retirement is unfinished; the
+    // refusal must say that, not read as the plain ACTIVE outcome.
+    expect(refusal).toMatchObject({ code: "store.created-handle-failed" });
+    const message = refusal instanceof Error ? refusal.message : "";
+    expect(message).toContain("created and published");
+    expect(message).toContain("STAGED");
+    expect(message).toContain("retirement recorded as started");
+    expect(message).not.toContain("ACTIVE");
+    expect(message).toMatch(/store\.busy|bounded wait/);
+    expect(message).toContain("mstar store init --discard-legacy");
+    // The named continuation is real: once the contention clears the published
+    // store is readable in the state the refusal named, so the discard resumes it.
+    const staged = await openStore({ harnessDir: dir }, "read");
+    try {
+      expect(staged.epoch).toBe(1);
+      expect(staged.schemaVersion).toBe(MIGRATIONS.length);
+      expect(
+        staged.db.prepare("select authority_state, legacy_input_retirement from store_meta where id = 1").get(),
+      ).toEqual({ authority_state: "staged", legacy_input_retirement: "started" });
+    } finally {
+      staged.close();
+    }
+    // Create-only still refuses: the published store is resumed, never recreated.
+    await expect(
+      initializeStore({ harnessDir: dir }, { authorityState: "staged", legacyInputRetirement: "started" }),
+    ).rejects.toMatchObject({ code: "store.already-exists" });
+  });
 });
 
 /* ------------------------------------------------------------------------ *
