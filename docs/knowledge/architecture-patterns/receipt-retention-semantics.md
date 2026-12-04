@@ -27,22 +27,32 @@ and beside that bump it deletes rows below the new epoch and older-epoch composi
 (`execution-store.ts`). Ordinary operation never advances it.
 
 Per-row payload varies by verb class: the graph-sized verbs (creation, close, reopen, terminal
-adoption) persist a slim envelope, plan verbs persist one plan view, and bind, recovery and discard
-receipts persist their own facts.
+adoption) persist a slim envelope, plan verbs persist one plan view, the terminal delivery repair
+persists the whole rewritten snapshot, and bind, recovery and discard receipts persist their own
+facts.
 
 ## Guidance
 
 ### Retention anchors
 
-The lifecycle end is the only bound; each terminal mutation keeps exactly its own receipt.
+Pruning happens at the lifecycle step that owns it — never on a schedule, and never to make room.
 
-1. **Terminal close** — inside `mutateExecutionWorkflow`'s transaction, after the close receipt write,
-   `pruneWorkflowOperationReceipts(tx, workflowId, keepOperationId)` deletes every other receipt of
-   that workflow (`execution-workflow.ts`). The retained receipt is the durable replay anchor: an
-   exactly identical request replays its recorded receipt instead of meeting a refusal.
+1. **Terminal close** — inside `mutateExecutionWorkflow`'s transaction, after the close receipt write
+   and only when the transition lost the workflow's ACTIVE registry membership
+   (`applied.membershipLost`), `pruneWorkflowOperationReceipts(tx, workflowId, keepOperationId)`
+   deletes every other receipt of that workflow (`execution-workflow.ts`). The retained receipt is the
+   durable replay anchor: an exactly identical request replays its recorded receipt instead of meeting
+   a refusal.
 2. **Terminal adoption** — the same helper with its own receipt kept, immediately after
    `adoptTerminalWorkflow` writes it (`execution-store.ts`).
-3. **Discard** — `discardExecutionWorkflow` deletes the workflow's execution rows and prunes the
+3. **Terminal delivery repair** — `repairTerminalDeliveryEvidence` fills the absent
+   `delivery.compound` (and an optional `merge`) on a `completed`, unregistered `development` plan
+   when the delivery block is the whole promotion gap. It writes a **full** receipt — the rewritten
+   snapshot is what an identical retry replays — and **prunes nothing**: the close receipt and
+   anything earlier stay beside it, so a repaired terminal lifecycle holds more than one receipt.
+   `workflow.evidence --reason` refuses any other gap (`unrepairable`, `already-recorded`) without
+   writing.
+4. **Discard** — `discardExecutionWorkflow` deletes the workflow's execution rows and prunes the
    workflow-scoped receipts to its own (`execution-discard.ts`). It is admitted on a terminal header
    with no `execution_registry` residue and no prepared collaboration intent naming it
    (`workflow.discard-not-terminal` / `workflow.discard-composite-open`). The promotion check applies
@@ -69,17 +79,24 @@ The lifecycle end is the only bound; each terminal mutation keeps exactly its ow
    no execution backup, export or history. The discard receipt itself is a small facts envelope (what
    it deleted), not a graph copy. An identical retry replays it; any other operation id for that
    workflow meets `workflow.discard-unknown`.
-4. **Activation purge** — the `initializeExecutionAuthority` bump deletes `epoch < current` receipts.
+5. **Activation purge** — the `initializeExecutionAuthority` bump deletes `epoch < current` receipts.
    It runs on an execution domain it has just proven empty (`assertExecutionDomainEmpty`), so it
    removes nothing today; it is kept as the invariant that an epoch advance never leaves stale
    addresses behind.
 
-**Retention rule**: a registered (RUNNING) workflow keeps every receipt — no time window, no count
-cap. A count cap (`RUNNING_WORKFLOW_OPERATION_RECEIPT_LIMIT`,
-`execution.receipt-retention-exhausted`) briefly existed and was retired: a fixed bound turns ordinary
-work volume into a dead end because close/adopt is unavailable to an unfinished lifecycle. Do not
-reintroduce a running-workflow receipt cap. Per-workflow accumulation stays linear in that workflow's
-own operation count; the graph-sized peak is the slim envelope's concern.
+**Retention rule**: while a workflow is RUNNING every receipt it writes is kept — no time window and
+no count cap — so its own row count is linear in its own accepted operation count. A count cap
+(`RUNNING_WORKFLOW_OPERATION_RECEIPT_LIMIT`, `execution.receipt-retention-exhausted`) briefly existed
+and was retired: a fixed bound turns ordinary work volume into a dead end because close/adopt is
+unavailable to an unfinished lifecycle. Do not reintroduce a running-workflow receipt cap.
+
+After the lifecycle ends the anchors decide: a close and an adoption prune to their own receipt, a
+terminal delivery repair adds one without pruning, and a discard prunes the workflow's whole set to
+its own. Nothing deletes that surviving receipt afterwards — the workflow is gone, so no routine
+operation addresses it again — so each discarded workflow leaves one receipt in the store until the
+store itself is replaced (a fresh execution store; activation of an empty domain purges prior
+epochs). There is no fixed store-wide bound: the table grows with the number of discarded workflows,
+and the slim envelope only keeps each row's size constant.
 
 ### Replay expiry is per-verb, never a global refusal
 
@@ -94,6 +111,7 @@ a recovery):
 | Terminal close | the same registry-witness refusal (read back = header + `mstar status validate`) |
 | Terminal adoption | explicit stale CAS → `execution.header-revision-conflict`; omitted/current revision → `execution.adoption-refused` read-back |
 | Terminal discard | an identical retry replays its receipt; a different operation id → `workflow.discard-unknown` |
+| Terminal delivery repair | its full receipt replays under the same operation id; another id re-enters the repair admission (`already-recorded` / `unrepairable`) |
 | Plan verbs | `coordination.workflow-not-running`; a Done row's `complete` → `requireCompletableStatus`; RUNNING workflows are never pruned, so receipt-first replay always answers |
 | Bind / recovery / session | terminal or unregistered refusals; the recovery chain reads only current-epoch live bindings |
 | Registration | original root token → `execution.stale-token` first; same id with a different reviewed intent → `execution.operation-conflict`; current token → `execution.not-empty` (create-only identity) |
@@ -102,9 +120,9 @@ a recovery):
 
 1. **Coordinator recovery chain** — `hasCoordinatorRecoveryChain` reads receipts by the `committed_at`
    of live bindings.
-2. **Idempotent replay of the terminal mutation** — close, adoption and discard each answer an exact
-   retry from their kept receipt, and the external proof behind a plan `complete` stays expensive to
-   repeat.
+2. **Idempotent replay of the terminal mutation** — close, adoption, terminal delivery repair and
+   discard each answer an exact retry from their kept receipt, and the external proof behind a plan
+   `complete` stays expensive to repeat.
 3. **Terminal read-back is header state** — a close or adoption refusal is decided from the header,
    never from receipt presence.
 
@@ -129,15 +147,17 @@ The graph-sized class persists a slim envelope instead of the full root graph:
   one — serving a commit-era token beside live data would hand the caller a stale `--expect`.
 - **What stays full, and why.** Plan-verb receipts (bounded by the plan's own row; the
   never-re-derived wall protects expensive external proofs on retry), bind/recovery receipts
-  (`hasCoordinatorRecoveryChain` parses the stored bytes as evidence) and the discard receipt (its own
-  facts) do not slim.
+  (`hasCoordinatorRecoveryChain` parses the stored bytes as evidence), the discard receipt (its own
+  facts) and the terminal delivery repair (the rewritten snapshot an identical retry must replay
+  exactly) do not slim.
 - **Forward-only.** `result_json` records the form it was written in. A reader that does not
   understand the marker refuses `store.corrupt` rather than serving an empty state; the active-only
   schema additionally refuses older builds as `store.schema-unsupported`, so no admitted reader
   predates the envelope.
-- **Bound.** Per-row size is a small constant; per-workflow row count stays linear in that workflow's
-  own operation count. Together with the anchors, both growth dimensions of the receipt table are
-  bounded.
+- **Bound.** A slim row is a small constant, so the active peak no longer scales with the root graph,
+  and a running workflow's count stays linear in its own operation count. Nothing here bounds the
+  store-wide total: each discarded workflow keeps one receipt until the store is replaced (see the
+  retention rule).
 
 ## Why This Matters
 
@@ -175,5 +195,8 @@ Re-running the same discard operation id replays that receipt; a new operation i
   each verb's own admission handles them.
 - "A restore or import can re-arm replay" — there is no execution restore, export or import; a
   receipt is current-epoch scoped and a discarded workflow id is gone.
-- "Terminal-only prune bounds growth" — it bounds cross-workflow accumulation only; the active peak
-  needed the slim envelope.
+- "Close/adopt pruning bounds the receipt table" — it reduces one workflow to one receipt at a time;
+  a terminal repair then adds one without pruning, and each discarded workflow keeps its receipt for
+  the life of the store, so nothing bounds the store-wide total.
+- "A terminal lifecycle keeps exactly one receipt" — false once a terminal delivery repair has run:
+  the repair writes its own receipt and prunes nothing; a discard is what reduces the set to one.
