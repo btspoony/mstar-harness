@@ -142,6 +142,7 @@ Verdict：`Approve` | `Request Changes` | `Needs Discussion` | `Unconfirmed`—�
 | 何时 | 打开 |
 |------|------|
 | 写 / 压缩 skill body 前判定每句的载体等级，或删除前验证替换（可执行约束 / 已验证 canonical 链接 / 判断散文） | `references/agent-text-ablation.md` |
+| `codebase-skills-improve` 的 inventory、dry-run、AC 与 scorecard | `references/command-entries.md` |
 | 需要完整 skill-writer 循环（writer workflow、authoring devices、压力场景骨架与 eval JSON 骨架、anti-patterns） | `references/skillsbench-authoring.md` |
 | 需要把「真实产物」固化为可重跑断言（P6 重武器选项） | `references/regression-fixation.md` |
 | 写 / 评审 tool 定义、Assignment 字段、拒绝与诊断字符串等非 skill body 的模型可见文本 | `references/context-economy.md` |

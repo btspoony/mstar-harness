@@ -70,6 +70,7 @@ Completion means the requested behavior meets its acceptance criteria, supported
 - `references/constraint-ladder.md` — load when a correction recurs, to pick the strongest constraint that survives it.
 - `references/architecture-governance.md` — load when a change's target is the codebase's shape rather than one feature: the seven properties and their owners, batch selection by total complexity, closed-batch conditions, rejected moves, stop conditions.
 - `references/comments.md` + `references/comment-cleanup.md` — load the first when judging whether a comment should exist or which shape it needs; the second when triaging an existing comment corpus.
+- When running `codebase-comment-cleanup` or `codebase-arch-governance`, open `references/command-entries.md` for arguments, AC and close-out.
 - Only when working under Morning Star lifecycle or assignments, follow the existing authorities: `mstar-harness-core` (lifecycle, safeguards, gates, and Done ownership), `mstar-roles` (identity and Assignment skill-preset selection), and `mstar-branch-worktree` / `mstar-dispatch-gates` (assigned checkout and delegation authority when applicable).
 
 Standalone use requires no other Morning Star skill; this skill does not waive those contracts, grant dispatch permission, or authorize Done.
