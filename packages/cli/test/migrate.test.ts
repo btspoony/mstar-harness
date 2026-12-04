@@ -177,7 +177,10 @@ describe("mstar migrate — retired verb", () => {
       const result = runCli(["migrate", "--path", root]);
       expect(result.exitCode).toBe(1);
       const envelope = envelopeOf(result, "refused", "migrate.verb-retired");
-      expect(discardRecipe(envelope.message!)).toContain(root);
+      // The recovery names the generic literal argv; the runtime control root
+      // travels in the message itself.
+      expect(discardRecipe(envelope.message!)).toBe("mstar store init --discard-legacy --harness <abs>");
+      expect(envelope.message).toContain(root);
       expect(existsSync(join(root, "archived", "status.v1.json"))).toBe(false);
       expect(existsSync(join(root, "workflows"))).toBe(false);
       expect(existsSync(join(root, "store.db"))).toBe(false);

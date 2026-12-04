@@ -62,15 +62,20 @@ export function getCoordinationChecksCommandDefinitions(): readonly CommandDefin
       output, effects: [], description: "Retired command; refuses without mutation.",
       async execute(input) {
         const controlRoot = input.path === undefined ? "<control-root>" : `'${input.path.replace(/'/g, "'\\''")}'`;
-        const discardLegacy = `mstar store init --discard-legacy --harness ${controlRoot}`;
-        const ladder = `mstar store migrate --harness ${controlRoot} --out <path>, then mstar store migrate --harness ${controlRoot} --apply --manifest <path>, then mstar store activate --harness ${controlRoot} --manifest <path> --operator <name>`;
         return refusalEnvelope({
           command: "migrate",
           status: "refused",
           code: "migrate.verb-retired",
           exitCode: 1,
-          message: `migrate: removed — the v1-to-v2 file-staging route is retired, and execution state is never imported. Execution-only history is retired directly by \`${discardLegacy}\`, which publishes a fresh collaboration lane; inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first (\`${ladder}\`), then the same discard. This verb writes nothing.`,
-          recovery: "The quoted commands in this diagnostic target the selected control root: the reviewed register migration first, then store init --discard-legacy. The historical files move unchanged and their bytes and sha256 are reported.",
+          message:
+            "migrate: removed \u2014 the v1-to-v2 file-staging route is retired, and execution state is never imported. " +
+            "Execution-only history is retired directly by `mstar store init --discard-legacy`, which publishes a fresh " +
+            "collaboration lane; inputs that also hold a project register or an iterations README are collaboration-bearing " +
+            "and need the reviewed register migration first (`mstar store migrate --out <path>`, review the manifest, then " +
+            "`mstar store migrate --apply --manifest <path>`, then `mstar store activate --manifest <path> --operator <name>`), " +
+            "then the same discard. Every command above applies to the selected control root " + controlRoot + ". " +
+            "This verb writes nothing.",
+          recovery: "Run `mstar store migrate --out <path>` and review the manifest, then `mstar store migrate --apply --manifest <path>`, then `mstar store activate --manifest <path> --operator <name>`, then `mstar store init --discard-legacy --harness <abs>`; execution-only history needs only `mstar store init --discard-legacy --harness <abs>`. The commands quoted in the message target the selected control root, and the historical files move unchanged with their bytes and sha256 reported.",
         });
       },
     }),
