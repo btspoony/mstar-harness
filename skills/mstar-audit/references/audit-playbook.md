@@ -98,7 +98,7 @@ For the deep method behind this category — value bar, authoring gate (used bot
 
 **Hand-rolled vs dependency swap bar.** Name the exact surface the package covers — residual semantics count against the swap. Health-check the dependency honestly. A recorded decision (ADR/knowledge doc) beats the swap claim — re-litigating a settled tradeoff needs new evidence. Weigh net deletion: implementation + dedicated tests + docs − remaining glue.
 
-**Mirrored-fact test.** When several mechanisms track the same liveness/settlement fact, propose one controller — but preserve machinery protecting publication, rollback, callback containment, and first-terminal arbitration.
+**Mirrored-fact test.** When several mechanisms track the same settlement fact, propose one controller — but preserve machinery protecting publication, rollback, callback containment, and first-terminal arbitration.
 
 **Strong-candidate families** (one line per family):
 - Symbols with no production consumer.
