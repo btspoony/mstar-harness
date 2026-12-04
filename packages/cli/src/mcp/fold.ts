@@ -31,8 +31,8 @@ export function familyOf(definition: CommandDefinition): string {
 
 /**
  * The action a command id publishes inside its family: everything after the
- * first `.` (`store.execution.restore` keeps `execution.restore`), or the id
- * itself for a family-less command.
+ * first `.` (`store.collaboration.restore` keeps `collaboration.restore`), or
+ * the id itself for a family-less command.
  */
 export function actionOf(commandId: string): string {
   const dot = commandId.indexOf(".");

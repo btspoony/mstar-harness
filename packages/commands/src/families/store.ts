@@ -1,11 +1,10 @@
-import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
+import { activationAttestationDocumentConstraints } from "../activation-attestation.js";
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
   SddScriptError,
   StoreError,
-  WORKFLOW_DELIVERY_KINDS,
   activateCollaborationCutover,
   activateStore,
   activationReceiptFor,
@@ -13,9 +12,7 @@ import {
   appliedReceiptFor,
   applyCollaborationCutover,
   applyStoreMigration,
-  assertNoOpenCompositeReservations,
   assertCollaborationUpgradeReady,
-  backupPreCutoverStore,
   backupRepositoryStores,
   ensureCollaborationAuthority,
   assertDiscardLegacyApplicable,
@@ -40,8 +37,6 @@ import {
   restoreCollaborationBackup,
   retireStoreSources,
   upgradeExistingCollaborationStore,
-  upgradeStoreMinimal,
-  validateActivationAttestation,
   bindRemoteAuthority,
   ingestRemoteObservation,
   prepareRemoteAdoption,
@@ -67,36 +62,16 @@ import { commandEnvelopeSchema } from "../envelope.js";
 import { refusalEnvelope } from "../envelope.js";
 import { engineErrorFacts } from "./family-refusal.js";
 
-/**
- * One per-lift delivery declaration for `store upgrade --delivery <json>...`
- * (the former `migrate` declaration contract). Transport shape only — the
- * per-kind coherence rule stays with the engine's shared registration rule, so
- * the CLI never maintains a second copy. The kind is the declared enum so an
- * off-enum value is a nested usage diagnostic naming the accepted values.
- */
-const deliveryDeclarationSchema = z.object({
-  workflow: z.string().min(1),
-  deliveryKind: z.enum(WORKFLOW_DELIVERY_KINDS),
-  branchSource: z.string().min(1).optional(),
-  branchTarget: z.string().min(1).optional(),
-  completionPolicy: z.string().min(1).optional(),
-}).strict();
-
 const inputSchema = z.object({
   harness: z.string().optional(),
   apply: z.boolean().optional(),
   manifest: z.string().optional(),
   attestation: z.string().optional(),
   out: z.string().optional(),
-  preCutover: z.boolean().optional(),
   discardLegacy: z.boolean().optional(),
   backup: z.string().optional(),
   expectStore: z.string().optional(),
   operator: z.string().optional(),
-  ackSkipDsh: z.array(z.string()).optional(),
-  ackSkipWorkflow: z.array(z.string()).optional(),
-  ackSkipCompass: z.array(z.string()).optional(),
-  delivery: z.array(deliveryDeclarationSchema).optional(),
   input: z.string().optional(),
   project: z.string().optional(),
   issue: z.string().optional(),
@@ -114,15 +89,10 @@ const remoteVerbs = ["status", "bind", "observe", "adopt-issue", "migrate-admit"
 
 const optionFlags: Record<keyof StoreInput, string> = {
   harness: "--harness <path>", apply: "--apply", manifest: "--manifest <path>", attestation: "--attestation <absolute-json>", out: "--out <path>",
-  preCutover: "--pre-cutover",
   discardLegacy: "--discard-legacy",
   backup: "--backup <path>",
   expectStore: "--expect-store <store-id>",
   operator: "--operator <name>",
-  ackSkipDsh: "--ack-skip-dsh <selector...>",
-  ackSkipWorkflow: "--ack-skip-workflow <id...>",
-  ackSkipCompass: "--ack-skip-compass <iteration-id...>",
-  delivery: "--delivery <json...>",
   input: "--input <file|->",
   project: "--project <local-project-id>",
   issue: "--issue <provider-issue-id>",
@@ -143,9 +113,6 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
     ? error.code
     : `${id}.internal-error`;
   const facts = engineErrorFacts(error);
-  if (id === "store.upgrade" && (code === "store.upgrade-dsh-ack-unmatched" || code === "execution.delivery-declaration-required" || code === "execution.workflow-skip-unmatched" || code === "execution.compass-skip-unmatched")) {
-    return refusalEnvelope({ command: id, status: "usage", code, exitCode: 2, message });
-  }
   return error instanceof SddScriptError
     ? refusalEnvelope({ command: id, status: "usage", code: "usage", exitCode: 2, message })
     // reachability: manual — the repo-identity, cutover-not-quiescent, cutover-unconfirmed and not-initialized branches recover through runtime-selected store verbs, persisted-evidence inspection, or the collaboration-restore route whose required flags directly follow the registered verb name, so the action-word candidate scan cannot parse them; no single statically provable command covers these branches
@@ -163,7 +130,7 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
         // The generated-attestation refusal: Bun is never an admissible attested
         // consumer, and the supported route is the installed Node CLI (or an
         // explicit document that overrides the generated one).
-        ? "Rerun the same verb through the installed Node CLI: mstar store upgrade --operator <name> --attestation <absolute-json> for an upgrade, or mstar store activate --manifest <path> --operator <name> for an activation."
+        ? "Rerun the same verb through the installed Node CLI: mstar store activate --manifest <path> --operator <name> for an activation, or mstar store collaboration activate --harness <abs> --manifest <path> --operator <name> --attestation <absolute-json> for a cutover activation."
         : code === "collaboration.mode-unavailable"
           ? "This checkout selects remote collaboration, where the provider is the authority: use the remote boundary (mstar store collaboration remote status|bind|observe) instead of this local-domain store verb."
           : code === "collaboration.repo-identity-unresolved" || code === "collaboration.mode-required" || code === "collaboration.mode-invalid"
@@ -175,11 +142,11 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
               : code === "collaboration.cutover-unconfirmed"
                 ? "Do not retry blindly and do not treat the source as unchanged: inspect the persisted fence record, the retained pre-fence image and the source's schema and tables, then recover from that verified evidence."
                 : code === "collaboration.backup-incomplete"
-                  ? "Take a new recovery point: for a combined store (no collaboration authority yet) use mstar store backup --pre-cutover --out <abs-manifest>, and for a store whose collaboration authority is ACTIVE take the verified pair with mstar store backup --out <abs-manifest>. Settle any pending composite operation with its own verb first, because one surviving image is not a repository backup."
+                  ? "Take a new recovery point against an ACTIVE collaboration authority: mstar store backup --out <abs-manifest>. Settle any pending composite operation with its own verb first, because an image taken over an unsettled lane is not a backup."
                   : code === "collaboration.not-active"
                     ? "The collaboration authority is staged, not published: run mstar store collaboration activate --harness <abs> --manifest <abs> --operator <name> --attestation <abs-json> for its reviewed activation."
                     : code === "collaboration.not-initialized"
-                      ? "This checkout has no collaboration authority yet: run mstar store init for a fresh scope, mstar store upgrade --operator <name> for file-era execution state, or mstar store collaboration restore --backup <abs-manifest> for a verified pair."
+                      ? "This checkout has no collaboration authority yet: run mstar store init for a fresh scope, mstar store init --discard-legacy --harness <abs> to retire file-era inputs, or mstar store collaboration restore --backup <abs-manifest> for a verified backup."
                       : code === "collaboration.unreadable" || code === "collaboration.stale-binding"
                         ? "Resolve the scope again with mstar path resolve and correct the configured origin or .mstarc mode; a checkout that must bind an already published authority uses mstar store collaboration adopt --harness <abs> --expect-store <store-id>, and store init is never the binding route; a bound checkout is never retargeted by editing its mode."
         : code === "remote.selector-unavailable" || code === "remote.unavailable" || code === "collaboration.observation-incomplete" || code === "collaboration.observation-stale"
@@ -194,10 +161,7 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
             ? "An intent ahead of this batch is not dispatchable. Read it with mstar store collaboration remote outbox-show --harness <abs> --operation <uuid>; settle an uncertain send with outbox-reconcile, a recorded fork with outbox-resolve, or a pre-send item with outbox-abandon, then rerun the same migrate-admit with the same --from."
           : code === "remote.input-invalid" || code === "remote.scope-mismatch" || code === "remote.denied" || code === "remote.revoked" || code === "remote.unsafe-fidelity"
               ? "Correct the document or the host's verified tenant/team/project scope, permissions and field fidelity, then resubmit mstar store collaboration remote bind|observe --input <file|-> for the checked selector commit and generation."
-              : code === "store.upgrade-attestation-missing"
-          // A held retired claim needs stop evidence at or after the claim instant.
-          ? "Rerun the same upgrade with an explicit document whose attestedAt is at or after the claim instant: mstar store upgrade --operator <name> --attestation <absolute-json>."
-          : code === "store.runtime-unsupported"
+              : code === "store.runtime-unsupported"
           ? "This command needs a runtime that provides native node:sqlite: install or select Node.js >=24.18.0 on PATH, then rerun the store verb you invoked with the same options — mstar store init, mstar store upgrade --operator <name> --harness <control-root>, mstar store backup --out <path>, mstar store migrate --manifest <path> --apply, mstar store activate --manifest <path> --operator <name>, or mstar store retire --manifest <path>. An existing store is untouched by this refusal, so nothing needs repair first."
           : code === "store.schema-unsupported"
           // see packages/engine/src/store-db.ts — the engine names the generation and whether the store still holds
@@ -205,26 +169,19 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
           // disposable-execution route rather than an impossible upgrade.
           ? "Preserve the store file. When the refusal says it still holds collaboration rows, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration; use a newer mstar release only when the refusal names this build as older than the store."
           : id === "store.init" && (message.includes("legacy execution state exists at ") || message.includes("legacy issue data exists at "))
-          ? "For a fresh workspace, run mstar harness scaffold then mstar store init; to preserve historical files, run mstar store upgrade --operator <name> --harness <control-root>."
+          ? "For a fresh workspace, run mstar harness scaffold then mstar store init. Execution state is never imported. A tree whose only historical inputs are execution-era (status.json, workflow snapshots) retires them and publishes a fresh collaboration lane with mstar store init --discard-legacy --harness <control-root>. A tree holding a project register or an iterations README first needs the reviewed register migration (mstar store migrate --out <path>, review it, then mstar store migrate --apply --manifest <path>, then mstar store activate --manifest <path> --operator <name>), then the same discard."
           : code === "store.already-exists"
-            ? id === "store.upgrade"
-              // An upgrade that loses the create-only publication race did not
-              // finish its import: the supported continuation is the same command,
-              // not the "do not migrate" instruction meant for init.
-              ? "Another process already published this control root's store, so nothing was created here and its legacy import may be unfinished. Rerun mstar store upgrade --harness <same-control-root> --operator <name> to continue it, then inspect the result with mstar status validate; initialization is create-only."
-              : "Inspect the existing execution authority with mstar status validate; do not initialize or migrate an existing store."
+            ? "Inspect the existing execution authority with mstar status validate; do not initialize an existing store and do not migrate it."
             : code === "store.created-handle-failed"
-              ? "The named store is created, active and retained. Once the named condition clears, inspect it with mstar status validate; initialization is create-only. For an interrupted upgrade, run mstar store upgrade --harness <same-control-root> --operator <name>."
+              ? "The named store is created, active and retained. Once the named condition clears, inspect it with mstar status validate; initialization is create-only."
               : code === "store.publication-barrier-failed"
-                ? "The named store is published and retained, but this call could not synchronize its directory entry. Resolve the named platform/filesystem condition, then rerun mstar store upgrade --harness <same-control-root> --operator <name> to retry the barrier and finish any remaining import or activation; initialization is create-only."
+                ? "The named store is published and retained, but this call could not synchronize its directory entry. Resolve the named platform/filesystem condition; the store stays published, and initialization is create-only."
               : code === "store.publication-failed"
-                ? "No store was created at the named path. Resolve the named filesystem condition (permissions, space or hard-link support). For a fresh harness, run mstar store init --harness <control-root>; for existing legacy sources, run mstar store upgrade --operator <name> --harness <control-root>. Select a hard-link-capable filesystem before either attempt."
+                ? "No store was created at the named path. Resolve the named filesystem condition (permissions, space or hard-link support), then run mstar store init --harness <control-root>. Select a hard-link-capable filesystem before the attempt."
                 : id === "store.init"
                   ? "Choose an empty harness root and run mstar store init."
-                  : code === "store.upgrade-dsh-source-refused"
-                    ? "Rerun mstar store upgrade --operator <name> --ack-skip-dsh <selector> for EVERY selector the refusal names in that same retry, because its list is the union of the selectors this invocation already acknowledged (an acknowledgement is not persisted, so the unchanged root refuses them again) and the selectors this refusal names, so leaving one out refuses that source again; pass --ack-skip-workflow <id> for the ids the refusal names in that same retry: it lists the union of the ids this invocation committed (which its own retained receipt now proves were imported from these exact bytes, so repeating them is accepted and reported as unnecessary) and the original acknowledgements this unchanged root still requires, such as a duplicated v1 plan id, and omitting the latter refuses that source again before the legacy Dsh phase; repeat that invocation's --delivery <json> declarations and --ack-skip-compass <iteration-id> acknowledgements when the source is a v1 root, because the unchanged root still needs one delivery declaration per active standalone plan lift and still refuses that non-regular compass; the message names every value to repeat. Ordinary retry remains available."
                     : id === "store.upgrade"
-                      ? "Correct the operator input and legacy-store state named by the upgrade diagnostic, then run mstar store upgrade --operator <name>."
+                      ? "Correct the collaboration-lane state named by the upgrade diagnostic, then run mstar store upgrade --operator <name>."
                       : id === "store.migrate"
                         ? "Correct the legacy source layout or manifest named by the migration diagnostic. Run mstar store migrate."
                         : id === "store.backup"
@@ -235,8 +192,7 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
       // The guard's refusal is only actionable with the rows it names; every
       // discard-legacy refusal carries its reason, moved and remaining inputs.
       // see docs/specs/architecture/collaboration-authority.md
-      ...(code === "store.upgrade-composite-open" ||
-      (typeof facts.details?.reason === "string" && facts.details.reason.startsWith("discard-legacy-"))
+      ...((typeof facts.details?.reason === "string" && facts.details.reason.startsWith("discard-legacy-"))
         ? { details: facts.details }
         : {}),
     });
@@ -281,8 +237,12 @@ function findLegacyWorkspaceFact(harnessDir: string): string | null {
   if (!first.execution) return `legacy issue data exists at ${first.path} and prevents store initialization`;
   return (
     `legacy execution state exists at ${first.path} and prevents store initialization. For a fresh workspace, run ` +
-    `"mstar harness scaffold" then "mstar store init"; to preserve historical file state, run ` +
-    `"mstar store upgrade --operator <name> --harness <control-root>"`
+    `"mstar harness scaffold" then "mstar store init". Execution state is never imported. A tree whose only historical ` +
+    `inputs are execution-era (status.json, workflow snapshots) retires them and publishes a fresh collaboration lane ` +
+    `with "mstar store init --discard-legacy --harness <control-root>". A tree holding a project register or an ` +
+    `iterations README first needs the reviewed register migration ("mstar store migrate --out <path>", review it, ` +
+    `then "mstar store migrate --apply --manifest <path>", then ` +
+    `"mstar store activate --manifest <path> --operator <name>"), then the same discard.`
   );
 }
 
@@ -301,29 +261,39 @@ function legacyPreflightRefusal(detail: string, cause: unknown): StoreError {
   );
 }
 
-/**
- * Enumerate and readability-check every blocking legacy input BEFORE any store
- * is created, so an unusable layout leaves no fresh staged store behind.
- * see docs/specs/architecture/collaboration-authority.md
- */
-function planLegacyInputs(
-  harnessDir: string,
-  epoch: number,
-): Array<{ kind: LegacyWorkspaceInput["kind"]; fromPath: string; toPath: string }> {
-  const root = path.join(harnessDir, "retired-legacy", String(epoch));
+/** Enumerate and readability-check every blocking legacy input. Runs BEFORE any
+ * collaboration lane or store exists, so an unusable layout strands nothing.
+ * see docs/specs/architecture/collaboration-authority.md */
+function preflightLegacyInputs(harnessDir: string): LegacyWorkspaceInput[] {
   let inputs: LegacyWorkspaceInput[];
   try {
     inputs = legacyWorkspaceInputs(harnessDir);
   } catch (error) {
     throw legacyPreflightRefusal("the harness layout cannot be enumerated", error);
   }
-  return inputs.map((input) => {
+  for (const input of inputs) {
     try {
       if (!statSync(input.path).isFile()) throw new Error("not a regular file");
       readFileSync(input.path);
     } catch (error) {
       throw legacyPreflightRefusal(`the legacy input ${input.path} is not a readable regular file`, error);
     }
+  }
+  return inputs;
+}
+
+/**
+ * Plan the retirement destinations for already-preflighted inputs.
+ * see docs/specs/architecture/collaboration-authority.md
+ */
+function planLegacyInputs(
+  harnessDir: string,
+  epoch: number,
+  preflighted?: readonly LegacyWorkspaceInput[],
+): Array<{ kind: LegacyWorkspaceInput["kind"]; fromPath: string; toPath: string }> {
+  const root = path.join(harnessDir, "retired-legacy", String(epoch));
+  const inputs = preflighted === undefined ? preflightLegacyInputs(harnessDir) : [...preflighted];
+  return inputs.map((input) => {
     return {
       kind: input.kind,
       fromPath: input.path,
@@ -417,11 +387,75 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
     switch (id) {
       case "store.init": {
         if (input.discardLegacy === true) {
-          const { epoch: laneEpoch, resumed, needsPlan } = await assertDiscardLegacyApplicable(context);
-          // The layout preflight runs before any store exists, so a failing
-          // enumeration cannot leave a fresh zero-row staged store behind.
+          // Execution-only inputs (status.json and workflow snapshots) carry no
+          // collaboration fact, so a bare tree may publish a FRESH collaboration
+          // lane through the normal initializer and retire them. A tree holding a
+          // project register or an iteration index is collaboration-bearing and
+          // keeps the reviewed register-migration requirement: those rows are
+          // never discarded.
+          // Execution-only facts (status.json and workflow snapshots) carry no
+          // collaboration data. They may publish a fresh lane, or reuse the
+          // ACTIVE lane this checkout already has, with no register activation.
+          // A store this same discard left staged is the retry anchor.
           // see docs/specs/architecture/collaboration-authority.md
-          const plan = needsPlan ? planLegacyInputs(context.harnessDir, laneEpoch) : null;
+          const storePresent = existsSync(storeDbPath(context));
+          let stagedBootstrap = false;
+          if (storePresent) {
+            try {
+              const staged = await openStore(context, "read");
+              try {
+                const marker = staged.db.prepare("select legacy_input_retirement from store_meta where id = 1").get() as
+                  | { legacy_input_retirement?: unknown }
+                  | undefined;
+                stagedBootstrap =
+                  staged.execution?.authorityState === "staged" && marker?.legacy_input_retirement === "started";
+              } finally {
+                staged.close();
+              }
+            } catch {
+              // An unreadable store is the gate's refusal to make.
+              // see docs/specs/architecture/collaboration-authority.md
+              stagedBootstrap = false;
+            }
+          }
+          let executionOnlyInputs = false;
+          let preflighted: LegacyWorkspaceInput[] | null = null;
+          if (!storePresent || stagedBootstrap) {
+            // Every legacy input is enumerated and proven readable BEFORE any
+            // lane is published, so a refused layout strands nothing.
+            // see docs/specs/architecture/collaboration-authority.md
+            preflighted = preflightLegacyInputs(context.harnessDir);
+            // A retried bootstrap may have moved its last input already: the
+            // staged store's own retirement ledger then records the original
+            // facts, so an empty file set is not reclassified as a register
+            // migration. Only execution-era kinds can come from that bootstrap.
+            // see docs/specs/architecture/collaboration-authority.md
+            const ledger = stagedBootstrap ? await readLegacyRetirement(context) : [];
+            const executionOnlyKind = (kind: string): boolean =>
+              kind === "status" || kind === "workflow-snapshot";
+            executionOnlyInputs =
+              (preflighted.length > 0 || ledger.length > 0) &&
+              preflighted.every((entry) => entry.execution) &&
+              ledger.every((row) => executionOnlyKind(row.kind));
+          }
+          let laneEpoch: number;
+          let resumed: boolean;
+          let needsPlan: boolean;
+          if (executionOnlyInputs) {
+            // A missing lane is published fresh here; an existing same-root
+            // ACTIVE lane (for example one an earlier `store upgrade` published,
+            // or the one this discard itself published) is reused. A lane staged
+            // with register evidence, or bound elsewhere, still refuses from the
+            // initializer.
+            // see docs/specs/architecture/collaboration-authority.md
+            ({ epoch: laneEpoch } = await ensureCollaborationAuthority(context));
+            resumed = storePresent;
+            needsPlan = storePresent ? (await readLegacyRetirement(context)).length === 0 : true;
+          } else {
+            ({ epoch: laneEpoch, resumed, needsPlan } = await assertDiscardLegacyApplicable(context));
+          }
+          const plan = needsPlan ? planLegacyInputs(context.harnessDir, laneEpoch, preflighted ?? undefined) : null;
+          const bootstrappedLane = executionOnlyInputs;
           const collaboration = await ensureCollaborationAuthority(context);
           const freshStore = !existsSync(storeDbPath(context));
           if (freshStore) {
@@ -433,10 +467,12 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
             discarded = await retireLegacyInputs(context, root, plan);
           } catch (error) {
             // A retirement that failed before recording any ledger row leaves no
-            // resume work; remove only the store this attempt created so a plain
-            // init or a retry is not blocked by a zero-row staged store.
+            // resume work only when the lane pre-existed: that zero-row store is
+            // removed. When THIS attempt published the lane, the staged store and
+            // its started marker are the retry anchor - removing them would strand
+            // a lane no activation can publish.
             // see docs/specs/architecture/collaboration-authority.md
-            if (freshStore) {
+            if (freshStore && !bootstrappedLane) {
               let rows: LegacyRetirementRow[] | null = null;
               try {
                 rows = await readLegacyRetirement(context);
@@ -496,54 +532,28 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
         } finally { handle.close(); }
       }
       case "store.upgrade": {
+        // The collaboration schema ladder only: execution state is disposable
+        // and is never upgraded or imported.
+        // see docs/specs/architecture/store-authority.md
         requireInputs(input, ["operator"]);
         const operator = required(input.operator, "--operator");
-        const attestation = input.attestation === undefined
-          ? undefined
-          : jsonFile<ActivationAttestation>(input.attestation, "--attestation");
-        const invalidAck = input.ackSkipDsh?.filter((selector) => {
-          if (selector === "dsh-status" || selector === "dsh-workflows") return false;
-          const match = /^dsh-(?:ledger|bounds):(.+)$/.exec(selector);
-          return !match || match[1] === "." || match[1] === ".." || match[1]!.includes("/");
-        }) ?? [];
-        if (invalidAck.length) {
-          throw Object.assign(new SddScriptError(`invalid --ack-skip-dsh selector: ${invalidAck.join(", ")}`, 2), {
-            code: "store.upgrade-dsh-ack-unmatched",
-          });
-        }
-        const resolvedAttestation = attestation === undefined ? undefined : validateActivationAttestation(attestation);
-        await assertNoOpenCompositeReservations(context);
         await assertCollaborationUpgradeReady(context);
         const collaborationUpgrade = await upgradeExistingCollaborationStore(context, operator);
-        try {
-          await ensureCollaborationAuthority(context);
-        } catch (error) {
-          if (!(error instanceof StoreError) || error.code !== "collaboration.cutover-required") throw error;
-          throw new StoreError(
-            "collaboration.cutover-required",
-            `${error.message.replace(/^\[[^\]]+\]\s*/, "")} ` +
-              `The execution store was not advanced. Complete the cutover ladder with this newer build.`,
-          );
+        if (collaborationUpgrade !== null) {
+          // The verified existing-lane path: the read gate above proved the lane
+          // ACTIVE and current, and the upgrade (or its replay) already returned.
+          // Never open the disposable execution store here - a lane beside an
+          // earlier execution generation is not a reason to refuse, and the
+          // combined-source safeguard belongs only to establishing a missing lane.
+          // see packages/engine/src/collaboration-store.ts
+          return ok(id, { authorityState: "active", collaboration: collaborationUpgrade });
         }
-        const upgraded = await upgradeStoreMinimal({
-          context,
-          operator,
-          operationId: input.operation ?? randomUUID(),
-          ...(resolvedAttestation === undefined ? {} : { attestation: resolvedAttestation }),
-          ...(input.ackSkipDsh === undefined ? {} : { acknowledgedSkips: input.ackSkipDsh }),
-          ...(input.ackSkipWorkflow === undefined ? {} : { acknowledgedWorkflowSkips: input.ackSkipWorkflow }),
-          ...(input.ackSkipCompass === undefined ? {} : { acknowledgedCompassSkips: input.ackSkipCompass }),
-          ...(input.delivery === undefined ? {} : { deliveryDeclarations: input.delivery }),
-        });
-        return ok(id, {
-          ...upgraded,
-          ...(collaborationUpgrade === null ? {} : { collaboration: collaborationUpgrade }),
-        });
+        const authority = await ensureCollaborationAuthority(context);
+        return ok(id, { authorityState: authority.state });
       }
       case "store.backup": {
         const out = outputPath(input.out, invocation.cwd) ?? defaultBackupManifestPath(context.harnessDir);
         const manifest = absoluteFile(out, "--out");
-        if (input.preCutover === true) return ok(id, await backupPreCutoverStore(context, { out: manifest }));
         const receipt: RepositoryBackupReceipt = await backupRepositoryStores(context, { out: manifest });
         return ok(id, receipt);
       }
@@ -890,8 +900,8 @@ function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
   const verb = id.slice("store.".length) as (typeof verbs)[number];
   const optionsByVerb: Record<(typeof verbs)[number], (keyof StoreInput)[]> = {
     init: ["harness", "discardLegacy"],
-    upgrade: ["harness", "operator", "operation", "attestation", "ackSkipDsh", "ackSkipWorkflow", "ackSkipCompass", "delivery"],
-    backup: ["harness", "out", "preCutover"],
+    upgrade: ["harness", "operator"],
+    backup: ["harness", "out"],
     migrate: ["harness", "apply", "manifest", "out"],
     activate: ["harness", "manifest", "operator", "attestation", "out"],
     retire: ["harness", "manifest", "out"],
@@ -902,43 +912,25 @@ function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
   const optionHelp: Partial<Record<keyof StoreInput, string>> = {
     harness: "project harness directory, including the canonical control root; defaults to discovery from the working directory",
     discardLegacy:
-      "Move the legacy migration inputs that block store init to <harness>/retired-legacy/<epoch>/ (their bytes and sha256 are reported) and create the fresh execution store. Usable only while the execution store is missing, the collaboration lane is ACTIVE, and its recorded activation describes the live generation; any other state refuses store.upgrade-state-changed with reason discard-legacy-not-applicable before anything is created or moved. The same-manifest store activate then replays the recorded import once.",
-    preCutover:
-      "take the pre-cutover recovery point of a COMBINED store: one verified image of its own store.db, published beside --out as " +
-      "<manifest>.execution.db under a manifest whose kind is `pre-cutover`. It refuses when a collaboration authority is ACTIVE, " +
-      "because that store's recovery point is the verified pair (`store backup --out <abs-manifest>` without this flag), and it " +
-      "refuses a destination that already holds a manifest or an image. No store collaboration restore accepts this manifest: it " +
-      "is the operator's own copy of the combined store.",
+      "Move the legacy migration inputs that block store init to <harness>/retired-legacy/<epoch>/ (their bytes and sha256 are reported) and create the fresh execution store. A tree whose only blocking inputs are execution-era (status.json and workflow snapshots) publishes a fresh collaboration lane through the normal initializer (or reuses the same-root ACTIVE lane this checkout already has) and retires them directly; no register activation is required. A tree holding collaboration-bearing facts (a project register or an iterations README) requires the execution store to be missing beside an ACTIVE collaboration lane whose recorded register activation describes the live generation; any other state refuses store.upgrade-state-changed with reason discard-legacy-not-applicable before anything is created or moved, so issue, milestone and project rows are never discarded. The same-manifest store activate then replays the recorded import once.",
     operator: verb === "composite-abandon"
       ? "the operator recorded on the durable decline cause of this release"
       : "the invoking operator, recorded on the generated attestation document (required for store activate; also the upgrade path's recorded operator)",
     reason: "why this composite reservation is released; the reason is recorded on the durable decline cause of the terminal row",
-    operation: verb === "composite-abandon"
-      ? "the prepared composite reservation's operation id; the refusal of `store upgrade --operator <name>` names every open one, and `mstar store execution export` lists the ledger"
-      : "caller-owned operation id for this upgrade. The id is the idempotency key of the EXACT request: reissue a failed upgrade with the SAME value only when every option that shapes the request identity is unchanged. That identity is the operator, the source bytes and the declarations this run consumes \u2014 --ack-skip-workflow, --ack-skip-compass and --delivery \u2014 so adding or changing one of those is a different request and refuses execution.operation-conflict under the old id; omit this option (or pass a new id) for such a retry. --ack-skip-dsh alone is NOT part of that identity: a retry that adds only it under the same id replays the already-committed execution import instead of conflicting. Note that the store.upgrade-dsh-source-refused recovery also names the ids this run committed under --ack-skip-workflow, and THAT is request identity \u2014 so the full advertised retry omits this option. Either way the earlier receipt and its committed rows stay native facts.",
-    attestation: verb === "upgrade"
-      ? `absolute path to the operator's full ActivationAttestation JSON; optional — when a retired held claim exists and the file is omitted, the verb generates the operator document automatically. Supply it only to override that generated document. ${attestationHelp}`
-      : `absolute path to the operator's full ActivationAttestation JSON; optional — when omitted the verb generates the document from live process facts (a Bun-driven run refuses: run the installed Node CLI). Supply it only to override that generated document. ${attestationHelp}`,
-    ackSkipDsh: "Explicitly drop legacy DSH host-state facts this run refused. Selectors: dsh-ledger:<workflowId>, dsh-bounds:<workflowId>, dsh-status, or dsh-workflows (a symlinked workflows tree). The refusal lists exact facts; importable facts still import. The commit report states the exact loss. Default never skips. Source bytes remain unchanged and ordinary upgrade remains retryable.",
-    ackSkipWorkflow: "Explicitly skip IMPORTING the named registered workflows whose legacy execution source this run refuses. A registered source is refused when its whole `workflows/` root or per-workflow path is not a real in-root directory \u2014 a symlink (never followed) or a non-directory path \u2014 when it is an ACTIVE iteration registered under the retired integration model (branch.integration; the store.upgrade-active-integration-workflow refusal names the ids and the previous-release recovery), or when a recognized legacy source's id already exists in the native execution authority WITHOUT a retained import receipt for this run's exact source bytes (an upgrade never overwrites, deletes or silently omits an existing native workflow). Pass the exact original workflow ids the refusal names (repeat or space-separate; a repeated id is harmless). Either way the native rows and the source bytes stay in place, no execution row is imported or fabricated for the named id, and the report records the skipped import with its loss. A collision this store's OWN retained import receipt already proves was imported from these exact source bytes is a PROVEN REPLAY: it needs no acknowledgement, is reported in dispositions as already current and already held by the native authority, and acknowledging it anyway is accepted but reported as unnecessary. Source bytes alone prove a replay only for a run carrying no --delivery/--ack-skip-compass input; a run that carries either needs the receipt to record the same input, because an earlier import of these bytes may have converted them from a different declaration set, so a receipt without that record leaves the id an unproven collision (the refusal says so, and the native row keeps its original shape). Skipping a source this run does NOT refuse is rejected, because that would silently drop a trusted source. Separate from --ack-skip-dsh, which can never discard a registered execution source. Default never skips.",
-    delivery: `Declare the delivery kind of one active standalone v1 plan this upgrade lifts; repeat once per such lift (an active standalone v1 plan fixes its delivery kind at registration and cannot be closed without one, so the upgrade refuses before registering any of them until each is declared). Each value is one JSON object {"workflow": <lifted id>, "deliveryKind": "${WORKFLOW_DELIVERY_KINDS.join('" | "')}", plus "branchSource"/"branchTarget" for development or "completionPolicy" for verification/report-only}. Completed v1 rows, already-declared v2 snapshots and iterations need none; an entry addressing no active standalone lift is refused, never ignored.`,
-    ackSkipCompass: "Acknowledge dropping a v1 iteration's grouping when its canonical `iterations/<iteration-id>/delivery-compass.md` is not a regular in-root file (a link, FIFO, socket or device is never read). Pass the iteration DIRECTORY name the refusal names (repeat or space-separate; a repeated id is harmless): the compass is not read, that iteration produces no lifecycle, and the plans it registered convert as standalone plan rows instead \u2014 an active standalone lift then needs its own --delivery declaration, and the receipt names the skipped iteration and that loss. An id that names no compass this run refuses is rejected, because that would silently spend an acknowledgement on nothing. Default never skips.",
+    operation: "the prepared composite reservation's operation id",
+    attestation: `absolute path to the operator's full ActivationAttestation JSON; optional — when omitted the verb generates the document from live process facts (a Bun-driven run refuses: run the installed Node CLI). Supply it only to override that generated document. ${attestationHelp}`,
   };
   const shape = Object.fromEntries(optionKeys.map((key) => [key, true])) as { [Key in keyof StoreInput]?: true };
   const options = optionKeys.map((key) => ({
     key,
     flags: optionFlags[key],
     required: false,
-    variadic: key === "ackSkipDsh" || key === "ackSkipWorkflow" || key === "ackSkipCompass" || key === "delivery",
     ...(optionHelp[key] === undefined ? {} : { help: optionHelp[key] }),
   }));
   return {
     id,
     cli: { path: ["store", verb], aliases: [], arguments: [], options },
     input: inputSchema.pick(shape),
-    ...(verb === "upgrade"
-      ? { payloads: { existingActivationAttestation: { schema: activationAttestationDocumentSchema }, delivery: { schema: z.array(deliveryDeclarationSchema) } } }
-      : {}),
     output: commandEnvelopeSchema,
     effects: ({
       init: ["read", "write"],
@@ -950,11 +942,11 @@ function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
       "composite-abandon": ["read", "write"],
     } satisfies Record<(typeof verbs)[number], readonly CommandEffect[]>)[verb],
     description: `${verb === "upgrade"
-      ? "Open or create the issue store, import recognizable execution state, activate the authority, and report skipped items. The optional --ack-skip-workflow <id>... explicitly skips importing named workflows whose legacy source this run refuses: a registered source that is not a real in-root directory (a linked or non-directory path), a registered source whose nested bytes cannot be read as a workflow (a linked entry, a non-regular snapshot, a session path that is not a real directory, a plan row that is missing, duplicated or unconvertible), a converted v1 lifecycle whose converted plan rows cannot be imported, an ACTIVE iteration registered under the retired integration model (branch.integration), or a recognized legacy id the native authority already holds with NO retained import receipt for this run's exact source bytes. A collision this store's own retained import receipt already records as imported from these exact bytes is a proven replay: it needs no acknowledgement and reports verdict \"nothing-to-import\" with the id named in dispositions. Because source bytes cannot prove which --delivery/--ack-skip-compass input an earlier import consumed, a run that carries neither relies on those bytes alone (so an older receipt still proves the replay), while a run that carries either needs the receipt to record the same input or its colliding id stays unproven. A duplicated v1 plan id is that id's own refused, skippable source: the first row in stable order (plan id, owning lifecycle id, row ordinal) survives and --ack-skip-workflow <plan id> acknowledges losing exactly the later duplicate rows. The separate --ack-skip-compass <iteration-id>... answers a non-regular v1 iteration compass: the compass is not read, that iteration produces no lifecycle, and the plans it registered convert as standalone plan rows. Every skip is reported with its loss."
+      ? "Advance this checkout's collaboration lane: refuse a lane that is not ACTIVE or is newer than this build, run the admitted collaboration schema ladder, then create the collaboration authority when this scope has none and report the receipt. Execution state is never imported or upgraded."
       : verb === "init"
-        ? "Initialize this checkout's execution store create-only with fresh identifiers. A remote checkout initializes execution ONLY, after the reviewed remote bind created and verified its cache under the checked selector generation; it never restores, copies or republishes a prior execution lane. With --discard-legacy, the legacy migration inputs that would otherwise refuse the initialization are moved to <harness>/retired-legacy/<epoch>/ (bytes and sha256 reported, execution rows restored: 0) — allowed only while the store is missing with an ACTIVE lane and a recorded activation."
+        ? "Initialize this checkout's execution store create-only with fresh identifiers. A remote checkout initializes execution ONLY, after the reviewed remote bind created and verified its cache under the checked selector generation; it never restores, copies or republishes a prior execution lane. With --discard-legacy, the legacy migration inputs that would otherwise refuse the initialization are moved to <harness>/retired-legacy/<epoch>/ (bytes and sha256 reported, execution rows restored: 0) — Execution-era inputs alone (status.json, workflow snapshots) publish a fresh collaboration lane (or reuse the same-root ACTIVE lane) and retire directly, with no register activation required; collaboration-bearing inputs (project register, iterations README) require the missing store beside an ACTIVE lane with a recorded register activation."
         : verb === "composite-abandon"
-          ? "Release ONE prepared composite reservation durably: the supported recovery for a live legacy execution-register/execution-import row, and a kind-agnostic route for a stuck issue-writing reservation. An absent or confirmed reservation refuses; on a remote checkout a durable provider intent retains the reservation; a local/mirror row records any already-committed collaboration component and never re-applies it. The terminal row is archived by `store upgrade` as evidence."
+          ? "Release ONE prepared composite reservation durably: the supported recovery for a live issue-writing reservation. An absent or confirmed reservation refuses; on a remote checkout a durable provider intent retains the reservation; a local/mirror row records any already-committed collaboration component and never re-applies it. The terminal row is retained as durable evidence."
           : `Store ${verb} operation.`} The canonical control root is a supported project harness.`,
     execute: (input, invocation) => execute(id, input, invocation),
   };

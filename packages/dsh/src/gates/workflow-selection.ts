@@ -386,11 +386,19 @@ function fileActiveSet(harnessDir: string): { source: ActiveSetSource } | { erro
     return { error: { kind: 'error', code: 'status.unreadable', message: `cannot read ${statusPath}` } }
   }
   if (doc.version !== 2) {
+    const harnessArg = `'${harnessDir.replace(/'/g, "'\\''")}'`
     return {
       error: {
         kind: 'error',
         code: 'status.migration-required',
-        message: `status.json schema version 2 required — got ${JSON.stringify(doc.version)} (v1 or unknown version); import legacy state with \`mstar store upgrade --operator <name> --harness '${harnessDir.replace(/'/g, "'\\''")}'\``,
+        message:
+          `status.json schema version 2 required — got ${JSON.stringify(doc.version)} (v1 or unknown version); ` +
+          `retire execution-only history directly with \`mstar store init --discard-legacy --harness ${harnessArg}\` ` +
+          `(it publishes a fresh collaboration lane, or reuses this checkout's ACTIVE one); inputs that also hold ` +
+          `a project register or an iterations README are collaboration-bearing and need the reviewed register ` +
+          `migration first (\`mstar store migrate --out <path>\`, review it, then ` +
+          `\`mstar store migrate --apply --manifest <path>\`, then ` +
+          `\`mstar store activate --manifest <path> --operator <name>\`), then that same discard`,
       },
     }
   }
@@ -739,11 +747,22 @@ export function resolveReadWorkflow(harnessDir: string, hint?: SessionHint): Wor
   if (active.kind === 'error' && active.code !== 'workflow.selection.no-active') return active
 
   const workflowsDir = resolveWorkflowDir(harnessDir, { harnessDir })
+  const harnessArg = `'${harnessDir.replace(/'/g, "'\\''")}'`
+  // `store init` is create-only, so it is named only for a fresh workspace or
+  // beside --discard-legacy — never as the route for an initialized store.
+  // see docs/specs/architecture/store-authority.md
+  const recovery =
+    `a file-era tree retires execution-only history with \`mstar store init --discard-legacy --harness ${harnessArg}\` ` +
+    `(it publishes a fresh collaboration lane, or reuses this checkout's ACTIVE one); inputs that also hold a project ` +
+    `register or an iterations README need the reviewed register migration first (\`mstar store migrate --out <path>\`, ` +
+    `review it, then \`mstar store migrate --apply --manifest <path>\`, then ` +
+    `\`mstar store activate --manifest <path> --operator <name>\`), then that same discard; a fresh workspace initializes ` +
+    `with \`mstar store init --harness ${harnessArg}\`, and an initialized store starts a lifecycle`
   if (!existsSync(workflowsDir)) {
     return {
       kind: 'error',
       code: 'workflow.selection.no-snapshot',
-      message: `no workflow snapshots under ${workflowsDir} — import legacy state with \`mstar store upgrade --operator <name> --harness '${harnessDir.replace(/'/g, "'\\''")}'\`, or start a lifecycle`,
+      message: `no workflow snapshots under ${workflowsDir} — ${recovery}`,
     }
   }
   let entries
@@ -789,7 +808,7 @@ export function resolveReadWorkflow(harnessDir: string, hint?: SessionHint): Wor
     return {
       kind: 'error',
       code: 'workflow.selection.no-snapshot',
-      message: `no terminal workflow snapshot under ${workflowsDir} — import legacy state with \`mstar store upgrade --operator <name> --harness '${harnessDir.replace(/'/g, "'\\''")}'\`, or start a lifecycle`,
+      message: `no terminal workflow snapshot under ${workflowsDir} — ${recovery}`,
     }
   }
   return { kind: 'terminal', workflowId: best.workflowId, dir: best.dir }

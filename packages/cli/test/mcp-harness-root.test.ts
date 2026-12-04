@@ -870,7 +870,6 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "status.archive-residuals": "root", "status.backlog-close": "root", "status.backlog-register": "root",
   "status.findings-cleanup": "root", "status.tech-debt": "root", "status.validate": "root",
   "status.workflow-close": "root", "store.activate": "root", "store.backup": "root",
-  "store.execution.export": "none", "store.execution.restore": "none", "store.execution.restore-preview": "none",
   "store.collaboration.activate": "none", "store.collaboration.apply": "none",
   "store.collaboration.migrate-export": "root",
   "store.collaboration.plan": "none", "store.collaboration.restore": "none", "store.collaboration.adopt": "none",
@@ -951,9 +950,6 @@ const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record
   "roles.validate": { args: {}, subject: "the role corpus directory" },
   "schema": null,
   "skill.lint": { args: { skillDir: "skills/mstar-harness-core" }, subject: "the skill directory" },
-  "store.execution.export": null,
-  "store.execution.restore": null,
-  "store.execution.restore-preview": null,
   "store.collaboration.activate": null,
   "store.collaboration.apply": null,
   "store.collaboration.plan": null,
@@ -1095,8 +1091,9 @@ describe("MCP control-root admission class", () => {
         : {};
       // The class exists because a null root is a complete answer. A command
       // that named a ROOT selector would contradict that; a `harness` that only
-      // names an operation target (`store.execution.*`) does not, because the
+      // names an operation target (`store.collaboration.*`) does not, because the
       // command executes against the target itself.
+      // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
       const rootInputs = definition.rootInputs
         ?? (Object.hasOwn(properties, "harness") || definition.cli.options.some((option) => option.key === "harness") ? ["harness"] : []);
       expect([id, rootInputs]).toEqual([id, []]);

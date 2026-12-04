@@ -1617,7 +1617,7 @@ function compositeNotFound(operationId: string): ExecutionError {
   return new ExecutionError(
     "execution.composite-not-found",
     `No composite reservation ${JSON.stringify(operationId)} is recorded for this store and epoch. A terminal legacy row ` +
-      `is archived by schema v24 and needs no release; inspect the ledger with \`mstar store execution export\`. Nothing was modified.`,
+      `is archived by schema v24 and needs no release. Nothing was modified.`,
     { operation_id: operationId },
   );
 }

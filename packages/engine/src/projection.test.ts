@@ -291,16 +291,24 @@ async function projectedRows(f: Fixture): Promise<Omit<Projections, "meta">> {
 
 async function authorityFacts(f: Fixture): Promise<Record<string, unknown>> {
   const handle = await openStore(f.context, "read");
+  let meta: unknown;
   try {
-    const db = handle.db;
-    return {
-      meta: db.prepare("select revision, authority_state, authority_epoch from store_meta where id = 1").get(),
-      issues: db.prepare("select * from issues order by id asc").all(),
-      occurrences: db.prepare("select * from occurrences order by id asc").all(),
-      relations: db.prepare("select * from relations order by 1").all(),
-    };
+    meta = handle.db.prepare("select revision, authority_state, authority_epoch from store_meta where id = 1").get();
   } finally {
     handle.close();
+  }
+  // see docs/specs/architecture/store-authority.md
+  // Issue rows live in the collaboration lane; a projection rebuild must not touch them either.
+  const lane = new DatabaseSync(resolveCollaborationLocation(f.context).dbPath, { readOnly: true });
+  try {
+    return {
+      meta,
+      issues: lane.prepare("select * from issues order by id asc").all(),
+      occurrences: lane.prepare("select * from occurrences order by id asc").all(),
+      relations: lane.prepare("select * from relations order by 1").all(),
+    };
+  } finally {
+    lane.close();
   }
 }
 
@@ -1315,7 +1323,7 @@ describe("projection publication and last-good handling", () => {
     expect(rebuilt).toMatchObject({ freshness: "current", published: true, generation: 1 });
   });
 
-  test("a store that predates migration 3 refuses actionably instead of projecting nothing", async () => {
+  test("a store without the projection schema refuses actionably instead of projecting nothing", async () => {
     const isolatedRoot = mkdtempSync(join(tmpdir(), "mstar-projection-schema-outdated-"));
     try {
       const f = await fixture("store-", isolatedRoot);
@@ -1323,9 +1331,6 @@ describe("projection publication and last-good handling", () => {
       const handle = await openStore(f.context, "write");
       try {
         dropProjectionTables(handle.db);
-        // The recorded history must stay contiguous: a store that predates the
-        // projection schema predates every later migration too.
-        handle.db.exec("delete from schema_version where version >= 3");
       } finally {
         handle.close();
       }
@@ -1333,7 +1338,7 @@ describe("projection publication and last-good handling", () => {
       expect(existsSync(join(f.harness, "store.db"))).toBe(true);
       expect(actualError).toMatchObject({
         code: "projection.schema-outdated",
-        message: expect.stringContaining("mstar store upgrade --operator <name>"),
+        message: expect.stringContaining("initialize a fresh execution store"),
       });
     } finally {
       rmSync(isolatedRoot, { recursive: true, force: true });

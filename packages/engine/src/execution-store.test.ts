@@ -56,8 +56,6 @@ import { mutateExecutionWorkflow } from "./execution-workflow.js";
 import type { WorkflowEntry } from "./status.js";
 import { initializeStore, openStore, type StoreContext, type StoreDb } from "./store-db.js";
 import type { WorkflowSnapshot } from "./workflow.js";
-import { backupStore } from "./store-activation.js";
-import { previewExecutionRestore } from "./execution-recovery.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-execution-store-"));
 
@@ -83,7 +81,6 @@ const EXECUTION_TABLES = [
   "execution_integration_leases",
   "execution_inputs",
   "execution_operations",
-  "execution_migrations",
 ];
 
 type Row = Record<string, unknown>;
@@ -286,15 +283,6 @@ describe("execution-schema: the fresh base schema", () => {
         ).toThrow();
         expect(() => handle.db.prepare("update execution_meta set authority_state = 'active-ish' where id = 1").run()).toThrow();
         expect(() => handle.db.prepare("update execution_meta set protocol_version = 2 where id = 1").run()).toThrow();
-        // Migration provenance uses the closed phase set.
-        expect(() =>
-          handle.db
-            .prepare(
-              "insert into execution_migrations(manifest_id, manifest_hash, phase, manifest_json, created_at, updated_at) " +
-                "values ('m-1', 'manifest-hash', 'half', ?, ?, ?)",
-            )
-            .run("{}", TS, TS),
-        ).toThrow();
       } finally {
         handle.close();
       }
@@ -642,7 +630,7 @@ describe("execution-initialize: \u00A73 create-only empty execution authority", 
     } finally {
       writer.close();
     }
-    await expect(initializeExecutionAuthority(context)).rejects.toThrow(/mstar store upgrade --operator/);
+    await expect(initializeExecutionAuthority(context)).rejects.toThrow(/mstar store activate --manifest/);
 
     const raw = rawDb(storePath(context));
     try {
@@ -2679,9 +2667,9 @@ describe("execution-domain: the optional review_base of a completed row", () => 
 
   test("a stored completion whose review_base key is absent is served", async () => {
     // The stored-omission shape, not the submission boundary: a historical
-    // `coordination.completion` block without the key is imported verbatim
-    // (execution-import-rows.ts `projectLegacyRowCoordination`) and must read as
-    // optional provenance exactly like an explicit null.
+    // `coordination.completion` block without the key must read as optional
+    // provenance exactly like an explicit null.
+    // see docs/specs/architecture/store-authority.md
     const fixture = await completedLegacyPlan("legacy-review-base-stored-omission");
 
     rewriteStoredReviewBase(fixture.context, LEGACY_PLAN, "absent");
@@ -2805,21 +2793,4 @@ describe("execution-composite-intents: the reservation ledger", () => {
     }
   });
 
-  test("the reservation ledger is part of the whole-store loss inventory", async () => {
-    const { context, epoch } = await freshStore("composite-inventory");
-    const backup = await backupStore(context, { out: join(context.harnessDir, "recovery", "composite.db") });
-    const db = rawDb(storePath(context));
-    try {
-      seedExecutionGraph(db);
-      reservation(db, epoch, { operationId: "op-inventory", planId: "p-1", phase: "prepared" });
-    } finally {
-      db.close();
-    }
-    const preview = await previewExecutionRestore(context, backup.backupPath);
-    expect(preview.authorityDifferences).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ domain: "execution", key: `composite:${epoch}/op-inventory`, backupRevision: null }),
-      ]),
-    );
-  });
 });

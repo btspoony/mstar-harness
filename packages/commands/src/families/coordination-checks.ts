@@ -50,9 +50,9 @@ export function getCoordinationChecksCommandDefinitions(): readonly CommandDefin
       // their use is the named retirement refusal instead of commander's
       // generic unknown-option usage.
       cli: { path: ["migrate"], aliases: [], arguments: [], options: [
-        { key: "dryRun", flags: "--dry-run", required: false, help: "retired file-route input: the v1-to-v2 staging preview is gone; the refusal names the supported store upgrade" },
-        { key: "path", flags: "--path <root>", required: false, help: "retired file-route input: pass the control root to `mstar store upgrade --harness <path> --operator <name>` instead" },
-        { key: "json", flags: "--json", required: false, help: "retired file-route input: `mstar store upgrade` reports the imported/retained facts as JSON" },
+        { key: "dryRun", flags: "--dry-run", required: false, help: "retired file-route input: the v1-to-v2 staging preview is gone; the refusal names the supported fresh-store route" },
+        { key: "path", flags: "--path <root>", required: false, help: "retired file-route input: pass the control root to `mstar store init --discard-legacy --harness <path>` instead" },
+        { key: "json", flags: "--json", required: false, help: "retired file-route input: `mstar store init` reports the created authority as JSON" },
         { key: "deliveryKind", flags: "--delivery-kind <kind>", required: false, help: "ignored retired input; the file-staging migration is gone" },
         { key: "branchSource", flags: "--branch-source <branch>", required: false, help: "ignored retired input; the file-staging migration is gone" },
         { key: "branchTarget", flags: "--branch-target <branch>", required: false, help: "ignored retired input; the file-staging migration is gone" },
@@ -61,15 +61,30 @@ export function getCoordinationChecksCommandDefinitions(): readonly CommandDefin
       input: z.object({ dryRun: z.boolean().optional(), path: z.string().optional(), json: z.boolean().optional(), deliveryKind: z.string().optional(), branchSource: z.string().optional(), branchTarget: z.string().optional(), completionPolicy: z.string().optional() }),
       output, effects: [], description: "Retired command; refuses without mutation.",
       async execute(input) {
-        const controlRoot = input.path === undefined ? "<control-root>" : `'${input.path.replace(/'/g, "'\\''")}'`;
-        const upgrade = `mstar store upgrade --operator <name> --harness ${controlRoot}`;
+        // Every advertised step carries the explicitly selected control root, so
+        // two checkouts on one machine never share a destination. The steps are
+        // published as structured argv (the message renders them shell-quoted)
+        // and the recovery text stays statically provable for the help gate.
+        // see packages/commands/src/envelope.ts
+        const selectedRoot = input.path === undefined ? "<control-root>" : input.path;
+        const next: string[][] = [
+          ["mstar", "store", "migrate", "--harness", selectedRoot, "--out", "<path>"],
+          ["mstar", "store", "migrate", "--harness", selectedRoot, "--apply", "--manifest", "<path>"],
+          ["mstar", "store", "activate", "--harness", selectedRoot, "--manifest", "<path>", "--operator", "<name>"],
+          ["mstar", "store", "init", "--discard-legacy", "--harness", selectedRoot],
+        ];
         return refusalEnvelope({
           command: "migrate",
           status: "refused",
           code: "migrate.verb-retired",
           exitCode: 1,
-          message: `migrate: removed — the v1-to-v2 file-staging route is retired. The supported route is \`${upgrade}\`, which imports recognizable v1/v2 execution sources into that control root's store.db and leaves every legacy file untouched. This verb writes nothing.`,
-          recovery: "The quoted command in this diagnostic targets the selected control root. Supported form: mstar store upgrade --operator <name> --harness '<control-root>'; recognized legacy sources are imported without changing their original file bytes.",
+          next,
+          message:
+            "migrate: removed — the v1-to-v2 file-staging route is retired, and execution state is never imported. " +
+            "Execution-only history is retired by the discard step below; inputs that also hold a project register or an " +
+            "iterations README are collaboration-bearing and need the reviewed register migration first, then the same " +
+            "discard. Every step below targets the selected control root.",
+          recovery: "Run `mstar store migrate --harness <control-root> --out <path>`, review the manifest, then follow the remaining Next steps in order (all target the selected control root). Execution-only history needs only the discard step among them, and the historical files move unchanged with their bytes and sha256 reported.",
         });
       },
     }),

@@ -472,7 +472,7 @@ export function validateWorkflowEntry(entry: unknown): GateResult {
  * `status.invalid-json` violation, never a throw). v1 or unknown-version
  * inputs — including v1-shaped documents carrying a root `plans[]` — fail
  * closed with an explicit `status.migration-required` violation carrying the
- * supported store-upgrade recovery; there is no v1 read path anymore (v1
+ * supported fresh-store recovery; there is no v1 read path anymore (v1
  * `validateStatus` was deleted in the same task).
  *
  * Required: `version: 2`, `updated_at` (YYYY-MM-DD, same convention as the
@@ -511,7 +511,10 @@ export function validateStatusV2(
   if (!isPlainObject(doc)) {
     return { ok: false, violations: [violation("high", "status.invalid-doc", "status document must be an object")] };
   }
-  const upgrade = `mstar store upgrade --operator <name> --harness ${harnessDir === undefined ? "<control-root>" : `'${harnessDir.replace(/'/g, "'\\''")}'`}`;
+  const discardLegacy = `mstar store init --discard-legacy --harness ${harnessDir === undefined ? "<control-root>" : `'${harnessDir.replace(/'/g, "'\\''")}'`}`;
+  const registerLadder =
+    "the reviewed register migration (`mstar store migrate --out <path>`, then `mstar store migrate --apply --manifest <path>`, " +
+    "then `mstar store activate --manifest <path> --operator <name>`), ";
 
 
  // Hard cutover (): a root file with `version !== 2` is the
@@ -525,8 +528,8 @@ export function validateStatusV2(
         violation(
           "high",
           "status.migration-required",
-          `status.json schema version 2 required \u2014 got ${JSON.stringify(doc.version)} (v1 or unknown version); import legacy state with \`${upgrade}\``,
-          `run \`${upgrade}\``,
+          `status.json schema version 2 required \u2014 got ${JSON.stringify(doc.version)} (v1 or unknown version); retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``,
+          `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`,
         ),
       ],
     };
@@ -538,8 +541,8 @@ export function validateStatusV2(
         violation(
           "high",
           "status.migration-required",
-          `v1-shaped status.json (root plans[]) is not a v2 document \u2014 import legacy state with \`${upgrade}\``,
-          `run \`${upgrade}\``,
+          `v1-shaped status.json (root plans[]) is not a v2 document \u2014 retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``,
+          `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`,
         ),
       ],
     };
@@ -556,8 +559,8 @@ export function validateStatusV2(
         violation(
           "high",
           "status.migration-required",
-          `v1-shaped status.json (root residual_findings) is not a v2 document \u2014 import legacy state with \`${upgrade}\``,
-          `run \`${upgrade}\``,
+          `v1-shaped status.json (root residual_findings) is not a v2 document \u2014 retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``,
+          `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`,
         ),
       ],
     };

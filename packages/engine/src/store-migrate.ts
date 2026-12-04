@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, type Dirent } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { resolveCollaborationLocation } from "./collaboration-identity.js";
-import { mintIssueRef, readCollaborationStage, writeCollaborationStage } from "./collaboration-store.js";
+import { initializeCollaborationStore, mintIssueRef, readCollaborationStage, writeCollaborationStage } from "./collaboration-store.js";
 import { resolveProjectDir } from "./path.js";
 import { heldCollaborationSourceTables, openStore, readCollaborationFence, storeDbPath, StoreError, type StoreContext, type StoreDb } from "./store-db.js";
 import { computeIdentityKey, type Disposition, type IssueKind, type Severity } from "./issue.js";
@@ -935,10 +935,16 @@ export async function applyStoreMigration(
   await assertNotCombinedSource(context);
   const location = resolveCollaborationLocation(context);
   if (!existsSync(location.dbPath)) {
-    throw new StoreError(
-      "collaboration.not-initialized",
-      `No staged collaboration target exists at ${location.dbPath}; a file-era import applies to a staged authority only. Nothing was written.`,
-    );
+    if (location.mode === "remote") {
+      throw new StoreError(
+        "collaboration.not-initialized",
+        `No staged collaboration target exists at ${location.dbPath}; a file-era import applies to a staged authority only. Nothing was written.`,
+      );
+    }
+    // A bare tree has no collaboration target yet: create ONE fresh staged lane
+    // for this reviewed import. An existing lane is never overwritten, adopted or
+    // retargeted by this step. see packages/engine/src/collaboration-store.ts
+    await initializeCollaborationStore(location);
   }
 
   const preflightLane = () =>

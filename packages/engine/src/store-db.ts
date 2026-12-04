@@ -25,24 +25,6 @@ import type { Stats } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { resolveProcessHarnessDir } from "./coordination.js";
 import { readDeclaredNodeFloor, warnUncheckableNodeFloor } from "./core.js";
-// Type-only import: erased at runtime, so it cannot create a cycle. The VALUE
-// import of the activation validator must be loaded at call time (see
-// validatedActivationAttestation below) because store-activation.ts reads
-// MIGRATIONS from this module during its own module evaluation.
-import type { ActivationAttestation, StoppedSessionAttestation } from "./store-activation.js";
-import type { ProvisionProcessFacts } from "./activation-provisioning.js";
-
-/**
- * The existing operator stop evidence, run through the existing activation
- * validator. Loaded at call time because `store-activation.ts` reads
- * `MIGRATIONS` from this module during its own module evaluation - a static
- * import from there would read an uninitialized binding before this module's
- * exported consts are initialised.
- */
-async function validatedActivationAttestation(value: unknown): Promise<ActivationAttestation> {
-  const { validateActivationAttestation } = await import("./store-activation.js");
-  return validateActivationAttestation(value);
-}
 
 /** Default bounded wait for a competing writer before a visible refusal. */
 const DEFAULT_BUSY_TIMEOUT_MS = 5000;
@@ -551,6 +533,7 @@ function openConnection(
       }
     } else {
       if (options.keepJournalMode !== true) {
+        assertRecordedGenerationBeforeWal(db);
         const wal = db.prepare("pragma journal_mode=wal").get() as { journal_mode?: string } | undefined;
         if (wal?.journal_mode !== "wal") fail("WAL journal mode was not applied");
       }
@@ -575,6 +558,26 @@ function openConnection(
   return busyAware(db, dbPath, timeout);
 }
 
+/**
+ * see docs/specs/architecture/store-authority.md
+ *
+ * A write open of an EXISTING store verifies the recorded generation on the
+ * same connection BEFORE enabling WAL: `journal_mode=wal` is a persistent file
+ * change, so an earlier-generation image must be refused while its bytes are
+ * still untouched. A file with no `schema_version` table or no applied rows is a
+ * store being created, not a generation to refuse, so initialization keeps its
+ * current order.
+ */
+function assertRecordedGenerationBeforeWal(db: StoreDb): void {
+  const present = db
+    .prepare("select count(*) as n from sqlite_master where type='table' and name='schema_version'")
+    .get() as { n?: number } | undefined;
+  if (!present?.n) return;
+  const applied = readAppliedMigrations(db, true);
+  if (applied.length === 0) return;
+  validateAppliedMigrations(applied, MIGRATIONS, db);
+}
+
 // ---------------------------------------------------------------------------
 // Schema framework - ordered, checksum-verified, immutable migrations
 // ---------------------------------------------------------------------------
@@ -593,12 +596,13 @@ export const SCHEMA_VERSION_TABLE_SQL =
  * unsupported rather than upgraded, so this DDL carries the current shape
  * directly instead of replaying the historical ladder.
  *
- * It keeps the non-catalog semantics the retired migration 24 introduced:
- * `store_meta.legacy_input_retirement`, the archived
- * `execution_collaboration_intents_legacy` evidence table and the surviving
- * composite kinds (`residual-add`, `residual-close`, `issue-move`). Catalog
- * tables, the catalog revision counter, catalog bindings and catalog pins are
- * gone; a prepared plan freezes its inputs in `execution_inputs.input_pin_json`.
+ * It creates only the active execution authority, its current inputs and
+ * in-flight operation receipts, the derived `projection_*` tables, the host
+ * state the runtime requires and the `--discard-legacy` ledger, including the
+ * surviving composite kinds (`residual-add`, `residual-close`, `issue-move`).
+ * Collaboration domains (issues, milestones, projects, sync and the cutover
+ * fence) live in the collaboration lane and are never created here; a prepared
+ * plan freezes its inputs in `execution_inputs.input_pin_json`.
  */
 export const EXECUTION_BASE_SCHEMA_SQL = `
 create table store_meta(
@@ -610,135 +614,6 @@ create table store_meta(
   created_at text not null,
   activated_at text,
   legacy_input_retirement text check (legacy_input_retirement in ('started','complete'))
-);
-create table issue_counter(
-  id integer primary key check (id = 1),
-  next_value integer not null check (next_value > 0)
-);
-create table issues(
-  id text primary key,
-  project_id text not null,
-  title text not null,
-  kind text not null check (kind in ('bug','risk','improvement','request','decision','review-obligation')),
-  severity text not null check (severity in ('critical','high','medium','low','nit')),
-  disposition text not null default 'open' check (disposition in ('open','resolved','waived','duplicate','superseded','obsolete')),
-  impact text not null,
-  acceptance text not null,
-  owner text,
-  registered_at text,
-  closed_at text,
-  closure_note text,
-  created_at text not null,
-  updated_at text not null,
-  revision integer not null default 1,
-  provider text not null default 'local',
-  external_id text,
-  url text,
-  identity_key text not null unique,
-  milestone_id text references project_milestones(milestone_id)
-);
-create unique index issues_external_identity on issues(provider, external_id) where external_id is not null;
-create index issues_disposition on issues(project_id, disposition, severity);
-create index issues_milestone_disposition
-  on issues(project_id, milestone_id, disposition)
-  where milestone_id is not null;
-create trigger issues_milestone_project_insert
-before insert on issues
-when new.milestone_id is not null and not exists (
-  select 1 from project_milestones m
-  where m.milestone_id = new.milestone_id and m.project_id = new.project_id
-)
-begin
-  select raise(abort, 'milestone.project-mismatch');
-end;
-create trigger issues_milestone_project_update
-before update of project_id, milestone_id on issues
-when new.milestone_id is not null and not exists (
-  select 1 from project_milestones m
-  where m.milestone_id = new.milestone_id and m.project_id = new.project_id
-)
-begin
-  select raise(abort, 'milestone.project-mismatch');
-end;
-create table occurrences(
-  id integer primary key,
-  issue_id text not null references issues(id),
-  occurrence_key text not null unique,
-  source_kind text not null,
-  source_identity text not null,
-  root_cause_key text not null,
-  acceptance_key text not null,
-  location text not null,
-  observed_behavior text not null,
-  evidence_json text not null,
-  discovered_at text,
-  recorded_at text not null,
-  imported integer not null default 0 check (imported in (0, 1))
-);
-create index occurrences_issue_activity on occurrences(issue_id, discovered_at, id);
-create table relations(
-  from_issue text not null references issues(id),
-  relation text not null check (relation in ('related','blocks','duplicate-of','superseded-by')),
-  to_issue text not null references issues(id),
-  primary key (from_issue, relation, to_issue),
-  check (from_issue != to_issue),
-  check (relation != 'related' or from_issue < to_issue)
-);
-create table provenance(
-  id integer primary key,
-  issue_id text not null references issues(id),
-  kind text not null,
-  target text not null,
-  source_hash text not null,
-  legacy_project text,
-  legacy_bucket text,
-  legacy_entry_id text,
-  legacy_json text,
-  imported_at text,
-  origin text not null default 'scoped' check (origin in ('scoped','unscoped'))
-);
-create index provenance_lookup on provenance(kind, target, issue_id);
-create table issue_transitions(
-  id integer primary key,
-  issue_id text not null references issues(id),
-  from_disposition text not null,
-  to_disposition text not null,
-  actor text,
-  occurred_at text,
-  recorded_at text not null,
-  reason text not null,
-  evidence_json text not null,
-  imported integer not null default 0 check (imported in (0, 1)),
-  issue_revision integer not null
-);
-create table issue_project_moves(
-  id integer primary key,
-  issue_id text not null references issues(id),
-  from_project_id text not null,
-  to_project_id text not null,
-  actor text not null,
-  reason text not null,
-  occurred_at text not null,
-  recorded_at text not null,
-  issue_revision integer not null
-);
-create index issue_project_moves_issue on issue_project_moves(issue_id, id);
-create table store_operations(
-  operation_id text primary key,
-  request_hash text not null,
-  result_json text not null,
-  committed_at text not null
-);
-create table migration_receipts(
-  id integer primary key,
-  manifest_hash text not null unique,
-  phase text not null check (phase in ('applied','activated','retired')),
-  manifest_json text not null,
-  mapping_json text not null,
-  source_counts_json text not null,
-  applied_at text not null,
-  activated_at text,
-  retired_at text
 );
 create table projection_meta(
   id integer primary key check (id = 1),
@@ -879,94 +754,6 @@ create table execution_operations(
   committed_at text not null,
   primary key (epoch, operation_id)
 );
-create table execution_migrations(
-  manifest_id text primary key,
-  manifest_hash text not null,
-  phase text not null check (phase in ('staged','active','retired','aborted')),
-  manifest_json text not null,
-  activation_receipt_json text,
-  retirement_json text,
-  created_at text not null,
-  updated_at text not null,
-  coverage_json text
-);
-create table project_roadmaps(
-  project_id text primary key,
-  project_kind text not null default 'project' check (project_kind = 'project'),
-  content_markdown text not null,
-  content_hash text not null,
-  revision integer not null check (revision > 0),
-  updated_at text not null
-);
-create table project_milestones(
-  milestone_id text primary key not null,
-  project_id text not null,
-  project_kind text not null default 'project' check (project_kind = 'project'),
-  name text not null check (length(trim(name)) > 0),
-  status text not null default 'planned'
-    check (status in ('planned','active','delivered','dropped')),
-  ordinal integer not null check (typeof(ordinal) = 'integer' and ordinal >= 0),
-  revision integer not null default 1 check (revision > 0),
-  created_at text not null,
-  updated_at text not null,
-  effort_sessions integer check (
-    effort_sessions is null or
-    (typeof(effort_sessions) = 'integer' and effort_sessions >= 1)
-  )
-);
-create index project_milestones_order
-  on project_milestones(project_id, ordinal, milestone_id);
-create trigger project_milestones_identity_immutable
-before update of milestone_id, project_id on project_milestones
-when new.milestone_id != old.milestone_id or new.project_id != old.project_id
-begin
-  select raise(abort, 'milestone.identity-immutable');
-end;
-create table project_bindings(
-  project_id text primary key,
-  provider text not null,
-  workspace text not null,
-  team text not null,
-  remote_project text not null,
-  revision integer not null,
-  updated_at text not null
-);
-create unique index project_bindings_remote on project_bindings(provider, workspace, remote_project);
-create table issue_sync_state(
-  binding_id text not null,
-  direction text not null,
-  local_id text not null references issues(id),
-  external_id text,
-  item_state text not null check (item_state in ('unbound','pending','applied','failed','skipped')),
-  last_remote_updated_at text,
-  last_error text,
-  last_skip_reason text,
-  revision integer not null,
-  updated_at text not null,
-  pending_target text,
-  last_request_hash text,
-  last_kind_label text,
-  primary key (binding_id, direction, local_id)
-);
-create unique index issue_sync_state_external on issue_sync_state(binding_id, direction, external_id) where external_id is not null;
-create index issue_sync_state_last_error on issue_sync_state(binding_id, updated_at desc, revision desc) where last_error is not null;
-create table sync_cursor(
-  binding_id text not null,
-  direction text not null,
-  cursor text not null,
-  updated_at text not null,
-  primary key (binding_id, direction)
-);
-create table sync_runs(
-  binding_id text not null,
-  direction text not null,
-  run_id text not null,
-  holder_pid integer not null,
-  holder_host text not null,
-  started_at text not null,
-  reason text not null,
-  primary key (binding_id, direction)
-);
 create table dsh_ledger_events(
   seq_rowid integer primary key autoincrement,
   workflow_id text not null,
@@ -1011,19 +798,6 @@ create table dsh_status_emissions(
   payload_json text not null,
   primary key(session_id, cwd)
 );
-create table collaboration_cutover(
-  id integer primary key check (id = 1),
-  manifest_id text not null,
-  manifest_digest text not null,
-  source_store_id text not null,
-  source_epoch integer not null,
-  source_schema_version integer not null,
-  source_revision integer not null,
-  target_store_id text not null,
-  target_epoch integer not null,
-  backup_path text not null,
-  fenced_at text not null
-);
 create table execution_collaboration_intents(
   execution_store_id text not null,
   execution_epoch integer not null check (execution_epoch > 0),
@@ -1049,31 +823,6 @@ create table execution_collaboration_intents(
 create unique index execution_collaboration_intents_pending_plan
   on execution_collaboration_intents(execution_epoch, workflow_id, plan_id)
   where phase = 'prepared' and plan_id is not null;
-create table execution_collaboration_intents_legacy(
-  execution_store_id text not null,
-  execution_epoch integer not null check (execution_epoch > 0),
-  operation_id text not null,
-  kind text not null,
-  request_hash text not null,
-  workflow_id text,
-  plan_id text,
-  actor text not null,
-  expected_token text not null,
-  reserved_revision integer not null check (reserved_revision > 0),
-  target_json text not null,
-  frozen_payload text not null,
-  phase text not null check (phase in ('prepared','declined','confirmed')),
-  receipt_json text,
-  cause_code text,
-  cause_message text,
-  cause_details_json text,
-  created_at text not null,
-  updated_at text not null,
-  archived_at text not null,
-  primary key (execution_store_id, execution_epoch, operation_id)
-);
-create index execution_collaboration_intents_legacy_kind_phase
-  on execution_collaboration_intents_legacy(kind, phase);
 create table legacy_input_retirement(
   from_path text primary key,
   kind text not null check (kind in ('project-register','status','workflow-snapshot','iteration-index')),
@@ -1094,7 +843,6 @@ values (
   0,
   strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 );
-insert into issue_counter(id, next_value) values (1, 1);
 insert into execution_meta(id, protocol_version, authority_state, revision, root_updated_at)
 values (1, 1, 'legacy', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 insert into projection_meta(id, generation, format_version, source_set_hash, built_at, checked_at, freshness, last_error_json)
@@ -1111,107 +859,6 @@ export type Migration = {
   name: string;
   sql: string;
 };
-
-/**
- * The operator facts an upgrade entry may carry. The schema reset no longer
- * performs a JSON or claim settlement, so the entry ignores them; the type
- * stays as the accepted request shape for callers that still pass them.
- */
-export type MigrationContext = {
-  attestation?: ActivationAttestation;
-  operator?: string;
-  processFacts?: ProvisionProcessFacts;
-  now?: () => string;
-};
-
-/**
- * The settlement marker the upgrade pair still imports. The fresh base schema
- * performs no claim settlement, so this build never raises it; the carrier
- * stays until the minimal-import entry stops handling it.
- */
-export class SettlementAttestationNeeded extends Error {
-  constructor(
-    readonly holders: readonly string[],
-    readonly stopped: readonly StoppedSessionAttestation[],
-    readonly attestedAt: string,
-  ) {
-    super("a held retired plan-PM claim needs a generated attestation");
-    this.name = "SettlementAttestationNeeded";
-  }
-}
-
-/**
- * One live legacy composite reservation: a ledger row whose `kind` the base
- * schema retires. It holds a collaboration or provider half that may already
- * have committed, so only the operator can release it.
- */
-export type OpenCompositeReservation = Readonly<{
-  operation_id: string;
-  kind: string;
-  workflow_id: string | null;
-  plan_id: string | null;
-  reserved_revision: number;
-  created_at: string;
-}>;
-
-/**
- * Every prepared `execution-register`/`execution-import` reservation in one
- * store, in ledger order. The fresh schema admits only the issue-writing
- * composite kinds, so a store it opens holds none.
- */
-export function openCompositeReservations(db: StoreDb): OpenCompositeReservation[] {
-  if (!tableNamesOn(db).has("execution_collaboration_intents")) return [];
-  const rows = db
-    .prepare(
-      "select operation_id, kind, workflow_id, plan_id, reserved_revision, created_at " +
-        "from execution_collaboration_intents where kind in ('execution-register', 'execution-import') " +
-        "and phase = 'prepared' order by created_at, operation_id",
-    )
-    .all() as OpenCompositeReservation[];
-  return rows;
-}
-
-function compositeOpenRefusal(open: readonly OpenCompositeReservation[]): StoreError {
-  const listed = open
-    .map(
-      (row) =>
-        `${row.operation_id} (${row.kind}` +
-        `${row.workflow_id === null ? "" : `, workflow ${row.workflow_id}`}` +
-        `${row.plan_id === null ? "" : `, plan ${row.plan_id}`})`,
-    )
-    .join("; ");
-  const recovery =
-    `Run \`mstar store composite-abandon --harness <abs> --operation <id> --operator <name> --reason <text>\` for each ` +
-    `listed operation (${open.map((row) => row.operation_id).join(", ")}), then retry ` +
-    `\`mstar store upgrade --operator <name>\`.`;
-  return Object.assign(
-    new StoreError(
-      "store.upgrade-composite-open",
-      `The execution ledger still holds ${open.length === 1 ? "a prepared legacy composite reservation" : `${open.length} prepared legacy composite reservations`}: ` +
-        `${listed}. The base schema narrows the composite ledger to issue-writing kinds, and a prepared legacy reservation may ` +
-        `already hold a committed collaboration or provider component, so it is never archived or dropped silently. ` +
-        `Nothing was modified.`,
-      { open_composites: open },
-    ),
-    { recovery },
-  );
-}
-
-/**
- * The same refusal as a standalone pre-write check, for an upgrade entry that
- * touches the collaboration lane before it advances the execution schema. A
- * checkout with no execution store has nothing to release.
- */
-export async function assertNoOpenCompositeReservations(context: StoreContext): Promise<void> {
-  if (!existsSync(storeDbPath(context))) return;
-  const handle = await openStore(context, "read");
-  try {
-    const open = openCompositeReservations(handle.db);
-    if (open.length > 0) throw compositeOpenRefusal(open);
-  } finally {
-    handle.close();
-  }
-}
 
 /** One execution reservation row as the dispatch fence's synchronous read sees it. */
 export type ExecutionReservationRow = Readonly<{
@@ -1251,20 +898,18 @@ export function readExecutionReservationRowsSync(
 
 /** Ordered immutable migrations. Never mutate an applied entry - append only. */
 export const MIGRATIONS: readonly Migration[] = [
-  { version: 1, name: "execution-base", sql: EXECUTION_BASE_SCHEMA_SQL },
+  { version: 1, name: "execution-base-active-only", sql: EXECUTION_BASE_SCHEMA_SQL },
 ];
 
 /**
- * The authority tables the single base schema always creates. Recovery and
- * backup verification treat these as REQUIRED: a SQLite-consistent image that
- * lacks one of them is not a recovery point, because restoring it would delete
- * live rows of a table it cannot restore (for example a prepared composite
+ * The authority tables the single base schema always creates. Backup
+ * verification treats these as REQUIRED: a SQLite-consistent image that lacks
+ * one of them is not a recovery point, because restoring it would delete live
+ * rows of a table it cannot restore (for example a prepared composite
  * reservation).
  */
 export const BASE_AUTHORITY_TABLE_NAMES = [
   "store_meta",
-  "store_operations",
-  "migration_receipts",
   "legacy_input_retirement",
   "execution_meta",
   "execution_workflows",
@@ -1275,8 +920,6 @@ export const BASE_AUTHORITY_TABLE_NAMES = [
   "execution_inputs",
   "execution_operations",
   "execution_collaboration_intents",
-  "execution_collaboration_intents_legacy",
-  "execution_migrations",
   "dsh_ledger_events",
   "dsh_accepted_identities",
   "dsh_scan_bounds",
@@ -1299,7 +942,6 @@ const EXECUTION_TABLE_NAMES = [
   "execution_integration_leases",
   "execution_inputs",
   "execution_operations",
-  "execution_migrations",
 ] as const;
 
 /** SHA-256 of the compiled migration SQL - what every applied row must match. */
@@ -1470,7 +1112,6 @@ function applyPendingMigrations(
   db: StoreDb,
   options: {
     alreadyInTransaction?: boolean;
-    attestation?: MigrationContext["attestation"]; operator?: string; processFacts?: ProvisionProcessFacts;
     now?: () => string; busyTimeoutMs?: number;
   } = {},
 ): number {
@@ -1528,6 +1169,19 @@ export type StoreAuthorityRead = {
   epoch: unknown;
   missing: boolean;
 };
+
+/** Whether this staged store was created by `store init --discard-legacy` and
+ * still owes that retirement; the marker is the only retry anchor for it. */
+export function legacyRetirementStarted(db: StoreDb): boolean {
+  try {
+    const row = db.prepare("select legacy_input_retirement from store_meta where id = 1").get() as
+      | { legacy_input_retirement?: unknown }
+      | undefined;
+    return row?.legacy_input_retirement === "started";
+  } catch {
+    return false;
+  }
+}
 
 /**
  * One read of the `store_meta` singleton's authority columns. It never throws
@@ -1844,8 +1498,16 @@ function readExecutionMeta(db: StoreDb): ExecutionMeta {
 type ExecutionAuthorityProbe =
   | { kind: "active"; dbPath: string }
   | { kind: "absent"; dbPath: string }
-  | { kind: "not-active"; dbPath: string; state: ExecutionAuthorityState | null }
+  | { kind: "not-active"; dbPath: string; state: ExecutionAuthorityState | null; retirement: "started" | null }
   | { kind: "unreadable"; dbPath: string; error: unknown };
+
+/** see docs/specs/architecture/store-authority.md - the `--discard-legacy` marker recorded by a staged discard, or `null`. */
+function legacyRetirementMarker(db: StoreDb): "started" | null {
+  const row = db.prepare("select legacy_input_retirement from store_meta where id = 1").get() as
+    | { legacy_input_retirement?: unknown }
+    | undefined;
+  return row?.legacy_input_retirement === "started" ? "started" : null;
+}
 
 /** Driver codes a store file that exists but cannot be read reports:
  * SQLITE_CANTOPEN / SQLITE_IOERR. */
@@ -1999,7 +1661,9 @@ function probeExecutionAuthority(dbPath: string): ExecutionAuthorityProbe {
     validateAppliedMigrations(readAppliedMigrations(db, false), MIGRATIONS, db);
     readStoreMeta(db);
     const state = readExecutionMeta(db).authorityState;
-    return state === "active" ? { kind: "active", dbPath } : { kind: "not-active", dbPath, state };
+    return state === "active"
+      ? { kind: "active", dbPath }
+      : { kind: "not-active", dbPath, state, retirement: legacyRetirementMarker(db) };
   } catch (error) {
     // A failed read leaves the connection's state unknown: never reuse it.
     dropProbeConnection();
@@ -2020,14 +1684,19 @@ export function withExecutionReadGuard<T>(
 ): T {
   const probe = probeExecutionAuthority(storeDbPath(context));
   if (probe.kind === "absent") {
-    throw new StoreError("store.not-initialized", "No execution store exists. Run \"mstar harness scaffold\" then \"mstar store init\"; for legacy state run \"mstar store upgrade\".");
+    throw new StoreError("store.not-initialized", "No execution store exists. Run \"mstar harness scaffold\" then \"mstar store init\", or \"mstar store init --discard-legacy\" to retire file-era inputs first.");
   }
   if (probe.kind === "unreadable") refuseOpenFailure(probe.error, probe.dbPath);
   if (probe.kind !== "active") {
-    const recovery = probe.state === "staged"
-      ? 'Run "mstar store activate --manifest <migration.json> --operator <name>" to finish the reviewed activation.'
-      : 'Run "mstar store upgrade" to import legacy state and activate the authority.';
-    throw new StoreError("store.not-active", `The execution authority is ${probe.state ?? "missing"}. ${recovery}`);
+    const recovery =
+      probe.state === "staged"
+        ? probe.retirement === "started"
+          ? 'Run "mstar store init --discard-legacy" to resume the interrupted discard; its staged store and recorded retirement are kept.'
+          : 'Run "mstar store activate --manifest <migration.json> --operator <name>" to finish the reviewed activation.'
+        : 'Run "mstar store init --discard-legacy" to retire the file-era inputs and create a fresh execution authority; work items are recovered from Git and collaboration.';
+    throw new StoreError("store.not-active", `The execution authority is ${probe.state ?? "missing"}. ${recovery}`, {
+      recovery,
+    });
   }
   const db = probeConnectionFor(probe.dbPath);
   if (db === null) {
@@ -2053,6 +1722,25 @@ const dshTransactions = new Set<string>();
 export type DshSelectedGeneration = { storeId: string; epoch: number };
 export type DshWriteTransaction = { db: StoreDb; storeId: string; epoch: number; markChanged(): void };
 
+/** see docs/specs/architecture/store-authority.md - the continuation a non-active host-state write reports, per recorded state. */
+function dshNotActiveRecovery(
+  context: StoreContext,
+  state: string | null | undefined,
+  retirement: "started" | null,
+): string {
+  if (state === "staged") {
+    return retirement === "started"
+      ? `Run "mstar store init --discard-legacy --harness ${JSON.stringify(resolve(context.harnessDir))}" ` +
+        `to resume the interrupted discard; its staged store and recorded retirement are kept.`
+      : 'Run "mstar store activate --manifest <migration.json> --operator <name>" to finish the reviewed activation.';
+  }
+  return (
+    `Run "mstar store init --discard-legacy --harness ${JSON.stringify(resolve(context.harnessDir))}" ` +
+    `to retire the file-era inputs and create a fresh execution authority; work items are recovered from Git and ` +
+    `collaboration.`
+  );
+}
+
 /** Engine-private synchronous transaction used only by typed host-state verbs. */
 export function withDshWriteTransaction<T>(
   context: StoreContext,
@@ -2069,8 +1757,8 @@ export function withDshWriteTransaction<T>(
     throw new StoreError(
       "store.not-initialized",
       `No execution store exists at ${dbPath}. Run "mstar harness scaffold" and "mstar store init", or ` +
-        `"mstar store upgrade --harness ${JSON.stringify(resolve(context.harnessDir))} --operator <name>" ` +
-        "when legacy state must be imported; nothing was written.",
+        `"mstar store init --discard-legacy --harness ${JSON.stringify(resolve(context.harnessDir))}" ` +
+        "when file-era inputs must be retired; nothing was written.",
     );
   }
   dshTransactions.add(dbPath);
@@ -2081,10 +1769,12 @@ export function withDshWriteTransaction<T>(
     const initial = readStoreMeta(db);
     const execution = readExecutionMeta(db);
     if (!execution || execution.authorityState !== "active") {
-      const recovery = execution?.authorityState === "staged"
-        ? 'Run "mstar store activate --manifest <migration.json> --operator <name>" to finish the reviewed activation.'
-        : `Run "mstar store upgrade --harness ${JSON.stringify(resolve(context.harnessDir))} --operator <name>" to import legacy state and activate the authority.`;
-      throw new StoreError("store.not-active", `The execution authority is ${execution?.authorityState ?? "missing"}. ${recovery} Nothing was written.`);
+      const recovery = dshNotActiveRecovery(context, execution?.authorityState, legacyRetirementMarker(db));
+      throw new StoreError(
+        "store.not-active",
+        `The execution authority is ${execution?.authorityState ?? "missing"}. ${recovery} Nothing was written.`,
+        { recovery },
+      );
     }
     db.exec("begin immediate");
     try {
@@ -2092,10 +1782,12 @@ export function withDshWriteTransaction<T>(
       const current = readStoreMeta(db);
       const currentExecution = readExecutionMeta(db);
       if (!currentExecution || currentExecution.authorityState !== "active") {
-        const recovery = currentExecution?.authorityState === "staged"
-          ? 'Run "mstar store activate --manifest <migration.json> --operator <name>" to finish the reviewed activation.'
-          : `Run "mstar store upgrade --harness ${JSON.stringify(resolve(context.harnessDir))} --operator <name>" to import legacy state and activate the authority.`;
-        throw new StoreError("store.not-active", `The execution authority is ${currentExecution?.authorityState ?? "missing"}. ${recovery} Nothing was written.`);
+        const recovery = dshNotActiveRecovery(context, currentExecution?.authorityState, legacyRetirementMarker(db));
+        throw new StoreError(
+          "store.not-active",
+          `The execution authority is ${currentExecution?.authorityState ?? "missing"}. ${recovery} Nothing was written.`,
+          { recovery },
+        );
       }
       if (
         current.storeId !== initial.storeId ||
@@ -2183,8 +1875,8 @@ export async function openStore(
       `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely ` +
         `empty workspace, run "mstar harness scaffold" then "mstar store init" to create and activate the store; ` +
         `for a workspace holding historical file state, run ` +
-        `"mstar store upgrade --harness ${JSON.stringify(resolve(context.harnessDir))} --operator <name>" to ` +
-        `import it and activate the store. Nothing was created.`,
+        `"mstar store init --discard-legacy --harness ${JSON.stringify(resolve(context.harnessDir))}" to ` +
+        `retire those inputs and create the store. Nothing was created.`,
     );
   }
   const attempts = mode === "read" ? READ_OPEN_ATTEMPTS : 1;
@@ -2315,51 +2007,64 @@ export function syncDirectoryEntry(dir: string): void {
 }
 
 /**
- * The PARTIAL outcome of a creation or upgrade whose canonical store IS
- * published and retained, but whose directory entry could not be made durable
- * - or confirmed durable. It never reports a clean success, never calls the
- * store corrupt and never removes it: the real barrier cause is preserved, only
- * the facts this boundary actually established are stated, and the ordinary
- * public `store upgrade` on that same published path is the supported retry for
- * the barrier - `store init` stays create-only.
+ * see docs/specs/architecture/store-authority.md
+ *
+ * The supported continuation after a store was published but its handle or
+ * directory entry could not be confirmed: a discard resumes its staged store,
+ * a plain init hands the published ACTIVE store to validation.
  */
-function publicationBarrierRefusal(error: unknown, dbPath: string, phase: "creation" | "upgrade"): StoreError {
+function publishedStoreRecovery(discard: boolean): string {
+  return discard
+    ? `Retry the same discard with "mstar store init --discard-legacy --harness <control-root>"; ` +
+      `it resumes the staged store and its recorded retirement.`
+    : `Open and validate the published store with "mstar status validate"; ` +
+      `rerunning create-only "mstar store init" here refuses.`;
+}
+
+/**
+ * see docs/specs/architecture/store-authority.md
+ *
+ * The PARTIAL outcome of a creation whose canonical store IS published and
+ * retained, but whose directory entry could not be confirmed durable. It never
+ * reports a clean success, never calls the store corrupt and never removes it:
+ * the real barrier cause is preserved and only the facts this boundary actually
+ * established are stated.
+ */
+function publicationBarrierRefusal(
+  error: unknown,
+  dbPath: string,
+  published: { authorityState: "active" | "staged"; legacyInputRetirement: "started" | null },
+): StoreError {
   const cause = publicationCause(error);
-  // Creation reaches this boundary only after its own transaction committed the
-  // ACTIVE flip, so THAT phase may state it. An existing-store upgrade stops at
-  // its schema/verification boundary: the caller's import and activation have
-  // NOT run, so this diagnostic reports only what actually happened here and
-  // never claims an authority state or completed work it did not establish.
   const state =
-    phase === "creation"
-      ? `The store at ${dbPath} is complete and ACTIVE and was neither rolled back nor removed; this attempt's own ` +
-        `staging name is retained beside it as a fallback reference to those same bytes. `
-      : `The canonical store at ${dbPath} is retained and readable with the schema state this call committed or ` +
-        `verified, and it was neither rolled back nor removed. This call performed no import or activation, so the ` +
-        `store's recorded authority state is unchanged. `;
+    published.authorityState === "active"
+      ? "complete and ACTIVE"
+      : published.legacyInputRetirement === "started"
+        ? "complete but STAGED, with its legacy-input retirement recorded as started and not yet complete"
+        : "complete but STAGED, and its execution authority is not active yet";
+  const recovery = publishedStoreRecovery(published.authorityState === "staged");
   return new StoreError(
     "store.publication-barrier-failed",
-    state +
+    `The store at ${dbPath} is ${state} and was neither rolled back nor removed; this attempt's own ` +
+      `staging name is retained beside it as a fallback reference to those same bytes. ` +
       `The synchronization of its containing directory entry failed (${cause}), so that name is not CONFIRMED ` +
-      `durable: a power loss before the next successful barrier could lose it. Directory synchronization ` +
-      `(open + fsync) is a platform/filesystem capability, and this one refused with the cause above. Retry the ` +
-      `ordinary public upgrade on the same published path to re-attempt the barrier once the condition clears: ` +
-      `"mstar store upgrade --harness <control root> --operator <name>".`,
-    { path: dbPath, published: true, barrier: phase, cause },
+      `durable: a power loss could lose it. Directory synchronization (open + fsync) is a platform/filesystem ` +
+      `capability; resolve that condition on the control root's filesystem. ${recovery}`,
+    { path: dbPath, published: true, barrier: "creation", cause, recovery },
   );
 }
 
 /**
  * Create-only initialization for a genuinely empty workspace (contract §2).
  *
- * The complete store - every migration, the shared metadata and the ACTIVE
- * epoch-1 authority flip in ONE transaction - is built in a private staging
- * file beside the canonical path and only then PUBLISHED there with a single
+ * The complete store - every migration, the shared metadata and the
+ * ACTIVE-or-STAGED epoch-1 authority flip in ONE transaction - is built in a
+ * private staging file beside the canonical path and only then PUBLISHED there with a single
  * create-only hard link. The canonical path therefore never names a
  * half-built store: it is either absent, or a complete, committed,
- * self-contained database. That removes the first-creator window an upgrade
- * observer could previously read (`store.corrupt` on a claimed-but-unmigrated
- * file) without a lock, a mutex or any polling - the publish itself is the
+ * self-contained database. That removes the first-creator window an observer
+ * could previously read (`store.corrupt` on a claimed-but-unmigrated file)
+ * without a lock, a mutex or any polling - the publish itself is the
  * one atomic step, and it is also the whole existence check: a competing
  * initializer's store, a pre-existing file, a link or a directory all refuse
  * `store.already-exists` there (EEXIST) and are not read or rewritten. Only
@@ -2372,40 +2077,30 @@ function publicationBarrierRefusal(error: unknown, dbPath: string, phase: "creat
  * corrupt, because none was created. After the link, a failed DIRECTORY
  * SYNCHRONIZATION reports `store.publication-barrier-failed`: the store is
  * published and complete but its name is not confirmed durable, so the
- * attempt's staging name is RETAINED as the fallback reference to those bytes
- * and the ordinary public upgrade on that same path re-attempts the barrier.
- * After a successful barrier, a failed handle acquisition reports
- * `store.created-handle-failed`: the PARTIAL outcome that it is - the store is
- * created, activated and retained - with the real cause and the supported
- * same-entry continuation.
+ * attempt's staging name is RETAINED as the fallback reference to those bytes;
+ * the refusal names the authority state and retirement status actually
+ * published (a discard initializes a STAGED store). After a successful
+ * barrier, a failed handle acquisition reports `store.created-handle-failed`:
+ * the PARTIAL outcome that it is - the store is created and retained - with the
+ * real cause and the supported same-entry continuation.
  */
 export async function initializeStore(
   context: StoreContext,
   options: {
-    attestation?: unknown; operator?: string; processFacts?: ProvisionProcessFacts; now?: () => string;
-    busyTimeoutMs?: number; afterStagingClaim?: () => void;
-    /**
-     * INTERNAL to the upgrade pair (`upgradeStoreMinimal`): let the settlement
-     * marker cross this boundary so that caller can generate the document and
-     * retry. Every other caller gets the named refusal instead of the marker.
-     */
-    raiseSettlementSignal?: boolean;
+    busyTimeoutMs?: number;
     authorityState?: "active" | "staged";
     legacyInputRetirement?: "started";
   } = {},
 ): Promise<StoreHandle> {
   assertStoreRuntimeSupported();
-  // The operator's stop evidence is validated by the existing activation
-  // validator before any file is created: a thin or malformed document is never
-  // accepted as authority for a cutover.
-  const attestation = options.attestation === undefined ? undefined : await validatedActivationAttestation(options.attestation);
   const timeout = busyTimeoutMs(options.busyTimeoutMs);
   const dbPath = storeDbPath(context);
   const alreadyExists = (): StoreError =>
     new StoreError(
       "store.already-exists",
       `An execution store already exists at ${dbPath}. "store init" is create-only and must not reuse ` +
-        `store.not-initialized for an existing store; use the upgrade path for schema changes. Nothing was modified.`,
+        `store.not-initialized for an existing store; a store written by another build is refused, never migrated. ` +
+        `Nothing was modified.`,
     );
   // The driver is acquired before anything is created, so a runtime that
   // cannot run SQLite refuses without leaving a file behind.
@@ -2429,21 +2124,15 @@ export async function initializeStore(
   let db: StoreDb | undefined;
   try {
     db = await connect(stagingPath, "write", timeout);
-    // Test-owned injection at the staging claim: the hook runs inside this try
-    // so a throw leaves the same cleanup path a real post-claim failure takes.
-    options.afterStagingClaim?.();
     db.exec("begin immediate");
     try {
       // ONE instant for the whole creation transaction, read once. The
       // immutable migration SQL seeds its own singleton rows with SQLite's
       // `now`, so those are re-stamped below; version rows are inserted by the
       // runner from the same instant through `now`, so they need no re-stamp.
-      // A caller-supplied clock is then the only clock this store's creation
-      // records.
-      const at = (options.now ?? nowRfc3339)();
+      const at = nowRfc3339();
       applyPendingMigrations(db, {
-        alreadyInTransaction: true, attestation, operator: options.operator, processFacts: options.processFacts,
-        now: () => at, busyTimeoutMs: timeout,
+        alreadyInTransaction: true, now: () => at, busyTimeoutMs: timeout,
       });
       const authorityState = options.authorityState === "staged" ? "staged" : "active";
       db.prepare("update store_meta set authority_state = ?, activated_at = ?, created_at = ?, legacy_input_retirement = ? where id = 1").run(
@@ -2523,93 +2212,36 @@ export async function initializeStore(
   try {
     syncDirectoryEntry(dirname(dbPath));
   } catch (error) {
-    throw publicationBarrierRefusal(error, dbPath, "creation");
+    throw publicationBarrierRefusal(error, dbPath, {
+      authorityState: options.authorityState === "staged" ? "staged" : "active",
+      legacyInputRetirement: options.legacyInputRetirement ?? null,
+    });
   }
   removeStagingFiles(stagingPath);
-  // The store is now committed, complete, ACTIVE and durable at the canonical
-  // path. If this attempt cannot acquire its returned handle, that is a PARTIAL
-  // outcome and must be disclosed as one: the published image is kept - never
-  // unlinked, never reported as if nothing was created - and the caller is
-  // pointed at the supported continuation for its entry.
+  // see docs/specs/architecture/store-authority.md
+  // The store is now committed, complete and durable at the canonical path, in
+  // whichever authority state the caller asked for. If this attempt cannot
+  // acquire its returned handle, that is a PARTIAL outcome and must be
+  // disclosed as one: the published image is kept - never unlinked, never
+  // reported as if nothing was created - and the caller is pointed at the
+  // supported continuation for its entry.
   try {
     return await openStore(context, "write", { busyTimeoutMs: timeout });
   } catch (error) {
     const cause = publicationCause(error);
     const causeCode = error instanceof StoreError ? error.code : "";
+    const discard = options.authorityState === "staged" || options.legacyInputRetirement === "started";
+    const published = discard
+      ? "complete but STAGED, with its legacy-input retirement recorded as started and not yet complete"
+      : "complete and ACTIVE";
+    const recovery = publishedStoreRecovery(discard);
     throw new StoreError(
       "store.created-handle-failed",
-      `The store was created, activated and published at ${dbPath}, but this attempt could not open its handle ` +
-        `afterwards (${cause}). The published store is complete and was NOT modified, rolled back or removed. ` +
-        `Rerunning "mstar store init" here refuses create-only. Retry this command once the condition clears, and ` +
-        `for an interrupted upgrade continue the import into the published store with ` +
-        `"mstar store upgrade --harness <control root> --operator <name>".`,
-      { path: dbPath, published: true, cause, causeCode },
+      `The store was created and published at ${dbPath} and is ${published}, but this attempt could not open ` +
+        `its handle afterwards (${cause}). The published store is complete and was NOT modified, rolled back or removed. ` +
+        recovery,
+      { path: dbPath, published: true, cause, causeCode, recovery },
     );
   }
 }
 
-/**
- * Apply pending migrations to an existing store. The caller is responsible
- * for a SQLite-consistent backup and quiesced writers (contract §2/§7) -
- * this function itself is atomic: the whole pending batch commits or rolls
- * back together. Idempotent when the store is already current.
- *
- * Observer guarantee: creation publishes the canonical path in ONE atomic
- * create-only step (`initializeStore`), so a path that exists here always
- * names a complete, committed store. A store file that exists but records no
- * migration history is therefore genuine corruption - never an in-flight
- * first creation to wait out or reinterpret - and still refuses
- * `store.corrupt` untouched.
- */
-export async function upgradeStore(
-  context: StoreContext,
-  options: {
-    attestation?: unknown; operator?: string; processFacts?: ProvisionProcessFacts; now?: () => string;
-    /** INTERNAL to the upgrade pair - see `initializeStore`'s identical option. */
-    raiseSettlementSignal?: boolean;
-  } = {},
-): Promise<{ schemaVersion: number }> {
-  assertStoreRuntimeSupported();
-  const dbPath = storeDbPath(context);
-  if (!existsSync(dbPath)) {
-    throw new StoreError(
-      "store.not-initialized",
-      `No execution store exists at ${dbPath}; there is nothing to upgrade. Run "mstar store init" for a ` +
-        `genuinely empty workspace. Nothing was created.`,
-    );
-  }
-  // The operator's stop evidence is validated by the existing activation
-  // validator before the schema is touched: a thin or malformed document is
-  // never accepted as authority for a cutover.
-  const attestation = options.attestation === undefined ? undefined : await validatedActivationAttestation(options.attestation);
-  let db: StoreDb;
-  try {
-    db = await connect(dbPath, "write");
-  } catch (error) {
-    refuseOpenFailure(error, dbPath);
-  }
-  let schemaVersion: number;
-  try {
-    schemaVersion = applyPendingMigrations(db, {
-      attestation, operator: options.operator, processFacts: options.processFacts, now: options.now,
-    });
-    readStoreMeta(db);
-    readExecutionMeta(db);
-  } catch (error) {
-    refuseOpenFailure(error, dbPath);
-  } finally {
-    db.close();
-  }
-  // The same public entry is also the supported retry for the directory barrier
-  // a creation or an earlier upgrade could not complete: the published store
-  // already exists at this path, so this attempt re-synchronizes its containing
-  // directory entry. It runs on the CLOSED handle and strictly AFTER the content
-  // checks above, so an unverifiable store syncs nothing and the barrier's own
-  // failure is its own refusal - never `store.corrupt`, never a lost commit.
-  try {
-    syncDirectoryEntry(dirname(dbPath));
-  } catch (error) {
-    throw publicationBarrierRefusal(error, dbPath, "upgrade");
-  }
-  return { schemaVersion };
-}

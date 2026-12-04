@@ -1,6 +1,7 @@
 import { expect, beforeAll, afterAll, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import * as nodeFs from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -24,7 +25,7 @@ import {
   SCHEMA_VERSION_TABLE_SQL,
   writeCollaborationBinding,
 } from "@mstar-harness/engine";
-import type { InvocationContext } from "../types.js";
+import type { CommandEnvelope, InvocationContext } from "../types.js";
 import { executeCommand, getCommandDefinitions } from "../definitions.js";
 import { getStoreCommandDefinitions } from "../index.js";
 
@@ -100,131 +101,6 @@ function invocation(cwd: string): InvocationContext {
   };
 }
 
-function recoveryOf(envelope: { details?: unknown }): string {
-  const details = envelope.details;
-  return details !== null && typeof details === "object" && "recovery" in details && typeof details.recovery === "string"
-    ? details.recovery
-    : "";
-}
-
-test("store.upgrade discovers the canonical project harness and imports its legacy workflow without attestation", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-command-"));
-  try {
-    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
-    identify(root);
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    legacyWorkspace(harness);
-    const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.upgrade");
-    if (definition === undefined) throw new Error("missing store.upgrade definition");
-    const result = await definition.execute(definition.input.parse({ operator: "fixture-operator" }), invocation(root));
-    expect(result.status).toBe("ok");
-    if (result.status === "ok") expect(result.data).toMatchObject({ verdict: "upgraded", authorityState: "active", imported: 1 });
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("store.upgrade records and replays under the caller's --operation id", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-operation-"));
-  try {
-    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
-    identify(root);
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    legacyWorkspace(harness);
-    const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.upgrade");
-    if (definition === undefined) throw new Error("missing store.upgrade definition");
-    const upgrade = (operation: string) =>
-      definition.execute(definition.input.parse({ harness, operator: "fixture-operator", operation }), invocation(root));
-
-    const first = await upgrade("caller-owned-operation");
-    expect(first.status).toBe("ok");
-    if (first.status !== "ok") throw new Error(`expected the upgrade to succeed: ${first.message}`);
-
-    const operations = () => {
-      const store = new DatabaseSync(join(harness, "store.db"));
-      try {
-        return store.prepare("select operation_id from store_operations order by rowid").all()
-          .map((row) => String((row as { operation_id?: unknown }).operation_id));
-      } finally {
-        store.close();
-      }
-    };
-    const recorded = operations()
-    expect(recorded.length).toBeGreaterThan(0);
-    expect(recorded.every((id) => id.startsWith("caller-owned-operation"))).toBe(true);
-
-    const replay = await upgrade("caller-owned-operation");
-    expect(replay.status).toBe("ok");
-    expect(operations()).toEqual(recorded);
-
-    const changedRequest = await definition.execute(
-      definition.input.parse({
-        harness,
-        operator: "fixture-operator",
-        operation: "caller-owned-operation",
-        ackSkipWorkflow: ["upgrade-fixture-workflow"],
-      }),
-      invocation(root),
-    );
-    expect(changedRequest).toMatchObject({ status: "refused", code: "execution.operation-conflict" });
-    expect(operations()).toEqual(recorded);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("store.upgrade replays its committed execution half when a retry adds --ack-skip-dsh", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-dsh-ack-replay-"));
-  try {
-    identify(root);
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    legacyWorkspace(harness);
-    const workflowDir = join(harness, "workflows", "upgrade-fixture-workflow");
-    writeFileSync(join(workflowDir, "agent-flow-ids.jsonl"), '{"id":"accepted","d":"digest"}\nmalformed\n');
-    const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.upgrade");
-    if (definition === undefined) throw new Error("missing store.upgrade definition");
-    const upgrade = (extra: Record<string, unknown>) =>
-      definition.execute(definition.input.parse({ harness, operator: "fixture-operator", operation: "replayed-operation", ...extra }), invocation(root));
-
-    const refused = await upgrade({});
-    expect(refused).toMatchObject({ status: "refused", code: "store.upgrade-dsh-source-refused" });
-
-    const recovered = await upgrade({ ackSkipDsh: ["dsh-ledger:upgrade-fixture-workflow"] });
-    expect(recovered.status).toBe("ok");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("store.upgrade refuses a malformed --operation before it touches the schema", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-bad-operation-"));
-  try {
-    identify(root);
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    legacyWorkspace(harness);
-    const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.upgrade");
-    if (definition === undefined) throw new Error("missing store.upgrade definition");
-
-    const refused = await definition.execute(
-      definition.input.parse({ harness, operator: "fixture-operator", operation: "import 1" }),
-      invocation(root),
-    );
-    expect(refused).toMatchObject({ status: "refused", code: "coordination.invalid-input", exitCode: 1 });
-    expect(existsSync(join(harness, "store.db"))).toBe(false);
-    const accepted = await definition.execute(
-      definition.input.parse({ harness, operator: "fixture-operator", operation: "import-1" }),
-      invocation(root),
-    );
-    expect(accepted.status).toBe("ok");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test("store.upgrade names the required operator input before writing", async () => {
   const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-missing-operator-"));
   try {
@@ -294,7 +170,7 @@ for (const legacySurface of ["status.json", "workflows/workflow-only/snapshot.js
       expect(result.message).toContain(historicalPath);
       expect(result.message).toContain("mstar harness scaffold");
       expect(result.message).toContain("mstar store init");
-      expect(result.message).toContain("mstar store upgrade");
+      expect(result.message).toContain("mstar store init --discard-legacy");
       expect(existsSync(join(harness, "store.db"))).toBe(false);
       expect(readFileSync(historicalPath)).toEqual(historicalBytes);
     } finally {
@@ -672,68 +548,14 @@ test("store init --discard-legacy refuses an inapplicable state before any write
   }
 });
 
-test("default registration removes only staged protocol faces and keeps independent restore/export", () => {
-  const definitions = getCommandDefinitions();
-  const ids = new Set(definitions.map(({ id }) => id));
-  expect(ids.has("store.safe-upgrade")).toBe(false);
-  for (const verb of ["preview", "apply", "activate", "retire", "abort"]) {
-    expect(ids.has(`store.execution.${verb}`)).toBe(false);
-  }
-  expect(ids.has("store.execution.restore-preview")).toBe(true);
-  expect(ids.has("store.execution.restore")).toBe(true);
-  expect(ids.has("store.execution.export")).toBe(true);
-});
-
-test("a retired execution generation refuses before mutation and keeps its rows in place", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-retired-generation-"));
-  try {
-    identify(root);
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    const storePath = join(harness, "store.db");
-    const initialized = await initializeStore({ harnessDir: harness, checkoutRoot: root });
-    initialized.db.prepare(
-      "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, " +
-        "identity_key) values ('I-000001', '_default', 'Retired generation finding', 'bug', 'high', 'open', 'i', 'a', ?, ?, " +
-        "'retired-key')",
-    ).run("2026-10-04T00:00:00.000Z", "2026-10-04T00:00:00.000Z");
-    // see docs/specs/architecture/store-authority.md — an earlier generation
-    // recorded its own name at version 1; that name is the discriminator this
-    // build refuses, and no migration of the retired ladder is replayed.
-    initialized.db.prepare("update schema_version set name = 'issue-core' where version = 1").run();
-    initialized.close();
-
-    const snapshot = (): { schemaName: string; issues: unknown[]; bytes: Buffer } => {
-      const db = new DatabaseSync(storePath);
-      try {
-        const row = db.prepare("select name from schema_version where version = 1").get() as { name?: string } | undefined;
-        return {
-          schemaName: row?.name ?? "",
-          issues: db.prepare("select id, title, disposition from issues order by id").all(),
-          bytes: readFileSync(storePath),
-        };
-      } finally {
-        db.close();
-      }
-    };
-    const before = snapshot();
-    expect(before).toMatchObject({ schemaName: "issue-core" });
-    expect(before.issues).toHaveLength(1);
-
-    const refused = await executeCommand("store.upgrade", { harness, operator: "fixture-operator" }, invocation(root));
-    expect(refused).toMatchObject({ status: "refused", code: "store.schema-unsupported", exitCode: 1 });
-    if (refused.status !== "refused") throw new Error("expected the retired-generation refusal");
-    // see docs/specs/architecture/store-authority.md — the held issue rows are
-    // the only copy of that collaboration state, so the recovery names the
-    // handoff and never an impossible execution-schema upgrade.
-    const recovery = recoveryOf(refused);
-    expect(recovery).toContain("exist only in this file");
-    expect(recovery).not.toContain("Upgrade the harness");
-    expect(snapshot()).toEqual(before);
-    expect(existsSync(resolveCollaborationLocation({ harnessDir: harness, checkoutRoot: root }).dbPath)).toBe(false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+test("default registration exposes no execution recovery verb", () => {
+  const ids = getCommandDefinitions().map(({ id }) => id);
+  expect(ids).not.toContain("store.safe-upgrade");
+  // see docs/specs/architecture/store-authority.md
+  // The staged protocol faces and the independent restore/export trio all went:
+  // execution state is disposable, so no verb recovers it.
+  // see docs/specs/architecture/store-authority.md
+  expect(ids.filter((id) => id.startsWith("store.execution."))).toEqual([]);
 });
 
 test("a report destination is create-only: an existing file is never truncated, even by the read-only plan verb", async () => {
@@ -788,6 +610,47 @@ function writeV1Lane(root: string): string {
   return location.dbPath;
 }
 
+/**
+ * see docs/specs/architecture/store-authority.md
+ *
+ * The collaboration tables a pre-cutover COMBINED source carried beside the
+ * execution schema (the previous generation's base schema). The active-only
+ * base schema no longer creates them, so a synthetic combined source states
+ * them explicitly.
+ */
+function addCombinedSourceTables(db: { exec(sql: string): void }): void {
+  db.exec(`
+create table issues(
+  id text primary key,
+  project_id text not null,
+  title text not null,
+  kind text not null,
+  severity text not null,
+  disposition text not null default 'open',
+  impact text not null,
+  acceptance text not null,
+  created_at text not null,
+  updated_at text not null,
+  revision integer not null default 1,
+  provider text not null default 'local',
+  external_id text,
+  url text,
+  identity_key text not null unique,
+  milestone_id text
+);
+create table sync_runs(
+  binding_id text not null,
+  direction text not null,
+  run_id text not null,
+  holder_pid integer not null,
+  holder_host text not null,
+  started_at text not null,
+  reason text not null,
+  primary key (binding_id, direction)
+);
+`);
+}
+
 test("store.upgrade advances an admitted v1 collaboration lane and replays without losing history", async () => {
   const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-v1-lane-"));
   try {
@@ -807,7 +670,7 @@ test("store.upgrade advances an admitted v1 collaboration lane and replays witho
     // see packages/engine/src/collaboration-store.ts — the admitted v1 lane is advanced to this build's lane
     // version and its one issue is backfilled, so the receipt names the real source generation.
     expect(first.data).toMatchObject({
-      verdict: "upgraded",
+      authorityState: "active",
       collaboration: {
         version: 1, fromVersion: 1, toVersion: LANE_CURRENT_VERSION, issuesBackfilled: 1,
         storeId: "v1-store", epoch: 1,
@@ -843,6 +706,46 @@ function v1LaneState(dbPath: string): { versions: number[]; issueRef: boolean; i
     db.close();
   }
 }
+
+test("store.upgrade returns from the admitted lane without opening an unsupported execution store", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-lane-only-"));
+  try {
+    identify(root);
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    const initialized = await executeCommand("store.init", { harness }, invocation(root));
+    expect(initialized.status).toBe("ok");
+
+    // An execution generation this build refuses, beside the admitted lane. see packages/engine/src/store-db.ts
+    const rawPath = join(harness, "store.db");
+    const tamper = new DatabaseSync(rawPath);
+    try {
+      tamper.prepare("update schema_version set name = 'issue-core' where version = 1").run();
+    } finally {
+      tamper.close();
+    }
+    await expect(openStore({ harnessDir: harness }, "read")).rejects.toMatchObject({ code: "store.schema-unsupported" });
+
+    const upgraded = await executeCommand("store.upgrade", { harness, operator: "fixture-operator" }, invocation(root));
+    expect(upgraded).toMatchObject({ status: "ok", code: "store.upgrade.ok" });
+    if (upgraded.status !== "ok") throw new Error(JSON.stringify(upgraded));
+    expect(upgraded.data).toMatchObject({
+      authorityState: "active",
+      collaboration: { version: 1, fromVersion: LANE_CURRENT_VERSION, toVersion: LANE_CURRENT_VERSION },
+    });
+
+    // The refused execution store was never opened, repaired or rewritten. see packages/commands/src/families/store.ts
+    const after = new DatabaseSync(rawPath);
+    try {
+      expect(after.prepare("select name from schema_version where version = 1").get()).toEqual({ name: "issue-core" });
+      expect(after.prepare("select count(*) as n from schema_version").get()).toEqual({ n: 1 });
+    } finally {
+      after.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("store.upgrade refuses a v1 lane this checkout is not bound to and leaves it untouched", async () => {
   const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-stale-binding-"));
@@ -940,34 +843,6 @@ test("store.init names the executable adopt recovery for a replacement checkout 
   }
 });
 
-test("store.upgrade refuses an invalid attestation before the collaboration lane is upgraded", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-attestation-"));
-  try {
-    identify(root);
-    const harness = join(root, ".mstar");
-    mkdirSync(harness, { recursive: true });
-    const dbPath = writeV1Lane(root);
-    const untouched = { versions: [1], issueRef: false, issues: 1 };
-    expect(v1LaneState(dbPath)).toEqual(untouched);
-    const attestationPath = join(root, "invalid-attestation.json");
-    writeFileSync(attestationPath, JSON.stringify({ version: 1, attestedAt: "2026-10-04T04:00:00Z" }));
-    const definition = getStoreCommandDefinitions().find(({ id }) => id === "store.upgrade");
-    if (definition === undefined) throw new Error("missing store.upgrade definition");
-
-    const refused = await definition.execute(
-      definition.input.parse({ harness, operator: "fixture-operator", attestation: attestationPath }),
-      invocation(root),
-    );
-
-    expect(refused.status, refused.status !== "ok" ? JSON.stringify(refused) : "").toBe("refused");
-    if (refused.status === "ok" || refused.status === "usage") throw new Error("expected the upgrade to refuse");
-    expect(refused.code).toBe("store.attestation-invalid");
-    expect(v1LaneState(dbPath)).toEqual(untouched);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test("store.upgrade refuses a collaboration lane that is not ACTIVE before any write", async () => {
   const root = mkdtempSync(join(tmpdir(), "mstar-store-upgrade-lane-state-"));
   try {
@@ -1001,6 +876,7 @@ test("store.upgrade refuses a combined source at the cutover gate without advanc
     const harness = join(root, ".mstar");
     mkdirSync(harness, { recursive: true });
     const initialized = await initializeStore({ harnessDir: harness, checkoutRoot: root });
+    addCombinedSourceTables(initialized.db);
     initialized.db
       .prepare(
         "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, " +
@@ -1017,8 +893,7 @@ test("store.upgrade refuses a combined source at the cutover gate without advanc
     expect(refused).toMatchObject({ status: "refused", code: "collaboration.cutover-required", exitCode: 1 });
     if (refused.status !== "refused") throw new Error("expected the cutover refusal");
     // see docs/specs/architecture/store-authority.md — a combined source is
-    // redirected to the reviewed cutover before any execution-schema write.
-    expect(refused.message).toContain("The execution store was not advanced");
+    // redirected to the reviewed cutover, and nothing is written.
     expect(refused.message).toContain("store collaboration plan");
 
     const store = await openStore({ harnessDir: harness }, "read");
@@ -1041,6 +916,7 @@ test("store.upgrade refuses a combined source that holds an open mirror run and 
     const harness = join(root, ".mstar");
     mkdirSync(harness, { recursive: true });
     const initialized = await initializeStore({ harnessDir: harness, checkoutRoot: root });
+    addCombinedSourceTables(initialized.db);
     initialized.db
       .prepare(
         "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, " +
@@ -1140,6 +1016,159 @@ test("store.upgrade keeps a non-combined store's execution rows and demands no a
     // see packages/engine/src/store-db.ts — the base schema performs no claim
     // settlement, so retained execution rows need no attestation and survive.
     expect(await executionRows()).toEqual(before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a staged discard whose published handle cannot be opened keeps the discard recovery", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-handle-"));
+  try {
+    identify(root);
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    // see docs/specs/architecture/store-authority.md
+    // An execution-only legacy input routes the discard through the fresh staged
+    // bootstrap, the entry whose published handle this case contends.
+    writeFileSync(join(harness, "status.json"), '{"version":2}\n');
+    const storePath = join(harness, "store.db");
+    // see docs/specs/architecture/store-authority.md
+    // REAL contention, no injected fault: the rival takes the published store's
+    // write lock the moment the canonical name appears, so the creator's own
+    // reopen runs the native driver's busy path.
+    const competitorDone = Promise.withResolvers<void>();
+    const competitor = (async () => {
+      for (let turn = 0; turn < 200000 && !existsSync(storePath); turn++) await Promise.resolve();
+      if (!existsSync(storePath)) return;
+      const rival = new DatabaseSync(storePath);
+      try {
+        rival.exec("begin immediate");
+        await competitorDone.promise;
+        rival.exec("rollback");
+      } finally {
+        rival.close();
+      }
+    })();
+    const refused = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root)).finally(() => {
+      competitorDone.resolve();
+    });
+    await competitor;
+    expect(refused).toMatchObject({ status: "refused", code: "store.created-handle-failed", exitCode: 1 });
+    if (refused.status === "ok" || refused.status === "usage") throw new Error(`expected a refusal, got ${refused.status}`);
+    const recovery = typeof refused.details?.recovery === "string" ? refused.details.recovery : "";
+    // see docs/specs/architecture/store-authority.md
+    // The staged discard continuation, never the plain-ACTIVE one.
+    expect(recovery).toContain("mstar store init --discard-legacy");
+    expect(recovery).not.toContain("mstar status validate");
+    // see docs/specs/architecture/store-authority.md
+    // The published staged store is the state that continuation resumes.
+    const staged = await openStore({ harnessDir: harness }, "read");
+    try {
+      expect(
+        staged.db.prepare("select authority_state, legacy_input_retirement from store_meta where id = 1").get(),
+      ).toEqual({ authority_state: "staged", legacy_input_retirement: "started" });
+    } finally {
+      staged.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("store init --discard-legacy surfaces a prior-generation refusal with its retention recovery", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-old-generation-"));
+  try {
+    identify(root);
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    const initialized = await initializeStore({ harnessDir: harness, checkoutRoot: root });
+    addCombinedSourceTables(initialized.db);
+    initialized.db
+      .prepare(
+        "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, " +
+          "identity_key) values ('I-000001', '_default', 'Held finding', 'bug', 'high', 'open', 'i', 'a', ?, ?, 'held-key')",
+      )
+      .run("2026-11-21T00:00:00.000Z", "2026-11-21T00:00:00.000Z");
+    initialized.db.prepare("update schema_version set name = 'execution-base' where version = 1").run();
+    initialized.close();
+
+    const refused = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    // see docs/specs/architecture/store-authority.md
+    // The typed generation refusal is preserved, not flattened into the gate.
+    expect(refused).toMatchObject({ status: "refused", code: "store.schema-unsupported", exitCode: 1 });
+    if (refused.status === "ok" || refused.status === "usage") throw new Error(`expected a refusal, got ${refused.status}`);
+    expect(refused.message).toContain("execution-base-active-only");
+    const recovery = typeof refused.details?.recovery === "string" ? refused.details.recovery : "";
+    // see docs/specs/architecture/store-authority.md
+    // The refusal keeps the retention/handoff fact of the rows only this file holds.
+    expect(recovery).toContain("exist only in this file");
+    expect(refused.details?.reason).toBeUndefined();
+
+    // see docs/specs/architecture/store-authority.md
+    // Nothing was mutated: same recorded generation, same held rows, no lane.
+    const raw = new DatabaseSync(join(harness, "store.db"));
+    try {
+      expect(raw.prepare("select name from schema_version where version = 1").get()).toEqual({ name: "execution-base" });
+      expect(raw.prepare("select count(*) as n from issues").get()).toEqual({ n: 1 });
+    } finally {
+      raw.close();
+    }
+    expect(existsSync(resolveCollaborationLocation({ harnessDir: harness, checkoutRoot: root }).dbPath)).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/** see docs/specs/architecture/store-authority.md - whether this descriptor names a directory (the barrier's own target). */
+function namesDirectory(fd: number): boolean {
+  try {
+    return nodeFs.fstatSync(fd).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+test("a staged discard whose directory barrier fails keeps the discard recovery", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-barrier-"));
+  try {
+    identify(root);
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    writeFileSync(join(harness, "status.json"), '{"version":2}\n');
+    const storePath = join(harness, "store.db");
+    // see docs/specs/architecture/store-authority.md
+    // Fail only the barrier that publishes the store, so the collaboration lane
+    // this discard creates first is unaffected.
+    const realFsync = nodeFs.fsyncSync;
+    const spy = spyOn(nodeFs, "fsyncSync").mockImplementation(((fd: number) => {
+      if (existsSync(storePath) && namesDirectory(fd)) {
+        throw Object.assign(new Error("simulated directory fsync failure"), { code: "EIO" });
+      }
+      return realFsync(fd);
+    }) as never);
+    let refused: CommandEnvelope;
+    try {
+      refused = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(refused).toMatchObject({ status: "refused", code: "store.publication-barrier-failed", exitCode: 1 });
+    if (refused.status === "ok" || refused.status === "usage") throw new Error(`expected a refusal, got ${refused.status}`);
+    const recovery = typeof refused.details?.recovery === "string" ? refused.details.recovery : "";
+    // see docs/specs/architecture/store-authority.md
+    // The structured discard continuation, never the plain-ACTIVE one.
+    expect(recovery).toContain("mstar store init --discard-legacy");
+    expect(recovery).not.toContain("mstar status validate");
+    // see docs/specs/architecture/store-authority.md
+    // The published staged store is the state that continuation resumes.
+    const staged = await openStore({ harnessDir: harness }, "read");
+    try {
+      expect(
+        staged.db.prepare("select authority_state, legacy_input_retirement from store_meta where id = 1").get(),
+      ).toEqual({ authority_state: "staged", legacy_input_retirement: "started" });
+    } finally {
+      staged.close();
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

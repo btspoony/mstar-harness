@@ -258,7 +258,9 @@ test("legacy authority refusal names the supported status recovery", async () =>
   expectAdoptionRefusal(
     refused,
     "[execution.not-active] the execution authority is legacy; terminal adoption requires an active authority. " +
-      "Activate the legacy authority with `mstar store upgrade --operator <name>`.",
+      "Execution state is never imported: recover work items from Git and collaboration, then initialize a fresh " +
+      "execution store (`mstar harness scaffold` then `mstar store init`); a store written by another build is " +
+      "refused, never upgraded.",
     "mstar status validate.",
   );
 });
