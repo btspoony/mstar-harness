@@ -141,7 +141,22 @@ describe("a receipt is evidence only for the store it describes", () => {
     await fresh(context);
     const receipt = await receiptOf(context);
     editStore(context, (db) => {
+      // see docs/specs/architecture/store-authority.md
+      // The active-only schema carries no issue table, so the fixture states the
+      // historical combined-source shape this coverage rule was written for.
       db.exec(`
+create table issues(
+  id text primary key,
+  project_id text not null,
+  title text not null,
+  kind text not null,
+  severity text not null,
+  impact text not null,
+  acceptance text not null,
+  created_at text not null,
+  updated_at text not null,
+  identity_key text not null unique
+);
 insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key)
   values ('I-000001', 'p', 'after the point', 'bug', 'high', 'i', 'a', 'now', 'now', 'after-point');
 `);
@@ -415,8 +430,8 @@ describe("pair backup and collaboration restore", () => {
     const { context, location } = await pairFixture("pair-restore-");
     const out = join(context.harnessDir, "archived", "pair.json");
     const receipt: RepositoryBackupReceipt = await backupRepositoryStores(context, { out });
-    expect(receipt.execution.schemaVersion).toBe(1);
     expect(receipt.collaboration.authority.state).toBe("active");
+    expect(existsSync(`${out}.execution.db`)).toBe(false);
     const before = await laneSnapshot(location);
     expect(before.projects).toEqual([{ project_id: "pair-project" }]);
     expect(before.issues).toEqual([{ title: "Pair issue" }]);
@@ -495,7 +510,7 @@ describe("pair generation stability", () => {
     const refusal = await withTimeout(backingUp, "pair backup never left its copy window");
 
     expect(refusal).toMatchObject({ code: "collaboration.backup-incomplete" });
-    expect((refusal as Error).message).toContain("moved while the pair was copied");
+    expect((refusal as Error).message).toContain("moved while the image was copied");
     expect(existsSync(out)).toBe(false);
     expect(existsSync(`${out}.execution.db`)).toBe(false);
     expect(existsSync(`${out}.collaboration.db`)).toBe(false);

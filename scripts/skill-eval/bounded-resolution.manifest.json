@@ -1308,15 +1308,6 @@
       "store.retire": {
         "excluded": "requires an activated issue/catalog migration"
       },
-      "store.execution.restore-preview": {
-        "excluded": "requires a standalone store backup fixture; covered by targeted command tests"
-      },
-      "store.execution.restore": {
-        "excluded": "requires a standalone backup image and operator authorization; covered by targeted command tests"
-      },
-      "store.execution.export": {
-        "excluded": "reports live execution state; covered by targeted command tests"
-      },
       "sdd.workspace": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },

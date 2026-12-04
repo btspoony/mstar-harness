@@ -101,8 +101,8 @@ function fixtureStore(prefix: string): Fixture {
   mkdirSync(path.join(harness, "plans"), { recursive: true });
   const planFile = path.join(harness, "plans", "p-walk.md");
   writeFileSync(planFile, planFrontMatter("p-walk", "# Walk plan\n\nbody\n"));
-  const upgraded = envelope(runCli(["store", "upgrade", "--harness", harness, "--operator", "walkthrough"], scratch).stdout);
-  if (upgraded.status !== "ok") throw new Error(`fixture store upgrade refused: ${upgraded.code}`);
+  const upgraded = envelope(runCli(["store", "init", "--harness", harness], scratch).stdout);
+  if (upgraded.status !== "ok") throw new Error(`fixture store init refused: ${upgraded.code}`);
   return { root, scratch, harness, planFile };
 }
 
@@ -159,7 +159,7 @@ describe("#324 fixture discovery walkthrough", () => {
     const plansDir = path.join(harnessDir, "plans");
     mkdirSync(plansDir, { recursive: true });
     writeFileSync(path.join(plansDir, "p-walk.md"), planFrontMatter("p-walk", "# Walk plan\n\nbody\n"));
-    const upgraded = envelope(cli(["store", "upgrade", "--harness", harnessDir, "--operator", "walkthrough"], scratch).stdout);
+    const upgraded = envelope(cli(["store", "init", "--harness", harnessDir], scratch).stdout);
     expect(upgraded.status).toBe("ok");
     expect(upgraded.data).toMatchObject({ authorityState: "active" });
 
@@ -268,7 +268,7 @@ describe("#324 fixture discovery walkthrough", () => {
     mkdirSync(path.join(wrongHarness, "plans"), { recursive: true });
     writeFileSync(path.join(wrongHarness, "plans", "p-walk.md"), planFrontMatter("p-walk", "# Walk plan\n\nbody\n"));
     try {
-      expect(envelope(cli(["store", "upgrade", "--harness", wrongHarness, "--operator", "walkthrough"], wrongScratch).stdout).status).toBe("ok");
+      expect(envelope(cli(["store", "init", "--harness", wrongHarness], wrongScratch).stdout).status).toBe("ok");
       const read = envelope(cli(["status", "validate"], wrongFixture).stdout);
       const rootToken = read.data.token as string;
       expect(
@@ -350,7 +350,7 @@ describe("#324 fixture discovery walkthrough", () => {
     mkdirSync(path.join(legacyHarness, "plans"), { recursive: true });
     writeFileSync(path.join(legacyHarness, "plans", "p-legacy.md"), planFrontMatter("p-legacy", "# Legacy plan\n\nbody\n"));
     try {
-      expect(envelope(cli(["store", "upgrade", "--harness", legacyHarness, "--operator", "walkthrough"], legacyScratch).stdout).status).toBe("ok");
+      expect(envelope(cli(["store", "init", "--harness", legacyHarness], legacyScratch).stdout).status).toBe("ok");
       const read = envelope(cli(["status", "validate"], legacyFixture).stdout);
       const rootToken = read.data.token as string;
       expect(

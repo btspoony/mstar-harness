@@ -28,7 +28,6 @@ export { getIssueCommandDefinitions } from "./families/issue.js";
 export { getIssueSyncCommandDefinitions } from "./families/issue-sync.js";
 export { getPlanboardCommandDefinitions } from "./families/planboard.js";
 export { getStoreCommandDefinitions } from "./families/store.js";
-export { getExecutionCommandDefinitions } from "./families/execution.js";
 export { getSddCommandDefinitions } from "./families/sdd.js";
 export { getCommandSchemas, getPayloadSchema, getSchemaCommandDefinitions } from "./families/schema.js";
 export { getValidationCommandDefinitions } from "./families/validation.js";

@@ -308,6 +308,43 @@ async function laneMeta(context: StoreContext): Promise<{ authority_state: strin
   return { authority_state: row.authority_state, revision: row.revision };
 }
 
+/**
+ * see docs/specs/architecture/collaboration-authority.md
+ *
+ * The historical combined-source tables a pre-cutover store carried. The
+ * active-only base schema no longer creates them, so a fixture that models a
+ * combined source states them explicitly.
+ */
+function addHistoricalCombinedSourceTables(db: { exec(sql: string): void }): void {
+  db.exec(`
+create table if not exists issues(
+  id text primary key,
+  project_id text not null,
+  title text not null,
+  kind text not null,
+  severity text not null,
+  impact text not null,
+  acceptance text not null,
+  created_at text not null,
+  updated_at text not null,
+  identity_key text not null unique
+);
+create table if not exists collaboration_cutover(
+  id integer primary key check (id = 1),
+  manifest_id text not null,
+  manifest_digest text not null,
+  source_store_id text not null,
+  source_epoch integer not null,
+  source_schema_version integer not null,
+  source_revision integer not null,
+  target_store_id text not null,
+  target_epoch integer not null,
+  backup_path text not null,
+  fenced_at text not null
+);
+`);
+}
+
 async function stageTwoAuthority(context: StoreContext): Promise<void> {
   (await initializeStore(context)).close();
   const location = laneLocation(context);
@@ -472,6 +509,7 @@ describe("store-migrate apply", () => {
     const { context, manifest } = await createStagedApplyFixture("active-guard-");
     const combined = await openStore(context, "write");
     try {
+      addHistoricalCombinedSourceTables(combined.db);
       combined.db
         .prepare(
           "insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key) " +
@@ -528,6 +566,7 @@ describe("store-migrate apply", () => {
     const manifest = await planStoreMigration(context);
     const handle = await openStore(context, "write");
     try {
+      addHistoricalCombinedSourceTables(handle.db);
       handle.db
         .prepare(
           "insert into collaboration_cutover(id, manifest_id, manifest_digest, source_store_id, source_epoch, source_schema_version, " +

@@ -1,11 +1,13 @@
 # ADR: The document catalog is execution state; remote collaboration owns issues, milestones and project identity only
 Status: implemented — the catalog tables are authoritative in the execution store in every mode, registration is one execution transaction, and `remote` project writes no longer carry document rows.
+Archived: 2026-12-04 — superseded by 2026-12-03-git-collaboration-authority-disposable-execution.md
+Superseded-by: 2026-12-03-git-collaboration-authority-disposable-execution.md
 Date: 2026-12-02
 Scope: catalog home, project identity, execution-verb dependency on the collaboration database, and registration commit shape.
 
 ## Problem
 
-The [collaboration authority split](2026-11-21-collaboration-state-authority.md) left the document catalog (`iteration`, `plan`, `document` and `project` entities, their links and the catalog operation journal) inside the per-repository `collaboration.db`. Every execution verb that needed a catalog fact therefore read across two files, and registering a workflow or an iteration wrote both: workflow rows in `store.db`, the catalog delta in `collaboration.db`. Under `remote` the catalog had no writable authority at all, because the provider journal owned it.
+The [collaboration authority split](../../implemented/architecture/2026-11-21-collaboration-state-authority.md) left the document catalog (`iteration`, `plan`, `document` and `project` entities, their links and the catalog operation journal) inside the per-repository `collaboration.db`. Every execution verb that needed a catalog fact therefore read across two files, and registering a workflow or an iteration wrote both: workflow rows in `store.db`, the catalog delta in `collaboration.db`. Under `remote` the catalog had no writable authority at all, because the provider journal owned it.
 
 Three defects followed, and each was caused by the home rather than by the code that tripped over it:
 
@@ -39,7 +41,7 @@ Rules that follow:
 
 **Legacy journal rows keep their settlement.** `catalog reconcile` and `catalog purge-registration` remain only to settle `catalog_operations` rows an earlier release left `prepared` or `execution-written`; registration itself writes no journal row.
 
-This amends the [collaboration authority decision](2026-11-21-collaboration-state-authority.md) in place: that record's other decisions stand.
+This amends the [collaboration authority decision](../../implemented/architecture/2026-11-21-collaboration-state-authority.md) in place: that record's other decisions stand.
 
 ## Alternatives considered
 
@@ -61,5 +63,5 @@ This amends the [collaboration authority decision](2026-11-21-collaboration-stat
 - **Backup and restore speak the same home.** Execution images count the three catalog tables and restore verifies them; a collaboration-only image from before the move that carries catalog rows or journal refuses `collaboration.restore-legacy-catalog`, and the recovery is to restore the pair and run `store upgrade`.
 - **A combined-store cutover no longer stages catalog rows.** The catalog stays in the source execution store and becomes authoritative there; a manifest staged by an earlier release is refused by its counts.
 - **A few earlier-release surfaces survive as read-only evidence.** Legacy composite rows are archived and exported with the execution store; a stored remote request or receipt that carries catalog arrays still parses. Nothing writes those shapes, and no runtime path serves them as a contract.
-- **The remaining composites are the ones that must exist.** `residual-add`, `residual-close` and each `issue-move` phase write issues, which is collaboration; they keep their durable intent and separately confirmed effect under the [collaboration authority decision](2026-11-21-collaboration-state-authority.md).
+- **The remaining composites are the ones that must exist.** `residual-add`, `residual-close` and each `issue-move` phase write issues, which is collaboration; they keep their durable intent and separately confirmed effect under the [collaboration authority decision](../../implemented/architecture/2026-11-21-collaboration-state-authority.md).
 - **`catalog reconcile` and `catalog purge-registration` are removable** once no earlier-release journal row can exist.

@@ -1,5 +1,6 @@
 /**
- * Execution routing — the ACTIVE-only read authority and its refusals.
+ * see packages/engine/src/store-read.ts — execution routing, the ACTIVE-only
+ * read authority and its refusals.
  *
  * Authority: primary spec §4.3/§5 on the landed execution authority. Issue #428
  * retired the pre-activation FILE route, so the discrimination this suite
@@ -10,10 +11,11 @@
  *   / `readExecutionSource` from the execution DB;
  * - a store that is ABSENT refuses `store.not-initialized` with the TWO-path
  *   bootstrap recovery (`mstar harness scaffold` + `mstar store init` for a
- *   genuinely empty workspace, or `mstar store upgrade` for a workspace holding
- *   historical file state) — never leftover JSON;
+ *   genuinely empty workspace, or `mstar store init --discard-legacy` for a
+ *   workspace holding historical file state) — never leftover JSON;
  * - a store that is PRESENT but not ACTIVE (`legacy`/`staged`) refuses
- *   `execution.not-active` naming `mstar store upgrade`;
+ *   `execution.not-active`: a staged authority names its reviewed activation,
+ *   and a legacy one names Git/collaboration recovery plus a fresh store;
  * - a store that EXISTS and cannot be read refuses through its own frozen
  *   `store.*` code (`store.corrupt` / `store.busy`) instead of degrading;
  * - the read-only MIGRATION importer entry points stay reachable, so a workspace
@@ -34,7 +36,6 @@ import { initializeExecutionAuthority, readExecutionState } from "./execution-st
 import { captureProjectionSources } from "./projection.js";
 import { backupStore, ensureCollaborationAuthority } from "./store-activation.js";
 import { initializeStore, openStore, type StoreContext } from "./store-db.js";
-import { upgradeStoreMinimal } from "./store-upgrade-minimal.js";
 import {
   queryDashboard,
   readExecutionSource,
@@ -136,12 +137,12 @@ describe("execution-route \u2014 every non-ACTIVE store is a typed refusal with 
       expect(refusal.code).toBe("store.not-initialized");
       expect(refusal.message).toContain("mstar harness scaffold");
       expect(refusal.message).toContain("mstar store init");
-      expect(refusal.message).toContain("mstar store upgrade");
+      expect(refusal.message).toContain("mstar store init --discard-legacy");
       expect(refusal.message).toContain("pre-activation file route is retired");
     }
   });
 
-  test("a PRESENT but non-ACTIVE store refuses execution.not-active naming `mstar store upgrade`", async () => {
+  test("a PRESENT but non-ACTIVE store refuses execution.not-active naming its activation or fresh-store recovery", async () => {
     for (const state of ["legacy", "staged"] as const) {
       const fx = tracked(workspace(`exec-route-${state}-`));
       await activeStore(fx);
@@ -155,11 +156,25 @@ describe("execution-route \u2014 every non-ACTIVE store is a typed refusal with 
         const refusal = await refusalOf(run);
         expect(refusal.code).toBe("execution.not-active");
         expect(refusal.message).toContain(state);
-        expect(refusal.message).toContain("mstar store upgrade");
+        expect(refusal.message).toContain(state === "staged" ? "mstar store activate --manifest" : "fresh execution store");
         expect(refusal.message).toContain("pre-activation file route is retired");
       }
       // The DB adapter keeps its own authority-state vocabulary.
       expect(await refusalOf(() => readExecutionAuthority(fx.context))).toMatchObject({ code: "execution.not-active" });
+    }
+  });
+
+  test("a staged store from --discard-legacy names the discard retry, never the register activation", async () => {
+    const fx = tracked(workspace("exec-route-staged-discard-"));
+    (await initializeStore(fx.context, { authorityState: "staged", legacyInputRetirement: "started" })).close();
+    for (const { run, code } of [
+      { run: () => resolveCurrentAuthority(fx.context), code: "execution.not-active" },
+      { run: () => readExecutionSource(fx.context), code: "execution.not-active" },
+    ]) {
+      const refusal = await refusalOf(run);
+      expect(refusal.code).toBe(code);
+      expect(refusal.message).toContain("mstar store init --discard-legacy");
+      expect(refusal.message).not.toContain("mstar store activate --manifest");
     }
   });
 
@@ -201,53 +216,6 @@ describe("execution-route \u2014 every non-ACTIVE store is a typed refusal with 
     }
     // Two real bounded waits at the published 5000ms default.
   }, 30_000);
-});
-
-describe("execution-route \u2014 the migration importer entry points stay reachable", () => {
-  test("a staged store is upgraded in place and then answers the ACTIVE route", async () => {
-    const fx = tracked(workspace("exec-route-migrate-"));
-    await activeStore(fx);
-    await setAuthorityState(fx, "staged");
-    expect(await refusalOf(() => readExecutionSource(fx.context))).toMatchObject({ code: "execution.not-active" });
-
-    // `store upgrade` is the one supported recovery the refusal names: it flips
-    // the recorded authority back to ACTIVE and the same read then answers.
-    const upgraded = await upgradeStoreMinimal({ context: fx.context, operator: "fixture-operator", operationId: "route-upgrade" });
-    expect(upgraded.authorityState).toBe("active");
-    const handle = await openStore(fx.context, "read");
-    try {
-      expect(handle.execution?.authorityState).toBe("active");
-    } finally {
-      handle.close();
-    }
-    expect(await resolveExecutionReadRoute(fx.context)).toBe("execution");
-  });
-
-  test("a workspace holding historical file state activates through the importer", async () => {
-    const fx = tracked(workspace("exec-route-import-"));
-    // A harness root that predates the store: recognizable historical bytes are
-    // present, no store.db exists, and the importer is the supported path.
-    writeFileSync(
-      join(fx.harnessDir, "status.json"),
-      `${JSON.stringify({ version: 2, updated_at: "2026-09-01", workflows: [] }, null, 2)}\n`,
-    );
-    const bootstrapRefusal = await refusalOf(() => readExecutionSource(fx.context));
-    expect(bootstrapRefusal.code).toBe("store.not-initialized");
-    expect(bootstrapRefusal.message).toContain("mstar store upgrade");
-
-    // The empty-workspace route correctly REFUSES a non-empty historical
-    // surface — which is exactly why the absent-store refusal must name the
-    // importer as the second recovery path.
-    expect(await refusalOf(() => initializeExecutionAuthority(fx.context))).toMatchObject({ code: "execution.not-empty" });
-    await ensureCollaborationAuthority(fx.context);
-    const imported = await upgradeStoreMinimal({ context: fx.context, operator: "fixture-operator", operationId: "route-import" });
-    expect(imported.authorityState).toBe("active");
-    const state = await readExecutionState(fx.context);
-    expect(state.data.workflows).toEqual([]);
-    // The importer reads historical bytes as SOURCES and never deletes them.
-    expect(existsSync(join(fx.harnessDir, "status.json"))).toBe(true);
-    expect(await resolveExecutionReadRoute(fx.context)).toBe("execution");
-  });
 
   test("the projection capture uses the ACTIVE graph, and refuses a store that is not ACTIVE", async () => {
     const fx = tracked(workspace("exec-route-projection-"));

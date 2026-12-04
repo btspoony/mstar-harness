@@ -23,7 +23,7 @@ Bootstrap todos `harness-init` / `mirror-plan` / `spec-register` (emit first, in
 
 Use `mstar workflow register` to create store.db registry/workflow/plan rows and declare delivery kind; use `mstar plan prepare` for the prepared Assignment and frozen inputs. Read registration through `mstar status validate` / `mstar plan show`. Required fields and tokens follow the producer's `--help` and `mstar-artifacts`; do not hand-write JSON templates.
 
-A control root with no ACTIVE store has no execution authority: create one with `mstar harness scaffold` + `mstar store init` (or `mstar store upgrade` to import historical file state), or track the work in conversation (no-plan mode). Commit tracked results when applicable (`AGENTS.md`, knowledge, specs); process artifacts remain gitignored per `mstar-conventions`.
+A control root with no ACTIVE store has no execution authority: create one with `mstar harness scaffold` + `mstar store init` (or `mstar store init --discard-legacy` to retire execution-era files that still sit at the harness root), or track the work in conversation (no-plan mode). Commit tracked results when applicable (`AGENTS.md`, knowledge, specs); process artifacts remain gitignored per `mstar-conventions`.
 
 ### `mirror-plan` minimum content
 
@@ -64,7 +64,7 @@ Use this structure in CreatePlan `plan` markdown; mirror the same sections into 
 
 ### Bootstrap (fixed prefix — complete before implement)
 
-1. harness-init — initialize harness directories and process-artifact gitignore (`mstar harness scaffold`), then create/activate the store (`mstar store init`, or `mstar store upgrade` for historical file state)
+1. harness-init — initialize harness directories and process-artifact gitignore (`mstar harness scaffold`), then create/activate the store (`mstar store init`, or `mstar store init --discard-legacy` to retire leftover execution-era files first)
 2. mirror-plan — write .mstar/plans/<plan-id>-<short-name>.md
 3. spec-register — register workflow/plan rows through the authorized engine producer; the plan document already exists, because registration reads it
 

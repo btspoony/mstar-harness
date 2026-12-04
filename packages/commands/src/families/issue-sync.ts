@@ -161,7 +161,7 @@ const RECOVERY: Record<string, string> = {
   "collaboration.stale-binding":
     "The project binding or the repository's .mstarc changed after this command read it, or the run it names was opened under a different binding. Nothing was written. Re-run the same issue-sync verb: `pending` opens a run under the binding in force. A run a rebind superseded is retired with `mstar issue-sync apply --project <project-id> --results <file|-> --take-run` and an empty result list.",
   "store.not-active":
-    "Activate the store first: `mstar store upgrade --operator <name>`, then re-run.",
+    "Activate the store first: `mstar harness scaffold` then `mstar store init` (add `--discard-legacy` to retire file-era inputs), then re-run.",
   "store.not-initialized":
     "Create the store first: `mstar harness scaffold` then `mstar store init`; retrying cannot create it.",
   usage: "Run `mstar issue-sync <verb> --help` for the accepted flags and payload shapes.",

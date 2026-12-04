@@ -30,7 +30,7 @@ Every page follows the same sections in order — `Scope`, `Current state`, `Inv
 - **Decisions outlive plans → ADR.** A decision whose rationale must survive the plan or PR that produced it goes to `docs/adr/`, not into these pages; a spec states the resulting current behavior and may link the ADR.
 - **No plan text.** These pages contain no acceptance criteria, local plan/iteration identifiers, merge references, or harness-internal process paths.
 - **English, tracked.** Documents are English Markdown, Git-tracked.
-- **Git is the document authority.** Documents are discovered from the configured roots; there is no registration step, catalog row, or README row obligation, and tables in these pages — including this one — are prose navigation, never registries.
+- **Four authority lanes, one owner each.** Git owns documents — discovered from the configured roots, with no registration step, catalog row, or README row obligation. Collaboration (or the bound provider under `remote`) owns issues, milestones and project identity. `{HARNESS_DIR}/planboard.md` is the short-term pointer queue with no status authority. The execution store owns only the active working set and is disposable after promotion; tables in these pages — including this one — are prose navigation, never registries.
 
 ## Where it lives
 

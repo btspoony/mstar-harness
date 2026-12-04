@@ -51,11 +51,11 @@ function engineCode(error: unknown, fallback: string): string {
 }
 function authorityRecoveryHint(code: string): string {
   if (code === "store.busy") return "Wait for the competing store writer to finish, then retry `status validate`.";
-  if (code === "store.corrupt") return "The store cannot be read or cannot be verified, and that is the by-design no-hidden-data-loss boundary, not a retryable failure. The boundary is a store that cannot be inventoried: a file no reader can open, or a store that opens but fails its own verification. mstar store execution restore-preview is what settles which of the two you have — it inventories the live store against the backup point and either names the loss that a restore would cost, after which mstar store execution restore applies that preview, or refuses and leaves both files untouched. Preserve the store.db exactly where it is; its bytes are the evidence, and this text is the record. When work must continue, clone the repository into a fresh directory and continue there: the harness root is fixed at <main worktree>/.mstar, so one checkout holds one process root and a second harness cannot sit beside .mstarc in the same checkout. In the new clone run mstar harness scaffold <new-clone-root> (the scaffold takes the repository root), then mstar store init; documents are read from Git directly, so no further import runs. Leave the original checkout and its store.db untouched. This rebuild recovers no original authority, issues or execution history; the preserved bytes stay evidence and later salvage is unverified.";
+  if (code === "store.corrupt") return "The store cannot be read or cannot be verified, and that is the by-design no-hidden-data-loss boundary, not a retryable failure. The boundary is a store that cannot be inventoried: a file no reader can open, or a store that opens but fails its own verification. Preserve the store.db exactly where it is; its bytes are the evidence, and this text is the record. When work must continue, clone the same repository into a fresh directory and continue there: the harness root is fixed at <main worktree>/.mstar, so one checkout holds one process root and a second harness cannot sit beside .mstarc in the same checkout. In the new clone create <new-clone-root>/.mstar, adopt the published collaboration authority with mstar store collaboration adopt --harness <new-clone-root>/.mstar --expect-store <store-id> (adoption precedes init, which never adopts an active authority), then run mstar harness scaffold <new-clone-root> (the scaffold takes the repository root) and mstar store init --harness <new-clone-root>/.mstar; documents are read from Git directly, so no further import runs. Leave the original checkout and its store.db untouched. The rebuilt execution store recovers no original execution history; the preserved bytes stay evidence and later salvage is unverified.";
   if (code === "store.runtime-unsupported") return "Run this command with a runtime that provides native node:sqlite: the published CLI entrypoint needs Node.js >=24.18.0 on PATH, and a retry that does not change the executing runtime reproduces this refusal.";
   if (code === "store.schema-unsupported") return "The store's schema belongs to an execution generation this build cannot upgrade: preserve the file, and when the refusal says the store still holds collaboration rows, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration. Use a newer harness build only when the refusal names this build as older than the store.";
   if (code === "store.schema-drift") return "Use the harness build that owns the applied schema and retry `status validate`.";
-  if (code === "execution.not-active") return "Run `mstar store upgrade --operator <name>` to import legacy state and activate authority, then retry `status validate`.";
+  if (code === "execution.not-active") return "Create the ACTIVE execution authority with `mstar harness scaffold` then `mstar store init` (add `--discard-legacy` when file-era inputs must be retired), then retry `status validate`. Execution state is never imported.";
   return "Restore the store file, schema, or runtime capability indicated by the cause, then retry `status validate`.";
 }
 
@@ -80,7 +80,7 @@ function isDetailsRecord(value: unknown): value is Record<string, unknown> {
  */
 export function workflowCloseRecovery(code: string, details: Record<string, unknown> | undefined): string {
   if (code === "execution.not-active" || code === "store.not-initialized" || code === "store.not-active") {
-    return "Select the control root that holds the workflow's ACTIVE execution authority, or create one with mstar harness scaffold then mstar store init (or mstar store upgrade to import historical file state); the file close route is retired and never falls back.";
+    return "Select the control root that holds the workflow's ACTIVE execution authority, or create one with mstar harness scaffold then mstar store init (or mstar store init --discard-legacy to retire file-era inputs); the file close route is retired and never falls back.";
   }
   if (code === "coordination.git-scratch-unavailable") {
     return "Point TMPDIR at a writable directory so the delivery-diff scratch file can be written, then rerun mstar status workflow-close.";
@@ -127,7 +127,7 @@ const RETIRED_FILE_CLOSE_HELP =
 /** The one recovery sentence every retired-file-input refusal carries. */
 const ACTIVE_CLOSE_RECOVERY =
   "Close through the ACTIVE execution authority: bind the workflow's coordinator (mstar plan bind --workflow <id>), " +
-  "then run mstar status workflow-close --workflow <id> --reason <text>. A control root with no ACTIVE authority is created with mstar harness scaffold then mstar store init (or mstar store upgrade to import historical file state).";
+  "then run mstar status workflow-close --workflow <id> --reason <text>. A control root with no ACTIVE authority is created with mstar harness scaffold then mstar store init (or mstar store init --discard-legacy to retire file-era inputs).";
 
 function command<I, O>(definition: CommandDefinition<I, O>): CommandDefinition<I, O> {
   return definition;
@@ -157,7 +157,7 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
             "status.file-route-retired",
             "status validate reads the ACTIVE execution authority only; the pre-activation status.json / snapshot file route is retired (issue #428). Nothing was read.",
             { path: parsed.data.path },
-            "Run mstar status validate with no path to read the control root's ACTIVE execution authority; a control root with no ACTIVE store is created with mstar harness scaffold then mstar store init (or mstar store upgrade to import historical file state).",
+            "Run mstar status validate with no path to read the control root's ACTIVE execution authority; a control root with no ACTIVE store is created with mstar harness scaffold then mstar store init (or mstar store init --discard-legacy to retire file-era inputs).",
           );
         }
         try {

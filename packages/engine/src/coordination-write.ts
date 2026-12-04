@@ -422,7 +422,7 @@ export function validatePreparedCoordination(value: unknown, what = "coordinatio
  * key — writes never emit it, and no stored row is rewritten. Exactly one of the
  * two keys may be present; carrying both is a malformed record, not a merge.
  */
-function storedAcceptanceOf(record: Record<string, unknown>): Record<string, unknown> | undefined {
+export function storedAcceptanceOf(record: Record<string, unknown>): Record<string, unknown> | undefined {
   if (record.acceptance !== undefined && record.qa !== undefined) return undefined;
   const member = record.acceptance ?? record.qa;
   return isPlainObject(member) ? member : undefined;

@@ -129,20 +129,29 @@ function columnNames(db: StoreDb, table: string): string[] {
 /** Store facts a projection rebuild must never move. */
 async function storeFacts(f: Fixture): Promise<Record<string, unknown>> {
   const handle = await openStore(f.context, "read");
+  let facts: Record<string, unknown>;
   try {
     const db = handle.db;
-    const facts: Record<string, unknown> = {
+    facts = {
       meta: db.prepare("select revision, authority_state, authority_epoch from store_meta where id = 1").get(),
-      issues: db.prepare("select * from issues order by id asc").all(),
-      occurrences: db.prepare("select * from occurrences order by id asc").all(),
       projectionSources: db.prepare("select * from projection_sources order by source_key asc").all(),
       projectionWorkflows: db.prepare("select * from projection_workflows order by id asc").all(),
       projectionMeta: db.prepare("select * from projection_meta where id = 1").get(),
     };
-    return JSON.parse(JSON.stringify(facts));
   } finally {
     handle.close();
   }
+  // see docs/specs/architecture/store-authority.md
+  // Issue rows live in the collaboration lane, so the no-write proof covers
+  // both authorities instead of assuming the retired combined shape.
+  const lane = new DatabaseSync(resolveCollaborationLocation(f.context).dbPath, { readOnly: true });
+  try {
+    facts.issues = lane.prepare("select * from issues order by id asc").all();
+    facts.occurrences = lane.prepare("select * from occurrences order by id asc").all();
+  } finally {
+    lane.close();
+  }
+  return JSON.parse(JSON.stringify(facts));
 }
 
 describe("projection source capture (contract \u00a75)", () => {

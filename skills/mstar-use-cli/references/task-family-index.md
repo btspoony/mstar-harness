@@ -20,8 +20,9 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Return a `failed`/`stopped` lifecycle to `running` on the same id under explicit operator authorization (`completed` is never reopened) | `mstar workflow reopen` |
 | Validate a coordination document before trusting or replacing it | `mstar status validate` |
 | Read the open-issue rollup; enforce a plan's findings-cleanup mode over the issues linked to it | `mstar status tech-debt`, `mstar status findings-cleanup` |
-| Initialize a fresh issue store; upgrade/import recognizable execution state and activate authority; or run staged migration, backup, activation and retirement | the `store` group (`init` / `upgrade` / `migrate` / `backup` / `activate` / `retire`) |
-| Preview/apply execution recovery from a store backup; export current execution state | `mstar store execution restore-preview`, `mstar store execution restore`, `mstar store execution export` |
+| Initialize a fresh execution store; retire execution-only legacy inputs; advance the collaboration schema; or run the reviewed register migration, collaboration backup, activation and retirement | `mstar store init`, `mstar store init --discard-legacy`, `mstar store upgrade`, `mstar store migrate` / `backup` / `activate` / `retire` |
+| Recover from a discarded execution store | `mstar store init` (execution state is never imported, exported or restored) |
+| Recover from an unsupported or unreadable execution store | preserve its bytes and evidence, then a fresh same-repository clone: create `<clone>/.mstar`, `mstar store collaboration adopt --expect-store <id>`, `mstar harness scaffold <clone>`, `mstar store init --harness <clone>/.mstar` |
 | Read/write/list/delete retained persisted documents (`review` / unrelated `json`); the `residuals` kind refuses and the root/snapshot kinds are outside this surface | `mstar persist get`, `mstar persist write`, `mstar persist list`, `mstar persist delete` |
 | Launch argv under a fresh local execution identity; recover a stopped coordinator or explicitly named plan owner (never resume) | `mstar session run`, `mstar session recover` |
 | Land or check a QC seat report | `mstar qc validate-report` |
@@ -45,7 +46,9 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Scaffold the audit review report; run static security checks | `mstar audit scaffold`, `mstar audit secret-scan`, `mstar audit supply-chain` |
 | PR-review arithmetic, report path (`--reviews-dir`, default the resolved `{REVIEW_DIR}`), saved-report validation, worktree setup | `mstar pr-review tally`, `mstar pr-review report-path`, `mstar pr-review validate-report`, `mstar pr-review worktree-setup` |
 | Bootstrap a harness directory | `mstar harness scaffold` |
-| Recover a workspace holding recognized v1/v2 execution sources; standalone file-staging `migrate` is retired | `mstar store upgrade` |
+| Recover a workspace whose only historical inputs are execution-era (`status.json`, workflow snapshots) | `mstar store init --discard-legacy` (retire the inputs, then create the fresh store) |
+| Recover a workspace holding a project register or `iterations/` index | reviewed register migration first: `mstar store migrate --out`, review, `--apply`, then `mstar store activate --manifest <path> --operator <name>`; execution state is never imported |
+| Discard a terminal workflow's execution rows after its close proved promotion | `mstar workflow discard` |
 | Discover one command or payload contract | `mstar schema` |
 | Draft an offline redacted issue report | `mstar report` |
 

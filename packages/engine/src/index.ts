@@ -801,7 +801,6 @@ export {
   migrationChecksum,
   openStore,
   storeDbPath,
-  upgradeStore,
 } from "./store-db.js";
 export type {
   DshSessionBinding,
@@ -824,13 +823,6 @@ export {
   writeDshSessionBinding,
 } from "./host-state-store.js";
 export { rowValidationRoute } from "./workflow.js";
-export {
-  advanceSchemaWithGeneratedAttestation,
-  assertNoOpenCompositeReservations,
-  upgradeStoreMinimal,
-  type MinimalStoreUpgradeResult,
-  type OpenCompositeReservation,
-} from "./store-upgrade-minimal.js";
 // Coordinator-only execution authority: version tokens, registration,
 // current coordinator binding and required workflow/plan reads.
 export type {
@@ -885,6 +877,11 @@ export {
 } from "./collaboration-operations.js";
 export type { WorkflowExecutionOperation } from "./execution-workflow.js";
 export { mutateExecutionWorkflow, recoverExecutionCoordinator, reopenExecutionWorkflow, workflowExecutionPolicyViolations } from "./execution-workflow.js";
+// Terminal-workflow discard: the promotion-before-delete boundary and its one
+// transactional delete.
+// see packages/engine/src/execution-discard.ts
+export type { ExecutionDiscardReceipt } from "./execution-discard.js";
+export { discardExecutionWorkflow, promotionGapDisposition, repairTerminalDeliveryEvidence } from "./execution-discard.js";
 export type {
   CaptureInput,
   ClosureEvidence,
@@ -1236,7 +1233,6 @@ export type {
   InstalledConsumerAttestation,
   LegacyRetirementEntry,
   LegacyRetirementRow,
-  PreCutoverBackupReceipt,
   RepositoryBackupReceipt,
   RetiredRegister,
   RetiredSection,
@@ -1256,7 +1252,6 @@ export {
   appliedReceiptFor,
   assertAuthorityCurrent,
   assertBackupDescribesStore,
-  backupPreCutoverStore,
   backupRepositoryStores,
   backupStore,
   currentAuthorityHandle,
@@ -1297,13 +1292,9 @@ export {
   normalizeWorkflowNotesCoverage,
   workflowNotesLedgerPath,
 } from "./execution-ledgers.js";
-// Execution disaster recovery: standalone store-backup inspection, explicit
-// whole-store restore from that image, and live-state diagnostic export.
-// `previewExecutionRestore` is read-only; `restoreExecutionBackup` verifies
-// the operator-approved loss digest and backup before replacing the store;
-// `exportExecutionState` emits canonical reporting data without session
-// identity or credential paths. `inspectBackupCopy` is shared by backup and
-// restore validation. The package export map is the public surface.
+// The verified-copy inspection of a store backup image, shared by the
+// collaboration backup and its restore validation.
+// see docs/specs/architecture/collaboration-authority.md
 export type { BackupInspection } from "./store-activation.js";
 export type {
   ProjectMilestoneStatus,
@@ -1326,20 +1317,6 @@ export {
   queryMilestones,
   queryMilestoneNames,
 } from "./milestone-store.js";
-export type {
-  ExecutionDiagnosticExport,
-  ExecutionRecoveryAuthorityDifference,
-  ExecutionRecoveryErrorCode,
-  ExecutionRecoveryPreview,
-  ExecutionRestoreReceipt,
-} from "./execution-recovery.js";
-export {
-  ExecutionRecoveryError,
-  EXECUTION_RECOVERY_PROTOCOL_VERSION,
-  exportExecutionState,
-  previewExecutionRestore,
-  restoreExecutionBackup,
-} from "./execution-recovery.js";
 // Recovery-first intent contract (S1): the sparse `IntentContext` a public
 // lifecycle operation accepts, the `RecoveryProblem`/`RecoveryDetails`
 // sidecar it reports (`recovery` on success, `error.details.recoveryFacts` on a
