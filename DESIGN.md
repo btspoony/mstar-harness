@@ -1034,9 +1034,10 @@ empty. The store does not link compasses, plans or documents to most iterations.
 the compass mini-table, the plan table and the document inventory have **never rendered with
 data on this machine**, in either the prototype comparison or the tests' fixtures.
 
-The `Document` panel is the same view-model gap the workflow detail had: it states what Git
-holds — `title`, `documentKind`, `path`, `commit` and `sha256` — and the view model reads all
-five from the discovered document, not from a catalog row.
+The catalog-identity panel behind that row closed the same view-model gap the workflow detail
+had. It is the `Document` panel now: it states what Git holds — `title`, `documentKind`,
+`path`, `commit` and `sha256` — and the view model reads all five from the discovered
+document, not from the retired catalog row.
 
 ## Four rules the prototype overrode, and where that is written down
 
@@ -1046,14 +1047,14 @@ that prototype. Rounds 105–121 added them back — footer revision, identity-l
 `built`/`read`, the catalog's own `Revision` row on both detail screens — without the spec
 saying so, which left the spec and the implementation describing different products.
 
-`specs/information-architecture.md` §8.1 records the override in place on the rows the
-prototype still renders: the identity times, the plan leases, the compass milestones, the
-issue-flow trend, the **issue row's own revision**, and the version plus `{HARNESS_DIR}`.
-Each is struck through with the prototype's own evidence named. The catalog-era members the
-section also carried — the catalog revision, the catalog-pin badges, the document inventory,
-and the `catalogRevision` / `sourceHash` pair — are gone with the catalog: the detail screens
-state the discovered Git document's identity (`title`, `documentKind`, `path`, `commit`,
-`sha256`) instead.
+`specs/information-architecture.md` §8.1 last recorded the override on the rows the prototype
+rendered: the identity times, the plan leases, the compass milestones, the issue-flow trend,
+the **issue row's own revision**, and the version plus `{HARNESS_DIR}`. Each was struck
+through with the prototype's own evidence named. The catalog-era members the section also
+carried — the catalog revision, the catalog-pin badges, the document inventory, and the
+`catalogRevision` / `sourceHash` pair — are gone with the catalog: the detail screens state
+the discovered Git document's identity (`title`, `documentKind`, `path`, `commit`, `sha256`)
+instead.
 
 **The issue revision was the last one, and it had been enforced backwards.** The view model
 said revisions were not carried, and two tests asserted that absence — so the code, the tests
