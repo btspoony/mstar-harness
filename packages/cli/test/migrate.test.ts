@@ -12,9 +12,9 @@
  */
 import { execFileSync } from "node:child_process";
 import { describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { validateStatusV2 } from "@mstar-harness/engine";
 import { runCli as spawnCli, type RunResult } from "./harness";
 
@@ -113,53 +113,96 @@ describe("mstar migrate — retired verb", () => {
     }
   });
 
-  test("both refusals state the register-migration precondition, and the bare tree has no one-shot route", () => {
+  test("a bare execution-only tree publishes a fresh collaboration lane and retires its own inputs", () => {
     const root = fixtureTree();
+    const home = mkdtempSync(join(tmpdir(), "migrate-cli-exec-only-home-"));
     try {
-      const statusPath = join(root, "status.json");
-      const statusBytes = readFileSync(statusPath);
-
-      const migrateRefusal = envelopeOf(runCli(["migrate", "--path", root]), "refused", "migrate.verb-retired");
-      const validation = validateStatusV2(statusPath);
-      expect(validation.ok).toBe(false);
-      const migrationRequired = validation.violations.find((entry) => entry.code === "status.migration-required");
-      expect(migrationRequired).toBeDefined();
-
-      // Both producers state the same ordering: the reviewed register migration
-      // publishes the collaboration lane BEFORE --discard-legacy can retire the
-      // file-era inputs. No producer promises a one-shot replacement.
-      for (const text of [migrateRefusal.message ?? "", `${migrationRequired!.message} ${migrationRequired!.recovery ?? ""}`]) {
-        const ladder = text.indexOf("mstar store migrate");
-        const activate = text.indexOf("mstar store activate");
-        const discard = text.indexOf("mstar store init --discard-legacy");
-        expect(ladder).toBeGreaterThan(-1);
-        expect(activate).toBeGreaterThan(ladder);
-        expect(discard).toBeGreaterThan(activate);
+      // The v1 fixture holds execution-era inputs only: no project register and
+      // no iterations README, so nothing collaboration-bearing can be lost.
+      const beforeRefs = execFileSync("git", ["for-each-ref", "--format=%(refname)"], { cwd: root, encoding: "utf8" });
+      const beforeBranch = execFileSync("git", ["branch", "--show-current"], { cwd: root, encoding: "utf8" });
+      const init = runCli(["store", "init", "--discard-legacy", "--harness", root], { cwd: root, env: { HOME: home } });
+      expect(init.exitCode, init.stdout).toBe(0);
+      const envelope = JSON.parse(init.stdout) as {
+        command: string;
+        status: string;
+        data: {
+          authorityState: string;
+          collaboration: { state: string };
+          discardedInputs: Array<{ kind: string; from: string; to: string; sha256: string }>;
+        };
+      };
+      expect(envelope).toMatchObject({ command: "store.init", status: "ok" });
+      expect(envelope.data.authorityState).toBe("active");
+      expect(envelope.data.collaboration.state).toBe("active");
+      expect(envelope.data.discardedInputs.map((row) => row.kind)).toEqual(["status"]);
+      for (const row of envelope.data.discardedInputs) {
+        expect(row.sha256).toMatch(/^[0-9a-f]{64}$/);
+        expect(existsSync(row.from)).toBe(false);
+        expect(existsSync(row.to)).toBe(true);
       }
+      expect(existsSync(join(root, "status.json"))).toBe(false);
+      expect(existsSync(join(root, "store.db"))).toBe(true);
+      // Git is preserved: the discard creates no commit and moves no ref.
+      expect(execFileSync("git", ["for-each-ref", "--format=%(refname)"], { cwd: root, encoding: "utf8" })).toBe(beforeRefs);
+      expect(execFileSync("git", ["branch", "--show-current"], { cwd: root, encoding: "utf8" })).toBe(beforeBranch);
+      expect(execFileSync("git", ["rev-list", "--all", "--count"], { cwd: root, encoding: "utf8" }).trim()).toBe("0");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
-      // Executable precondition: the register import applies to a STAGED
-      // collaboration authority, and a bare execution-only tree has none, so
-      // `store migrate --apply` is the ladder's first refusal here.
+  test("a collaboration-bearing legacy tree still refuses the discard without the register migration", () => {
+    const root = fixtureTree();
+    const home = mkdtempSync(join(tmpdir(), "migrate-cli-collab-bearing-home-"));
+    try {
+      // A project register is collaboration-bearing: those rows are never
+      // discarded, so the register-migration precondition stands.
+      const registerPath = join(root, "projects", "_default", "residuals.json");
+      mkdirSync(dirname(registerPath), { recursive: true });
+      writeFileSync(registerPath, JSON.stringify({ entries: {} }));
+
+      const init = runCli(["store", "init", "--discard-legacy", "--harness", root], { cwd: root, env: { HOME: home } });
+      expect(init.exitCode).toBe(1);
+      const envelope = JSON.parse(init.stdout) as {
+        command: string;
+        status: string;
+        code: string;
+        details?: { reason?: string };
+      };
+      expect(envelope).toMatchObject({ command: "store.init", status: "refused", code: "store.upgrade-state-changed" });
+      expect(envelope.details?.reason).toBe("discard-legacy-not-applicable");
+
+      // The ladder's own first write step refuses here too: the register import
+      // applies to a STAGED collaboration authority, and a bare tree has none.
       const manifestPath = join(root, "manifest.json");
-      const preview = runCli(["store", "migrate", "--harness", root, "--out", manifestPath]);
+      const preview = runCli(["store", "migrate", "--harness", root, "--out", manifestPath], { cwd: root, env: { HOME: home } });
       expect(preview.exitCode, preview.stdout).toBe(0);
-      const apply = runCli(["store", "migrate", "--harness", root, "--apply", "--manifest", manifestPath]);
+      const apply = runCli(["store", "migrate", "--harness", root, "--apply", "--manifest", manifestPath], { cwd: root, env: { HOME: home } });
       expect(apply.exitCode).toBe(1);
       expect(JSON.parse(apply.stdout)).toMatchObject({ command: "store.migrate", status: "refused", code: "collaboration.not-initialized" });
 
-      // And --discard-legacy refuses while no ACTIVE collaboration lane with a
-      // recorded register activation exists: it never implies it works alone.
-      const discard = runCli(["store", "init", "--discard-legacy", "--harness", root]);
-      expect(discard.exitCode).toBe(1);
-      const discardEnvelope = JSON.parse(discard.stdout) as { command: string; status: string; code: string; message: string };
-      expect(discardEnvelope).toMatchObject({ command: "store.init", status: "refused", code: "store.upgrade-state-changed" });
-      expect(discardEnvelope.message).toMatch(/collaboration lane|activation/i);
-
-      // Nothing imported, created or moved on the tree.
-      expect(readFileSync(statusPath)).toEqual(statusBytes);
+      // Nothing collaboration-bearing was discarded, moved or initialized.
+      expect(existsSync(registerPath)).toBe(true);
+      expect(existsSync(join(root, "status.json"))).toBe(true);
       expect(existsSync(join(root, "store.db"))).toBe(false);
-      expect(existsSync(join(root, "workflows"))).toBe(false);
+      expect(existsSync(join(root, "retired-legacy"))).toBe(false);
+
+      // Both producers state the two-case rule: execution-only history is
+      // retired directly, and collaboration-bearing inputs name the ladder.
+      const migrateRefusal = envelopeOf(runCli(["migrate", "--path", root]), "refused", "migrate.verb-retired");
+      const validation = validateStatusV2(join(root, "status.json"));
+      const migrationRequired = validation.violations.find((entry) => entry.code === "status.migration-required");
+      expect(migrationRequired).toBeDefined();
+      for (const text of [migrateRefusal.message ?? "", `${migrationRequired!.message} ${migrationRequired!.recovery ?? ""}`]) {
+        expect(text.toLowerCase()).toContain("execution-only");
+        expect(text).toContain("mstar store migrate");
+        expect(text).toContain("mstar store init --discard-legacy");
+        expect(text.toLowerCase()).toContain("project register");
+      }
     } finally {
+      rmSync(home, { recursive: true, force: true });
       rmSync(root, { recursive: true, force: true });
     }
   });

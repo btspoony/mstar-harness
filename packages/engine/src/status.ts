@@ -527,8 +527,8 @@ export function validateStatusV2(
         violation(
           "high",
           "status.migration-required",
-          `status.json schema version 2 required \u2014 got ${JSON.stringify(doc.version)} (v1 or unknown version); execution state is never imported, and the file-era inputs can be retired only beside an ACTIVE collaboration lane with a recorded register activation: ` + registerLadder + `, then \`${discardLegacy}\``,
-          `run ` + registerLadder + `, then \`${discardLegacy}\`; a bare execution-only tree keeps its files and starts a fresh harness`,
+          `status.json schema version 2 required \u2014 got ${JSON.stringify(doc.version)} (v1 or unknown version); retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``,
+          `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`,
         ),
       ],
     };
@@ -540,8 +540,8 @@ export function validateStatusV2(
         violation(
           "high",
           "status.migration-required",
-          `v1-shaped status.json (root plans[]) is not a v2 document \u2014 execution state is never imported, and the file-era inputs can be retired only beside an ACTIVE collaboration lane with a recorded register activation: ` + registerLadder + `, then \`${discardLegacy}\``,
-          `run ` + registerLadder + `, then \`${discardLegacy}\`; a bare execution-only tree keeps its files and starts a fresh harness`,
+          `v1-shaped status.json (root plans[]) is not a v2 document \u2014 retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``,
+          `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`,
         ),
       ],
     };
@@ -558,8 +558,8 @@ export function validateStatusV2(
         violation(
           "high",
           "status.migration-required",
-          `v1-shaped status.json (root residual_findings) is not a v2 document \u2014 execution state is never imported, and the file-era inputs can be retired only beside an ACTIVE collaboration lane with a recorded register activation: ` + registerLadder + `, then \`${discardLegacy}\``,
-          `run ` + registerLadder + `, then \`${discardLegacy}\`; a bare execution-only tree keeps its files and starts a fresh harness`,
+          `v1-shaped status.json (root residual_findings) is not a v2 document \u2014 retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``,
+          `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`,
         ),
       ],
     };

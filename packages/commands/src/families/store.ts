@@ -28,6 +28,7 @@ import {
   type LegacyRetirementRow,
   planCollaborationCutover,
   planStoreMigration,
+  resolveCollaborationLocation,
   resolveProcessHarnessDir,
   adoptCollaborationBinding,
   admitRemoteBatch,
@@ -169,7 +170,7 @@ function refused(id: string, error: unknown): CommandEnvelope<never> {
           // disposable-execution route rather than an impossible upgrade.
           ? "Preserve the store file. When the refusal says it still holds collaboration rows, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration; use a newer mstar release only when the refusal names this build as older than the store."
           : id === "store.init" && (message.includes("legacy execution state exists at ") || message.includes("legacy issue data exists at "))
-          ? "For a fresh workspace, run mstar harness scaffold then mstar store init. Execution state is never imported: historical files can be retired only beside an ACTIVE collaboration lane with a recorded register activation - run the reviewed register migration (mstar store migrate, then mstar store activate --manifest <path> --operator <name>), then mstar store init --discard-legacy --harness <control-root>. A bare execution-only tree keeps its files and starts a fresh harness."
+          ? "For a fresh workspace, run mstar harness scaffold then mstar store init. Execution state is never imported. A tree whose only historical inputs are execution-era (status.json, workflow snapshots) retires them and publishes a fresh collaboration lane with mstar store init --discard-legacy --harness <control-root>. A tree holding a project register or an iterations README first needs the reviewed register migration (mstar store migrate, then mstar store activate --manifest <path> --operator <name>), then the same discard."
           : code === "store.already-exists"
             ? "Inspect the existing execution authority with mstar status validate; do not initialize an existing store and do not migrate it."
             : code === "store.created-handle-failed"
@@ -237,11 +238,11 @@ function findLegacyWorkspaceFact(harnessDir: string): string | null {
   if (!first.execution) return `legacy issue data exists at ${first.path} and prevents store initialization`;
   return (
     `legacy execution state exists at ${first.path} and prevents store initialization. For a fresh workspace, run ` +
-    `"mstar harness scaffold" then "mstar store init". Execution state is never imported: historical files can be ` +
-    `retired only beside an ACTIVE collaboration lane with a recorded register activation - run the reviewed register ` +
-    `migration ("mstar store migrate", then "mstar store activate --manifest <path> --operator <name>"), then ` +
-    `"mstar store init --discard-legacy --harness <control-root>". A bare execution-only tree keeps its files and ` +
-    `starts a fresh harness.`
+    `"mstar harness scaffold" then "mstar store init". Execution state is never imported. A tree whose only historical ` +
+    `inputs are execution-era (status.json, workflow snapshots) retires them and publishes a fresh collaboration lane ` +
+    `with "mstar store init --discard-legacy --harness <control-root>". A tree holding a project register or an ` +
+    `iterations README first needs the reviewed register migration ("mstar store migrate", then ` +
+    `"mstar store activate --manifest <path> --operator <name>"), then the same discard.`
   );
 }
 
@@ -376,7 +377,33 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
     switch (id) {
       case "store.init": {
         if (input.discardLegacy === true) {
-          const { epoch: laneEpoch, resumed, needsPlan } = await assertDiscardLegacyApplicable(context);
+          // Execution-only inputs (status.json and workflow snapshots) carry no
+          // collaboration fact, so a bare tree may publish a FRESH collaboration
+          // lane through the normal initializer and retire them. A tree holding a
+          // project register or an iteration index is collaboration-bearing and
+          // keeps the reviewed register-migration requirement: those rows are
+          // never discarded.
+          let executionOnlyInputs = false;
+          if (!existsSync(resolveCollaborationLocation(context).dbPath) && !existsSync(storeDbPath(context))) {
+            try {
+              const inputs = legacyWorkspaceInputs(context.harnessDir);
+              executionOnlyInputs = inputs.length > 0 && inputs.every((entry) => entry.execution);
+            } catch {
+              // An unenumerable layout falls back to the gate, which refuses
+              // with the named state instead of guessing at its contents.
+              executionOnlyInputs = false;
+            }
+          }
+          let laneEpoch: number;
+          let resumed: boolean;
+          let needsPlan: boolean;
+          if (executionOnlyInputs) {
+            ({ epoch: laneEpoch } = await ensureCollaborationAuthority(context));
+            resumed = false;
+            needsPlan = true;
+          } else {
+            ({ epoch: laneEpoch, resumed, needsPlan } = await assertDiscardLegacyApplicable(context));
+          }
           // The layout preflight runs before any store exists, so a failing
           // enumeration cannot leave a fresh zero-row staged store behind.
           // see docs/specs/architecture/collaboration-authority.md
@@ -828,7 +855,7 @@ function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
   const optionHelp: Partial<Record<keyof StoreInput, string>> = {
     harness: "project harness directory, including the canonical control root; defaults to discovery from the working directory",
     discardLegacy:
-      "Move the legacy migration inputs that block store init to <harness>/retired-legacy/<epoch>/ (their bytes and sha256 are reported) and create the fresh execution store. Usable only while the execution store is missing, the collaboration lane is ACTIVE, and its recorded activation describes the live generation; any other state refuses store.upgrade-state-changed with reason discard-legacy-not-applicable before anything is created or moved. The same-manifest store activate then replays the recorded import once.",
+      "Move the legacy migration inputs that block store init to <harness>/retired-legacy/<epoch>/ (their bytes and sha256 are reported) and create the fresh execution store. A tree whose only blocking inputs are execution-era (status.json and workflow snapshots) publishes a fresh collaboration lane through the normal initializer and retires them directly. A tree holding collaboration-bearing facts (a project register or an iterations README) requires the execution store to be missing beside an ACTIVE collaboration lane whose recorded register activation describes the live generation; any other state refuses store.upgrade-state-changed with reason discard-legacy-not-applicable before anything is created or moved, so issue, milestone and project rows are never discarded. The same-manifest store activate then replays the recorded import once.",
     operator: verb === "composite-abandon"
       ? "the operator recorded on the durable decline cause of this release"
       : "the invoking operator, recorded on the generated attestation document (required for store activate; also the upgrade path's recorded operator)",
@@ -860,7 +887,7 @@ function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
     description: `${verb === "upgrade"
       ? "Advance this checkout's collaboration lane: refuse a lane that is not ACTIVE or is newer than this build, run the admitted collaboration schema ladder, then create the collaboration authority when this scope has none and report the receipt. Execution state is never imported or upgraded."
       : verb === "init"
-        ? "Initialize this checkout's execution store create-only with fresh identifiers. A remote checkout initializes execution ONLY, after the reviewed remote bind created and verified its cache under the checked selector generation; it never restores, copies or republishes a prior execution lane. With --discard-legacy, the legacy migration inputs that would otherwise refuse the initialization are moved to <harness>/retired-legacy/<epoch>/ (bytes and sha256 reported, execution rows restored: 0) — allowed only while the store is missing with an ACTIVE lane and a recorded activation."
+        ? "Initialize this checkout's execution store create-only with fresh identifiers. A remote checkout initializes execution ONLY, after the reviewed remote bind created and verified its cache under the checked selector generation; it never restores, copies or republishes a prior execution lane. With --discard-legacy, the legacy migration inputs that would otherwise refuse the initialization are moved to <harness>/retired-legacy/<epoch>/ (bytes and sha256 reported, execution rows restored: 0) — Execution-era inputs alone (status.json, workflow snapshots) publish a fresh collaboration lane and retire directly; collaboration-bearing inputs (project register, iterations README) require the missing store beside an ACTIVE lane with a recorded register activation."
         : verb === "composite-abandon"
           ? "Release ONE prepared composite reservation durably: the supported recovery for a live issue-writing reservation. An absent or confirmed reservation refuses; on a remote checkout a durable provider intent retains the reservation; a local/mirror row records any already-committed collaboration component and never re-applies it. The terminal row is retained as durable evidence."
           : `Store ${verb} operation.`} The canonical control root is a supported project harness.`,

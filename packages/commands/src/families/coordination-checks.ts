@@ -69,7 +69,7 @@ export function getCoordinationChecksCommandDefinitions(): readonly CommandDefin
           status: "refused",
           code: "migrate.verb-retired",
           exitCode: 1,
-          message: `migrate: removed — the v1-to-v2 file-staging route is retired, and execution state is never imported. The file-era inputs can be retired only beside an ACTIVE collaboration lane with a recorded register activation: run the reviewed register migration (\`${ladder}\`), then \`${discardLegacy}\`. A bare execution-only tree keeps its files and starts a fresh harness. This verb writes nothing.`,
+          message: `migrate: removed — the v1-to-v2 file-staging route is retired, and execution state is never imported. Execution-only history is retired directly by \`${discardLegacy}\`, which publishes a fresh collaboration lane; inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first (\`${ladder}\`), then the same discard. This verb writes nothing.`,
           recovery: "The quoted commands in this diagnostic target the selected control root: the reviewed register migration first, then store init --discard-legacy. The historical files move unchanged and their bytes and sha256 are reported.",
         });
       },
