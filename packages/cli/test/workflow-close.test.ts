@@ -998,6 +998,45 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
     expect(jsonOf(repair).next).toBeUndefined();
     expect((await executionInventory(fixture)).workflows).toBe(1);
   }, 30_000);
+
+  test("an existing merge is preserved when only the missing compound is repaired", async () => {
+    const fixture = await closedFixture("mstar-discard-merge-present");
+    const merge = { commit: "a".repeat(40) };
+    await handBuiltDevelopmentTerminal(fixture, { merge });
+
+    const refused = runCli(discardArgs(fixture, ["--reason", "cleanup"]), { cwd: fixture.root, env: identityEnv() });
+    expect(refused.exitCode).toBe(1);
+    expect(envelope(refused).code).toBe("workflow.discard-promotion-missing");
+    const missing = missingFacts(refused);
+    expect(missing.every((entry) => entry.startsWith("delivery.compound"))).toBe(true);
+
+    // Naming an already recorded field is still the overwrite this repair never
+    // performs; nothing is written.
+    const overwrite = join(fixture.root, "merge-overwrite.json");
+    writeJson(overwrite, { compound: { outcome: "skipped", reason: "not allowed" }, merge: { commit: "b".repeat(40) } });
+    const refusedOverwrite = runCli(
+      ["workflow", "evidence", "--workflow", WORKFLOW_ID, "--reason", "overwrite the merge", "--file", overwrite, "--harness", fixture.harness],
+      { cwd: fixture.root, env: identityEnv() },
+    );
+    expect(refusedOverwrite.exitCode).toBe(1);
+    expect(envelope(refusedOverwrite).code).toBe("workflow.evidence-terminal-refused");
+    expect(envelope(refusedOverwrite).details?.cause).toBe("already-recorded");
+    expect(await storedDelivery(fixture)).toEqual({ merge });
+
+    // A compound-only payload fills the absent field and keeps the recorded merge.
+    const compoundOnly = join(fixture.root, "compound-only.json");
+    writeJson(compoundOnly, { compound: { outcome: "skipped", reason: "hand-built terminal header" } });
+    const repaired = runCli(
+      ["workflow", "evidence", "--workflow", WORKFLOW_ID, "--reason", "record the missing compound", "--file", compoundOnly, "--harness", fixture.harness],
+      { cwd: fixture.root, env: identityEnv() },
+    );
+    expect(repaired.exitCode, repaired.stdout).toBe(0);
+    expect(await storedDelivery(fixture)).toMatchObject({ merge, compound: { outcome: "skipped" } });
+
+    const discarded = runCli(discardArgs(fixture, ["--reason", "post-promotion cleanup"]), { cwd: fixture.root, env: identityEnv() });
+    expect(discarded.exitCode, discarded.stdout).toBe(0);
+    expect((await executionInventory(fixture)).workflows).toBe(0);
+  }, 30_000);
 });
 
 /**
@@ -1005,13 +1044,33 @@ describe("mstar workflow discard — promotion-guarded terminal cleanup", () => 
  * development shape: Done row and delivery anchors, but no delivery block. That
  * is exactly the store-side gap the discard promotion gate must refuse.
  */
-async function handBuiltDevelopmentTerminal(fixture: Fixture): Promise<void> {
+async function handBuiltDevelopmentTerminal(fixture: Fixture, delivery?: Record<string, unknown>): Promise<void> {
   const handle = await openStore(fixture.context, "write");
   try {
     handle.db.prepare(
       "update execution_workflows set state_json = json_set(state_json, '$.delivery_kind', 'development', " +
-        "'$.branch.work', 'feature/close', '$.branch.target', 'main') where workflow_id = ?",
-    ).run(WORKFLOW_ID);
+        "'$.branch.work', 'feature/close', '$.branch.target', 'main'" +
+        (delivery === undefined ? "" : ", '$.delivery', json(?)") + ") where workflow_id = ?",
+    ).run(...(delivery === undefined ? [WORKFLOW_ID] : [JSON.stringify(delivery), WORKFLOW_ID]));
+  } finally {
+    handle.close();
+  }
+}
+
+/** The closed header's recorded delivery block, read from the real row. */
+async function storedDelivery(fixture: Fixture): Promise<Record<string, unknown>> {
+  const handle = await openStore(fixture.context, "read");
+  try {
+    const row = handle.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID);
+    if (typeof row !== "object" || row === null || !("state_json" in row) || typeof row.state_json !== "string") {
+      throw new Error(`no stored row for ${WORKFLOW_ID}`);
+    }
+    const parsed: unknown = JSON.parse(row.state_json);
+    if (typeof parsed !== "object" || parsed === null || !("delivery" in parsed)) return {};
+    const delivery = parsed.delivery;
+    return typeof delivery === "object" && delivery !== null && !Array.isArray(delivery)
+      ? Object.fromEntries(Object.entries(delivery))
+      : {};
   } finally {
     handle.close();
   }

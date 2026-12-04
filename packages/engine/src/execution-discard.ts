@@ -548,12 +548,17 @@ export async function repairTerminalDeliveryEvidence(
       );
     }
     const storedDelivery = isPlainObject(state.delivery) ? state.delivery : {};
-    const recorded = ["compound", "merge"].filter((member) => storedDelivery[member] !== undefined);
-    if (recorded.length > 0) {
+    // Per-field: a terminal repair fills only ABSENT fields. An existing merge is
+    // preserved when the payload supplies just the missing compound; naming an
+    // already recorded field is the overwrite this repair never performs.
+    const overwritten = (["compound", "merge"] as const).filter(
+      (member) => input.delivery[member] !== undefined && storedDelivery[member] !== undefined,
+    );
+    if (overwritten.length > 0) {
       throw terminalEvidenceRefusal(
         "already-recorded",
-        `workflow ${workflowId} already records ${recorded.join(", ")}; a terminal delivery repair fills only a missing ` +
-          "block and never rewrites recorded evidence. Nothing was written.",
+        `workflow ${workflowId} already records ${overwritten.join(", ")}; a terminal delivery repair fills only absent ` +
+          "fields and never overwrites recorded evidence. Nothing was written.",
       );
     }
     // The repair is admissible only while the delivery block is the WHOLE gap:
@@ -574,7 +579,7 @@ export async function repairTerminalDeliveryEvidence(
     const now = new Date().toISOString();
     const nextState: Record<string, unknown> = {
       ...state,
-      delivery: { ...storedDelivery, compound: input.delivery.compound, ...(input.delivery.merge === undefined ? {} : { merge: input.delivery.merge }) },
+      delivery: { ...storedDelivery, ...input.delivery },
       updated_at: now,
     };
     const remaining = promotionMissing(nextState as unknown as WorkflowSnapshot, rows);
