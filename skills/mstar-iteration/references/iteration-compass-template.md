@@ -115,7 +115,7 @@ This table tracks **iteration delivery nodes**, not store `project_milestones` r
 | `prototypes/` | Retained design preview/revisions, feedback and confirmation or autonomous disposition; mandatory checkpoint input |
 | `guides/` | Exploration, process notes |
 | `specs/` | Iteration-scoped spec drafts |
-| `README.md` | Optional package prose/links; document registration belongs to catalog |
+| `README.md` | Optional package prose/links; document identity belongs to the file path and frontmatter |
 
 ## Quality Gate Summary
 

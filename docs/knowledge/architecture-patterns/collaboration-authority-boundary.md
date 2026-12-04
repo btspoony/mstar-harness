@@ -1,19 +1,18 @@
 ---
-module: collaboration store, execution store, document catalog, repository identity, host write gates
+module: collaboration store, execution store, repository identity, host write gates
 date: 2026-11-21
-last_updated: 2026-12-03
+last_updated: 2026-12-04
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: high
 plan_id: <plan-id>
 applies_when:
   - "adding or changing the collaboration database, its repository identity, or its authority lifecycle"
-  - "deciding which domain owns an issue, project, milestone, catalog, mirror, or execution fact"
+  - "deciding which domain owns an issue, project, milestone, mirror, or execution fact"
   - "changing host write gates that protect SQLite authority bytes"
 tags:
   - collaboration-store
   - execution-authority
-  - document-catalog
   - repository-identity
   - sqlite
   - host-gate
@@ -34,9 +33,9 @@ related_components:
 ## Context
 
 Durable harness state has two owners. Execution state — workflows, plan rows, iterations, sessions,
-leases, worktrees, coordinator bindings, projections and the document catalog (`catalog_entities`,
-`catalog_links`, `catalog_operations`) — lives in `{HARNESS_DIR}/store.db` under the Git control
-checkout in every mode. Collaboration state — issues and their history, milestones, project identity
+leases, worktrees, coordinator bindings and projections — lives in `{HARNESS_DIR}/store.db` under the
+Git control checkout in every mode; documents are Git files discovered directly, not execution state.
+Collaboration state — issues and their history, milestones, project identity
 with its provider bindings, and the mirror ledgers — must survive a replaced checkout, so it lives
 in one user-level SQLite database per canonical repository. The split cannot be a second writable
 copy of the same authority, and a host write gate cannot protect only the execution filename.
@@ -48,34 +47,35 @@ Mode qualifies collaboration authority, never execution authority:
   delivery remain separate outcomes.
 - `remote` selects the verified provider project set named by the protected Git selector. The bound
   provider project is authoritative for issues and milestones; the checkout's `collaboration.db` is
-  then only a verified observation cache and intent ledger. Execution and catalog facts stay in
-  `store.db` and never enter the provider journal or outbox.
+  then only a verified observation cache and intent ledger. Execution facts stay in `store.db` and
+  never enter the provider journal or outbox.
 
 ## Guidance
 
 ### Domain ownership
 
-- **The document catalog is execution state in `store.db` in every mode.** `catalog_entities` holds
-  only `iteration`, `plan` and `document` rows; `catalog_links` stores a project endpoint as a
-  logical id; `store_meta.catalog_revision` is the counter. A catalog write advances that counter
-  only and leaves the execution root revision untouched, so no coordinator token or plan CAS is
-  invalidated by a document registration.
+- **Documents are Git files; the execution store owns only active execution state.** Documents are
+  not registered: a document's identity is its repository-relative path under a discovered root,
+  and title, kind and lifecycle come from the file and its frontmatter (`listDocuments` /
+  `getDocument`). A prepared plan freezes its inputs as a `GitInputPin` in
+  `execution_inputs.input_pin_json`, so a document edit never invalidates a coordinator token or a
+  plan CAS.
 - **Collaboration owns issues, findings, milestones, project identity and the mirror ledgers.**
   Project identity stays in the collaboration `projects` table even for execution callers:
-  `catalog link` resolves a project endpoint through the read-only `projectExists` lookup, and
-  `mstar project register|update` are collaboration writes. `catalog register --kind project` and
-  `catalog update` on a project refuse `catalog.invalid-entity` and name the project verb.
+  `mstar project register|update` are collaboration writes and are the only registration surface;
+  no other verb registers a project.
 - **Ordinary execution verbs open `store.db` only.** `plan prepare|progress|complete|bind|show`,
-  `workflow|iteration register`, `session *`, `worktree *` and the non-project `catalog` verbs never
-  open `collaboration.db`. Three operation classes open the lane on purpose: read-only
-  project-endpoint lookups, the issue-writing composites (`residual-add`, `residual-close`,
-  `issue-move`), and `store upgrade`'s catalog relocation.
+  `workflow|iteration register`, `session *` and `worktree *` never open `collaboration.db`. Two
+  operation classes open the lane on purpose: read-only project-existence lookups, and the
+  issue-writing composites (`residual-add`, `residual-close`, `issue-move`, plus `store upgrade`'s
+  collaboration-stage move).
 - **Registration is one execution transaction, not a cross-domain composite.** A workflow or
-  iteration registration commits its workflow rows, plan rows, catalog delta, catalog binding, the
-  frozen input pin and the receipt in one ACTIVE `store.db` transaction. There is no registration
-  reservation, split journal, prior-release resume path or provider intent in any mode. Only the
-  issue-writing composites carry a durable execution intent plus a separately confirmed
-  collaboration effect; a half-finished one reports `collaboration.operation-partial`, never success.
+  iteration registration commits its workflow rows, plan rows, the sealed registration input and the
+  receipt in one ACTIVE `store.db` transaction; document inputs are frozen by prepare as a
+  `GitInputPin` later. There is no registration reservation, split journal, prior-release resume path
+  or provider intent in any mode. Only the issue-writing composites carry a durable execution intent
+  plus a separately confirmed collaboration effect; a half-finished one reports
+  `collaboration.operation-partial`, never success.
 
 ### Repository identity and mode selection
 
@@ -92,7 +92,7 @@ Mode qualifies collaboration authority, never execution authority:
 ### Database, lifecycle and admission
 
 - **The collaboration store has its own schema and staged/active lifecycle.** It contains no `execution_*`
-  tables, workflow plans, sessions, leases, or coordinator rows, and no catalog table. Creation is staged, verified,
+  tables, workflow plans, sessions, leases, or coordinator rows, and no document-registry table. Creation is staged, verified,
   and only then active. A newer schema must be reported as an unsupported version, not as corruption: read the
   migration ledger before applying this version's inventory.
 - **A `remote` cache is the one lane never advanced in place.** Because it is derived observation state rather
@@ -128,8 +128,8 @@ Mode qualifies collaboration authority, never execution authority:
   generation's admitted observation cache, and the observation's aggregate `asOf` is the oldest contributing
   observation. Freshness requires both a current positive access check and a traversal inside the same
   sixty-second window; a required view refuses a missing, partial, stale or unobserved selected project instead
-  of answering zero rows. Execution-only status, authority probes and every document-catalog verb open no
-  cache lane; only a `catalog link` project endpoint consults the admitted selection, read-only.
+  of answering zero rows. Execution-only status and authority probes open no cache lane; a
+  collaboration project or milestone view consults the admitted selection, read-only.
 - **Bulk migration is admission, dispatch and settlement over the shared per-item outbox.** Each migrated item
   is an ordinary `remote_outbox` intent with the ordinary states and recovery; the batch adds only a bounded
   admission, one permit per admitted item and settlement in one transaction.
@@ -172,8 +172,8 @@ Mode qualifies collaboration authority, never execution authority:
 
 - **Cut over as one authority switch.** Stage a transactionally consistent snapshot, verify stable IDs, foreign-key
   closure and revisions through the copied image, and keep the reviewed manifest bytes as
-  the activation identity. The document catalog is not part of the cutover: it stays in the source execution
-  store, and a manifest that still names catalog tables is refused rather than staged. Serialize
+  the activation identity. No document registry is part of the cutover: a manifest that still names
+  retired registry tables is refused rather than staged. Serialize
   plan/apply/activate/adopt/restore through one local lock; a stale same-host
   lock is recoverable only from a dead PID, never by an elapsed-time takeover.
 - **Fence the source before publishing.** A reviewed activation requires an operator attestation bound to the exact
@@ -229,8 +229,7 @@ Mode qualifies collaboration authority, never execution authority:
 - **Expose the source that produced the data.** A successful domain read attaches its collaboration observation;
   a refusal carries the same causes, scope and supported recovery in `details`, never a fake empty object or a
   second probe. Execution-only status must not read collaboration.
-- **Dashboard/HTTP:** a missing required source is a typed service-unavailable response, not 404 or zero. An
-  optional catalog gap keeps usable execution data but renders a warning, never healthy collaboration. Error bodies
+- **Dashboard/HTTP:** a missing required source is a typed service-unavailable response, not 404 or zero. Error bodies
   scrub credentials case-insensitively, including unlabelled and mixed-case Bearer/Basic/Token/Digest values.
   Multi-page assembly compares source identity/epoch/revision plus projection freshness, excluding page offset;
   it restarts/refuses on an incompatible observation and reports the assembled bounds honestly.
@@ -295,8 +294,8 @@ mstar store collaboration remote migrate-receipt --input <batch-receipt>
 
 ## Related
 
-- `docs/adr/implemented/architecture/2026-12-02-catalog-home-and-remote-scope.md` — the catalog home and the
-  remote scope decision this guidance implements.
+- `docs/adr/implemented/architecture/2026-11-21-collaboration-state-authority.md` — the collaboration /
+  execution domain split this guidance implements.
 - `docs/adr/implemented/architecture/2026-12-02-batch-admission-over-shared-ledger.md` — bounded remote batch
   admission and the local issue batch.
 - `docs/specs/architecture/collaboration-authority.md` — the implemented collaboration surface and its refusals.

@@ -1,7 +1,7 @@
 ---
 module: harness engine + cli
 date: 2026-08-22
-last_updated: 2026-12-03
+last_updated: 2026-12-04
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: medium
@@ -35,23 +35,21 @@ registers anything. The gap is turning selected candidates into an ACTIVE `type:
 ### Registration is one execution transaction, in every mode
 
 `commitExecutionRegistration` opens one ACTIVE `store.db` transaction and commits the workflow or
-iteration rows, the plan rows, the catalog delta (`catalog_entities` / `catalog_links`), the
-`catalog_execution_bindings` pin, the `execution_inputs` frozen pin and the receipt together.
-Outcomes are `applied`, `execution.operation-conflict` (the same operation id for a different
-reviewed intent) or `catalog.revision-conflict` (the catalog moved past the reviewed revision; nothing
-was published). There is no registration composite, no reservation ledger, no split journal and no
-prior-release resume, in `local`, `mirror` or `remote`. Registration opens no collaboration lane,
-writes no provider intent and consults no provider access; the document catalog is execution state.
+iteration rows, the plan rows, the sealed registration input (`input_json` / `input_hash`) and the
+receipt together. Outcomes are `applied` or `execution.operation-conflict` (the same operation id for a
+different reviewed intent); nothing is published on refusal. There is no registration composite, no
+reservation ledger, no split journal and no prior-release resume, in `local`, `mirror` or `remote`.
+Registration opens no collaboration lane, writes no provider intent and consults no provider access.
+Document inputs are not registered: prepare freezes them later as a `GitInputPin` in
+`execution_inputs.input_pin_json`, and registration alone leaves that pin null.
 
 ### Snapshot-before-register
 
-The composer derives the snapshot in memory — `resolveCatalogExecutionPlan` calls
-`planWorkflowSnapshot` or `iterationWorkflowSnapshot` — before any row is published. A valid snapshot
-must exist before root visibility; otherwise registration is refused with no side effect. The two
-lifecycle kinds are one producer parameterized by kind
-(`CatalogExecutionWorkflow = {kind: "plan", …} | {kind: "iteration", …}` in
-`packages/engine/src/catalog-registration.ts`), not two sibling producers. No file snapshot is
-written.
+The composer derives the snapshot in memory — `planWorkflowSnapshot` or
+`iterationWorkflowSnapshot` (`packages/engine/src/workflow.ts`) — before any row is published. A valid
+snapshot must exist before root visibility; otherwise registration is refused with no side effect. The
+two lifecycle kinds are one producer parameterized by kind, not two sibling producers. No file snapshot
+is written.
 
 ### Derived rows, never accepted
 
@@ -71,9 +69,10 @@ the same reviewed intent returns the recorded receipt instead of writing again.
 
 ### Legacy rows are settled or released, never resumed
 
-A registration journal row an earlier release left `prepared` or `execution-written` refuses
-`catalog.registration-pending`; it is settled through `mstar catalog reconcile --abort` or
-`mstar catalog purge-registration`, and both retain the source bytes. A `prepared`
+A registration journal row an earlier release left `prepared` or `execution-written` is not resumable
+here: the current build has no catalog verb, and the release that wrote the row settles it with its own
+catalog recovery verbs, both retaining the source
+bytes. A `prepared`
 `execution-register` or `execution-import` composite is a live reservation: `store upgrade` refuses
 `store.upgrade-composite-open` until each is released with `mstar store composite-abandon` under one
 held collaboration lane, which reads its effects and never abandons a confirmed one. Terminal legacy
@@ -106,18 +105,16 @@ mstar workflow register --plan-id 20261202-example --plan-title "Example Plan" \
   --plan-file .mstar/plans/20261202-example.md --delivery-kind development
 ```
 
-The command derives the snapshot and publishes the workflow rows, plan rows, catalog delta, binding
-and receipt in one transaction. A stale reviewed catalog revision refuses
-`catalog.revision-conflict` with nothing published; re-running the same operation id replays the
-recorded receipt.
+The command derives the snapshot and publishes the workflow rows, plan rows, sealed registration input
+and receipt in one transaction. Re-running the same operation id with the same reviewed intent replays
+the recorded receipt; a different intent under that id refuses `execution.operation-conflict`.
 
 ## Related
 
-- `docs/specs/architecture/store-authority.md` — the execution store, the catalog tables and the pins.
+- `docs/specs/architecture/store-authority.md` — the execution store, its rows and the `GitInputPin`.
 - `docs/specs/architecture/collaboration-authority.md` — the collaboration lane, its composites and
   the remote outbox.
-- `docs/adr/implemented/architecture/2026-12-02-catalog-home-and-remote-scope.md` — why the catalog is
-  execution state and registration is one transaction in every mode.
-- `packages/engine/src/catalog-registration.ts` (`resolveCatalogExecutionPlan`,
-  `pendingRegistrationOf`); `packages/engine/src/execution-registration.ts`
+- `docs/specs/architecture/document-corpus.md` — Git document discovery and the input pin.
+- `packages/engine/src/workflow.ts` (`planWorkflowSnapshot`, `iterationWorkflowSnapshot`,
+  `normalizeIterationCompassRef`); `packages/engine/src/execution-registration.ts`
   (`commitExecutionRegistration`); CLI verb `mstar workflow register`.

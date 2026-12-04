@@ -13,8 +13,8 @@ Status: active · Scope: dashboard read model + dsh panel write surface · Deriv
 
 ## Problem
 
-The dashboard answered three iteration facts from the wrong authority: lifecycle from the catalog
-registration row (`active` until archived), plan membership from sparse catalog links, and execution state
+The dashboard answered three iteration facts from the wrong authority: lifecycle from a retired
+document-registry row (`active` until archived), plan membership from sparse registry links, and execution state
 from a projection that only carried active-registered workflows. Separately, the project page had no write
 surface although the engine already owned milestone verbs.
 
@@ -22,18 +22,18 @@ surface although the engine already owned milestone verbs.
 
 - **Execution lifecycle is a DTO member, derived once.** `IterationDTO.executionLifecycle` is
   `active | completed | stopped | failed | none`, computed only in `composeIteration` from the workflow row
-  (`none` when no workflow exists). The catalog registration lifecycle stays a separate, unchanged fact
-  shown on the iteration detail. Do not re-derive the arm in a reader or in the UI.
-- **Plan membership is the union of authored and registered.** The compass `plans:` frontmatter is projected
-  (`plans_json`, projection format version bump + migration) and read as a de-duplicated union with the
-  catalog `plan belongs-to iteration` links. A declared id missing from the catalog keeps the existing
-  `catalog-missing` arm. No link-backfill migration ships: the union read is the only consumer of those links.
+  (`none` when no workflow exists). No second registration lifecycle exists: the workflow row's
+  execution lifecycle is the only lifecycle shown on the iteration detail. Do not re-derive the arm in
+  a reader or in the UI.
+- **Plan membership is the authored compass list.** The compass `plans:` frontmatter is projected
+  (`plans_json`, projection format version bump + migration) and read as the membership. No link
+  registry exists and no link-backfill migration ships.
 - **Terminal iteration workflows join the projection.** The projection carries active-registry workflows plus
   terminal `type === "iteration"` headers (`activeRegistration: false`); the workflows list keeps explicit
   active-registration membership at the read. Terminal plan workflows never widen it.
-- **Multi-project membership is one truth.** `projects: string[]` comes from the same `belongs-to` membership
-  the project filter uses; registration writes one link per repeated `--project`; later edits use the catalog
-  link family (no new verb family).
+- **Multi-project membership is one truth.** `projects: string[]` comes from the iteration
+  registration's `--project` values recorded on the workflow snapshot; later changes go through
+  ordinary registration/prepare facts. There is no separate link registry.
 
 ## Write-channel decisions (dsh panel)
 
