@@ -73,7 +73,8 @@ export class DshMstar extends Service {
   /**
    * Validate a status.json document or file path (the v2 root schema —
    * engine `validateStatus` = `validateStatusV2`; a v1 document fails with
-   * `status.migration-required` carrying the `mstar store init --discard-legacy` recovery).
+   * `status.migration-required` carrying the file-era retirement and
+   * reviewed register-migration routes).
    * @param docOrPath - parsed v2 status document or path to a status.json file.
    */
   validateStatus(docOrPath: StatusV2Doc | string): GateResult {
