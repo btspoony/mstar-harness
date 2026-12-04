@@ -10,7 +10,7 @@ ACTIVE writes derive the caller's current own coordinator reference, scope token
 
 ## Transports
 
-`mstar status validate` reports execution authority; operations run on the ACTIVE store under an independently acquired caller identity, with DB transactions, CAS and receipts, and token/operation defaults derived where unambiguous. Explicit `--session-ref`, `--expect`, `--operation`, `--harness` and `--session-id` constrain that context instead. Execution state is active-only: a legacy or unsupported store is replaced by a fresh `mstar store init` after its work items are recovered from Git and collaboration; it is never upgraded. Never edit live store/config/credentials to change authority.
+`mstar status validate` reports execution authority; operations run on the ACTIVE store under an independently acquired caller identity, with DB transactions, CAS and receipts, and token/operation defaults derived where unambiguous. Explicit `--session-ref`, `--expect`, `--operation`, `--harness` and `--session-id` constrain that context instead. Execution state is active-only: a legacy or unsupported store is never upgraded and never repaired by an in-place `store init` — preserve its bytes and evidence, then recover work items in a fresh same-repository clone: create `<clone>/.mstar`, `mstar store collaboration adopt --harness <clone>/.mstar --expect-store <id>`, `mstar harness scaffold <clone>`, `mstar store init --harness <clone>/.mstar`. Never edit live store/config/credentials to change authority.
 
 A reference is a lookup, not bearer authorization. Copying another reference never acquires its identity. Row scope comes from explicit `--plan` and the coordinator's selected workflow, not prepared Assignment bytes.
 
