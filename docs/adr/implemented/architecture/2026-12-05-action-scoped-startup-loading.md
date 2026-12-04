@@ -20,7 +20,7 @@ Morning Star uses a **startup kernel plus action-scoped references**.
 - Leaf audit and plan/documentation contracts load only for those assignment modes.
 - Mechanical path rules use `mstar path resolve` and engine resolvers as their executable carrier; detailed `.mstarc`, corpus candidate chains and the engine-absent fallback live in `mstar-conventions/references/path-resolution.md`.
 - Repeated `Load order` boilerplate is collapsed to core-first plus action-specific prerequisites; the lead/direct Boot chain remains owned only by `mstar-harness-core/references/entry-contract.md`.
-- Command files are thin entry shims of at most ten body lines; command-specific arguments, execution notes and report shapes live in owning `references/command-entries.md` files or the named method section.
+- Command files are thin entry shims of at most ten body lines; command-specific arguments, execution notes and report shapes live in owning `references/command-entries.md` files or the named method section. Each pointer names the owning skill and an installed-tree fallback for text-only hosts.
 - Lifecycle loops, state transitions, Done ownership, merge policy and host-hook semantics are unchanged.
 
 The old section titles remain concise navigation anchors where callers cite them; each anchor points to the canonical reference rather than duplicating the contract.

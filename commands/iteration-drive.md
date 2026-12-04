@@ -12,4 +12,4 @@ input: "[no args]"
 - Boot: `mstar-harness-core` → `references/entry-contract.md` → `mstar-roles` → `references/project-manager.md` → `mstar-iteration` → `mstar-iteration/references/command-shared-invariants.md`
 - Exit: lifecycle completion (Workflow Close Out)
 
-Args, resume recovery, merge authorization and report → `mstar-iteration/references/command-entries.md` § `iteration-drive`.
+Procedure/args/report → skill `mstar-iteration` § `command-entries.md`; fallback: read `skills/mstar-iteration/references/command-entries.md` from the installed plugin/repo.

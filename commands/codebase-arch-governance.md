@@ -12,4 +12,4 @@ input: "[path|subsystem] [dry-run] [rounds N]"
 - Boot: `drt` → `mstar-harness-core` → `references/entry-contract.md` → `mstar-roles` → `references/fullstack-dev-shared.md` → `mstar-coding-behavior`
 - Exit: AC evidence report
 
-Rounds, closed-batch AC and close-out → `mstar-coding-behavior/references/command-entries.md` § `codebase-arch-governance`.
+Procedure/AC/close-out → skill `mstar-coding-behavior` § `command-entries.md`; fallback: read `skills/mstar-coding-behavior/references/command-entries.md` from the installed plugin/repo.

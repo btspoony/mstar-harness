@@ -12,4 +12,4 @@ input: "[pr|branch|scope] [quick|default|deep]"
 - Boot: `drt` → `mstar-harness-core` → `references/entry-contract.md` → `mstar-roles` → `references/code-reviewer.md` → `mstar-audit`
 - Exit: verdict + report
 
-Target/tier resolution, posting boundary and report → `mstar-audit/references/command-entries.md` § `amazing-pr-review`.
+Procedure/tier/report → skill `mstar-audit` § `command-entries.md`; fallback: read `skills/mstar-audit/references/command-entries.md` from the installed plugin/repo.

@@ -12,4 +12,4 @@ input: "[quick|deep] [category|simplify|branch|next|roadmap]"
 - Boot: `drt` → `mstar-harness-core` → `references/entry-contract.md` → `mstar-roles` → `references/code-reviewer.md` → `mstar-audit`
 - Exit: report
 
-Scope, delegation and report contract → `mstar-audit/references/command-entries.md` § `amazing-audit`.
+Procedure/scope/report → skill `mstar-audit` § `command-entries.md`; fallback: read `skills/mstar-audit/references/command-entries.md` from the installed plugin/repo.

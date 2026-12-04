@@ -12,4 +12,4 @@ input: "[path|subsystem] [dry-run]"
 - Boot: `drt` → `mstar-harness-core` → `references/entry-contract.md` → `mstar-roles` → `references/prompt-engineer.md` → `mstar-skill-authoring`
 - Exit: AC evidence report
 
-Claim inventory, dry-run, deletion proofs and scorecard → `mstar-skill-authoring/references/command-entries.md` § `codebase-skills-improve`.
+Procedure/AC/scorecard → skill `mstar-skill-authoring` § `command-entries.md`; fallback: read `skills/mstar-skill-authoring/references/command-entries.md` from the installed plugin/repo.

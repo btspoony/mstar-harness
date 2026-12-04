@@ -25,6 +25,10 @@ This skill adapts **host detection, tools and invocation only** — it owns no l
 
 Cursor routing-eval (`.cursor/skills/mstar-routing-eval/`) is regression tooling only — not part of runtime load order.
 
+## Command text fallback
+
+A host may deliver command Markdown as request text without command discovery. Load the named owning skill, then its `command-entries.md`; if skill loading is unavailable, read `skills/<owner>/references/command-entries.md` from the installed plugin/repo. If neither is readable, stop and name the missing procedure; never infer it from the command title.
+
 ## Detect active host
 
 Detect from **explicit session host identity, tool shapes and available commands** — not from plugin markers on disk. The `*-plugin/plugin.json` files **cannot** identify the host: they all coexist in this harness source repo and in any multi-host install.
