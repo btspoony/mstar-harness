@@ -367,7 +367,12 @@ describe("knowledge corpus completeness", () => {
     symlinkSync(knowledgeDir, join(knowledgeDir, "logic-errors", "back-to-root"));
     symlinkSync(knowledgeDir, join(knowledgeDir, "self-loop"));
     const result = await assertKnowledgeDocumentCompleteness(context);
-    expect(result.ok).toBe(true);
+    expect(result.ok).toBe(false);
+    const symlinkViolations = result.violations.filter((entry) => entry.code === "document.symlink-refused");
+    expect(symlinkViolations).toHaveLength(2);
+    const messages = symlinkViolations.map((entry) => entry.message).join("\n");
+    expect(messages).toContain("self-loop");
+    expect(messages).toContain("back-to-root");
   });
 });
 
