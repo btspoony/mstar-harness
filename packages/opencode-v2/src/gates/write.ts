@@ -42,7 +42,7 @@ type GatedDocument = { harnessDir: string; kind: Engine.HarnessDocKind };
 type AuthorityRefusal = { code: string; message: string };
 
 const PRE_ACTIVATION_CODES = new Set(["store.not-initialized", "store.not-active"]);
-const AUTHORITY_RECOVERY = "Use supported mstar plan prepare|progress|complete, mstar workflow phase|lifecycle|execution-policy|delivery-worktree transitions, or mstar status workflow-close for lifecycle changes; use mstar issue commands for record changes, or mstar store upgrade/migrate for supported imports. Raw database-byte edits have no supported direct-write verb, so escalate repairs to the project maintainer.";
+const AUTHORITY_RECOVERY = "Use supported mstar plan prepare|progress|complete, mstar workflow phase|lifecycle|execution-policy|delivery-worktree transitions, or mstar status workflow-close for lifecycle changes; use mstar issue commands for record changes, or mstar store init / mstar store init --discard-legacy for a fresh execution store, and mstar store migrate for a reviewed migration. Raw database-byte edits have no supported direct-write verb, so escalate repairs to the project maintainer.";
 
 
 function asRecord(value: unknown): Record<string, unknown> | null {

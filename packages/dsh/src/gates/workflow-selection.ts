@@ -390,7 +390,7 @@ function fileActiveSet(harnessDir: string): { source: ActiveSetSource } | { erro
       error: {
         kind: 'error',
         code: 'status.migration-required',
-        message: `status.json schema version 2 required — got ${JSON.stringify(doc.version)} (v1 or unknown version); import legacy state with \`mstar store upgrade --operator <name> --harness '${harnessDir.replace(/'/g, "'\\''")}'\``,
+        message: `status.json schema version 2 required — got ${JSON.stringify(doc.version)} (v1 or unknown version); retire the legacy files with \`mstar store init --discard-legacy --harness '${harnessDir.replace(/'/g, "'\\''")}'\``,
       },
     }
   }
@@ -743,7 +743,7 @@ export function resolveReadWorkflow(harnessDir: string, hint?: SessionHint): Wor
     return {
       kind: 'error',
       code: 'workflow.selection.no-snapshot',
-      message: `no workflow snapshots under ${workflowsDir} — import legacy state with \`mstar store upgrade --operator <name> --harness '${harnessDir.replace(/'/g, "'\\''")}'\`, or start a lifecycle`,
+      message: `no workflow snapshots under ${workflowsDir} — recover with \`mstar store init --harness '${harnessDir.replace(/'/g, "'\\''")}'\` (\`--discard-legacy\` retires legacy files), then start a lifecycle`,
     }
   }
   let entries
@@ -789,7 +789,7 @@ export function resolveReadWorkflow(harnessDir: string, hint?: SessionHint): Wor
     return {
       kind: 'error',
       code: 'workflow.selection.no-snapshot',
-      message: `no terminal workflow snapshot under ${workflowsDir} — import legacy state with \`mstar store upgrade --operator <name> --harness '${harnessDir.replace(/'/g, "'\\''")}'\`, or start a lifecycle`,
+      message: `no terminal workflow snapshot under ${workflowsDir} — recover with \`mstar store init --harness '${harnessDir.replace(/'/g, "'\\''")}'\` (\`--discard-legacy\` retires legacy files), then start a lifecycle`,
     }
   }
   return { kind: 'terminal', workflowId: best.workflowId, dir: best.dir }
