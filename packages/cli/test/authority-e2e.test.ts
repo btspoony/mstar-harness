@@ -67,7 +67,10 @@ afterAll(() => {
   for (const root of scratchRoots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-/** The isolated channels every child (CLI and Git) inherits from this fixture. */
+/**
+ * The isolated channels every child (CLI and Git) inherits from this fixture.
+ * see packages/cli/test/harness.ts
+ */
 function childEnvironment(home: string): Record<string, string> {
   return {
     HOME: home,
@@ -81,6 +84,7 @@ function childEnvironment(home: string): Record<string, string> {
  * Pin this process to the fixture HOME and an empty Git configuration, so the
  * in-process document read resolves the same scope as the CLI children and the
  * fixture never reads the operator's global Git config. Returns the restore.
+ * see docs/specs/architecture/collaboration-authority.md
  */
 function pinFixtureEnvironment(home: string): () => void {
   const saved: Array<[string, string | undefined]> = [];
@@ -141,7 +145,11 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-/** The long-term reads the whole fixture compares: Git documents plus the two collaboration views. */
+/**
+ * The long-term reads the whole fixture compares: Git documents plus the two
+ * collaboration views.
+ * see docs/specs/architecture/document-corpus.md
+ */
 type LongTermReads = Readonly<{
   documents: Array<{ rootKind: string; path: string; commit: string | null; title: string }>;
   details: Array<{ rootKind: string; path: string; title: string; commit: string | null }>;
@@ -168,6 +176,7 @@ function longTermReads(home: string, checkout: string): LongTermReads {
     })),
     // Each seeded document is read through the public detail contract, so the
     // snapshot carries its parsed title and body rather than only a listing row.
+    // see packages/engine/src/documents.ts
     details: SEEDED_DOCUMENTS.map(({ rootKind, path, title, fragment }) => {
       const detail = getDocument(context, { rootKind, path });
       expect(detail.title).toBe(title);
@@ -212,6 +221,7 @@ test(
 
     try {
       // Seed: one tracked repository identity and the three document roots.
+      // see docs/specs/architecture/collaboration-authority.md
       mkdirSync(seed, { recursive: true });
       git(seed, "init", "-q", "-b", "main");
       git(seed, "config", "user.name", "Authority Fixture");
@@ -226,6 +236,7 @@ test(
       const seededCommit = git(seed, "rev-parse", "HEAD");
 
       // Seed: the execution store, the collaboration authority and the records.
+      // see packages/commands/src/families/store.ts
       const initialized = dataOf(cli(["store", "init", "--harness", seedHarness]));
       const seedStoreId = String(initialized.storeId);
       const laneStoreId = String((initialized.collaboration as Record<string, unknown>).storeId);
@@ -265,6 +276,7 @@ test(
 
       // The seeded records exist under their own names before any read becomes a
       // baseline: the milestone by name and the issue by title, never by position.
+      // see packages/engine/src/collaboration-store.ts
       const seededReads = longTermReads(home, seed);
       expect(seededReads.milestone).toEqual([
         { name: MILESTONE_NAME, status: "planned", ordinal: 0, effortSessions: 2 },
@@ -274,6 +286,7 @@ test(
       expect(capturedIssue).toMatchObject({ disposition: "open", revision: 1, milestoneId: null });
 
       // A valid planboard pointer: the captured issue, no finding.
+      // see packages/engine/src/planboard.ts
       writeText(
         join(seedHarness, "planboard.md"),
         `review_after: 2026-12-31\n\n## Captured\n\n- ${capturedIssue.id} \u2014 the fixture pointer\n\n## Candidates\n`,
@@ -283,6 +296,7 @@ test(
       expect(planboard.captured).toEqual([{ line: 5, issueId: capturedIssue.id, reason: "the fixture pointer" }]);
 
       // A report-only workflow closed through the real verbs, then discarded.
+      // see packages/engine/src/workflow.ts
       git(seed, "worktree", "add", "-q", "-b", WORKING_BRANCH, join(seed, "wt-feature"));
       const worktree = join(seed, "wt-feature");
       writeText(join(worktree, "slice.txt"), "slice\n");
@@ -358,6 +372,7 @@ test(
       const before = longTermReads(home, seed);
       // Every tracked document is discovered at the seeded commit, with no
       // registration step; the three seeded files are among them.
+      // see docs/specs/architecture/document-corpus.md
       expect(before.documents.every(({ commit }) => commit === seededCommit)).toBe(true);
       expect(before.documents).toEqual(
         expect.arrayContaining(
@@ -365,11 +380,13 @@ test(
         ),
       );
       // The detail contract reads the same three documents at that commit.
+      // see packages/engine/src/documents.ts
       expect(before.details).toEqual(
         SEEDED_DOCUMENTS.map(({ rootKind, path, title }) => ({ rootKind, path, title, commit: seededCommit })),
       );
 
       // Discard is refused before the promotion a close proves.
+      // see packages/engine/src/execution-discard.ts
       const early = cli(["workflow", "discard", "--workflow", WORKFLOW_ID, "--reason", "before promotion", "--operation", "authority-discard-early", "--harness", seedHarness], { identity });
       expect(envelope(early)).toMatchObject({ status: "refused", code: "workflow.discard-not-terminal" });
 
@@ -389,12 +406,15 @@ test(
       expect((afterDiscard.authority as Record<string, unknown>).terminalUnregistered).toBeUndefined();
 
       // The delete changed no long-term authority read.
+      // see packages/engine/src/execution-discard.ts
       expect(longTermReads(home, seed)).toEqual(before);
 
       // A same-repository clone under the same isolated HOME.
+      // see docs/specs/architecture/collaboration-authority.md
       git(root, "clone", "-q", "--no-hardlinks", seed, clone);
       // A local-path origin is not a portable repository identity; the tracked
       // `.mstarc` repo_id is what names this repository for both checkouts.
+      // see packages/engine/src/collaboration-identity.ts
       git(clone, "remote", "remove", "origin");
       mkdirSync(cloneHarness, { recursive: true });
       expect(existsSync(join(cloneHarness, "store.db"))).toBe(false);
@@ -404,6 +424,7 @@ test(
 
       // With no execution store at all, the clone reads Git documents and the
       // collaboration lane: nothing here could have come from execution state.
+      // see docs/specs/architecture/store-authority.md
       expect(longTermReads(home, clone)).toEqual(before);
 
       expect(cli(["harness", "scaffold", clone], { cwd: clone }).exitCode).toBe(0);
@@ -420,6 +441,7 @@ test(
       // The fresh execution store was created, not restored: distinct store id,
       // epoch 1, no workflow history, and the clone already answered every read
       // while its harness held no execution store at all.
+      // see packages/commands/src/families/store.ts
     } finally {
       restoreEnvironment();
     }
