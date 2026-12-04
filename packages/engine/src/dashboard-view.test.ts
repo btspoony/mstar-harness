@@ -600,7 +600,6 @@ describe("overview read model", () => {
       phase: "phase-2-execute",
       started_at: STARTED_AT,
       updated_at: STARTED_AT,
-      compass_ref: "iter-active/delivery-compass.md",
       branch: { base: "main", target: "main" },
       plans: [],
     };
@@ -613,7 +612,7 @@ describe("overview read model", () => {
         { harnessDir: context.harnessDir, caller: { sessionId: "lifecycle-fixture", role: "coordinator", workflowId: id } },
         {
           entry: { id, type: "iteration", started_at: STARTED_AT, dir: `workflows/${id}` },
-          snapshot: { ...activeState, id } as never,
+          snapshot: { ...activeState, id, compass_ref: `iterations/${id}/delivery-compass.md` } as never,
           expected: initialized.token,
           operationId: `create-${id}`,
         },
