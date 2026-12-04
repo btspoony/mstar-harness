@@ -1674,15 +1674,16 @@ function assertNoLegacyExecutionSources(context: StoreContext): void {
   }
 }
 
-/** §3: the store must already be the ACTIVE issue/catalog authority. */
+/** §3: the store must already be the ACTIVE execution authority.
+ * see docs/specs/architecture/store-authority.md */
 function assertActiveStoreAuthority(db: StoreDb): void {
   const authority = readStoreAuthority(db).authorityState;
   if (typeof authority !== "string") throw corrupt("store_meta is missing");
   if (authority !== "active") {
     throw new ExecutionError(
       "store.not-active",
-      `the issue/catalog store is ${authority}; run \`mstar store upgrade --operator <name>\` to import legacy ` +
-        "workspace rows and activate both authorities; nothing was modified.",
+      `the execution store is ${authority}; run \`mstar store upgrade --operator <name>\` to import legacy ` +
+        "workspace rows and activate the store and its execution authority; nothing was modified.",
     );
   }
 }

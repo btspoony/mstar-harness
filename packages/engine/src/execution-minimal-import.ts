@@ -975,7 +975,7 @@ function commitExecutionImport(
   const { source, admission } = input;
   const storeAuthority = tx.db.prepare("select authority_state from store_meta where id = 1").get() as { authority_state?: unknown } | undefined;
   if (storeAuthority?.authority_state !== "active" && storeAuthority?.authority_state !== "staged") {
-    throw new ExecutionError("store.not-active", `issue/catalog authority is ${String(storeAuthority?.authority_state ?? "missing")}; resolve the store state, then rerun \`store upgrade\`.`);
+    throw new ExecutionError("store.not-active", `the execution store is ${String(storeAuthority?.authority_state ?? "missing")}; resolve the store state, then rerun \`store upgrade\`.`);
   }
   for (const row of admission.importable) writeImportedExecutionWorkflow(tx, row);
   const now = new Date().toISOString();
@@ -1248,7 +1248,7 @@ export async function upgradeStoreMinimal(input: {
           "select s.authority_state as store_state, e.authority_state as execution_state " +
             "from store_meta s cross join execution_meta e where s.id = 1 and e.id = 1",
         ).get() as { store_state?: unknown; execution_state?: unknown } | undefined;
-        authority = `issue/catalog authority ${String(rows?.store_state ?? "missing")}, execution authority ${String(rows?.execution_state ?? "missing")}`;
+        authority = `store authority ${String(rows?.store_state ?? "missing")}, execution authority ${String(rows?.execution_state ?? "missing")}`;
       } finally {
         store.close();
       }

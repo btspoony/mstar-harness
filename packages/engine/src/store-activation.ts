@@ -4,7 +4,9 @@
  *
  * Boundaries this module owns, and does not cross:
  * - `activateStore` is the ONE point where the DB replaces the live registers
- *   as issue/catalog authority (§1, D19 `apply≠activate≠retire`). It requires
+ *   as the collaboration issue authority (§1, D19 `apply≠activate≠retire`).
+ *   see packages/engine/src/collaboration-store.ts
+ *   It requires
  *   the reviewed applied receipt, a strict installed-consumer attestation
  *   (concrete entrypoints/versions, quiesced sessions, the approving operator;
  *   never session credentials), and a verified `VACUUM INTO` backup of the
@@ -2962,14 +2964,14 @@ export type ReviewedBackupAuthority = {
  *    control root (§4.3 — a migration recovery point never lives outside the
  *    root it protects);
  * 2. the COPY behind it, reopened read-only: identity, epoch, revision,
- *    catalog revision, issue/catalog authority state, schema version, row
- *    counts and the execution protocol/state/root-revision/manifest identity
- *    must all equal what the receipt claims, so the receipt is never a
- *    credential for bytes that changed under it;
+ *    authority state, schema version, row counts and the execution
+ *    protocol/state/root-revision/manifest identity must all equal what the
+ *    receipt claims, so the receipt is never a credential for bytes that
+ *    changed under it;
  * 3. the RECEIPT must belong to the reviewed authority the caller names
- *    (store identity, epoch, schema version and catalog revision) and the live
- *    store must still hold the same ISSUE/CATALOG row counts and authority
- *    state, so issue/catalog work committed after the point refuses.
+ *    (store identity, epoch and schema version) and the live store must still
+ *    hold the same row counts and authority state, so work committed after
+ *    the point refuses.
  *
  * What it deliberately does NOT compare is the live root `revision` or the
  * live execution state: the step being gated *is* the one that advances them.
@@ -3052,9 +3054,9 @@ export async function assertBackupDescribesStore(
     const counts = countsOf(handle.db);
     if (meta.authorityState !== receipt.authorityState || !sameCounts(counts, receipt.counts)) {
       stale(
-        `the recovery point ${receipt.backupPath} no longer describes the live issue authority ` +
-          `(${meta.authorityState}, ${counts.issues} issue(s) live). ` +
-          `Issue work committed after the point would be silently outside its coverage; take a fresh backup.`,
+        `the recovery point ${receipt.backupPath} no longer describes the live execution store ` +
+          `(${meta.authorityState}, ${counts.issues} legacy issue row(s) live). ` +
+          `Legacy issue rows committed after the point would be silently outside its coverage; take a fresh backup.`,
       );
     }
   } finally {

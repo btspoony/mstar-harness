@@ -1174,10 +1174,11 @@ function executionView(meta: BackupExecutionMeta | null): unknown {
 
 /**
  * §8: the canonical digest of the COMPLETE loss. It covers both stores'
- * identities, epochs, schema version, issue/catalog authority state and
+ * identities, epochs, schema version, collaboration authority state and
  * execution identity; every authority difference; every lost operation id; and
  * every operation receipt only the point holds. The readable preview is a
  * projection of it, so an approval can never describe less than it approves.
+ * see docs/specs/architecture/store-authority.md
  */
 function lossDigestOf(input: {
   preview: Omit<ExecutionRecoveryPreview, "lossDigest">;

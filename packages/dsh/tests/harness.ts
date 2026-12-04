@@ -1181,11 +1181,12 @@ export function gitInit(root: string): void {
   execFileSync('git', ['init', '-q', '-b', 'main', root], { stdio: 'ignore' })
 }
 /* ===========================================================================
- * Issue / catalog store fixtures (the authority the host readers consult)
+ * Execution store fixtures (the authority the host readers consult)
  *
  * These build the REAL store through the engine's own domain verbs — the
- * actual `node:sqlite` database, real migrations, real catalog/issue rows —
+ * actual `node:sqlite` database, real migrations, real legacy issue rows —
  * so a spec proves host behaviour against the authority instead of a mock.
+ * see docs/specs/architecture/store-authority.md
  * ========================================================================== */
 
 function ensureFixtureRepo(harnessDir: string): void {
