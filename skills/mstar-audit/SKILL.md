@@ -106,7 +106,7 @@ Advise, do not sell. State findings plainly with evidence, flag uncertainty hone
 
 ## Attribution
 
-Workflow, audit playbook, finding format, and the security deep-dive method are adapted or synthesized from third-party sources — full provenance lives in `ATTRIBUTION.md` at this repo's root. The `execute` / `reconcile` / `--issues` variants of the source skill are not carried over — Morning Star's SDD, store.db issue/catalog authority, and its separate planning flow replace them.
+Workflow, audit playbook, finding format, and the security deep-dive method are adapted or synthesized from third-party sources — full provenance lives in `ATTRIBUTION.md` at this repo's root. The `execute` / `reconcile` / `--issues` variants of the source skill are not carried over — Morning Star's SDD, store.db issue/execution authority, and its separate planning flow replace them.
 
 ## References
 

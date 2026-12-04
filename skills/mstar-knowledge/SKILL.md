@@ -45,11 +45,11 @@ If no authorized tracker is available or the write fails, report **not tracked**
 | Explicit user request | `/pm` + "audit the knowledge docs" — Maintain runs as this skill `## Workflow — Maintain` |
 | **Project knowledge bootstrap** | No/stale/partial `STRATEGY.md`, `CONCEPTS.md`, or `{KNOWLEDGE_DIR}` — see 「Bootstrap vs refresh」 |
 
-**Landing here mid-plan**: before a plan's `Done`, per-plan capture is not due — continue the assigned work; Owner feedback above is a separate event-driven entry. One bounded exception: when current work hits the Capture Phase 2 overlap condition (an existing doc already covers the ground), **update that doc** (add `last_updated`) rather than deferring to a Maintain audit; that single-doc update is Capture-phase behaviour, not a licence to start a Maintain library sweep. A full Maintain audit (inventory → five outcomes → catalog reconcile) runs only from its own entries above.
+**Landing here mid-plan**: before a plan's `Done`, per-plan capture is not due — continue the assigned work; Owner feedback above is a separate event-driven entry. One bounded exception: when current work hits the Capture Phase 2 overlap condition (an existing doc already covers the ground), **update that doc** (add `last_updated`) rather than deferring to a Maintain audit; that single-doc update is Capture-phase behaviour, not a licence to start a Maintain library sweep. A full Maintain audit (inventory → five outcomes → document-placement check) runs only from its own entries above.
 
 ## Workflow — Capture
 
-**Inflow workflow**: a solved problem or a completed plan exists, and must be judged (Q1–Q8) and possibly written. Full step detail (Gather context / Overlap detection / Write incl. frontmatter schema + path + validate / Discoverability check / CONCEPTS.md synergy / Catalog registration / Refresh trigger) → **`references/compound-workflow.md`**。
+**Inflow workflow**: a solved problem or a completed plan exists, and must be judged (Q1–Q8) and possibly written. Full step detail (Gather context / Overlap detection / Write incl. frontmatter schema + path + validate / Discoverability check / CONCEPTS.md synergy / Document placement / Refresh trigger) → **`references/compound-workflow.md`**。
 
 ### Integration with mstar lifecycle
 
@@ -88,17 +88,17 @@ Full mode dispatches research subagents through the host's task tool. PM selects
 
 ### Workflow skeleton（Phase 1–7）
 
-完整步骤细节（Gather context / Overlap detection / Write document 含 frontmatter schema + path + validate / Discoverability check / CONCEPTS.md synergy / Catalog registration / Refresh trigger）→ **`references/compound-workflow.md`**。每 Phase 一个关键决策：
+完整步骤细节（Gather context / Overlap detection / Write document 含 frontmatter schema + path + validate / Discoverability check / CONCEPTS.md synergy / Document placement / Refresh trigger）→ **`references/compound-workflow.md`**。每 Phase 一个关键决策：
 
 1. **Gather** — 读对话史 + plan 素材；分类 track/category（**`mstar-doc-corpus`** `mstar-doc-corpus/references/category-mapping.md`）
 2. **Overlap** — 高重叠 → 更新已有（加 `last_updated`）；中度 → 新建并标 consolidation review；低/无 → 正常新建
 3. **Write** — path + frontmatter（SSOT **`mstar-doc-corpus`** `mstar-doc-corpus/references/schema.yaml`）+ body（**`mstar-doc-corpus`** `mstar-doc-corpus/assets/knowledge-skeleton.md`）+ YAML validate
 4. **Discoverability** — 若 root `AGENTS.md`/`CLAUDE.md` 未提 `{KNOWLEDGE_DIR}`，提议最小补充（需用户同意；拒绝则仅跳过该编辑，doc 仍写）
 5. **CONCEPTS.md** — 项目特定领域词满足 qualifying bar 时提议入 `CONCEPTS.md`（规则见 `references/concepts-vocabulary.md`）；全仓 bootstrap 归本 skill `## Workflow — Maintain`
-6. **Catalog（仅 harness store active 时）** — 新文档在 `{HARNESS_DIR}/store.db` 的 catalog 中登记为 `kind=document`（`document_kind=knowledge`）：单行 `mstar catalog register`，或 reviewed `mstar catalog discover` + `mstar catalog import`；provenance/supersession 用 `mstar catalog link`（`derived-from` / `supersedes` 关系）；生命周期变更用 `mstar catalog update`（`active` / `archived` / `superseded`；revision 守卫见 help）。**不再**要求 `{KNOWLEDGE_DIR}/README.md` 索引行（README 是散文，不是登记表）。知识关联载体是 catalog relations（`mstar catalog link`）；snapshot `plans[].metadata.knowledge_refs` 仅 legacy 只读，不是写入面。**无 active store 时跳过本 Phase**（文档集自身即登记），并在结果记录 `catalog: n/a (no store)`；store 存在但未激活/未初始化不是跳过理由——按拒绝码报告
+6. **Placement** — 文档写为 `{KNOWLEDGE_DIR}/<category>/<slug>.md` 的 tracked 文件即完成：identity / kind / lifecycle 由路径与 frontmatter 提供，`listDocuments` / `getDocument` 直接发现，**没有登记步骤**（有无 store 都一样）。provenance / supersession 写在正文的来源引用里。**不再**要求 `{KNOWLEDGE_DIR}/README.md` 索引行（README 是散文，不是登记表）。snapshot `plans[].metadata.knowledge_refs` 仅迁移源只读，不是写入面。
 7. **Refresh trigger** — 新知识暗示旧 doc 过时 → 推荐本 skill 的 `## Workflow — Maintain`（经 `/pm` 并指明 scope；不自动跑，仅 flag）
 
-> **Engine check (optional validator):** run `mstar compound validate <doc-path> [--knowledge-dir <dir>]` (engine `validateSchemaYaml`, `assertKnowledgeCatalogCompleteness`) to validate the frontmatter against `mstar-doc-corpus` `mstar-doc-corpus/references/schema.yaml` (Capture Phase 3 Write); the `--knowledge-dir` branch additionally asserts that every knowledge body under `{KNOWLEDGE_DIR}` has a catalog row (Capture Phase 6 Catalog, contract §4) and therefore applies only when the harness store is active. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check (optional validator):** run `mstar compound validate <doc-path> [--knowledge-dir <dir>]` (engine `validateSchemaYaml`, `assertKnowledgeDocumentCompleteness`) to validate the frontmatter against `mstar-doc-corpus` `mstar-doc-corpus/references/schema.yaml` (Capture Phase 3 Write); the `--knowledge-dir` branch additionally discovers every knowledge document under the configured `{KNOWLEDGE_DIR}` (`listDocuments` / `getDocument`) and holds each to the schema — it needs a resolved harness root, but no store and no registration step (Capture Phase 6 Placement). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## Workflow — Maintain
 
@@ -106,9 +106,9 @@ Full mode dispatches research subagents through the host's task tool. PM selects
 
 ### 产物与操作路径
 
-**操作面**: 本 skill 仅操作 `{KNOWLEDGE_DIR}/**/*.md` + `{KNOWLEDGE_DIR}/README.md`（**散文**，见 Phase 4）+ `<repo-root>/CONCEPTS.md`；知识关联经 catalog relations（`mstar catalog link`，仅 active store 时），不写 status/snapshot metadata。**禁止**操作 `docs/`，以及 harness 运行时才存在的 plan / iteration / spec 树（`{PLAN_DIR}/`、`{ITERATION_DIR}/`、`{SPECS_DIR}/`）。完整解析链 → **`mstar-conventions`** `mstar-conventions/references/artifact-storage-paths.md`（仅当 harness 运行时）。
+**操作面**: 本 skill 仅操作 `{KNOWLEDGE_DIR}/**/*.md` + `{KNOWLEDGE_DIR}/README.md`（**散文**，见 Phase 4）+ `<repo-root>/CONCEPTS.md`；知识关联用正文来源引用与指针，不写 status/snapshot metadata。**禁止**操作 `docs/`，以及 harness 运行时才存在的 plan / iteration / spec 树（`{PLAN_DIR}/`、`{ITERATION_DIR}/`、`{SPECS_DIR}/`）。完整解析链 → **`mstar-conventions`** `mstar-conventions/references/artifact-storage-paths.md`（仅当 harness 运行时）。
 
-> **Engine check (optional validator):** run `mstar compound validate <doc-path> --knowledge-dir <dir>` (engine `scopeGuard`, `compoundRefreshScope`) to resolve the allowed scope above (`{KNOWLEDGE_DIR}/**`, `{KNOWLEDGE_DIR}/README.md`, `<repo-root>/CONCEPTS.md`) and guard every write against it; this scope never authorizes ACTIVE status/snapshot writes. The same command's catalog-completeness branch needs an active harness store, so a storeless maintenance run uses scope resolution alone. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check (optional validator):** run `mstar compound validate <doc-path> --knowledge-dir <dir>` (engine `scopeGuard`, `compoundRefreshScope`) to resolve the allowed scope above (`{KNOWLEDGE_DIR}/**`, `{KNOWLEDGE_DIR}/README.md`, `<repo-root>/CONCEPTS.md`) and guard every write against it; this scope never authorizes ACTIVE status/snapshot writes. The same command's `--knowledge-dir` branch validates the discovered corpus against the configured knowledge root; it needs a resolved harness root, but no store. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ### Bootstrap vs refresh
 
@@ -153,7 +153,7 @@ PM provides a scope hint (directory name, filename, module name, or keyword). Ma
 
 ### Process
 
-Inventory → assess → classify/act → catalog reconcile（仅 active store；无 store 记 `catalog: n/a (no store)`）→ report → CONCEPTS.md reconciliation. Full Phase 1–6 procedure → **`references/maintain-workflow.md`**. CONCEPTS admission rules for Phase 6 → `references/concepts-vocabulary.md`.
+Inventory → assess → classify/act → document-placement check（无登记步骤）→ report → CONCEPTS.md reconciliation. Full Phase 1–6 procedure → **`references/maintain-workflow.md`**. CONCEPTS admission rules for Phase 6 → `references/concepts-vocabulary.md`.
 
 
 ## Decision Rules
@@ -185,9 +185,9 @@ Inventory → assess → classify/act → catalog reconcile（仅 active store�
 
 ## Evidence
 
-**Capture** — 正确结果 = 一篇**可发现**的结晶文档：`{KNOWLEDGE_DIR}/<category>/<slug>.md` 通过 **`mstar-doc-corpus`** `references/schema.yaml` frontmatter 校验（Capture Phase 3 Write）+ 达标领域词入 `CONCEPTS.md`（Capture Phase 5）+ 源文件（若有）标注 `Promoted to: <knowledge-path>`（Capture Phase 4 Trace）+ catalog 登记为 `kind=document`（`document_kind=knowledge`，Capture Phase 6 Catalog；`mstar catalog list` 可查到）——**仅当 harness store active**；无 store 时该义务不适用，结果记 `catalog: n/a (no store)`。
+**Capture** — 正确结果 = 一篇**可发现**的结晶文档：`{KNOWLEDGE_DIR}/<category>/<slug>.md` 通过 **`mstar-doc-corpus`** `references/schema.yaml` frontmatter 校验（Capture Phase 3 Write）+ 达标领域词入 `CONCEPTS.md`（Capture Phase 5）+ 源文件（若有）标注 `Promoted to: <knowledge-path>`（Capture Phase 4 Trace）+ 该文件位于解析后的 `{KNOWLEDGE_DIR}` 下、可经 `listDocuments` / `getDocument` 发现（Capture Phase 6 Placement；无登记步骤）。
 
-**Maintain** — 正确结果 = 每篇候选文档有明确 verdict（Keep / Update / Consolidate / Replace / Delete）并落到产物：文档改动 + 维护报告（Phase 5：reviewed / kept / updated / consolidated / replaced / deleted / flagged）+ `CONCEPTS.md` 对账（Phase 6）+ catalog 行对账（Phase 4：`mstar catalog update` / `register`，生命周期 `active` / `archived` / `superseded`）与 catalog relations 知识关联（`mstar catalog link`；status/snapshot `knowledge_refs` 仅 legacy 只读）——**仅当 harness store active**；无 store 时文档改动与报告即为完整证据，结果记 `catalog: n/a (no store)`。
+**Maintain** — 正确结果 = 每篇候选文档有明确 verdict（Keep / Update / Consolidate / Replace / Delete）并落到产物：文档改动 + 维护报告（Phase 5：reviewed / kept / updated / consolidated / replaced / deleted / flagged）+ `CONCEPTS.md` 对账（Phase 6）+ 落点核对（Phase 4：文档位于解析后的 `{KNOWLEDGE_DIR}`，frontmatter 的 `lifecycle` 与正文现状一致；无登记行）。
 
 ## References
 
@@ -200,4 +200,4 @@ Inventory → assess → classify/act → catalog reconcile（仅 active store�
 | 项目知识 bootstrap（absent/stale `STRATEGY.md` / `CONCEPTS.md` / `{KNOWLEDGE_DIR}`），on demand | `references/project-knowledge-bootstrap.md` |
 
 - Only when the harness runs: **`mstar-conventions`** — 完整路径发现链与其余路径符号（`mstar-conventions/references/artifact-storage-paths.md`）
-- Only when an active store exists: **`mstar-artifacts`** — store.db catalog 登记与生命周期（snapshot 为迁移源；project register 仅迁移历史）
+- When the harness runs: **`mstar-artifacts`** — store.db execution rows（文档不登记；snapshot 为迁移源；project register 仅迁移历史）

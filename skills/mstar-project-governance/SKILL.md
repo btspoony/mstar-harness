@@ -21,11 +21,11 @@ description: 项目治理：milestone 结构化目标与 issue 关联、issue ca
 | `references/` | 主题化研究语料（surveys / epic 备注 / 第三方 notes）。与 `{SPECS_DIR}`（冻结规格/ADR）、`{KNOWLEDGE_DIR}`（compound 结晶实现 SSOT）、`{ITERATION_DIR}`（迭代 package）**不同**；engine 只列文件名（`listProjectReferenceFiles`），**不做** markdown schema 校验 |
 
 - **`_default` 回退**：无项目流程（未指定 project id 的 plan / 单 plan / hotfix）落到 **`projects/_default/`**（engine `_DEFAULT_PROJECT`）。项目归属由 plan 的 project id 决定；未归属即 `_default`。
-- catalog 存 iteration / plan / document 的 identity 与路径（`{HARNESS_DIR}/store.db`，local / mirror / remote 三模式同一权威）；项目身份是 collaboration 的 `projects` 行（local/mirror）或 bound provider project（remote），不是 catalog 行。项目的结构化目标与 issue 关联的权威是 collaboration 存储的 milestone 记录与 issue（→ 下两节），不写文件正文权威。
+- iteration / plan / document 的 identity 与路径来自 Git 文件本身（路径 + frontmatter，`listDocuments` / `getDocument`），不登记在 `{HARNESS_DIR}/store.db`；项目身份是 collaboration 的 `projects` 行（local/mirror）或 bound provider project（remote）。项目的结构化目标与 issue 关联的权威是 collaboration 存储的 milestone 记录与 issue（→ 下两节），不写文件正文权威。
 
 ## Project identity
 
-- 项目身份是 collaboration authority：local/mirror 的 `projects` 行，remote 的 bound provider project。`mstar project register --project <id> --title <title> [--description <text>] [--path projects/<id>] --operation <id>` 与 `mstar project update --project <id> [--title] [--description] [--lifecycle active|archived|superseded] --expect <revision> --operation <id>` 是唯一登记面；remote 下两者拒绝 `collaboration.mode-unavailable`。`catalog register --kind project` 已退役（`catalog.invalid-entity`，recovery 指向 `mstar project register`），`catalog list/show` 只暴露 iteration/plan/document，`catalog link` 的 project endpoint 经只读 `projectExists` 解析并存为 logical id。
+- 项目身份是 collaboration authority：local/mirror 的 `projects` 行，remote 的 bound provider project。`mstar project register --project <id> --title <title> [--description <text>] [--path projects/<id>] --operation <id>` 与 `mstar project update --project <id> [--title] [--description] [--lifecycle active|archived|superseded] --expect <revision> --operation <id>` 是唯一登记面；remote 下两者拒绝 `collaboration.mode-unavailable`。文档不是 project 行，也没有登记路径。
 
 ## Milestone（结构化路线目标）
 

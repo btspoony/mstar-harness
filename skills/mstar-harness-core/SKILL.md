@@ -24,7 +24,7 @@ description: "Lifecycle and authorization authority: delivery loop, state machin
 
 1. 当轮用户显式指令  
 2. 项目 `AGENTS.md` / `CLAUDE.md`  
-3. 当轮相关 knowledge 文档（登记/完整性查 store.db catalog：`mstar catalog list` / `show`；`{KNOWLEDGE_DIR}/README.md` 若存在仅为散文导览，无登记行义务）
+3. 当轮相关 knowledge 文档（直接读 `{KNOWLEDGE_DIR}` 下的 Git 文件；`listDocuments` / `getDocument` 按解析后的根发现文档，title / document kind / lifecycle 取自路径与 frontmatter；`{KNOWLEDGE_DIR}/README.md` 若存在仅为散文导览，无登记行义务）
 4. `mstar-*` skills（本 skill + 专题）  
 5. `mstar-roles` 角色正文  
 

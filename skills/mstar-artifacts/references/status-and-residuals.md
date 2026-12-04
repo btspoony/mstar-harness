@@ -152,7 +152,7 @@ Non-blocking open issues — `severity` below `critical` on the §3 axis — may
 
 ACTIVE plan rows and registered inputs live in store `execution_*` tables; read through `mstar plan show` and mutate through public plan/workflow verbs.
 
-`id/title/file` 与规格/迭代 metadata 是 prepare 冻结输入，不是 catalog 编辑面；catalog 变更不静默刷新在途执行。知识关联载体是 catalog relations（`mstar catalog link`）；`plans[].metadata.knowledge_refs` 仅为 legacy 只读字段，不再写入 snapshot。SDD review bundle 与 durable gate summary 仍是文件产物（→ `references/plan-files-and-reports.md`）。
+`id/title/file` 与规格/迭代 metadata 是 prepare 冻结的输入（`execution_inputs.input_pin_json` 的 `GitInputPin`：commit + repository-relative path + sha256），不是可编辑的登记面；文档编辑不静默刷新在途执行。知识关联用 frontmatter 来源引用与正文指针；`plans[].metadata.knowledge_refs` 仅为迁移源只读字段，不再写入 snapshot。SDD review bundle 与 durable gate summary 仍是文件产物（→ `references/plan-files-and-reports.md`）。
 
 ### Source scope and concurrent-write exclusion
 
@@ -243,7 +243,7 @@ Prepare configuration revisions use `mstar plan prepare` on the ACTIVE route. De
 
 ## General constraints
 
-- ACTIVE plan 行可含 optional **`metadata`**（prepare 冻结输入）。迁移源 snapshot 的 `plans[]` 不是第二份可编辑 catalog。
+- ACTIVE plan 行可含 optional **`metadata`**（prepare 冻结输入）。迁移源 snapshot 的 `plans[]` 不是第二份可编辑登记面。
 - root register 仅登记 active（`running` | `paused`）；ACTIVE close 在同一 store 事务里写终态并 unregister。
 - Plan ids align with `execution_plans`, linked issues and the `{SDD_DIR}` plan-id segment.
 - No file update/delete duty exists for historical register keys.
