@@ -31,9 +31,9 @@ surface although the engine already owned milestone verbs.
 - **Terminal iteration workflows join the projection.** The projection carries active-registry workflows plus
   terminal `type === "iteration"` headers (`activeRegistration: false`); the workflows list keeps explicit
   active-registration membership at the read. Terminal plan workflows never widen it.
-- **Multi-project membership is one truth.** `projects: string[]` comes from the iteration
-  registration's `--project` values recorded on the workflow snapshot; later changes go through
-  ordinary registration/prepare facts. There is no separate link registry.
+- **Multi-project membership is one truth.** The iteration workflow snapshot carries `projects` from
+  the registration's repeated `--project` values; later changes go through ordinary
+  registration/prepare facts. There is no separate link registry and no member array on the read DTO.
 
 ## Write-channel decisions (dsh panel)
 
@@ -51,5 +51,8 @@ surface although the engine already owned milestone verbs.
 
 ## Migration note
 
-The compass-plans projection adds a column and bumps the projection format. An older store must run the
-documented `mstar store upgrade` before the next dashboard read; the projection rebuilds on that read.
+The compass-plans projection adds a column and bumps the projection format. A projection recorded at an
+older format is dropped and rebuilt on the next read — never reinterpreted across formats — so no
+operator step is owed. There is no execution schema upgrade: a store recorded at another execution
+generation refuses `store.schema-unsupported`, and the supported move is a fresh `mstar store init`,
+because Git documents and the collaboration lane hold the durable facts.

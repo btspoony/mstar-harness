@@ -1,0 +1,301 @@
+import { describe, expect, test } from "bun:test";
+import { CoordinationError } from "./coordination-write.js";
+import type { ExecutionDiscardFacts, ExecutionDiscardRefusal } from "./execution-discard.js";
+import { discardRefusal, repairTerminalDeliveryEvidence } from "./execution-discard.js";
+import type { ExecutionContext } from "./execution-store.js";
+import type { PlanRow } from "./status.js";
+import type { WorkflowSnapshot } from "./workflow.js";
+
+const WORKFLOW = "wf-discard";
+
+function header(overrides: Partial<WorkflowSnapshot> = {}): WorkflowSnapshot {
+  return {
+    schema_version: 1,
+    id: WORKFLOW,
+    type: "plan",
+    status: "completed",
+    started_at: "2026-12-01T00:00:00.000Z",
+    updated_at: "2026-12-02T00:00:00.000Z",
+    plans: [],
+    ...overrides,
+  };
+}
+
+/** A plan lifecycle registered as a development delivery with complete evidence; see packages/engine/src/workflow.ts. */
+function development(overrides: Partial<WorkflowSnapshot> = {}): WorkflowSnapshot {
+  return header({
+    delivery_kind: "development",
+    branch: { base: "main", work: "refactor/discard", target: "main" },
+    delivery: { compound: { outcome: "skipped", reason: "no knowledge delta" } },
+    ...overrides,
+  });
+}
+
+function reportOnly(overrides: Partial<WorkflowSnapshot> = {}): WorkflowSnapshot {
+  return header({
+    delivery_kind: "verification/report-only",
+    completion_policy: "acceptance report at .mstar/sdd/acceptance.md",
+    ...overrides,
+  });
+}
+
+/** A row the close completed: Done with the recorded QC and acceptance evidence; see packages/engine/src/execution-discard.ts. */
+function doneRow(id = "1a"): PlanRow {
+  return {
+    id,
+    status: "Done",
+    coordination: {
+      revision: 4,
+      completion: {
+        qc: { decision: "Approve", reports: [], consolidated: { path: "qc-consolidated.md" } },
+        acceptance: { gate: "pm-acceptance", decision: "pass", report: { path: "acceptance.md" } },
+      },
+    },
+  };
+}
+
+function row(status: string, id = "1a"): PlanRow {
+  return { id, status };
+}
+
+/** A row in any status that already carries the completion record the close writes; see packages/engine/src/execution-discard.ts. */
+function rowWithCompletion(status: string, id = "1a"): PlanRow {
+  const completed = doneRow(id);
+  return { ...completed, status };
+}
+
+function facts(
+  overrides: Partial<ExecutionDiscardFacts> & Pick<ExecutionDiscardFacts, "header">,
+): ExecutionDiscardFacts {
+  return { rows: [], registryPresent: false, preparedCompositeOperations: [], ...overrides };
+}
+
+function notTerminalDetails(refusal: ExecutionDiscardRefusal | undefined) {
+  if (refusal?.code !== "workflow.discard-not-terminal") {
+    throw new Error(`expected workflow.discard-not-terminal, got ${refusal?.code ?? "no refusal"}`);
+  }
+  return refusal.details;
+}
+
+function promotionMissing(refusal: ExecutionDiscardRefusal | undefined): string[] {
+  if (refusal?.code !== "workflow.discard-promotion-missing") {
+    throw new Error(`expected workflow.discard-promotion-missing, got ${refusal?.code ?? "no refusal"}`);
+  }
+  return refusal.details.missing;
+}
+
+function compositeDetails(refusal: ExecutionDiscardRefusal | undefined) {
+  if (refusal?.code !== "workflow.discard-composite-open") {
+    throw new Error(`expected workflow.discard-composite-open, got ${refusal?.code ?? "no refusal"}`);
+  }
+  return refusal.details;
+}
+
+describe("discardRefusal: terminal status", () => {
+  test("refuses a header that is still running", () => {
+    const details = notTerminalDetails(discardRefusal(facts({ header: header({ status: "running" }) })));
+    expect(details.status).toBe("running");
+    expect(details.registry_present).toBe(false);
+  });
+
+  test("refuses a terminal header that still holds a registry row", () => {
+    const details = notTerminalDetails(
+      discardRefusal(facts({ header: header({ status: "completed" }), registryPresent: true })),
+    );
+    expect(details.status).toBe("completed");
+    expect(details.registry_present).toBe(true);
+  });
+
+  test("names the terminal status before the composite intent", () => {
+    const details = notTerminalDetails(
+      discardRefusal(facts({ header: header({ status: "paused" }), preparedCompositeOperations: ["op-1"] })),
+    );
+    expect(details.status).toBe("paused");
+  });
+});
+
+describe("discardRefusal: per-kind promotion", () => {
+  test("allows a completed iteration whose rows are Done with completion records", () => {
+    expect(discardRefusal(facts({ header: header({ type: "iteration" }), rows: [doneRow()] }))).toBeUndefined();
+  });
+
+  test("refuses a completed iteration with a row that is not Done, naming the row fact", () => {
+    const missing = promotionMissing(
+      discardRefusal(
+        facts({ header: header({ type: "iteration" }), rows: [doneRow(), rowWithCompletion("InReview", "2")] }),
+      ),
+    );
+    expect(missing).toHaveLength(1);
+    expect(missing[0]).toContain("plans[2].status");
+    expect(missing[0]).toContain("InReview");
+  });
+
+  test("refuses a completed iteration whose Done row carries no completion record", () => {
+    const missing = promotionMissing(
+      discardRefusal(facts({ header: header({ type: "iteration" }), rows: [row("Done")] })),
+    );
+    expect(missing).toHaveLength(1);
+    expect(missing[0]).toContain("plans[1a].completion");
+  });
+
+  test("names an iteration row's status and completion gaps independently", () => {
+    const missing = promotionMissing(
+      discardRefusal(facts({ header: header({ type: "iteration" }), rows: [row("InReview", "2")] })),
+    );
+    expect(missing.some((entry) => entry.includes("plans[2].status"))).toBe(true);
+    expect(missing.some((entry) => entry.includes("plans[2].completion"))).toBe(true);
+    expect(missing).toHaveLength(2);
+  });
+
+  test("allows a completed development workflow with complete delivery evidence", () => {
+    expect(discardRefusal(facts({ header: development(), rows: [doneRow()] }))).toBeUndefined();
+  });
+
+  test("refuses a completed development workflow without a compound disposition", () => {
+    const missing = promotionMissing(
+      discardRefusal(facts({ header: development({ delivery: {} }), rows: [doneRow()] })),
+    );
+    expect(missing.some((entry) => entry.startsWith("delivery.compound"))).toBe(true);
+  });
+
+  test("refuses a completed development workflow without branch anchors", () => {
+    const missing = promotionMissing(
+      discardRefusal(facts({ header: development({ branch: {} }), rows: [doneRow()] })),
+    );
+    expect(missing.some((entry) => entry.startsWith("branch.work"))).toBe(true);
+    expect(missing.some((entry) => entry.startsWith("branch.target"))).toBe(true);
+  });
+
+  test("refuses a completed development workflow with an unfinished row", () => {
+    const missing = promotionMissing(
+      discardRefusal(facts({ header: development(), rows: [row("InProgress", "1b")] })),
+    );
+    expect(missing.some((entry) => entry.includes("plans[1b].status"))).toBe(true);
+    expect(missing.some((entry) => entry.includes("completion"))).toBe(false);
+  });
+
+  test("does not demand a completion record from a development row", () => {
+    expect(discardRefusal(facts({ header: development(), rows: [row("Done")] }))).toBeUndefined();
+  });
+
+  test("reports every absent fact in one refusal", () => {
+    const refusal = discardRefusal(
+      facts({ header: development({ branch: {}, delivery: {} }), rows: [row("Blocked", "3")] }),
+    );
+    expect(refusal?.code).toBe("workflow.discard-promotion-missing");
+    const missing = promotionMissing(refusal);
+    expect(missing.some((entry) => entry.startsWith("branch.work"))).toBe(true);
+    expect(missing.some((entry) => entry.startsWith("branch.target"))).toBe(true);
+    expect(missing.some((entry) => entry.startsWith("delivery.compound"))).toBe(true);
+    expect(missing.some((entry) => entry.includes("plans[3].status"))).toBe(true);
+    expect(refusal?.details.workflow_id).toBe(WORKFLOW);
+  });
+
+  test("allows a completed report-only workflow with its recorded completion policy", () => {
+    expect(discardRefusal(facts({ header: reportOnly(), rows: [doneRow()] }))).toBeUndefined();
+  });
+
+  test("refuses a completed report-only workflow without a completion policy", () => {
+    const missing = promotionMissing(
+      discardRefusal(facts({ header: reportOnly({ completion_policy: undefined }), rows: [doneRow()] })),
+    );
+    expect(missing.some((entry) => entry.startsWith("completion_policy"))).toBe(true);
+  });
+
+  test("refuses a completed report-only workflow whose row carries no completion record", () => {
+    const missing = promotionMissing(
+      discardRefusal(facts({ header: reportOnly(), rows: [row("Done")] })),
+    );
+    expect(missing.some((entry) => entry.includes("completion"))).toBe(true);
+  });
+
+  test("names a report-only row's status and completion gaps independently", () => {
+    const missing = promotionMissing(
+      discardRefusal(facts({ header: reportOnly(), rows: [row("Blocked", "2")] })),
+    );
+    expect(missing.some((entry) => entry.includes("plans[2].status") && entry.includes("Blocked"))).toBe(true);
+    expect(missing.some((entry) => entry.includes("plans[2].completion"))).toBe(true);
+  });
+});
+
+describe("discardRefusal: registered delivery kind", () => {
+  test("refuses a completed plan that registered no delivery kind", () => {
+    const missing = promotionMissing(discardRefusal(facts({ header: header(), rows: [doneRow()] })));
+    expect(missing.some((entry) => entry.startsWith("delivery_kind"))).toBe(true);
+  });
+
+  test("refuses a completed plan whose delivery kind is unrecognized", () => {
+    const stored = { ...header(), delivery_kind: "catalog" } as unknown as WorkflowSnapshot;
+    const missing = promotionMissing(discardRefusal(facts({ header: stored, rows: [doneRow()] })));
+    expect(missing.some((entry) => entry.startsWith("delivery_kind") && entry.includes("catalog"))).toBe(true);
+  });
+});
+
+describe("discardRefusal: abandoned lifecycles", () => {
+  test("allows a failed lifecycle with no promotion evidence at all", () => {
+    expect(
+      discardRefusal(facts({ header: header({ type: "iteration", status: "failed" }), rows: [] })),
+    ).toBeUndefined();
+  });
+
+  test("allows a stopped development lifecycle with unfinished rows", () => {
+    expect(
+      discardRefusal(
+        facts({
+          header: development({ status: "stopped", branch: {}, delivery: {} }),
+          rows: [row("Blocked")],
+        }),
+      ),
+    ).toBeUndefined();
+  });
+});
+
+describe("discardRefusal: prepared composite intent", () => {
+  test("refuses while a prepared composite intent names the workflow", () => {
+    const details = compositeDetails(
+      discardRefusal(
+        facts({ header: header({ status: "stopped" }), preparedCompositeOperations: ["op-1", "op-2"] }),
+      ),
+    );
+    expect(details.prepared_operations).toEqual(["op-1", "op-2"]);
+  });
+
+  test("reports the promotion gap before the composite intent", () => {
+    const missing = promotionMissing(
+      discardRefusal(
+        facts({ header: development({ delivery: {} }), rows: [doneRow()], preparedCompositeOperations: ["op-1"] }),
+      ),
+    );
+    expect(missing.some((entry) => entry.startsWith("delivery.compound"))).toBe(true);
+  });
+});
+
+describe("repairTerminalDeliveryEvidence: malformed block", () => {
+  test("refuses with its violations and the repair command before reading the store", async () => {
+    // see packages/engine/src/execution-discard.ts (the delivery contract is validated before the store transaction)
+    const context = {
+      harnessDir: "/nonexistent-harness",
+      caller: { sessionId: "session-1", role: "coordinator", workflowId: WORKFLOW },
+    } as unknown as ExecutionContext;
+    let refused: unknown;
+    try {
+      await repairTerminalDeliveryEvidence(context, {
+        workflowId: WORKFLOW,
+        reason: "repair the missing compound disposition",
+        operationId: "op-malformed",
+        delivery: { compound: { outcome: "skipped" } },
+      });
+    } catch (error) {
+      refused = error;
+    }
+    if (!(refused instanceof CoordinationError)) throw new Error("expected a coordination refusal");
+    expect(refused.code).toBe("coordination.invalid-input");
+    expect(refused.message).toContain("malformed");
+    expect(refused.message).toContain("mstar workflow evidence");
+    const violations = refused.details.violations as string[];
+    expect(Array.isArray(violations)).toBe(true);
+    expect(violations.length).toBeGreaterThan(0);
+    expect(violations.every((entry) => typeof entry === "string" && entry.trim() !== "")).toBe(true);
+    expect(violations.some((entry) => entry.includes("compound"))).toBe(true);
+  });
+});

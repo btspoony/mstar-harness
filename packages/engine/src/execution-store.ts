@@ -134,6 +134,18 @@ export type ExecutionErrorCode =
   | "workflow.reopen-completed"
   | "workflow.reopen-not-terminal"
   | "workflow.reopen-retired-anchor"
+  // `workflow.discard` refusals: one code per documented reason (plan
+  // section "Discard contract"). `workflow.discard-unknown` is the transactional
+  // caller's, because the pure validator only sees an existing header.
+  // see packages/commands/src/families/workflow.ts
+  | "workflow.discard-not-terminal"
+  | "workflow.discard-promotion-missing"
+  | "workflow.discard-composite-open"
+  | "workflow.discard-unknown"
+  // The narrow terminal-safe `workflow evidence --reason` repair: one code, with
+  // `details.cause` naming which disposition refused it.
+  // see packages/engine/src/execution-discard.ts
+  | "workflow.evidence-terminal-refused"
   | "collaboration.operation-partial"
   | "store.not-active"
   | "store.stale-epoch"

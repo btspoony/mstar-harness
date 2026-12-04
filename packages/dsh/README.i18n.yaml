@@ -2,5 +2,5 @@
 # Blob hashes (git hash-object) of each side as of the last confirmation that
 # both languages say the same thing (dsh i18n contract: a pair is three
 # sibling files; editing either side obligates re-confirming and re-recording).
-README.md: c63e3519dbb37618336970c0dedee5d2e97bb950
-README.zh.md: 0b4dd151b9c22daf90afe88ea5ba4ea1429a67c5
+README.md: 234f691891df8596964cfe7a957d4c572eabc348
+README.zh.md: 45adfc446c4471a8f8b94aba8d1cac58a981a828

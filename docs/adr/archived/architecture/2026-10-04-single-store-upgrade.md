@@ -1,6 +1,7 @@
 # ADR: One static execution-store upgrade replaces the staged execution protocol
 
 Status: implemented — `store upgrade` imports recognizable legacy execution state and activates authority in one operator run; the staged execution verbs are gone, while the separate issue/catalog migration verbs remain.
+Archived: 2026-12-04 — the execution-store upgrade it records was removed without replacement; execution state is no longer upgraded
 
 Date: 2026-10-04
 

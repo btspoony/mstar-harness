@@ -6,7 +6,7 @@ Each per-host bridge (`cursor-plan-mode-bridge.md`, `kimi-plan-mode-bridge.md`, 
 
 ## Dual-write SSOT rule
 
-The host **Plan mode** (session plan file, todos, UI) is a **session UX mirror**. Under ACTIVE, Morning Star execution authority is `{HARNESS_DIR}/store.db`: registry/workflow/plan rows, sessions, leases and frozen inputs. The main plan in `{PLAN_DIR}/<plan-id>-<name>.md` and iteration compass remain authored artifacts. Read state via `mstar status validate` / `mstar plan show`; mutate only through public workflow/plan verbs. A control root with no ACTIVE store has no execution authority: bootstrap it with `mstar harness scaffold` + `mstar store init` (or `mstar store upgrade` to import historical file state), or track the work in conversation (no-plan mode) — the retired file route's `status.json` / snapshot reads and writes refuse (`execution.consumer-not-ready` / `execution.direct-write-refused`). Never treat host UI alone as handoff.
+The host **Plan mode** (session plan file, todos, UI) is a **session UX mirror**. Under ACTIVE, Morning Star execution authority is `{HARNESS_DIR}/store.db`: registry/workflow/plan rows, sessions, leases and frozen inputs — one of the four authority lanes, the disposable one: it owns only the active working set, and durable results are promoted into Git or collaboration before `mstar workflow discard` removes a terminal lifecycle's rows. The main plan in `{PLAN_DIR}/<plan-id>-<name>.md` and iteration compass remain authored artifacts. Read state via `mstar status validate` / `mstar plan show`; mutate only through public workflow/plan verbs. A control root with no ACTIVE store has no execution authority: bootstrap it with `mstar harness scaffold` + `mstar store init` (or `mstar store init --discard-legacy` to retire execution-era files that still sit at the harness root), or track the work in conversation (no-plan mode) — the retired file route's `status.json` / snapshot reads and writes refuse (`execution.consumer-not-ready` / `execution.direct-write-refused`). Never treat host UI alone as handoff.
 
 **Iteration Phase 1 exception**: until the current-design prototype checkpoint passes, the session carrier is not a formal plan to mirror/register. Use § `mstar-iteration Phase 1 in Plan mode` below instead of the early formal dual-write/bootstrap sequence. Initialization and every package write still obey actual host permissions.
 
@@ -23,7 +23,7 @@ The host **Plan mode** (session plan file, todos, UI) is a **session UX mirror**
 
 1. **Read** (minimum): `mstar-conventions`, `mstar-artifacts` (SKILL.md); Prepare gates from `mstar-phase-gates` if not hotfix.
 2. **Discover** `{HARNESS_DIR}` / `{PLAN_DIR}` per `mstar-conventions` (`.mstar/` + `.mstar/plans/`; `.agents/` holds tracked corpora only and is never a harness root).
-3. **Initialize** absent directories and process-artifact gitignore per `mstar-conventions` (`mstar harness scaffold`), then create/activate the store (`mstar store init`, or `mstar store upgrade` for historical file state). Full PM checklist: `mstar-roles/references/project-manager/plan-management.md`.
+3. **Initialize** absent directories and process-artifact gitignore per `mstar-conventions` (`mstar harness scaffold`), then create/activate the store (`mstar store init`, or `mstar store init --discard-legacy` to retire leftover execution-era files first). Full PM checklist: `mstar-roles/references/project-manager/plan-management.md`.
 
 ## Build resume contract
 

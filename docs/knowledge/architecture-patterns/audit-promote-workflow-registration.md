@@ -25,9 +25,9 @@ applies_when:
 
 `mstar-audit` emits advisory plan candidates under `{PLAN_DIR}/audit-<date>/`; audit itself never
 registers anything. The gap is turning selected candidates into an ACTIVE `type: plan` lifecycle.
-`mstar audit` exposes only `scaffold` and `secret-scan`: the earlier `audit promote` verb and its
-`promoteAuditPlans` producer are deleted. Selected candidates now register through the general verb
-`mstar workflow register` (`commitExecutionRegistration` in
+`mstar audit` exposes only `scaffold`, `secret-scan` and `supply-chain`: the earlier `audit promote`
+verb and its `promoteAuditPlans` producer are deleted. Selected candidates now register through the
+general verb `mstar workflow register` (`commitExecutionRegistration` in
 `packages/engine/src/execution-registration.ts`), the same route every plan or iteration uses.
 
 ## Guidance
@@ -67,17 +67,11 @@ are canonical for hashing, while the compass keeps the caller's spelling, so a c
 still replays when the alias later dangles (I-000868, PR #578). Replaying the same operation id with
 the same reviewed intent returns the recorded receipt instead of writing again.
 
-### Legacy rows are settled or released, never resumed
+### Nothing else is written
 
-A registration journal row an earlier release left `prepared` or `execution-written` is not resumable
-here: the current build has no catalog verb, and the release that wrote the row settles it with its own
-catalog recovery verbs, both retaining the source
-bytes. A `prepared`
-`execution-register` or `execution-import` composite is a live reservation: `store upgrade` refuses
-`store.upgrade-composite-open` until each is released with `mstar store composite-abandon` under one
-held collaboration lane, which reads its effects and never abandons a confirmed one. Terminal legacy
-rows are archived verbatim by the migration. These are cleanup paths for evidence an earlier release
-wrote; no new registration creates or resumes them.
+Registration publishes execution rows only: it opens no collaboration lane, writes no provider intent,
+registers no document and leaves `execution_inputs.input_pin_json` null. A `prepared`
+`execution_collaboration_intents` row belongs to the issue-writing composites, never to registration.
 
 ## Why This Matters
 

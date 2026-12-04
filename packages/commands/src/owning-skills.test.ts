@@ -68,6 +68,9 @@ describe("owning-skill table", () => {
     expect(owningSkillFor("store.collaboration.adopt")).toBe("mstar-conventions");
     // A family default still covers a verb without its own override.
     expect(owningSkillFor("lint")).toBe("mstar-skill-authoring");
+    // `workflow.discard` has no override: the workflow family default owns it.
+    // see packages/commands/src/owning-skills.ts
+    expect(owningSkillFor("workflow.discard")).toBe("mstar-artifacts");
   });
 
   test("retired verbs publish no owning skill", () => {
