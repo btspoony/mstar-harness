@@ -10,7 +10,7 @@ Skill bodies grow because every requirement is written where a reader will look,
 
 ## Decision
 
-Every requirement in agent-visible text has a strongest available carrier, and it is stated at the highest rung that can carry it:
+Every requirement in agent-visible text has a strongest available carrier, and it is stated at the highest rung that can carry it. The claim inventory is written before the first edit or mutation; a report written after probes does not satisfy that order:
 
 1. an executable constraint — a check that fails when the requirement is violated;
 2. a validated canonical link — a pointer that is canonical, resolvable at HEAD, owned, and contract-specific;
