@@ -13,7 +13,8 @@ import { bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, ty
 import { openRemoteReadView, setRemoteReadSampleGapForTest } from "./collaboration-remote-read.js";
 import { remoteObserveDocumentSchema } from "./remote-documents.js";
 import { closeIssue, getIssue, listIssues, showIssue, type Disposition, type Severity } from "./issue.js";
-import { queryMilestones, type MilestoneRead } from "./milestone-store.js";
+import { MAX_DOCUMENT_BYTES } from "./documents.js";
+import { queryMilestones, queryMilestoneNames, type MilestoneRead } from "./milestone-store.js";
 import { assertPlanFindingsCurrent, findingsCleanupGate, observePlanFindings, readProjectBinding, registerProject as registerProjectIdentity } from "./project.js";
 import { captureProjectionSources, refreshProjections } from "./projection.js";
 import { createExecutionWorkflow, readExecutionState, type ExecutionCaller } from "./execution-store.js";
@@ -552,6 +553,7 @@ describe("milestone views", () => {
     const envelope = await withStoreRead(context, {
       view: base.view,
       needsProjection: base.needsProjection,
+      documents: base.documents,
       collaboration: base.collaboration,
       execution: base.execution,
       run: (sources) => {
@@ -681,6 +683,7 @@ describe("read envelope and transaction", () => {
     const envelope = await withStoreRead(context, {
       view: "concurrency-probe",
       needsProjection: false,
+      documents: "not-requested",
       collaboration: { scope: { kind: "query", key: "concurrency-probe" }, required: true },
       execution: "not-requested",
       run: ({ collaboration }) => {
@@ -796,6 +799,7 @@ describe("document discovery snapshot", () => {
     const settled = await withStoreRead(context, {
       view: base.view,
       needsProjection: false,
+      documents: base.documents,
       collaboration: base.collaboration,
       execution: base.execution,
       run: (sources) => {
@@ -816,6 +820,7 @@ describe("document discovery snapshot", () => {
       withStoreRead(context, {
         view: base.view,
         needsProjection: false,
+        documents: base.documents,
         collaboration: base.collaboration,
         execution: base.execution,
         run: (sources) => {
@@ -827,15 +832,39 @@ describe("document discovery snapshot", () => {
     ).rejects.toMatchObject({ code: "store.read-unstable" });
   });
 
-  test("a symlinked root refuses the read instead of certifying a shorter document set", async () => {
+  test("an unreadable corpus root refuses only the views that ask for documents", async () => {
     const { context, dir } = await workspace("document-snapshot-root-");
     mkdirSync(join(dir, "docs"), { recursive: true });
     writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n[config]\nknowledge_dir=docs/knowledge\n");
     symlinkSync(join(dir, "docs"), join(dir, "docs", "knowledge"));
 
-    const failure = await withStoreRead(context, queryDashboard("issues")).catch((error: unknown) => error);
+    // see packages/engine/src/store-read.ts - a view that asks for no document fact never walks the corpus.
+    const issues = await withStoreRead(context, queryDashboard("issues"));
+    expect(issues.data).toMatchObject({ total: 0 });
+    expect(issues.documentToken).toBeUndefined();
+    expect((await withStoreRead(context, queryDashboard("projects"))).data).toMatchObject({ total: 0 });
+    expect((await withStoreRead(context, queryMilestoneNames())).data).toMatchObject({ milestones: [] });
+
+    const failure = await withStoreRead(context, { ...queryDashboard("iterations"), needsProjection: false }).catch(
+      (error: unknown) => error,
+    );
     expect(failure).toMatchObject({ code: "store.read-corpus-unavailable" });
     expect(String((failure as Error).message)).toContain("docs/knowledge");
+  });
+
+  test("an oversize corpus file refuses only the views that ask for documents", async () => {
+    const { context, dir } = await workspace("document-snapshot-oversize-");
+    mkdirSync(join(dir, "docs", "knowledge"), { recursive: true });
+    writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n[config]\nknowledge_dir=docs/knowledge\n");
+    writeFileSync(join(dir, "docs", "knowledge", "huge.md"), Buffer.alloc(MAX_DOCUMENT_BYTES + 1, 0x61));
+
+    expect((await withStoreRead(context, queryDashboard("issues"))).data).toMatchObject({ total: 0 });
+
+    const failure = await withStoreRead(context, { ...queryDashboard("workflows"), needsProjection: false }).catch(
+      (error: unknown) => error,
+    );
+    expect(failure).toMatchObject({ code: "store.read-corpus-unavailable" });
+    expect(String((failure as Error).message)).toContain("huge.md");
   });
 
   test("a refused corpus entry refuses the document view that would answer without it", async () => {
@@ -1605,6 +1634,7 @@ describe("projects view", () => {
     const probe = {
       view: "mixed-open-probe",
       needsProjection: false,
+      documents: "not-requested" as const,
       collaboration: { scope: { kind: "query" as const, key: "mixed-open-probe" }, required: true },
       execution: "required" as const,
       run: () => ({ data: 0 }),
@@ -1651,6 +1681,7 @@ describe("collaboration read boundary", () => {
     const envelope = await withStoreRead(context, {
       view: "gap-probe",
       needsProjection: false,
+      documents: "not-requested",
       collaboration: { scope: { kind: "project", key: "proj-a" }, required: true },
       execution: "not-requested",
       run: () => ({ data: { rows: 0 }, collaborationGap: "document.discovery.missing-plan" }),

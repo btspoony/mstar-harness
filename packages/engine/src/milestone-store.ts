@@ -336,7 +336,7 @@ export function readMilestonesOn(db: StoreDb, projectId: string, milestoneId?: s
   const unassigned = db.prepare("select count(*) as count from issues where project_id=? and milestone_id is null").get(projectId) as {count:number};
   return { projectId, milestones, issues, unassignedIssues: unassigned.count };
 }
-export function queryMilestones(projectId: string, milestoneId?: string): StoreReadQuery<MilestoneRead> { return { view: milestoneId ? "milestone-status" : "milestones", needsProjection: false, collaboration: { scope: { kind: "milestone", key: milestoneId === undefined ? projectId : `${projectId}:${milestoneId}` }, required: true, projectIds: [projectId] }, execution: "not-requested", run: sources => { if (sources.remote !== null) return { data: remoteMilestones(sources.remote, projectId, milestoneId) }; if (sources.collaboration === null) throw new MilestoneError("store.not-active","This milestone read requires the collaboration authority, which was not opened for this request."); return { data: readMilestonesOn(sources.collaboration.db,projectId,milestoneId) }; } }; }
+export function queryMilestones(projectId: string, milestoneId?: string): StoreReadQuery<MilestoneRead> { return { view: milestoneId ? "milestone-status" : "milestones", needsProjection: false, documents: "not-requested", collaboration: { scope: { kind: "milestone", key: milestoneId === undefined ? projectId : `${projectId}:${milestoneId}` }, required: true, projectIds: [projectId] }, execution: "not-requested", run: sources => { if (sources.remote !== null) return { data: remoteMilestones(sources.remote, projectId, milestoneId) }; if (sources.collaboration === null) throw new MilestoneError("store.not-active","This milestone read requires the collaboration authority, which was not opened for this request."); return { data: readMilestonesOn(sources.collaboration.db,projectId,milestoneId) }; } }; }
 
 /** see packages/engine/src/store-read.ts - one read answers every project's milestone names in the order the `projects` view lists projects, then by `ordinal`, then by `milestone_id`. */
 export type MilestoneNamesRead = { milestones: Array<{ projectId: string; name: string }> };
@@ -368,6 +368,7 @@ export function queryMilestoneNames(): StoreReadQuery<MilestoneNamesRead> {
   return {
     view: "milestone-names",
     needsProjection: false,
+    documents: "not-requested",
     collaboration: { scope: { kind: "repository", key: "milestone-names:repository" }, required: true },
     execution: "not-requested",
     run: (sources) => {

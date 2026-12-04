@@ -116,6 +116,8 @@ export type ReadEnvelope<T> = {
 
 type DocumentSnapshot = { token: string; documents: readonly DocumentSummary[] };
 
+const NO_DOCUMENTS: readonly DocumentSummary[] = [];
+
 function compassIterationId(summary: DocumentSummary): string | null {
   if (summary.rootKind !== "iterations" || summary.documentKind !== "compass") return null;
   return summary.iterationId ?? iterationOfCompass(summary.path);
@@ -208,6 +210,8 @@ export type StoreReadSources = {
 export type StoreReadQuery<T> = {
   view: string;
   needsProjection: boolean;
+  /** see docs/specs/architecture/overview.md - only a view that serves document facts walks the corpus. */
+  documents: "required" | "not-requested";
   collaboration: { scope: CollaborationScope; required: boolean; projectIds?: readonly string[] } | null;
   execution: "not-requested" | "required" | "optional";
   run(sources: StoreReadSources): { data: T; collaborationGap?: string };
@@ -621,15 +625,17 @@ function readProjectionBlock(db: StoreDb): ReadProjection {
 // ---------------------------------------------------------------------------
 
 /**
- * Read one view over ONE corpus discovery: the view's document facts and the
- * envelope's `documentToken` come from the same scan, so a paged reader cannot
- * pair rows with a set they were not read from. A second scan after the view
- * detects movement; a one-shot edit settles on one retry, and a set that keeps
- * moving is refused rather than answered. Discovery also reads each actively
- * registered iteration's recorded compass pointer, which the iterations root
- * may not hold.
+ * see docs/specs/architecture/overview.md - one corpus discovery serves one
+ * document view: its document facts and the envelope's `documentToken` come
+ * from the same scan, so a paged reader cannot pair rows with a set they were
+ * not read from. A second scan after the view detects movement; a one-shot
+ * edit settles on one retry, and a set that keeps moving is refused rather
+ * than answered. Discovery also reads each actively registered iteration's
+ * recorded compass pointer, which the iterations root may not hold.
  */
 export async function withStoreRead<T>(context: StoreContext, query: StoreReadQuery<T>): Promise<ReadEnvelope<T>> {
+  // see packages/engine/src/store-read.ts - discovery never runs for a query that declares no document need.
+  if (query?.documents !== "required") return withStoreReadOnce(context, query, NO_DOCUMENTS);
   let snapshot = await discoverDocuments(context);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const envelope = await withStoreReadOnce(context, query, snapshot.documents);
@@ -666,6 +672,7 @@ async function withStoreReadOnce<T>(
     typeof query.run === "function" &&
     typeof query.view === "string" &&
     typeof query.needsProjection === "boolean" &&
+    (query.documents === "required" || query.documents === "not-requested") &&
     (query.collaboration === null || typeof query.collaboration === "object") &&
     (query.execution === "not-requested" || query.execution === "required" || query.execution === "optional");
   if (!declared) usage("withStoreRead requires a view query built by queryDashboard/queryMilestones/queryIssueFlow");
@@ -873,7 +880,7 @@ export async function readExecutionSource(
   return { route: "execution", read: await readExecutionAuthority(context, addressed) };
 }
 
-type ViewSources = Pick<StoreReadQuery<unknown>, "collaboration" | "execution">;
+type ViewSources = Pick<StoreReadQuery<unknown>, "documents" | "collaboration" | "execution">;
 
 function issuePageKey(filter: IssueFilter): string {
   const { limit, offset } = paging(filter.limit, filter.offset);
@@ -897,6 +904,7 @@ function viewSources(view: DashboardView, filters: DashboardFilters): ViewSource
     case "issues": {
       const issue = filters.issue ?? {};
       return {
+        documents: "not-requested",
         collaboration: { scope: { kind: "query", key: issuePageKey(issue) }, required: true, projectIds: narrowed(issue.projectId ?? null) },
         execution: "not-requested",
       };
@@ -904,6 +912,7 @@ function viewSources(view: DashboardView, filters: DashboardFilters): ViewSource
     case "issue-detail": {
       const id = requireId(filters, "issue-detail");
       return {
+        documents: "not-requested",
         collaboration: {
           scope: { kind: "query", key: `issue:${id}` },
           required: true,
@@ -913,29 +922,30 @@ function viewSources(view: DashboardView, filters: DashboardFilters): ViewSource
       };
     }
     case "projects":
-      return { collaboration: { scope: { kind: "query", key: "projects" }, required: true }, execution: "not-requested" };
+      return { documents: "not-requested", collaboration: { scope: { kind: "query", key: "projects" }, required: true }, execution: "not-requested" };
     case "issue-flow":
-      return { collaboration: { scope: { kind: "query", key: `issue-flow:${projectId ?? "*"}` }, required: true, projectIds: narrowed(projectId) }, execution: "not-requested" };
+      return { documents: "not-requested", collaboration: { scope: { kind: "query", key: `issue-flow:${projectId ?? "*"}` }, required: true, projectIds: narrowed(projectId) }, execution: "not-requested" };
     case "milestones": {
       // see packages/engine/src/store-read.ts - a milestone grouping belongs to one project.
       if (projectId === null) usage("the milestones view requires a project");
       return {
+        documents: "not-requested",
         collaboration: { scope: { kind: "milestone", key: projectId }, required: true, projectIds: [projectId] },
         execution: "not-requested",
       };
     }
     case "workflows":
-      return { collaboration: null, execution: "required" };
+      return { documents: "required", collaboration: null, execution: "required" };
     case "workflow-detail":
       requireId(filters, "workflow-detail");
-      return { collaboration: null, execution: "required" };
+      return { documents: "required", collaboration: null, execution: "required" };
     case "iterations":
-      return { collaboration: null, execution: "required" };
+      return { documents: "required", collaboration: null, execution: "required" };
     case "iteration-detail":
       requireId(filters, "iteration-detail");
-      return { collaboration: null, execution: "required" };
+      return { documents: "required", collaboration: null, execution: "required" };
     case "overview":
-      return { collaboration: { scope: { kind: "query", key: `overview:${projectId ?? "*"}` }, required: true, projectIds: narrowed(projectId) }, execution: "required" };
+      return { documents: "required", collaboration: { scope: { kind: "query", key: `overview:${projectId ?? "*"}` }, required: true, projectIds: narrowed(projectId) }, execution: "required" };
   }
 }
 
@@ -951,6 +961,7 @@ export function queryDashboard<V extends DashboardView>(
   return {
     view,
     needsProjection: DASHBOARD_VIEWS[view].needsProjection,
+    documents: sources.documents,
     collaboration: sources.collaboration,
     execution: sources.execution,
     run: (readSources) => ({ data: dashboardView(view, readSources, filters) as DashboardViewData[V] }),
@@ -968,6 +979,7 @@ export function queryIssueFlow(projectId?: string): StoreReadQuery<IssueFlow> {
   return {
     view: "issue-flow",
     needsProjection: false,
+    documents: "not-requested",
     collaboration: {
       scope: { kind: "query", key: `issue-flow:${scoped ?? "*"}` },
       required: true,
@@ -1043,6 +1055,7 @@ export function queryOpenIssueRollup(projectId?: string): StoreReadQuery<OpenIss
   return {
     view: "open-issue-rollup",
     needsProjection: false,
+    documents: "not-requested",
     collaboration: { scope, required: true, ...(scoped === undefined ? {} : { projectIds: [scoped] }) },
     execution: "not-requested",
     run: (sources) => ({
@@ -1672,6 +1685,7 @@ function queryProjectRow(projectId: string): StoreReadQuery<ProjectListDTO["item
   return {
     view: "projects",
     needsProjection: false,
+    documents: "not-requested",
     collaboration: { scope: { kind: "query", key: `project:${projectId}` }, required: true, projectIds: [projectId] },
     execution: "not-requested",
     run: (sources) => ({

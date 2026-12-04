@@ -194,6 +194,7 @@ describe("a document edit during the read is never paired with a stale page", ()
     return {
       view: "document-race",
       needsProjection: false,
+      documents: "required" as const,
       collaboration: null,
       execution: "not-requested" as const,
       run: (sources: { context: StoreContext }) => ({ data: run(sources.context) }),
@@ -255,10 +256,10 @@ describe("a document edit during the read is never paired with a stale page", ()
 describe("dashboard views over a real store", () => {
   test("the envelope carries a document token that moves with a direct Git document edit", async () => {
     const { context } = await workspace("document-token-");
-    const first = await readDashboardView({ context, view: "issues" });
+    const first = await readDashboardView({ context, view: "iterations" });
     const token = first.documentToken ?? "";
     expect(token).toMatch(/^[0-9a-f]{64}$/);
-    expect((await readDashboardView({ context, view: "issues" })).documentToken).toBe(token);
+    expect((await readDashboardView({ context, view: "iterations" })).documentToken).toBe(token);
 
     const knowledge = storeDb.resolveKnowledgeDir(context.harnessDir, { create: false });
     mkdirSync(join(knowledge, "conventions"), { recursive: true });
@@ -267,7 +268,7 @@ describe("dashboard views over a real store", () => {
       "---\ntitle: A new knowledge document\ndocument_kind: knowledge\n---\n\n# A new knowledge document\n",
     );
 
-    const edited = await readDashboardView({ context, view: "issues" });
+    const edited = await readDashboardView({ context, view: "iterations" });
     expect(edited.documentToken).not.toBe(token);
     expect(edited.storeRevision).toBe(first.storeRevision);
   });

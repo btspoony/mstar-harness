@@ -9,7 +9,7 @@
  * generated module with no source asset directory in its packaging context).
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
@@ -557,6 +557,7 @@ describe("the milestone write route", () => {
     const envelope = await withStoreRead(context, {
       view: "milestones",
       needsProjection: false,
+      documents: "not-requested",
       collaboration: { scope: { kind: "milestone", key: projectId }, required: true, projectIds: [projectId] },
       execution: "not-requested",
       run: (sources) => ({ data: null }),
@@ -629,6 +630,38 @@ describe("the milestone write route", () => {
     });
     expect(updated.status).toBe(200);
     expect((JSON.parse(updated.body) as { data: { revision: number } }).data.revision).toBe(2);
+  });
+
+  test("a project-scoped start and a milestone write survive an unreadable corpus", async () => {
+    const { dir, context } = await workspace("milestone-write-broken-corpus-");
+    await registerProject(
+      context,
+      { projectId: "proj-a", title: "Project A", relativePath: "proj-a" },
+      { operationId: "broken-corpus-project" },
+    );
+    // see packages/commands/src/dashboard/server.ts - the project check reads no document fact.
+    mkdirSync(join(dir, "docs"), { recursive: true });
+    writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n[config]\nknowledge_dir=docs/knowledge\n");
+    symlinkSync(join(dir, "docs"), join(dir, "docs", "knowledge"));
+    const revision = await observedRevision(context, "proj-a");
+
+    const server = await start(dir, { project: "proj-a" });
+    try {
+      const created = await raw(new URL("/api/milestones", server.url).href, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          verb: "create",
+          projectId: "proj-a",
+          input: { name: "Survivor", effortSessions: null, ordinal: 0 },
+          operationId: "op-broken-corpus",
+          expectedStoreRevision: revision,
+        }),
+      });
+      expect(created.status).toBe(200);
+    } finally {
+      await server.close();
+    }
   });
 
   test("assigns an issue to a milestone and retires it under the observed revision", async () => {
