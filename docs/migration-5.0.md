@@ -209,7 +209,7 @@ This section keeps two things apart, because they do not describe one build. The
 
 **Rung 1 refused with `collaboration.cutover-required`.** That refusal is the expected progress marker, not a failure: the collaboration rows still belonged to `store.db`, and no cutover verb had run yet.
 
-**The first plan was blocked, and the recovery was a fresh plan.** The first manifest named an open mirror run in `blockers` (`collaboration.cutover-not-quiescent`). Settling that run did not make the manifest usable, because `blockers` is frozen into the reviewed document; the next command was a new `plan` to a new `--out` path, not a re-run of `apply`.
+**The first plan was blocked, and the recovery was a fresh plan.** The blocker named here is a fictionalised composite of the refusal class, not the recorded cause of that run: a manifest whose `blockers` list is non-empty is frozen as reviewed, so settling the named blocker — an open mirror run (`collaboration.cutover-not-quiescent`) or any other — never makes it usable, and the next command is a new `plan` to a new `--out` path, not a re-run of `apply`.
 
 **`apply` returned `phase: "verified"`** for the reviewed manifest and a target generation that did not exist before that cutover, and **`activate` then returned `phase: "active"`** for the same manifest and target. `fencedAt` followed `verifiedAt`, and `activatedAt` followed `fencedAt` — the two durable steps, in order, on one run.
 
