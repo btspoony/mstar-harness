@@ -113,6 +113,7 @@ The `/amazing-*` and `/codebase-*` commands are the same direct mode. `amazing-*
 | `/amazing-e2e-check [environment] [scenarios]` | Runs browser, device, or installed-deployment scenarios you explicitly asked for, in a separate workflow. |
 | `/codebase-comment-cleanup [path\|subsystem] [dry-run]` | Triage every code comment into delete / ADR / issue / keep-with-shape; the per-PR ratchet only reads comments a diff touches, so the gate judges only what the change adds or edits and the existing corpus stays advisory. |
 | `/codebase-arch-governance [path\|subsystem] [dry-run] [rounds N]` | Converge the codebase toward the shape its current requirements would have produced, in closed batches: one lowest-total-complexity move at a time, every caller migrated, the replaced path deleted, the settled rule locked by a check. `dry-run` returns the ranked candidates and their observed baseline in the response — no audit run, report, issue or ADR write, and no editing. `rounds N` (a positive integer, one by default) bounds how many closed batches one invocation completes. |
+| `/codebase-skills-improve [path\|subsystem] [dry-run]` | Audit and compress agent-facing text — skill bodies, their references, agent rules — by lifting each requirement to its strongest carrier: an executable constraint, a validated canonical link, or concise judgment prose. Prose goes only when a check, validated link, or no-op probe for obligation-free text justifies it; `dry-run` reports the claim inventory and the gaps without editing. |
 
 The `amazing-*` entries read and report and never edit your code; the `codebase-*` entries do. Two boundaries to know: `/amazing-pr-review` posts its findings to GitHub as a comment review when you give it a pull-request number — it never approves, requests changes, or merges — and `/amazing-e2e-check` runs only when you ask for it, with steps that touch a real environment requiring explicit authorization. Arguments, per-entry detail, and owning skills: [`docs/commands.md`](docs/commands.md).
 
@@ -237,7 +238,7 @@ Host wiring, the issue and roadmap command families, and the details behind thes
 
 - [`docs/runtime-reference.md`](docs/runtime-reference.md) — components, storage layout, roles and skills, CLI and MCP reference.
 - [`INSTALL.md`](INSTALL.md) — install and verification per host, plus the `report` command in detail.
-- [`docs/commands.md`](docs/commands.md) — the nine slash commands: arguments, when to use, owning skill.
+- [`docs/commands.md`](docs/commands.md) — the ten slash commands: arguments, when to use, owning skill.
 - [`docs/migration-5.0.md`](docs/migration-5.0.md) — upgrading from 4.9.x to the 5.0 collaboration authority: what breaks, the cutover ladder, and refusal recovery.
 - [`CONCEPTS.md`](CONCEPTS.md) — the vocabulary the harness uses across skills and docs.
 - Release notes: [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG_CN.md`](CHANGELOG_CN.md). CLI flags: the **`mstar-use-cli`** skill.

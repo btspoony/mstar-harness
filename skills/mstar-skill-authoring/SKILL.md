@@ -1,6 +1,6 @@
 ---
 name: mstar-skill-authoring
-description: "Use when creating/rewriting a skill (`SKILL.md`), narrowing a description trigger, compressing a body, reviewing skill structure, or editing model-visible non-body text (schemas, CLI help, refusals, Assignment fields). Not for app features."
+description: "Use when creating/rewriting a skill (`SKILL.md`), narrowing a description trigger, compressing a body, reviewing skill structure, auditing or pruning agent-facing text, deciding whether a requirement belongs in an executable constraint, a canonical link, or concise judgment prose, or editing model-visible non-body text (schemas, CLI help, refusals, Assignment fields). Not for app features."
 ---
 
 # Skill Authoring
@@ -115,7 +115,7 @@ skill body 自身的经济性归本 skill 判断；其散文是否在 HEAD 可�
 
 ## Engine checks
 
-> **Engine check:** run `mstar skill lint <skill-dir>` to lint the frontmatter contract and the five-question body contract; engine `lintFrontmatter`, `lintFiveQuestion`, `resolveAssetPath` resolves the same contracts plus the skill-relative asset paths above. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar skill lint <skill-dir>` to lint the frontmatter contract and the five-question body contract; engine `lintFrontmatter` and `lintFiveQuestion` own those checks, while `resolveAssetPath` only formats a skill-relative path and does not validate the prose guidance above. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## 验证门控（Evidence，原则 4 + 6）
 
@@ -124,8 +124,6 @@ skill body 自身的经济性归本 skill 判断；其散文是否在 HEAD 可�
 - 2–3 个压力 prompt（无 skill 易失败；有 skill 应通过）
 - before/after 期望 + 触发短语 + 一次具体校验（检索、链接、dry-run）
 - 记录失败原因、token / 延迟回归；未提升则回滚文案
-
-压力场景的 eval JSON 骨架 → `references/skillsbench-authoring.md` § Pressure / paired check。
 
 ## 完成时主动说明
 
@@ -145,6 +143,7 @@ Verdict：`Approve` | `Request Changes` | `Needs Discussion` | `Unconfirmed`—�
 
 | 何时 | 打开 |
 |------|------|
-| 需要完整 skill-writer 循环（writer workflow、authoring devices、压力场景骨架、anti-patterns） | `references/skillsbench-authoring.md` |
+| 写 / 压缩 skill body 前判定每句的载体等级，或删除前验证替换（可执行约束 / 已验证 canonical 链接 / 判断散文） | `references/agent-text-ablation.md` |
+| 需要完整 skill-writer 循环（writer workflow、authoring devices、压力场景骨架与 eval JSON 骨架、anti-patterns） | `references/skillsbench-authoring.md` |
 | 需要把「真实产物」固化为可重跑断言（P6 重武器选项） | `references/regression-fixation.md` |
 | 写 / 评审 tool 定义、Assignment 字段、拒绝与诊断字符串等非 skill body 的模型可见文本 | `references/context-economy.md` |

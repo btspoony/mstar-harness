@@ -16,7 +16,7 @@ The monorepo root carries the shared TypeScript packages, the host plugins built
 - Host plugins — `packages/dsh/` (`@mstar-harness/dsh`), `packages/omp/` (`@mstar-harness/omp`), `packages/opencode/` (`@mstar-harness/opencode`), `packages/opencode-v2/` (`@mstar-harness/opencode-v2`), `packages/ui/` (`@mstar-harness/ui`), `packages/judgment/` (`@mstar-harness/judgment`).
 - `skills/` — runtime skills (`mstar-*` topics plus `grill-me`, and the `pm` / `drt` entry skills), with role behavior in `skills/mstar-roles/references/`.
 - `agents/` and `codex/agents/` — per-host agent shells (`.md` role shells; Codex `.toml` definitions).
-- `commands/` — the nine user-facing slash commands (`iteration-start`, `iteration-drive`, `iteration-loop`, `amazing-audit`, `amazing-pr-review`, `amazing-test-audit`, `amazing-e2e-check`, `codebase-comment-cleanup`, `codebase-arch-governance`), indexed by `docs/commands.md`. The `/iteration-*` commands are lead entries; the `/amazing-*` and `/codebase-*` commands are direct entries.
+- `commands/` — the ten user-facing slash commands (`iteration-start`, `iteration-drive`, `iteration-loop`, `amazing-audit`, `amazing-pr-review`, `amazing-test-audit`, `amazing-e2e-check`, `codebase-comment-cleanup`, `codebase-arch-governance`, `codebase-skills-improve`), indexed by `docs/commands.md`. The `/iteration-*` commands are lead entries; the `/amazing-*` and `/codebase-*` commands are direct entries.
 - `docs/` — human documentation: `commands.md`, `runtime-reference.md`, `judgment.md`, and the tracked corpora `docs/adr/`, `docs/knowledge/`, `docs/specs/`.
 
 ### Layers and data flow

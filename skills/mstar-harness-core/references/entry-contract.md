@@ -51,6 +51,7 @@ Every entry declares these fields once — skill-form `## Entry` block or comman
 | `/amazing-e2e-check` | `direct · verification` | `ops-engineer` |
 | `/codebase-comment-cleanup` | `direct · writable` | `fullstack-dev` |
 | `/codebase-arch-governance` | `direct · writable` | `fullstack-dev` |
+| `/codebase-skills-improve` | `direct · writable` | `prompt-engineer` |
 
 ## Procedure
 

@@ -31,6 +31,7 @@ const COMMAND_NAMES = [
   "amazing-audit",
   "codebase-comment-cleanup",
   "codebase-arch-governance",
+  "codebase-skills-improve",
   "amazing-test-audit",
   "amazing-pr-review",
   "amazing-e2e-check",
