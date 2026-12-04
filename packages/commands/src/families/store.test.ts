@@ -1,6 +1,7 @@
 import { expect, beforeAll, afterAll, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import * as nodeFs from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -24,7 +25,7 @@ import {
   SCHEMA_VERSION_TABLE_SQL,
   writeCollaborationBinding,
 } from "@mstar-harness/engine";
-import type { InvocationContext } from "../types.js";
+import type { CommandEnvelope, InvocationContext } from "../types.js";
 import { executeCommand, getCommandDefinitions } from "../definitions.js";
 import { getStoreCommandDefinitions } from "../index.js";
 
@@ -1113,6 +1114,61 @@ test("store init --discard-legacy surfaces a prior-generation refusal with its r
       raw.close();
     }
     expect(existsSync(resolveCollaborationLocation({ harnessDir: harness, checkoutRoot: root }).dbPath)).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/** see docs/specs/architecture/store-authority.md - whether this descriptor names a directory (the barrier's own target). */
+function namesDirectory(fd: number): boolean {
+  try {
+    return nodeFs.fstatSync(fd).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+test("a staged discard whose directory barrier fails keeps the discard recovery", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mstar-store-init-discard-barrier-"));
+  try {
+    identify(root);
+    const harness = join(root, ".mstar");
+    mkdirSync(harness, { recursive: true });
+    writeFileSync(join(harness, "status.json"), '{"version":2}\n');
+    const storePath = join(harness, "store.db");
+    // see docs/specs/architecture/store-authority.md
+    // Fail only the barrier that publishes the store, so the collaboration lane
+    // this discard creates first is unaffected.
+    const realFsync = nodeFs.fsyncSync;
+    const spy = spyOn(nodeFs, "fsyncSync").mockImplementation(((fd: number) => {
+      if (existsSync(storePath) && namesDirectory(fd)) {
+        throw Object.assign(new Error("simulated directory fsync failure"), { code: "EIO" });
+      }
+      return realFsync(fd);
+    }) as never);
+    let refused: CommandEnvelope;
+    try {
+      refused = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(refused).toMatchObject({ status: "refused", code: "store.publication-barrier-failed", exitCode: 1 });
+    if (refused.status === "ok" || refused.status === "usage") throw new Error(`expected a refusal, got ${refused.status}`);
+    const recovery = typeof refused.details?.recovery === "string" ? refused.details.recovery : "";
+    // see docs/specs/architecture/store-authority.md
+    // The structured discard continuation, never the plain-ACTIVE one.
+    expect(recovery).toContain("mstar store init --discard-legacy");
+    expect(recovery).not.toContain("mstar status validate");
+    // see docs/specs/architecture/store-authority.md
+    // The published staged store is the state that continuation resumes.
+    const staged = await openStore({ harnessDir: harness }, "read");
+    try {
+      expect(
+        staged.db.prepare("select authority_state, legacy_input_retirement from store_meta where id = 1").get(),
+      ).toEqual({ authority_state: "staged", legacy_input_retirement: "started" });
+    } finally {
+      staged.close();
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

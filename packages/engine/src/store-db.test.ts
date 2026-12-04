@@ -26,6 +26,8 @@ import {
   initializeStore,
   openStore,
   readStoreAuthority,
+  withDshWriteTransaction,
+  withExecutionReadGuard,
   type StoreContext,
 } from "./store-db.js";
 import { backupStore } from "./store-activation.js";
@@ -1084,6 +1086,47 @@ describe("uncheckable Node floor", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+test("staged guards name the discard retry when the retirement marker is started", async () => {
+  const dir = mkdtempSync(join(ROOT, "staged-discard-guards-"));
+  const handle = await initializeStore(
+    { harnessDir: dir },
+    { authorityState: "staged", legacyInputRetirement: "started" },
+  );
+  handle.close();
+  const refusalOf = (body: () => unknown): unknown => {
+    try {
+      body();
+      return null;
+    } catch (error) {
+      return error;
+    }
+  };
+  const readRefusal = refusalOf(() => withExecutionReadGuard({ harnessDir: dir }, () => "read"));
+  expect(readRefusal).toMatchObject({ code: "store.not-active" });
+  if (!(readRefusal instanceof StoreError)) throw new Error("expected the read guard to refuse");
+  expect(readRefusal.message).toContain("mstar store init --discard-legacy");
+  expect(readRefusal.message).not.toContain("mstar store activate --manifest");
+  expect(readRefusal.details?.recovery).toEqual(expect.stringContaining("mstar store init --discard-legacy"));
+
+  const dshRefusal = refusalOf(() => withDshWriteTransaction({ harnessDir: dir }, () => "write"));
+  expect(dshRefusal).toMatchObject({ code: "store.not-active" });
+  if (!(dshRefusal instanceof StoreError)) throw new Error("expected the DSH guard to refuse");
+  expect(dshRefusal.message).toContain("mstar store init --discard-legacy");
+  expect(dshRefusal.message).not.toContain("mstar store activate --manifest");
+  expect(dshRefusal.details?.recovery).toEqual(expect.stringContaining("mstar store init --discard-legacy"));
+
+  // see docs/specs/architecture/store-authority.md
+  // A staged store without the discard marker keeps the activation recovery.
+  const activationDir = mkdtempSync(join(ROOT, "staged-activation-guards-"));
+  const activation = await initializeStore({ harnessDir: activationDir }, { authorityState: "staged" });
+  activation.close();
+  const activationRefusal = refusalOf(() => withExecutionReadGuard({ harnessDir: activationDir }, () => "read"));
+  expect(activationRefusal).toMatchObject({ code: "store.not-active" });
+  if (!(activationRefusal instanceof StoreError)) throw new Error("expected the read guard to refuse");
+  expect(activationRefusal.message).toContain("mstar store activate --manifest");
+  expect(activationRefusal.message).not.toContain("mstar store init --discard-legacy");
 });
 
 /* ------------------------------------------------------------------------ *
