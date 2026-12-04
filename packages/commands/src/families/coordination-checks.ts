@@ -81,11 +81,10 @@ export function getCoordinationChecksCommandDefinitions(): readonly CommandDefin
           next,
           message:
             "migrate: removed — the v1-to-v2 file-staging route is retired, and execution state is never imported. " +
-            "Execution-only history is retired directly by `mstar store init --discard-legacy`; inputs that also hold a " +
-            "project register or an iterations README are collaboration-bearing and need the reviewed register migration " +
-            "first (`mstar store migrate`, review the manifest, then `mstar store migrate --apply` and " +
-            "`mstar store activate`), then the same discard. Every advertised step targets the selected control root.",
-          recovery: "Run `mstar store migrate --out <path>` and review the manifest, then `mstar store migrate --apply --manifest <path>`, then `mstar store activate --manifest <path> --operator <name>`, then `mstar store init --discard-legacy --harness <abs>`; execution-only history needs only `mstar store init --discard-legacy --harness <abs>`. The steps in Next target the selected control root, and the historical files move unchanged with their bytes and sha256 reported.",
+            "Execution-only history is retired by the discard step below; inputs that also hold a project register or an " +
+            "iterations README are collaboration-bearing and need the reviewed register migration first, then the same " +
+            "discard. Every step below targets the selected control root.",
+          recovery: "Run `mstar store migrate --harness <control-root> --out <path>`, review the manifest, then follow the remaining Next steps in order (all target the selected control root). Execution-only history needs only the discard step among them, and the historical files move unchanged with their bytes and sha256 reported.",
         });
       },
     }),

@@ -148,15 +148,6 @@ function envelopeOf(result: RunResult, status?: string, code?: string): CliEnvel
   return envelope;
 }
 
-/** The one discard-legacy recipe a retired file-era refusal must name. see packages/commands/src/families/coordination-checks.ts */
-function discardRecipe(message: string): string {
-  const start = message.indexOf("mstar store init --discard-legacy --harness ");
-  if (start < 0) throw new Error(`missing discard-legacy recipe in recovery message: ${message}`);
-  const end = message.indexOf("`", start);
-  if (end <= start) throw new Error(`missing complete discard-legacy recipe in recovery message: ${message}`);
-  return message.slice(start, end);
-}
-
 describe("mstar migrate — retired verb", () => {
   test("a v1 tree is refused without mutation", () => {
     const root = fixtureTree();
@@ -164,9 +155,14 @@ describe("mstar migrate — retired verb", () => {
       const result = runCli(["migrate", "--path", root]);
       expect(result.exitCode).toBe(1);
       const envelope = envelopeOf(result, "refused", "migrate.verb-retired");
-      // The recovery names the generic literal argv; the runtime control root
-      // travels in the message itself. see packages/commands/src/families/coordination-checks.ts
-      expect(discardRecipe(envelope.message!)).toBe("mstar store init --discard-legacy --harness <abs>");
+      // The discard is a structured Next step bound to the selected root; the
+      // human Recovery prose points at those steps instead of restating them.
+      // see packages/commands/src/families/coordination-checks.ts
+      const structured = JSON.parse(result.stdout) as { next?: string[][]; details?: { recovery?: string } };
+      const discardStep = structured.next!.find((argv) => argv.includes("--discard-legacy"));
+      expect(discardStep).toBeDefined();
+      expect(discardStep![discardStep!.indexOf("--harness") + 1]).toBe(root);
+      expect(structured.details?.recovery ?? "").not.toContain("mstar store init");
       expect(envelope.message).toContain(root);
       expect(existsSync(join(root, "archived", "status.v1.json"))).toBe(false);
       expect(existsSync(join(root, "workflows"))).toBe(false);
@@ -350,6 +346,26 @@ describe("mstar migrate — retired verb", () => {
         expect(envelope.message).toContain(root);
         expect(envelope.message).not.toContain(other);
         if (root === spaced) expect(envelope.message).toContain(`'${spaced}'`);
+
+        // The recovery points at those steps and prints no command without the
+        // selected harness: at most the first statically provable migrate step.
+        // see packages/commands/src/families/coordination-checks.ts
+        const recovery = (structured as { details?: { recovery?: string } }).details?.recovery ?? "";
+        expect(recovery).toContain("mstar store migrate --harness ");
+        expect(recovery).toContain("follow the remaining Next steps");
+        expect(recovery.match(/\bmstar\b/g) ?? []).toHaveLength(1);
+        for (const unbound of ["mstar store migrate --apply", "mstar store activate ", "mstar store init "]) {
+          expect(recovery).not.toContain(unbound);
+        }
+        const recoveryLine = envelope.message.slice(
+          envelope.message.indexOf("Recovery:"),
+          envelope.message.indexOf("Next:"),
+        );
+        expect(recoveryLine).toContain("mstar store migrate --harness ");
+        expect(recoveryLine.match(/\bmstar\b/g) ?? []).toHaveLength(1);
+        for (const unbound of ["mstar store migrate --apply", "mstar store activate ", "mstar store init "]) {
+          expect(recoveryLine).not.toContain(unbound);
+        }
       }
     } finally {
       rmSync(spacedParent, { recursive: true, force: true });
