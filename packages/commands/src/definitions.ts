@@ -1,4 +1,4 @@
-import { commandEnvelopeSchema, refusalEnvelope, type RefusalDiagnostic } from "./envelope.js";
+import { commandEnvelopeSchema, refusalEnvelope } from "./envelope.js";
 import { decodeInputDiagnostics, safeReceivedValue } from "./input-diagnostics.js";
 import { z } from "zod";
 import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "./types.js";

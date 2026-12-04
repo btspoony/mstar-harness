@@ -46,7 +46,6 @@ import { z } from "zod";
 import { refusalEnvelope } from "../envelope.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import {
-  agyPluginInstallPath,
   diagnoseAgyHost,
   diagnoseCodexHost,
   diagnoseCursorHost,
@@ -64,7 +63,7 @@ import {
   resolveDshProfileDir,
   validateAgentPlugin,
 } from "../host-health.js";
-import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
+import type { CommandDefinition, CommandEnvelope } from "../types.js";
 import { launchDirectoryRefusal } from "./launch-workspace.js";
 import {
   classifyOpencodeProbeError,
