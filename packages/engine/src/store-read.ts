@@ -809,7 +809,7 @@ function readProjectionFor(handle: StoreHandle): ReadProjection {
   if (!table?.n) {
     throw new ProjectionError(
       "projection.schema-outdated",
-      `The store at schema version ${handle.schemaVersion} has no projection tables (migration 3 "execution-projections"). ` +
+      `The store at schema version ${handle.schemaVersion} has no projection tables. ` +
         "Execution schemas are never upgraded: use the release that wrote these projection tables, or initialize a fresh " +
         "execution store and recover work items from Git and collaboration; nothing was read.",
     );
