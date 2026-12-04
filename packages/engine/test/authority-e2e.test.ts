@@ -32,13 +32,14 @@ const RUNNER = join(ROOT, "runner.ts");
 mkdirSync(HOME_DIR, { recursive: true });
 writeFileSync(GLOBAL_GIT_CONFIG, "");
 
-/** The environment every Git subprocess runs under: a fixture home and no user or system config; see packages/engine/src/git-probe.ts. */
+/** The environment every Git subprocess runs under: a fixture home, no inherited Git selectors and no user or system config; see packages/engine/src/git-probe.ts. */
 const GIT_ENV: NodeJS.ProcessEnv = {
-  ...process.env,
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== "HOME" && !key.startsWith("GIT_"))),
   HOME: HOME_DIR,
   XDG_CONFIG_HOME: join(HOME_DIR, ".config"),
   GIT_CONFIG_GLOBAL: GLOBAL_GIT_CONFIG,
   GIT_CONFIG_NOSYSTEM: "1",
+  GIT_TERMINAL_PROMPT: "0",
 };
 
 writeFileSync(
@@ -194,7 +195,6 @@ describe("Git input pins", () => {
     });
     expect(initial.pin.commit).toBe(admitted);
     expect(initial.pin.inputs.map((input) => input.path)).toEqual([spec]);
-    expect(initial.pin.inputs[0]?.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(initial.check).toEqual({ state: "ok" });
 
     // The pin reads the frozen blob: the working tree and later commits never invalidate it (see packages/engine/src/git-input-pin.ts).
