@@ -50,7 +50,7 @@ INI 子集、目录键、`enforcement` 优先级、相邻配置查找与 engine-
 
 声明权威、非空候选链、默认创建、legacy 位置与 `repoRoot` 语义 → **`references/path-resolution.md` § Knowledge and ADR directories**。Executable owners：`resolveKnowledgeDir` / `resolveAdrDir`。
 
-> **Engine check:** engine `resolveSpecsDir` / `resolveKnowledgeDir` / `resolveAdrDir` — or run `mstar path resolve` (prints all three) — to confirm the candidate order (empty-dir-as-absent included). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts。
+> **Engine check:** engine `resolveSpecsDir` / `resolveKnowledgeDir` / `resolveAdrDir` — or run `mstar path resolve` (prints all three) — to confirm the candidate order (empty-dir-as-absent included). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## 内容边界（摘要）
 
