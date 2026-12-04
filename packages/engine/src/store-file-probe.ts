@@ -1,10 +1,13 @@
 /**
  * store-file-probe.ts — TEST-ONLY: observe a store file without changing it.
  *
- * Shared by the store suites and by `store-test-runtime.ts`, which is bundled
- * with `bun build --target node` and executed as a child process, so this module
- * acquires no SQLite driver at import time and imports no test APIs: the caller
- * passes the driver's constructor in (`DatabaseSync`).
+ * Shared by the store suites, so this module acquires no SQLite driver at import
+ * time and imports no test APIs: the caller passes the driver's constructor in
+ * (`DatabaseSync`).
+ *
+ * see docs/knowledge/testing-patterns/store-bytes-are-not-a-write-proof.md — the
+ * checkpoint that removes the `-wal`/`-shm` sidecars runs on last-handle
+ * collection, which is the file state this probe reads.
  */
 import { existsSync, readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
