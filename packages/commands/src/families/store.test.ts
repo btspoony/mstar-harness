@@ -1,5 +1,5 @@
 import { expect, beforeAll, afterAll, spyOn, test } from "bun:test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeFs from "node:fs";
 import * as nodeOs from "node:os";
@@ -1033,27 +1033,33 @@ test("a staged discard whose published handle cannot be opened keeps the discard
     // bootstrap, the entry whose published handle this case contends.
     writeFileSync(join(harness, "status.json"), '{"version":2}\n');
     const storePath = join(harness, "store.db");
+    const scriptPath = join(root, "lock-holder.mjs");
+    const readyPath = join(root, "lock-ready");
+    const releasePath = join(root, "lock-release");
+    writeFileSync(scriptPath, LOCK_HOLDER_SCRIPT);
+    const holder = spawn(process.execPath, [scriptPath, storePath, readyPath, releasePath], { stdio: "ignore" });
+    const holderDone = Promise.withResolvers<void>();
+    holder.once("error", holderDone.reject);
+    holder.once("exit", (code) =>
+      code === 0 ? holderDone.resolve() : holderDone.reject(new Error(`lock holder exited ${String(code)}`)),
+    );
     // see docs/specs/architecture/store-authority.md
-    // REAL contention, no injected fault: the rival takes the published store's
-    // write lock the moment the canonical name appears, so the creator's own
-    // reopen runs the native driver's busy path.
-    const competitorDone = Promise.withResolvers<void>();
-    const competitor = (async () => {
-      for (let turn = 0; turn < 200000 && !existsSync(storePath); turn++) await Promise.resolve();
-      if (!existsSync(storePath)) return;
-      const rival = new DatabaseSync(storePath);
-      try {
-        rival.exec("begin immediate");
-        await competitorDone.promise;
-        rival.exec("rollback");
-      } finally {
-        rival.close();
-      }
-    })();
-    const refused = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root)).finally(() => {
-      competitorDone.resolve();
-    });
-    await competitor;
+    // The creator is held at its directory barrier until the child reports that
+    // it owns the published store's write lock, so its own reopen meets a held
+    // lock on every run instead of racing a microtask.
+    const realFsync = nodeFs.fsyncSync;
+    const spy = spyOn(nodeFs, "fsyncSync").mockImplementation(((fd: number) => {
+      if (namesDirectory(fd) && existsSync(storePath)) waitForFile(readyPath, 15_000);
+      return realFsync(fd);
+    }) as never);
+    let refused: CommandEnvelope;
+    try {
+      refused = await executeCommand("store.init", { harness, discardLegacy: true }, invocation(root));
+    } finally {
+      spy.mockRestore();
+      writeFileSync(releasePath, "release");
+    }
+    await holderDone.promise;
     expect(refused).toMatchObject({ status: "refused", code: "store.created-handle-failed", exitCode: 1 });
     if (refused.status === "ok" || refused.status === "usage") throw new Error(`expected a refusal, got ${refused.status}`);
     const recovery = typeof refused.details?.recovery === "string" ? refused.details.recovery : "";
@@ -1126,6 +1132,37 @@ function namesDirectory(fd: number): boolean {
     return nodeFs.fstatSync(fd).isDirectory();
   } catch {
     return false;
+  }
+}
+
+/** see docs/specs/architecture/store-authority.md - child that owns the published store's write lock until the release file appears. */
+const LOCK_HOLDER_SCRIPT = `
+import { existsSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+const [storePath, readyPath, releasePath] = process.argv.slice(2);
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const deadline = Date.now() + 15000;
+while (!existsSync(storePath)) {
+  if (Date.now() > deadline) process.exit(2);
+  sleep(5);
+}
+const db = new DatabaseSync(storePath);
+db.exec("begin immediate");
+writeFileSync(readyPath, String(process.pid));
+while (!existsSync(releasePath)) {
+  if (Date.now() > deadline + 15000) process.exit(3);
+  sleep(5);
+}
+db.exec("rollback");
+db.close();
+`;
+
+/** see docs/specs/architecture/store-authority.md - synchronous bounded wait for a handshake file: readiness, never elapsed time. */
+function waitForFile(path: string, timeoutMs: number): void {
+  const deadline = Date.now() + timeoutMs;
+  while (!existsSync(path)) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${path}`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
   }
 }
 
