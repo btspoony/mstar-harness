@@ -122,7 +122,7 @@ Payload fields: reason (required) (string), references (requiredWhen: resolved) 
 
 `requiredWhen` names the dispositions that make a field required, so the help text, the schema command, and the validation refusal use one vocabulary.
 
-**Views and the one write route.** `mstar-harness dashboard` serves the issue store and the execution projections as read views on `127.0.0.1` (loopback only; GET only outside the one write path), plus `POST /api/milestones` — the project page's bounded milestone create/edit/assign/remove route, guarded by the observed store revision (a stale observation answers `milestone.revision-conflict`) and by the engine's own validation. No other write path exists; flags are listed by `mstar-harness dashboard --help`.
+**Views and the one write route.** `mstar-harness dashboard` serves the collaboration issue view and the execution projections as read views on `127.0.0.1` (loopback only; GET only outside the one write path), plus `POST /api/milestones` — the project page's bounded milestone create/edit/assign/remove route, guarded by the observed store revision (a stale observation answers `milestone.revision-conflict`) and by the engine's own validation. No other write path exists; flags are listed by `mstar-harness dashboard --help`.
 
 Exact families, flags, and refusal codes are owned by the **`mstar-use-cli`** skill; this page only states the contract shape.
 
@@ -163,7 +163,7 @@ Context and limits:
 
 - Optional `host` selects a supported host context; it is not a role or authority grant. `sessionId` selects the main conversation session, not a spawned child-agent session, and child-agent attribution is neither required nor performed.
 - Existing workflow ownership, path, state-transition, and CAS checks still decide whether a request is allowed; the MCP route does not bypass them.
-- `mstar-harness doctor --target <host>` reports each host's MCP config as **aligned**, **mismatch**, or **unavailable**. It reads the host configuration (for dsh, the composed profile dump) and checks the runtime floor; it does not start the server, open the issue store, or prove that a host loaded the plugin. An aligned config is not an installed-host success claim.
+- `mstar-harness doctor --target <host>` reports each host's MCP config as **aligned**, **mismatch**, or **unavailable**. It reads the host configuration (for dsh, the composed profile dump) and checks the runtime floor; it does not start the server, open the collaboration issue lane, or prove that a host loaded the plugin. An aligned config is not an installed-host success claim.
 
 ## Runtime and enforcement
 

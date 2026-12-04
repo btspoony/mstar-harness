@@ -3959,7 +3959,7 @@ function remoteLaneRefusal(): never {
   throw new StoreError(
     "collaboration.mode-unavailable",
     `This repository selects remote collaboration from the checked selector, where the provider is the authority and ` +
-      `this checkout's database is only a verified cache. Local issue, catalog and ledger rows never stand in for it, ` +
+      `this checkout's database is only a verified cache. Local issue and ledger rows never stand in for it, ` +
       `so this local domain entry refuses; remote reads and observations use the remote boundary ` +
       `("mstar store collaboration remote status|bind|observe"). Nothing was read or created.`,
   );
