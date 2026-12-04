@@ -3672,8 +3672,9 @@ function validateStatusV2(docOrPath, opts = {}) {
   if (!isPlainObject(doc)) {
     return { ok: false, violations: [violation4("high", "status.invalid-doc", "status document must be an object")] };
   }
-  const discardLegacy = `mstar store init --discard-legacy --harness ${harnessDir === undefined ? "<control-root>" : `'${harnessDir.replace(/'/g, "'\\''")}'`}`;
-  const registerLadder = "the reviewed register migration (`mstar store migrate --out <path>`, then `mstar store migrate --apply --manifest <path>`, " + "then `mstar store activate --manifest <path> --operator <name>`), ";
+  const harnessArg = harnessDir === undefined ? "<control-root>" : `'${harnessDir.replace(/'/g, "'\\''")}'`;
+  const discardLegacy = `mstar store init --discard-legacy --harness ${harnessArg}`;
+  const registerLadder = `the reviewed register migration (\`mstar store migrate --harness ${harnessArg} --out <path>\`, ` + `then \`mstar store migrate --harness ${harnessArg} --apply --manifest <path>\`, ` + `then \`mstar store activate --harness ${harnessArg} --manifest <path> --operator <name>\`), `;
   if (doc.version !== 2) {
     return {
       ok: false,
@@ -4394,6 +4395,7 @@ function openConnection(dbPath, mode, DatabaseSync, timeout = DEFAULT_BUSY_TIMEO
       }
     } else {
       if (options.keepJournalMode !== true) {
+        assertRecordedGenerationBeforeWal(db);
         const wal = db.prepare("pragma journal_mode=wal").get();
         if (wal?.journal_mode !== "wal")
           fail("WAL journal mode was not applied");
@@ -4416,6 +4418,15 @@ function openConnection(dbPath, mode, DatabaseSync, timeout = DEFAULT_BUSY_TIMEO
     refuseOpenFailure(error, dbPath, timeout);
   }
   return busyAware(db, dbPath, timeout);
+}
+function assertRecordedGenerationBeforeWal(db) {
+  const present = db.prepare("select count(*) as n from sqlite_master where type='table' and name='schema_version'").get();
+  if (!present?.n)
+    return;
+  const applied = readAppliedMigrations(db, true);
+  if (applied.length === 0)
+    return;
+  validateAppliedMigrations(applied, MIGRATIONS, db);
 }
 function readAppliedMigrations(db, tolerateMissingTable) {
   const present = db.prepare("select count(*) as n from sqlite_master where type='table' and name='schema_version'").get();
@@ -22097,6 +22108,13 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   init_workflow();
   init_worktree();
   init_status();
+  init_activation_provisioning();
+  init_coordination_transitions();
+  init_coordination_write();
+  init_execution_store();
+  init_store_db();
+  init_store_activation();
+  init_workflow();
   init_issue();
   init_issue_payload_schema();
   init_collaboration_store();
