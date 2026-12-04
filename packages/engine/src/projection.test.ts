@@ -297,6 +297,7 @@ async function authorityFacts(f: Fixture): Promise<Record<string, unknown>> {
   } finally {
     handle.close();
   }
+  // see docs/specs/architecture/store-authority.md
   // Issue rows live in the collaboration lane; a projection rebuild must not touch them either.
   const lane = new DatabaseSync(resolveCollaborationLocation(f.context).dbPath, { readOnly: true });
   try {

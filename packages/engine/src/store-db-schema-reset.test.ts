@@ -57,7 +57,7 @@ function columnNames(db: DatabaseSync, table: string): string[] {
   return (db.prepare(`pragma table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name);
 }
 
-/** Every table the active-only base schema creates besides `schema_version`. */
+/** see docs/specs/architecture/store-authority.md - every table the active-only base schema creates besides `schema_version`. */
 const KEPT_TABLES = [
   "store_meta",
   "legacy_input_retirement",
@@ -83,7 +83,7 @@ const KEPT_TABLES = [
   "dsh_status_emissions",
 ];
 
-/** Collaboration, journal and terminal-history tables the base schema no longer creates. */
+/** see docs/specs/architecture/store-authority.md - collaboration, journal and terminal-history tables the base schema no longer creates. */
 const REMOVED_TABLES = [
   "issues",
   "issue_counter",
@@ -150,6 +150,7 @@ describe("fresh execution base schema", () => {
       expect(intents.sql).not.toContain("execution-register");
       expect(intents.sql).not.toContain("execution-import");
 
+      // see docs/specs/architecture/store-authority.md
       // The discard ledger is the only retention contract the base schema keeps.
       expect(columnNames(db, "legacy_input_retirement")).toEqual(
         expect.arrayContaining(["from_path", "kind", "to_path", "sha256", "state", "cause", "moved_at"]),
@@ -238,6 +239,7 @@ describe("earlier execution generations are refused, not upgraded", () => {
     const db = openDb(context);
     try {
       db.prepare("update schema_version set name = 'execution-base' where version = 1").run();
+      // see docs/specs/architecture/store-authority.md
       // An earlier combined-generation store carried the collaboration tables beside the
       // execution ones; the current base schema does not create them.
       db.exec("create table issues(id text primary key); insert into issues(id) values ('I-000001')");

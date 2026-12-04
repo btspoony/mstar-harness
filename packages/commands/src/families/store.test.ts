@@ -550,6 +550,7 @@ test("store init --discard-legacy refuses an inapplicable state before any write
 test("default registration exposes no execution recovery verb", () => {
   const ids = getCommandDefinitions().map(({ id }) => id);
   expect(ids).not.toContain("store.safe-upgrade");
+  // see docs/specs/architecture/store-authority.md
   // The staged protocol faces and the independent restore/export trio all went:
   // execution state is disposable, so no verb recovers it.
   // see docs/specs/architecture/store-authority.md
@@ -606,6 +607,47 @@ function writeV1Lane(root: string): string {
   chmodSync(location.dbPath, 0o600);
   writeCollaborationBinding(context, { repoKey: location.repoKey, mode: "local", storeId: "v1-store", epoch: 1 });
   return location.dbPath;
+}
+
+/**
+ * see docs/specs/architecture/store-authority.md
+ *
+ * The collaboration tables a pre-cutover COMBINED source carried beside the
+ * execution schema (the previous generation's base schema). The active-only
+ * base schema no longer creates them, so a synthetic combined source states
+ * them explicitly.
+ */
+function addCombinedSourceTables(db: { exec(sql: string): void }): void {
+  db.exec(`
+create table issues(
+  id text primary key,
+  project_id text not null,
+  title text not null,
+  kind text not null,
+  severity text not null,
+  disposition text not null default 'open',
+  impact text not null,
+  acceptance text not null,
+  created_at text not null,
+  updated_at text not null,
+  revision integer not null default 1,
+  provider text not null default 'local',
+  external_id text,
+  url text,
+  identity_key text not null unique,
+  milestone_id text
+);
+create table sync_runs(
+  binding_id text not null,
+  direction text not null,
+  run_id text not null,
+  holder_pid integer not null,
+  holder_host text not null,
+  started_at text not null,
+  reason text not null,
+  primary key (binding_id, direction)
+);
+`);
 }
 
 test("store.upgrade advances an admitted v1 collaboration lane and replays without losing history", async () => {
@@ -793,6 +835,7 @@ test("store.upgrade refuses a combined source at the cutover gate without advanc
     const harness = join(root, ".mstar");
     mkdirSync(harness, { recursive: true });
     const initialized = await initializeStore({ harnessDir: harness, checkoutRoot: root });
+    addCombinedSourceTables(initialized.db);
     initialized.db
       .prepare(
         "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, " +
@@ -832,6 +875,7 @@ test("store.upgrade refuses a combined source that holds an open mirror run and 
     const harness = join(root, ".mstar");
     mkdirSync(harness, { recursive: true });
     const initialized = await initializeStore({ harnessDir: harness, checkoutRoot: root });
+    addCombinedSourceTables(initialized.db);
     initialized.db
       .prepare(
         "insert into issues(id, project_id, title, kind, severity, disposition, impact, acceptance, created_at, updated_at, " +

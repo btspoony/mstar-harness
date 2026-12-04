@@ -1948,6 +1948,8 @@ export function syncDirectoryEntry(dir: string): void {
 }
 
 /**
+ * see docs/specs/architecture/store-authority.md
+ *
  * The PARTIAL outcome of a creation whose canonical store IS published and
  * retained, but whose directory entry could not be confirmed durable. It never
  * reports a clean success, never calls the store corrupt and never removes it:
@@ -2144,6 +2146,7 @@ export async function initializeStore(
     });
   }
   removeStagingFiles(stagingPath);
+  // see docs/specs/architecture/store-authority.md
   // The store is now committed, complete and durable at the canonical path, in
   // whichever authority state the caller asked for. If this attempt cannot
   // acquire its returned handle, that is a PARTIAL outcome and must be

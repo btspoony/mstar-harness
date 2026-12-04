@@ -158,6 +158,8 @@ const ROADMAP_CONTENT =
   "## Direction\n\nCutover fixture.\n\n## Goals\n\n- [ ] Parent goal\n";
 
 /**
+ * see docs/specs/architecture/collaboration-authority.md
+ *
  * The collaboration tables a pre-cutover COMBINED source carried beside the
  * execution schema: an earlier generation's base schema. The active-only base
  * schema no longer creates them, so the fixture states the historical shape

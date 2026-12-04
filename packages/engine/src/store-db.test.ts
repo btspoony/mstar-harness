@@ -293,6 +293,7 @@ describe("store-db L2 fix round", () => {
   test("one creation transaction writes ONE instant for every stamp it records", async () => {
     const dir = mkdtempSync(join(ROOT, "init-clock-"));
     const handle = await initializeStore({ harnessDir: dir });
+    // see docs/specs/architecture/store-authority.md
     // One creation transaction carries one clock: the rows the migration SQL
     // seeds and the rows this transaction activates all record that instant.
     const store = handle.db.prepare("select created_at, activated_at from store_meta where id = 1").get() as {
@@ -412,7 +413,7 @@ describe("store-db read-open converges across the writer-close window", () => {
   // writer close and the read opens it deterministically enough to make a
   // regression (a single-shot open) fail instead of flaking; without it the
   // read happens to succeed and the case would prove nothing.
-  /** A store with one committed row, so convergence is proven by a real read. */
+  /** see docs/specs/architecture/store-authority.md - a store with one committed row, so convergence is proven by a real read. */
   const seedStoreWithIssue = async (dir: string): Promise<void> => {
     const writer = await initializeStore({ harnessDir: dir });
     writer.db.prepare("update store_meta set revision = 1 where id = 1").run();
@@ -558,6 +559,7 @@ describe("store-db creation publishes atomically", () => {
   test("a read peer during a concurrent first creation never reads a partial store", async () => {
     const dir = mkdtempSync(join(ROOT, "publish-atomic-"));
     const storePath = join(dir, "store.db");
+    // see docs/specs/architecture/store-authority.md
     // The peer runs in its OWN process, so it can look between the creator's
     // synchronous steps - the same interleaving that produced the reported
     // false corruption. It spins on the canonical path's first appearance and
@@ -614,6 +616,7 @@ if (!existsSync(storePath)) {
     // line, well before the creator finished.
     expect(payload.observed).toBe(true);
     const peerVerdict = payload.verdict;
+    // see docs/specs/architecture/store-authority.md
     // `opened` proves the peer read a COMPLETE store; `store.busy` is the
     // worker's emitted bounded-wait code and the honest allowed disposition.
     // What must never appear is the old false `store.corrupt` verdict for an
@@ -698,6 +701,7 @@ try {
     } finally {
       reader.close();
     }
+    // see docs/specs/architecture/store-authority.md
     // The published store is the only authority: a read open serves it.
     const reopened = await openStore({ harnessDir: dir }, "read");
     expect(reopened.schemaVersion).toBe(MIGRATIONS.length);
@@ -710,6 +714,7 @@ try {
 
   test("an interrupted first create publishes nothing and the path stays initializable", async () => {
     const dir = mkdtempSync(join(ROOT, "interrupted-create-"));
+    // see docs/specs/architecture/store-authority.md
     // A real filesystem refusal at the staging claim: nothing can be staged, so
     // the attempt fails before any store or scratch file exists.
     chmodSync(dir, 0o500);
@@ -740,6 +745,7 @@ try {
     writeFileSync(storePath, retained);
     await expect(initializeStore({ harnessDir: dir })).rejects.toMatchObject({ code: "store.already-exists" });
     expect([...readFileSync(storePath)]).toEqual([...retained]);
+    // see docs/specs/architecture/store-authority.md
     // An open classifies it as the corruption it is - it never misreads it as
     // a creation in progress to wait out, and no staging scratch appears
     // beside it.
@@ -807,6 +813,7 @@ try {
     );
     competitorDone.resolve();
     await competitor;
+    // see docs/specs/architecture/store-authority.md
     // The partial outcome is disclosed as one: created and published -
     // and this attempt's handle acquisition failed on the real busy path -
     // with the actual cause and the supported continuation.
@@ -831,6 +838,7 @@ try {
     } finally {
       reader.close();
     }
+    // see docs/specs/architecture/store-authority.md
     // Exactly as the refusal says: a rerun of the create-only entry refuses,
     // and the published store stays readable.
     await expect(initializeStore({ harnessDir: dir })).rejects.toMatchObject({ code: "store.already-exists" });
@@ -842,6 +850,7 @@ try {
   test("a staged post-publication handle failure names the discard continuation and resumes it", async () => {
     const dir = mkdtempSync(join(ROOT, "partial-publication-staged-"));
     const storePath = join(dir, "store.db");
+    // see docs/specs/architecture/store-authority.md
     // The same REAL contention as the active case: the competitor holds the
     // published store's write lock so the creator's own final reopen runs the
     // native driver's busy path, with no clock and no injected fault.
@@ -869,6 +878,7 @@ try {
     );
     competitorDone.resolve();
     await competitor;
+    // see docs/specs/architecture/store-authority.md
     // A discard publishes a STAGED store whose retirement is unfinished; the
     // refusal must say that, not read as the plain ACTIVE outcome.
     expect(refusal).toMatchObject({ code: "store.created-handle-failed" });
@@ -879,6 +889,7 @@ try {
     expect(message).not.toContain("ACTIVE");
     expect(message).toMatch(/store\.busy|bounded wait/);
     expect(message).toContain("mstar store init --discard-legacy");
+    // see docs/specs/architecture/store-authority.md
     // The named continuation is real: once the contention clears the published
     // store is readable in the state the refusal named, so the discard resumes it.
     const staged = await openStore({ harnessDir: dir }, "read");
@@ -891,6 +902,7 @@ try {
     } finally {
       staged.close();
     }
+    // see docs/specs/architecture/store-authority.md
     // Create-only still refuses: the published store is resumed, never recreated.
     await expect(
       initializeStore({ harnessDir: dir }, { authorityState: "staged", legacyInputRetirement: "started" }),
@@ -965,6 +977,7 @@ describe("store-db publication makes the canonical directory entry durable", () 
       details: { path: storePath, published: true, barrier: "creation" },
     });
     const message = refusal instanceof Error ? refusal.message : "";
+    // see docs/specs/architecture/store-authority.md
     // The real operating-system cause travels with the refusal, together with
     // the two facts it established: the name is unconfirmed and the staging name
     // is still the fallback reference to those same bytes.
@@ -984,6 +997,7 @@ describe("store-db publication makes the canonical directory entry durable", () 
     // adopted, repaired or removed.
     await expect(initializeStore({ harnessDir: dir })).rejects.toMatchObject({ code: "store.already-exists" });
 
+    // see docs/specs/architecture/store-authority.md
     // The published store keeps its committed native data.
     const writer = await openStore({ harnessDir: dir }, "write");
     writer.db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
@@ -1017,12 +1031,14 @@ describe("store-db publication makes the canonical directory entry durable", () 
       details: { path: storePath, published: true, barrier: "creation" },
     });
     const message = refusal instanceof Error ? refusal.message : "";
+    // see docs/specs/architecture/store-authority.md
     // The refusal names the state the publication actually has - a discard
     // initializes a STAGED store - never the ACTIVE state of the plain path.
     expect(message).toContain("STAGED");
     expect(message).toContain("retirement recorded as started");
     expect(message).not.toContain("ACTIVE");
     expect(message).toContain("mstar store init --discard-legacy");
+    // see docs/specs/architecture/store-authority.md
     // The published bytes are the staged store the refusal named.
     const db = new DatabaseSync(storePath, { readOnly: true });
     try {
@@ -1037,6 +1053,7 @@ describe("store-db publication makes the canonical directory entry durable", () 
 });
 
 /* ------------------------------------------------------------------------ *
+ * see docs/specs/architecture/store-authority.md
  * Unchecked Node floor
  * ------------------------------------------------------------------------ */
 describe("uncheckable Node floor", () => {
