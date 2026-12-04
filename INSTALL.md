@@ -312,8 +312,8 @@ agy plugin install https://github.com/btspoony/mstar-harness
 
 **Notes:**
 
-- Antigravity native plugins load `.antigravity-plugin/plugin.json`, `skills/`, `agents/`, `mcp_config.json`, and root `hooks.json` (not `commands/`), so `--scope project` links `commands/*.md` into `.agents/skills/` for `/iteration-start`, `/iteration-drive`, `/iteration-loop`, `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, and `/codebase-arch-governance`.
-- Root `hooks.json` registers `SessionStart`, `PreToolUse(run_command)`, and `PreToolUse(write_file|edit_file)` via `node` (`MSTAR_BRANCH_GUARD=off` / `MSTAR_WRITE_GATE=off` opt-out).
+- Antigravity native plugins load `.antigravity-plugin/plugin.json`, `skills/`, `agents/`, and `mcp_config.json` (not `commands/`), so `--scope project` links `commands/*.md` into `.agents/skills/` for `/iteration-start`, `/iteration-drive`, `/iteration-loop`, `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, and `/codebase-arch-governance`.
+- No Antigravity lifecycle hooks (`hooks.json`) ship; skills, agents, MCP, and the CLI carry the workflow.
 - Enter PM with `/pm`. Host adapter: **`mstar-host`** → `references/agy.md`.
 
 ## Install path layout

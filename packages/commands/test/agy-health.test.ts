@@ -74,7 +74,6 @@ describe("diagnoseAgyHost", () => {
     expect(result.errors.some((e) => e.includes("disabled"))).toBe(true);
     expect(result.errors.some((e) => e.includes("Missing installed plugin skills directory"))).toBe(true);
     expect(result.errors.some((e) => e.includes("Missing installed plugin agents directory"))).toBe(true);
-    expect(result.errors.some((e) => e.includes("Missing installed plugin hooks config"))).toBe(true);
     expect(result.errors.some((e) => e.includes("Missing installed plugin MCP config"))).toBe(true);
   });
 
@@ -83,7 +82,6 @@ describe("diagnoseAgyHost", () => {
     const pluginRoot = path.join(home, ".gemini", "config", "plugins", "custom-install-dir");
     mkdirSync(path.join(pluginRoot, "skills"), { recursive: true });
     mkdirSync(path.join(pluginRoot, "agents"), { recursive: true });
-    writeFileSync(path.join(pluginRoot, "hooks.json"), "{}");
     writeFileSync(path.join(pluginRoot, "mcp_config.json"), "{}");
     const result = diagnoseAgyHost(
       (args) => args[0] === "--version"
