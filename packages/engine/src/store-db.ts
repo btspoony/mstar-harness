@@ -186,7 +186,7 @@ export function assertStoreRuntimeSupported(info: StoreRuntimeInfo = detectStore
     throw new StoreError(
       "store.runtime-unsupported",
       `The native "node:sqlite" module is not available in this ${kind} ${info.version} runtime. ` +
-        `The issue store requires ${kind}${floor === null ? "" : ` >=${floor}`} with native node:sqlite; upgrade the runtime ` +
+        `The execution store requires ${kind}${floor === null ? "" : ` >=${floor}`} with native node:sqlite; upgrade the runtime ` +
         `(${runtimeHome}). No fallback runtime or driver is supported.`,
     );
   }
@@ -1738,8 +1738,8 @@ export type StoreContext = {
 
 /**
  * Execution-domain authority state (primary spec §2.1). This is its own
- * namespace: `store_meta.authority_state` covers issue/catalog only, so an
- * active issue/catalog store is NOT an active execution authority.
+ * namespace: the collaboration lane has its own authority state, so an
+ * active collaboration authority is NOT an active execution authority.
  *
  * The execution authority is coordinator-only: migration 9 removed the
  * plan-PM session rows and the per-plan `execution_leases` table, so nothing
@@ -2404,7 +2404,7 @@ export async function initializeStore(
   const alreadyExists = (): StoreError =>
     new StoreError(
       "store.already-exists",
-      `An issue store already exists at ${dbPath}. "store init" is create-only and must not reuse ` +
+      `An execution store already exists at ${dbPath}. "store init" is create-only and must not reuse ` +
         `store.not-initialized for an existing store; use the upgrade path for schema changes. Nothing was modified.`,
     );
   // The driver is acquired before anything is created, so a runtime that
@@ -2574,7 +2574,7 @@ export async function upgradeStore(
   if (!existsSync(dbPath)) {
     throw new StoreError(
       "store.not-initialized",
-      `No issue store exists at ${dbPath}; there is nothing to upgrade. Run "mstar store init" for a ` +
+      `No execution store exists at ${dbPath}; there is nothing to upgrade. Run "mstar store init" for a ` +
         `genuinely empty workspace. Nothing was created.`,
     );
   }

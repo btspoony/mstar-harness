@@ -239,7 +239,7 @@ function cliDefinition(id: string): CommandDefinition<ExecutionInput, unknown> {
     description: verb === "export"
       ? "Export the current execution state as a canonical reporting artifact."
       : verb === "restore-preview"
-        ? "Store execution restore-preview from a standalone store backup. This is the EXECUTION authority's own recovery only: issue, catalog and project authority live in the repository's collaboration store and are restored with `store collaboration restore`, never by an execution image. Receipt retention is an expected source of backup-only `execution` " +
+        ? "Store execution restore-preview from a standalone store backup. This is the EXECUTION authority's own recovery only: execution state is replaced here, while issue, milestone and project authority live in the repository's collaboration authority and are restored with `store collaboration restore`, never by an execution image. Receipt retention is an expected source of backup-only `execution` " +
           "operation rows: a terminal close or adoption prunes that workflow's operation receipts (each listed in a preview of an older point with " +
           "`liveRevision: null`), the init-time purge beside the in-place epoch bump clears the superseded epoch's, and a restore preserves " +
           "prior-epoch receipt rows as history under its frozen bytes-plus-one-epoch contract, outside the current epoch's replay scope, so " +
