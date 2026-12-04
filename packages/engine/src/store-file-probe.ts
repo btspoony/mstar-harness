@@ -5,8 +5,9 @@
  * time and imports no test APIs: the caller passes the driver's constructor in
  * (`DatabaseSync`).
  *
- * see docs/specs/architecture/store-authority.md — the clean-close shape and its
- * `-wal`/`-shm` sidecars are the file contract this probe reads.
+ * see docs/knowledge/testing-patterns/store-bytes-are-not-a-write-proof.md — the
+ * checkpoint that removes the `-wal`/`-shm` sidecars runs on last-handle
+ * collection, which is the file state this probe reads.
  */
 import { existsSync, readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
