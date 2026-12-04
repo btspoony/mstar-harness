@@ -1,4 +1,4 @@
-import { StoreError, readStoreAuthority, withDshWriteTransaction, withExecutionReadGuard, type DshSelectedGeneration, type DshWriteTransaction, type StoreContext, type StoreDb } from "./store-db.js";
+import { StoreError, withDshWriteTransaction, withExecutionReadGuard, type DshSelectedGeneration, type DshWriteTransaction, type StoreContext, type StoreDb } from "./store-db.js";
 export type { DshSelectedGeneration } from "./store-db.js";
 
 export type DshSessionBinding = {

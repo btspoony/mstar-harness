@@ -6,18 +6,16 @@ import { isPlainObject } from "./coordination-write.js";
 import { parseDocumentFrontmatter } from "./document-frontmatter.js";
 import { validateCompassFrontmatter } from "./iteration.js";
 import { readExecutionState, type ExecutionState } from "./execution-store.js";
-import { rowPlanId, validatePlanRow, validateWorkflowEntry, type PlanRow } from "./status.js";
+import { rowPlanId, validatePlanRow, validateWorkflowEntry } from "./status.js";
 import { resolveCurrentAuthority } from "./store-read.js";
 import {
   deliveryBranchOf,
   LEGACY_WORKTREE_PATH_CODE,
   validateIntegrationMergeLease,
   validateWorkflowSnapshot,
-  type IntegrationMergeLease,
   WORKFLOW_LIFECYCLE_STATUSES,
   WORKFLOW_LIFECYCLE_TYPES,
   WORKFLOW_TERMINAL_STATUSES,
-  type WorkflowSnapshot,
 } from "./workflow.js";
 /** Projection payload/format version (contract §5). A bump invalidates every
  * published generation: the refresh discards the old rows and rebuilds. */

@@ -14,72 +14,36 @@
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { isDeepStrictEqual } from "node:util";
-import { readJson, type ValidationResult } from "./core.js";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { type ValidationResult } from "./core.js";
 import {
-  COORDINATION_ERROR_CODES,
   CoordinationError,
   canonicalTarget,
   isNonEmptyString,
   isPlainObject,
-  evidenceRefOf,
-  sha256Bytes,
-  validatePlanProgress,
-  validateRowCoordination,
-  type CoordinationErrorCode,
   type PlanProgress,
-  type PreparedCoordination,
   type PlanPrepareConfig,
   type CompletionEvidence,
   type DeliveryResultInput,
-  type RowCoordination,
-  type CoordinatorBinding,
-  type CoordinationIdentityRecovery,
-  type CompletionRecord,
 } from "./coordination-write.js";
 
 import {
-  selectSemanticFields,
-  unresolvedRecovery,
   type IntentContext,
-  type RecoveryDetails,
   type RecoveryProblem,
   type ResolutionSource,
   type ResolutionWarning,
   type RootResolution,
   type TargetResolution,
 } from "./recovery-intent.js";
-import { assertSafeSessionId, validateExecutionIdentity, type ExecutionIdentity } from "./session-identity.js";
 import {
-  IMPLEMENTED_OPERATIONS,
-  allowedOperations,
-  assertCompletionReviewDecision,
-  assertGitObjectId,
-  assertNoDeliveryContamination,
-  assertOperationRole,
-  assertPlanAddress,
-  assertPrepareAdmission,
-  assertTrackBranches,
   gitProof,
-  deliveryAnchors,
   deliveryDiverged,
   deliveryUnresolved,
-  missingDecision,
-  projectBucketOf,
-  readCompletionEvidence,
-  requireProgressStatus,
-  rowCoordinationOf,
-  rowStatusOf,
-  standaloneDeliveryAnchors,
-  summarize,
   type CoordinationRole,
-  type CoordinationSeat,
   type EvidencePathRef,
   type DeliveryAnchors,
-  type ValidatedCompletionEvidence,
 } from "./coordination-transitions.js";
 import {
   assertSafePathComponent,
@@ -89,37 +53,21 @@ import {
   resolveSddDir,
   resolveWorkflowDir,
 } from "./path.js";
-import { PlanPathError, planDeclaredHeaders, resolveRegisteredPlanFile, type RegisteredPlanFile } from "./plan-path.js";
-import { isDistinctCheckout, readMainWorktree, type MainWorktreeInfo } from "./worktree.js";
-import { rowPlanIds, validatePlanRow, type PlanRow } from "./status.js";
+import { readMainWorktree, type MainWorktreeInfo } from "./worktree.js";
+import { rowPlanIds } from "./status.js";
 import { StoreError } from "./store-db.js";
 import { readGitInputPin, verifyGitInputPin, type GitInputPin } from "./git-input-pin.js";
-import type { ActivationAttestation } from "./store-activation.js";
 import {
-  IssueError,
-  assertIssueProvenanceSchema,
-  captureIssue,
-  closeIssue,
-  linkIssueScoped,
   type CaptureInput,
   type ClosureEvidence,
   type TerminalDisposition,
 } from "./issue.js";
 import {
   DERIVED_PHASE_CODE,
-  deriveLifecyclePhase,
-  isStandaloneDevelopmentWorkflow,
-  isStandaloneReportOnlyWorkflow,
-  isTerminalSnapshot,
-  rowValidationRoute,
   consultDeliveryEvidence,
   deliveryBranchOf,
   readWorkflowSnapshot,
   stableJson,
-  PREPARE_PHASE,
-  WORKFLOW_TERMINAL_STATUSES,
-  type WorkflowBranchAnchors,
-  type WorkflowExecutionPolicy,
   type WorkflowSnapshot,
 } from "./workflow.js";
 import { MSTAR_REVIEW_V1_PAYLOAD_SCHEMA } from "./qcreview-schema.js";

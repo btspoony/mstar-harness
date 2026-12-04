@@ -25,7 +25,7 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { readJson, type GateResult, type Severity, type ValidationResult } from "./core.js";
+import { type GateResult, type Severity, type ValidationResult } from "./core.js";
 import {
   isPlainObject,
   validateRowCoordination,
@@ -35,7 +35,7 @@ import {
 } from "./coordination-write.js";
 import { canonicalizeNearestExisting, resolvePlanDir } from "./path.js";
 import { canonicalRegisteredPlanPath, resolveRegisteredPlanFile } from "./plan-path.js";
-import { validatePlanRow, validateWorkflowEntry, type PlanRow, type WorkflowEntry } from "./status.js";
+import { validatePlanRow, type PlanRow } from "./status.js";
 
 /** Snapshot file name inside the legacy `workflows/<id>/` document. */
 export const WORKFLOW_SNAPSHOT_FILE = "snapshot.json";

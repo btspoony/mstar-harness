@@ -24,12 +24,11 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { GateResult, ValidationResult } from "./core.js";
+import type { ValidationResult } from "./core.js";
 import { checkoutRootOrFailure, gitIgnored, gitProbeTimeoutMs, mainWorktreeRoot, realpathNearest } from "./git-probe.js";
-import { findMstarc, loadMstarc, MSTARC_FILE, type MstarcConfig, type MstarcStringKey } from "./mstarc.js";
+import { findMstarc, loadMstarc, MSTARC_FILE, type MstarcStringKey } from "./mstarc.js";
 // `project.ts` and `store-db.ts` are used from scaffold call paths only.
 import { _DEFAULT_PROJECT, projectExists, registerProject } from "./project.js";
-import { getArtifactStore } from "./store.js";
 import type { StoreContext } from "./store-db.js";
 import { CollaborationIdentityError } from "./collaboration-identity.js";
 

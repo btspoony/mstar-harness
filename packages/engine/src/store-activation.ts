@@ -72,7 +72,6 @@ import {
   assertControlCheckoutScope,
   initializeCollaborationStore,
   openCollaborationStore,
-  probeCollaborationAuthority,
   readCollaborationAuthority,
   readCollaborationBinding,
   readCollaborationStage,
@@ -97,7 +96,6 @@ import {
   readMigrationPhaseRows,
   receiptOfStoredApply,
   type MigrationManifest,
-  type MigrationPhaseRow,
   type MigrationReceipt,
   type StoredApply,
 } from "./store-migrate.js";

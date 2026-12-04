@@ -46,7 +46,6 @@ import {
   gitObjectExists,
   gitRead,
   localLayerRefCommit,
-  integrationProof,
   planAreaRoots,
   revalidateGitProofWitness,
   type GitProofWitness,
@@ -163,7 +162,7 @@ import {
   type RecoveryProblem,
   type ResolutionSource,
 } from "./recovery-intent.js";
-import { StoreError, storeDbPath, type StoreContext } from "./store-db.js";
+import { storeDbPath, type StoreContext } from "./store-db.js";
 import { parseIssuePayload } from "./issue-payload-schema.js";
 import {
   isStandaloneDevelopmentWorkflow,
