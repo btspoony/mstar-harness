@@ -16,7 +16,7 @@ Every step below is a command an operator runs; none needs source knowledge, and
 | Roadmap removed | `mstar roadmap export` must run on 4.9.x, once per project; 5.0 drops the domain. | [What breaks in 5.0](#what-breaks-in-50) |
 | Execution not carried | No execution upgrade, import, export, backup or restore exists; a fresh `store init` starts the active-only execution store. | [Execution state is not migrated](#execution-state-is-not-migrated) |
 | Catalog removed | Documents are read from the configured roots; a prepared plan freezes Git input pins instead of catalog revisions. | [The document catalog is gone](#the-document-catalog-is-gone) |
-| No rollback | Publication leaves no dual-write window; recover from your own copy of the combined store or the fence's retained pre-fence image. | [Backup and restore](#backup-and-restore) |
+| No rollback | Publication leaves no dual-write window; recover from your own consistent copy of the combined store or the fence's retained pre-fence image. | [Backup and restore](#backup-and-restore) |
 
 ## What breaks in 5.0
 
@@ -60,7 +60,7 @@ Every verb below that takes a target names it explicitly: pass an absolute `--ha
 - Read access to the canonical Git origin is required: identity, mode, and — in `remote` mode — the protected selector ref `refs/heads/mstar-collaboration-authority` are resolved from the live remote.
 - Stop every writer before the reviewed cutover: other CLI invocations, host sessions, hooks, dashboards, and any editor plugin that opens the store. The fence asserts that you did.
 - Keep your own copy of the combined store if you want a recovery point older than the fence. `store backup --out` publishes only the verified image of an `ACTIVE` collaboration lane, and a combined store has none.
-- There is no verb for that copy: take it with every handle stopped, as a plain file copy of `{HARNESS_DIR}/store.db`, and keep it until the cutover is published. `activate` additionally retains its own verified pre-fence image ([Backup and restore](#backup-and-restore)).
+- There is no verb for that copy, and stopped handles do not by themselves make a verified snapshot: after an unclean writer exit, committed transactions can still sit in `store.db-wal`, and a file copy can miss them. Stop every handle and then take either a SQLite-consistent copy through the SQLite backup API (`sqlite3 <abs>/store.db ".backup '<abs>/recovery.db'"`), or a file copy made only after a completed checkpoint that reports every frame checkpointed (`PRAGMA wal_checkpoint(TRUNCATE)` returning `0|0|0`). Keep it until the cutover is published; `activate` additionally retains its own verified pre-fence image ([Backup and restore](#backup-and-restore)).
 
 Confirm the resolved scope before doing anything irreversible:
 
@@ -203,11 +203,19 @@ A bound checkout admits only the generation it recorded: a different repository 
 
 ## A worked cutover
 
-The receipts below follow the shape of this repository's own cutover, with every identifier, digest and timestamp replaced by a synthetic placeholder of the same form, and the row counts made illustrative and abbreviated. They are what the corresponding rung returned, so you can compare your own run against a known shape; they are not a second cutover and not a template to replay.
+This section keeps two things apart, because they do not describe one build. The walkthrough is this repository's own 5.0 cutover, fictionalised: the release that admitted that combined source ran it, every identifier, digest and timestamp is a synthetic placeholder of the same form, and the row counts are illustrative. The documents after it are synthetic illustrations of the shape the current commands publish — not transcripts of that run, and not output this build produced against it.
+
+### Historical walkthrough (fictionalised)
 
 **Rung 1 refused with `collaboration.cutover-required`.** That refusal is the expected progress marker, not a failure: the collaboration rows still belonged to `store.db`, and no cutover verb had run yet.
 
-**The first plan was blocked, and the recovery was a fresh plan.** The first manifest named an open mirror run in `blockers` (`collaboration.cutover-not-quiescent`). Settling that run did not make the manifest usable, because `blockers` is frozen into the reviewed document; the next command was a new `plan` to a new `--out` path, not a re-run of `apply`. The reviewed result was:
+**The first plan was blocked, and the recovery was a fresh plan.** The first manifest named an open mirror run in `blockers` (`collaboration.cutover-not-quiescent`). Settling that run did not make the manifest usable, because `blockers` is frozen into the reviewed document; the next command was a new `plan` to a new `--out` path, not a re-run of `apply`.
+
+**`apply` returned `phase: "verified"`** for the reviewed manifest and a target generation that did not exist before that cutover, and **`activate` then returned `phase: "active"`** for the same manifest and target. `fencedAt` followed `verifiedAt`, and `activatedAt` followed `fencedAt` — the two durable steps, in order, on one run.
+
+### Document shapes the current verbs publish
+
+The three documents below are the current shape of a reviewed manifest, an `apply` receipt and an `activate` receipt. Identifiers, digests and times are placeholders, and the source values stand for an older-generation source such as the walkthrough's. This field set is what this build's types define; the older toolchain's manifest carried one extra source field (a catalog revision) that this schema no longer has, and this build refuses that source with `store.schema-unsupported` rather than reading it.
 
 ```json
 {
@@ -227,7 +235,7 @@ The receipts below follow the shape of this repository's own cutover, with every
 }
 ```
 
-**`apply` returned `phase: "verified"`**, naming the same manifest and a target generation that did not exist before this cutover:
+`apply` then answered for that manifest and a target generation that did not exist before the cutover:
 
 ```json
 {
@@ -240,7 +248,7 @@ The receipts below follow the shape of this repository's own cutover, with every
 }
 ```
 
-**`activate` then returned `phase: "active"`** for the same manifest and target. `fencedAt` is 42 seconds after `verifiedAt`, and `activatedAt` follows `fencedAt` by a fraction of a second — the two durable steps, in order, on one run:
+`activate` then answered for the same manifest and target, its two durable steps in order:
 
 ```json
 {
@@ -402,10 +410,10 @@ A lane recorded at a version **older** than this build admits refuses `collabora
 
 **A combined store has no backup.** `mstar store backup` publishes the verified image of one `ACTIVE` collaboration lane, so it needs that lane to exist: a combined store has none, and the verb refuses `collaboration.not-initialized` there, while a lane that is only `staged` refuses `collaboration.not-active`. Before the cutover, the only points are the copy you take of the combined `{HARNESS_DIR}/store.db` yourself and the image `activate` retains:
 
-- the copy you take: a plain file copy of `{HARNESS_DIR}/store.db` with every handle stopped, as described in [Before you start](#before-you-start). No `store collaboration restore` accepts it — that verb takes a verified collaboration backup, never an execution image;
+- the copy you take: a SQLite-consistent copy, or a file copy made after a completed checkpoint that reports every WAL frame checkpointed, with every handle stopped, as described in [Before you start](#before-you-start). No `store collaboration restore` accepts it — that verb takes a verified collaboration backup, never an execution image;
 - the image `activate` retains for you: before it fences, it takes or verifies a pre-fence image of the combined source under `{HARNESS_DIR}/archived/store-migration/backups/collaboration-cutover-<manifestId>.db`, verifies it against the frozen manifest's generation and rows, and records it on the fence. After the fence, the moved collaboration rows survive in that image and in any copy of the combined store you kept, which are independent — the fence's image is not the operator's only recovery path.
 
-A combined-store copy is a snapshot of the generation it copied: it proves that generation, later changes are not in it, and further writes call for a new copy.
+A consistent combined-store copy is a snapshot of the generation it copied: it proves that generation, later changes are not in it, and further writes call for a new copy.
 
 **After activation, a repository backup is the collaboration authority's verified image**, never one image sold as a whole-repository backup:
 
